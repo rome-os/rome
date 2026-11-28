@@ -303,6 +303,41 @@ it("shares results and invalidation with a consumer of the same cache", async ()
   expect(permissionCache.peek(helperPath)).toBeUndefined();
 });
 
+it("re-checks permissions when another consumer invalidates the shared cache", async () => {
+  rs.mocked(existsSync).mockReturnValue(true);
+  const recheck = deferred<boolean>();
+  const probe = rs
+    .fn<() => Promise<boolean | undefined>>(async () => undefined)
+    .mockResolvedValueOnce(true)
+    .mockReturnValueOnce(recheck.promise)
+    .mockResolvedValueOnce(undefined);
+  const permissionCache = hostApi.createHelperPermissionCache({ probe });
+  const settings = createComputerUseSettings(helperPath, () => true, { permissionCache });
+  const onChange = rs.fn(() => settings.status().state);
+  settings.onChange(onChange);
+
+  await settings.refreshPermissions();
+  expect(settings.status().state).toBe("on");
+  expect(probe).toHaveBeenCalledTimes(1);
+
+  permissionCache.invalidate(helperPath);
+  expect(settings.status().state).toBe("needs_permission");
+  await Promise.resolve();
+  expect(probe).toHaveBeenCalledTimes(2);
+
+  recheck.resolve(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(settings.status().state).toBe("on");
+  expect(onChange).toHaveLastReturnedWith("on");
+  expect(probe).toHaveBeenCalledTimes(2);
+
+  // An undefined probe result populates the cache and must not re-trigger probing.
+  permissionCache.invalidate(helperPath);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(probe).toHaveBeenCalledTimes(3);
+  expect(settings.status().state).toBe("needs_permission");
+});
+
 it("drops cached grants when the helper disappears", async () => {
   const probePermissions = rs.fn(async () => true);
   const settings = createComputerUseSettings(helperPath, () => true, { probePermissions });

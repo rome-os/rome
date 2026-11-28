@@ -78,7 +78,15 @@ export function createComputerUseSettings(
     published = current;
     for (const listener of listeners) listener();
   }
-  permissionCache.onChange(publishIfChanged);
+  let invalidatingLocally = false;
+  permissionCache.onChange(() => {
+    publishIfChanged();
+    if (invalidatingLocally) return;
+    const path = enabled() ? presentPath() : undefined;
+    if (path && !permissionCache.peek(path)) {
+      void refreshPermissions();
+    }
+  });
   function onChange(listener: () => void) {
     published ??= status();
     listeners.add(listener);
@@ -87,7 +95,12 @@ export function createComputerUseSettings(
     };
   }
   function invalidatePermissions() {
-    permissionCache.invalidate();
+    invalidatingLocally = true;
+    try {
+      permissionCache.invalidate();
+    } finally {
+      invalidatingLocally = false;
+    }
     publishIfChanged();
   }
   async function refreshPermissions({ force = false } = {}): Promise<void> {
