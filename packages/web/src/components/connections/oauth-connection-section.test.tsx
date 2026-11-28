@@ -262,6 +262,7 @@ describe("OAuthConnectionSection", () => {
     expect(summary?.compareDocumentPosition(reason)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(screen.queryByText("Access expired — reconnect to keep it working")).toBeNull();
   });
 
   it("shows the OAuth account photo once it loads", () => {

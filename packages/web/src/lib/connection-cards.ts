@@ -41,30 +41,6 @@ export type ConnectionAccountType =
   | "store"
   | "agent";
 
-const ACCOUNT_TYPE_BY_GRANT: Partial<Record<string, ConnectionAccountType>> = {
-  "telegram.bot": "bot",
-  "discord.bot": "bot",
-  "feishu.app": "bot",
-  "discord_app.bot": "officialApp",
-  "slack_app.bot": "officialApp",
-  "telegram_user.session": "personal",
-  "whatsapp.session": "personal",
-  "linkedin.session": "personal",
-  "github.user": "personal",
-  "google.user": "personal",
-  "microsoft.user": "personal",
-  "email.inbox": "agentInbox",
-  "shopify.store": "store",
-  "agents.cloud": "agent",
-};
-
-export function connectionAccountType(
-  connectionKind: string,
-  grant: string | null,
-): ConnectionAccountType | undefined {
-  return grant ? ACCOUNT_TYPE_BY_GRANT[`${connectionKind}.${grant}`] : undefined;
-}
-
 /** One independently-connectable credential on a card, in registry vocabulary. */
 export interface ConnectionSlot {
   key: SlotKey;
@@ -164,27 +140,44 @@ const LABELS: Record<string, string> = {
 
 const OAUTH_SERVICES = new Set(["github", "google", "microsoft", "shopify"]);
 
-/** The copy slot key each registry grant renders under. A channel's single
- *  Talk grant is the generic `bot` slot whatever the grant is named; an OAuth
- *  grant is the `user` slot. */
-const SLOT_KEY_BY_GRANT: Record<string, Record<string, SlotKey>> = {
-  telegram: { bot: "bot" },
-  whatsapp: { session: "bot" },
-  linkedin: { session: "bot" },
-  discord: { bot: "bot" },
-  discord_app: { bot: "bot" },
-  email: { inbox: "bot" },
-  feishu: { app: "bot" },
-  slack_app: { bot: "bot" },
-  agents: { cloud: "bot" },
-  github: { user: "user" },
-  google: { user: "user" },
-  microsoft: { user: "user" },
-  shopify: { store: "user" },
+interface GrantPresentation {
+  /** The copy slot key this grant renders under when not folded onto another
+   *  card's slot (e.g. `telegram_user` folds onto `telegram` as `session`). */
+  slot?: SlotKey;
+  accountType: ConnectionAccountType;
+}
+
+/** Per-grant presentation metadata: copy slot key and connected-account badge
+ *  type. A channel's single Talk grant is the generic `bot` slot whatever the
+ *  grant is named; an OAuth grant is the `user` slot. Folded personal-account
+ *  kinds like `telegram_user` omit `slot` because `buildConnectionCards`
+ *  assigns their `session` slot explicitly. */
+const GRANT_PRESENTATION: Record<string, Record<string, GrantPresentation>> = {
+  telegram: { bot: { slot: "bot", accountType: "bot" } },
+  telegram_user: { session: { accountType: "personal" } },
+  whatsapp: { session: { slot: "bot", accountType: "personal" } },
+  linkedin: { session: { slot: "bot", accountType: "personal" } },
+  discord: { bot: { slot: "bot", accountType: "bot" } },
+  discord_app: { bot: { slot: "bot", accountType: "officialApp" } },
+  email: { inbox: { slot: "bot", accountType: "agentInbox" } },
+  feishu: { app: { slot: "bot", accountType: "bot" } },
+  slack_app: { bot: { slot: "bot", accountType: "officialApp" } },
+  agents: { cloud: { slot: "bot", accountType: "agent" } },
+  github: { user: { slot: "user", accountType: "personal" } },
+  google: { user: { slot: "user", accountType: "personal" } },
+  microsoft: { user: { slot: "user", accountType: "personal" } },
+  shopify: { store: { slot: "user", accountType: "store" } },
 };
 
+export function connectionAccountType(
+  connectionKind: string,
+  grant: string | null,
+): ConnectionAccountType | undefined {
+  return grant ? GRANT_PRESENTATION[connectionKind]?.[grant]?.accountType : undefined;
+}
+
 function slotKeyFor(service: string, grant: string): SlotKey {
-  const mapped = SLOT_KEY_BY_GRANT[service]?.[grant];
+  const mapped = GRANT_PRESENTATION[service]?.[grant]?.slot;
   if (mapped) return mapped;
   return OAUTH_SERVICES.has(service) ? "user" : "bot";
 }

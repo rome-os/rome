@@ -340,11 +340,7 @@ export function ChannelConnectCard({
       slot={slot}
       state={connected ? "connected" : "unconnected"}
       role={role}
-      icon={
-        connected
-          ? undefined
-          : (config.icon ?? <ConnectionBrandBadge connection={config.service} />)
-      }
+      icon={config.icon ?? <ConnectionBrandBadge connection={config.service} />}
       identityTitle={identityTitle}
       connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
       action={ownView ? undefined : disconnectAction}
@@ -355,8 +351,8 @@ export function ChannelConnectCard({
         open={confirming}
         destructive
         title={
-          identityTitle
-            ? t("channels.disconnectConfirmTitle", { name: identityTitle })
+          slot.identity
+            ? t("channels.disconnectConfirmTitle", { name: slot.identity })
             : t("channels.disconnectConfirmTitleUnnamed")
         }
         description={t("channels.disconnectConfirmBody")}

@@ -375,6 +375,25 @@ describe("ChannelConnectCard — config variations", () => {
     );
     expect(screen.getByText("Telegram user")).toBeTruthy();
   });
+
+  it("uses the unnamed disconnect confirm title when a slot falls back to an app name", () => {
+    stubFetch();
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord_app}
+        slot={{ ...connected("bot", null), state: "broken", link: "own_account" }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("Rome")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Disconnect this account?")).toBeTruthy();
+    expect(within(dialog).queryByText("Disconnect Rome?")).toBeNull();
+  });
 });
 
 // ── Registered custom components ─────────────────────────────────────────────

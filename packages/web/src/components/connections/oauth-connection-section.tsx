@@ -317,7 +317,9 @@ export function OAuthConnectionSection({
         )
       }
     >
-      {expired && <p className="text-ui text-warning-fg">{t("connections.oauth.accessExpired")}</p>}
+      {expired && unavailableReason === null && (
+        <p className="text-ui text-warning-fg">{t("connections.oauth.accessExpired")}</p>
+      )}
       {unavailableReason !== null ? (
         <p className="text-ui text-muted-foreground">{unavailableReason}</p>
       ) : inputState ? (
