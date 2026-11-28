@@ -146,6 +146,55 @@ enum TrustedRemoteOverlay {
     }
 }
 
+enum TrustedDockOverlay {
+    static let executablePath = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+    static let identifier = "com.apple.dock"
+    private static let expectedCanonicalPath = canonicalPath(executablePath)
+
+    struct Identity {
+        let executablePath: String
+        let canonicalPath: String?
+        let identifier: String
+    }
+
+    static func verified(_ row: [String: Any]) -> (() -> Bool)? {
+        verified(row, expectedCanonicalPath: expectedCanonicalPath, verify: verify)
+    }
+
+    static func verified(_ row: [String: Any], expectedCanonicalPath: String?,
+                         verify: (pid_t) -> (identity: Identity, recheck: () -> Bool)?) -> (() -> Bool)? {
+        guard let expectedCanonicalPath, !expectedCanonicalPath.isEmpty,
+              (row[kCGWindowLayer as String] as? NSNumber)?.int32Value == CGWindowLevelForKey(.dockWindow),
+              let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value, id != 0,
+              let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
+              let (identity, recheck) = verify(pid), identity.canonicalPath == expectedCanonicalPath,
+              identity.executablePath == executablePath || identity.executablePath == expectedCanonicalPath,
+              identity.identifier == identifier else { return nil }
+        return recheck
+    }
+
+    private static func verify(_ pid: pid_t) -> (identity: Identity, recheck: () -> Bool)? {
+        guard let process = try? ProcessIdentity.read(pid),
+              let actualCanonical = canonicalPath(process.executable) else { return nil }
+        let expression = "anchor apple and identifier \"\(identifier)\""
+        let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary
+        var code: SecCode?
+        var requirement: SecRequirement?
+        var staticCode: SecStaticCode?
+        var rawInfo: CFDictionary?
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess, let requirement,
+              SecCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &rawInfo) == errSecSuccess,
+              let info = rawInfo as? [String: Any],
+              let signingIdentifier = info[kSecCodeInfoIdentifier as String] as? String, signingIdentifier == identifier,
+              (try? process.verify()) != nil else { return nil }
+        let identity = Identity(executablePath: process.executable, canonicalPath: actualCanonical, identifier: signingIdentifier)
+        return (identity, { (try? process.verify()) != nil })
+    }
+}
+
 final class DesktopAccess: @unchecked Sendable {
     private let lock = NSLock()
     private var screenGranted = false
@@ -251,8 +300,9 @@ private func eligibleRoot(_ root: AXUIElement, pid: pid_t) -> CGRect? {
 }
 
 func validBounds(_ bounds: CGRect) -> Bool {
-    [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, bounds.width, bounds.height].allSatisfy(\.isFinite) &&
-        bounds.width > 0 && bounds.height > 0
+    !bounds.isNull && !bounds.isEmpty && !bounds.isInfinite &&
+        bounds.size.width > 0 && bounds.size.height > 0 &&
+        [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, bounds.size.width, bounds.size.height].allSatisfy(\.isFinite)
 }
 
 // The window worker owns both indexes. Capture delegates invalidate their stream
@@ -732,9 +782,10 @@ final class Windows: @unchecked Sendable {
                     throw Failure("window_coordinate_out_of_bounds")
                 }
             }
-            try WindowInput.verifyStack(rows, target: row, point: point, isWindowServer: ConsentOcclusion.isWindowServer,
-                                        hitsTarget: { point in
-                DispatchQueue.main.sync { DesktopAccess.windowHit(at: point) == row.id }
+            try WindowInput.verifyStack(rows, target: row, point: point, refreshRows: Self.onScreen,
+                                        isWindowServer: ConsentOcclusion.isWindowServer,
+                                        windowHit: { point in
+                DispatchQueue.main.sync { DesktopAccess.windowHit(at: point) }
             })
             if point == nil {
                 let focused = focusedRoot(app)

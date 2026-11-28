@@ -159,3 +159,18 @@ it("applies the selection when local storage is unavailable", () => {
     storage.mockRestore();
   }
 });
+
+describe("connection account-type labels", () => {
+  it.each([
+    ["bot", "Bot", "机器人"],
+    ["officialApp", "Official app", "官方应用"],
+    ["personal", "Personal account", "个人账号"],
+    ["agentInbox", "Agent inbox", "Agent 邮箱"],
+    ["store", "Store", "店铺"],
+    ["agent", "Agent", "Agent"],
+  ])("translates %s in English and Simplified Chinese", (kind, en, zhCN) => {
+    const key = `connections.accountTypes.${kind}`;
+    expect(i18n.t(key, { ns: "settings", lng: "en" })).toBe(en);
+    expect(i18n.t(key, { ns: "settings", lng: "zh-CN" })).toBe(zhCN);
+  });
+});

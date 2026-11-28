@@ -21,7 +21,9 @@ final class SelfTest {
         try test.windows()
         try test.windowFocus()
         try test.bindings()
+        try test.dockIdentity()
         try test.input()
+        try test.dockInput()
         try test.consent()
         try test.activationPolicy()
         try test.permissionSetup()
@@ -374,6 +376,272 @@ final class SelfTest {
         registry.stopAll()
     }
 
+    private func dockIdentity() throws {
+        let layer = kCGWindowLayer as String, pid = kCGWindowOwnerPID as String
+        let id = kCGWindowNumber as String, sharing = kCGWindowSharingState as String
+        let dockLevel = CGWindowLevelForKey(.dockWindow)
+        let path = TrustedDockOverlay.executablePath
+        let canonical = "/System/Volumes/Preboot/Cryptexes/OS" + path
+        let identifier = TrustedDockOverlay.identifier
+        let identity = TrustedDockOverlay.Identity(executablePath: path, canonicalPath: canonical, identifier: identifier)
+        let row: [String: Any] = [layer: dockLevel, pid: 13, id: 21]
+        func matches(_ row: [String: Any], expected: String? = canonical,
+                     signing: TrustedDockOverlay.Identity? = identity) -> Bool {
+            TrustedDockOverlay.verified(row, expectedCanonicalPath: expected) {
+                $0 == 13 ? signing.map { ($0, { true }) } : nil
+            } != nil
+        }
+
+        for sharingState in [1, 0, nil] as [Int?] {
+            var candidate = row
+            candidate[sharing] = sharingState
+            try expect(matches(candidate), "Dock trust does not depend on the sharing state or owner name")
+        }
+        try expect(matches(row, signing: .init(executablePath: canonical, canonicalPath: canonical, identifier: identifier)),
+                   "the canonical Dock executable path is accepted")
+        for level in [0, CGWindowLevelForKey(.floatingWindow), dockLevel + 1, CGWindowLevelForKey(.screenSaverWindow)] {
+            var candidate = row
+            candidate[layer] = level
+            try expect(!matches(candidate), "Dock trust requires the exact Dock level")
+        }
+        for (key, value) in [(id, nil), (id, 0), (pid, nil), (pid, 0), (pid, -1)] as [(String, Int?)] {
+            var candidate = row
+            candidate[key] = value
+            try expect(!matches(candidate), "Dock trust requires a positive PID and a nonzero window ID")
+        }
+        for expected in [nil, ""] as [String?] {
+            try expect(!matches(row, expected: expected), "Dock trust requires a resolved system path")
+        }
+
+        var namedDock = row
+        namedDock[kCGWindowOwnerName as String] = "Dock"
+        let alias = "/tmp/Dock"
+        let invalidIdentities: [TrustedDockOverlay.Identity?] = [
+            nil,
+            .init(executablePath: alias, canonicalPath: alias, identifier: identifier),
+            .init(executablePath: alias, canonicalPath: canonical, identifier: identifier),
+            .init(executablePath: path, canonicalPath: nil, identifier: identifier),
+            .init(executablePath: path, canonicalPath: alias, identifier: identifier),
+            .init(executablePath: path, canonicalPath: canonical, identifier: "com.example.dock"),
+        ]
+        for invalid in invalidIdentities {
+            try expect(!matches(namedDock, signing: invalid), "the Dock owner name cannot substitute for a verified path and signature")
+        }
+    }
+
+    private func stackRow(_ id: CGWindowID, _ pid: pid_t, _ bounds: CGRect, layer: Int32 = 0,
+                          owner: String = "Other App", alpha: Double = 1) -> [String: Any] {
+        [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid,
+         kCGWindowLayer as String: layer, kCGWindowBounds as String: bounds.dictionaryRepresentation,
+         kCGWindowOwnerName as String: owner, kCGWindowAlpha as String: alpha]
+    }
+
+    private func dockInput() throws {
+        let display = CGRect(x: 0, y: 0, width: 200, height: 120)
+        let bounds = CGRect(x: 20, y: 40, width: 160, height: 80)
+        let point = CGPoint(x: bounds.midX, y: bounds.midY)
+        let target = WindowRow(id: 7, pid: getpid() == 42 ? 43 : 42, bounds: bounds)
+        let dockID: CGWindowID = 20, dockPID: pid_t = 100
+        let dockLevel = CGWindowLevelForKey(.dockWindow)
+        var dock = stackRow(dockID, dockPID, display, layer: dockLevel, owner: "Dock")
+        dock[kCGWindowSharingState as String] = 1
+        let normalID: CGWindowID = 8
+        let normal = stackRow(normalID, 101, bounds)
+        let popupID: CGWindowID = 9, blockerID: CGWindowID = 10, shieldID: CGWindowID = 11
+        let popup = stackRow(popupID, target.pid, bounds, layer: 3)
+        let blocker = stackRow(blockerID, 101, bounds, layer: 3)
+        let shield = stackRow(shieldID, target.pid, bounds, layer: CGWindowLevelForKey(.screenSaverWindow))
+        let spoof = stackRow(21, 101, display, layer: dockLevel, owner: "Dock")
+        let path = TrustedDockOverlay.executablePath
+        let identity = TrustedDockOverlay.Identity(executablePath: path, canonicalPath: path, identifier: TrustedDockOverlay.identifier)
+        func verifyDock(_ row: [String: Any]) -> (() -> Bool)? {
+            TrustedDockOverlay.verified(row, expectedCanonicalPath: path) { $0 == dockPID ? (identity, { true }) : nil }
+        }
+        func verify(_ above: [[String: Any]], at point: CGPoint? = nil, target: WindowRow = target,
+                    below: [[String: Any]] = [], displays: [CGRect]? = [display],
+                    refresh: ([[String: Any]]) -> [[String: Any]]? = { $0 },
+                    trustedDock: ([String: Any]) -> (() -> Bool)? = verifyDock,
+                    hit: (CGPoint) -> CGWindowID?) throws {
+            let stack = above + [stackRow(target.id, target.pid, target.bounds)] + below
+            try WindowInput.verifyStack(stack, target: target, point: point, refreshRows: { refresh(stack) },
+                                        isWindowServer: { _ in false }, windowHit: hit,
+                                        trustedDock: trustedDock, displayBounds: { displays })
+        }
+
+        for location in [point, nil] as [CGPoint?] {
+            try verify([dock], at: location) { _ in target.id }
+            try verify([dock, normal], at: location) { _ in normalID }
+            try rejects("window_occluded") { try verify([dock], at: location, below: [dock]) { _ in target.id } }
+            for id in [dockID, nil, 0, 999] as [CGWindowID?] {
+                try rejects("window_occluded") { try verify([dock], at: location) { _ in id } }
+            }
+            try rejects("window_occluded") { try verify([spoof], at: location) { _ in target.id } }
+            try rejects("window_occluded") { try verify([dock, normal], at: location, below: [normal]) { _ in normalID } }
+            try rejects("window_occluded") { try verify([normal, dock], at: location) { _ in normalID } }
+            try rejects("window_occluded") { try verify([dock], at: location, below: [normal]) { _ in normalID } }
+            try rejects("window_occluded") { try verify([blocker, dock], at: location) { _ in target.id } }
+            try rejects("window_occluded") { try verify([dock, blocker], at: location) { _ in target.id } }
+            for invalidHit in [stackRow(normalID, dockPID, bounds), stackRow(normalID, 0, bounds),
+                               stackRow(normalID, 101, bounds, alpha: 0),
+                               stackRow(normalID, 101, bounds.offsetBy(dx: 200, dy: 0))] {
+                try rejects("window_occluded") { try verify([dock, invalidHit], at: location) { _ in normalID } }
+            }
+        }
+        try verify([dock, popup]) { _ in popupID }
+        try rejects("window_occluded") { try verify([dock, popup], at: point) { _ in popupID } }
+        try rejects("window_occluded") { try verify([dock, blocker]) { _ in blockerID } }
+        try rejects("window_occluded") { try verify([dock, shield]) { _ in shieldID } }
+        let menu101ID: CGWindowID = 12
+        let menu101 = stackRow(menu101ID, target.pid, bounds, layer: CGWindowLevelForKey(.popUpMenuWindow))
+        try verify([menu101, dock]) { _ in menu101ID }
+        try verify([menu101, dock]) { $0 == point ? menu101ID : target.id }
+        try rejects("window_occluded") { try verify([menu101, dock]) { $0 == point ? menu101ID : dockID } }
+        try rejects("window_occluded") { try verify([menu101, dock], at: point) { _ in menu101ID } }
+        try rejects("window_occluded") { try verify([shield, dock]) { _ in shieldID } }
+        let edges = [
+            CGPoint(x: bounds.minX + 2, y: bounds.midY),
+            CGPoint(x: bounds.maxX - 2, y: bounds.midY),
+            CGPoint(x: bounds.midX, y: bounds.minY + 2),
+            CGPoint(x: bounds.midX, y: bounds.maxY - 2),
+        ]
+        for edge in edges {
+            try rejects("window_occluded") { try verify([dock]) { $0 == edge ? dockID : target.id } }
+        }
+        let horizontal = CGRect(x: bounds.minX, y: bounds.midY - 2, width: bounds.width, height: 4)
+        let vertical = CGRect(x: bounds.midX - 2, y: bounds.minY, width: 4, height: bounds.height)
+        for (strip, ends) in [(horizontal, Array(edges.prefix(2))), (vertical, Array(edges.suffix(2)))] {
+            let stripDock = stackRow(dockID, dockPID, strip, layer: dockLevel)
+            var probes: [CGPoint] = []
+            try verify([stripDock]) { probe in
+                probes.append(probe)
+                return probe == point || ends.contains(probe) ? target.id : nil
+            }
+            try expect(probes == [point] + ends, "a thin Dock overlap probes the center and both ends")
+            for end in ends {
+                try rejects("window_occluded") { try verify([stripDock]) { $0 == end ? dockID : target.id } }
+            }
+        }
+        for invalidDisplays in [nil, [], [.infinite], [display, .infinite], [display, .null], [display, .zero],
+                                [display, CGRect(x: 0, y: 0, width: -1, height: 1)]] as [[CGRect]?] {
+            try rejects("window_occluded") { try verify([dock], displays: invalidDisplays) { _ in target.id } }
+        }
+
+        let expected = stackRow(target.id, target.pid, bounds)
+        let promoted = stackRow(normalID, 101, bounds, layer: 1)
+        let movedDock = stackRow(dockID, dockPID, display.offsetBy(dx: 1, dy: 0), layer: dockLevel)
+        let demotedDock = stackRow(dockID, dockPID, display)
+        let narrowedHit = stackRow(normalID, 101, bounds.insetBy(dx: 3, dy: 3))
+        let invalidRefreshes: [[[String: Any]]?] = [
+            nil, [dock, promoted, expected], [dock, normal, blocker, expected],
+            [movedDock, normal, expected], [demotedDock, normal, expected], [normal, dock, expected],
+            [dock, narrowedHit, expected], [dock, normal, expected, dock],
+            [dock, normal, expected, expected], [dock, normal, stackRow(target.id, target.pid, bounds, alpha: 0)],
+        ]
+        for fresh in invalidRefreshes {
+            try rejects("window_occluded") {
+                try verify([dock, normal], refresh: { _ in fresh }) { _ in normalID }
+            }
+        }
+        var probeCount = 0, refreshCount = 0
+        try verify([dock, normal], refresh: { stack in
+            refreshCount += 1
+            return probeCount == 5 ? stack : nil
+        }) { _ in
+            probeCount += 1
+            return normalID
+        }
+        try expect(probeCount == 5 && refreshCount == 1, "Dock revalidation uses every recorded hit after probing")
+        var refreshed = false, dockChecks = 0, dockRechecks = 0
+        try rejects("window_occluded") {
+            try verify([dock], refresh: { stack in
+                refreshed = true
+                return stack
+            }, trustedDock: { row in
+                dockChecks += 1
+                guard let recheck = verifyDock(row) else { return nil }
+                return {
+                    dockRechecks += 1
+                    return recheck() && !refreshed
+                }
+            }) { _ in target.id }
+        }
+        try expect(refreshed && dockChecks == 1 && dockRechecks == 1,
+                   "the refreshed stack rejects a changed Dock process after one trust check and one identity recheck")
+        let secondDock = stackRow(37, dockPID, display, layer: dockLevel, owner: "Dock")
+        var multiChecks = 0, multiRechecks = 0
+        try verify([dock, secondDock], trustedDock: { row in
+            multiChecks += 1
+            guard let recheck = verifyDock(row) else { return nil }
+            return {
+                multiRechecks += 1
+                return recheck()
+            }
+        }) { _ in target.id }
+        try expect(multiChecks == 1 && multiRechecks == 3,
+                   "multiple Dock windows for the same PID share one signing check per batch and recheck identity")
+        let dockMenu = stackRow(38, dockPID, display, layer: CGWindowLevelForKey(.popUpMenuWindow), owner: "Dock")
+        try rejects("window_occluded") {
+            try verify([dock, dockMenu]) { _ in target.id }
+        }
+        for fresh in [[expected], [normal, expected], [expected, normal]] {
+            try verify([dock, normal], refresh: { _ in fresh }) { _ in normalID }
+        }
+        let sameOwnerHit = stackRow(normalID, dockPID, bounds)
+        for fresh in [[normal, expected, normal], [sameOwnerHit, expected], [narrowedHit, expected]] {
+            try rejects("window_occluded") {
+                try verify([dock, normal], refresh: { _ in fresh }) { _ in normalID }
+            }
+        }
+        try verify([dock], refresh: { _ in [expected, dock] }) { _ in target.id }
+        let promotedSibling = stackRow(normalID, target.pid, bounds, layer: 1)
+        try rejects("window_occluded") {
+            try verify([dock, stackRow(normalID, target.pid, bounds)], at: point,
+                       refresh: { _ in [promotedSibling, expected] }) { _ in normalID }
+        }
+
+        let partial = WindowRow(id: target.id, pid: target.pid, bounds: bounds.offsetBy(dx: 160, dy: 0))
+        try verify([stackRow(dockID, dockPID, display.union(partial.bounds), layer: dockLevel)], target: partial) {
+            display.contains($0) ? partial.id : nil
+        }
+        let offscreenDisplay = display.offsetBy(dx: 300, dy: 0)
+        let offscreen = WindowRow(id: target.id, pid: target.pid, bounds: bounds.offsetBy(dx: 300, dy: 0))
+        try rejects("window_occluded") {
+            try verify([stackRow(dockID, dockPID, offscreenDisplay, layer: dockLevel)], target: offscreen) { _ in offscreen.id }
+        }
+
+        let secondary = display.offsetBy(dx: -260, dy: 0)
+        let spanning = WindowRow(id: target.id, pid: target.pid, bounds: CGRect(x: -120, y: 30, width: 200, height: 60))
+        let wideDock = stackRow(dockID, dockPID, display.union(secondary), layer: dockLevel)
+        let displays = [display, secondary]
+        var hits: [CGPoint] = []
+        try verify([wideDock], target: spanning, displays: displays) { probe in
+            hits.append(probe)
+            return displays.contains { $0.contains(probe) } ? spanning.id : nil
+        }
+        for screen in displays {
+            let rect = spanning.bounds.intersection(screen)
+            let probes = hits.filter { rect.contains($0) }
+            try expect(probes.count == 5 && probes.contains(CGPoint(x: rect.midX, y: rect.midY)),
+                       "each display intersection has its own center and edge probes")
+            try rejects("window_occluded") {
+                try verify([wideDock], target: spanning, displays: displays) { screen.contains($0) ? dockID : spanning.id }
+            }
+        }
+
+        let tinyX = CGFloat(1000).nextUp
+        let distantDisplay = CGRect(x: tinyX, y: 0, width: 100, height: 120)
+        let wideBounds = CGRect(x: bounds.minX, y: bounds.minY, width: tinyX.nextUp - bounds.minX, height: bounds.height)
+        let tiny = wideBounds.intersection(distantDisplay)
+        try expect(tiny.width == tinyX.ulp && !tiny.contains(CGPoint(x: tiny.midX, y: tiny.midY)),
+                   "the second display overlaps by one ULP and its midpoint rounds outside")
+        let wideTarget = WindowRow(id: target.id, pid: target.pid, bounds: wideBounds)
+        let distantDock = stackRow(dockID, dockPID, display.union(distantDisplay), layer: dockLevel)
+        try verify([distantDock], target: wideTarget, displays: [display]) { _ in target.id }
+        try rejects("window_occluded") {
+            try verify([distantDock], target: wideTarget, displays: [display, distantDisplay]) { _ in target.id }
+        }
+    }
+
     private func input() throws {
         let bounds = CGRect(x: -200, y: 50, width: 120, height: 100)
         let point = CGPoint(x: -190, y: 70)
@@ -385,30 +653,25 @@ final class SelfTest {
 
         let pid: pid_t = getpid() == 42 ? 43 : 42
         let target = WindowRow(id: 7, pid: pid, bounds: bounds)
-        func row(_ id: CGWindowID, _ pid: pid_t, _ bounds: CGRect, layer: Int32 = 0,
-                 owner: String = "Other App", alpha: Double = 1) -> [String: Any] {
-            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid,
-             kCGWindowLayer as String: layer, kCGWindowBounds as String: bounds.dictionaryRepresentation,
-             kCGWindowOwnerName as String: owner, kCGWindowAlpha as String: alpha]
-        }
-        let expected = row(target.id, pid, bounds)
-        let helper = row(8, getpid(), bounds)
-        let adjacent = row(9, pid, CGRect(x: -140, y: 50, width: 50, height: 100))
-        let cursor = row(10, 99, bounds, layer: CGWindowLevelForKey(.cursorWindow), owner: "Window Server")
-        let document = row(11, pid, bounds)
-        let popup = row(12, pid, bounds, layer: 1)
-        let foreignPopup = row(13, getpid(), bounds, layer: 1)
+        let expected = stackRow(target.id, pid, bounds)
+        let helper = stackRow(8, getpid(), bounds)
+        let adjacent = stackRow(9, pid, CGRect(x: -140, y: 50, width: 50, height: 100))
+        let cursor = stackRow(10, 99, bounds, layer: CGWindowLevelForKey(.cursorWindow), owner: "Window Server")
+        let document = stackRow(11, pid, bounds)
+        let popup = stackRow(12, pid, bounds, layer: 1)
+        let foreignPopup = stackRow(13, getpid(), bounds, layer: 1)
         let highLayer = CGWindowLevelForKey(.screenSaverWindow) + 100
-        let highOverlay = row(14, 97, bounds, layer: highLayer)
-        let highOverlayAway = row(15, 97, bounds.offsetBy(dx: 400, dy: 0), layer: highLayer)
-        var remoteOverlay = row(16, 97, bounds.insetBy(dx: -200, dy: -200), layer: CGWindowLevelForKey(.maximumWindow))
+        let highOverlay = stackRow(14, 97, bounds, layer: highLayer)
+        let highOverlayAway = stackRow(15, 97, bounds.offsetBy(dx: 400, dy: 0), layer: highLayer)
+        var remoteOverlay = stackRow(16, 97, bounds.insetBy(dx: -200, dy: -200), layer: CGWindowLevelForKey(.maximumWindow))
         remoteOverlay[kCGWindowSharingState as String] = 0
         func verify(_ rows: [[String: Any]], at point: CGPoint? = nil, target: WindowRow = target,
-                    verified: Bool = true, hit: (CGPoint) -> Bool = { _ in false }) throws {
-            try WindowInput.verifyStack(rows, target: target, point: point, isWindowServer: { $0 == 99 },
+                    verified: Bool = true, hit: (CGPoint) -> CGWindowID? = { _ in nil }) throws {
+            try WindowInput.verifyStack(rows, target: target, point: point, refreshRows: { nil },
+                                        isWindowServer: { $0 == 99 },
                                         trustedOverlay: { row in
                 TrustedRemoteOverlay.matches(row) { verified && $0 == 97 ? Self.verifiedRemoteSigning : nil }
-            }, hitsTarget: hit)
+            }, windowHit: hit)
         }
         try verify([cursor, adjacent, expected, helper], at: point)
         try verify([expected, adjacent, helper])
@@ -419,26 +682,30 @@ final class SelfTest {
         }
         try expect((try? verify([highOverlayAway, expected], at: point)) != nil,
                    "a high overlay outside the target does not block input")
-        try expect((try? verify([remoteOverlay, expected], at: point, hit: { $0 == point })) != nil,
+        try expect((try? verify([remoteOverlay, expected], at: point, hit: { $0 == point ? target.id : nil })) != nil,
                    "a private full-screen remote overlay allows a pointer hit on the bound window")
-        try expect((try? verify([remoteOverlay, expected], hit: { $0 == CGPoint(x: bounds.midX, y: bounds.midY) })) != nil,
+        try expect((try? verify([remoteOverlay, expected], hit: {
+            $0 == CGPoint(x: bounds.midX, y: bounds.midY) ? target.id : nil
+        })) != nil,
                    "keyboard input can use a verified pass-through point in the overlap")
         try rejects("window_occluded") { try verify([remoteOverlay, expected], at: point) }
-        try rejects("window_occluded") { try verify([remoteOverlay, expected], at: point, verified: false, hit: { _ in true }) }
-        try rejects("window_occluded") { try verify([remoteOverlay, expected], verified: false, hit: { _ in true }) }
+        try rejects("window_occluded") { try verify([remoteOverlay, expected], at: point, verified: false, hit: { _ in target.id }) }
+        try rejects("window_occluded") { try verify([remoteOverlay, expected], verified: false, hit: { _ in target.id }) }
         var shareableOverlay = remoteOverlay
         shareableOverlay[kCGWindowSharingState as String] = 1
-        try rejects("window_occluded") { try verify([shareableOverlay, expected], at: point, hit: { _ in true }) }
-        try rejects("window_occluded") { try verify([row(17, pid, bounds, layer: highLayer), expected], hit: { _ in true }) }
-        try verify([remoteOverlay, helper, expected], at: point, hit: { _ in true })
+        try rejects("window_occluded") { try verify([shareableOverlay, expected], at: point, hit: { _ in target.id }) }
+        try rejects("window_occluded") { try verify([stackRow(17, pid, bounds, layer: highLayer), expected], hit: { _ in target.id }) }
+        try verify([remoteOverlay, helper, expected], at: point, hit: { _ in target.id })
+        try rejects("window_occluded") { try verify([remoteOverlay, helper, expected], at: point, hit: { _ in 8 }) }
+        try rejects("window_occluded") { try verify([remoteOverlay, helper, expected], hit: { _ in 8 }) }
         try verify([helper, document, expected], at: point)
         try verify([helper, document, popup, expected])
         try rejects("window_occluded") { try verify([popup, expected], at: point) }
         try rejects("window_unavailable") { try verify([adjacent], at: point) }
         try rejects("window_unavailable") { try verify([expected, expected], at: point) }
-        try rejects("window_unavailable") { try verify([row(7, getpid(), bounds)], at: point) }
-        try rejects("window_unavailable") { try verify([row(7, pid, bounds, alpha: 0)], at: point) }
-        try rejects("window_unavailable") { try verify([row(7, pid, bounds.offsetBy(dx: 2, dy: 0))], at: point) }
+        try rejects("window_unavailable") { try verify([stackRow(7, getpid(), bounds)], at: point) }
+        try rejects("window_unavailable") { try verify([stackRow(7, pid, bounds, alpha: 0)], at: point) }
+        try rejects("window_unavailable") { try verify([stackRow(7, pid, bounds.offsetBy(dx: 2, dy: 0))], at: point) }
         try rejects("window_unavailable") { try verify([helper], at: point, target: WindowRow(id: 8, pid: getpid(), bounds: bounds)) }
 
         func action(_ name: String, _ args: [String: Any]) throws -> WindowInput {

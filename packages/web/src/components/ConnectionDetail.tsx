@@ -95,7 +95,6 @@ export function ConnectionDetailBody({
     </div>
   );
 
-  // A single-slot connection renders its slot bare — the dialog is the card.
   return card.slots.length === 1 ? <SoleSlotScope>{body}</SoleSlotScope> : body;
 }
 

@@ -135,7 +135,12 @@ const PAIRINGS: Pairing[] = [
   { fg: "muted-foreground", bg: "surface-elevated", min: AA_TEXT, why: "menu section labels" },
   { fg: "muted-foreground", bg: "surface-muted", min: AA_TEXT, why: "Badge muted label" },
   { fg: "muted-foreground", bg: "muted", min: AA_TEXT, why: "Avatar fallback initials" },
-  { fg: "surface-muted-foreground", bg: "surface-muted", min: AA_TEXT, why: "declared partner" },
+  {
+    fg: "surface-muted-foreground",
+    bg: "surface-muted",
+    min: AA_TEXT,
+    why: "declared partners used by the account-type Badge",
+  },
 
   // The third text tier. Not decorative: it is the resting state of the
   // sidebar's interactive rows, which swap to `foreground` only on hover.

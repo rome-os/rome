@@ -23,6 +23,7 @@ beforeAll(async () => {
 afterEach(async () => {
   cleanup();
   rs.restoreAllMocks();
+  rs.unstubAllGlobals();
   if (i18n.language !== "en") {
     await i18n.changeLanguage("en");
   }
@@ -198,6 +199,37 @@ describe("ChannelConnectCard — shared frame", () => {
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 
+  it("shows the channel account photo once it loads", () => {
+    stubFetch();
+    const avatarUrl = "https://example.com/rome-helper.png";
+    const image = new window.Image();
+    rs.stubGlobal("Image", function () {
+      return image;
+    });
+
+    const { container } = renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord}
+        slot={{
+          ...connected("bot", "@rome_helper"),
+          accountType: "bot",
+          display: { displayName: null, handle: "@rome_helper", email: null, avatarUrl },
+        }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    const avatar = container.querySelector("[data-slot=avatar]");
+    expect(avatar?.querySelector("[data-slot=avatar-fallback] svg.lucide-bot")).toBeTruthy();
+    fireEvent.load(image);
+
+    const photo = avatar?.querySelector("img[data-slot=avatar-image]");
+    expect(photo?.getAttribute("src")).toBe(avatarUrl);
+    expect(photo?.getAttribute("alt")).toBe("");
+    expect(avatar?.querySelector("[data-slot=avatar-fallback]")).toBeNull();
+  });
+
   it("starts the setup through the generic route, then submits the pasted token", async () => {
     const fetchMock = stubFetch();
     const onRefresh = rs.fn();
@@ -342,6 +374,25 @@ describe("ChannelConnectCard — config variations", () => {
       />,
     );
     expect(screen.getByText("Telegram user")).toBeTruthy();
+  });
+
+  it("uses the unnamed disconnect confirm title when a slot falls back to an app name", () => {
+    stubFetch();
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord_app}
+        slot={{ ...connected("bot", null), state: "broken", link: "own_account" }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("Rome")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Disconnect this account?")).toBeTruthy();
+    expect(within(dialog).queryByText("Disconnect Rome?")).toBeNull();
   });
 });
 

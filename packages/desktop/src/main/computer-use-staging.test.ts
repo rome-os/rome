@@ -32,6 +32,7 @@ const verifyArgs = ["--verify", "--deep", "--strict", `-R=${RELEASE_SIGNING_REQU
 const binary = "Contents/MacOS/RomeComputerUse";
 const plist = "Contents/Info.plist";
 const icon = "Contents/Resources/icon.icns";
+const assets = "Contents/Resources/Assets.car";
 const hash = "a".repeat(40);
 const version = { CFBundleVersion: "1", CFBundleShortVersionString: "1.0" };
 let home: string;
@@ -44,6 +45,7 @@ async function bundle(path: string, signature = hash, info = version) {
   await fs.mkdir(join(path, "Contents/Resources"), { mode: 0o700 });
   await fs.writeFile(join(path, binary), signature, { mode: 0o700 });
   await fs.writeFile(join(path, icon), "icon", { mode: 0o600 });
+  await fs.writeFile(join(path, assets), "BOMStore", { mode: 0o600 });
   await fs.writeFile(join(path, plist), JSON.stringify(info), { mode: 0o600 });
 }
 
@@ -115,10 +117,12 @@ it("stages into ~/.rome-computer-use, coalesces calls, repairs modes on cache hi
   await expect(
     Promise.all([stageComputerUseHelper(install), stageComputerUseHelper(install)]),
   ).resolves.toEqual([true, true]);
+  expect((await fs.lstat(join(stagedPath, assets))).mode & 0o777).toBe(0o644);
 
   const original = await fs.stat(stagedPath);
   await fs.chmod(stagedPath, 0o700);
   await fs.chmod(join(stagedPath, icon), 0o600);
+  await fs.chmod(join(stagedPath, assets), 0o600);
   await expect(stageComputerUseHelper(install)).resolves.toBe(true);
   expect((await fs.stat(stagedPath)).ino).toBe(original.ino);
 
@@ -139,6 +143,7 @@ it("stages into ~/.rome-computer-use, coalesces calls, repairs modes on cache hi
   expect((await fs.lstat(stagedPath)).mode & 0o777).toBe(0o755);
   expect((await fs.lstat(join(stagedPath, plist))).mode & 0o777).toBe(0o644);
   expect((await fs.lstat(join(stagedPath, icon))).mode & 0o777).toBe(0o644);
+  expect((await fs.lstat(join(stagedPath, assets))).mode & 0o777).toBe(0o644);
   expect((await fs.readdir(parent)).sort()).toEqual([APP_NAME, "unrelated"]);
 
   // Shared private ~/.rome state must remain completely untouched.
@@ -147,6 +152,14 @@ it("stages into ~/.rome-computer-use, coalesces calls, repairs modes on cache hi
   expect((await fs.lstat(profileDir)).mode & 0o777).toBe(0o755);
   expect(options.log.warn).not.toHaveBeenCalled();
   expect(options.log.error).not.toHaveBeenCalled();
+});
+
+it("stages a legacy helper without Assets.car and makes icon.icns readable", async () => {
+  await fs.unlink(join(templatePath, assets));
+
+  await expect(stageComputerUseHelper(fixture())).resolves.toBe(true);
+
+  expect((await fs.lstat(join(stagedPath, icon))).mode & 0o777).toBe(0o644);
 });
 
 it.each([
