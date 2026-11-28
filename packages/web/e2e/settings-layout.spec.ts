@@ -71,6 +71,28 @@ for (const width of [390, 1440]) {
   });
 }
 
+for (const width of [320, 390]) {
+  test.describe(`Connections on a ${width}px touch viewport`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: true });
+
+    test("connected account actions fit the summary", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
+      await page.goto("/settings/connections/github");
+      const dialog = page.getByRole("dialog", { name: "Settings" });
+      const summary = dialog.locator('[data-slot="card"]').filter({ hasText: "Rome Demo" });
+      await expect(summary.getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
+      await expect(summary.getByRole("button", { name: "Disconnect", exact: true })).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      expect(
+        await summary.evaluate((card) => card.scrollWidth - card.clientWidth),
+      ).toBeLessThanOrEqual(1);
+      const bounds = await summary.boundingBox();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+    });
+  });
+}
+
 test("A Connections card opens its detail inside Settings, and Escape returns to the card", async ({
   page,
 }) => {

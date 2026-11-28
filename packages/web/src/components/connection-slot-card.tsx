@@ -1,6 +1,8 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Lock } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { slotCardCopy } from "@/lib/connection-capability-copy";
 import type { ConnectionSlot } from "@/lib/connection-cards";
@@ -28,24 +30,14 @@ import type { ConnectionSlot } from "@/lib/connection-cards";
  * node, and the ceremony as props/children. Per-service agents only supply those
  * pieces — they never restyle the frame.
  *
- * When a connection has exactly ONE slot, nesting a full card inside the dialog
- * reads as chrome-on-chrome: the dialog header already carries the brand badge
- * and the service name, so the inner card's border, icon, and (while
- * unconnected) title just repeat it. {@link SoleSlotScope} marks that case: the
- * body wraps its single slot in the scope and the card renders "bare" — no
- * border box, no icon, and no unconnected title or setup subtitle (the ceremony
- * below carries the how-to). Once connected the header row returns (sans icon)
- * because it now carries real information: the live identity, any identity
- * detail, and the Disconnect action. The scope lives here (not a prop) so
- * per-service cards
- * stay frame-agnostic — the decision belongs to the body that knows the slot
- * count, and multi-slot connections (Telegram) keep the full card frame.
+ * {@link SoleSlotScope} lets the connection heading carry the brand and service
+ * during setup. Connected single slots frame only the account summary so their
+ * capabilities and setup controls can use the full pane below it.
  */
 
 const SoleSlotContext = createContext(false);
 
-/** Wrap a connection body that renders exactly one slot: the slot card inside
-    drops its card chrome (border, icon, unconnected title). */
+/** Lets a single slot use the pane for setup and frame its connected account summary. */
 export function SoleSlotScope({ children }: { children: ReactNode }) {
   return <SoleSlotContext.Provider value={true}>{children}</SoleSlotContext.Provider>;
 }
@@ -122,7 +114,9 @@ export function ConnectionSlotCard({
   // the slot's descriptor in a framed multi-slot card. A bare card drops it too:
   // the ceremony instructions right below say the same thing in more detail.
   const subtitle = connected
-    ? connectedSubtitle && <p className="text-ui text-muted-foreground">{connectedSubtitle}</p>
+    ? connectedSubtitle && (
+        <p className="text-ui text-muted-foreground wrap-anywhere">{connectedSubtitle}</p>
+      )
     : copy.subtitle &&
       !bare && (
         <p className="text-ui text-muted-foreground">
@@ -131,6 +125,33 @@ export function ConnectionSlotCard({
       );
 
   const headingRole = connected ? "connected" : role;
+  const accountType = connected ? slot.accountType : undefined;
+  const header = (title || subtitle || accountType || action) && (
+    <div className={cn("flex items-start gap-3", connected && "flex-wrap")}>
+      <div className={cn("flex min-w-0 items-start gap-3", connected ? "grow basis-48" : "flex-1")}>
+        {(!bare || connected) && icon && <div className="mt-1 shrink-0">{icon}</div>}
+        <div className="min-w-0 flex-1 space-y-1">
+          {connected ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {title && <p className="min-w-0 text-ui text-foreground wrap-anywhere">{title}</p>}
+              {accountType && (
+                <Badge
+                  variant="muted"
+                  className="shrink-0 text-surface-muted-foreground whitespace-nowrap"
+                >
+                  {t(`connections.accountTypes.${accountType}`)}
+                </Badge>
+              )}
+            </div>
+          ) : (
+            title && <p className="truncate text-ui text-foreground">{title}</p>
+          )}
+          {subtitle}
+        </div>
+      </div>
+      {action && <div className={connected ? "ml-auto max-w-full" : "shrink-0"}>{action}</div>}
+    </div>
+  );
 
   return (
     <section
@@ -140,16 +161,7 @@ export function ConnectionSlotCard({
         !bare && (connected ? "border-border" : "border-dashed border-border"),
       )}
     >
-      {(title || subtitle || action) && (
-        <div className="flex items-start gap-3">
-          {!bare && <div className="mt-1 shrink-0">{icon}</div>}
-          <div className="min-w-0 flex-1 space-y-1">
-            {title && <p className="truncate text-ui text-foreground">{title}</p>}
-            {subtitle}
-          </div>
-          {action && <div className="shrink-0">{action}</div>}
-        </div>
-      )}
+      {bare && connected && header ? <Card className="w-full max-w-md p-4">{header}</Card> : header}
 
       {!plain && copy.bullets.length > 0 && (
         <div className="space-y-2 text-ui text-foreground">

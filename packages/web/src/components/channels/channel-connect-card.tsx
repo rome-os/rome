@@ -12,7 +12,7 @@ import {
   type SetupRenderProps,
 } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
-import type { ConnectionSlot } from "@/lib/connection-cards";
+import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { revokeConnectionGrant } from "@/lib/connections-api";
 import {
   DiscordServersSection,
@@ -156,6 +156,7 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   discord_app: {
     service: "discord_app",
     defaultGrant: "bot",
+    identityFallbackKey: "common:appName",
     connectedSection: DiscordServersSection,
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
@@ -304,7 +305,7 @@ export function ChannelConnectCard({
   ) : undefined;
   const disconnectAction =
     broken && !activeSetup ? (
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button size="sm" onClick={() => setup.start(true)} disabled={setup.busy}>
           {setup.busy ? t("common.connecting") : t("channels.reconnect")}
         </Button>
@@ -318,7 +319,7 @@ export function ChannelConnectCard({
     ? (slot.identity ?? (config.identityFallbackKey ? t(config.identityFallbackKey) : null))
     : null;
 
-  // A card with its own connected view draws the account and its action itself.
+  // The connected view supplies its own Disconnect action.
   const ownView = Boolean(config.connectedSection) && connected && !broken;
 
   const setupRenderer = activeSetup ? (
@@ -340,7 +341,8 @@ export function ChannelConnectCard({
       state={connected ? "connected" : "unconnected"}
       role={role}
       icon={config.icon ?? <ConnectionBrandBadge connection={config.service} />}
-      identityTitle={ownView ? null : identityTitle}
+      identityTitle={identityTitle}
+      connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
       action={ownView ? undefined : disconnectAction}
       plain={Boolean(config.connectedSection)}
     >

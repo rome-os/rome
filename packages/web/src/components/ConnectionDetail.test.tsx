@@ -156,6 +156,9 @@ describe("ConnectionDetailBody — Telegram reference (bot slot)", () => {
 
     // Identity is the card title.
     expect(screen.getByText("@fujian_helper_bot")).toBeTruthy();
+    const summary = screen.getByText("Bot").closest("[data-slot=card]");
+    expect(summary?.classList.contains("max-w-md")).toBe(true);
+    expect(summary?.contains(screen.getByText("@fujian_helper_bot"))).toBe(true);
     // Connected heading + ✓ bullets, with the interpolated identity.
     expect(screen.getByText("This connection lets your agent")).toBeTruthy();
     expect(screen.getByText("Reply when people message @fujian_helper_bot")).toBeTruthy();
@@ -236,9 +239,16 @@ describe("ConnectionDetailBody — Telegram reference (personal-account slot)", 
   it("connected session: the account name is the title with a Disconnect, and ✓ bullets", () => {
     // The account identity is the grant profile's folded display (with no
     // bespoke status route); the login secrets never cross to the client.
-    renderBody(withSession("authorized", { displayName: "Ada" }));
+    renderBody(withSession("authorized", { displayName: "Ada", handle: "@ada" }));
 
     expect(screen.getByText("Ada")).toBeTruthy();
+    const botFrame = screen.getByText("@mybot").closest("section");
+    const personalFrame = screen.getByText("Ada").closest("section");
+    expect(screen.getByText("@ada").closest("section")).toBe(personalFrame);
+    expect(screen.getByText("Bot").closest(".border-border")).toBe(botFrame);
+    expect(screen.getByText("Personal account").closest(".border-border")).toBe(personalFrame);
+    expect(botFrame?.querySelector("[data-slot=card]")).toBeNull();
+    expect(personalFrame?.querySelector("[data-slot=card]")).toBeNull();
     // Two Disconnect buttons now (bot + session); the session card shows ✓ bullets.
     expect(screen.getAllByRole("button", { name: "Disconnect" }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Read and summarize your chats and groups")).toBeTruthy();
@@ -426,6 +436,24 @@ describe("ConnectionDetailBody — accounts", () => {
     const result = render(tree(card));
     return { ...result, rerenderCard: (next: ConnectionCard) => result.rerender(tree(next)) };
   }
+
+  it.each([
+    "cli_a1b2c3",
+    "Ops Bot",
+  ])("shows a Feishu handle of %s only when distinct from the title", (handle) => {
+    renderBody(
+      cardFor(
+        [feishu({ display: { app: grantDisplay({ displayName: "Ops Bot", handle }) } })],
+        "feishu",
+      ),
+    );
+
+    const summary = screen.getByText("Ops Bot").closest("[data-slot=card]");
+    expect(summary).toBeTruthy();
+    if (handle !== "Ops Bot") {
+      expect(summary?.contains(screen.getByText(handle))).toBe(true);
+    }
+  });
 
   it("shows the account's agent, read-only", () => {
     renderAccountBody(cardFor([feishu({ agent: "sales:agent" })], "feishu"));

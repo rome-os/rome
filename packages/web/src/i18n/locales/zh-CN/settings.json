@@ -156,6 +156,14 @@
     "composio": {
       "unavailable": "此主机上无法使用 Composio。"
     },
+    "accountTypes": {
+      "bot": "机器人",
+      "officialApp": "官方应用",
+      "personal": "个人账号",
+      "agentInbox": "Agent 邮箱",
+      "store": "店铺",
+      "agent": "Agent"
+    },
     "cards": {
       "telegram": {
         "bot": {

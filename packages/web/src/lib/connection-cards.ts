@@ -33,6 +33,38 @@ import type { ChatSettingField } from "@rome/api-types/chat-settings";
 /** The copy key a slot renders under (`connections.cards.<service>.<key>`). */
 export type SlotKey = "bot" | "session" | "user";
 
+export type ConnectionAccountType =
+  | "bot"
+  | "officialApp"
+  | "personal"
+  | "agentInbox"
+  | "store"
+  | "agent";
+
+const ACCOUNT_TYPE_BY_GRANT: Partial<Record<string, ConnectionAccountType>> = {
+  "telegram.bot": "bot",
+  "discord.bot": "bot",
+  "feishu.app": "bot",
+  "discord_app.bot": "officialApp",
+  "slack_app.bot": "officialApp",
+  "telegram_user.session": "personal",
+  "whatsapp.session": "personal",
+  "linkedin.session": "personal",
+  "github.user": "personal",
+  "google.user": "personal",
+  "microsoft.user": "personal",
+  "email.inbox": "agentInbox",
+  "shopify.store": "store",
+  "agents.cloud": "agent",
+};
+
+export function connectionAccountType(
+  connectionKind: string,
+  grant: string | null,
+): ConnectionAccountType | undefined {
+  return grant ? ACCOUNT_TYPE_BY_GRANT[`${connectionKind}.${grant}`] : undefined;
+}
+
 /** One independently-connectable credential on a card, in registry vocabulary. */
 export interface ConnectionSlot {
   key: SlotKey;
@@ -42,6 +74,7 @@ export interface ConnectionSlot {
   /** The registry grant name this slot revokes (`DELETE
    *  /api/connections/:id/grants/:grant`); null for zero-grant services. */
   grant: string | null;
+  accountType?: ConnectionAccountType;
   /** The backing connection's state: null while it gives Rome no access. */
   state: ConnectionState | null;
   display: GrantDisplay | null;
@@ -160,6 +193,15 @@ function foldIdentity(display: GrantDisplay | null): string | null {
   return display?.displayName || display?.handle || display?.email || null;
 }
 
+export function connectionIdentitySubtitle(
+  display: GrantDisplay | null,
+  title: string | null,
+): string | undefined {
+  return [display?.email, display?.handle].find(
+    (value): value is string => !!value && value !== title,
+  );
+}
+
 function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
   return Object.keys(connection.grants).map((grant) => {
     const display = connection.display[grant] ?? null;
@@ -167,6 +209,7 @@ function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
       key: key ?? slotKeyFor(connection.connectionKind, grant),
       connectionId: connection.id,
       grant,
+      accountType: connectionAccountType(connection.connectionKind, grant),
       state: connection.state,
       display,
       identity: foldIdentity(display),

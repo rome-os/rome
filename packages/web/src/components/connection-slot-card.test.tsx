@@ -8,20 +8,25 @@ import {
   SlotCeremonyFrame,
   SoleSlotScope,
 } from "@/components/connection-slot-card";
-import type { ConnectionSlot } from "@/lib/connection-cards";
+import type { ConnectionAccountType, ConnectionSlot } from "@/lib/connection-cards";
 import type { GrantState } from "@/lib/connections-api";
+import { stateOfGrants } from "@/test/connection-state";
 
 const slot = (
   key: ConnectionSlot["key"],
   state: GrantState,
   identity: string | null = null,
+  accountType?: ConnectionAccountType,
 ): ConnectionSlot => ({
   key,
   connectionId: "conn-1",
   grant: key === "session" ? "session" : "bot",
-  state,
+  state: stateOfGrants({ [key]: state }),
+  accountType,
   display: null,
   identity,
+  activeSetupCid: null,
+  link: null,
 });
 
 afterEach(() => {
@@ -33,7 +38,7 @@ describe("ConnectionSlotCard", () => {
     const { container } = render(
       <ConnectionSlotCard
         service="telegram"
-        slot={slot("bot", "authorized", "@fujian_helper_bot")}
+        slot={slot("bot", "authorized", "@fujian_helper_bot", "bot")}
         state="connected"
         role="primary"
         icon={<span data-testid="icon" />}
@@ -57,6 +62,8 @@ describe("ConnectionSlotCard", () => {
     // Solid (non-dashed) border for a held credential.
     const section = container.querySelector("section");
     expect(section?.className).toContain("border-border");
+    expect(screen.getByText("Bot").closest(".border-border")).toBe(section);
+    expect(section?.querySelector(".border-border")).toBeNull();
     expect(section?.className).not.toContain("border-dashed");
   });
 
@@ -151,7 +158,7 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
       <SoleSlotScope>
         <ConnectionSlotCard
           service="telegram"
-          slot={slot("bot", "unauthorized")}
+          slot={slot("bot", "unauthorized", null, "bot")}
           state="unconnected"
           role="primary"
           icon={<span data-testid="icon" />}
@@ -168,6 +175,7 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
     const section = container.querySelector("section");
     expect(section?.className).not.toContain("border");
     expect(screen.queryByTestId("icon")).toBeNull();
+    expect(screen.queryByText("Bot")).toBeNull();
     expect(screen.queryByText("Your agent's Telegram account")).toBeNull();
     expect(screen.queryByText("Create the account with @BotFather.")).toBeNull();
     // Bullets and ceremony are unchanged.
@@ -175,12 +183,12 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
     expect(screen.getByTestId("ceremony")).toBeTruthy();
   });
 
-  it("connected: the header row returns (sans icon) with identity and action", () => {
+  it("connected: the compact card contains the leading icon, identity, badge and action", () => {
     render(
       <SoleSlotScope>
         <ConnectionSlotCard
           service="whatsapp"
-          slot={slot("bot", "authorized", "rome_user")}
+          slot={slot("bot", "authorized", "rome_user", "personal")}
           state="connected"
           role="primary"
           icon={<span data-testid="icon" />}
@@ -190,11 +198,18 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
       </SoleSlotScope>,
     );
 
-    expect(screen.queryByTestId("icon")).toBeNull();
-    expect(screen.getByText("rome_user")).toBeTruthy();
+    const summary = screen.getByText("rome_user").closest("[data-slot=card]");
+    expect(summary?.classList.contains("w-full")).toBe(true);
+    expect(summary?.classList.contains("max-w-md")).toBe(true);
+    expect(summary?.contains(screen.getByTestId("icon"))).toBe(true);
+    const badge = screen.getByText("Personal account");
+    expect(summary?.contains(badge)).toBe(true);
+    expect(badge.classList.contains("text-surface-muted-foreground")).toBe(true);
+    expect(badge.classList.contains("bg-surface-muted")).toBe(true);
+    expect(badge.classList.contains("text-muted-foreground")).toBe(false);
     expect(screen.queryByText("Connected")).toBeNull();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
-    expect(screen.getByText("This connection lets your agent")).toBeTruthy();
+    expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
+    expect(summary?.contains(screen.getByText("This connection lets your agent"))).toBe(false);
   });
 
   it("outside the scope the full card frame is unchanged", () => {
@@ -211,6 +226,41 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
     expect(container.querySelector("section")?.className).toContain("border-dashed");
     expect(screen.getByTestId("icon")).toBeTruthy();
     expect(screen.getByText("Your WhatsApp")).toBeTruthy();
+  });
+
+  it("lets a broken slot's long identity and action group wrap independently", () => {
+    const identity = `${"account".repeat(12)}@example.com`;
+    render(
+      <SoleSlotScope>
+        <ConnectionSlotCard
+          service="email"
+          slot={slot("bot", "degraded", identity, "agentInbox")}
+          state="connected"
+          role="primary"
+          icon={<span />}
+          identityTitle={identity}
+          action={
+            <>
+              <button type="button">Reconnect</button>
+              <button type="button">Disconnect</button>
+            </>
+          }
+        >
+          <SlotCeremonyFrame>Reconnect setup</SlotCeremonyFrame>
+        </ConnectionSlotCard>
+      </SoleSlotScope>,
+    );
+
+    const title = screen.getByText(identity);
+    const summary = title.closest("[data-slot=card]");
+    const badge = screen.getByText("Agent inbox");
+    const actionGroup = screen.getByRole("button", { name: "Reconnect" }).parentElement;
+    expect(title.classList.contains("wrap-anywhere")).toBe(true);
+    expect(badge.classList.contains("shrink-0")).toBe(true);
+    expect(actionGroup?.parentElement?.classList.contains("flex-wrap")).toBe(true);
+    expect(actionGroup?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
+    expect(summary?.contains(actionGroup)).toBe(true);
+    expect(summary?.contains(screen.getByText("Reconnect setup"))).toBe(false);
   });
 
   it("SlotCeremonyFrame wraps children in a bordered surface only inside SoleSlotScope", () => {

@@ -2,7 +2,10 @@
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
+import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
+import { SoleSlotScope } from "@/components/connection-slot-card";
 import { DiscordServersSection } from "@/components/connections/discord-servers-section";
+import type { ConnectionSlot } from "@/lib/connection-cards";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -42,6 +45,30 @@ function answering(handlers: Record<string, () => Response>) {
 const section = (onDisconnect = () => {}) =>
   render(<DiscordServersSection onDisconnect={onDisconnect} disconnecting={false} />);
 
+function officialApp(state: ConnectionSlot["state"], identity: string | null) {
+  const slot: ConnectionSlot = {
+    key: "bot",
+    connectionId: "discord-app-1",
+    grant: "bot",
+    accountType: "officialApp",
+    state,
+    identity,
+    display: null,
+    activeSetupCid: null,
+    link: null,
+  };
+  return render(
+    <SoleSlotScope>
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord_app}
+        slot={slot}
+        role="primary"
+        onRefresh={() => {}}
+      />
+    </SoleSlotScope>,
+  );
+}
+
 /** Opens the "…" menu of the tile named `name`. */
 async function openMenuOf(name: string) {
   const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
@@ -51,6 +78,37 @@ async function openMenuOf(name: string) {
 }
 
 describe("the servers Rome's Discord bot was added to", () => {
+  it.each([
+    ["Rome Assistant", "Rome Assistant"],
+    [null, "Rome"],
+  ])("shows the official app summary for identity %s above the server list", async (identity, title) => {
+    answering({
+      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
+    });
+    officialApp("working", identity);
+
+    const badge = screen.getByText("Official app");
+    const summary = badge.closest("[data-slot=card]");
+    expect(summary?.classList.contains("max-w-md")).toBe(true);
+    expect(summary?.contains(screen.getByText(title))).toBe(true);
+    expect(await screen.findByText("Ray's Lab")).toBeTruthy();
+    expect(screen.getByText("Direct messages enabled for Ray · @Rome in a channel.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /Disconnect/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
+  });
+
+  it("shows the official app badge and both actions when the connection is broken", () => {
+    const calls = answering({});
+    officialApp("broken", null);
+
+    const summary = screen.getByText("Official app").closest("[data-slot=card]");
+    expect(summary?.classList.contains("max-w-md")).toBe(true);
+    expect(summary?.contains(screen.getByText("Rome"))).toBe(true);
+    expect(summary?.contains(screen.getByRole("button", { name: "Reconnect" }))).toBe(true);
+    expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
+    expect(calls).not.toContain("GET /api/connections/discord-app/servers");
+  });
+
   it("lists servers and the people who enabled direct messages", async () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
