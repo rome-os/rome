@@ -76,7 +76,7 @@ export interface ChannelConnectConfig {
   copyService?: string;
   /** Custom renderer for the `presenting` setup state — Feishu's QR image. */
   renderPresenting?: ComponentType<SetupRenderProps>;
-  /** Header icon override; defaults to the service brand badge. */
+  /** Setup header icon override; defaults to the service brand badge. */
   icon?: ReactNode;
   /** Copy key for the connected title when the slot has no folded identity. */
   identityFallbackKey?: string;
@@ -340,7 +340,11 @@ export function ChannelConnectCard({
       slot={slot}
       state={connected ? "connected" : "unconnected"}
       role={role}
-      icon={config.icon ?? <ConnectionBrandBadge connection={config.service} />}
+      icon={
+        connected
+          ? undefined
+          : (config.icon ?? <ConnectionBrandBadge connection={config.service} />)
+      }
       identityTitle={identityTitle}
       connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
       action={ownView ? undefined : disconnectAction}

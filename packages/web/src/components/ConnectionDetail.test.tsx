@@ -192,6 +192,24 @@ describe("ConnectionDetailBody — Telegram reference (personal-account slot)", 
     );
   }
 
+  it("shows distinct neutral avatars for the connected Telegram bot and personal account", () => {
+    const { container } = renderBody(withSession("authorized", { displayName: "Ada" }));
+
+    for (const [identity, glyph] of [
+      ["@mybot", "bot"],
+      ["Ada", "user"],
+    ]) {
+      const frame = screen.getByText(identity).closest("section");
+      const avatar = frame?.querySelector("[data-slot=avatar]");
+      const fallback = avatar?.querySelector(
+        "[data-slot=avatar-fallback].rounded-full.bg-surface-muted.text-surface-muted-foreground",
+      );
+      expect(avatar?.classList.contains("size-9")).toBe(true);
+      expect(fallback?.querySelector(`svg.lucide-${glyph}`)).toBeTruthy();
+    }
+    expect(container.querySelector("div.h-9.w-9.rounded-8[aria-hidden=true]")).toBeNull();
+  });
+
   it("keeps the personal-account slot secondary when neither Telegram slot is connected", () => {
     const telegram = cardFor(
       [
@@ -332,6 +350,35 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
 });
 
 describe("ConnectionDetailBody — remaining channels", () => {
+  it.each([
+    "authorized",
+    "degraded",
+  ] as const)("shows the official app avatar for a %s Discord connection", async (state) => {
+    mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
+    const discord = cardFor(
+      [
+        connection({
+          connectionKind: "discord_app",
+          grants: { bot: state },
+          display: { bot: grantDisplay({ displayName: "Rome Discord" }) },
+        }),
+      ],
+      "discord_app",
+    );
+    renderBody(discord);
+
+    const summary = screen.getByText("Rome Discord").closest("[data-slot=card]");
+    expect(
+      summary?.querySelector("[data-slot=avatar-fallback] svg.lucide-app-window"),
+    ).toBeTruthy();
+    expect(summary?.querySelector("div.h-9.w-9.rounded-8[aria-hidden=true]")).toBeNull();
+    expect(
+      await screen.findByRole("button", {
+        name: state === "authorized" ? "Disconnect Discord" : "Disconnect",
+      }),
+    ).toBeTruthy();
+  });
+
   it("whatsapp: bot-slot card with its bullets and the generic setup entry point", () => {
     const whatsapp = cardFor(
       [connection({ connectionKind: "whatsapp", grants: { session: "unauthorized" } })],

@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
-import { afterEach, describe, expect, it } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@/i18n";
 import {
   AvailableToAddLabel,
@@ -30,10 +30,93 @@ const slot = (
 });
 
 afterEach(() => {
+  rs.unstubAllGlobals();
   cleanup();
 });
 
 describe("ConnectionSlotCard", () => {
+  it.each([
+    ["personal", "user"],
+    ["bot", "bot"],
+    ["officialApp", "app-window"],
+    ["agentInbox", "mail"],
+    ["store", "store"],
+    ["agent", "cpu"],
+    [undefined, "link2"],
+  ] as const)("uses a neutral connected avatar for account type %s", (accountType, glyph) => {
+    const { container } = render(
+      <ConnectionSlotCard
+        service="telegram"
+        slot={slot("bot", "authorized", "Rome", accountType)}
+        state="connected"
+        role="primary"
+        identityTitle="Rome"
+        icon={<span data-testid="setup-icon" />}
+      />,
+    );
+
+    const avatar = container.querySelector("[data-slot=avatar]");
+    const fallback = avatar?.querySelector("[data-slot=avatar-fallback]");
+    expect(avatar?.classList.contains("size-9")).toBe(true);
+    expect(fallback?.classList.contains("rounded-full")).toBe(true);
+    expect(fallback?.classList.contains("bg-surface-muted")).toBe(true);
+    expect(fallback?.classList.contains("text-surface-muted-foreground")).toBe(true);
+    expect(fallback?.classList.contains("bg-muted")).toBe(false);
+    expect(fallback?.classList.contains("text-muted-foreground")).toBe(false);
+    expect(fallback?.querySelector(`svg.lucide-${glyph}.size-4[aria-hidden="true"]`)).toBeTruthy();
+    expect(screen.queryByTestId("setup-icon")).toBeNull();
+  });
+
+  it.each([
+    null,
+    "",
+    "   ",
+  ] as const)("restores the fallback icon when a loaded avatarUrl changes to %j", (clearedUrl) => {
+    const avatarUrl = "https://example.com/avatar.png";
+    const image = new window.Image();
+    rs.stubGlobal("Image", function () {
+      return image;
+    });
+
+    const baseSlot = slot("bot", "authorized", "Rome", "personal");
+    const { container, rerender } = render(
+      <ConnectionSlotCard
+        service="github"
+        slot={{
+          ...baseSlot,
+          display: { displayName: "Rome", handle: "rome", email: null, avatarUrl },
+        }}
+        state="connected"
+        role="primary"
+        identityTitle="Rome"
+        icon={<span />}
+      />,
+    );
+
+    fireEvent.load(image);
+    expect(container.querySelector("img[data-slot=avatar-image]")).toBeTruthy();
+    expect(container.querySelector("[data-slot=avatar-fallback]")).toBeNull();
+
+    rerender(
+      <ConnectionSlotCard
+        service="github"
+        slot={{
+          ...baseSlot,
+          display: { displayName: "Rome", handle: "rome", email: null, avatarUrl: clearedUrl },
+        }}
+        state="connected"
+        role="primary"
+        identityTitle="Rome"
+        icon={<span />}
+      />,
+    );
+
+    expect(container.querySelector("img[data-slot=avatar-image]")).toBeNull();
+    expect(
+      container.querySelector("[data-slot=avatar-fallback] svg.lucide-user.size-4"),
+    ).toBeTruthy();
+  });
+
   it("connected slot: solid border, ✓ heading, identity title, and the action node", () => {
     const { container } = render(
       <ConnectionSlotCard
@@ -111,6 +194,21 @@ describe("ConnectionSlotCard", () => {
     ).toBeTruthy();
   });
 
+  it("keeps the caller's setup icon on an unconnected secondary slot", () => {
+    const { container } = render(
+      <ConnectionSlotCard
+        service="telegram"
+        slot={slot("session", "unauthorized", null, "personal")}
+        state="unconnected"
+        role="secondary"
+        icon={<span data-testid="setup-icon" />}
+      />,
+    );
+
+    expect(screen.getByTestId("setup-icon")).toBeTruthy();
+    expect(container.querySelector("[data-slot=avatar]")).toBeNull();
+  });
+
   it("renders the privacy lock box only for slots that warrant one", () => {
     const { rerender } = render(
       <ConnectionSlotCard
@@ -183,7 +281,7 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
     expect(screen.getByTestId("ceremony")).toBeTruthy();
   });
 
-  it("connected: the compact card contains the leading icon, identity, badge and action", () => {
+  it("connected: the compact card contains the leading account avatar, identity, badge and action", () => {
     render(
       <SoleSlotScope>
         <ConnectionSlotCard
@@ -201,7 +299,8 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
     const summary = screen.getByText("rome_user").closest("[data-slot=card]");
     expect(summary?.classList.contains("w-full")).toBe(true);
     expect(summary?.classList.contains("max-w-md")).toBe(true);
-    expect(summary?.contains(screen.getByTestId("icon"))).toBe(true);
+    expect(summary?.querySelector("[data-slot=avatar] svg.lucide-user")).toBeTruthy();
+    expect(screen.queryByTestId("icon")).toBeNull();
     const badge = screen.getByText("Personal account");
     expect(summary?.contains(badge)).toBe(true);
     expect(badge.classList.contains("text-surface-muted-foreground")).toBe(true);

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-slot-card";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
@@ -256,19 +255,10 @@ export function OAuthConnectionSection({
   }
 
   // Connected (working or broken): the account identity is the card
-  // title; avatar (when present) replaces the brand badge in the header. The
-  // handle/email becomes the connected subtitle when it adds information
+  // title. The handle/email becomes the subtitle when it adds information
   // beyond the title.
   const expired = slot.state === "broken";
   const accountLine = slot.identity ?? label;
-  const icon = slot.display?.avatarUrl ? (
-    <Avatar className="size-9">
-      <AvatarImage src={slot.display.avatarUrl} alt="" />
-      <AvatarFallback>{accountLine.slice(0, 1).toUpperCase()}</AvatarFallback>
-    </Avatar>
-  ) : (
-    <ConnectionBrandBadge connection={card.service} />
-  );
 
   const disconnectAction = (
     <Button
@@ -314,7 +304,6 @@ export function OAuthConnectionSection({
       slot={slot}
       state="connected"
       role={role}
-      icon={icon}
       identityTitle={accountLine}
       connectedSubtitle={connectionIdentitySubtitle(slot.display, accountLine)}
       action={

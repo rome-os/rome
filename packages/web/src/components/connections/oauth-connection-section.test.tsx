@@ -264,6 +264,35 @@ describe("OAuthConnectionSection", () => {
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
   });
 
+  it("shows the OAuth account photo once it loads", () => {
+    const avatarUrl = "https://example.com/ada.png";
+    const image = new window.Image();
+    rs.stubGlobal("Image", function () {
+      return image;
+    });
+
+    renderSection(
+      githubCard("authorized", {
+        display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl },
+      }),
+      { compact: true },
+    );
+
+    const avatar = screen
+      .getByText("Ada Lovelace")
+      .closest("[data-slot=card]")
+      ?.querySelector("[data-slot=avatar]");
+    expect(avatar?.querySelector("[data-slot=avatar-fallback] svg.lucide-user")).toBeTruthy();
+    expect(avatar?.querySelector("[data-slot=avatar-image]")).toBeNull();
+
+    fireEvent.load(image);
+
+    const photo = avatar?.querySelector("img[data-slot=avatar-image]");
+    expect(photo?.getAttribute("src")).toBe(avatarUrl);
+    expect(photo?.getAttribute("alt")).toBe("");
+    expect(avatar?.querySelector("[data-slot=avatar-fallback]")).toBeNull();
+  });
+
   it("Connect starts the setup and hands off to the broker redirect", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
