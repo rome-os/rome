@@ -325,6 +325,15 @@ input. Untrusted intersecting overlays block these actions even if they
 accept no clicks. AppKit can route an alert hit to its verified backing
 window while rendering the alert in a child window.
 
+Window input can also exempt the system Dock at the `.dockWindow` level.
+The helper checks the canonical `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`
+path and requires an `anchor apple` signature with the `com.apple.dock` identifier.
+At the pointer location or per-display keyboard probes, AppKit must hit
+the bound window, a normal window below the Dock, or—for keyboard input—an
+allowed window owned by the target app below the screen-saver level.
+After hit-testing, the helper refreshes the stack and rechecks the process
+identity if the Dock window remains present.
+
 Once clear, the dialog waits for a full 0.5 seconds of focus again. The
 helper checks focus, visibility, and eligibility again before approving.
 Periodic window visibility checks run in the background.
@@ -445,7 +454,8 @@ or `press`.
 
 Normal windows can overlap the bound window during input. Higher layers
 can still block dispatch, including menus at pointer coordinates.
-The system cursor is exempt for both kinds of input.
+The system cursor and verified click-through system Dock windows are exempt
+for both kinds of input.
 
 The helper sends the events to the verified PID. It checks each stage of a
 drag and each batch of up to 16 key pairs before dispatch. If a drag
