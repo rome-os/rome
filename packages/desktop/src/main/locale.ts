@@ -4,7 +4,6 @@ import { z } from "zod";
 import { handleFromInstance } from "./ipc-trust";
 
 export type DesktopLocale = "en" | "zh-Hans" | "zh-Hant" | "ja";
-export type AppLocaleSource = "explicit" | "legacy";
 
 export function parseDesktopLocale(tag: string): DesktopLocale | undefined {
   if (tag.length > 64 || !/^[a-zA-Z0-9]{1,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(tag)) return;
@@ -41,16 +40,9 @@ export function createDesktopLocale(app: {
     return "en";
   };
 
-  const setAppPreference = (tag: string | null, source: AppLocaleSource = "explicit") => {
+  const setAppPreference = (tag: string | null) => {
     const previous = resolve();
-    let next = tag === null ? undefined : parseDesktopLocale(tag);
-    if (source === "legacy" && next) {
-      // A legacy match for Rome Web's OS fallback (ja → en, zh-Hant → zh-CN)
-      // may be a backfill. A different language still carries the account's choice.
-      const primary = systemLanguages()[0].toLowerCase();
-      const detected = primary === "zh" || primary.startsWith("zh-") ? "zh-CN" : "en";
-      if (tag === detected) next = undefined;
-    }
+    const next = tag === null ? undefined : parseDesktopLocale(tag);
     if (next !== preference) {
       preference = next;
       try {
@@ -77,13 +69,12 @@ export type DesktopLocaleSource = Pick<
 >;
 
 const appLanguage = z.string().min(1).max(64).nullable();
-const appLocaleSource = z.enum(["explicit", "legacy"]).default("explicit");
 
 export function registerLocaleHandler(
   instanceOrigin: () => string | null,
   setAppPreference: ReturnType<typeof createDesktopLocale>["setAppPreference"],
 ): void {
-  handleFromInstance("locale:setAppPreference", instanceOrigin, (_event, value, source) => {
-    setAppPreference(appLanguage.parse(value), appLocaleSource.parse(source));
+  handleFromInstance("locale:setAppPreference", instanceOrigin, (_event, value) => {
+    setAppPreference(appLanguage.parse(value));
   });
 }

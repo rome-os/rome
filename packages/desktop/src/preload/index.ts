@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { AppLocaleSource, DesktopLocale } from "../main/locale";
+import type { DesktopLocale } from "../main/locale";
 
 /**
  * This computer as a device of the signed-in account. The open Rome's
@@ -137,8 +137,8 @@ contextBridge.exposeInMainWorld(
     : {
         device,
         microphone: true,
-        setAppLocale: (locale: string | null, source?: AppLocaleSource): Promise<void> =>
-          ipcRenderer.invoke("locale:setAppPreference", locale, source),
+        setAppLocale: (locale: string | null): Promise<void> =>
+          ipcRenderer.invoke("locale:setAppPreference", locale),
         ...(process.platform === "darwin" ? { apps } : {}),
       },
 );

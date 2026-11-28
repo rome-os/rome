@@ -64,7 +64,7 @@ export function getActiveLocale(): string {
 export function selectAppLanguage(language: string): void {
   if (!isSupportedLanguage(language)) return;
   writeStored(EXPLICIT_LANGUAGE_KEY, language);
-  void syncDesktopLocale(language, "explicit");
+  void syncDesktopLocale(language);
   void i18n.changeLanguage(language);
   for (const listener of languageSelectionListeners) listener(language);
 }

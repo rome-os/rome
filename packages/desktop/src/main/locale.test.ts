@@ -60,30 +60,30 @@ it("uses getLocale if the preferred list is empty and English if none are suppor
 });
 
 it.each([
-  ["ja-JP", "en", "legacy", "ja", ""],
-  ["zh-Hant", "zh-CN", "legacy", "zh-Hant", ""],
-  ["en-US", "en", "legacy", "en", ""],
-  ["zh-Hans", "zh-CN", "legacy", "zh-Hans", ""],
-  ["en-US", "zh-CN", "legacy", "zh-Hans", "zh-Hans"],
-  ["ja-JP", "zh-CN", "legacy", "zh-Hans", "zh-Hans"],
-  ["zh-Hans", "en", "legacy", "en", "en"],
-  ["zh-Hant", "en", "legacy", "en", "en"],
-  ["ja-JP", "en", "explicit", "en", "en"],
-  ["zh-Hant", "zh-CN", "explicit", "zh-Hans", "zh-Hans"],
-] as const)("resolves %s with %s from %s to %s", (system, language, source, resolved, saved) => {
+  ["ja-JP", null, "ja", ""],
+  ["zh-Hant", null, "zh-Hant", ""],
+  ["en-US", null, "en", ""],
+  ["zh-Hans", null, "zh-Hans", ""],
+  ["en-US", "zh-CN", "zh-Hans", "zh-Hans"],
+  ["ja-JP", "zh-CN", "zh-Hans", "zh-Hans"],
+  ["zh-Hans", "en", "en", "en"],
+  ["zh-Hant", "en", "en", "en"],
+  ["ja-JP", "en", "en", "en"],
+  ["zh-Hant", "zh-CN", "zh-Hans", "zh-Hans"],
+] as const)("resolves %s with preference %s to %s", (system, language, resolved, saved) => {
   rs.mocked(readFileSync).mockReturnValue("ja");
   const locale = createDesktopLocale({ ...app, getPreferredSystemLanguages: () => [system] });
-  locale.setAppPreference(language, source);
+  locale.setAppPreference(language);
   expect(locale.resolve()).toBe(resolved);
   expect(writeFileSync).toHaveBeenCalledExactlyOnceWith("/user-data/app-language", saved);
 });
 
-it("uses the primary OS language for legacy backfill detection", () => {
+it("keeps system-language precedence when there is no app preference", () => {
   const locale = createDesktopLocale({
     ...app,
     getPreferredSystemLanguages: () => ["fr-CA", "zh-Hant"],
   });
-  locale.setAppPreference("en", "legacy");
+  locale.setAppPreference(null);
   expect(locale.resolve()).toBe("zh-Hant");
   expect(writeFileSync).not.toHaveBeenCalled();
 });

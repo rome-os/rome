@@ -42,12 +42,12 @@ describe("preload bridge", () => {
     expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale"]);
     expect(remote.microphone).toBe(true);
     expect(remote.audit).toBeUndefined();
-    const setAppLocale = remote.setAppLocale as (tag: string, source?: "legacy") => Promise<void>;
+    const setAppLocale = remote.setAppLocale as (tag: string | null) => Promise<void>;
     await setAppLocale("zh-Hant");
-    await setAppLocale("en", "legacy");
+    await setAppLocale(null);
     expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([
-      ["locale:setAppPreference", "zh-Hant", undefined],
-      ["locale:setAppPreference", "en", "legacy"],
+      ["locale:setAppPreference", "zh-Hant"],
+      ["locale:setAppPreference", null],
     ]);
     // Settings, such as the notifications choice, belong to the app's own pages.
     expect(remote.settings).toBeUndefined();

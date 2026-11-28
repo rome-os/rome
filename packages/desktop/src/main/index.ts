@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { release } from "os";
 import {
   APP_NAME,
+  createHelperPermissionCache,
   type EnsureComputerUseHelper,
   findInstalledHelper,
   stagedHelperPath,
@@ -147,6 +148,7 @@ async function bootstrap() {
     const notifyDeviceListeners = () => {
       for (const listener of deviceListeners) listener();
     };
+    const permissionCache = createHelperPermissionCache();
     let ensureComputerUseHelper: EnsureComputerUseHelper | undefined;
     let computerUseHelperPath: string | undefined;
     let computerUseSettings: ReturnType<typeof createComputerUseSettings> | undefined;
@@ -164,6 +166,7 @@ async function bootstrap() {
         computerUseHelperPath = stagedPath;
         computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, {
           ...helper,
+          permissionCache,
           getLocale: locale.resolve,
         });
       } else {
@@ -175,19 +178,18 @@ async function bootstrap() {
         computerUseSettings = createComputerUseSettings(
           () => findInstalledHelper({ bundledAppPath: computerUseHelperPath }),
           readDeviceEnabled,
-          { getLocale: locale.resolve },
+          { getLocale: locale.resolve, permissionCache },
         );
       }
     }
     const refreshPermissions = () => {
       if (!isQuitting()) void computerUseSettings?.refreshPermissions();
     };
-    const refreshOnFocus = () => {
+    app.on("activate", () => {
       // The user may have just changed a grant while the cached probe is still fresh.
       if (!isQuitting()) void computerUseSettings?.refreshPermissions({ force: true });
-    };
-    app.on("activate", refreshOnFocus);
-    app.on("browser-window-focus", refreshOnFocus);
+    });
+    app.on("browser-window-focus", refreshPermissions);
 
     // The credential file is shared by every build on this computer, so a dev
     // window would connect as the same device and take over its connection.
@@ -200,6 +202,7 @@ async function bootstrap() {
           signOut,
           prepare: process.platform === "darwin" ? adoptLoginShellPath : undefined,
           computerUseHelperPath,
+          permissionCache,
           computerUseLocale: locale.resolve,
           ensureComputerUseHelper,
           strictBundledAppPath: process.platform === "darwin" && app.isPackaged,
@@ -240,6 +243,7 @@ async function bootstrap() {
       },
       setEnabled: async (enabled: boolean) => {
         writeDeviceEnabled(enabled);
+        if (!enabled) computerUseSettings?.invalidatePermissions();
         notifyDeviceListeners();
         if (enabled && ensureComputerUseHelper)
           void ensureComputerUseHelper().then(refreshPermissions);

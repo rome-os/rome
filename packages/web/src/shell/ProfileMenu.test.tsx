@@ -170,7 +170,7 @@ describe("ProfileMenu", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
     selectAppLanguage("zh-CN");
     expect(getExplicitAppLanguage()).toBe("zh-CN");
-    expect(setAppLocale).toHaveBeenLastCalledWith("zh-CN", "explicit");
+    expect(setAppLocale).toHaveBeenLastCalledWith("zh-CN");
     await i18n.changeLanguage("en");
   });
 

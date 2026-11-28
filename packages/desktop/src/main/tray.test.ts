@@ -28,7 +28,10 @@ rs.mock("electron", () => ({
 }));
 rs.mock("./lifecycle", () => ({ isQuitting: () => false, requestStopAndQuit: rs.fn() }));
 rs.mock("node:fs", () => ({ existsSync: () => true }));
+import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual" };
+
 rs.mock("@rome-os/node-core/host", () => ({
+  ...hostApi,
   launchPermissionSetup: rs.fn(),
   probeHelperPermissions: rs.fn(),
 }));
@@ -77,14 +80,18 @@ it("refreshes an expired grant on a runtime status rebuild", async () => {
   runtime.emit("status", runtime.getStatus());
   await Promise.resolve();
   expect(probePermissions).toHaveBeenCalledTimes(2);
-  expect(labels()).toContain("Computer Use (Needs Permission)");
-  expect(labels()).not.toContain("Computer Use (On)");
+  expect(labels()).toContain("Computer Use (On)");
+  expect(labels()).not.toContain("Computer Use (Needs Permission)");
 
   const refresh = computerUseSettings.refreshPermissions();
   resolveProbe(true);
   await refresh;
   expect(probePermissions).toHaveBeenCalledTimes(2);
   expect(labels()).toContain("Computer Use (On)");
+
+  computerUseSettings.invalidatePermissions();
+  expect(labels()).toContain("Computer Use (Needs Permission)");
+  expect(labels()).not.toContain("Computer Use (On)");
 });
 
 it("applies expired permission updates only after the open menu closes", async () => {
@@ -119,14 +126,14 @@ it("applies expired permission updates only after the open menu closes", async (
 
   now = 60_001;
   openMenu.emit("menu-will-show");
-  expect(computerUseSettings.status().state).toBe("needs_permission");
+  expect(computerUseSettings.status().state).toBe("on");
   expect(setContextMenu).not.toHaveBeenCalled();
 
   const refresh = computerUseSettings.refreshPermissions();
-  resolveProbe(true);
+  resolveProbe(false);
   await refresh;
   expect(probePermissions).toHaveBeenCalledTimes(2);
-  expect(computerUseSettings.status().state).toBe("on");
+  expect(computerUseSettings.status().state).toBe("needs_permission");
   runtimeStatus = status({ phase: "failed" });
   runtime.emit("status", runtimeStatus);
   expect(setContextMenu).not.toHaveBeenCalled();
@@ -134,7 +141,7 @@ it("applies expired permission updates only after the open menu closes", async (
   openMenu.emit("menu-will-close");
   expect(setContextMenu).toHaveBeenCalledExactlyOnceWith(menuEvents.at(-1));
   expect(menus.at(-1)?.map(({ label }) => label)).toEqual(
-    expect.arrayContaining(["Computer Use (On)", "Status: Failed"]),
+    expect.arrayContaining(["Computer Use (Needs Permission)", "Status: Failed"]),
   );
 });
 

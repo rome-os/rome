@@ -50,19 +50,14 @@ it("accepts locale writes only from the current instance's top frame and validat
 
   update(sender(active), "zh-TW");
   update(sender(active), null);
-  update(sender(active), "en", "legacy");
+  update(sender(active), "en");
   expect(() => update(sender(active), [])).toThrow();
   expect(() => update(sender(active), "x".repeat(65))).toThrow();
-  expect(() => update(sender(active), "en", "auto")).toThrow();
+  expect(() => update(sender(active), "")).toThrow();
   expect(() => update(sender(active, {}), "ja")).toThrow("not available");
   expect(() => update(sender("file:///Rome.app/audit.html"), "ja")).toThrow("not available");
   active = "https://other.romeos.cc";
   expect(() => update(sender("https://ray.romeos.cc"), "ja")).toThrow("not available");
-  update(sender(active), "ja", "explicit");
-  expect(setPreference.mock.calls).toEqual([
-    ["zh-TW", "explicit"],
-    [null, "explicit"],
-    ["en", "legacy"],
-    ["ja", "explicit"],
-  ]);
+  update(sender(active), "ja");
+  expect(setPreference.mock.calls).toEqual([["zh-TW"], [null], ["en"], ["ja"]]);
 });

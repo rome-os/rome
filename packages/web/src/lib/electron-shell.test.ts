@@ -54,11 +54,11 @@ describe("desktopApps", () => {
   });
 });
 
-it("forwards locale provenance and keeps the single-argument reset", async () => {
+it("forwards locale preferences and resets through the same bridge", async () => {
   const setAppLocale = rs.fn(async () => {});
   window.rome = { setAppLocale };
-  await syncDesktopLocale("en", "legacy");
-  await syncDesktopLocale("zh-CN", "explicit");
+  await syncDesktopLocale("en");
+  await syncDesktopLocale("zh-CN");
   await syncDesktopLocale(null);
-  expect(setAppLocale.mock.calls).toEqual([["en", "legacy"], ["zh-CN", "explicit"], [null]]);
+  expect(setAppLocale.mock.calls).toEqual([["en"], ["zh-CN"], [null]]);
 });

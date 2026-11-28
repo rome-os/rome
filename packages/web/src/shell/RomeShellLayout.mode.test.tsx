@@ -246,14 +246,11 @@ describe("desktop locale sync", () => {
     settingsResult.data = { guardianLanguage: "en", guardianLanguageSource: "explicit" };
     settingsResult.isSuccess = true;
     openShell("/chat");
-    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith("en", "explicit");
+    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith("en");
 
     settingsResult.data = { guardianLanguage: "zh-Hant" };
     act(() => go("/message"));
-    expect(setAppLocale.mock.calls).toEqual([
-      ["en", "explicit"],
-      ["zh-Hant", "legacy"],
-    ]);
+    expect(setAppLocale.mock.calls).toEqual([["en"], ["zh-Hant"]]);
     expect(i18n.resolvedLanguage).toBe("en");
   });
 
@@ -271,10 +268,10 @@ describe("desktop locale sync", () => {
     settingsResult.isSuccess = true;
     openShell("/chat");
     expect(setAppLocale).toHaveBeenCalledExactlyOnceWith(null);
-    expect(fetched).not.toContain("/api/settings");
+    await waitFor(() => expectLanguageWrite("en", "auto"));
 
     act(() => selectAppLanguage("zh-CN"));
-    expect(setAppLocale.mock.calls).toEqual([[null], ["zh-CN", "explicit"]]);
+    expect(setAppLocale.mock.calls).toEqual([[null], ["zh-CN"]]);
     expect(i18n.resolvedLanguage).toBe("zh-CN");
     await waitFor(() => expectLanguageWrite("zh-CN", "explicit"));
   });
@@ -292,10 +289,7 @@ describe("desktop locale sync", () => {
     settingsResult.isSuccess = true;
     openShell("/chat");
 
-    expect(setAppLocale.mock.calls).toEqual([
-      ["zh-CN", "explicit"],
-      ["zh-CN", "explicit"],
-    ]);
+    expect(setAppLocale.mock.calls).toEqual([["zh-CN"], ["zh-CN"]]);
     expect(i18n.resolvedLanguage).toBe("zh-CN");
     await waitFor(() => expectLanguageWrite("zh-CN", "explicit"));
     expect(getExplicitAppLanguage()).toBeNull();
@@ -354,10 +348,7 @@ describe("desktop locale sync", () => {
     settingsResult.isSuccess = true;
     openShell("/chat");
 
-    expect(setAppLocale.mock.calls).toEqual([
-      ["zh-CN", "explicit"],
-      ["en", "explicit"],
-    ]);
+    expect(setAppLocale.mock.calls).toEqual([["zh-CN"], ["en"]]);
     expect(i18n.resolvedLanguage).toBe("en");
     expect(getExplicitAppLanguage()).toBeNull();
     await act(async () => {});
@@ -385,20 +376,34 @@ describe("desktop locale sync", () => {
     expect(fetched).not.toContain("/api/settings");
   });
 
-  it("hydrates a legacy account language without upgrading its source", async () => {
-    await i18n.changeLanguage("en");
+  it.each([
+    ["ja-JP", "en", null],
+    ["fr-CA", "en", null],
+    ["zh-Hant", "zh-CN", null],
+    ["en-US", "en", null],
+    ["zh-Hans", "zh-CN", null],
+    ["en-US", "zh-CN", "zh-CN"],
+    ["ja-JP", "zh-CN", "zh-CN"],
+    ["zh-Hans", "en", "en"],
+    ["zh-Hant", "en", "en"],
+  ] as const)("syncs a source-less language %s / %s using the primary browser language", async (browser, language, desktop) => {
+    rs.spyOn(navigator, "language", "get").mockReturnValue(browser);
+    rs.spyOn(navigator, "languages", "get").mockReturnValue([
+      browser,
+      browser === "zh-Hant" ? "en-US" : "zh-Hant",
+    ]);
+    await i18n.changeLanguage(language === "en" ? "zh-CN" : "en");
     const setAppLocale = rs.fn(async () => {});
     rs.stubGlobal("rome", { setAppLocale });
-    settingsResult.data = { guardianLanguage: "zh-CN" };
+    settingsResult.data = { guardianLanguage: language };
     settingsResult.isSuccess = true;
     openShell("/chat");
 
-    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith("zh-CN", "legacy");
-    expect(i18n.resolvedLanguage).toBe("zh-CN");
+    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith(desktop);
+    expect(i18n.resolvedLanguage).toBe(language);
     await act(async () => {});
     expect(fetched).not.toContain("/api/settings");
   });
-
   it("keeps the last synced preference while account settings are unavailable", () => {
     const setAppLocale = rs.fn(async () => {});
     rs.stubGlobal("rome", { setAppLocale });

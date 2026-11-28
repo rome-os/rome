@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  createHelperPermissionCache,
   type EnsureComputerUseHelper,
+  type HelperPermissionCache,
   launchPermissionSetup,
   probeHelperPermissions,
 } from "@rome-os/node-core/host";
@@ -28,19 +30,20 @@ export function createComputerUseSettings(
     helperAvailable?: () => boolean;
     probePermissions?: typeof probeHelperPermissions;
     getLocale?: () => string | undefined;
+    permissionCache?: HelperPermissionCache;
     permissionCacheTtlMs?: number;
+    forceCooldownMs?: number;
     now?: () => number;
   } = {},
 ) {
   const {
     probePermissions = probeHelperPermissions,
     permissionCacheTtlMs = 15_000,
+    forceCooldownMs,
     now = Date.now,
+    permissionCache = createHelperPermissionCache({ probe: probePermissions, now }),
   } = options;
   const listeners = new Set<() => void>();
-  const cache = new Map<string, { granted: boolean; checkedAt: number }>();
-  const inFlight = new Map<string, Promise<void>>();
-  let generation = 0;
   let ready = true;
   function presentPath() {
     if (!(options.helperReady?.() ?? ready)) return;
@@ -55,9 +58,9 @@ export function createComputerUseSettings(
     const active = enabled();
     const path = presentPath();
     const helperPresent = Boolean(path || options.helperAvailable?.());
-    const cached = path ? cache.get(path) : undefined;
-    const fresh = Boolean(cached && now() - cached.checkedAt < permissionCacheTtlMs);
-    const permissionsGranted = Boolean(active && path && fresh && cached?.granted);
+    const permissionsGranted = Boolean(
+      active && path && permissionCache.peek(path)?.result === true,
+    );
     const state = !active
       ? "off"
       : !helperPresent
@@ -68,13 +71,14 @@ export function createComputerUseSettings(
     return { enabled: active, helperPresent, permissionsGranted, state } as const;
   };
   let published: ReturnType<typeof status> | undefined;
-  function publish() {
+  function publishIfChanged() {
     const current = status();
     if (published?.state === current.state && published.helperPresent === current.helperPresent)
       return;
     published = current;
     for (const listener of listeners) listener();
   }
+  permissionCache.onChange(publishIfChanged);
   function onChange(listener: () => void) {
     published ??= status();
     listeners.add(listener);
@@ -83,34 +87,17 @@ export function createComputerUseSettings(
     };
   }
   function invalidatePermissions() {
-    generation++;
-    cache.clear();
-    inFlight.clear();
-    publish();
+    permissionCache.invalidate();
+    publishIfChanged();
   }
   async function refreshPermissions({ force = false } = {}): Promise<void> {
-    publish();
     const path = enabled() ? presentPath() : undefined;
     if (!path) {
-      if (cache.size || inFlight.size) invalidatePermissions();
+      invalidatePermissions();
       return;
     }
-    const existing = inFlight.get(path);
-    if (existing) return existing;
-    const cached = cache.get(path);
-    if (!force && cached && now() - cached.checkedAt < permissionCacheTtlMs) return;
-    const currentGeneration = generation;
-    const checking = Promise.resolve()
-      .then(() => (currentGeneration === generation ? probePermissions(path) : undefined))
-      .catch(() => undefined)
-      .then((result) => {
-        if (currentGeneration !== generation) return;
-        inFlight.delete(path);
-        cache.set(path, { granted: result === true, checkedAt: now() });
-        publish();
-      });
-    inFlight.set(path, checking);
-    return checking;
+    publishIfChanged();
+    await permissionCache.check(path, { ttlMs: permissionCacheTtlMs, force, forceCooldownMs });
   }
   function refreshAfterSetup() {
     invalidatePermissions();

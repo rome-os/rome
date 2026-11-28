@@ -41,6 +41,7 @@ import i18n, {
   clearExplicitAppLanguage,
   getExplicitAppLanguage,
   isSupportedLanguage,
+  normalizeDetectedLanguage,
   onAppLanguageSelected,
   type SupportedLanguage,
 } from "@/i18n";
@@ -293,17 +294,21 @@ export function RomeShellLayout() {
       void i18n.changeLanguage(language);
     }
     if (useLocal) {
-      void syncDesktopLocale(explicitLocal, "explicit");
+      void syncDesktopLocale(explicitLocal);
       persistLanguage(explicitLocal, "explicit");
     } else if (accountLanguage && accountSource === "explicit") {
       clearExplicitAppLanguage();
-      void syncDesktopLocale(accountLanguage, "explicit");
+      void syncDesktopLocale(accountLanguage);
     } else if (accountLanguage && accountSource !== "auto") {
-      void syncDesktopLocale(accountLanguage, "legacy");
+      const detected =
+        typeof navigator !== "undefined"
+          ? normalizeDetectedLanguage(navigator.language)
+          : undefined;
+      void syncDesktopLocale(accountLanguage === detected ? null : accountLanguage);
     } else {
       void syncDesktopLocale(null);
       const current = i18n.resolvedLanguage ?? i18n.language;
-      if (!accountLanguage && !isElectronShell() && isSupportedLanguage(current)) {
+      if (!accountLanguage && isSupportedLanguage(current)) {
         persistLanguage(current, "auto");
       }
     }

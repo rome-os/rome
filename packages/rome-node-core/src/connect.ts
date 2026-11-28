@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import type { EnsureComputerUseHelper } from "./computer-use/host.js";
+import type { HelperPermissionCache } from "./computer-use/launch.js";
 import { createExecutor, type HostAudit } from "./executor.js";
 import {
   runHostConnection,
@@ -17,6 +18,7 @@ export interface HostOptions extends HostConnectionOptions {
   computerUseLocale?: () => string | undefined;
   ensureComputerUseHelper?: EnsureComputerUseHelper;
   strictBundledAppPath?: boolean;
+  permissionCache?: HelperPermissionCache;
 }
 
 /** Runs until aborted or authorization ends. The caller owns interaction and credential storage. */
@@ -33,6 +35,7 @@ export function connectHost(options: HostOptions): Promise<void> {
         ensureHelper: options.ensureComputerUseHelper,
         computerUseLocale: options.computerUseLocale,
         strictBundledAppPath: options.strictBundledAppPath,
+        permissionCache: options.permissionCache,
       },
     ),
   );

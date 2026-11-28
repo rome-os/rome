@@ -5,7 +5,10 @@ import { beforeEach, expect, it, rs } from "@rstest/core";
 import { createComputerUseSettings } from "./computer-use-settings";
 
 rs.mock("node:fs", () => ({ existsSync: rs.fn() }));
+import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual" };
+
 rs.mock("@rome-os/node-core/host", () => ({
+  ...hostApi,
   launchPermissionSetup: rs.fn(),
   probeHelperPermissions: rs.fn(),
 }));
@@ -186,6 +189,7 @@ it("coalesces probes per path and caches results from the time of completion", a
     {
       probePermissions,
       permissionCacheTtlMs: 10,
+      forceCooldownMs: 0,
       now: () => now,
     },
   );
@@ -214,12 +218,42 @@ it("coalesces probes per path and caches results from the time of completion", a
   expect(probePermissions).toHaveBeenCalledTimes(4);
 });
 
-it("expires a granted permission while the replacement probe is pending", async () => {
+it("honors the TTL for window focus and cools down forced activation probes", async () => {
+  let now = 0;
+  const probePermissions = rs.fn(async () => true);
+  rs.mocked(existsSync).mockReturnValue(true);
+  const settings = createComputerUseSettings(helperPath, () => true, {
+    probePermissions,
+    now: () => now,
+  });
+
+  await settings.refreshPermissions();
+  now = 1_999;
+  await settings.refreshPermissions({ force: true });
+  expect(probePermissions).toHaveBeenCalledTimes(1);
+  now = 2_000;
+  await settings.refreshPermissions();
+  expect(probePermissions).toHaveBeenCalledTimes(1);
+  await settings.refreshPermissions({ force: true });
+  expect(probePermissions).toHaveBeenCalledTimes(2);
+
+  settings.invalidatePermissions();
+  await settings.refreshPermissions();
+  expect(probePermissions).toHaveBeenCalledTimes(3);
+  now = 16_999;
+  await settings.refreshPermissions();
+  expect(probePermissions).toHaveBeenCalledTimes(3);
+  now = 17_000;
+  await settings.refreshPermissions();
+  expect(probePermissions).toHaveBeenCalledTimes(4);
+});
+
+it("keeps the previous grant during revalidation and publishes only a changed result", async () => {
   let now = 0;
   const pending = deferred<boolean>();
   const probePermissions = rs
     .fn(async () => true)
-    .mockReturnValueOnce(Promise.resolve(true))
+    .mockResolvedValueOnce(true)
     .mockReturnValueOnce(pending.promise);
   rs.mocked(existsSync).mockReturnValue(true);
   const settings = createComputerUseSettings(helperPath, () => true, {
@@ -230,19 +264,59 @@ it("expires a granted permission while the replacement probe is pending", async 
   const onChange = rs.fn(() => settings.status().state);
   settings.onChange(onChange);
   await settings.refreshPermissions();
+  expect(onChange).toHaveReturnedWith("on");
   expect(settings.status().state).toBe("on");
 
   now = 60_001;
-  expect(settings.status()).toMatchObject({ permissionsGranted: false, state: "needs_permission" });
+  expect(settings.status()).toMatchObject({ permissionsGranted: true, state: "on" });
   const refresh = settings.refreshPermissions();
   await Promise.resolve();
   expect(probePermissions).toHaveBeenCalledTimes(2);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(settings.status().state).toBe("on");
+
+  pending.resolve(false);
+  await refresh;
+  expect(onChange).toHaveBeenCalledTimes(2);
   expect(onChange).toHaveLastReturnedWith("needs_permission");
   expect(settings.status().state).toBe("needs_permission");
+});
 
+it("shares results and invalidation with a consumer of the same cache", async () => {
+  rs.mocked(existsSync).mockReturnValue(true);
+  const pending = deferred<boolean>();
+  const probe = rs.fn(async () => false).mockReturnValueOnce(pending.promise);
+  const permissionCache = hostApi.createHelperPermissionCache({ probe });
+  const settings = createComputerUseSettings(helperPath, () => true, { permissionCache });
+
+  const refresh = settings.refreshPermissions();
+  const hostCheck = permissionCache.check(helperPath);
   pending.resolve(true);
-  await refresh;
-  expect(onChange).toHaveLastReturnedWith("on");
+  await Promise.all([refresh, expect(hostCheck).resolves.toBe(true)]);
+  expect(probe).toHaveBeenCalledExactlyOnceWith(helperPath);
+  expect(settings.status().state).toBe("on");
+
+  permissionCache.invalidate(helperPath);
+  expect(settings.status().state).toBe("needs_permission");
+  await expect(permissionCache.check(helperPath)).resolves.toBe(false);
+  settings.invalidatePermissions();
+  expect(permissionCache.peek(helperPath)).toBeUndefined();
+});
+
+it("drops cached grants when the helper disappears", async () => {
+  const probePermissions = rs.fn(async () => true);
+  const settings = createComputerUseSettings(helperPath, () => true, { probePermissions });
+  rs.mocked(existsSync).mockReturnValue(true);
+  await settings.refreshPermissions();
+  expect(settings.status().state).toBe("on");
+
+  rs.mocked(existsSync).mockReturnValue(false);
+  await settings.refreshPermissions();
+  expect(settings.status().state).toBe("helper_missing");
+  rs.mocked(existsSync).mockReturnValue(true);
+  expect(settings.status().state).toBe("needs_permission");
+  await settings.refreshPermissions();
+  expect(probePermissions).toHaveBeenCalledTimes(2);
   expect(settings.status().state).toBe("on");
 });
 
