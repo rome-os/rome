@@ -47,10 +47,15 @@ For a local unsigned Desktop package, build with `--self-test-build` and
 `--app 'packages/rome-node-core-darwin-arm64/dist/native/Rome Computer Use.app'`.
 Set `ROME_DESKTOP_ALLOW_UNSIGNED_COMPUTER_USE=1` when packaging.
 
-The build resolves `packages/desktop/build/icon.icns` relative to the build
-script. For a standalone checkout, pass `build --icon PATH` with the Rome
-ICNS asset. Builds package it inside the app, and validation checks it before
-installing or releasing the bundle.
+The build reads `icon.icns` and `Assets.car` from `packages/desktop/build/`.
+To supply them from another directory, pass `build --icon PATH --assets-car PATH`.
+Builds copy both resources before signing. The `build`, `verify`, and `test`
+commands require both resources. `install --source` also accepts signed
+bundles that include `icon.icns` and omit both `CFBundleIconName` and `Assets.car`.
+
+To regenerate the shared icons for Desktop and the helper, run
+`swift packages/desktop/scripts/generate-macos-icons.swift` with full Xcode 26
+or later. Routine builds use the generated resources from the checkout.
 
 ## Launch and authenticate
 
