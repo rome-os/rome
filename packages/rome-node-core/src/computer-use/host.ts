@@ -77,6 +77,7 @@ type Bridge = Pick<
 export type EnsureComputerUseHelper = (options?: { force?: boolean }) => Promise<boolean>;
 
 export interface HelperOptions {
+  computerUseLocale?: () => string | undefined;
   ensureHelper?: EnsureComputerUseHelper;
   strictBundledAppPath?: boolean;
 }
@@ -630,6 +631,7 @@ export class ComputerUseHost {
         appPath,
         signal: session.launch.signal,
         startupTimeoutMs: 8000,
+        locale: this.deps.computerUseLocale?.(),
         consentMode: "session_only",
         includeAccess: true,
         consentTimeoutMs: this.deps.consentTtlMs + 15_000,

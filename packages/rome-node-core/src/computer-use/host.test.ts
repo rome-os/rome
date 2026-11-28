@@ -125,7 +125,11 @@ const noAudit: HostAudit = {
 };
 const error = (code: string) => ({ ok: false, error: { code } });
 
-function executor(audit: HostAudit = noAudit, computerUseHelperPath?: string) {
+function executor(
+  audit: HostAudit = noAudit,
+  computerUseHelperPath?: string,
+  helperOptions?: Parameters<typeof createExecutor>[6],
+) {
   const replies = new Map<string, OutboundEnvelope>();
   const frames = new Map<string, Frame>();
   const exec = createExecutor(
@@ -141,6 +145,7 @@ function executor(audit: HostAudit = noAudit, computerUseHelperPath?: string) {
       return true;
     },
     computerUseHelperPath,
+    helperOptions,
   );
   cleanups.push(exec.disconnect);
   const json = async (action: string, args: unknown = {}, from = peer) => {
@@ -202,6 +207,20 @@ async function authorizeHost(host: ComputerUseHost, from: string = peer) {
 function input(binding: string) {
   return { binding, actionId, action: "type_text", text };
 }
+
+it("passes the current locale to each new native consent session", async () => {
+  mock.launch.mockImplementation(async () => fakeHelper());
+  let locale = "en";
+  const computerUseLocale = rs.fn(() => locale);
+  const f = executor(noAudit, undefined, { computerUseLocale });
+  expect(computerUseLocale).not.toHaveBeenCalled();
+  locale = "ja";
+  await f.authorize();
+  expect(mock.launch).toHaveBeenNthCalledWith(1, expect.objectContaining({ locale: "ja" }));
+  locale = "zh-Hant";
+  await f.authorize(other);
+  expect(mock.launch).toHaveBeenNthCalledWith(2, expect.objectContaining({ locale: "zh-Hant" }));
+});
 
 it("discovers paths without signature verification and stops at an invalid explicit choice", async () => {
   const root = await mkdtemp(join(tmpdir(), "rome-cu-discovery-"));

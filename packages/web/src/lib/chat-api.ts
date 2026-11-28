@@ -904,12 +904,16 @@ export function deleteRoutine(id: string): Promise<RoutineMutationResult> {
   return routineMutation(id, { method: "DELETE" }, "Couldn't delete the routine.");
 }
 
-export async function saveSetting(key: string, value: unknown): Promise<boolean> {
+export function saveSetting(key: string, value: unknown): Promise<boolean> {
+  return saveSettings({ [key]: value });
+}
+
+export async function saveSettings(settings: Record<string, unknown>): Promise<boolean> {
   const res = await fetch("/api/settings", {
     method: "PUT",
     credentials: "include",
     headers: JSON_HEADERS,
-    body: JSON.stringify({ [key]: value }),
+    body: JSON.stringify(settings),
   });
   return res.ok;
 }

@@ -11,7 +11,7 @@ import {
   MODE_KEY,
   seedChatListMode,
 } from "@/test/chat-list-mode";
-import "@/i18n";
+import i18n, { getExplicitAppLanguage, selectAppLanguage } from "@/i18n";
 import * as conciergeModule from "@/hooks/use-concierge" with { rstest: "importActual" };
 
 // The chat list is not mounted: the shell alone keeps the mode with the open chat.
@@ -28,8 +28,13 @@ rs.mock("./use-chat-peek", () => ({
 }));
 rs.mock("../components/upgrade-countdown-banner", () => ({ UpgradeCountdownBanner: () => null }));
 rs.mock("./UpgradeIndicator", () => ({ UpgradeIndicator: () => null }));
+const settingsResult = rs.hoisted(() => ({
+  data: {} as Record<string, unknown>,
+  isSuccess: false,
+  refetch: async () => {},
+}));
 rs.mock("@/hooks/use-settings", () => ({
-  useSettings: () => ({ data: {} }),
+  useSettings: () => settingsResult,
   useInvalidateSettings: () => () => Promise.resolve(),
 }));
 rs.mock("@/hooks/use-desktop", () => ({ useDesktop: () => false }));
@@ -48,6 +53,8 @@ const sessions: Record<string, Record<string, unknown>> = {
 let fetched: string[] = [];
 
 beforeEach(() => {
+  settingsResult.data = {};
+  settingsResult.isSuccess = false;
   fetched = [];
   rs.stubGlobal(
     "matchMedia",
@@ -58,11 +65,12 @@ beforeEach(() => {
       removeEventListener: rs.fn(),
     })),
   );
-  rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+  rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init) => {
     const url = String(input);
     fetched.push(url);
     const id = url.match(/^\/api\/chat\/sessions\/([^/?]+)$/)?.[1];
     if (id && sessions[id]) return Response.json(sessions[id]);
+    if (url === "/api/settings" && init?.method === "PUT") return Response.json({ ok: true });
     return new Response("not found", { status: 404 });
   }) as typeof fetch);
 });
@@ -215,5 +223,186 @@ describe("the shell keeps the chat list's mode with the open chat", () => {
     });
     await act(async () => {});
     expect(readChatListMode()).toBe("chat");
+  });
+});
+
+describe("desktop locale sync", () => {
+  const explicitLanguageKey = "rome.lang.explicit";
+
+  function expectLanguageWrite(language: string, source: "auto" | "explicit") {
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ guardianLanguage: language, guardianLanguageSource: source }),
+      }),
+    );
+  }
+
+  it("forwards the account preference even when the dashboard already uses it", async () => {
+    await i18n.changeLanguage("en");
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
+    settingsResult.data = { guardianLanguage: "en", guardianLanguageSource: "explicit" };
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith("en", "explicit");
+
+    settingsResult.data = { guardianLanguage: "zh-Hant" };
+    act(() => go("/message"));
+    expect(setAppLocale.mock.calls).toEqual([
+      ["en", "explicit"],
+      ["zh-Hant", "legacy"],
+    ]);
+    expect(i18n.resolvedLanguage).toBe("en");
+  });
+
+  it("still backfills a missing account preference in a browser", async () => {
+    await i18n.changeLanguage("en");
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+    await waitFor(() => expectLanguageWrite("en", "auto"));
+  });
+
+  it("leaves the desktop on its system language until the user chooses a language", async () => {
+    await i18n.changeLanguage("en");
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith(null);
+    expect(fetched).not.toContain("/api/settings");
+
+    act(() => selectAppLanguage("zh-CN"));
+    expect(setAppLocale.mock.calls).toEqual([[null], ["zh-CN", "explicit"]]);
+    expect(i18n.resolvedLanguage).toBe("zh-CN");
+    await waitFor(() => expectLanguageWrite("zh-CN", "explicit"));
+  });
+
+  it.each([
+    ["no account language", {}],
+    ["an automatic language", { guardianLanguage: "en", guardianLanguageSource: "auto" }],
+    ["a legacy language", { guardianLanguage: "en" }],
+  ] as const)("adopts a pre-login choice when the account has %s", async (_, settings) => {
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
+    selectAppLanguage("zh-CN");
+    expect(getExplicitAppLanguage()).toBe("zh-CN");
+    settingsResult.data = settings;
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+
+    expect(setAppLocale.mock.calls).toEqual([
+      ["zh-CN", "explicit"],
+      ["zh-CN", "explicit"],
+    ]);
+    expect(i18n.resolvedLanguage).toBe("zh-CN");
+    await waitFor(() => expectLanguageWrite("zh-CN", "explicit"));
+    expect(getExplicitAppLanguage()).toBeNull();
+  });
+
+  it("clears a saved local choice while the account refetch is still pending", async () => {
+    let finishRefetch!: () => void;
+    const refetch = rs.spyOn(settingsResult, "refetch").mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishRefetch = resolve;
+      }),
+    );
+    rs.stubGlobal("rome", { setAppLocale: rs.fn(async () => {}) });
+    selectAppLanguage("zh-CN");
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+
+    await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+    expectLanguageWrite("zh-CN", "explicit");
+    expect(localStorage.getItem(explicitLanguageKey)).toBeNull();
+    await act(async () => finishRefetch());
+  });
+
+  it("does not retry a failed language save after Desktop clears it on sign-out", async () => {
+    rs.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 500 }));
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
+    selectAppLanguage("zh-CN");
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+    await act(async () => {});
+
+    expectLanguageWrite("zh-CN", "explicit");
+    expect(localStorage.getItem(explicitLanguageKey)).toBe("zh-CN");
+
+    // Desktop removes this key from the dashboard's storage before relaunching.
+    localStorage.removeItem(explicitLanguageKey);
+    cleanup();
+    fetched = [];
+    setAppLocale.mockClear();
+    settingsResult.data = { guardianLanguage: "en", guardianLanguageSource: "auto" };
+    openShell("/chat");
+
+    expect(localStorage.getItem(explicitLanguageKey)).toBeNull();
+    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith(null);
+    expect(i18n.resolvedLanguage).toBe("en");
+    await act(async () => {});
+    expect(fetched).not.toContain("/api/settings");
+  });
+
+  it("hydrates an explicit account choice over a pre-login choice without writing settings", async () => {
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
+    selectAppLanguage("zh-CN");
+    settingsResult.data = { guardianLanguage: "en", guardianLanguageSource: "explicit" };
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+
+    expect(setAppLocale.mock.calls).toEqual([
+      ["zh-CN", "explicit"],
+      ["en", "explicit"],
+    ]);
+    expect(i18n.resolvedLanguage).toBe("en");
+    expect(getExplicitAppLanguage()).toBeNull();
+    await act(async () => {});
+    expect(fetched).not.toContain("/api/settings");
+  });
+
+  it.each([
+    ["ja", "en"],
+    ["zh-Hant", "zh-CN"],
+  ])("leaves a %s Mac on its OS language with cached browser backfill %s", async (os, language) => {
+    await i18n.changeLanguage(language === "en" ? "zh-CN" : "en");
+    let locale = os;
+    const setAppLocale = rs.fn(async (tag: string | null) => {
+      locale = tag ?? os;
+    });
+    rs.stubGlobal("rome", { setAppLocale });
+    settingsResult.data = { guardianLanguage: language, guardianLanguageSource: "auto" };
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+
+    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith(null);
+    expect(locale).toBe(os);
+    expect(i18n.resolvedLanguage).toBe(language);
+    await act(async () => {});
+    expect(fetched).not.toContain("/api/settings");
+  });
+
+  it("hydrates a legacy account language without upgrading its source", async () => {
+    await i18n.changeLanguage("en");
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
+    settingsResult.data = { guardianLanguage: "zh-CN" };
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+
+    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith("zh-CN", "legacy");
+    expect(i18n.resolvedLanguage).toBe("zh-CN");
+    await act(async () => {});
+    expect(fetched).not.toContain("/api/settings");
+  });
+
+  it("keeps the last synced preference while account settings are unavailable", () => {
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
+    openShell("/chat");
+    expect(setAppLocale).not.toHaveBeenCalled();
   });
 });

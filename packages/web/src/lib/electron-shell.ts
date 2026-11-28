@@ -26,6 +26,28 @@ export function isElectronShell(): boolean {
   return typeof window !== "undefined" && window.rome !== undefined;
 }
 
+type AppLocaleSource = "explicit" | "legacy";
+type DesktopLocaleSetter = (tag: string | null, source?: AppLocaleSource) => Promise<void>;
+
+function desktopLocaleSetter(): DesktopLocaleSetter | undefined {
+  if (!isElectronShell()) return;
+  const setter = (window.rome as { setAppLocale?: DesktopLocaleSetter } | null)?.setAppLocale;
+  if (typeof setter === "function") return setter;
+}
+
+export async function syncDesktopLocale(
+  tag: string | null,
+  source?: AppLocaleSource,
+): Promise<void> {
+  try {
+    const setLocale = desktopLocaleSetter();
+    if (source === undefined) await setLocale?.(tag);
+    else await setLocale?.(tag, source);
+  } catch {
+    // The dashboard still works if its host does not accept locale updates.
+  }
+}
+
 /**
  * Whether the page may use the microphone where it runs: always in a browser,
  * and in the Mac app only when the app says it gives the microphone to the

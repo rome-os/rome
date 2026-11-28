@@ -21,6 +21,7 @@ export {
   APP_NAME,
   RELEASE_SIGNING_REQUIREMENT,
   launchPermissionSetup,
+  probeHelperPermissions,
   type PermissionSetupOptions,
   type PermissionSetupPane,
 } from "./computer-use/launch.js";
