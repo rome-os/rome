@@ -156,7 +156,9 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
     await setMode(join(app, "Contents/Info.plist"), false);
     const resources = join(app, "Contents/Resources");
     for (const name of await fs.readdir(resources)) {
-      if (name.endsWith(".icns")) await setMode(join(resources, name), false);
+      if (name.endsWith(".icns") || name === "Assets.car") {
+        await setMode(join(resources, name), false);
+      }
     }
   }
 

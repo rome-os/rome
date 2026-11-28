@@ -65,14 +65,19 @@ it("checks read and execute permissions for every account throughout the helper 
   try {
     const contents = join(root, "Contents");
     const macOS = join(contents, "MacOS");
+    const resources = join(contents, "Resources");
     const executable = join(macOS, "RomeComputerUse");
     const plist = join(contents, "Info.plist");
+    const assets = join(resources, "Assets.car");
     mkdirSync(macOS, { recursive: true });
-    for (const dir of [root, contents, macOS]) chmodSync(dir, 0o755);
+    mkdirSync(resources);
+    for (const dir of [root, contents, macOS, resources]) chmodSync(dir, 0o755);
     writeFileSync(executable, "");
     chmodSync(executable, 0o755);
     writeFileSync(plist, "");
+    writeFileSync(assets, "BOMStore");
     chmodSync(plist, 0o644);
+    chmodSync(assets, 0o644);
     expect(() => checkTemplatePermissions(root)).not.toThrow();
     for (const [path, mode, required] of [
       [contents, 0o705, "rx"],
@@ -81,10 +86,11 @@ it("checks read and execute permissions for every account throughout the helper 
       [plist, 0o744, "rx"],
       [plist, 0o654, "rx"],
       [plist, 0o604, "r"],
+      [assets, 0o600, "r"],
     ] as const) {
       chmodSync(path, mode);
       expect(() => checkTemplatePermissions(root)).toThrow(`requires a+${required}: ${path}`);
-      chmodSync(path, path === plist ? 0o644 : 0o755);
+      chmodSync(path, path === plist || path === assets ? 0o644 : 0o755);
     }
     symlinkSync(plist, join(contents, "link"));
     expect(() => checkTemplatePermissions(root)).toThrow("Expected a regular file or directory");
