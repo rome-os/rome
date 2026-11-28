@@ -157,21 +157,32 @@ enum TrustedDockOverlay {
         let identifier: String
     }
 
-    static func matches(_ row: [String: Any]) -> Bool { matches(row, verify: verify) }
+    static func matches(_ row: [String: Any]) -> Bool { verified(row) != nil }
 
     static func matches(_ row: [String: Any], expectedCanonicalPath: String? = expectedCanonicalPath,
-                        verify: (pid_t) -> Identity? = verify) -> Bool {
+                        verify: (pid_t) -> Identity?) -> Bool {
+        verified(row, expectedCanonicalPath: expectedCanonicalPath) { pid in
+            verify(pid).map { ($0, { true }) }
+        } != nil
+    }
+
+    static func verified(_ row: [String: Any]) -> (() -> Bool)? {
+        verified(row, expectedCanonicalPath: expectedCanonicalPath, verify: verify)
+    }
+
+    static func verified(_ row: [String: Any], expectedCanonicalPath: String?,
+                         verify: (pid_t) -> (identity: Identity, recheck: () -> Bool)?) -> (() -> Bool)? {
         guard let expectedCanonicalPath, !expectedCanonicalPath.isEmpty,
               (row[kCGWindowLayer as String] as? NSNumber)?.int32Value == CGWindowLevelForKey(.dockWindow),
               let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value, id != 0,
               let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
-              let identity = verify(pid), let actualCanonical = identity.canonicalPath,
-              actualCanonical == expectedCanonicalPath else { return false }
-        return (identity.executablePath == executablePath || identity.executablePath == expectedCanonicalPath) &&
-            identity.identifier == identifier
+              let (identity, recheck) = verify(pid), identity.canonicalPath == expectedCanonicalPath,
+              identity.executablePath == executablePath || identity.executablePath == expectedCanonicalPath,
+              identity.identifier == identifier else { return nil }
+        return recheck
     }
 
-    private static func verify(_ pid: pid_t) -> Identity? {
+    private static func verify(_ pid: pid_t) -> (identity: Identity, recheck: () -> Bool)? {
         guard let process = try? ProcessIdentity.read(pid),
               let actualCanonical = canonicalPath(process.executable) else { return nil }
         let expression = "anchor apple and identifier \"\(identifier)\""
@@ -188,7 +199,8 @@ enum TrustedDockOverlay {
               let info = rawInfo as? [String: Any],
               let signingIdentifier = info[kSecCodeInfoIdentifier as String] as? String, signingIdentifier == identifier,
               (try? process.verify()) != nil else { return nil }
-        return Identity(executablePath: process.executable, canonicalPath: actualCanonical, identifier: signingIdentifier)
+        let identity = Identity(executablePath: process.executable, canonicalPath: actualCanonical, identifier: signingIdentifier)
+        return (identity, { (try? process.verify()) != nil })
     }
 }
 

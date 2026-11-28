@@ -445,22 +445,25 @@ final class SelfTest {
         dock[kCGWindowSharingState as String] = 1
         let normalID: CGWindowID = 8
         let normal = stackRow(normalID, 101, bounds)
-        let popup = stackRow(9, target.pid, bounds, layer: 1)
-        let blocker = stackRow(10, 101, bounds, layer: 1)
+        let popupID: CGWindowID = 9, blockerID: CGWindowID = 10, shieldID: CGWindowID = 11
+        let popup = stackRow(popupID, target.pid, bounds, layer: 3)
+        let blocker = stackRow(blockerID, 101, bounds, layer: 3)
+        let shield = stackRow(shieldID, target.pid, bounds, layer: CGWindowLevelForKey(.screenSaverWindow))
         let spoof = stackRow(21, 101, display, layer: dockLevel, owner: "Dock")
         let path = TrustedDockOverlay.executablePath
         let identity = TrustedDockOverlay.Identity(executablePath: path, canonicalPath: path, identifier: TrustedDockOverlay.identifier)
+        func verifyDock(_ row: [String: Any]) -> (() -> Bool)? {
+            TrustedDockOverlay.verified(row, expectedCanonicalPath: path) { $0 == dockPID ? (identity, { true }) : nil }
+        }
         func verify(_ above: [[String: Any]], at point: CGPoint? = nil, target: WindowRow = target,
                     below: [[String: Any]] = [], displays: [CGRect]? = [display],
                     refresh: ([[String: Any]]) -> [[String: Any]]? = { $0 },
-                    dockSigning: () -> TrustedDockOverlay.Identity? = { identity },
+                    trustedDock: ([String: Any]) -> (() -> Bool)? = verifyDock,
                     hit: (CGPoint) -> CGWindowID?) throws {
             let stack = above + [stackRow(target.id, target.pid, target.bounds)] + below
             try WindowInput.verifyStack(stack, target: target, point: point, refreshRows: { refresh(stack) },
-                                        isWindowServer: { _ in false },
-                                        windowHit: hit, trustedDock: { row in
-                TrustedDockOverlay.matches(row, expectedCanonicalPath: path) { $0 == dockPID ? dockSigning() : nil }
-            }, displayBounds: { displays })
+                                        isWindowServer: { _ in false }, windowHit: hit,
+                                        trustedDock: trustedDock, displayBounds: { displays })
         }
 
         for location in [point, nil] as [CGPoint?] {
@@ -474,7 +477,6 @@ final class SelfTest {
             try rejects("window_occluded") { try verify([dock, normal], at: location, below: [normal]) { _ in normalID } }
             try rejects("window_occluded") { try verify([normal, dock], at: location) { _ in normalID } }
             try rejects("window_occluded") { try verify([dock], at: location, below: [normal]) { _ in normalID } }
-            try rejects("window_occluded") { try verify([dock, popup], at: location) { _ in 9 } }
             try rejects("window_occluded") { try verify([blocker, dock], at: location) { _ in target.id } }
             try rejects("window_occluded") { try verify([dock, blocker], at: location) { _ in target.id } }
             for invalidHit in [stackRow(normalID, dockPID, bounds), stackRow(normalID, 0, bounds),
@@ -483,6 +485,11 @@ final class SelfTest {
                 try rejects("window_occluded") { try verify([dock, invalidHit], at: location) { _ in normalID } }
             }
         }
+        try verify([dock, popup]) { _ in popupID }
+        try rejects("window_occluded") { try verify([dock, popup], at: point) { _ in popupID } }
+        try rejects("window_occluded") { try verify([dock, blocker]) { _ in blockerID } }
+        try rejects("window_occluded") { try verify([dock, shield]) { _ in shieldID } }
+        try rejects("window_occluded") { try verify([popup, dock]) { _ in popupID } }
         let edges = [
             CGPoint(x: bounds.minX + 2, y: bounds.midY),
             CGPoint(x: bounds.maxX - 2, y: bounds.midY),
@@ -536,14 +543,38 @@ final class SelfTest {
             return normalID
         }
         try expect(probeCount == 5 && refreshCount == 1, "Dock revalidation uses every recorded hit after probing")
-        var refreshed = false
+        var refreshed = false, dockChecks = 0, dockRechecks = 0
         try rejects("window_occluded") {
             try verify([dock], refresh: { stack in
                 refreshed = true
                 return stack
-            }, dockSigning: { refreshed ? nil : identity }) { _ in target.id }
+            }, trustedDock: { row in
+                dockChecks += 1
+                guard let recheck = verifyDock(row) else { return nil }
+                return {
+                    dockRechecks += 1
+                    return recheck() && !refreshed
+                }
+            }) { _ in target.id }
         }
-        try expect(refreshed, "Dock signing failure occurs after refreshing the stack")
+        try expect(refreshed && dockChecks == 1 && dockRechecks == 1,
+                   "the refreshed stack rejects a changed Dock process after one trust check and one identity recheck")
+        let secondDock = stackRow(37, dockPID, display, layer: dockLevel, owner: "Dock")
+        var multiChecks = 0, multiRechecks = 0
+        try verify([dock, secondDock], trustedDock: { row in
+            multiChecks += 1
+            guard let recheck = verifyDock(row) else { return nil }
+            return {
+                multiRechecks += 1
+                return recheck()
+            }
+        }) { _ in target.id }
+        try expect(multiChecks == 1 && multiRechecks == 3,
+                   "multiple Dock windows for the same PID share one signing check per batch and recheck identity")
+        let dockMenu = stackRow(38, dockPID, display, layer: CGWindowLevelForKey(.popUpMenuWindow), owner: "Dock")
+        try rejects("window_occluded") {
+            try verify([dock, dockMenu]) { _ in target.id }
+        }
         for fresh in [[expected], [normal, expected], [expected, normal]] {
             try verify([dock, normal], refresh: { _ in fresh }) { _ in normalID }
         }
@@ -556,7 +587,8 @@ final class SelfTest {
         try verify([dock], refresh: { _ in [expected, dock] }) { _ in target.id }
         let promotedSibling = stackRow(normalID, target.pid, bounds, layer: 1)
         try rejects("window_occluded") {
-            try verify([dock, stackRow(normalID, target.pid, bounds)], refresh: { _ in [promotedSibling, expected] }) { _ in normalID }
+            try verify([dock, stackRow(normalID, target.pid, bounds)], at: point,
+                       refresh: { _ in [promotedSibling, expected] }) { _ in normalID }
         }
 
         let partial = WindowRow(id: target.id, pid: target.pid, bounds: bounds.offsetBy(dx: 160, dy: 0))

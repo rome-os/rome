@@ -187,7 +187,7 @@ struct WindowInput {
                             isWindowServer: (pid_t) -> Bool,
                             trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches,
                             windowHit: (CGPoint) -> CGWindowID? = { _ in nil },
-                            trustedDock: ([String: Any]) -> Bool = TrustedDockOverlay.matches,
+                            trustedDock: ([String: Any]) -> (() -> Bool)? = TrustedDockOverlay.verified,
                             displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds) throws {
         guard target.pid > 0, target.pid != getpid(), target.id != 0, target.visible else {
             throw Failure("window_unavailable")
@@ -227,7 +227,10 @@ struct WindowInput {
             if let dockIndex, hitIndex <= dockIndex { return false }
             let hitRow = snapshot[hitIndex]
             let hitPID = ownerPID(hitRow)
-            return windowLayer(hitRow) == 0 && (hitPID ?? 0) > 0 && hitPID != dockPID &&
+            let hitLayer = windowLayer(hitRow)
+            let allowedHitLayer = hitLayer == 0 ||
+                (point == nil && hitPID == target.pid && hitLayer.map { $0 < CGWindowLevelForKey(.screenSaverWindow) } == true)
+            return allowedHitLayer && (hitPID ?? 0) > 0 && hitPID != dockPID &&
                 hasPositiveAlpha(hitRow) && ConsentOcclusion.bounds(hitRow)?.contains(probe) == true
         }
         func intersectingBounds(_ row: [String: Any]) throws -> CGRect? {
@@ -244,7 +247,8 @@ struct WindowInput {
         }
 
         typealias DockHit = (probe: CGPoint, hitID: CGWindowID)
-        var exemptedDocks: [CGWindowID: (pid: pid_t, bounds: CGRect, hits: [DockHit])] = [:]
+        var exemptedDocks: [CGWindowID: (pid: pid_t, bounds: CGRect, hits: [DockHit], recheck: () -> Bool)] = [:]
+        var verifiedDockPIDs: [pid_t: () -> Bool] = [:]
         var acceptedOverlays: [CGWindowID: (pid: pid_t?, layer: Int32?, bounds: CGRect)] = [:]
         for (rowIndex, row) in rows[..<index].enumerated() {
             guard let bounds = try intersectingBounds(row) else { continue }
@@ -260,8 +264,18 @@ struct WindowInput {
                     continue
                 }
             }
-            guard let pid, trustedDock(row), let dockID = windowID(row), dockID != 0,
-                  matchingIndices(dockID, in: rows).count == 1 else { throw Failure("window_occluded") }
+            guard let pid, pid > 0, layer == CGWindowLevelForKey(.dockWindow),
+                  let dockID = windowID(row), dockID != 0, matchingIndices(dockID, in: rows).count == 1
+            else { throw Failure("window_occluded") }
+            let recheck: () -> Bool
+            if let existing = verifiedDockPIDs[pid] {
+                guard existing() else { throw Failure("window_occluded") }
+                recheck = existing
+            } else {
+                guard let verified = trustedDock(row) else { throw Failure("window_occluded") }
+                verifiedDockPIDs[pid] = verified
+                recheck = verified
+            }
             let probes: [CGPoint]
             if let point {
                 probes = [point]
@@ -278,7 +292,7 @@ struct WindowInput {
                 else { throw Failure("window_occluded") }
                 hits.append((probe, hitID))
             }
-            exemptedDocks[dockID] = (pid, bounds, hits)
+            exemptedDocks[dockID] = (pid, bounds, hits, recheck)
         }
 
         guard !exemptedDocks.isEmpty else { return }
@@ -291,7 +305,7 @@ struct WindowInput {
                 let freshRow = freshRows[dockIndex]
                 guard matches.count == 1, ownerPID(freshRow) == dock.pid,
                       windowLayer(freshRow) == CGWindowLevelForKey(.dockWindow),
-                      ConsentOcclusion.bounds(freshRow) == dock.bounds, trustedDock(freshRow)
+                      ConsentOcclusion.bounds(freshRow) == dock.bounds, dock.recheck()
                 else { throw Failure("window_occluded") }
             }
             for (probe, hitID) in dock.hits {
