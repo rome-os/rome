@@ -224,12 +224,13 @@ struct WindowInput {
             guard let hitIndex = hits.first else { return dockIndex == nil }
             guard hits.count == 1 else { return false }
             guard hitIndex < targetIndex else { return dockIndex == nil }
-            if let dockIndex, hitIndex <= dockIndex { return false }
             let hitRow = snapshot[hitIndex]
             let hitPID = ownerPID(hitRow)
             let hitLayer = windowLayer(hitRow)
-            let allowedHitLayer = hitLayer == 0 ||
-                (point == nil && hitPID == target.pid && hitLayer.map { $0 < CGWindowLevelForKey(.screenSaverWindow) } == true)
+            let ownLayeredWindow = point == nil && hitPID == target.pid &&
+                hitLayer.map { $0 < CGWindowLevelForKey(.screenSaverWindow) } == true
+            if let dockIndex, hitIndex <= dockIndex, !ownLayeredWindow { return false }
+            let allowedHitLayer = hitLayer == 0 || ownLayeredWindow
             return allowedHitLayer && (hitPID ?? 0) > 0 && hitPID != dockPID &&
                 hasPositiveAlpha(hitRow) && ConsentOcclusion.bounds(hitRow)?.contains(probe) == true
         }

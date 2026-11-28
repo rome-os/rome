@@ -387,7 +387,9 @@ final class SelfTest {
         let row: [String: Any] = [layer: dockLevel, pid: 13, id: 21]
         func matches(_ row: [String: Any], expected: String? = canonical,
                      signing: TrustedDockOverlay.Identity? = identity) -> Bool {
-            TrustedDockOverlay.matches(row, expectedCanonicalPath: expected) { $0 == 13 ? signing : nil }
+            TrustedDockOverlay.verified(row, expectedCanonicalPath: expected) {
+                $0 == 13 ? signing.map { ($0, { true }) } : nil
+            } != nil
         }
 
         for sharingState in [1, 0, nil] as [Int?] {
@@ -489,7 +491,13 @@ final class SelfTest {
         try rejects("window_occluded") { try verify([dock, popup], at: point) { _ in popupID } }
         try rejects("window_occluded") { try verify([dock, blocker]) { _ in blockerID } }
         try rejects("window_occluded") { try verify([dock, shield]) { _ in shieldID } }
-        try rejects("window_occluded") { try verify([popup, dock]) { _ in popupID } }
+        let menu101ID: CGWindowID = 12
+        let menu101 = stackRow(menu101ID, target.pid, bounds, layer: CGWindowLevelForKey(.popUpMenuWindow))
+        try verify([menu101, dock]) { _ in menu101ID }
+        try verify([menu101, dock]) { $0 == point ? menu101ID : target.id }
+        try rejects("window_occluded") { try verify([menu101, dock]) { $0 == point ? menu101ID : dockID } }
+        try rejects("window_occluded") { try verify([menu101, dock], at: point) { _ in menu101ID } }
+        try rejects("window_occluded") { try verify([shield, dock]) { _ in shieldID } }
         let edges = [
             CGPoint(x: bounds.minX + 2, y: bounds.midY),
             CGPoint(x: bounds.maxX - 2, y: bounds.midY),

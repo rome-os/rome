@@ -324,7 +324,8 @@ Window input can also exempt the system Dock at the `.dockWindow` level.
 The helper checks the canonical `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`
 path and requires an `anchor apple` signature with the `com.apple.dock` identifier.
 At the pointer location or per-display keyboard probes, AppKit must hit
-the bound window or an allowed overlapping window below the Dock.
+the bound window, a normal window below the Dock, or—for keyboard input—an
+allowed window owned by the target app below the screen-saver level.
 After hit-testing, the helper refreshes the stack and rechecks the process
 identity if the Dock window remains present.
 

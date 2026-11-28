@@ -157,15 +157,6 @@ enum TrustedDockOverlay {
         let identifier: String
     }
 
-    static func matches(_ row: [String: Any]) -> Bool { verified(row) != nil }
-
-    static func matches(_ row: [String: Any], expectedCanonicalPath: String? = expectedCanonicalPath,
-                        verify: (pid_t) -> Identity?) -> Bool {
-        verified(row, expectedCanonicalPath: expectedCanonicalPath) { pid in
-            verify(pid).map { ($0, { true }) }
-        } != nil
-    }
-
     static func verified(_ row: [String: Any]) -> (() -> Bool)? {
         verified(row, expectedCanonicalPath: expectedCanonicalPath, verify: verify)
     }
