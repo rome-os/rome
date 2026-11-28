@@ -156,6 +156,14 @@
     "composio": {
       "unavailable": "Composio is not available on this host."
     },
+    "accountTypes": {
+      "bot": "Bot",
+      "officialApp": "Official app",
+      "personal": "Personal account",
+      "agentInbox": "Agent inbox",
+      "store": "Store",
+      "agent": "Agent"
+    },
     "cards": {
       "telegram": {
         "bot": {

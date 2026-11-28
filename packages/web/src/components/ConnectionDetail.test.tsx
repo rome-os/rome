@@ -156,6 +156,9 @@ describe("ConnectionDetailBody — Telegram reference (bot slot)", () => {
 
     // Identity is the card title.
     expect(screen.getByText("@fujian_helper_bot")).toBeTruthy();
+    const summary = screen.getByText("Bot").closest("[data-slot=card]");
+    expect(summary?.classList.contains("max-w-md")).toBe(true);
+    expect(summary?.contains(screen.getByText("@fujian_helper_bot"))).toBe(true);
     // Connected heading + ✓ bullets, with the interpolated identity.
     expect(screen.getByText("This connection lets your agent")).toBeTruthy();
     expect(screen.getByText("Reply when people message @fujian_helper_bot")).toBeTruthy();
@@ -188,6 +191,24 @@ describe("ConnectionDetailBody — Telegram reference (personal-account slot)", 
       "telegram",
     );
   }
+
+  it("shows distinct neutral avatars for the connected Telegram bot and personal account", () => {
+    const { container } = renderBody(withSession("authorized", { displayName: "Ada" }));
+
+    for (const [identity, glyph] of [
+      ["@mybot", "bot"],
+      ["Ada", "user"],
+    ]) {
+      const frame = screen.getByText(identity).closest("section");
+      const avatar = frame?.querySelector("[data-slot=avatar]");
+      const fallback = avatar?.querySelector(
+        "[data-slot=avatar-fallback].rounded-full.bg-surface-muted.text-surface-muted-foreground",
+      );
+      expect(avatar?.classList.contains("size-9")).toBe(true);
+      expect(fallback?.querySelector(`svg.lucide-${glyph}`)).toBeTruthy();
+    }
+    expect(container.querySelector("div.h-9.w-9.rounded-8[aria-hidden=true]")).toBeNull();
+  });
 
   it("keeps the personal-account slot secondary when neither Telegram slot is connected", () => {
     const telegram = cardFor(
@@ -236,9 +257,16 @@ describe("ConnectionDetailBody — Telegram reference (personal-account slot)", 
   it("connected session: the account name is the title with a Disconnect, and ✓ bullets", () => {
     // The account identity is the grant profile's folded display (with no
     // bespoke status route); the login secrets never cross to the client.
-    renderBody(withSession("authorized", { displayName: "Ada" }));
+    renderBody(withSession("authorized", { displayName: "Ada", handle: "@ada" }));
 
     expect(screen.getByText("Ada")).toBeTruthy();
+    const botFrame = screen.getByText("@mybot").closest("section");
+    const personalFrame = screen.getByText("Ada").closest("section");
+    expect(screen.getByText("@ada").closest("section")).toBe(personalFrame);
+    expect(screen.getByText("Bot").closest(".border-border")).toBe(botFrame);
+    expect(screen.getByText("Personal account").closest(".border-border")).toBe(personalFrame);
+    expect(botFrame?.querySelector("[data-slot=card]")).toBeNull();
+    expect(personalFrame?.querySelector("[data-slot=card]")).toBeNull();
     // Two Disconnect buttons now (bot + session); the session card shows ✓ bullets.
     expect(screen.getAllByRole("button", { name: "Disconnect" }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Read and summarize your chats and groups")).toBeTruthy();
@@ -322,6 +350,35 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
 });
 
 describe("ConnectionDetailBody — remaining channels", () => {
+  it.each([
+    "authorized",
+    "degraded",
+  ] as const)("shows the official app avatar for a %s Discord connection", async (state) => {
+    mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
+    const discord = cardFor(
+      [
+        connection({
+          connectionKind: "discord_app",
+          grants: { bot: state },
+          display: { bot: grantDisplay({ displayName: "Rome Discord" }) },
+        }),
+      ],
+      "discord_app",
+    );
+    renderBody(discord);
+
+    const summary = screen.getByText("Rome Discord").closest("[data-slot=card]");
+    expect(
+      summary?.querySelector("[data-slot=avatar-fallback] svg.lucide-app-window"),
+    ).toBeTruthy();
+    expect(summary?.querySelector("div.h-9.w-9.rounded-8[aria-hidden=true]")).toBeNull();
+    expect(
+      await screen.findByRole("button", {
+        name: state === "authorized" ? "Disconnect Discord" : "Disconnect",
+      }),
+    ).toBeTruthy();
+  });
+
   it("whatsapp: bot-slot card with its bullets and the generic setup entry point", () => {
     const whatsapp = cardFor(
       [connection({ connectionKind: "whatsapp", grants: { session: "unauthorized" } })],
@@ -426,6 +483,24 @@ describe("ConnectionDetailBody — accounts", () => {
     const result = render(tree(card));
     return { ...result, rerenderCard: (next: ConnectionCard) => result.rerender(tree(next)) };
   }
+
+  it.each([
+    "cli_a1b2c3",
+    "Ops Bot",
+  ])("shows a Feishu handle of %s only when distinct from the title", (handle) => {
+    renderBody(
+      cardFor(
+        [feishu({ display: { app: grantDisplay({ displayName: "Ops Bot", handle }) } })],
+        "feishu",
+      ),
+    );
+
+    const summary = screen.getByText("Ops Bot").closest("[data-slot=card]");
+    expect(summary).toBeTruthy();
+    if (handle !== "Ops Bot") {
+      expect(summary?.contains(screen.getByText(handle))).toBe(true);
+    }
+  });
 
   it("shows the account's agent, read-only", () => {
     renderAccountBody(cardFor([feishu({ agent: "sales:agent" })], "feishu"));

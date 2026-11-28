@@ -33,6 +33,14 @@ import type { ChatSettingField } from "@rome/api-types/chat-settings";
 /** The copy key a slot renders under (`connections.cards.<service>.<key>`). */
 export type SlotKey = "bot" | "session" | "user";
 
+export type ConnectionAccountType =
+  | "bot"
+  | "officialApp"
+  | "personal"
+  | "agentInbox"
+  | "store"
+  | "agent";
+
 /** One independently-connectable credential on a card, in registry vocabulary. */
 export interface ConnectionSlot {
   key: SlotKey;
@@ -42,6 +50,7 @@ export interface ConnectionSlot {
   /** The registry grant name this slot revokes (`DELETE
    *  /api/connections/:id/grants/:grant`); null for zero-grant services. */
   grant: string | null;
+  accountType?: ConnectionAccountType;
   /** The backing connection's state: null while it gives Rome no access. */
   state: ConnectionState | null;
   display: GrantDisplay | null;
@@ -131,33 +140,59 @@ const LABELS: Record<string, string> = {
 
 const OAUTH_SERVICES = new Set(["github", "google", "microsoft", "shopify"]);
 
-/** The copy slot key each registry grant renders under. A channel's single
- *  Talk grant is the generic `bot` slot whatever the grant is named; an OAuth
- *  grant is the `user` slot. */
-const SLOT_KEY_BY_GRANT: Record<string, Record<string, SlotKey>> = {
-  telegram: { bot: "bot" },
-  whatsapp: { session: "bot" },
-  linkedin: { session: "bot" },
-  discord: { bot: "bot" },
-  discord_app: { bot: "bot" },
-  email: { inbox: "bot" },
-  feishu: { app: "bot" },
-  slack_app: { bot: "bot" },
-  agents: { cloud: "bot" },
-  github: { user: "user" },
-  google: { user: "user" },
-  microsoft: { user: "user" },
-  shopify: { store: "user" },
+interface GrantPresentation {
+  /** The copy slot key this grant renders under when not folded onto another
+   *  card's slot (e.g. `telegram_user` folds onto `telegram` as `session`). */
+  slot?: SlotKey;
+  accountType: ConnectionAccountType;
+}
+
+/** Per-grant presentation metadata: copy slot key and connected-account badge
+ *  type. A channel's single Talk grant is the generic `bot` slot whatever the
+ *  grant is named; an OAuth grant is the `user` slot. Folded personal-account
+ *  kinds like `telegram_user` omit `slot` because `buildConnectionCards`
+ *  assigns their `session` slot explicitly. */
+const GRANT_PRESENTATION: Record<string, Record<string, GrantPresentation>> = {
+  telegram: { bot: { slot: "bot", accountType: "bot" } },
+  telegram_user: { session: { accountType: "personal" } },
+  whatsapp: { session: { slot: "bot", accountType: "personal" } },
+  linkedin: { session: { slot: "bot", accountType: "personal" } },
+  discord: { bot: { slot: "bot", accountType: "bot" } },
+  discord_app: { bot: { slot: "bot", accountType: "officialApp" } },
+  email: { inbox: { slot: "bot", accountType: "agentInbox" } },
+  feishu: { app: { slot: "bot", accountType: "bot" } },
+  slack_app: { bot: { slot: "bot", accountType: "officialApp" } },
+  agents: { cloud: { slot: "bot", accountType: "agent" } },
+  github: { user: { slot: "user", accountType: "personal" } },
+  google: { user: { slot: "user", accountType: "personal" } },
+  microsoft: { user: { slot: "user", accountType: "personal" } },
+  shopify: { store: { slot: "user", accountType: "store" } },
 };
 
+export function connectionAccountType(
+  connectionKind: string,
+  grant: string | null,
+): ConnectionAccountType | undefined {
+  return grant ? GRANT_PRESENTATION[connectionKind]?.[grant]?.accountType : undefined;
+}
+
 function slotKeyFor(service: string, grant: string): SlotKey {
-  const mapped = SLOT_KEY_BY_GRANT[service]?.[grant];
+  const mapped = GRANT_PRESENTATION[service]?.[grant]?.slot;
   if (mapped) return mapped;
   return OAUTH_SERVICES.has(service) ? "user" : "bot";
 }
 
 function foldIdentity(display: GrantDisplay | null): string | null {
   return display?.displayName || display?.handle || display?.email || null;
+}
+
+export function connectionIdentitySubtitle(
+  display: GrantDisplay | null,
+  title: string | null,
+): string | undefined {
+  return [display?.email, display?.handle].find(
+    (value): value is string => !!value && value !== title,
+  );
 }
 
 function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
@@ -167,6 +202,7 @@ function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
       key: key ?? slotKeyFor(connection.connectionKind, grant),
       connectionId: connection.id,
       grant,
+      accountType: connectionAccountType(connection.connectionKind, grant),
       state: connection.state,
       display,
       identity: foldIdentity(display),

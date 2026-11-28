@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@rstest/core";
-import { buildConnectionCards, isConnectedCard } from "@/lib/connection-cards";
+import {
+  buildConnectionCards,
+  connectionAccountType,
+  isConnectedCard,
+} from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { stateOfGrants } from "@/test/connection-state";
@@ -244,6 +248,7 @@ describe("buildConnectionCards — Composio card", () => {
 
     const loggedIn = buildConnectionCards([], composio({ loggedIn: true }));
     expect(loggedIn[0].slots[0].state).toBe("working");
+    expect(loggedIn[0].slots[0].accountType).toBeUndefined();
   });
 });
 
@@ -292,6 +297,41 @@ describe("buildConnectionCards — ordering", () => {
 });
 
 describe("buildConnectionCards — slot mapping", () => {
+  it.each([
+    ["telegram", "bot", "bot", "bot"],
+    ["discord", "bot", "bot", "bot"],
+    ["feishu", "app", "bot", "bot"],
+    ["discord_app", "bot", "officialApp", "bot"],
+    ["slack_app", "bot", "officialApp", "bot"],
+    ["telegram_user", "session", "personal", "session"],
+    ["whatsapp", "session", "personal", "bot"],
+    ["linkedin", "session", "personal", "bot"],
+    ["github", "user", "personal", "user"],
+    ["google", "user", "personal", "user"],
+    ["microsoft", "user", "personal", "user"],
+    ["email", "inbox", "agentInbox", "bot"],
+    ["shopify", "store", "store", "user"],
+    ["agents", "cloud", "agent", "bot"],
+  ])("classifies %s.%s as %s and keeps the %s copy slot", (connectionKind, grant, accountType, key) => {
+    expect(connectionAccountType(connectionKind, grant)).toBe(accountType);
+    const [card] = buildConnectionCards([
+      conn({ connectionKind, grants: { [grant]: "authorized" } }),
+    ]);
+    expect(card.slots[0]).toMatchObject({ grant, accountType, key });
+  });
+
+  it("leaves empty and unknown grants unclassified", () => {
+    expect(connectionAccountType("composio", null)).toBeUndefined();
+    expect(connectionAccountType("composio", "")).toBeUndefined();
+    expect(connectionAccountType("unknown", "bot")).toBeUndefined();
+    expect(connectionAccountType("feishu", "bot")).toBeUndefined();
+    const [card] = buildConnectionCards([
+      conn({ connectionKind: "github", grants: { future: "authorized" } }),
+    ]);
+    expect(card.slots[0].accountType).toBeUndefined();
+    expect(card.slots[0].key).toBe("user");
+  });
+
   it("maps each channel's Talk grant onto the bot slot whatever the grant is named", () => {
     const cards = buildConnectionCards([
       conn({ connectionKind: "whatsapp", grants: { session: "unauthorized" } }),
