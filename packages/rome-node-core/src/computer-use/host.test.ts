@@ -13,6 +13,7 @@ import * as bridge from "./bridge.js" with { rstest: "importActual" };
 import { discoverHelper } from "./discovery.js";
 import * as discovery from "./discovery.js" with { rstest: "importActual" };
 import { ComputerUseHost, type EnsureComputerUseHelper } from "./host.js";
+import { createHelperPermissionCache } from "./launch.js";
 import { ComputerUseError, PNG_LIMIT, type Results } from "./protocol.js";
 
 const mock = rs.hoisted(() => ({ launch: rs.fn(), discover: rs.fn() }));
@@ -125,7 +126,11 @@ const noAudit: HostAudit = {
 };
 const error = (code: string) => ({ ok: false, error: { code } });
 
-function executor(audit: HostAudit = noAudit, computerUseHelperPath?: string) {
+function executor(
+  audit: HostAudit = noAudit,
+  computerUseHelperPath?: string,
+  helperOptions?: Parameters<typeof createExecutor>[6],
+) {
   const replies = new Map<string, OutboundEnvelope>();
   const frames = new Map<string, Frame>();
   const exec = createExecutor(
@@ -141,6 +146,7 @@ function executor(audit: HostAudit = noAudit, computerUseHelperPath?: string) {
       return true;
     },
     computerUseHelperPath,
+    helperOptions,
   );
   cleanups.push(exec.disconnect);
   const json = async (action: string, args: unknown = {}, from = peer) => {
@@ -202,6 +208,20 @@ async function authorizeHost(host: ComputerUseHost, from: string = peer) {
 function input(binding: string) {
   return { binding, actionId, action: "type_text", text };
 }
+
+it("passes the current locale to each new native consent session", async () => {
+  mock.launch.mockImplementation(async () => fakeHelper());
+  let locale = "en";
+  const computerUseLocale = rs.fn(() => locale);
+  const f = executor(noAudit, undefined, { computerUseLocale });
+  expect(computerUseLocale).not.toHaveBeenCalled();
+  locale = "ja";
+  await f.authorize();
+  expect(mock.launch).toHaveBeenNthCalledWith(1, expect.objectContaining({ locale: "ja" }));
+  locale = "zh-Hant";
+  await f.authorize(other);
+  expect(mock.launch).toHaveBeenNthCalledWith(2, expect.objectContaining({ locale: "zh-Hant" }));
+});
 
 it("discovers paths without signature verification and stops at an invalid explicit choice", async () => {
   const root = await mkdtemp(join(tmpdir(), "rome-cu-discovery-"));
@@ -494,6 +514,48 @@ it("shares and caches permission probes by helper path until the TTL expires", a
   expect(await info()).toBe("needs_permission");
   expect(probePermissions).toHaveBeenCalledTimes(3);
   expect(mock.launch).not.toHaveBeenCalled();
+});
+
+it("shares a permission probe with an external consumer and invalidates it on helper start", async () => {
+  const appPath = "/fake/Rome Computer Use.app";
+  let resolveProbe!: (value: boolean) => void;
+  const pending = new Promise<boolean>((resolve) => {
+    resolveProbe = resolve;
+  });
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const probe = rs
+    .fn(async (): Promise<boolean | undefined> => false)
+    .mockImplementationOnce(() => {
+      markStarted();
+      return pending;
+    });
+  const permissionCache = createHelperPermissionCache({ probe });
+  const host = new ComputerUseHost({ permissionCache });
+  cleanups.push(() => host.disconnect());
+  mock.launch.mockResolvedValue(fakeHelper());
+
+  const info = host.info(peer);
+  await started;
+  const checking = permissionCache.check(appPath);
+  resolveProbe(true);
+  await expect(checking).resolves.toBe(true);
+  expect((await info).capability.state).toBe("on");
+  expect(probe).toHaveBeenCalledExactlyOnceWith(appPath);
+
+  await authorizeHost(host);
+  expect(permissionCache.peek(appPath)).toBeUndefined();
+  await expect(permissionCache.check(appPath)).resolves.toBe(false);
+  expect((await host.info(peer)).capability.state).toBe("needs_permission");
+  expect(probe).toHaveBeenCalledTimes(2);
+
+  permissionCache.invalidate(appPath);
+  probe.mockResolvedValueOnce(undefined);
+  expect((await host.info(peer)).capability.state).toBe("on");
+  expect(permissionCache.peek(appPath)?.result).toBeUndefined();
+  expect(probe).toHaveBeenCalledTimes(3);
 });
 
 it("refreshes permissions before a session and across helper restarts", async () => {

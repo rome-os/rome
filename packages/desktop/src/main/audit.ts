@@ -4,6 +4,7 @@ import { app, shell } from "electron";
 import { z } from "zod";
 import { AuditStore, type ContentName } from "@rome-os/node-core/host";
 import { handleTrusted } from "./ipc-trust";
+import type { DesktopLocale } from "./locale";
 
 /** The app's own log, next to its settings database. `rome-node connect` keeps a separate one. */
 const AUDIT_PATH = join(homedir(), ".rome-desktop", "audit", "audit.db");
@@ -45,7 +46,8 @@ const query = z
  * preload hands `audit` to those pages only, so a Rome or any other site in the main window
  * cannot read the log.
  */
-export function registerAuditHandlers(audit: AuditStore): void {
+export function registerAuditHandlers(audit: AuditStore, resolveLocale: () => DesktopLocale): void {
+  handleTrusted("audit:locale", resolveLocale);
   handleTrusted("audit:status", async () => {
     await audit.status();
     return audit.summary();

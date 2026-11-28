@@ -371,14 +371,24 @@ it("reports the bundled helper as present while Computer Use is off and stages l
 
   // Before staging runs, the bundled template makes the helper available in the tray.
   expect(helper.helperReady()).toBe(false);
-  expect(settings.status()).toEqual({ enabled: false, helperPresent: true });
+  expect(settings.status()).toEqual({
+    enabled: false,
+    helperPresent: true,
+    permissionsGranted: false,
+    state: "off",
+  });
   expect(options.execFile).not.toHaveBeenCalled();
 
   // Clicking setup or reveal stages into ~/.rome-computer-use on demand.
   await settings.setup();
   expect(launchPermissionSetup).toHaveBeenLastCalledWith({ appPath: stagedPath });
   expect(helper.helperReady()).toBe(true);
-  expect(settings.status()).toEqual({ enabled: false, helperPresent: true });
+  expect(settings.status()).toEqual({
+    enabled: false,
+    helperPresent: true,
+    permissionsGranted: false,
+    state: "off",
+  });
   expect(onReadyChange).not.toHaveBeenCalled();
 
   await settings.revealHelper();

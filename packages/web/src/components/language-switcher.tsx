@@ -6,7 +6,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from "@/i18n";
+import {
+  LANGUAGE_LABELS,
+  SUPPORTED_LANGUAGES,
+  selectAppLanguage,
+  type SupportedLanguage,
+} from "@/i18n";
 
 function isSupported(value: string): value is SupportedLanguage {
   return (SUPPORTED_LANGUAGES as readonly string[]).includes(value);
@@ -20,14 +25,7 @@ export function LanguageSwitcher({ className = "" }: { className?: string }) {
 
   return (
     <div className={`flex shrink-0 items-center gap-2 text-aux text-muted-foreground ${className}`}>
-      <Select
-        value={current}
-        onValueChange={(next) => {
-          if (isSupported(next)) {
-            void i18n.changeLanguage(next);
-          }
-        }}
-      >
+      <Select value={current} onValueChange={selectAppLanguage}>
         <SelectTrigger size="sm" aria-label={t("language.label")}>
           <SelectValue />
         </SelectTrigger>

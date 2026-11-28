@@ -20,7 +20,10 @@ export {
 export {
   APP_NAME,
   RELEASE_SIGNING_REQUIREMENT,
+  createHelperPermissionCache,
   launchPermissionSetup,
+  probeHelperPermissions,
+  type HelperPermissionCache,
   type PermissionSetupOptions,
   type PermissionSetupPane,
 } from "./computer-use/launch.js";

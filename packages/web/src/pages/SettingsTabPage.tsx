@@ -97,7 +97,12 @@ import { useTheme } from "@/hooks/use-theme";
 import { parseEmailTextarea } from "@/lib/email-list";
 import { StatusIndicator } from "@/lib/connection-status";
 import type { ThemePreference } from "@/lib/theme";
-import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from "@/i18n";
+import {
+  LANGUAGE_LABELS,
+  SUPPORTED_LANGUAGES,
+  selectAppLanguage,
+  type SupportedLanguage,
+} from "@/i18n";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import {
   DASHBOARD_ACCESS_MAX_EMAIL_LENGTH,
@@ -376,12 +381,7 @@ function AppearanceSection() {
           <FormRowLabel htmlFor={`${uid}-language`}>{t("appearance.language.title")}</FormRowLabel>
         </FormRowHeading>
         <FormRowControl>
-          <Select
-            value={currentLang}
-            onValueChange={(next) => {
-              void i18n.changeLanguage(next);
-            }}
-          >
+          <Select value={currentLang} onValueChange={selectAppLanguage}>
             {/* `aria-label` alongside the label element: a Radix trigger is a
               `button`, and a button takes its accessible name from its own
               content, so the visible label would leave the name reading as the

@@ -2,6 +2,9 @@ import { eq } from "drizzle-orm";
 import { settings } from "../schema.js";
 import type { DrizzleDb } from "../index.js";
 
+export const GUARDIAN_LANGUAGE_SETTING_KEY = "guardianLanguage";
+export const GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY = "guardianLanguageSource";
+
 export class SettingsRepository {
   constructor(private db: DrizzleDb) {}
 
@@ -23,6 +26,34 @@ export class SettingsRepository {
         target: settings.key,
         set: { value, updatedAt: now },
       });
+  }
+
+  async setGuardianLanguage(language: string, source: "auto" | "explicit"): Promise<void> {
+    // Take the write lock before checking for backfill and commit both keys together.
+    this.db.transaction(
+      (tx) => {
+        if (source === "auto") {
+          const stored = tx
+            .select({ value: settings.value })
+            .from(settings)
+            .where(eq(settings.key, GUARDIAN_LANGUAGE_SETTING_KEY))
+            .get()?.value;
+          if (typeof stored === "string" && stored.trim()) return;
+        }
+
+        const updatedAt = new Date();
+        for (const [key, value] of [
+          [GUARDIAN_LANGUAGE_SETTING_KEY, language],
+          [GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY, source],
+        ]) {
+          tx.insert(settings)
+            .values({ key, value, updatedAt })
+            .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt } })
+            .run();
+        }
+      },
+      { behavior: "immediate" },
+    );
   }
 
   async delete(key: string): Promise<void> {

@@ -4,7 +4,11 @@ import { actionError, isRecord, type ActionResponse, type BinaryActionResult } f
 import { isUuid } from "../frame.js";
 import { ComputerUseBridge } from "./bridge.js";
 import { discoverHelper } from "./discovery.js";
-import { probeHelperPermissions } from "./launch.js";
+import {
+  createHelperPermissionCache,
+  type HelperPermissionCache,
+  probeHelperPermissions,
+} from "./launch.js";
 import {
   ComputerUseError,
   JSON_LIMIT,
@@ -22,7 +26,6 @@ const SYSTEM_PERMISSION_TTL_MS = 300_000;
 const TERMINAL_TTL_MS = 600_000;
 const MAX_TERMINALS_PER_PEER = 64;
 const SESSION_TTL_MS = 5 * 60_000;
-const PERMISSION_TTL_MS = 30_000;
 const MAX_PEERS = 8;
 const MAX_BINDINGS = 8;
 const MAX_ACTION_IDS = 1024;
@@ -77,8 +80,10 @@ type Bridge = Pick<
 export type EnsureComputerUseHelper = (options?: { force?: boolean }) => Promise<boolean>;
 
 export interface HelperOptions {
+  computerUseLocale?: () => string | undefined;
   ensureHelper?: EnsureComputerUseHelper;
   strictBundledAppPath?: boolean;
+  permissionCache?: HelperPermissionCache;
 }
 
 interface HostDeps extends HelperOptions {
@@ -158,10 +163,7 @@ export class ComputerUseHost {
   private readonly history = new Map<string, Map<string, TerminalRecord>>();
   private readonly windows = new Map<number, Session>();
   private readonly deps: HostDeps;
-  private readonly permissionProbes = new Map<
-    string,
-    { result: Promise<boolean | undefined>; expiresAt: number }
-  >();
+  private readonly permissionCache: HelperPermissionCache;
   private discovering?: Promise<string>;
   private ensuring?: Promise<void>;
 
@@ -187,6 +189,9 @@ export class ComputerUseHost {
       stopPollMs: 200,
       ...deps,
     };
+    this.permissionCache =
+      deps.permissionCache ??
+      createHelperPermissionCache({ probe: this.deps.probePermissions, now: this.deps.now });
   }
 
   private readonly operations = {
@@ -341,7 +346,9 @@ export class ComputerUseHost {
     if (isUuid(peer)) peer = peer.toLowerCase();
     const appPath = await this.findHelper().catch(() => undefined);
     const permitted =
-      appPath && !this.sessions.get(peer)?.stop ? await this.permissions(appPath) : undefined;
+      appPath && !this.sessions.get(peer)?.stop
+        ? await this.permissionCache.check(appPath)
+        : undefined;
     const session = this.sessions.get(peer);
     const stopped = Boolean(session?.stop);
     const live = session?.phase?.status === "authorized" && !session.bridge?.closed;
@@ -441,7 +448,7 @@ export class ComputerUseHost {
           (code === "accessibility_permission_required" ||
             code === "screen_recording_permission_required")
         )
-          this.permissionProbes.delete(session.appPath);
+          this.permissionCache.invalidate(session.appPath);
         if (session?.bridge && code === "session_stopped" && !session.stop)
           void this.cancel(session);
         if (
@@ -467,7 +474,7 @@ export class ComputerUseHost {
   }
 
   disconnect(): void {
-    this.permissionProbes.clear();
+    this.permissionCache.invalidate();
     for (const session of this.sessions.values()) this.remove(session);
   }
 
@@ -509,7 +516,7 @@ export class ComputerUseHost {
       .catch(() => false)
       .then((ready) => {
         if (!ready) {
-          this.permissionProbes.clear();
+          this.permissionCache.invalidate();
           throw new ComputerUseError("computer_use_helper_missing");
         }
       })
@@ -528,26 +535,10 @@ export class ComputerUseHost {
       return await discover(options);
     } catch (cause) {
       if (!ensureHelper || errorCode(cause) !== "computer_use_helper_missing") throw cause;
-      this.permissionProbes.clear();
+      this.permissionCache.invalidate();
       await this.ensureReady(ensureHelper, true);
       return discover(options);
     }
-  }
-
-  private permissions(appPath: string): Promise<boolean | undefined> {
-    const existing = this.permissionProbes.get(appPath);
-    if (existing && this.deps.now() < existing.expiresAt) return existing.result;
-    // Older helpers have no permission probe. Keep their session-based status.
-    const checking = {
-      result: this.deps.probePermissions(appPath).catch(() => undefined),
-      expiresAt: Infinity,
-    };
-    // An invalidated probe may finish for existing callers without replacing the current entry.
-    void checking.result.then(() => {
-      checking.expiresAt = this.deps.now() + PERMISSION_TTL_MS;
-    });
-    this.permissionProbes.set(appPath, checking);
-    return checking.result;
   }
 
   private requireSession(session: Session | undefined): Session {
@@ -625,11 +616,12 @@ export class ComputerUseHost {
   private async start(session: Session, appPath: string) {
     try {
       session.appPath = appPath;
-      this.permissionProbes.delete(appPath);
+      this.permissionCache.invalidate(appPath);
       const bridge = await this.deps.launch({
         appPath,
         signal: session.launch.signal,
         startupTimeoutMs: 8000,
+        locale: this.deps.computerUseLocale?.(),
         consentMode: "session_only",
         includeAccess: true,
         consentTimeoutMs: this.deps.consentTtlMs + 15_000,
@@ -642,7 +634,7 @@ export class ComputerUseHost {
       }
       session.bridge = bridge;
       bridge.onDisconnect((cause) => {
-        this.permissionProbes.delete(appPath);
+        this.permissionCache.invalidate(appPath);
         if (session.stop)
           this.finishStop(
             session,
@@ -687,7 +679,7 @@ export class ComputerUseHost {
     if (previous.status !== "pending_consent" && access.revision <= previous.revision) return;
     session.phase = access;
     session.revision++;
-    if (session.appPath) this.permissionProbes.delete(session.appPath);
+    if (session.appPath) this.permissionCache.invalidate(session.appPath);
     if (access.status !== previous.status)
       this.deadline(
         session,
@@ -787,7 +779,7 @@ export class ComputerUseHost {
   }
 
   private seal(session: Session): void {
-    if (session.appPath) this.permissionProbes.delete(session.appPath);
+    if (session.appPath) this.permissionCache.invalidate(session.appPath);
     this.record(session, "cancelled");
     session.bindings.clear();
     clearTimeout(session.timer);

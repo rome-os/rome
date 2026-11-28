@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { createExecutor } from "./executor.js";
+import * as executorModule from "./executor.js" with { rstest: "importActual" };
 import { connectHost } from "./connect.js";
 import { CloudError } from "./cloud.js";
 import * as cloudModule from "./cloud.js" with { rstest: "importActual" };
@@ -26,9 +28,13 @@ rs.mock("./cloud.js", () => ({
   gatewayConfig: mocks.config,
   cloudRequest: async () => ({ items: [] }),
 }));
+rs.mock("./executor.js", () => ({
+  ...executorModule,
+  createExecutor: rs.fn(executorModule.createExecutor),
+}));
 rs.mock("./client.js", () => ({ connectGateway: mocks.connect }));
 
-function runHost(signal: AbortSignal) {
+function runHost(signal: AbortSignal, computerUseLocale?: () => string) {
   return connectHost({
     cloudUrl: saved.cloudUrl,
     name: "Test",
@@ -36,6 +42,7 @@ function runHost(signal: AbortSignal) {
     credentials: { load: mocks.read, save: mocks.write, clear: mocks.remove },
     authorize: mocks.login,
     audit: noAudit,
+    computerUseLocale,
   });
 }
 
@@ -68,6 +75,14 @@ describe("executor credential lifecycle", () => {
     expect(mocks.login).not.toHaveBeenCalled();
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.connect.mock.calls[0][0].getToken()).toBe(saved.token);
+  });
+  it("forwards the locale getter to the executor without resolving it at connect time", async () => {
+    const computerUseLocale = rs.fn(() => "ja");
+    await expect(runHost(new AbortController().signal, computerUseLocale)).rejects.toThrow(
+      "replaced",
+    );
+    expect(rs.mocked(createExecutor).mock.calls[0][6]?.computerUseLocale).toBe(computerUseLocale);
+    expect(computerUseLocale).not.toHaveBeenCalled();
   });
   it("passes the notification handler to the Gateway connection", async () => {
     const onNotification = rs.fn();

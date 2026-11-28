@@ -5,7 +5,7 @@ export {
   type NodeDeviceActivityProps,
 } from "./device-activity.js";
 export { byteFormat, clock, commandText, formatDuration, resultOf } from "./format.js";
-export { messagesFor } from "./messages.js";
+export { format, messagesFor } from "./messages.js";
 export { ResultMark } from "./parts.js";
 export {
   BUCKET_MS,

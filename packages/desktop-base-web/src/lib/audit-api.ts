@@ -2,6 +2,8 @@ import type { NodeStats } from "@rome-os/node-ui";
 
 /** The audit window's view of the main process's audit log. Shapes match `@rome-os/node-core`. */
 
+export type AuditLocale = "en" | "zh-Hans" | "zh-Hant" | "ja";
+
 type AuditOutcome = "ok" | "exit_nonzero" | "error" | "interrupted";
 export type ContentName = "stdin" | "stdout" | "stderr" | "file";
 type AuditStatus =
@@ -57,6 +59,8 @@ export interface AuditSummary {
 }
 
 export interface AuditApi {
+  getLocale(): Promise<AuditLocale>;
+  onLocaleChange(listener: (locale: AuditLocale) => void): () => void;
   status(): Promise<AuditSummary>;
   list(query?: AuditQuery): Promise<AuditItem[]>;
   get(seq: number): Promise<AuditItem | null>;

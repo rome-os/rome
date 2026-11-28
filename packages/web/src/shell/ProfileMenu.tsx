@@ -16,6 +16,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
+import { clearExplicitAppLanguage } from "@/i18n";
+import { syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
 
 // The signed-in identity anchor at the sidebar bottom: the Rome Cloud avatar
@@ -61,6 +63,8 @@ export function ProfileMenu() {
     }
     // Full navigation, not a client-side route: it drops every cached query
     // holding this user's data along with the rest of the JS state.
+    clearExplicitAppLanguage();
+    void syncDesktopLocale(null);
     invalidateNewChatDrafts();
     clearAllChatDrafts();
     window.location.assign("/login");

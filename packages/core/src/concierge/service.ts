@@ -18,7 +18,10 @@ import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
 import { webchatSessionKey } from "../core/agent-session-key.js";
-import type { SettingsRepository } from "../db/repositories/settings.js";
+import {
+  GUARDIAN_LANGUAGE_SETTING_KEY,
+  type SettingsRepository,
+} from "../db/repositories/settings.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { SkillCatalog } from "../agent/index.js";
@@ -107,7 +110,7 @@ function parseStoppedRuns(value: unknown): StoppedRun[] {
 /** A task checked this many times and still waiting is flagged in the digest. */
 export const POSTPONED_CHECKS = 3;
 
-export { CONCIERGE_CHAT_ID };
+export { CONCIERGE_CHAT_ID, GUARDIAN_LANGUAGE_SETTING_KEY };
 export {
   CONCIERGE_AGENT_ID,
   isConciergeAgent,
@@ -116,8 +119,6 @@ export {
   privateOwnerOf,
   TASK_CHAT_TRIGGER_KIND,
 };
-/** The dashboard language the guardian picked: `en` or `zh-CN`. */
-export const GUARDIAN_LANGUAGE_SETTING_KEY = "guardianLanguage";
 /** Concierge's own account on the dashboard, which says what it sends into a
  *  task chat. */
 export const CONCIERGE_ACCOUNT: Account = { platform: DASHBOARD_PLATFORM, id: CONCIERGE_AGENT_ID };
