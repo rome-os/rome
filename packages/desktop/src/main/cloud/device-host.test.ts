@@ -66,15 +66,17 @@ function host(overrides: Partial<DeviceHostOptions> = {}) {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("DeviceHost", () => {
-  it("passes the bundled helper path only to the full host", async () => {
+  it("passes the bundled helper path and locale getter only to the full host", async () => {
     const root = await mkdtemp(join(tmpdir(), "rome-device-host-"));
     const computerUseHelperPath = join(root, "Rome Computer Use.app");
     const ensureComputerUseHelper = rs.fn(async () => {
       await mkdir(computerUseHelperPath);
       return true;
     });
+    const computerUseLocale = () => "ja";
     const { subject, gateway, limited, options } = host({
       computerUseHelperPath,
+      computerUseLocale,
       ensureComputerUseHelper,
       strictBundledAppPath: true,
     });
@@ -83,6 +85,7 @@ describe("DeviceHost", () => {
       await subject.start();
       const fullHost = gateway.calls[0];
       expect(fullHost.computerUseHelperPath).toBe(computerUseHelperPath);
+      expect(fullHost.computerUseLocale).toBe(computerUseLocale);
       expect(fullHost.strictBundledAppPath).toBe(true);
       await rm(computerUseHelperPath, { recursive: true });
       await expect(fullHost.ensureComputerUseHelper!()).resolves.toBe(true);
@@ -92,6 +95,7 @@ describe("DeviceHost", () => {
       options.enabled = () => false;
       await subject.start();
       expect(limited.calls[0]).not.toHaveProperty("computerUseHelperPath");
+      expect(limited.calls[0]).not.toHaveProperty("computerUseLocale");
       expect(limited.calls[0]).not.toHaveProperty("ensureComputerUseHelper");
       expect(limited.calls[0]).not.toHaveProperty("strictBundledAppPath");
     } finally {

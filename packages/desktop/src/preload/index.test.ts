@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 const exposed = rs.hoisted(() => ({ value: undefined as Record<string, unknown> | undefined }));
+const ipcRenderer = rs.hoisted(() => ({
+  invoke: rs.fn(),
+  on: rs.fn(),
+  removeListener: rs.fn(),
+  send: rs.fn(),
+}));
 rs.mock("electron", () => ({
   contextBridge: {
     exposeInMainWorld: (_key: string, api: Record<string, unknown>) => {
       exposed.value = api;
     },
   },
-  ipcRenderer: { invoke: rs.fn(), on: rs.fn(), removeListener: rs.fn(), send: rs.fn() },
+  ipcRenderer,
 }));
 
 const realPlatform = process.platform;
@@ -24,17 +30,25 @@ async function load(protocol: string, platform: NodeJS.Platform = "linux") {
 }
 
 afterEach(() => {
+  rs.clearAllMocks();
   Object.defineProperty(process, "platform", { value: realPlatform });
   Reflect.deleteProperty(globalThis, "location");
   Reflect.deleteProperty(globalThis, "document");
 });
 
 describe("preload bridge", () => {
-  it("gives remote pages only the device bridge and the microphone marker, never the audit log", async () => {
+  it("gives remote pages the limited bridge, including locale writes but no audit access", async () => {
     const remote = await load("https:");
-    expect(Object.keys(remote)).toEqual(["device", "microphone"]);
+    expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale"]);
     expect(remote.microphone).toBe(true);
     expect(remote.audit).toBeUndefined();
+    const setAppLocale = remote.setAppLocale as (tag: string, source?: "legacy") => Promise<void>;
+    await setAppLocale("zh-Hant");
+    await setAppLocale("en", "legacy");
+    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      ["locale:setAppPreference", "zh-Hant", undefined],
+      ["locale:setAppPreference", "en", "legacy"],
+    ]);
     // Settings, such as the notifications choice, belong to the app's own pages.
     expect(remote.settings).toBeUndefined();
     // The device bridge can open the local audit window, but carries nothing from the log.
@@ -45,14 +59,39 @@ describe("preload bridge", () => {
 
   it("adds the Desktop apps bridge on macOS, which carries only adding an app and the share shortcut", async () => {
     const remote = await load("https:", "darwin");
-    expect(Object.keys(remote)).toEqual(["device", "microphone", "apps"]);
+    expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale", "apps"]);
     expect(Object.keys(remote.apps as object)).toEqual(["addToDesktop", "useWithShareShortcut"]);
   });
 
-  it("gives the app's own pages the audit log", async () => {
+  it("gives the app's own pages the audit log and supports initial and live audit locale", async () => {
     const local = await load("file:");
     expect(Object.keys(local.audit as object).sort()).toEqual(
-      ["content", "counts", "get", "list", "reveal", "stats", "status"].sort(),
+      [
+        "content",
+        "counts",
+        "get",
+        "getLocale",
+        "list",
+        "onLocaleChange",
+        "reveal",
+        "stats",
+        "status",
+      ].sort(),
     );
+    const audit = local.audit as {
+      getLocale(): Promise<string>;
+      onLocaleChange(listener: (locale: string) => void): () => void;
+    };
+    rs.mocked(ipcRenderer.invoke).mockResolvedValueOnce("zh-Hans");
+    await expect(audit.getLocale()).resolves.toBe("zh-Hans");
+    expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith("audit:locale");
+    const callback = rs.fn();
+    const off = audit.onLocaleChange(callback);
+    const [channel, listener] = rs.mocked(ipcRenderer.on).mock.calls[0];
+    expect(channel).toBe("audit:localeChanged");
+    listener({} as Electron.IpcRendererEvent, "ja");
+    expect(callback).toHaveBeenCalledExactlyOnceWith("ja");
+    off();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledExactlyOnceWith(channel, listener);
   });
 });

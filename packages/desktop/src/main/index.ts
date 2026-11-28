@@ -19,6 +19,7 @@ import {
 import { initDatabase } from "./db/database";
 import { createLogger, LOG_FILE } from "./logger";
 import {
+  clearDashboardLanguagePreference,
   createMainWindow,
   createSettingsWindow,
   loadDashboard,
@@ -56,6 +57,7 @@ import { KeepAwake } from "./keep-awake";
 import { consumeProtocolFromArgv, registerProtocolClient, setupProtocolHandler } from "./protocol";
 import { openAudit, registerAuditHandlers } from "./audit";
 import { createAuditWindow } from "./window";
+import { createDesktopLocale, registerLocaleHandler } from "./locale";
 import { dashboardOrigin, installMicrophonePermission } from "./microphone-permission";
 import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
@@ -90,10 +92,21 @@ async function bootstrap() {
       app.isPackaged,
       process.env[DEV_DASHBOARD_URL_ENV],
     );
+    const locale = createDesktopLocale(app);
+    const openAuditWindow = () => createAuditWindow(locale);
+    let savedTarget = readRuntimeTarget();
     const controller = new RuntimeController({
       cloudAccount,
-      savedTarget: readRuntimeTarget(),
-      writeTarget: writeRuntimeTarget,
+      savedTarget,
+      writeTarget: (target) => {
+        writeRuntimeTarget(target);
+        if (
+          target.instance?.id !== savedTarget.instance?.id ||
+          target.instance?.origin !== savedTarget.instance?.origin
+        )
+          locale.setAppPreference(null);
+        savedTarget = target;
+      },
       createRemote: (instance, onSelect) =>
         new RemoteRuntime(instance, {
           account: cloudAccount,
@@ -118,7 +131,18 @@ async function bootstrap() {
     const audit = await openAudit();
     if (audit.state.state === "unavailable")
       log.warn(`Audit log unavailable: ${audit.state.message}`);
-    registerAuditHandlers(audit);
+    registerAuditHandlers(audit, locale.resolve);
+    const instanceOrigin = () =>
+      dashboardOrigin(devDashboardUrl, controller.activeTarget().instance?.origin);
+    registerLocaleHandler(() => (isQuitting() ? null : instanceOrigin()), locale.setAppPreference);
+    const signOut = async () => {
+      // Sign-out can relaunch the app, so clear the renderer's choice first.
+      await clearDashboardLanguagePreference(mainWindow, instanceOrigin()).catch((error) => {
+        log.warn(`Could not clear the dashboard language preference (${String(error)})`);
+      });
+      await controller.signOut();
+      locale.setAppPreference(null);
+    };
     const deviceListeners = new Set<() => void>();
     const notifyDeviceListeners = () => {
       for (const listener of deviceListeners) listener();
@@ -138,7 +162,10 @@ async function bootstrap() {
         });
         ensureComputerUseHelper = helper.ensureHelper;
         computerUseHelperPath = stagedPath;
-        computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, helper);
+        computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, {
+          ...helper,
+          getLocale: locale.resolve,
+        });
       } else {
         computerUseHelperPath = join(
           __dirname,
@@ -148,9 +175,20 @@ async function bootstrap() {
         computerUseSettings = createComputerUseSettings(
           () => findInstalledHelper({ bundledAppPath: computerUseHelperPath }),
           readDeviceEnabled,
+          { getLocale: locale.resolve },
         );
       }
     }
+    const refreshPermissions = () => {
+      if (!isQuitting()) void computerUseSettings?.refreshPermissions();
+    };
+    const refreshOnFocus = () => {
+      // The user may have just changed a grant while the cached probe is still fresh.
+      if (!isQuitting()) void computerUseSettings?.refreshPermissions({ force: true });
+    };
+    app.on("activate", refreshOnFocus);
+    app.on("browser-window-focus", refreshOnFocus);
+
     // The credential file is shared by every build on this computer, so a dev
     // window would connect as the same device and take over its connection.
     const deviceHost = !devDashboardUrl
@@ -159,11 +197,10 @@ async function bootstrap() {
           deviceName: deviceName(),
           credential: () => cloudAccount.credential(),
           enabled: readDeviceEnabled,
-          signOut: async () => {
-            await controller.signOut();
-          },
+          signOut,
           prepare: process.platform === "darwin" ? adoptLoginShellPath : undefined,
           computerUseHelperPath,
+          computerUseLocale: locale.resolve,
           ensureComputerUseHelper,
           strictBundledAppPath: process.platform === "darwin" && app.isPackaged,
           audit,
@@ -204,7 +241,8 @@ async function bootstrap() {
       setEnabled: async (enabled: boolean) => {
         writeDeviceEnabled(enabled);
         notifyDeviceListeners();
-        if (enabled && ensureComputerUseHelper) void ensureComputerUseHelper();
+        if (enabled && ensureComputerUseHelper)
+          void ensureComputerUseHelper().then(refreshPermissions);
         await deviceHost?.stop();
         await device.start();
       },
@@ -230,21 +268,19 @@ async function bootstrap() {
         : null;
     registerIpcHandlers(controller, {
       openSettingsWindow: () => createSettingsWindow(),
-      openAuditWindow: () => createAuditWindow(),
+      openAuditWindow,
       cloudAccount,
       signOut: async () => {
         cloudAccount.cancelSignIn();
         if (deviceHost) await deviceHost.signOut();
-        else await controller.signOut();
+        else await signOut();
       },
       device,
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,
     });
 
-    installMicrophonePermission(session.defaultSession, () =>
-      dashboardOrigin(devDashboardUrl, controller.activeTarget().instance?.origin),
-    );
+    installMicrophonePermission(session.defaultSession, instanceOrigin);
     // An app on the Desktop that finds Rome closed launches it with this
     // argument, and only wants its own window.
     const launchedByAppShim = process.argv.includes(APP_SHIM_LAUNCH_ARG);
@@ -325,7 +361,7 @@ async function bootstrap() {
         }
       },
       () => createSettingsWindow(),
-      () => createAuditWindow(),
+      openAuditWindow,
       // The check only broadcasts a status, which nothing renders unless the
       // settings window happens to be open — so from a menu the common
       // "already up to date" answer arrived as silence.
@@ -376,13 +412,12 @@ async function bootstrap() {
       openSettings: () => {
         createSettingsWindow();
       },
-      openAuditLog: () => {
-        createAuditWindow();
-      },
+      openAuditLog: openAuditWindow,
       runtime,
       floatingPill,
       shareShortcut,
       computerUseSettings,
+      locale,
       device: {
         status: device.status,
         onChange: (listener) => deviceListeners.add(listener),
@@ -407,8 +442,9 @@ async function bootstrap() {
     // an instance token.
     void runtime.ensureReady();
     void device.start();
+    refreshPermissions();
     if (ensureComputerUseHelper && readDeviceEnabled()) {
-      void ensureComputerUseHelper();
+      void ensureComputerUseHelper().then(refreshPermissions);
     }
 
     log.info("Bootstrap complete");

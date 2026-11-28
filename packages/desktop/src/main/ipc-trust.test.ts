@@ -2,6 +2,8 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 rs.mock("electron", () => ({ ipcMain: { handle: rs.fn() } }));
 
+import { ipcMain } from "electron";
+import { registerLocaleHandler } from "./locale";
 import { isInstanceSender, isTrustedSender } from "./ipc-trust";
 
 function from(url: string | undefined) {
@@ -35,4 +37,32 @@ describe("isInstanceSender", () => {
     expect(isInstanceSender(frame("https://ray.romeos.cc/"), null)).toBe(false);
     expect(isInstanceSender({ senderFrame: null }, origin)).toBe(false);
   });
+});
+
+it("accepts locale writes only from the current instance's top frame and validates the input", () => {
+  let active = "https://ray.romeos.cc";
+  const setPreference = rs.fn();
+  registerLocaleHandler(() => active, setPreference);
+  const [channel, update] = rs.mocked(ipcMain.handle).mock.calls.at(-1)!;
+  expect(channel).toBe("locale:setAppPreference");
+  const sender = (url: string, parent: unknown = null) =>
+    ({ senderFrame: { url, parent } }) as Parameters<typeof update>[0];
+
+  update(sender(active), "zh-TW");
+  update(sender(active), null);
+  update(sender(active), "en", "legacy");
+  expect(() => update(sender(active), [])).toThrow();
+  expect(() => update(sender(active), "x".repeat(65))).toThrow();
+  expect(() => update(sender(active), "en", "auto")).toThrow();
+  expect(() => update(sender(active, {}), "ja")).toThrow("not available");
+  expect(() => update(sender("file:///Rome.app/audit.html"), "ja")).toThrow("not available");
+  active = "https://other.romeos.cc";
+  expect(() => update(sender("https://ray.romeos.cc"), "ja")).toThrow("not available");
+  update(sender(active), "ja", "explicit");
+  expect(setPreference.mock.calls).toEqual([
+    ["zh-TW", "explicit"],
+    [null, "explicit"],
+    ["en", "legacy"],
+    ["ja", "explicit"],
+  ]);
 });

@@ -1,7 +1,10 @@
 import { BrowserWindow, session, shell } from "electron";
 import path from "path";
 import { pathToFileURL } from "url";
+import type { DesktopLocaleSource } from "./locale";
+import { trayMessages } from "./tray-i18n";
 import { isQuitting } from "./lifecycle";
+import { isInstanceSender } from "./ipc-trust";
 import type { Runtime } from "./runtime/runtime";
 import {
   chooseStartupSurface,
@@ -77,6 +80,25 @@ async function loadStartupSurface(win: BrowserWindow, runtime: Runtime): Promise
 
 export async function loadDashboard(win: BrowserWindow, url: string): Promise<void> {
   await win.loadURL(url);
+}
+
+export async function clearDashboardLanguagePreference(
+  win: BrowserWindow | null,
+  origin: string | null,
+): Promise<void> {
+  if (!win || win.isDestroyed()) return;
+  const { webContents } = win;
+  if (!isInstanceSender({ senderFrame: webContents.mainFrame }, origin)) return;
+
+  // Navigation may finish between checking the frame and running the script.
+  await webContents.executeJavaScriptInIsolatedWorld(999, [
+    {
+      code: `if (location.origin === ${JSON.stringify(origin)}) {
+        localStorage.removeItem("rome.lang.explicit");
+      }`,
+    },
+  ]);
+  webContents.session.flushStorageData();
 }
 
 export function shouldNavigateToDashboard(currentUrl: string, dashboardUrl: string): boolean {
@@ -189,20 +211,21 @@ export function createSettingsWindow(): BrowserWindow {
 }
 
 /** The local audit log viewer. A `file:` page, so only it gets the preload's `audit` channels. */
-export function createAuditWindow(): BrowserWindow {
-  const existing = BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Computer Use Log");
-  if (existing) {
-    if (existing.isMinimized()) existing.restore();
-    existing.show();
-    existing.focus();
-    return existing;
+let auditWindow: BrowserWindow | null = null;
+
+export function createAuditWindow(locale: DesktopLocaleSource): BrowserWindow {
+  if (auditWindow && !auditWindow.isDestroyed()) {
+    if (auditWindow.isMinimized()) auditWindow.restore();
+    auditWindow.show();
+    auditWindow.focus();
+    return auditWindow;
   }
   const win = new BrowserWindow({
     width: 1100,
     height: 760,
     minWidth: 700,
     minHeight: 480,
-    title: "Computer Use Log",
+    title: trayMessages[locale.resolve()].audit,
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -211,6 +234,16 @@ export function createAuditWindow(): BrowserWindow {
       webSecurity: true,
     },
   });
-  win.loadFile(AUDIT_HTML);
+  auditWindow = win;
+  win.on("page-title-updated", (event) => event.preventDefault());
+  const offLocale = locale.onChange((value) => {
+    win.setTitle(trayMessages[value].audit);
+    win.webContents.send("audit:localeChanged", value);
+  });
+  win.once("closed", () => {
+    offLocale();
+    if (auditWindow === win) auditWindow = null;
+  });
+  void win.loadFile(AUDIT_HTML);
   return win;
 }
