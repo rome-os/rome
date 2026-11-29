@@ -314,9 +314,10 @@ export default function AppsIndexPage() {
     setRemixTarget(null);
   };
   // Apps, Chat and Projects are fixed on the sidebar and Settings is in the
-  // profile menu, so none of them needs a tile here.
+  // profile menu, so none of them needs a tile here. Assistants stays off the
+  // launcher too: main answers them, and Cmd+K or a pin still opens the page.
   const builtinPages = APP_NAV.filter(
-    (b) => !["apps", "chat", "projects", "settings"].includes(b.id),
+    (b) => !["apps", "chat", "projects", "settings", "assistants"].includes(b.id),
   );
 
   const normalizedQuery = query.trim().toLowerCase();

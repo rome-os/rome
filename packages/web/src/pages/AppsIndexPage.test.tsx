@@ -34,6 +34,7 @@ rs.mock("@/shell/builtin-nav", () => ({
     { id: "chat", href: "/chat", labelKey: "nav.chat", Icon: () => null },
     { id: "projects", href: "/projects", labelKey: "nav.projects", Icon: () => null },
     { id: "memory", href: "/memory", labelKey: "nav.memory", Icon: () => null },
+    { id: "assistants", href: "/assistants", labelKey: "nav.assistants", Icon: () => null },
     { id: "settings", href: "/settings", labelKey: "nav.settings", Icon: () => null },
   ],
 }));
@@ -909,7 +910,7 @@ describe("AppsIndexPage tile interactions", () => {
     expect(stored).toContainEqual({ type: "builtin", id: "projects" });
   });
 
-  it("omits Projects and Settings, which the sidebar and profile menu already reach", async () => {
+  it("omits Projects, Settings and Assistants, which other surfaces already reach", async () => {
     mockBackend({ installed: [] });
 
     renderPage();
@@ -917,6 +918,7 @@ describe("AppsIndexPage tile interactions", () => {
     expect(await screen.findByLabelText("Memory")).toBeTruthy();
     expect(screen.queryByLabelText("Projects")).toBeNull();
     expect(screen.queryByLabelText("Settings")).toBeNull();
+    expect(screen.queryByLabelText("Assistants")).toBeNull();
   });
 });
 
