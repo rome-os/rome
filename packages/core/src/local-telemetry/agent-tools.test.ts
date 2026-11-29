@@ -19,7 +19,7 @@ function logRow(timestamp: number, overrides: Partial<LocalLogRow> = {}): LocalL
     traceId: null,
     spanId: null,
     process: "main",
-    attributes: JSON.stringify({ channel: "telegram", text: "my code is 1234" }),
+    attributes: JSON.stringify({ channel: "telegram" }),
     ...overrides,
   };
 }
@@ -69,19 +69,6 @@ describe("system:read_telemetry", () => {
     });
   });
 
-  it("hides what a person wrote unless the query asks for text", async () => {
-    const sql =
-      "SELECT attributes ->> '$.text' AS text, attributes ->> '$.channel' AS channel FROM logs WHERE timestamp = 1000";
-
-    const hidden = await read({ sql });
-    const shown = await read({ sql, includeText: true });
-
-    expect(hidden).toMatchObject({ data: { rows: [{ text: "[hidden]", channel: "telegram" }] } });
-    expect(shown).toMatchObject({
-      data: { rows: [{ text: "my code is 1234", channel: "telegram" }] },
-    });
-  });
-
   it("refuses a statement that changes the file and leaves the rows", async () => {
     const result = await read({ sql: "DELETE FROM main.logs" });
 
@@ -114,18 +101,33 @@ describe("system:read_telemetry", () => {
     expect(JSON.stringify(result)).toContain("LOCAL_TELEMETRY_ENABLED");
   });
 
-  it("stops a query that runs past the timeout", async () => {
+  it("stops at the character budget inside the query process", async () => {
+    const result = await queryLocalTelemetry(path, {
+      sql: "SELECT timestamp, body FROM logs ORDER BY timestamp",
+      limit: 10,
+      timeoutMs: 10_000,
+      maxChars: 70,
+    });
+
+    expect(result.rows).toEqual([{ timestamp: 1_000, body: "channel message received" }]);
+    expect(result.truncated).toBe(true);
+  });
+
+  it("kills a query that runs past the timeout, so its process is gone", async () => {
     const endless =
       "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+    let pid: number | undefined;
 
     await expect(
-      queryLocalTelemetry(path, {
-        sql: endless,
-        limit: 10,
-        includeText: false,
-        timeoutMs: 200,
-        maxChars: 10_000,
-      }),
+      queryLocalTelemetry(
+        path,
+        { sql: endless, limit: 10, timeoutMs: 500, maxChars: 10_000 },
+        { onSpawn: (p) => (pid = p) },
+      ),
     ).rejects.toBeInstanceOf(TelemetryQueryError);
+
+    expect(pid).toBeTypeOf("number");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(() => process.kill(pid as number, 0)).toThrow();
   });
 });

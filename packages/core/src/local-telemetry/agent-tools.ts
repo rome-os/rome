@@ -21,7 +21,7 @@ const MAX_RESULT_CHARS = 100_000;
 export const readTelemetry = agentTool({
   name: "system:read_telemetry",
   description:
-    "Run one read-only SQL query (SQLite) on this Rome instance's own recent telemetry: every log line and every span that failed or ran at least a second, kept 14 days. Use it to find what failed or ran slowly, and which app or action did it, such as when someone asks why Rome or an app is slow, why something failed, or about \"database is locked\". Tables: logs(timestamp ms, severity, body, component, app_id, session_id, trace_id, span_id, process, attributes JSON) and spans(start_time ms, duration_ms, name, kind, status, status_message, trace_id, span_id, parent_span_id, app_id, session_id, process, attributes JSON, events JSON). A db.transaction span is a database transaction that waited for or held the write lock at least a second: its attributes hold db.lock.held_ms, db.lock.waited_ms and code.stacktrace. Read JSON with attributes ->> '$.key'. Load the system:instance-health skill for the queries to start with.",
+    "Run one read-only SQL query (SQLite) on this Rome instance's own recent telemetry: every log line and every span that failed or ran at least a second, kept 14 days. Use it to find what failed or ran slowly, and which app or action did it, such as when someone asks why Rome or an app is slow, why something failed, or about \"database is locked\". Tables: logs(timestamp ms, severity, body, component, app_id, session_id, trace_id, span_id, process, attributes JSON) and spans(start_time ms, duration_ms, name, kind, status, status_message, trace_id, span_id, parent_span_id, app_id, session_id, process, attributes JSON, events JSON). A db.transaction span is a database transaction that waited for or held the write lock at least a second: its attributes hold db.lock.held_ms, db.lock.waited_ms and code.stacktrace. Read JSON with attributes ->> '$.key'. Attributes that held what a person wrote, such as an inbound message's text, keep only their length. Load the system:instance-health skill for the queries to start with.",
   sideEffects: "read-only",
   input: z.object({
     sql: z
@@ -37,12 +37,6 @@ export const readTelemetry = agentTool({
       .max(MAX_ROWS)
       .optional()
       .describe(`How many rows to return at most. Default ${DEFAULT_ROWS}.`),
-    includeText: z
-      .boolean()
-      .optional()
-      .describe(
-        "Show what people wrote and what models were given, such as an inbound message's text attribute. Off by default, which shows those attributes as [hidden]. Turn it on only when the words themselves are needed.",
-      ),
   }),
   run: async (input, { deps }) => {
     try {
@@ -50,7 +44,6 @@ export const readTelemetry = agentTool({
         ...(await queryLocalTelemetry(deps.telemetryPath, {
           sql: input.sql,
           limit: input.limit ?? DEFAULT_ROWS,
-          includeText: input.includeText ?? false,
           timeoutMs: QUERY_TIMEOUT_MS,
           maxChars: MAX_RESULT_CHARS,
         })),
