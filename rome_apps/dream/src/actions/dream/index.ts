@@ -267,6 +267,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
           `Today is ${now.toISOString()}. Practice over the past ${windowHours} hours.`,
           "",
           `- Window: pass windowHours: ${windowHours} to dream:get_webchat_conversations and dream:get_action_logs.`,
+          `- Window in system:read_telemetry: rows after ${now.getTime() - windowHours * 60 * 60 * 1000} (timestamp, start_time).`,
           `- Skills staging directory: ${join(staging, "skills")}`,
           `- Guardian's apps directory: ${appsDir}`,
           `- Practice notes file: ${notesPath}`,

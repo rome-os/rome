@@ -590,6 +590,11 @@ describe("dream skills", () => {
       "windowHours: 6 to dream:get_webchat_conversations and dream:get_action_logs",
     );
     expect(practice).not.toContain("get_account_chats");
+    const windowStart = /system:read_telemetry: rows after (\d+) \(timestamp, start_time\)/m.exec(
+      practice,
+    )?.[1];
+    expect(Number(windowStart)).toBeGreaterThan(Date.now() - 6 * 60 * 60 * 1000 - 60_000);
+    expect(Number(windowStart)).toBeLessThan(Date.now() - 6 * 60 * 60 * 1000 + 60_000);
     expect(practice).toMatch(/Skills staging directory: .*\.dream-skill-review-.*\/skills$/m);
     expect(practice).toContain(`Guardian's apps directory: ${dirname(carrierDir)}`);
     // The memory agent wrote memory and the journal from other people's chats.
