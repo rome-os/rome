@@ -83,7 +83,7 @@ export interface PruneLimits {
 
 // Each delete runs in its own short transaction, so a writer in another
 // process waits at most one chunk behind a prune.
-const PRUNE_CHUNK_ROWS = 5_000;
+const PRUNE_CHUNK_ROWS = 1_000;
 // SQLite reuses the pages a delete frees, so the file stays near its largest
 // size instead of shrinking. This bounds the WAL file the same way.
 const JOURNAL_SIZE_LIMIT_BYTES = 16 * 1024 * 1024;
@@ -151,7 +151,7 @@ export class LocalTelemetryStore {
   }
 
   /**
-   * Deletes at most 5,000 rows, in one transaction: expired rows first, then
+   * Deletes at most 1,000 rows, in one transaction: expired rows first, then
    * the oldest rows while the live data is over `maxBytes`. Returns how many it
    * deleted. 0 means nothing is left to delete. Each call that deletes removes
    * at least one row, so repeated calls always finish.

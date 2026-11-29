@@ -158,7 +158,7 @@ describe("LocalTelemetryStore", () => {
     let rest = 0;
     for (let n = store.pruneStep(limits); n > 0; n = store.pruneStep(limits)) rest += n;
 
-    expect(first).toBe(5_000);
+    expect(first).toBe(1_000);
     expect(first + rest).toBe(12_000);
     expect(store.pruneStep(limits)).toBe(0);
   });
