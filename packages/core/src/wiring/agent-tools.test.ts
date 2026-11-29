@@ -19,6 +19,7 @@ const NAMES = [
   "system:run_on_device",
   "system:rename_device",
   "system:remove_device",
+  "system:read_telemetry",
 ];
 
 // The verbs a tool's name opens with. A new verb joins the list with the first

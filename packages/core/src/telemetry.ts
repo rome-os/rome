@@ -34,7 +34,11 @@ import { currentSessionId, runWithSession } from "./telemetry-context.js";
 import { resolveInstanceSlug, runningInsideDocker } from "./instance/runtime.js";
 import { createLogger } from "./logger.js";
 import { loadLocalTelemetryConfig, type LocalTelemetryConfig } from "./local-telemetry/config.js";
-import { createLocalTelemetry, type LocalTelemetry } from "./local-telemetry/index.js";
+import {
+  createLocalTelemetry,
+  LOCAL_TELEMETRY_FILE,
+  type LocalTelemetry,
+} from "./local-telemetry/index.js";
 import { getProfileDir } from "./paths.js";
 
 const SERVICE_NAME = "rome";
@@ -90,8 +94,6 @@ function serializeResourceAttributes(attrs: Record<string, string>): string {
 
 /** Which Rome process emits a record. The local copy stores it on every row. */
 export type TelemetryProcessRole = "main" | "worker" | "daemon";
-
-const LOCAL_TELEMETRY_FILE = "telemetry.db";
 
 export function initTelemetry(processRole: TelemetryProcessRole = "main"): void {
   // The action-worker bootstrap initializes telemetry before loading the worker

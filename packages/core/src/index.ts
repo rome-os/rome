@@ -369,10 +369,12 @@ import {
   ensureProfileDevAppsDirInitialized,
   getProfileAppActionSchemaCachePath,
   getProfileAppsLockfilePath,
+  getProfileDir,
   getProfileInstalledAppsDir,
   getProjectRoot,
   getReleaseNotesCacheDir,
 } from "./paths.js";
+import { LOCAL_TELEMETRY_FILE } from "./local-telemetry/index.js";
 import { createAppActionsSubscriber, registerAppActions } from "./app-host/app-actions-wiring.js";
 import { ChannelMessageHooks } from "./app-host/channel-message-hooks.js";
 import { enteredChannels } from "./app-host/entered-channels.js";
@@ -1921,6 +1923,8 @@ async function main() {
       connections: () => listConnectionViews({ connectionRegistry, setupManager, db }),
       registry: connectionRegistry,
     },
+    // The copy of this instance's telemetry that every Rome process writes.
+    telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },
   });
   const agentNameEvents = registerAgentNameAction(actionRegistry, { settingsRepo });
   // The messages the stopped process left open settle before any turn runs.
