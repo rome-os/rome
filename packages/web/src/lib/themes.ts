@@ -322,8 +322,8 @@ const PINK: Palette = {
 
 // ─── Ember ────────────────────────────────────────────────────────────────────
 
-/** Ember (default) — warm-linen canvas, warm-paper cards, a coral accent, and
- *  warm ember standing in for the informational blue. Its neutral runs warm the
+/** Ember (default) — warm-linen canvas, warm-paper cards, a deep coral accent,
+ *  and warm ember standing in for the informational blue. Its neutral runs warm the
  *  whole way: hand-authored hex through the light half, then OKLCH at hue 55 and
  *  chroma ≤ .009 through the dark half, so the dark canvas reads as warm
  *  charcoal rather than coffee-brown, and its depth still lines up with Slate's.
@@ -397,7 +397,9 @@ const ember: ThemeDefinition = {
     ring: "var(--orange-400)",
     input: "var(--neutral-150)",
 
-    primary: "var(--orange-300)",
+    // The deeper step, not the brand coral: a white label reads 4.6:1 here
+    // against 3.3:1 on `--orange-300`. `brand` keeps the coral, as in Ash.
+    primary: "var(--orange-550)",
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": "var(--orange-600)",
 
@@ -531,9 +533,10 @@ const ember: ThemeDefinition = {
  *
  *  Because the surfaces lightened, the mapping reaches for deeper accent steps
  *  to hold contrast: `primary` is `--orange-550` (white label 4.6:1, against
- *  3.3:1 on the step Ember uses), the link is `--orange-700` at 5.7:1, and muted
+ *  3.3:1 on the brand step), the link is `--orange-700` at 5.7:1, and muted
  *  text is `--neutral-550` at 5.2:1. Don't re-point those at lighter steps
- *  without re-measuring — they are why this theme clears AA where Ember doesn't.
+ *  without re-measuring — they are why this theme clears AA. Ember's light
+ *  half reads the same `primary` step, for the white label.
  *  `brand` stays on Ember's step: only the interactive accent deepened, so logo
  *  and marketing marks stay on-brand across themes. */
 const ashPalette: Palette = {

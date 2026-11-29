@@ -148,8 +148,8 @@ function emberLight(token: string): string {
 // ─── The mapping DESIGN.md's prose states ─────────────────────────────────────
 
 const COLOR_SEMANTICS: Record<string, readonly string[]> = {
-  // "The one interactive accent ... Also the `brand` token under Ember and Ash"
-  "coral-ember": ["primary", "brand"],
+  "deep-coral": ["primary"], // "The one interactive accent, under Ember and Ash"
+  "coral-ember": ["brand"], // "The `brand` token under Ember and Ash"
   "deep-ember": ["primary-hover"], // "The `primary-hover` token under Ember"
   "ember-flare": ["ring", "info"], // "The focus ring under Ember and the Ember `info` mark"
   "linen-canvas": ["background"], // "The generic dashboard ground"

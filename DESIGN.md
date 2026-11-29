@@ -4,6 +4,7 @@ description: A compounding agent OS for recursive agents.
 colors:
   # Ember light, the default theme. Ash and Slate remap every role below to
   # their own palettes; the mappings live in packages/web/src/lib/themes.ts.
+  deep-coral: "#c05433"
   coral-ember: "#d86f4c"
   deep-ember: "#c2410c"
   ember-flare: "#e55a22"
@@ -111,7 +112,7 @@ spacing:
   "24": "6rem"
 components:
   button-primary:
-    backgroundColor: "{colors.coral-ember}"
+    backgroundColor: "{colors.deep-coral}"
     textColor: "{colors.paper-white}"
     typography: "{typography.ui}"
     rounded: "{rounded.control-md}"
@@ -205,7 +206,7 @@ components:
     rounded: "{rounded.full}"
     padding: "4px 12px"
   chip-selected:
-    backgroundColor: "{colors.coral-ember}"
+    backgroundColor: "{colors.deep-coral}"
     textColor: "{colors.paper-white}"
     typography: "{typography.badge}"
     rounded: "{rounded.full}"
@@ -293,10 +294,11 @@ Visual rejections are the ones the codebase already enforces. There is no market
 
 The palette is a warm neutral ramp with a coral accent and four status hues held in pale tints, so an idle screen reads as paper and ink, and color appears where something has a state.
 
-Rome has three themes, each with a light and a dark half. The frontmatter records Ember light, the default. Ash keeps Ember's ink and accent hue but lightens its surfaces and deepens the interactive coral to `#c05433` so labels clear AA. Slate is achromatic: `oklch(0.985 0 0)` canvas, `oklch(1 0 0)` cards, and an ink-colored `oklch(0.18 0 0)` primary that inverts to near-white in dark mode. Components never see these values. They read semantic tokens such as `--primary`, `--surface`, and `--border`, and the theme supplies the value.
+Rome has three themes, each with a light and a dark half. The frontmatter records Ember light, the default. Ash keeps Ember's ink and accent but lightens its surfaces. Slate is achromatic: `oklch(0.985 0 0)` canvas, `oklch(1 0 0)` cards, and an ink-colored `oklch(0.18 0 0)` primary that inverts to near-white in dark mode. Components never see these values. They read semantic tokens such as `--primary`, `--surface`, and `--border`, and the theme supplies the value.
 
 ### Primary
-- **Coral Ember** (`#d86f4c`): The one interactive accent. Fills the primary button, the checked switch, and the selected filter chip. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Also the `brand` token under Ember and Ash, so the logo stays on the same hue as the controls.
+- **Deep Coral** (`#c05433`): The one interactive accent, under Ember and Ash. Fills the primary button, the checked switch, and the selected filter chip. A white label reads 4.6:1 on it. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring.
+- **Coral Ember** (`#d86f4c`): The `brand` token under Ember and Ash, for the logo and identity marks. Lighter than the accent on the same hue. A white label reads 3.3:1 on it, so it carries no label.
 - **Deep Ember** (`#c2410c`): The `primary-hover` token under Ember, and `#a63a08` under Ash. The kit's `Button` does not read it. Its hover is the primary fill at 80% alpha, and the token serves surfaces that want a solid darker step, such as the sign-in callback page.
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 
@@ -419,17 +421,17 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Buttons
 - **Shape.** Medium is 32px tall with a 10px radius and horizontal padding of 14px for centered content or 12px for start-aligned content. Small is 28px tall with an 8px radius and 10px padding. Extra-small is 24px tall with the small radius. Large is 44px tall with a 12px radius. Icon-only buttons are square at each height.
-- **Primary:** Coral Ember fill, white label at weight 500. Hover is the same fill at 80% alpha (`hover:bg-primary/80`), not the `primary-hover` token. Under Ash the fill is the deeper coral and under Slate it is ink.
+- **Primary:** Deep Coral fill, white label at weight 500. Hover is the same fill at 80% alpha (`hover:bg-primary/80`), not the `primary-hover` token. Under Slate the fill is ink.
 - **Outline:** Canvas fill, hairline border, ink label. Hover switches to the recessed fill. Dark mode uses a 30% input tint.
 - **Ghost:** No fill or border at rest. Hover takes the recessed fill.
 - **Secondary:** Pressed Linen fill, ink label. Hover mixes 5% ink into the fill.
 - **Destructive:** 10% red tint with Signal Red label. Hover deepens to 20%. Never a solid red fill.
-- **Link:** Coral text, underline on hover with a 4px offset.
+- **Link:** Deep Coral text, underline on hover with a 4px offset.
 - **Press:** Every button drops 1px on active. Focus is the shared 1px `ring` outline at 50% alpha, outside the box. Disabled is 50% opacity with pointer events off.
 
 ### Badges and Chips
 - **Badge:** 22px pill, 9px horizontal padding, `text-badge`. Variants are tinted: default and muted on Recessed Linen, info, success, warning, and destructive on their tint with their ink, brand on 15% coral with coral text, outline on a hairline.
-- **Filter chip:** Pill with 12px by 4px padding on Warm Paper with a strong hairline. Selected fills Coral Ember with a white label. An optional count trails in `tabular-nums`, in Subtle Ink when unselected.
+- **Filter chip:** Pill with 12px by 4px padding on Warm Paper with a strong hairline. Selected fills Deep Coral with a white label. An optional count trails in `tabular-nums`, in Subtle Ink when unselected.
 
 ### Cards and Tiles
 - **Card:** Warm Paper on the canvas, 12px radius, hairline border, 16px padding, 16px gap between header, content, and footer. Title is `text-section`, description is `text-ui` in Muted Ink. No shadow at rest. Interactive cards take `shadow-4` on hover.

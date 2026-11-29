@@ -34,7 +34,7 @@ const BUILTIN_MERMAID_THEMES: Record<
         foreground: "#1a130f",
         surface: "#fdfcf9",
         surfaceMuted: "#efe9e1",
-        primary: "#d86f4c",
+        primary: "#c05433",
         line: "#8a7868",
       },
     },
@@ -49,7 +49,7 @@ const BUILTIN_MERMAID_THEMES: Record<
     },
   },
   // Ash shares Ember's dark half, so only the light tokens differ: neutral
-  // surfaces, the deepened coral primary, and the darker muted ink.
+  // surfaces and the darker muted ink.
   ash: {
     light: {
       tokens: {

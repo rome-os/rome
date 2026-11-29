@@ -328,29 +328,24 @@ const KNOWN_FAILURES: KnownFailure[] = [
   },
   {
     pair: "primary/background",
-    why: "Ember points `primary` at the identity-locked `--orange-300`, which cannot carry body text on a pale canvas at any lightness without moving the brand value. Ash already took the documented route — a deeper `--orange-550` for the action token while `brand` keeps the coral — and still lands just short here. Resolving Ember means splitting brand from action there too.",
-    measured: { "ember/light": 3.0, "ash/light": 4.41 },
+    why: "Ember and Ash point `primary` at `--orange-550`, the step that carries a white label, while `brand` keeps the coral. As link ink on the canvas that step lands just short. A deeper step clears it and makes every Button fill darker, so resolving it means deciding whether link ink keeps following the action fill.",
+    measured: { "ember/light": 4.15, "ash/light": 4.41 },
   },
   {
     pair: "primary/surface",
-    why: "Same brand-pinned step as the pairing above; this is the one markdown links render against.",
-    measured: { "ember/light": 3.25 },
-  },
-  {
-    pair: "primary/surface-elevated",
-    why: "Same brand-pinned step, measured in popovers.",
-    measured: { "ember/light": 3.33 },
+    why: "Same step as the pairing above, a hair under the bar on Ember's card; this is the one markdown links render against.",
+    measured: { "ember/light": 4.49 },
   },
   {
     pair: "primary-foreground/primary",
-    why: "A white label on `--orange-300`. `color-primitives.md` records this step as clearing AA-large only, and pins its value to brand identity, so the label polarity or the action token has to move rather than the fill.",
-    measured: { "ember/light": 3.33, "ember/dark": 3.33, "ash/dark": 3.33 },
+    why: "A white label on `--orange-300` in the warm dark half. `color-primitives.md` records this step as clearing AA-large only, and pins its value to brand identity. The light halves read the deeper `--orange-550`; in dark that step drops link ink on the canvas under its own bar, so the label polarity has to move rather than the fill.",
+    measured: { "ember/dark": 3.33, "ash/dark": 3.33 },
   },
   {
     pair: "ring/primary",
     why: "Every theme points `ring` and `primary` at neighbouring steps of one ramp, and Slate points both at the same step, so the focus outline does not separate from a default Button's fill along its inner boundary. The outline sits outside the box, so its outer boundary against the canvas is what marks the control and a focused Button is not unmarked. Fixing it means giving the ring its own step rather than reusing the accent.",
     measured: {
-      "ember/light": 1.08,
+      "ember/light": 1.28,
       "ember/dark": 1.08,
       "ash/light": 1.02,
       "ash/dark": 1.08,
