@@ -56,6 +56,10 @@ process.once("message", ({ driver, path, sql, limit, maxChars }) => {
     db.close();
   } catch (err) {
     const code = err && err.code;
+    if (code === "SQLITE_READONLY") {
+      process.send({ ok: false, fixable: true, error: "Only a query that reads can run: this one writes." }, () => process.exit(0));
+      return;
+    }
     reply = {
       ok: false,
       fixable: code === "SQLITE_ERROR" || code === "SQLITE_RANGE" || err instanceof RangeError || err instanceof TypeError,
@@ -95,6 +99,9 @@ export function queryLocalTelemetry(
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
   });
   hooks.onSpawn?.(child.pid);
+  // A query still running when Rome exits would outlive it.
+  const killOnExit = () => child.kill("SIGKILL");
+  process.once("exit", killOnExit);
   let stderr = "";
   child.stderr?.on("data", (chunk: Buffer) => {
     stderr = (stderr + chunk.toString()).slice(-2_000);
@@ -106,6 +113,7 @@ export function queryLocalTelemetry(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      process.removeListener("exit", killOnExit);
       fn();
     };
     const timer = setTimeout(() => {

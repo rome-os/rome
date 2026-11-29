@@ -78,6 +78,13 @@ describe("system:read_telemetry", () => {
     db.close();
   });
 
+  it("answers a write hidden behind RETURNING as a query the agent can fix", async () => {
+    const result = await read({ sql: "DELETE FROM main.logs RETURNING id" });
+
+    expect(result).toMatchObject({ status: "error" });
+    expect(JSON.stringify(result)).toContain("Fix the query");
+  });
+
   it("refuses more than one statement", async () => {
     const result = await read({ sql: "SELECT 1; SELECT 2" });
 
@@ -111,6 +118,23 @@ describe("system:read_telemetry", () => {
 
     expect(result.rows).toEqual([{ timestamp: 1_000, body: "channel message received" }]);
     expect(result.truncated).toBe(true);
+  });
+
+  it("kills a running query's process if Rome exits first", async () => {
+    const endless =
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+    const before = process.listenerCount("exit");
+
+    const pending = queryLocalTelemetry(path, {
+      sql: endless,
+      limit: 10,
+      timeoutMs: 500,
+      maxChars: 10_000,
+    }).catch(() => undefined);
+    expect(process.listenerCount("exit")).toBe(before + 1);
+    await pending;
+
+    expect(process.listenerCount("exit")).toBe(before);
   });
 
   it("kills a query that runs past the timeout, so its process is gone", async () => {
