@@ -16,7 +16,7 @@ The dev `rome-obs` Compose project also includes a HyperDX-local bundle (Collect
 
 ## Local copy
 
-Each instance also keeps a copy of its own telemetry in `telemetry.db`, a SQLite file in the [profile](process.md) directory. Agents on the instance read it to find errors and slow work in that instance alone. The copy does not depend on the collector or on an OTLP endpoint, so self-hosted and desktop instances keep it too.
+Each instance also keeps a copy of its own telemetry in `telemetry.db`, a SQLite file in the [profile](process.md) directory. Agents on the instance read it with `system:read_telemetry` to find errors and slow work in that instance alone. The `system:instance-health` skill holds the queries to start with. The copy does not depend on the collector or on an OTLP endpoint, so self-hosted and desktop instances keep it too.
 
 Every Rome process writes to the file through its own OTel log and span processors: the main process, each action worker and the daemon. Each row records which process wrote it. The copy holds:
 

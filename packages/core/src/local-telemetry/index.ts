@@ -11,6 +11,9 @@ import { LocalTelemetryStore } from "./store.js";
 export { LocalTelemetryStore } from "./store.js";
 export type { LocalLogRow, LocalSpanRow } from "./store.js";
 
+/** The local telemetry file's name in the profile directory. */
+export const LOCAL_TELEMETRY_FILE = "telemetry.db";
+
 // The first check runs soon after start, so a process that restarts often
 // still trims the file before the next interval comes round.
 const FIRST_CHECK_DELAY_MS = 60_000;

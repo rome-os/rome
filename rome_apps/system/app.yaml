@@ -25,6 +25,7 @@ agents:
 skills:
   - skills/app-lifecycle
   - skills/custom-dependencies
+  - skills/instance-health
 
 actions:
   - actions/app-management

@@ -393,7 +393,7 @@ it, so up to one export interval of its uses is missed.
 
 ## Local copy
 
-`telemetry.db` in the profile directory (`~/.rome/<profile>/telemetry.db`) holds one instance's recent logs and its slow or failed spans. What it keeps and for how long is in [the architecture doc](../architecture/observability.md#local-copy). Times are milliseconds since the epoch. `attributes` is a JSON object of the fields that have no column of their own. Read it with SQLite's JSON functions, such as `attributes ->> '$.error'`.
+`telemetry.db` in the profile directory (`~/.rome/<profile>/telemetry.db`) holds one instance's recent logs and its slow or failed spans. What it keeps and for how long is in [the architecture doc](../architecture/observability.md#local-copy). An agent on the instance queries it with `system:read_telemetry`: one read-only `SELECT` or `WITH` in its own process, at most 500 rows and 100,000 characters, killed after 10 seconds. Times are milliseconds since the epoch. `attributes` is a JSON object of the fields that have no column of their own. Read it with SQLite's JSON functions, such as `attributes ->> '$.error'`.
 
 `logs`:
 
