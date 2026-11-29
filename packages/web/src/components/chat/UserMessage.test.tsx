@@ -96,7 +96,7 @@ describe("UserMessage input state", () => {
     const { container } = render(userMessage(state));
 
     expect(screen.getByText(message.content)).toBeTruthy();
-    expect(container.querySelector(".bg-primary")).not.toBeNull();
+    expect(container.querySelector(".bg-chat-sent")).not.toBeNull();
     expect(container.querySelector(".border-dashed")).toBeNull();
     expect(container.querySelector(".rome-bubble-pending")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("");
@@ -231,11 +231,11 @@ describe("UserMessage sender", () => {
         }),
       );
       expect(side(container)).toBe(identity.kind === "guardian" ? "right" : "left");
-      expect(!!container.querySelector(".bg-primary")).toBe(identity.kind === "guardian");
+      expect(!!container.querySelector(".bg-chat-sent")).toBe(identity.kind === "guardian");
       expect(screen.getByTitle("Ray")).toBeTruthy();
       expect(container.querySelector('[data-slot="avatar"]')?.className).not.toContain("rounded-8");
       const badge = screen.getByText(`Sent by ${name}`);
-      expect(badge.closest(".bg-primary")).toBeNull();
+      expect(badge.closest(".bg-chat-sent")).toBeNull();
       expect(badge.closest('[class*="opacity-0"]')).toBeNull();
       expect(badge.className).toContain("truncate");
       expect(badge.className).toContain("text-muted-foreground");
@@ -337,7 +337,7 @@ describe("UserMessage sender", () => {
         }),
       );
       expect(side(container)).toBe("left");
-      expect(container.querySelector(".bg-primary")).toBeNull();
+      expect(container.querySelector(".bg-chat-sent")).toBeNull();
       expect(container.querySelector('[data-slot="avatar"]')?.className).toContain("rounded-8");
       expect(screen.getByText("senderAutomated")).toBeTruthy();
       expect(screen.getByText(sourceType ? "Morning briefing" : "senderAutomation")).toBeTruthy();

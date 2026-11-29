@@ -150,6 +150,7 @@ function emberLight(token: string): string {
 const COLOR_SEMANTICS: Record<string, readonly string[]> = {
   "deep-coral": ["primary"], // "The one interactive accent, under Ember and Ash"
   "coral-ember": ["brand"], // "The `brand` token under Ember and Ash"
+  "sent-sand": ["chat-sent"], // "The guardian's own chat bubble, the `chat-sent` token"
   "deep-ember": ["primary-hover"], // "The `primary-hover` token under Ember"
   "ember-flare": ["ring", "info"], // "The focus ring under Ember and the Ember `info` mark"
   "linen-canvas": ["background"], // "The generic dashboard ground"

@@ -397,40 +397,40 @@ button.rome-upgrade-row:hover {
   padding: var(--rome-space-4) var(--rome-space-5);
 }
 
-/* Sent bubble (chat ChatBubble): the content sits on the primary fill, so the
-   color tokens markdown reads are re-mapped onto the primary foreground for
-   the bubble's children. The bubble itself keeps the real `--primary` for its
-   own fill. */
-.rome-bubble-on-primary > * {
-  --foreground: var(--primary-foreground);
-  --muted-foreground: color-mix(in oklab, var(--primary-foreground) 75%, transparent);
-  --primary: var(--primary-foreground);
-  --muted: color-mix(in oklab, var(--primary-foreground) 18%, transparent);
-  --border: color-mix(in oklab, var(--primary-foreground) 30%, transparent);
-  --border-strong: color-mix(in oklab, var(--primary-foreground) 45%, transparent);
+/* Sent bubble (chat ChatBubble): the content sits on the `--chat-sent` fill,
+   which a theme may make pale or deep, so the color tokens markdown reads are
+   re-mapped onto the fill's own ink, `--chat-sent-foreground`, for the
+   bubble's children. */
+.rome-bubble-sent > * {
+  --foreground: var(--chat-sent-foreground);
+  --muted-foreground: color-mix(in oklab, var(--chat-sent-foreground) 75%, transparent);
+  --primary: var(--chat-sent-foreground);
+  --muted: color-mix(in oklab, var(--chat-sent-foreground) 18%, transparent);
+  --border: color-mix(in oklab, var(--chat-sent-foreground) 30%, transparent);
+  --border-strong: color-mix(in oklab, var(--chat-sent-foreground) 45%, transparent);
 }
 
-/* The remap gives a link the text's own color on the primary fill, so there
+/* The remap gives a link the text's own color on the sent fill, so there
    the underline is what marks it, at full strength in the text's color rather
    than the faint prose-link underline. */
-.rome-bubble-on-primary a {
+.rome-bubble-sent a {
   text-decoration-line: underline;
   text-decoration-color: currentColor;
 }
 
 /* A fenced block inside the sent bubble keeps the page's light `--surface` for
    its card (the remap above leaves `--surface` and the Streamdown frame's
-   tokens alone), so the remapped white ink reads near-white on that card: the
+   tokens alone), so a pale remapped ink reads near-white on that card: the
    language label, a fence no highlighter covers, and the action buttons all
    disappear. The ink tokens a surface carries (`--surface-foreground` and
    `--surface-muted-foreground`) are theme-scoped and never remapped, so they
    restore the card's own ink in both halves of every theme. `color` is set
    outright because the markdown root's `text-foreground` already resolved the
    remapped token there and flows down as a computed value; borders are
-   re-mixed from the surface ink the way the remap mixes from the primary's,
+   re-mixed from the surface ink the way the remap mixes from the bubble's,
    and `--muted` (the action buttons' hover tint, the highlight skeleton)
    returns to the surface's own. */
-.rome-bubble-on-primary [data-chat-code-block] {
+.rome-bubble-sent [data-chat-code-block] {
   color: var(--surface-foreground);
   --foreground: var(--surface-foreground);
   --muted-foreground: var(--surface-muted-foreground);
@@ -967,6 +967,10 @@ button.rome-upgrade-row:hover {
      `--running`. */
   --color-unread: var(--unread);
   --color-unread-foreground: var(--unread-foreground);
+  /* The guardian's own chat bubble and the ink on it. Host-only, like
+     `--running`. */
+  --color-chat-sent: var(--chat-sent);
+  --color-chat-sent-foreground: var(--chat-sent-foreground);
 
   @keyframes tw-shimmer {
     from {

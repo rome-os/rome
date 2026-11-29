@@ -6,6 +6,7 @@ colors:
   # their own palettes; the mappings live in packages/web/src/lib/themes.ts.
   deep-coral: "#c05433"
   coral-ember: "#d86f4c"
+  sent-sand: "oklch(0.87 0.04 65)"
   deep-ember: "#c2410c"
   ember-flare: "#e55a22"
   linen-canvas: "#f4f3ef"
@@ -299,6 +300,7 @@ Rome has three themes, each with a light and a dark half. The frontmatter record
 ### Primary
 - **Deep Coral** (`#c05433`): The one interactive accent, under Ember and Ash. Fills the primary button, the checked switch, and the selected filter chip. A white label reads 4.6:1 on it. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring.
 - **Coral Ember** (`#d86f4c`): The `brand` token under Ember and Ash, for the logo and identity marks. Lighter than the accent on the same hue. A white label reads 3.3:1 on it, so it carries no label.
+- **Sent Sand** (`oklch(0.87 0.04 65)`): The guardian's own chat bubble, the `chat-sent` token, with Ink on it. A pale orange pushed toward yellow, so it stays in the family without turning pink. The bubble does not take the accent, because a bubble covers a wide area. In dark it is a dim ember, `oklch(0.27 0.05 45)`. Slate and the pastel themes keep their accent on the bubble.
 - **Deep Ember** (`#c2410c`): The `primary-hover` token under Ember, and `#a63a08` under Ash. The kit's `Button` does not read it. Its hover is the primary fill at 80% alpha, and the token serves surfaces that want a solid darker step, such as the sign-in callback page.
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 

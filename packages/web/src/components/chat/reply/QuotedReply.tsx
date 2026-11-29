@@ -22,7 +22,7 @@ export function QuotedReply({ part, from }: { part: ReplyToPart; from: string })
   const { t } = useTranslation("chat");
   const draft = useReplyDraft();
   const className =
-    "mb-1 flex w-full items-center gap-1 text-left text-aux text-muted-foreground transition-colors [contain:inline-size] [.rome-bubble-on-primary_&]:text-primary-foreground/[0.82]";
+    "mb-1 flex w-full items-center gap-1 text-left text-aux text-muted-foreground transition-colors [contain:inline-size] [.rome-bubble-sent_&]:text-chat-sent-foreground/[0.82]";
   const quoted = (
     <>
       <Reply aria-hidden className="size-3.5 shrink-0 opacity-80" strokeWidth={1.75} />

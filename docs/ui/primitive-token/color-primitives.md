@@ -6,7 +6,7 @@ The scale is a set of names, and a theme supplies the values, one literal per na
 
 ## Tokens
 
-Ten ramps, 112 names. Every theme carries all of them.
+Ten ramps, 113 names. Every theme carries all of them.
 
 `--neutral-*` — 22 steps spanning both modes, from white at 0 to the deepest canvas at 950.
 
@@ -40,13 +40,13 @@ A bare figure is the lightness of an OKLCH value. Slate's sit at chroma 0. Ember
 | 700 | .32 / .09 | .27 / .06 | .27 / .06 | .3 / .07 | .28 / .06 |
 | 800 | .27 / .07 | — | — | — | — |
 
-`--orange-*` — 11 steps. Every theme holds the same values:
+`--orange-*` — 12 steps. Every theme holds the same values:
 
-| Step | 50 | 100 | 200 | 300 | 400 | 500 | 550 | 600 | 700 | 800 | 900 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Value | `#ffead9` | `#fbcda6` | `#f4a268` | `#d86f4c` | `#e55a22` | `#d1490f` | `#c05433` | `#c2410c` | `#b0421a` | `#a63a08` | oklch(0.27 0.05 45) |
+| Step | 50 | 100 | 150 | 200 | 300 | 400 | 500 | 550 | 600 | 700 | 800 | 900 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Value | `#ffead9` | `#fbcda6` | oklch(0.87 0.04 65) | `#f4a268` | `#d86f4c` | `#e55a22` | `#d1490f` | `#c05433` | `#c2410c` | `#b0421a` | `#a63a08` | oklch(0.27 0.05 45) |
 
-`--sky-*` at hue 242, `--teal-*` at hue 174, `--violet-*` at hue 286 and `--pink-*` at hue 352 — 11 steps each, on the same step set as `--orange-*`. Every theme holds the same four ramps. Lightness and chroma per step:
+`--sky-*` at hue 242, `--teal-*` at hue 174, `--violet-*` at hue 286 and `--pink-*` at hue 352 — 11 steps each, on the step set of `--orange-*` without its step 150. Every theme holds the same four ramps. Lightness and chroma per step:
 
 | Step | Sky | Teal | Violet | Pink |
 |---|---|---|---|---|
@@ -74,6 +74,7 @@ A bare figure is the lightness of an OKLCH value. Slate's sit at chroma 0. Ember
 - **A half step on a status ramp moves chroma, not lightness.** Each carries two steps near L .85: a low-chroma light-mode border and a high-chroma partner beside it. On a neutral ramp the half step means a lightness between two existing steps. `[mech]`
 - **No one step of a hue reads on both ends of its own ramp.** A deep step clears AA on that hue's pale steps and on the neutral canvases. Nothing clears it on the saturated middle, where only a near-white or near-black neutral does. A ramp therefore supports a text role against its pale end or against its mid fill, never one role against both.
 - **Ash desaturates Ember at constant lightness through the pale half, and copies it through the deep half.** Red minus blue stays at or under 9 across Ash's steps 25 to 400, against 19 on Ember's surfaces and 35 on its text steps. Desaturating rather than lightening holds the contrast ratios steady. Steps 450 and deeper are identical in the two palettes, because those steps sit at chroma .009, where there is no yellow to remove.
+- **`--orange-150` is a half step in chroma.** It sits at step 100's lightness, .87 against .88, with about half its chroma, .04 against .07. Ember's ink measures 12.3:1 on it.
 - **`--orange-*` bunches at 500 to 600.** Those three span .04 lightness and differ mainly in chroma. They are the deeper variants Ash needs to clear AA against its lighter surfaces, not three visibly different depths.
 - **The four accent ramps share one lightness ladder.** Steps 50 to 900 sit at the same lightness in each, apart from steps 200 and 500, where it shifts by .02, and Teal's step 550, which sits .01 lower. Their chroma runs lower than a status ramp's: the peak is .114 against the red ramp's .245.
 - **Step 550 is the white-label depth on each accent ramp, and step 800 the depth that holds 3:1 against it.** A white label measures 4.8:1 to 5.1:1 on step 550, and step 800 measures 3.1:1 to 3.2:1 against it.

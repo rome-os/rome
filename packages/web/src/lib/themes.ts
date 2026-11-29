@@ -233,10 +233,13 @@ const BLUE_INDIGO: Palette = {
 
 /** The ember family. Steps 500–600 span .04 lightness and differ mainly in
  *  chroma — they are the deeper variants Ash needs to clear AA against its
- *  lighter surfaces, not three visibly different depths. */
+ *  lighter surfaces, not three visibly different depths. Step 150 is a half
+ *  step in chroma: step 100's lightness at about half its chroma, a sand
+ *  that can cover an area without reading as the accent. */
 const ORANGE: Palette = {
   "orange-50": "#ffead9",
   "orange-100": "#fbcda6",
+  "orange-150": "oklch(0.87 0.04 65)",
   "orange-200": "#f4a268",
   "orange-300": "#d86f4c",
   "orange-400": "#e55a22",
@@ -403,6 +406,12 @@ const ember: ThemeDefinition = {
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": "var(--orange-600)",
 
+    // The guardian's own chat bubble. A quiet sand with ink, not `primary`:
+    // a bubble covers a wide area, and the accent at that size reads as an
+    // alarm. In dark it is the dim ember step.
+    "chat-sent": "var(--orange-150)",
+    "chat-sent-foreground": "var(--neutral-900)",
+
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-900)",
 
@@ -477,6 +486,9 @@ const ember: ThemeDefinition = {
     primary: "var(--orange-300)",
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": "var(--orange-600)",
+
+    "chat-sent": "var(--orange-900)",
+    "chat-sent-foreground": "var(--neutral-50)",
 
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-950)",
@@ -609,6 +621,9 @@ const ash: ThemeDefinition = {
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": "var(--orange-800)",
 
+    "chat-sent": "var(--orange-150)",
+    "chat-sent-foreground": "var(--neutral-900)",
+
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-900)",
 
@@ -739,6 +754,10 @@ const slate: ThemeDefinition = {
     "primary-foreground": "var(--neutral-50)",
     "primary-hover": "var(--neutral-800)",
 
+    // The sent bubble stays on the ink accent here.
+    "chat-sent": "var(--neutral-900)",
+    "chat-sent-foreground": "var(--neutral-50)",
+
     brand: "var(--neutral-900)",
     "brand-fg": "var(--neutral-50)",
 
@@ -808,6 +827,9 @@ const slate: ThemeDefinition = {
     "primary-foreground": "var(--neutral-950)",
     "primary-hover": "var(--neutral-250)",
 
+    "chat-sent": "var(--neutral-50)",
+    "chat-sent-foreground": "var(--neutral-950)",
+
     brand: "var(--neutral-50)",
     "brand-fg": "var(--neutral-950)",
 
@@ -860,8 +882,8 @@ const slate: ThemeDefinition = {
 //     takes the theme's color, so a canvas reads as white or grey with a cool
 //     hint, and never as a tint. Dark is the same
 //     ramp, a near-neutral charcoal.
-//   - Color reaches `primary` (buttons, the user's message bubble, links),
-//     `primary-hover`, `ring`, `brand`, and nothing else. The accent is a dusty,
+//   - Color reaches `primary` (buttons, links), `chat-sent` (the user's message
+//     bubble), `primary-hover`, `ring`, `brand`, and nothing else. The accent is a dusty,
 //     low-chroma mid-tone of the hue, held just inside AA for a white label.
 //   - Each theme's accent is its own hue ramp (`--sky-*`, `--teal-*`, `--violet-*`,
 //     `--pink-*`), defined once above and carried by every theme, and the factory
@@ -921,6 +943,10 @@ const pastelLight = (accent: PastelAccent) =>
     primary: `var(--${accent}-550)`,
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": `var(--${accent}-700)`,
+
+    // The sent bubble stays on the accent: it is a dusty mid-tone here.
+    "chat-sent": `var(--${accent}-550)`,
+    "chat-sent-foreground": "var(--neutral-0)",
 
     // Text-safe in light: `text-brand` paints the canvas, a card and a 15% tint of
     // itself, so it takes the deeper step 600 with a white label rather than the
@@ -995,6 +1021,9 @@ const pastelDark = (accent: PastelAccent) =>
     primary: `var(--${accent}-200)`,
     "primary-foreground": "var(--neutral-950)",
     "primary-hover": `var(--${accent}-100)`,
+
+    "chat-sent": `var(--${accent}-200)`,
+    "chat-sent-foreground": "var(--neutral-950)",
 
     brand: `var(--${accent}-300)`,
     "brand-fg": "var(--neutral-950)",

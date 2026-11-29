@@ -4,9 +4,17 @@ const SHADCN_COMPATIBILITY_TOKENS = [
   "--accent-foreground",
 ] as const;
 
+const HOST_REMAP_TARGETS = [
+  // The host points `--foreground` at this inside a sent chat bubble
+  // (`.rome-bubble-sent` in the dashboard's globals.css), so it has to resolve
+  // wherever `--foreground` is read. No app paints with it.
+  "--chat-sent-foreground",
+] as const;
+
 /** Custom properties an app bundle inherits from the Rome host. */
 export const INHERITED_TOKENS = [
   ...SHADCN_COMPATIBILITY_TOKENS,
+  ...HOST_REMAP_TARGETS,
   "--app-canvas",
   "--background",
   "--border",
