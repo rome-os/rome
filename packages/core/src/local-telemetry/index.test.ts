@@ -35,6 +35,7 @@ describe("createLocalTelemetry cleanup", () => {
 
   afterEach(async () => {
     await telemetry?.logProcessor.shutdown();
+    await telemetry?.spanProcessor.shutdown();
     telemetry = undefined;
     rs.useRealTimers();
     rmSync(dir, { recursive: true, force: true });
