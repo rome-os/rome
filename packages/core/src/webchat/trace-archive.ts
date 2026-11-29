@@ -107,7 +107,7 @@ export class TraceArchiver {
     private readonly options: {
       repo: TraceArchivesRepository;
       root?: string;
-      storage?: TraceArchiveStorage;
+      storage: TraceArchiveStorage;
       identity?: () => { accountId: string; instanceId: string } | undefined;
       isRunning?: (sessionId: string) => boolean;
       now?: () => Date;
@@ -116,7 +116,7 @@ export class TraceArchiver {
     },
   ) {
     this.root = options.root ?? join(getProfileDir(), "archives/traces");
-    this.storage = options.storage ?? new TraceArchiveStorage();
+    this.storage = options.storage;
   }
 
   private enqueue<T>(run: () => Promise<T>): Promise<T> {

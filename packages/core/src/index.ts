@@ -26,6 +26,7 @@ import { createIdentity } from "./identity/identity.js";
 import { ownAgentAccount } from "./access/application/own-agent-account.js";
 import { TraceArchivesRepository } from "./db/repositories/trace-archives.js";
 import { TraceArchiver } from "./webchat/trace-archive.js";
+import { TraceArchiveStorage } from "./webchat/trace-archive-storage.js";
 import {
   startTraceArchiveMaintenance,
   vacuumTraceDatabase,
@@ -3099,6 +3100,7 @@ async function main() {
   const traceArchivesRepo = new TraceArchivesRepository(db);
   const traceArchiver = new TraceArchiver({
     repo: traceArchivesRepo,
+    storage: new TraceArchiveStorage({ token: getInstanceToken, origin: getRomeCloudOrigin }),
     onPass: (stats) => settingsRepo.set("traceArchiveStatus", stats),
     identity: () =>
       traceArchiveIdentity?.token === getInstanceToken() && traceArchiveIdentity

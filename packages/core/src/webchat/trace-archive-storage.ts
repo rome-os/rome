@@ -2,8 +2,6 @@ import { traceArchiveSessionKey } from "./trace-archive-paths.js";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { getInstanceToken } from "../instance/instance-identity.js";
-import { getRomeCloudOrigin } from "../instance/rome-cloud-origin.js";
 import type { ArchiveFile } from "./trace-archive-worker.js";
 
 const uploadResponse = z.object({
@@ -24,15 +22,16 @@ export class TraceArchiveStorage {
   constructor(
     private readonly options: {
       fetch?: typeof fetch;
-      token?: () => string | null;
+      /** The instance token; null keeps archives local. */
+      token: () => string | null;
       origin?: () => string | null;
-    } = {},
+    },
   ) {}
 
   private async request(route: string, body: unknown): Promise<Response | null> {
-    const token = (this.options.token ?? getInstanceToken)();
+    const token = this.options.token();
     if (!token || this.notHosted) return null;
-    const origin = (this.options.origin ?? getRomeCloudOrigin)();
+    const origin = this.options.origin?.() ?? null;
     if (!origin) throw new Error("Trace archive Cloud origin unavailable");
     const response = await (this.options.fetch ?? fetch)(
       new URL(`/api/instance/trace-archives${route}`, origin),
