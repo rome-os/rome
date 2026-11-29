@@ -1,6 +1,5 @@
-// The SQLite file that holds the local copy of telemetry. Pipeline and
-// retention: docs/architecture/observability.md#local-copy. Tables and example
-// queries: docs/observability/schema.md#local-copy.
+// The SQLite file that holds the local copy of telemetry: logs, and spans that
+// failed or ran long, kept for a bounded time and size.
 
 import Database from "better-sqlite3";
 
@@ -85,7 +84,9 @@ export interface PruneLimits {
 // Each delete runs in its own short transaction, so a writer in another
 // process waits at most one chunk behind a prune.
 const PRUNE_CHUNK_ROWS = 5_000;
-const MAX_SIZE_PASSES = 20;
+// SQLite reuses the pages a delete frees, so the file stays near its largest
+// size instead of shrinking. This bounds the WAL file the same way.
+const JOURNAL_SIZE_LIMIT_BYTES = 16 * 1024 * 1024;
 const OPEN_BUSY_TIMEOUT_MS = 5_000;
 const WRITE_BUSY_TIMEOUT_MS = 100;
 
@@ -115,10 +116,8 @@ export class LocalTelemetryStore {
     // waits longer than a write does.
     const db = new Database(path, { timeout: OPEN_BUSY_TIMEOUT_MS });
     try {
-      // auto_vacuum takes effect only before the first table exists. It lets a
-      // prune hand freed pages back to the file system.
-      db.pragma("auto_vacuum = INCREMENTAL");
       db.pragma("journal_mode = WAL");
+      db.pragma(`journal_size_limit = ${JOURNAL_SIZE_LIMIT_BYTES}`);
       db.pragma("synchronous = NORMAL");
       migrate(db);
       db.pragma(`busy_timeout = ${options.busyTimeoutMs ?? WRITE_BUSY_TIMEOUT_MS}`);
@@ -142,23 +141,35 @@ export class LocalTelemetryStore {
 
   /**
    * Deletes rows older than the retention window, then the oldest rows until
-   * the live data fits `maxBytes`. Returns the number of rows deleted.
+   * the live data fits `maxBytes`. Returns the number of rows deleted. Runs
+   * every step at once: a caller on an event loop runs `pruneStep` instead.
    */
   prune(limits: PruneLimits): number {
-    const cutoff = limits.now - limits.retentionMs;
-    let deleted =
-      this.deleteInChunks("logs", "timestamp < ?", [cutoff]) +
-      this.deleteInChunks("spans", "start_time < ?", [cutoff]);
-
-    for (let pass = 0; pass < MAX_SIZE_PASSES && this.liveBytes() > limits.maxBytes; pass++) {
-      const removed =
-        this.deleteOldestTenth("logs", "timestamp") + this.deleteOldestTenth("spans", "start_time");
-      if (removed === 0) break;
-      deleted += removed;
-    }
-
-    if (deleted > 0) this.db.pragma("incremental_vacuum");
+    let deleted = 0;
+    for (let n = this.pruneStep(limits); n > 0; n = this.pruneStep(limits)) deleted += n;
     return deleted;
+  }
+
+  /**
+   * Deletes at most 5,000 rows, in one transaction: expired rows first, then
+   * the oldest rows while the live data is over `maxBytes`. Returns how many it
+   * deleted. 0 means nothing is left to delete. Each call that deletes removes
+   * at least one row, so repeated calls always finish.
+   */
+  pruneStep(limits: PruneLimits): number {
+    const cutoff = limits.now - limits.retentionMs;
+    for (const table of TABLES) {
+      const n = this.deleteOldest(table, PRUNE_CHUNK_ROWS, cutoff);
+      if (n > 0) return n;
+    }
+    if (this.liveBytes() <= limits.maxBytes) return 0;
+    const table = this.tableWithOldestRow();
+    if (!table) return 0;
+    // A tenth of the table per step, so a cap that needs part of the rows
+    // keeps the rest instead of losing a whole chunk.
+    const rows = (this.db.prepare(`SELECT count(*) AS n FROM ${table.name}`).get() as { n: number })
+      .n;
+    return this.deleteOldest(table, Math.min(PRUNE_CHUNK_ROWS, Math.max(1, Math.ceil(rows / 10))));
   }
 
   /** Bytes the rows and indexes occupy, not counting free pages. */
@@ -173,30 +184,36 @@ export class LocalTelemetryStore {
     this.db.close();
   }
 
-  private deleteOldestTenth(table: "logs" | "spans", timeColumn: string): number {
-    const { count } = this.db.prepare(`SELECT count(*) AS count FROM ${table}`).get() as {
-      count: number;
-    };
-    if (count === 0) return 0;
-    const target = Math.max(1, Math.ceil(count / 10));
-    const boundary = this.db
-      .prepare(`SELECT ${timeColumn} AS t FROM ${table} ORDER BY ${timeColumn} LIMIT 1 OFFSET ?`)
-      .get(target - 1) as { t: number };
-    return this.deleteInChunks(table, `${timeColumn} <= ?`, [boundary.t]);
+  private tableWithOldestRow(): Table | undefined {
+    let oldest: { table: Table; time: number } | undefined;
+    for (const table of TABLES) {
+      const row = this.db
+        .prepare(`SELECT ${table.time} AS t FROM ${table.name} ORDER BY ${table.time}, id LIMIT 1`)
+        .get() as { t: number } | undefined;
+      if (row && (!oldest || row.t < oldest.time)) oldest = { table, time: row.t };
+    }
+    return oldest?.table;
   }
 
-  private deleteInChunks(table: "logs" | "spans", where: string, params: unknown[]): number {
+  /** Deletes up to `count` of the oldest rows, only those before `before` when given. */
+  private deleteOldest(table: Table, count: number, before?: number): number {
+    const where = before === undefined ? "" : `WHERE ${table.time} < ?`;
     const statement = this.db.prepare(
-      `DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE ${where} LIMIT ${PRUNE_CHUNK_ROWS})`,
+      `DELETE FROM ${table.name} WHERE id IN (SELECT id FROM ${table.name} ${where} ORDER BY ${table.time}, id LIMIT ${count})`,
     );
-    let total = 0;
-    for (;;) {
-      const { changes } = statement.run(...params);
-      total += changes;
-      if (changes < PRUNE_CHUNK_ROWS) return total;
-    }
+    return (before === undefined ? statement.run() : statement.run(before)).changes;
   }
 }
+
+interface Table {
+  name: "logs" | "spans";
+  time: "timestamp" | "start_time";
+}
+
+const TABLES: readonly Table[] = [
+  { name: "logs", time: "timestamp" },
+  { name: "spans", time: "start_time" },
+];
 
 function migrate(db: Database.Database): void {
   db.transaction(() => {

@@ -119,6 +119,50 @@ describe("LocalTelemetryStore", () => {
     expect(remaining.oldest).toBeGreaterThan(0);
   });
 
+  it("keeps deleting until the data fits a cap below a tenth of its size", () => {
+    const body = "x".repeat(2_000);
+    store.insert(
+      Array.from({ length: 2_000 }, (_, i) => logRow(i, { body })),
+      [],
+    );
+    const maxBytes = Math.floor(store.liveBytes() / 100);
+
+    store.prune({ now: 2_000, retentionMs: 14 * DAY_MS, maxBytes });
+
+    expect(store.liveBytes()).toBeLessThanOrEqual(maxBytes);
+  });
+
+  it("keeps part of the rows that share one timestamp when that fits the cap", () => {
+    const body = "x".repeat(2_000);
+    store.insert(
+      Array.from({ length: 2_000 }, () => logRow(5, { body })),
+      [],
+    );
+    const maxBytes = Math.floor(store.liveBytes() / 2);
+
+    store.prune({ now: 10, retentionMs: 14 * DAY_MS, maxBytes });
+
+    const { n } = read<{ n: number }>("SELECT count(*) AS n FROM logs")[0];
+    expect(store.liveBytes()).toBeLessThanOrEqual(maxBytes);
+    expect(n).toBeGreaterThan(500);
+  });
+
+  it("deletes a bounded amount per step and reports when nothing is left to do", () => {
+    store.insert(
+      Array.from({ length: 12_000 }, (_, i) => logRow(i)),
+      [],
+    );
+
+    const limits = { now: 30 * DAY_MS, retentionMs: 14 * DAY_MS, maxBytes: 1024 ** 3 };
+    const first = store.pruneStep(limits);
+    let rest = 0;
+    for (let n = store.pruneStep(limits); n > 0; n = store.pruneStep(limits)) rest += n;
+
+    expect(first).toBe(5_000);
+    expect(first + rest).toBe(12_000);
+    expect(store.pruneStep(limits)).toBe(0);
+  });
+
   it("recreates the tables when the file holds another schema version", () => {
     store.insert([logRow(1)], []);
     store.close();
