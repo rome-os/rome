@@ -11,10 +11,13 @@ import { LocalTelemetryStore } from "./store.js";
 export { LocalTelemetryStore } from "./store.js";
 export type { LocalLogRow, LocalSpanRow } from "./store.js";
 
-// The first pass runs soon after start, so a process that restarts often
+// The first check runs soon after start, so a process that restarts often
 // still trims the file before the next interval comes round.
-const FIRST_PRUNE_DELAY_MS = 60_000;
-const PRUNE_INTERVAL_MS = 6 * 60 * 60_000;
+const FIRST_CHECK_DELAY_MS = 60_000;
+// A check reads the file's size, three pragma reads, and cleans up only when
+// it is over the cap or a full cleanup is due.
+const CHECK_INTERVAL_MS = 10 * 60_000;
+const CLEANUP_INTERVAL_MS = 6 * 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 
 export interface LocalTelemetryOptions {
@@ -24,7 +27,7 @@ export interface LocalTelemetryOptions {
   retentionDays: number;
   maxMegabytes: number;
   slowSpanMs: number;
-  /** Whether this process deletes old rows. One long-lived process per instance is enough. */
+  /** Whether this process deletes old rows. Only one process per instance should. */
   prune: boolean;
   /** Reports a failure. Must not log through `createLogger`, whose records come back here. */
   report: (message: string) => void;
@@ -50,12 +53,12 @@ export function createLocalTelemetry(options: LocalTelemetryOptions): LocalTelem
     return undefined;
   }
 
-  let pruneTimer: NodeJS.Timeout | undefined;
+  const cleanup = options.prune ? scheduleCleanup(store, options) : undefined;
   const writer = new LocalTelemetryWriter(
     {
       insert: (logs, spans) => store.insert(logs, spans),
       close: () => {
-        clearTimeout(pruneTimer);
+        cleanup?.stop();
         store.close();
       },
     },
@@ -63,27 +66,73 @@ export function createLocalTelemetry(options: LocalTelemetryOptions): LocalTelem
   );
   writer.start();
 
-  if (options.prune) {
-    const prune = () => {
-      try {
-        store.prune({
-          now: Date.now(),
-          retentionMs: options.retentionDays * DAY_MS,
-          maxBytes: options.maxMegabytes * 1024 * 1024,
-        });
-      } catch (err) {
-        // A busy file or a full disk: the next pass tries again.
-        options.report(`local telemetry prune failed: ${String(err)}`);
-      }
-      pruneTimer = setTimeout(prune, PRUNE_INTERVAL_MS);
-      pruneTimer.unref();
-    };
-    pruneTimer = setTimeout(prune, FIRST_PRUNE_DELAY_MS);
-    pruneTimer.unref();
-  }
-
   return {
     logProcessor: new LocalLogRecordProcessor(writer, options.processRole),
     spanProcessor: new LocalSpanProcessor(writer, options.processRole, options.slowSpanMs),
+  };
+}
+
+/**
+ * Checks the file a minute after start and every 10 minutes after that. A
+ * check runs a full cleanup every 6 hours, and in between only when the live
+ * data is over the cap. A cleanup deletes one bounded step at a time and
+ * yields to the event loop between steps.
+ */
+function scheduleCleanup(
+  store: LocalTelemetryStore,
+  options: LocalTelemetryOptions,
+): { stop: () => void } {
+  const maxBytes = options.maxMegabytes * 1024 * 1024;
+  let lastFullCleanup = Number.NEGATIVE_INFINITY;
+  let running = false;
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  let step: NodeJS.Immediate | undefined;
+
+  const runSteps = (now: number) => {
+    let deleted: number;
+    try {
+      deleted = store.pruneStep({ now, retentionMs: options.retentionDays * DAY_MS, maxBytes });
+    } catch (err) {
+      // A busy file or a full disk: the next check tries again.
+      options.report(`local telemetry cleanup failed: ${String(err)}`);
+      deleted = 0;
+    }
+    if (deleted === 0 || stopped) {
+      running = false;
+      return;
+    }
+    step = setImmediate(() => runSteps(now));
+    step.unref();
+  };
+
+  const check = () => {
+    if (!running && !stopped) {
+      const now = Date.now();
+      const due = now - lastFullCleanup >= CLEANUP_INTERVAL_MS;
+      let overCap = false;
+      try {
+        overCap = !due && store.liveBytes() > maxBytes;
+      } catch (err) {
+        options.report(`local telemetry size check failed: ${String(err)}`);
+      }
+      if (due || overCap) {
+        if (due) lastFullCleanup = now;
+        running = true;
+        runSteps(now);
+      }
+    }
+    timer = setTimeout(check, CHECK_INTERVAL_MS);
+    timer.unref();
+  };
+
+  timer = setTimeout(check, FIRST_CHECK_DELAY_MS);
+  timer.unref();
+  return {
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+      if (step) clearImmediate(step);
+    },
   };
 }

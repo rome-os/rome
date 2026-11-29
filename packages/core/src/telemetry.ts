@@ -184,8 +184,9 @@ function startLocalTelemetry(processRole: TelemetryProcessRole): LocalTelemetry 
     retentionDays: config.retentionDays,
     maxMegabytes: config.maxMegabytes,
     slowSpanMs: config.slowSpanMs,
-    // Workers come and go; the main process and the daemon outlive them.
-    prune: processRole !== "worker",
+    // One process cleans up. Workers come and go, and the daemon does not run
+    // on every install.
+    prune: processRole === "main",
     report,
   });
 }

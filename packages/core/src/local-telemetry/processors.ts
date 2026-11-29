@@ -1,5 +1,5 @@
 // OTel processors that copy log records and slow or failed spans into the local
-// telemetry file.
+// telemetry file. Pipeline: docs/architecture/observability.md#local-copy.
 
 import { SpanKind, SpanStatusCode, type HrTime } from "@opentelemetry/api";
 import type { LogRecordProcessor, SdkLogRecord } from "@opentelemetry/sdk-logs";

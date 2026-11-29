@@ -1,5 +1,6 @@
-// The SQLite file that holds the local copy of telemetry: logs, and spans that
-// failed or ran long, kept for a bounded time and size.
+// The SQLite file that holds the local copy of telemetry. Pipeline and
+// retention: docs/architecture/observability.md#local-copy. Tables and example
+// queries: docs/observability/schema.md#local-copy.
 
 import Database from "better-sqlite3";
 

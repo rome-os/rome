@@ -407,7 +407,7 @@ it, so up to one export interval of its uses is missed.
 | `session_id`  | `session.id` when present                                |
 | `trace_id`, `span_id` | Set when emitted inside a span                   |
 | `process`     | `main`, `worker` or `daemon`                             |
-| `attributes`  | The other `LogAttributes`, with strings cut at 4,000 characters |
+| `attributes`  | The other `LogAttributes`, with strings cut at 4,000 characters. Attributes that hold what a person wrote or a model was given (`text`, `promptPreview`, `input`, `output`, `html`, `subject`) keep only their length, such as `[hidden: 15 characters]` |
 
 `spans`:
 
