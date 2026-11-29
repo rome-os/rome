@@ -37,7 +37,7 @@ let telemetry: Promise<typeof import("../../telemetry.js")> | undefined;
 
 function loadTelemetry(): Promise<typeof import("../../telemetry.js")> {
   telemetry ??= import("../../telemetry.js").then((module) => {
-    module.initTelemetry();
+    module.initTelemetry("daemon");
     return module;
   });
   return telemetry;

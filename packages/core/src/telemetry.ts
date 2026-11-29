@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
@@ -6,9 +7,9 @@ import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentation
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-proto";
 import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-proto";
-import { PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
-import { BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
-import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { PeriodicExportingMetricReader, type MetricReader } from "@opentelemetry/sdk-metrics";
+import { BatchLogRecordProcessor, type LogRecordProcessor } from "@opentelemetry/sdk-logs";
+import { BatchSpanProcessor, type SpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { suppressTracing } from "@opentelemetry/core";
 import {
   type Attributes,
@@ -32,6 +33,9 @@ import {
 import { currentSessionId, runWithSession } from "./telemetry-context.js";
 import { resolveInstanceSlug, runningInsideDocker } from "./instance/runtime.js";
 import { createLogger } from "./logger.js";
+import { loadLocalTelemetryConfig, type LocalTelemetryConfig } from "./local-telemetry/config.js";
+import { createLocalTelemetry, type LocalTelemetry } from "./local-telemetry/index.js";
+import { getProfileDir } from "./paths.js";
 
 const SERVICE_NAME = "rome";
 const METER_NAME = "rome";
@@ -42,6 +46,7 @@ const METER_NAME = "rome";
 const IN_CONTAINER_DEFAULT_ENDPOINT = "http://rome-obs:4318";
 
 let sdk: NodeSDK | undefined;
+let metricsExported = false;
 
 export function resolveTelemetryEndpoint(
   env: NodeJS.ProcessEnv = process.env,
@@ -83,20 +88,26 @@ function serializeResourceAttributes(attrs: Record<string, string>): string {
     .join(",");
 }
 
-export function initTelemetry(): void {
+/** Which Rome process emits a record. The local copy stores it on every row. */
+export type TelemetryProcessRole = "main" | "worker" | "daemon";
+
+const LOCAL_TELEMETRY_FILE = "telemetry.db";
+
+export function initTelemetry(processRole: TelemetryProcessRole = "main"): void {
   // The action-worker bootstrap initializes telemetry before loading the worker
   // runtime, whose dependency graph includes pg. Keep this idempotent because
   // the runtime also calls initTelemetry() as a defensive fallback.
   if (sdk) return;
 
-  const endpoint = resolveTelemetryEndpoint();
+  diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.WARN);
 
-  if (!endpoint) {
-    diag.info("OTEL endpoint unresolved, telemetry disabled");
+  const endpoint = resolveTelemetryEndpoint();
+  const local = startLocalTelemetry(processRole);
+
+  if (!endpoint && !local) {
+    diag.info("OTEL endpoint unresolved and local telemetry off, telemetry disabled");
     return;
   }
-
-  diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.WARN);
 
   // Standard OTEL semantic attributes. `service.instance.id` is the shared
   // partition key across dev (worktree slug) and prod (tenant slug); the
@@ -107,35 +118,77 @@ export function initTelemetry(): void {
   process.env.OTEL_RESOURCE_ATTRIBUTES = existing ? `${existing},${serialized}` : serialized;
   process.env.OTEL_SERVICE_NAME = SERVICE_NAME;
 
-  const traceExporter = new OTLPTraceExporter({ url: `${endpoint}/v1/traces` });
-  const metricExporter = new OTLPMetricExporter({
-    url: `${endpoint}/v1/metrics`,
-  });
-  const metricReader = new PeriodicExportingMetricReader({
-    exporter: metricExporter,
-    exportIntervalMillis: 15_000,
-  });
-  const logExporter = new OTLPLogExporter({ url: `${endpoint}/v1/logs` });
-  const logRecordProcessor = new BatchLogRecordProcessor(logExporter);
+  const spanProcessors: SpanProcessor[] = [];
+  const logRecordProcessors: LogRecordProcessor[] = [];
+  // An empty list, not an absent one: NodeSDK reads exporters from the
+  // environment when a list is absent.
+  const metricReaders: MetricReader[] = [];
+  if (endpoint) {
+    spanProcessors.push(
+      new BatchSpanProcessor(new OTLPTraceExporter({ url: `${endpoint}/v1/traces` })),
+    );
+    logRecordProcessors.push(
+      new BatchLogRecordProcessor(new OTLPLogExporter({ url: `${endpoint}/v1/logs` })),
+    );
+    metricReaders.push(
+      new PeriodicExportingMetricReader({
+        exporter: new OTLPMetricExporter({ url: `${endpoint}/v1/metrics` }),
+        exportIntervalMillis: 15_000,
+      }),
+    );
+    metricsExported = true;
+  }
+  if (local) {
+    spanProcessors.push(local.spanProcessor);
+    logRecordProcessors.push(local.logProcessor);
+  }
 
   sdk = new NodeSDK({
-    traceExporter,
-    metricReaders: [metricReader],
-    logRecordProcessors: [logRecordProcessor],
-    spanProcessors: [new BatchSpanProcessor(traceExporter)],
-    instrumentations: [
-      getNodeAutoInstrumentations({
-        // The runtime-node instrumentation is the sole source of the
-        // `v8js.*` and `nodejs.eventloop.*` gauges. It samples on a fixed
-        // timer regardless of activity, so it dominates metric ingestion
-        // while nothing downstream queries it. Disable it; all other
-        // auto-instrumentations (HTTP, etc.) and Rome's own metrics stay on.
-        "@opentelemetry/instrumentation-runtime-node": { enabled: false },
-      }),
-    ],
+    metricReaders,
+    logRecordProcessors,
+    spanProcessors,
+    // Auto-instrumentation costs about a second of CPU in every process,
+    // action workers included. Without an endpoint, the local copy keeps Rome's
+    // own spans and logs only.
+    instrumentations: endpoint
+      ? [
+          getNodeAutoInstrumentations({
+            // The runtime-node instrumentation is the sole source of the
+            // `v8js.*` and `nodejs.eventloop.*` gauges. It samples on a fixed
+            // timer regardless of activity, so it dominates metric ingestion
+            // while nothing downstream queries it. Disable it; all other
+            // auto-instrumentations (HTTP, etc.) and Rome's own metrics stay on.
+            "@opentelemetry/instrumentation-runtime-node": { enabled: false },
+          }),
+        ]
+      : [],
   });
 
   sdk.start();
+}
+
+function startLocalTelemetry(processRole: TelemetryProcessRole): LocalTelemetry | undefined {
+  // diag, not createLogger: a record about the local copy would loop back into it.
+  const report = (message: string) => diag.warn(message);
+  let config: LocalTelemetryConfig;
+  try {
+    config = loadLocalTelemetryConfig();
+  } catch (err) {
+    report(`local telemetry disabled: ${String(err)}`);
+    return undefined;
+  }
+  if (!config.enabled) return undefined;
+  return createLocalTelemetry({
+    path: join(getProfileDir(), LOCAL_TELEMETRY_FILE),
+    processRole,
+    retentionDays: config.retentionDays,
+    maxMegabytes: config.maxMegabytes,
+    slowSpanMs: config.slowSpanMs,
+    // One process cleans up. Workers come and go, and the daemon does not run
+    // on every install.
+    prune: processRole === "main",
+    report,
+  });
 }
 
 let eventLoopDelay: IntervalHistogram | undefined;
@@ -145,10 +198,10 @@ let eventLoopDelay: IntervalHistogram | undefined;
  * window as `rome.eventloop.delay.max`. A synchronous handler that holds the
  * loop for seconds shows up here even when no span or log names it (#2144).
  * One series, unlike the runtime-node instrumentation disabled above. Call
- * once from main after `initTelemetry()`; a no-op when telemetry is off.
+ * once from main after `initTelemetry()`; a no-op when no OTLP endpoint is set.
  */
 export function startEventLoopDelayMetric(): void {
-  if (!sdk || eventLoopDelay) return;
+  if (!metricsExported || eventLoopDelay) return;
   const histogram = monitorEventLoopDelay();
   histogram.enable();
   eventLoopDelay = histogram;

@@ -77,7 +77,10 @@ test("the action worker bundle installs telemetry before it loads the runtime", 
   });
 
   const entry = await readFile(join(outdir, "worker-bootstrap.js"), "utf8");
-  assert.match(entry, /initTelemetry\(\);\s*await import\("\.\/chunks\/worker-[A-Z0-9]+\.js"\)/);
+  assert.match(
+    entry,
+    /initTelemetry\("worker"\);\s*await import\("\.\/chunks\/worker-[A-Z0-9]+\.js"\)/,
+  );
   assert.doesNotMatch(entry, /from "pg"/);
 });
 
