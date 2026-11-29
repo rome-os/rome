@@ -391,6 +391,61 @@ FORMAT JSONEachRow
 A process that started before the window counts from its first point inside
 it, so up to one export interval of its uses is missed.
 
+## Local copy
+
+`telemetry.db` in the profile directory (`~/.rome/<profile>/telemetry.db`) holds one instance's recent logs and its slow or failed spans. What it keeps and for how long is in [the architecture doc](../architecture/observability.md#local-copy). Times are milliseconds since the epoch. `attributes` is a JSON object of the fields that have no column of their own. Read it with SQLite's JSON functions, such as `attributes ->> '$.error'`.
+
+`logs`:
+
+| Column        | Notes                                                    |
+|---------------|----------------------------------------------------------|
+| `timestamp`   | Event time                                               |
+| `severity`    | `debug`, `info`, `warn`, `error`                         |
+| `body`        | Human-readable message                                   |
+| `component`   | The `createLogger` component                             |
+| `app_id`      | `rome.app.id` for app-owned records                      |
+| `session_id`  | `session.id` when present                                |
+| `trace_id`, `span_id` | Set when emitted inside a span                   |
+| `process`     | `main`, `worker` or `daemon`                             |
+| `attributes`  | The other `LogAttributes`, with strings cut at 4,000 characters |
+
+`spans`:
+
+| Column           | Notes                                                 |
+|------------------|-------------------------------------------------------|
+| `start_time`     | Span start                                            |
+| `duration_ms`    | Span duration                                         |
+| `name`           | Span name, such as `action:<app>:<action>`            |
+| `kind`           | `internal`, `server`, `client`, `producer`, `consumer` |
+| `status`         | `error`, `ok` or `unset`                              |
+| `status_message` | The error message for a failed span                   |
+| `trace_id`, `span_id`, `parent_span_id` | Span identity                  |
+| `app_id`, `session_id` | From the span's attributes                      |
+| `process`        | `main`, `worker` or `daemon`                          |
+| `attributes`     | The other span attributes                             |
+| `events`         | JSON array of exception events, or null               |
+
+### Errors by message in the last day
+
+```sql
+SELECT severity, component, app_id, body, count(*) AS n, max(timestamp) AS last
+FROM logs
+WHERE severity IN ('warn', 'error') AND timestamp > (unixepoch() - 86400) * 1000
+GROUP BY severity, component, app_id, body
+ORDER BY n DESC
+LIMIT 20;
+```
+
+### Slowest spans in the last day
+
+```sql
+SELECT name, app_id, process, round(duration_ms) AS ms, datetime(start_time / 1000, 'unixepoch') AS started
+FROM spans
+WHERE start_time > (unixepoch() - 86400) * 1000
+ORDER BY duration_ms DESC
+LIMIT 20;
+```
+
 ## Human UI
 
 HyperDX at `$OBS_UI_URL` (dev: `http://obs.rome.localhost:3000`). Same

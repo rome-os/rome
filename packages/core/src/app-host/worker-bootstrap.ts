@@ -3,5 +3,5 @@
 // runtime only after telemetry has installed its hooks.
 import { initTelemetry } from "../telemetry.js";
 
-initTelemetry();
+initTelemetry("worker");
 await import("./worker.js");
