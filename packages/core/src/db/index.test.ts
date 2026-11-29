@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
-import { createDb, type DrizzleDb } from "./index.js";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "@rstest/core";
+import { SpanStatusCode, trace } from "@opentelemetry/api";
+import { node as nodeTracing } from "@opentelemetry/sdk-node";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { createDb, withImmediateTransactions, type DrizzleDb } from "./index.js";
 
 describe("createDb transactions", () => {
   let dir: string;
@@ -60,5 +63,87 @@ describe("createDb transactions", () => {
     // Drizzle wraps the driver's error, so the SQLite code is on the cause.
     expect((failure as Error | undefined)?.cause).toMatchObject({ code: "SQLITE_BUSY_SNAPSHOT" });
     expect(count()).toBe(1);
+  });
+});
+
+describe("slow transaction spans", () => {
+  const exporter = new nodeTracing.InMemorySpanExporter();
+  const provider = new nodeTracing.NodeTracerProvider({
+    spanProcessors: [new nodeTracing.SimpleSpanProcessor(exporter)],
+  });
+  let dir: string;
+  let file: string;
+  let client: Database.Database;
+  let other: Database.Database;
+
+  beforeAll(() => {
+    provider.register();
+  });
+
+  afterAll(async () => {
+    trace.disable();
+    await provider.shutdown();
+  });
+
+  beforeEach(() => {
+    exporter.reset();
+    dir = mkdtempSync(join(tmpdir(), "db-slow-transactions-"));
+    file = join(dir, "rome.db");
+    client = new Database(file, { timeout: 0 });
+    client.pragma("journal_mode = WAL");
+    client.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY)");
+    other = new Database(file, { timeout: 0 });
+  });
+
+  afterEach(() => {
+    other.close();
+    client.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const transactionSpans = () =>
+    exporter.getFinishedSpans().filter((span) => span.name === "db.transaction");
+
+  it("records a transaction that holds the lock past the threshold, with its caller", () => {
+    const db = withImmediateTransactions(drizzle(client), { slowTransactionMs: 0 });
+
+    db.transaction((tx) => {
+      tx.run(sql`INSERT INTO notes (id) VALUES (1)`);
+    });
+
+    const [span] = transactionSpans();
+    expect(span?.attributes).toMatchObject({
+      "db.system": "sqlite",
+      "db.transaction.behavior": "immediate",
+    });
+    expect(span?.attributes["db.lock.held_ms"]).toBeTypeOf("number");
+    expect(String(span?.attributes["code.stacktrace"])).toContain("index.test.ts");
+    expect(span?.status.code).not.toBe(SpanStatusCode.ERROR);
+  });
+
+  it("records nothing for a transaction under the threshold", () => {
+    const db = withImmediateTransactions(drizzle(client), { slowTransactionMs: 60_000 });
+
+    db.transaction((tx) => {
+      tx.run(sql`INSERT INTO notes (id) VALUES (1)`);
+    });
+
+    expect(transactionSpans()).toHaveLength(0);
+  });
+
+  it("records a transaction that failed because another connection held the lock", () => {
+    const db = withImmediateTransactions(drizzle(client), { slowTransactionMs: 60_000 });
+    other.exec("BEGIN IMMEDIATE");
+
+    expect(() =>
+      db.transaction((tx) => {
+        tx.run(sql`INSERT INTO notes (id) VALUES (1)`);
+      }),
+    ).toThrow("database is locked");
+    other.exec("ROLLBACK");
+
+    const [span] = transactionSpans();
+    expect(span?.status).toEqual({ code: SpanStatusCode.ERROR, message: "database is locked" });
+    expect(span?.attributes["db.lock.held_ms"]).toBe(0);
   });
 });

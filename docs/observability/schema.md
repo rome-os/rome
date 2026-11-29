@@ -115,6 +115,7 @@ v1 span names:
 | `channel:{name}.handle`  | Channel inbound ports, per message heard  |
 | `hook:{name}`            | Hook registry, per hook fire              |
 | `sdk:{method}`           | `@rome-os/app-runtime` SDK entrypoints       |
+| `db.transaction`         | A `rome.db` transaction that waited for or held the write lock at least 1 second, or failed because the database was locked |
 
 Common `model.call` attributes:
 
@@ -125,6 +126,18 @@ Common `model.call` attributes:
 | `model.output_tokens`  | int    | `128`                     |
 | `model.cost_usd`       | float  | `0.0431`                  |
 | `model.stop_reason`    | string | `end_turn`, `tool_use`    |
+
+`db.transaction` attributes:
+
+| Attribute                 | Type   | Notes                                                   |
+|---------------------------|--------|---------------------------------------------------------|
+| `db.lock.waited_ms`       | int    | Time before the transaction got the write lock          |
+| `db.lock.held_ms`         | int    | Time from getting the lock to commit or rollback; 0 when it never got the lock |
+| `db.transaction.behavior` | string | `immediate` unless the caller asked for another         |
+| `code.stacktrace`         | string | Up to 8 frames that called `db.transaction()`           |
+| `rome.app.id`             | string | The app whose installed code is in those frames, when there is one |
+
+The span's parent is the span that was active, such as the `action:{name}` span that ran the transaction. A long `db.lock.held_ms` names the code that made other writers wait. A failed span names a writer that gave up.
 
 ## Logs
 
