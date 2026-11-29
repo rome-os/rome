@@ -36,6 +36,11 @@ describe("dream agents", () => {
     ]);
   });
 
+  it("lets the practice agent read the instance's telemetry, and not the memory agent", () => {
+    expect(agent("dream-practice.yaml").actions).toContain("system:read_telemetry");
+    expect(agent("dream.yaml").actions).not.toContain("system:read_telemetry");
+  });
+
   it("never gives the agent that runs code Rome's account chats", () => {
     expect(agent("dream-practice.yaml").actions).not.toContain("dream:get_account_chats");
   });
