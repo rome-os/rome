@@ -133,9 +133,10 @@ Common `model.call` attributes:
 |---------------------------|--------|---------------------------------------------------------|
 | `db.lock.waited_ms`       | int    | Time before the transaction got the write lock          |
 | `db.lock.held_ms`         | int    | Time from getting the lock to commit or rollback; 0 when it never got the lock |
+| `db.transaction.duration_ms` | int | A deferred transaction's whole duration, in place of the two lock times: it may take the lock late or never |
 | `db.transaction.behavior` | string | `immediate` unless the caller asked for another         |
 | `code.stacktrace`         | string | Up to 8 frames that called `db.transaction()`           |
-| `rome.app.id`             | string | The app whose installed code is in those frames, when there is one |
+| `rome.app.id`             | string | The app whose installed code is in those frames, when there is one, decoded from its folder name |
 
 The span's parent is the span that was active, such as the `action:{name}` span that ran the transaction. A long `db.lock.held_ms` names the code that made other writers wait. A failed span names a writer that gave up.
 

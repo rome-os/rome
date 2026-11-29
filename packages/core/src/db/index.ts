@@ -102,8 +102,8 @@ const STACK_FRAMES = 8;
 
 /**
  * Emits a `db.transaction` span for a transaction that waited for the write
- * lock or held it at least `slowMs`, or that failed because the database was
- * locked. The span is a child of the active one, such as the action that ran
+ * lock or held it at least `slowMs` (for a deferred one, that ran that long),
+ * or that failed because the database was locked. The span is a child of the active one, such as the action that ran
  * the transaction, and carries the caller's stack: other writers wait while
  * the holder runs, and the stack names the code that held them up.
  */
@@ -118,20 +118,29 @@ function recordSlowTransaction(t: {
   /** The wrapper: the stack starts at the frame that called it. */
   caller: (...args: never[]) => unknown;
 }): void {
+  const durationMs = t.endedAt - t.startedAt;
+  const locked = isLockedError(t.failure);
+  // An immediate or exclusive transaction holds the write lock from the moment
+  // its callback starts. A deferred one may take it later or never, so only
+  // its duration means anything.
+  const holdsLock = t.behavior !== "deferred";
   const waitedMs = (t.lockedAt ?? t.endedAt) - t.startedAt;
   const heldMs = t.lockedAt === undefined ? 0 : t.endedAt - t.lockedAt;
-  const locked = isLockedError(t.failure);
-  if (heldMs < t.slowMs && waitedMs < t.slowMs && !locked) return;
+  const slow = holdsLock ? heldMs >= t.slowMs || waitedMs >= t.slowMs : durationMs >= t.slowMs;
+  if (!slow && !locked) return;
 
   const stack = callerStack(t.caller);
-  const appId = stack.match(/\/apps\/installed\/([^/]+)\//)?.[1];
+  // Installed apps live in a folder named by the encoded app id.
+  const folder = stack.match(/\/apps\/installed\/([^/]+)\//)?.[1];
+  const appId = folder === undefined ? undefined : safeDecode(folder);
   const span = trace.getTracer("rome").startSpan("db.transaction", {
     startTime: t.startEpochMs,
     attributes: {
       "db.system": "sqlite",
       "db.transaction.behavior": t.behavior,
-      "db.lock.waited_ms": Math.round(waitedMs),
-      "db.lock.held_ms": Math.round(heldMs),
+      ...(holdsLock
+        ? { "db.lock.waited_ms": Math.round(waitedMs), "db.lock.held_ms": Math.round(heldMs) }
+        : { "db.transaction.duration_ms": Math.round(durationMs) }),
       "code.stacktrace": stack,
       ...(appId === undefined ? {} : { "rome.app.id": appId }),
     },
@@ -156,6 +165,14 @@ function callerStack(wrapper: (...args: never[]) => unknown): string {
     .slice(0, STACK_FRAMES)
     .map((frame) => frame.trim())
     .join("\n");
+}
+
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 // Drizzle wraps some driver errors, so the SQLite code may be on the cause.

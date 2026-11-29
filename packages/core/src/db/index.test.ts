@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -119,6 +120,39 @@ describe("slow transaction spans", () => {
     expect(span?.attributes["db.lock.held_ms"]).toBeTypeOf("number");
     expect(String(span?.attributes["code.stacktrace"])).toContain("index.test.ts");
     expect(span?.status.code).not.toBe(SpanStatusCode.ERROR);
+  });
+
+  it("names an App Store app by its id, not by its encoded folder name", async () => {
+    const appDir = join(dir, "apps", "installed", encodeURIComponent("@handle/slug"), "dist");
+    mkdirSync(appDir, { recursive: true });
+    const module = join(appDir, "ingest.cjs");
+    writeFileSync(module, "module.exports = (db, run) => db.transaction((tx) => run(tx));\n");
+    const db = withImmediateTransactions(drizzle(client), { slowTransactionMs: 0 });
+    const ingest = createRequire(import.meta.url)(module) as (
+      db: DrizzleDb,
+      run: (tx: Parameters<Parameters<DrizzleDb["transaction"]>[0]>[0]) => void,
+    ) => void;
+
+    ingest(db as unknown as DrizzleDb, (tx) => tx.run(sql`INSERT INTO notes (id) VALUES (1)`));
+
+    expect(transactionSpans()[0]?.attributes["rome.app.id"]).toBe("@handle/slug");
+  });
+
+  it("records only the duration of a deferred transaction, which may never hold the lock", () => {
+    const db = withImmediateTransactions(drizzle(client), { slowTransactionMs: 0 });
+
+    db.transaction(
+      (tx) => {
+        tx.all(sql`SELECT id FROM notes`);
+      },
+      { behavior: "deferred" },
+    );
+
+    const [span] = transactionSpans();
+    expect(span?.attributes["db.transaction.behavior"]).toBe("deferred");
+    expect(span?.attributes["db.transaction.duration_ms"]).toBeTypeOf("number");
+    expect(span?.attributes).not.toHaveProperty("db.lock.held_ms");
+    expect(span?.attributes).not.toHaveProperty("db.lock.waited_ms");
   });
 
   it("records nothing for a transaction under the threshold", () => {
