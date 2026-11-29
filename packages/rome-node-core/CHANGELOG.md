@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.10](https://github.com/rome-os/rome/compare/node-core-v0.1.9...node-core-v0.1.10) (2026-11-29)
+
+
+### Features
+
+* **computer-use:** support async consent auto-resume and post-approval PermissionFlow ([#2874](https://github.com/rome-os/rome/issues/2874)) ([b27400a](https://github.com/rome-os/rome/commit/b27400ae529446655860e525926a6e2699df0972))
+* **desktop:** merge tray Computer Use log, probe TCC permissions, and add desktop i18n ([#2889](https://github.com/rome-os/rome/issues/2889)) ([77cbb0b](https://github.com/rome-os/rome/commit/77cbb0b6fac58460116c7f9e34258bbfe7d4b0bb))
+
+
+### Bug Fixes
+
+* **computer-use:** allow click-through macOS Dock overlay ([#2886](https://github.com/rome-os/rome/issues/2886)) ([88bbbef](https://github.com/rome-os/rome/commit/88bbbef1c7dd8f507328d056b7a864b1af5ab3e7))
+* **computer-use:** polish native permission guide chrome, docking, and macOS 27 UX ([#2851](https://github.com/rome-os/rome/issues/2851)) ([c5d814f](https://github.com/rome-os/rome/commit/c5d814f71742bff63c08085d4f83d67819ec592f))
+* **computer-use:** stage Rome Computer Use.app outside Rome.app to prevent macOS TCC split ([#2875](https://github.com/rome-os/rome/issues/2875)) ([c02b70d](https://github.com/rome-os/rome/commit/c02b70dc5ad5ae26c98aac326d7866afbcd38783))
+* **desktop:** ship Liquid Glass AppIcon to avoid Icon Jail ([#2887](https://github.com/rome-os/rome/issues/2887)) ([727bce4](https://github.com/rome-os/rome/commit/727bce4a196bbc57211f697b611ef988e6ddbfe1)), closes [#2850](https://github.com/rome-os/rome/issues/2850)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.10
+
 ## [0.1.9](https://github.com/rome-os/rome/compare/node-core-v0.1.8...node-core-v0.1.9) (2026-11-27)
 
 
