@@ -105,6 +105,93 @@ describe("LocalTelemetryWriter", () => {
   });
 });
 
+describe("LocalTelemetryWriter under contention", () => {
+  const flushMicrotasks = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  it("waits for the next timer tick after a busy write, however many records arrive", async () => {
+    const store = fakeStore();
+    store.insert.mockImplementation(() => {
+      throw busyError();
+    });
+    const writer = new LocalTelemetryWriter(store);
+    const processor = new LocalLogRecordProcessor(writer, "main");
+
+    for (let i = 0; i < 600; i++) processor.onEmit(logRecord());
+    await flushMicrotasks();
+    for (let i = 0; i < 20; i++) {
+      processor.onEmit(logRecord());
+      await flushMicrotasks();
+    }
+    expect(store.insert).toHaveBeenCalledTimes(1);
+
+    store.insert.mockImplementation((l: readonly LocalLogRow[], sp: readonly LocalSpanRow[]) => {
+      store.logs.push(...l);
+      store.spans.push(...sp);
+    });
+    writer.flush();
+    expect(store.logs).toHaveLength(620);
+  });
+
+  it("writes at most 500 rows per transaction", () => {
+    const store = fakeStore();
+    const writer = new LocalTelemetryWriter(store);
+    const processor = new LocalLogRecordProcessor(writer, "main");
+    store.insert.mockClear();
+
+    for (let i = 0; i < 1_200; i++) processor.onEmit(logRecord());
+    writer.flush();
+
+    const sizes = store.insert.mock.calls.map(([l, sp]) => l.length + sp.length);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(500);
+    expect(store.logs).toHaveLength(1_200);
+  });
+
+  it("never throws when the reporter throws", () => {
+    const store = fakeStore();
+    store.insert.mockImplementation(() => {
+      throw Object.assign(new Error("disk full"), { code: "SQLITE_FULL" });
+    });
+    const writer = new LocalTelemetryWriter(store, {
+      report: () => {
+        throw new Error("stderr closed");
+      },
+    });
+    const processor = new LocalLogRecordProcessor(writer, "main");
+
+    processor.onEmit(logRecord());
+    expect(() => writer.flush()).not.toThrow();
+    expect(() => {
+      for (let i = 0; i < 10_001; i++) processor.onEmit(logRecord());
+    }).not.toThrow();
+  });
+
+  it("reports drops held back by the one-a-minute limit on a later tick and at shutdown", () => {
+    const store = fakeStore();
+    let now = 120_000;
+    store.insert.mockImplementation(() => {
+      throw Object.assign(new Error("disk full"), { code: "SQLITE_FULL" });
+    });
+    const report = rs.fn();
+    const writer = new LocalTelemetryWriter(store, { report, now: () => now });
+    const processor = new LocalLogRecordProcessor(writer, "main");
+
+    processor.onEmit(logRecord());
+    writer.flush();
+    processor.onEmit(logRecord());
+    writer.flush();
+    expect(report).toHaveBeenCalledTimes(1);
+
+    now += 61_000;
+    writer.flush();
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls[1][0]).toContain("dropped 1 rows");
+
+    processor.onEmit(logRecord());
+    writer.shutdown();
+    expect(report).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("LocalLogRecordProcessor", () => {
   it("maps a record to a row and keeps the other attributes as JSON", () => {
     const store = fakeStore();
@@ -128,17 +215,49 @@ describe("LocalLogRecordProcessor", () => {
     ]);
   });
 
+  it("cuts long strings inside arrays and nested values", () => {
+    const store = fakeStore();
+    const writer = new LocalTelemetryWriter(store);
+    new LocalLogRecordProcessor(writer, "main").onEmit(
+      logRecord({
+        attributes: { list: ["z".repeat(10_000)], nested: { deep: "w".repeat(10_000) } },
+      }),
+    );
+    writer.flush();
+
+    const attributes = JSON.parse(store.logs[0].attributes) as {
+      list: string[];
+      nested: { deep: string };
+    };
+    expect(attributes.list[0].length).toBeLessThan(4_100);
+    expect(attributes.nested.deep.length).toBeLessThan(4_100);
+  });
+
+  it("keeps the length of what a person wrote but not the words", () => {
+    const store = fakeStore();
+    const writer = new LocalTelemetryWriter(store);
+    new LocalLogRecordProcessor(writer, "main").onEmit(
+      logRecord({ attributes: { channel: "telegram", text: "my code is 1234" } }),
+    );
+    writer.flush();
+
+    expect(JSON.parse(store.logs[0].attributes)).toEqual({
+      channel: "telegram",
+      text: "[hidden: 15 characters]",
+    });
+  });
+
   it("cuts a long string attribute", () => {
     const store = fakeStore();
     const writer = new LocalTelemetryWriter(store);
     new LocalLogRecordProcessor(writer, "main").onEmit(
-      logRecord({ attributes: { text: "y".repeat(10_000) } }),
+      logRecord({ attributes: { detail: "y".repeat(10_000) } }),
     );
     writer.flush();
 
-    const attributes = JSON.parse(store.logs[0].attributes) as { text: string };
-    expect(attributes.text.length).toBeLessThan(4_100);
-    expect(attributes.text.endsWith("…[truncated]")).toBe(true);
+    const attributes = JSON.parse(store.logs[0].attributes) as { detail: string };
+    expect(attributes.detail.length).toBeLessThan(4_100);
+    expect(attributes.detail.endsWith("…[truncated]")).toBe(true);
   });
 });
 

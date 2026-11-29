@@ -1,5 +1,5 @@
 // OTel processors that copy log records and slow or failed spans into the local
-// telemetry file. Pipeline: docs/architecture/observability.md#local-copy.
+// telemetry file.
 
 import { SpanKind, SpanStatusCode, type HrTime } from "@opentelemetry/api";
 import type { LogRecordProcessor, SdkLogRecord } from "@opentelemetry/sdk-logs";
@@ -11,6 +11,20 @@ const MAX_BATCH_ROWS = 500;
 const MAX_BUFFERED_ROWS = 10_000;
 /** A longer string attribute is cut to this many characters. */
 const MAX_ATTRIBUTE_CHARS = 4_000;
+const REPORT_INTERVAL_MS = 60_000;
+
+/**
+ * Attributes that hold what a person wrote or a model was given, such as an
+ * inbound message's `text`. The copy keeps their length, not their words.
+ */
+export const TEXT_ATTRIBUTES: readonly string[] = [
+  "text",
+  "promptPreview",
+  "input",
+  "output",
+  "html",
+  "subject",
+];
 
 export interface WriterOptions {
   /** Called with a description of rows the writer dropped, at most once a minute. */
@@ -19,20 +33,25 @@ export interface WriterOptions {
 }
 
 /**
- * Buffers rows and writes them in batches. Never throws to the code that
- * emitted the record: a busy file keeps its rows for the next flush, any other
- * write failure drops them, and a full buffer drops new rows.
+ * Buffers rows and writes them in batches of at most 500, each in its own
+ * transaction. Never throws to the code that emitted the record:
+ * - A busy file keeps its rows, and only the next timer tick tries again, so
+ *   records that arrive meanwhile never wait on the file.
+ * - Any other write failure drops its rows.
+ * - A full buffer drops new rows.
  *
+ * Drops are reported at most once a minute, and what is left at shutdown.
  * It must not log through `createLogger`: that record would come back here.
  */
 export class LocalTelemetryWriter {
   private logs: LocalLogRow[] = [];
   private spans: LocalSpanRow[] = [];
   private timer: NodeJS.Timeout | undefined;
-  private dropped = 0;
-  private lastReport = 0;
+  private readonly dropped = new Map<string, number>();
+  private lastReport = Number.NEGATIVE_INFINITY;
   private closed = false;
   private flushQueued = false;
+  private waitingForTick = false;
 
   constructor(
     private readonly store: Pick<LocalTelemetryStore, "insert" | "close">,
@@ -52,32 +71,24 @@ export class LocalTelemetryWriter {
     if (this.admit()) this.spans.push(row);
   }
 
+  /** Writes the buffer, the timer tick's path. Stops at the first busy write. */
   flush(): void {
-    if (this.closed || (this.logs.length === 0 && this.spans.length === 0)) return;
-    const logs = this.logs;
-    const spans = this.spans;
-    this.logs = [];
-    this.spans = [];
-    try {
-      this.store.insert(logs, spans);
-    } catch (err) {
-      if (isBusy(err)) {
-        // Another process holds the file. Keep the rows, oldest first, so the
-        // next flush writes them.
-        this.logs = logs.concat(this.logs);
-        this.spans = spans.concat(this.spans);
-      } else {
-        this.drop(logs.length + spans.length, err);
-      }
-    }
+    this.waitingForTick = false;
+    this.writeBatches();
+    this.reportDrops(false);
   }
 
   /** Writes what is buffered and closes the file. Safe to call more than once. */
   shutdown(): void {
     if (this.closed) return;
     clearInterval(this.timer);
-    this.flush();
+    this.writeBatches();
     this.closed = true;
+    const unwritten = this.logs.length + this.spans.length;
+    if (unwritten > 0) this.count(unwritten, "the file was busy at shutdown");
+    this.logs = [];
+    this.spans = [];
+    this.reportDrops(true);
     try {
       this.store.close();
     } catch {
@@ -85,31 +96,60 @@ export class LocalTelemetryWriter {
     }
   }
 
+  private writeBatches(): void {
+    while (!this.closed && this.logs.length + this.spans.length > 0) {
+      const logs = this.logs.splice(0, MAX_BATCH_ROWS);
+      const spans = this.spans.splice(0, MAX_BATCH_ROWS - logs.length);
+      try {
+        this.store.insert(logs, spans);
+      } catch (err) {
+        if (isBusy(err)) {
+          // Another process holds the file. Keep the rows, oldest first.
+          this.logs = logs.concat(this.logs);
+          this.spans = spans.concat(this.spans);
+          this.waitingForTick = true;
+          return;
+        }
+        this.count(logs.length + spans.length, String(err));
+      }
+    }
+  }
+
   private admit(): boolean {
     if (this.closed) return false;
     const buffered = this.logs.length + this.spans.length;
     if (buffered >= MAX_BUFFERED_ROWS) {
-      this.drop(1);
+      this.count(1, "the buffer is full");
+      this.reportDrops(false);
       return false;
     }
-    if (buffered + 1 >= MAX_BATCH_ROWS && !this.flushQueued) {
+    if (buffered + 1 >= MAX_BATCH_ROWS && !this.flushQueued && !this.waitingForTick) {
       this.flushQueued = true;
       queueMicrotask(() => {
         this.flushQueued = false;
-        this.flush();
+        if (!this.waitingForTick) this.writeBatches();
       });
     }
     return true;
   }
 
-  private drop(count: number, err?: unknown): void {
-    this.dropped += count;
+  private count(rows: number, reason: string): void {
+    this.dropped.set(reason, (this.dropped.get(reason) ?? 0) + rows);
+  }
+
+  private reportDrops(force: boolean): void {
+    if (this.dropped.size === 0 || !this.options.report) return;
     const now = (this.options.now ?? Date.now)();
-    if (!this.options.report || now - this.lastReport < 60_000) return;
+    if (!force && now - this.lastReport < REPORT_INTERVAL_MS) return;
     this.lastReport = now;
-    const reason = err === undefined ? "the buffer is full" : String(err);
-    this.options.report(`local telemetry dropped ${this.dropped} rows: ${reason}`);
-    this.dropped = 0;
+    const total = [...this.dropped.values()].reduce((sum, n) => sum + n, 0);
+    const reasons = [...this.dropped].map(([reason, n]) => `${n}: ${reason}`).join("; ");
+    this.dropped.clear();
+    try {
+      this.options.report(`local telemetry dropped ${total} rows (${reasons})`);
+    } catch {
+      // A reporter that fails has nowhere left to report to.
+    }
   }
 }
 
@@ -127,17 +167,35 @@ function stringAttribute(attributes: Record<string, unknown>, key: string): stri
   return typeof value === "string" ? value : null;
 }
 
-/** JSON of the attributes left after `omit`, with long strings cut. */
+/**
+ * JSON of the attributes left after `omit`, with each `TEXT_ATTRIBUTES` value
+ * replaced by its length and long strings cut, also inside arrays and objects.
+ */
 function attributesJson(attributes: Record<string, unknown>, omit: readonly string[]): string {
   const kept: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(attributes)) {
     if (omit.includes(key) || value === undefined) continue;
     kept[key] =
-      typeof value === "string" && value.length > MAX_ATTRIBUTE_CHARS
-        ? `${value.slice(0, MAX_ATTRIBUTE_CHARS)}…[truncated]`
-        : value;
+      TEXT_ATTRIBUTES.includes(key) && typeof value === "string"
+        ? `[hidden: ${value.length} characters]`
+        : limitStrings(value, 0);
   }
   return JSON.stringify(kept);
+}
+
+const MAX_DEPTH = 5;
+
+function limitStrings(value: unknown, depth: number): unknown {
+  if (typeof value === "string") {
+    return value.length > MAX_ATTRIBUTE_CHARS
+      ? `${value.slice(0, MAX_ATTRIBUTE_CHARS)}…[truncated]`
+      : value;
+  }
+  if (depth >= MAX_DEPTH || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => limitStrings(item, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, limitStrings(item, depth + 1)]),
+  );
 }
 
 const LOG_COLUMN_ATTRIBUTES = ["component", "rome.app.id", "session.id"] as const;
