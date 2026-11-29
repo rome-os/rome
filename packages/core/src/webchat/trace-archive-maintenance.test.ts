@@ -62,4 +62,27 @@ describe("quiet-window vacuum", () => {
     expect(vacuum).toHaveBeenCalledTimes(24);
     expect(stop).toHaveBeenCalledTimes(1);
   });
+
+  it("skips compaction while an archive pass is still running", async () => {
+    rs.useFakeTimers();
+    let finish!: () => void;
+    const runPass = rs.fn(
+      () =>
+        new Promise<object>((resolve) => {
+          finish = () => resolve({});
+        }),
+    );
+    const vacuum = rs.fn(async () => {});
+    const cancel = startTraceArchiveMaintenance({
+      archiver: { runPass, stop: async () => {} } as unknown as TraceArchiver,
+      vacuum,
+    });
+    await rs.advanceTimersByTimeAsync(3 * 60 * 60_000);
+    expect(runPass).toHaveBeenCalledTimes(1);
+    expect(vacuum).not.toHaveBeenCalled();
+    finish();
+    await rs.advanceTimersByTimeAsync(60 * 60_000);
+    expect(vacuum).toHaveBeenCalledTimes(1);
+    await cancel();
+  });
 });

@@ -83,8 +83,17 @@ export function startTraceArchiveMaintenance(options: {
   vacuum: () => Promise<void>;
 }): () => Promise<unknown> {
   let daily: ReturnType<typeof setInterval> | undefined;
+  // VACUUM mid-pass cannot truncate the WAL while the export worker holds its snapshot.
+  let passRunning = false;
   const run = () => {
-    void options.archiver.runPass().catch(() => log.warn("trace archive pass failed"));
+    if (passRunning) return;
+    passRunning = true;
+    void options.archiver
+      .runPass()
+      .catch(() => log.warn("trace archive pass failed"))
+      .finally(() => {
+        passRunning = false;
+      });
   };
   const first = setTimeout(() => {
     run();
@@ -93,6 +102,7 @@ export function startTraceArchiveMaintenance(options: {
   }, 10 * 60_000);
   first.unref();
   const quiet = setInterval(() => {
+    if (passRunning) return;
     void options.vacuum().catch(() => log.warn("trace archive vacuum failed"));
   }, 60 * 60_000);
   quiet.unref();
