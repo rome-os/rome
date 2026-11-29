@@ -153,7 +153,9 @@ export class TraceArchivesRepository {
   quietState(now: Date) {
     const latest = this.sqlite
       .prepare(
-        `SELECT max(created_at) AS at FROM rome_agent_messages WHERE role IN (${TRACE_ACTIVITY_ROLES.map(() => "?").join(",")})`,
+        `SELECT max(at) AS at FROM (
+          SELECT max(created_at) AS at FROM rome_agent_messages WHERE role IN (${TRACE_ACTIVITY_ROLES.map(() => "?").join(",")})
+          UNION ALL SELECT max(said_at) FROM chat_messages)`,
       )
       .get(...TRACE_ACTIVITY_ROLES) as { at: number | null };
     const due = this.sqlite

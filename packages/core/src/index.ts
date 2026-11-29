@@ -27,6 +27,7 @@ import { ownAgentAccount } from "./access/application/own-agent-account.js";
 import { TraceArchivesRepository } from "./db/repositories/trace-archives.js";
 import { TraceArchiver } from "./webchat/trace-archive.js";
 import { TraceArchiveStorage } from "./webchat/trace-archive-storage.js";
+import { ChatOutputsRepository } from "./chats/outputs/repository.js";
 import {
   startTraceArchiveMaintenance,
   vacuumTraceDatabase,
@@ -3098,9 +3099,16 @@ async function main() {
     | { accountId: string; instanceId: string; token: string | null }
     | undefined;
   const traceArchivesRepo = new TraceArchivesRepository(db);
+  const chatOutputsRepo = new ChatOutputsRepository(db);
   const traceArchiver = new TraceArchiver({
     repo: traceArchivesRepo,
     storage: new TraceArchiveStorage({ token: getInstanceToken, origin: getRomeCloudOrigin }),
+    // An older chat reads its Outputs back from tool blocks that pruning removes.
+    beforePrune: async (sessionId) => {
+      const since = chatOutputsRepo.recordingSince();
+      if (chatOutputsRepo.needingBackfill([sessionId], since).length === 0) return;
+      chatOutputsRepo.backfill(sessionId, await webchatRepo.getMessages(sessionId), since);
+    },
     onPass: (stats) => settingsRepo.set("traceArchiveStatus", stats),
     identity: () =>
       traceArchiveIdentity?.token === getInstanceToken() && traceArchiveIdentity

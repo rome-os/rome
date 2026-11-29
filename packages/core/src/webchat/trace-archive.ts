@@ -110,6 +110,8 @@ export class TraceArchiver {
       storage: TraceArchiveStorage;
       identity?: () => { accountId: string; instanceId: string } | undefined;
       isRunning?: (sessionId: string) => boolean;
+      /** Runs before a session's turns are marked, while its heavy blocks still exist. */
+      beforePrune?: (sessionId: string) => Promise<void>;
       now?: () => Date;
       worker?: typeof runArchiveWorker;
       onPass?: (stats: ArchivePassStats & { at: string; pendingBytes: number }) => Promise<void>;
@@ -207,6 +209,7 @@ export class TraceArchiver {
         }
       }
     }
+    await this.options.beforePrune?.(row.sessionId);
     if (!repo.mark(row.id, manifest, this.now(), this.options.isRunning?.(row.sessionId))) {
       const current = repo.get(row.id);
       if (current?.status === "discarded") await this.discard(current);

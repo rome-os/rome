@@ -82,6 +82,21 @@ function seed(
   })();
   return messageId;
 }
+/** A Chats line in `sessionId`'s chat, as ChatsWebChatRepository records dashboard lines. */
+function chatLine(sessionId: string, at: number) {
+  const chat = sqlite
+    .prepare(
+      "INSERT INTO chats(platform, key, kind, started_at) VALUES ('webchat', ?, 'dm', ?) ON CONFLICT DO UPDATE SET kind = kind RETURNING id",
+    )
+    .get(sessionId, old - 86400) as { id: number };
+  sqlite.prepare("UPDATE rome_sessions SET chat_id = ? WHERE id = ?").run(chat.id, sessionId);
+  sqlite
+    .prepare(
+      "INSERT INTO chat_messages(chat_id, key, text, parts, said_at) VALUES (?, ?, 'hi', '[]', ?)",
+    )
+    .run(chat.id, `${sessionId}-line-${at}`, at);
+}
+
 function archiver(extra: Partial<ConstructorParameters<typeof TraceArchiver>[0]> = {}) {
   return new TraceArchiver({
     repo,
@@ -149,6 +164,25 @@ describe("trace archives (real SQLite and worker)", () => {
     ).toEqual(new Set(["oldest", "child", "root"]));
     await archiver().runPass();
     expect(repo.candidates(now)).toEqual([]);
+  });
+
+  it("counts Chats lines as activity for selection, the final idle check and compaction", async () => {
+    const recent = Math.floor(now.getTime() / 1000) - 60;
+    seed("parent");
+    seed("child", undefined, old, "parent");
+    chatLine("parent", recent);
+    expect(repo.candidates(now)).toEqual([]);
+    expect(await webchat.getTraceArchivedSessionIds(["child"], sessionTraceCutoff(now))).toEqual(
+      [],
+    );
+    expect(repo.quietState(now).lastActivityAt).toBe(recent * 1000);
+
+    seed("solo");
+    const data = await exportOnly("solo");
+    chatLine("solo", recent);
+    repo.update("archive", { status: "stored" });
+    expect(repo.mark("archive", data.manifest, now)).toBe(false);
+    expect(count()).toBe(18);
   });
 
   it("keeps Cloud keys under 128 characters without colliding with reserved or raw safe ids", () => {
@@ -371,6 +405,31 @@ describe("trace archives (real SQLite and worker)", () => {
     expect(archiveRows()).toEqual([]);
     expect(count()).toBe(7);
     expect(existsSync(traceArchiveFile(root, "session", data.manifest.archiveId))).toBe(false);
+  });
+
+  it("runs the pre-prune hook while the session's blocks still exist", async () => {
+    seed();
+    const seen: Array<[string, number]> = [];
+    await archiver({
+      beforePrune: async (sessionId) => {
+        seen.push([sessionId, count()]);
+      },
+    }).runPass();
+    expect(seen).toEqual([["session", 6]]);
+    expect(count()).toBe(ARCHIVE_KEEP_BLOCK_TYPES.length);
+  });
+
+  it("keeps every block when the pre-prune hook fails, and retries", async () => {
+    seed();
+    const failing = archiver({
+      beforePrune: async () => {
+        throw new Error("read back failed");
+      },
+    });
+    expect((await failing.runPass()).failures).toBe(1);
+    expect(count()).toBe(6);
+    await archiver().runPass();
+    expect(archiveRows()[0].status).toBe("pruned");
   });
 
   it("does not delete blocks appended to exported messages", async () => {

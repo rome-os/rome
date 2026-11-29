@@ -195,7 +195,7 @@ At exactly seven idle days, the session shows chat history only, with an archive
 User messages, assistant replies, cards, and interaction results stay in the transcript.
 History, lazy trace reads, and raw downloads follow the same session-wide decision.
 
-Activity includes user, assistant, trace, and notification rows. Notifications record real out-of-band conversation messages.
+Activity includes user, assistant, trace, and notification rows, and the chat's lines in Chats. Notifications record real out-of-band conversation messages.
 Reading, renaming, pinning, and unknown metadata roles do not count. A session that, with its ancestors, has no conversation messages is not an archive candidate.
 Each read batches session and ancestor message times in one recursive query, without reading trace payloads.
 There are no session-type exceptions: an old subagent remains visible under an active ancestor, and a fork, promoted fork chat, or channel thread can stay active on its own messages under an idle source.
@@ -209,6 +209,7 @@ Each pass exports only turns not yet archived, so a session's archives never ove
 Reactivation keeps exported turns archived and shows new turns in full. History, lazy reads, descendant reads, downloads, and new shares never expose retained accounting blocks as complete steps.
 
 Usage totals, model attribution, settled turn status, and descendant cost remain identical after archiving.
+An older chat reads its Outputs back from tool blocks, so that read-back runs before pruning.
 Deleting a chat, project, or instance keeps its archives. Rome Cloud removes an account's archives when the account is deleted.
 Restore is separate from this window.
 
