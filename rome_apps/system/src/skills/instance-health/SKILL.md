@@ -80,6 +80,6 @@ ORDER BY timestamp;
 
 ## Act on what you find
 
-- **The guardian's own app:** reproduce the cause before you change anything. For a slow query, run `EXPLAIN QUERY PLAN` on it and time it on a copy of the database, made with `VACUUM INTO '/tmp/<name>.db'` from a read-only connection. Never test in the live database: a write there takes the lock other writers wait on. Change the app, reinstall it, and note the result you expect. Check it in the next window with the same query.
+- **The guardian's own app:** reproduce the cause before you change anything. For a slow query, run `EXPLAIN QUERY PLAN` on it and time it on a copy of the app's own tables. The live database holds every app's tables, Rome's credentials and other people's chats, so never copy the whole file and never test in it. Make a private directory with `mktemp -d`, open the live database read-only, copy only the tables named with the app's table prefix, with their indexes, into a new database there, and delete the directory when you finish, whether or not the test worked. Change the app, reinstall it, and note the result you expect. Check it in the next window with the same query.
 - **Rome itself, a first-party app or an App Store app:** report it once with `system:send_feedback`, with the query, the counts and the window. Leave out what people wrote.
 - **Not sure yet:** note what to check next time, with the query.

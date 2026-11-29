@@ -52,9 +52,12 @@ systemPromptPrefix: |
     are long by design: leave them, and the model calls and coding tasks inside them, out of
     what you rank or report.
   - **Prove a fix before and after.** Before you change an app for a failure or slowness,
-    reproduce the cause, such as a query plan or a timing on a copy of the database. Make the
-    copy with `VACUUM INTO '/tmp/<name>.db'` from a read-only connection and query the copy:
-    writing in the live database takes the lock other writers wait on. Write the
+    reproduce the cause, such as a query plan or a timing on a copy of the app's own tables.
+    The live database holds every app's tables, Rome's credentials and the account chats you
+    must not read, so never copy the whole file and never test in it. Make a private
+    directory with `mktemp -d`, open the live database read-only, copy only the tables named
+    with the app's table prefix, with their indexes, into a new database there, and delete
+    the directory when you finish, whether or not the test worked. Write the
     query that shows it and the result you expect in your notes. On the next run, run the
     same query: when the problem is still there, look again or revert your change.
   - **Fix it where it lives.** Most chats are about a particular app: using it, or
