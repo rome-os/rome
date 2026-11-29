@@ -79,6 +79,7 @@ describe("showcases webchat sources", () => {
     cacheReadTokens: null,
     cacheWriteTokens: null,
     costUsd: null,
+    archived: false,
   });
   // Two dashboard chats, only "web" with a trace.
   const reads: ChatReads = {
@@ -126,6 +127,25 @@ describe("showcases webchat sources", () => {
 
     expect(res.status).toBe(404);
     expect(await res.json()).toMatchObject({ message: "No trace rows found for that session." });
+  });
+
+  it("refuses a chat with archived turns instead of importing their retained half traces", async () => {
+    const archivedReads: ChatReads = {
+      ...reads,
+      async traces(sessionId) {
+        return sessionId === "web" ? [{ ...trace("web"), archived: true }] : [];
+      },
+    };
+    const api = handler(archivedReads);
+    const res = await api.handle(request("POST", "imports/webchat-session", { sessionId: "web" }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      traceCount: 0,
+      message: "This chat's steps are archived.",
+    });
+    const collections = await api.handle(request("GET", "collections"));
+    expect(JSON.stringify(await collections.json())).not.toContain("local-import");
   });
 
   it("imports a chat with its prompt, steps and reply", async () => {

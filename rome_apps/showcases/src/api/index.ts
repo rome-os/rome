@@ -88,6 +88,8 @@ interface SourceTrace {
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
   costUsd: number | null;
+  /** Set when the turn's steps were archived. Hosts before trace archiving omit it. */
+  archived?: boolean;
 }
 
 /** A line of a source session, in the dashboard's order. */
@@ -322,7 +324,14 @@ class ShowcasesApiHandler implements RomeAppApiHandler {
             ? String((body as { title?: unknown }).title)
             : undefined,
       });
-      return json(imported, { status: imported.traceCount > 0 ? 200 : 404 });
+      return json(imported, {
+        status:
+          imported.traceCount > 0
+            ? 200
+            : imported.message === "This chat's steps are archived."
+              ? 409
+              : 404,
+      });
     }
 
     if (request.method === "POST" && route === "imports/bundle") {
@@ -559,6 +568,9 @@ class ShowcasesApiHandler implements RomeAppApiHandler {
     options: { title?: string },
   ): Promise<{ collectionId: string | null; traceCount: number; message: string }> {
     const { name: sessionName, agentName, traces: rows } = await this.sourceTraces(sessionId);
+    if (rows.some((row) => row.archived)) {
+      return { collectionId: null, traceCount: 0, message: "This chat's steps are archived." };
+    }
 
     if (rows.length === 0) {
       return {
