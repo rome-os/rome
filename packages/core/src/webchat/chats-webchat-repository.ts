@@ -301,11 +301,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
     });
   }
 
-  /**
-   * The sessions among `sessionIds` whose traces are archived, as
-   * WebChatRepository decides, counting the lines said where each session
-   * or an ancestor stands as its activity too.
-   */
   override async recordUserInput(
     id: string,
     sessionId: string,
