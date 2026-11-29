@@ -52,6 +52,7 @@ export class LocalTelemetryWriter {
   private closed = false;
   private flushQueued = false;
   private waitingForTick = false;
+  private owners = 0;
 
   constructor(
     private readonly store: Pick<LocalTelemetryStore, "insert" | "close">,
@@ -76,6 +77,17 @@ export class LocalTelemetryWriter {
     this.waitingForTick = false;
     this.writeBatches();
     this.reportDrops(false);
+  }
+
+  /** Records one more processor that writes here. Pair each call with `release`. */
+  retain(): void {
+    this.owners++;
+  }
+
+  /** Ends one processor's use. The last release shuts the writer down. */
+  release(): void {
+    this.owners--;
+    if (this.owners <= 0) this.shutdown();
   }
 
   /** Writes what is buffered and closes the file. Safe to call more than once. */
@@ -202,10 +214,14 @@ const LOG_COLUMN_ATTRIBUTES = ["component", "rome.app.id", "session.id"] as cons
 
 /** Copies every log record. */
 export class LocalLogRecordProcessor implements LogRecordProcessor {
+  private released = false;
+
   constructor(
     private readonly writer: LocalTelemetryWriter,
     private readonly processRole: string,
-  ) {}
+  ) {
+    writer.retain();
+  }
 
   onEmit(record: SdkLogRecord): void {
     const attributes = (record.attributes ?? {}) as Record<string, unknown>;
@@ -213,7 +229,7 @@ export class LocalLogRecordProcessor implements LogRecordProcessor {
     this.writer.addLog({
       timestamp: Math.round(hrTimeToMs(record.hrTime)),
       severity: record.severityText ?? "info",
-      body: typeof body === "string" ? body : JSON.stringify(body ?? ""),
+      body: limitStrings(typeof body === "string" ? body : JSON.stringify(body ?? ""), 0) as string,
       component: stringAttribute(attributes, "component"),
       appId: stringAttribute(attributes, "rome.app.id"),
       sessionId: stringAttribute(attributes, "session.id"),
@@ -228,8 +244,11 @@ export class LocalLogRecordProcessor implements LogRecordProcessor {
     this.writer.flush();
   }
 
+  /** Releases the shared writer, which closes when every processor has shut down. */
   async shutdown(): Promise<void> {
-    this.writer.shutdown();
+    if (this.released) return;
+    this.released = true;
+    this.writer.release();
   }
 }
 
@@ -237,11 +256,15 @@ const SPAN_COLUMN_ATTRIBUTES = ["rome.app.id", "session.id"] as const;
 
 /** Copies spans that failed or ran at least `slowSpanMs`. */
 export class LocalSpanProcessor implements SpanProcessor {
+  private released = false;
+
   constructor(
     private readonly writer: LocalTelemetryWriter,
     private readonly processRole: string,
     private readonly slowSpanMs: number,
-  ) {}
+  ) {
+    writer.retain();
+  }
 
   onStart(): void {}
 
@@ -280,7 +303,10 @@ export class LocalSpanProcessor implements SpanProcessor {
     this.writer.flush();
   }
 
+  /** Releases the shared writer, which closes when every processor has shut down. */
   async shutdown(): Promise<void> {
-    this.writer.shutdown();
+    if (this.released) return;
+    this.released = true;
+    this.writer.release();
   }
 }

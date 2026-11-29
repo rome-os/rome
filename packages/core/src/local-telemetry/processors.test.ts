@@ -247,6 +247,15 @@ describe("LocalLogRecordProcessor", () => {
     });
   });
 
+  it("cuts a long message body", () => {
+    const store = fakeStore();
+    const writer = new LocalTelemetryWriter(store);
+    new LocalLogRecordProcessor(writer, "main").onEmit(logRecord({ body: "b".repeat(10_000) }));
+    writer.flush();
+
+    expect(store.logs[0].body.length).toBeLessThan(4_100);
+  });
+
   it("cuts a long string attribute", () => {
     const store = fakeStore();
     const writer = new LocalTelemetryWriter(store);
@@ -258,6 +267,23 @@ describe("LocalLogRecordProcessor", () => {
     const attributes = JSON.parse(store.logs[0].attributes) as { detail: string };
     expect(attributes.detail.length).toBeLessThan(4_100);
     expect(attributes.detail.endsWith("…[truncated]")).toBe(true);
+  });
+});
+
+describe("processors sharing one writer", () => {
+  it("keeps writing spans after the log processor shuts down, and closes once both have", async () => {
+    const store = fakeStore();
+    const writer = new LocalTelemetryWriter(store);
+    const logs = new LocalLogRecordProcessor(writer, "main");
+    const spans = new LocalSpanProcessor(writer, "main", 1_000);
+
+    await logs.shutdown();
+    spans.onEnd(span(90_000));
+    expect(store.close).not.toHaveBeenCalled();
+    await spans.shutdown();
+
+    expect(store.spans).toHaveLength(1);
+    expect(store.close).toHaveBeenCalledTimes(1);
   });
 });
 
