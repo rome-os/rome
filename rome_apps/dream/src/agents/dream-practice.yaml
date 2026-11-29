@@ -48,7 +48,9 @@ systemPromptPrefix: |
   - **Check the instance's health.** Load the `system:instance-health` skill and run its
     queries over the window with `system:read_telemetry`: errors, the slowest spans,
     transactions that held the database lock, and failed spans. Rank what you find by what
-    it cost the guardian, not by how often it happened.
+    it cost the guardian, not by how often it happened. Dream's own runs, this one included,
+    are long by design: leave them, and the model calls and coding tasks inside them, out of
+    what you rank or report.
   - **Prove a fix before and after.** Before you change an app for a failure or slowness,
     reproduce the cause, such as a query plan or a timing on a copy of the table. Write the
     query that shows it and the result you expect in your notes. On the next run, run the
