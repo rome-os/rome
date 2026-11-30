@@ -70,7 +70,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in, and a sign-in gives Rome no access that the guardian asked it to hold.
 - **A connection working out whom a message addresses.** Each connection did it its own way, and one message heard by two of Rome's accounts carried one answer for both.
 - **The device id as the identity of an app install.** A device id changes at every sign-in, so everything kept for an install would start again at each sign-in.
-- **A member binding an installation because Rome Cloud finds them on its copy of the Rome's member list.** The copy can lag the Rome, so a member removed a minute ago could still connect. Step 2 asks the Rome itself when the person presses Connect.
+- **A member binding an installation because Rome Cloud finds them on its copy of the Rome's member list.** The copy lags the Rome while a sync is in flight, and for as long as a failed sync stays unfixed, so a removed member could keep connecting. No sign-in path trusts that copy. Step 2 asks the Rome itself when the person presses Connect.
 
 ### Accepted limits
 

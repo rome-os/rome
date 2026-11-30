@@ -64,7 +64,7 @@ If the browser comes back signed out of Rome Cloud, Rome Cloud sends it to sign 
 | A hostile hosted Rome | Plants a Rome Cloud sign-in cookie for its owner in X's browser (cookie tossing), so X comes back signed in as the owner and skips the screen. | Rome Cloud's sign-in cookie is `__Host-` prefixed and read only under that name, so a sibling subdomain cannot set it. |
 | Another website, or a hostile hosted Rome | Makes X's browser press Connect on the screen. | Rome Cloud accepts the confirm only when the browser's `Origin` is Rome Cloud itself. The `SameSite=Lax` sign-in does not stop it, because hosted Romes are subdomains of the same site. |
 | Anyone | Steals the code on the way back. | The platform sends the code only to the redirect address registered for the app, which is Rome Cloud. |
-| A removed member | Connects after the guardian removed them. | P2: R checks its own current record when they press Connect. Rome Cloud's copy of the member list is never used. |
+| A removed member | Connects after the guardian removed them. | P2: R checks its own current record when they press Connect. Rome Cloud's copy of the member list is never used. A member removed after pressing Connect can still finish within the `state`'s 10 minutes (see Accepted risks). |
 
 ## Assumptions
 
@@ -77,5 +77,6 @@ If the browser comes back signed out of Rome Cloud, Rome Cloud sends it to sign 
 ## Accepted risks
 
 - **A person who presses Connect on the screen without reading it can give a place to a stranger's Rome.** The screen proves the person chose, not that they read.
+- **A member removed after pressing Connect can still finish within the 10 minutes of `state`.** R checked them when they pressed it, and nothing checks again before the bind.
 - **The screen does not name the place.** Rome Cloud learns which place was approved only when it exchanges the code, and it binds at that exchange so that it never holds a token for a place that answers no Rome. The person picked the place on the platform's screen a moment before.
 - **A setup that one person started can be opened by another.** The link names the person who started it, so anyone else who opens it is refused and starts again.
