@@ -102,7 +102,7 @@ function archiver(extra: Partial<ConstructorParameters<typeof TraceArchiver>[0]>
     repo,
     root,
     now: () => now,
-    storage: new TraceArchiveStorage({ token: () => null }),
+    storage: new TraceArchiveStorage({ linked: () => false, bearer: async () => null }),
     ...extra,
   });
 }
@@ -719,7 +719,11 @@ async function cloud(status = 200, error = "", putStatus = 200) {
       status = 200;
       putStatus = 200;
     },
-    storage: new TraceArchiveStorage({ token: () => "test-instance-token", origin: () => origin }),
+    storage: new TraceArchiveStorage({
+      linked: () => true,
+      bearer: async () => "test-instance-token",
+      origin: () => origin,
+    }),
   };
 }
 
@@ -767,7 +771,11 @@ describe("Pantheon + signed PUT contract", () => {
       );
       const failing =
         failure === "network"
-          ? new TraceArchiveStorage({ token: () => "test", origin: () => "http://127.0.0.1:1" })
+          ? new TraceArchiveStorage({
+              linked: () => true,
+              bearer: async () => "test",
+              origin: () => "http://127.0.0.1:1",
+            })
           : storage;
       expect((await archiver({ storage: failing }).runPass()).failures).toBe(1);
       expect(count()).toBe(6);
@@ -799,6 +807,39 @@ describe("Pantheon + signed PUT contract", () => {
     expect(archiveRows().map((r) => r.status)).toEqual(["pruned"]);
     expect(requests.filter((r) => r.method === "PUT")).toHaveLength(2);
     expect(requests.every((r) => r.method !== "DELETE")).toBe(true);
+  });
+
+  it("retries instead of keeping archives local when a linked Rome has no bearer yet", async () => {
+    seed();
+    const storage = new TraceArchiveStorage({
+      linked: () => true,
+      bearer: async () => null,
+      origin: () => "http://cloud.test",
+    });
+    expect((await archiver({ storage }).runPass()).failures).toBe(1);
+    expect(archiveRows()[0].status).toBe("exported");
+    expect(count()).toBe(6);
+  });
+
+  it("uploads archives pruned locally once Cloud storage is reachable, then removes the copy", async () => {
+    seed();
+    await archiver().runPass();
+    const row = archiveRows()[0];
+    expect(row.location).toMatch(/^local:/);
+    const file = traceArchiveFile(root, "session", row.id);
+    expect(existsSync(file)).toBe(true);
+    const { requests, storage } = await cloud();
+    const stats = await archiver({ storage }).runPass();
+    expect(stats.bytesUploaded).toBeGreaterThan(0);
+    expect(archiveRows()[0]).toMatchObject({ status: "pruned", location: `s3:key/${row.id}` });
+    expect(existsSync(file)).toBe(false);
+    expect(requests.filter((r) => r.method === "PUT")).toHaveLength(1);
+    // A Rome that is not Cloud-hosted keeps its local copies.
+    seed("second");
+    await archiver().runPass();
+    const second = archiveRows().find((r) => r.sessionId === "second")!;
+    expect(second.location).toMatch(/^local:/);
+    expect(existsSync(traceArchiveFile(root, "second", second.id))).toBe(true);
   });
 
   it("shutdown aborts a hanging PUT without waiting for the archive queue", async () => {

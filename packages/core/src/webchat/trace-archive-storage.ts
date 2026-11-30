@@ -22,15 +22,24 @@ export class TraceArchiveStorage {
   constructor(
     private readonly options: {
       fetch?: typeof fetch;
-      /** The instance token; null keeps archives local. */
-      token: () => string | null;
+      /** Whether Rome Cloud knows this instance. An unlinked Rome keeps archives local. */
+      linked: () => boolean;
+      /** The bearer for a Rome Cloud call: a signer token, or the legacy instance token. */
+      bearer: () => Promise<string | null>;
       origin?: () => string | null;
     },
   ) {}
 
+  /** False once this Rome is known to keep archives local. */
+  mayUpload(): boolean {
+    return this.options.linked() && !this.notHosted;
+  }
+
   private async request(route: string, body: unknown): Promise<Response | null> {
-    const token = this.options.token();
-    if (!token || this.notHosted) return null;
+    if (!this.mayUpload()) return null;
+    // A linked Rome without a bearer has a signer it cannot reach right now: retry.
+    const token = await this.options.bearer();
+    if (!token) throw new Error("Trace archive Cloud credential unavailable");
     const origin = this.options.origin?.() ?? null;
     if (!origin) throw new Error("Trace archive Cloud origin unavailable");
     const response = await (this.options.fetch ?? fetch)(
