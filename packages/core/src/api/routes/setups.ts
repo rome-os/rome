@@ -43,9 +43,7 @@ function crossOriginBlocked(c: Context): Response | null {
  *  to a Rome Cloud account. */
 export async function requestRomeCloudAccount(): Promise<string | undefined> {
   const actor = await currentSessionActor();
-  if (actor?.kind === "visitor") return actor.accountId;
-  if (actor?.kind === "guardian") return actor.accountId;
-  return undefined;
+  return actor && "accountId" in actor ? actor.accountId : undefined;
 }
 
 export function setupsRoutes(deps: ApiDeps): Hono {
