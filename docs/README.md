@@ -8,7 +8,7 @@ Durable design documentation for Rome. For the rules used when writing docs, see
 - [`domains/`](domains/README.md) — the shared language for chats, accounts, agents and connections, one file per context, with the context map. [authoring/domains.md](authoring/domains.md) defines the family.
 - [`concepts/`](concepts/index.md) — entity definitions outside those contexts. The single source of truth for what each remaining term means.
 - [`architecture/`](architecture/index.md) — the components on each surface and the invariants binding them.
-- `target/` — what Rome should be and the code cannot tell: one doc per component, and three docs for the whole product. [authoring/target.md](authoring/target.md) defines the family.
+- `design/` — what Rome should be and the code cannot tell: one doc per component, and three docs for the whole product. [authoring/design.md](authoring/design.md) defines the family.
 - `adrs/` — records of standing decisions, one file per decision keyed by filename. [authoring/adrs.md](authoring/adrs.md) defines the family.
 - [`authoring/`](authoring/authoring.md) — the rulebook for each content type (docs, PRs, issues, ADRs, design tokens, code comments, AGENTS.md files) plus the cross-cutting prose rules.
 - [`ui/`](ui/AGENTS.md) — the design token docs, one directory per kind of token. [authoring/ui-tokens.md](authoring/ui-tokens.md) holds the rules they share.
@@ -19,4 +19,4 @@ Other top-level files in `docs/` are operational references paired with the surf
 
 In AI-coding workflows the bottleneck is the cost of communication, not the cost of producing code. The context code derives from — why Rome exists, what the system promises, what each term means — has to live in the repo, where AI reads it. Docs capture that context durably.
 
-Docs state what is true *now*. The docs in `target/` are the one exception: a line there may be ahead of the code, and it then ends with a mark. ADRs record *why* each standing decision was made and what it rejected. Keeping the *why* separate keeps the load-bearing context free of stale designs.
+Docs state what is true *now*. The docs in `design/` are the one exception: a line there may be ahead of the code, and it then ends with a mark. ADRs record *why* each standing decision was made and what it rejected. Keeping the *why* separate keeps the load-bearing context free of stale designs.

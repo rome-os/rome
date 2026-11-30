@@ -4,8 +4,8 @@
  * adds a line, except one that lists a component for the first time.
  */
 export const KNOWN_GAPS: readonly string[] = [
-  "docs/target/purpose.md: missing",
-  "docs/target/never.md: missing",
-  "docs/target/together.md: missing",
-  "docs/target/components.md: missing",
+  "docs/design/purpose.md: missing",
+  "docs/design/never.md: missing",
+  "docs/design/together.md: missing",
+  "docs/design/components.md: missing",
 ];

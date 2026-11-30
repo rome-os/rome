@@ -1,20 +1,20 @@
-# Target Docs
+# Design
 
-A **target doc** states what Rome should be: the lines that stay true while the code changes, and that the code cannot tell a reader. Unlike the other families under `docs/`, which state what is true now, a target line may be ahead of the code, and then the code is what changes. This file defines where the target docs live, their format, and the bar a line clears to enter one. Prose rules come from [WRITING.md](WRITING.md).
+The **design** is the set of docs that states what Rome should be: the lines that stay true while the code changes, and that the code cannot tell a reader. Unlike the other families under `docs/`, which state what is true now, a line of the design may be ahead of the code, and then the code is what changes. This file defines where the design lives, the format of its docs, and the bar a line clears to enter one. Prose rules come from [WRITING.md](WRITING.md).
 
-The miss this family guards against is a target spread over many docs. What Connections should do was stated in five files, and the files drifted apart. An agent that writes, reviews or audits code then has no single line to judge the code against, and it reads the code as the target.
+The miss this family guards against is a design spread over many docs. What Connections should do was stated in five files, and the files drifted apart. An agent that writes, reviews or audits code then has no single line to judge the code against, and it reads the code as the design.
 
 `pnpm lint:docs` decides the `[mech]` rules. The [check-docs](../../.claude/skills/check-docs/SKILL.md) skill runs it and judges the `[llm]` rules.
 
 ## Format
 
-Three files in `docs/target/` cover the whole product. `purpose.md` says what Rome is for and what it is not for. `never.md` lists what must never happen, because the first mistake already costs too much. `together.md` holds one line for each place where one concept causes something in another. Each file exists and holds text. `[mech]`
+Three files in `docs/design/` cover the whole product. `purpose.md` says what Rome is for and what it is not for. `never.md` lists what must never happen, because the first mistake already costs too much. `together.md` holds one line for each place where one concept causes something in another. Each file exists and holds text. `[mech]`
 
-Each component has one doc in `docs/target/components/`. `docs/target/components.md` lists each component as a top-level item that links to the doc and names, in code formatting, each folder of code the component covers. Every doc in `docs/target/components/` is listed, and no two components name the same folder or link to the same doc. `[mech]`
+Each component has one doc in `docs/design/components/`. `docs/design/components.md` lists each component as a top-level item that links to the doc and names, in code formatting, each folder of code the component covers. Every doc in `docs/design/components/` is listed, and no two components name the same folder or link to the same doc. `[mech]`
 
 Every folder directly under `packages/`, `packages/core/` and `packages/core/src/` is covered by a component, sits inside a covered folder, or is named in code formatting under a `## Not components` heading with the reason. `[mech]`
 
-The `AGENTS.md` of each folder a component covers links to the component's doc, so an agent that works on the code finds the target. `[mech]`
+The `AGENTS.md` of each folder a component covers links to the component's doc, so an agent that works on the code finds the design. `[mech]`
 
 A component doc holds six sections, in this order and no other: `## Purpose`, `## Concepts`, `## Constraints`, `## Behavior at the edges`, `## What it uses`, `## Design decisions`. Every section but the last holds text. `[mech]`
 
@@ -128,27 +128,27 @@ A fact is written in one place. A meaning is said once, in its row under Concept
 > Prefer: what a member may do, written once under Design decisions.
 > Over: the same list in the story under Concepts and again in the row "Member".
 
-These stay out of a target doc: what another component does, a rule that holds for every repo, the state of the work, the past, how to do a task, a name that the code already shows, and a choice for one place. The state of the work lives in issues, the past in git history, and a task in a skill or a script. The marks "Not yet true" and "Partly checked" are the one exception. `[llm]`
+These stay out of the design: what another component does, a rule that holds for every repo, the state of the work, the past, how to do a task, a name that the code already shows, and a choice for one place. The state of the work lives in issues, the past in git history, and a task in a skill or a script. The marks "Not yet true" and "Partly checked" are the one exception. `[llm]`
 
 > Prefer: "A command's answer is text or a form."
 > Over: "The form answer is half built, and Feishu comes next."
 
-A line is in a target doc because a person decided it, in a design discussion or as a correction. Where the docs say nothing, the agent decides, and its choice is not a target. `[human]`
+A line is in the design because a person decided it, in a discussion or as a correction. Where the design says nothing, the agent decides, and its choice is not part of the design. `[human]`
 
 A person says yes to every changed line. An agent may propose a change. For work of more than one PR the doc changes first, in a PR of its own, and a change that fits in one PR carries its doc lines. `[human]`
 
 ## Eviction
 
-When a target doc and the code disagree, the doc is right. The code changes, or the line carries the mark. An agent never changes a target line to make it match the code. `[human]`
+When the design and the code disagree, the design is right. The code changes, or the line carries the mark. An agent never changes a line of the design to make it match the code. `[human]`
 
-A component that has its doc has no other doc that states its target. The older docs that cover only that component leave in the same change, and git history keeps them. An older doc that covers several components stays as it is. `[llm]`
+A component that has its doc has no other doc that states its design. The older docs that cover only that component leave in the same change, and git history keeps them. An older doc that covers several components stays as it is. `[llm]`
 
-> Prefer: the change that adds `docs/target/components/access.md` also deletes `docs/domains/access.md`.
-> Over: `docs/target/components/access.md` beside a `docs/domains/access.md` that defines the same roles.
+> Prefer: the change that adds `docs/design/components/access.md` also deletes `docs/domains/access.md`.
+> Over: `docs/design/components/access.md` beside a `docs/domains/access.md` that defines the same roles.
 
 Before an older doc leaves, each of its lines has one of three ends: it is in the new doc, it is left out on purpose, or it goes to a person as a line with no home. `[human]`
 
-The PR that makes a marked line true removes the mark. An agent may do that, because the target stays the same. `[human]`
+The PR that makes a marked line true removes the mark. An agent may do that, because the design stays the same. `[human]`
 
 ## Intake
 

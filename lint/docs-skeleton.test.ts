@@ -15,8 +15,8 @@ async function write(file: string, text: string): Promise<void> {
 
 const FOLDER = "packages/core/src/connections";
 const AGENTS = `${FOLDER}/AGENTS.md`;
-const LIST = "docs/target/components.md";
-const DOC = "docs/target/components/connections.md";
+const LIST = "docs/design/components.md";
+const DOC = "docs/design/components/connections.md";
 
 const componentDoc = [
   "# Connections",
@@ -57,9 +57,9 @@ const agentsDoc = `# ${FOLDER}/\n\n## Playbook\n\n- Before a change here, read [
 
 /** A skeleton with one component, and nothing missing. */
 async function writeSkeleton(): Promise<void> {
-  await write("docs/target/purpose.md", "# Purpose\n\nRome is an agent a team shares.\n");
-  await write("docs/target/never.md", "# Never\n\n- An upgrade loses chats.\n");
-  await write("docs/target/together.md", "# Together\n\n- A message starts a turn.\n");
+  await write("docs/design/purpose.md", "# Purpose\n\nRome is an agent a team shares.\n");
+  await write("docs/design/never.md", "# Never\n\n- An upgrade loses chats.\n");
+  await write("docs/design/together.md", "# Together\n\n- A message starts a turn.\n");
   await write(LIST, `# Components\n\n${listItem}\n`);
   await write(DOC, componentDoc);
   await write(AGENTS, agentsDoc);
@@ -83,25 +83,25 @@ describe("docsSkeletonGaps", () => {
 
   it("lists every piece of the skeleton in a repo that has none", () => {
     expect(docsSkeletonGaps(repo)).toEqual([
-      "docs/target/purpose.md: missing",
-      "docs/target/never.md: missing",
-      "docs/target/together.md: missing",
+      "docs/design/purpose.md: missing",
+      "docs/design/never.md: missing",
+      "docs/design/together.md: missing",
       `${LIST}: missing`,
     ]);
   });
 
   it("reports a doc for the whole product that holds only its title", async () => {
     await writeSkeleton();
-    await write("docs/target/never.md", "# Never\n");
+    await write("docs/design/never.md", "# Never\n");
 
-    expect(docsSkeletonGaps(repo)).toEqual(["docs/target/never.md: empty"]);
+    expect(docsSkeletonGaps(repo)).toEqual(["docs/design/never.md: empty"]);
   });
 
   it("reports a doc for the whole product that holds only its title and a comment", async () => {
     await writeSkeleton();
-    await write("docs/target/together.md", "# Together\n\n<!-- TODO: write\nthis -->\n");
+    await write("docs/design/together.md", "# Together\n\n<!-- TODO: write\nthis -->\n");
 
-    expect(docsSkeletonGaps(repo)).toEqual(["docs/target/together.md: empty"]);
+    expect(docsSkeletonGaps(repo)).toEqual(["docs/design/together.md: empty"]);
   });
 
   it("reports a listed component that has no link to a doc, and one whose doc does not exist", async () => {
@@ -112,9 +112,9 @@ describe("docsSkeletonGaps", () => {
     );
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      `${LIST}: component "Chats" has no link to its doc in docs/target/components/`,
-      "docs/target/components/agents.md: missing",
-      "packages/core/src/agent/AGENTS.md: no link to docs/target/components/agents.md",
+      `${LIST}: component "Chats" has no link to its doc in docs/design/components/`,
+      "docs/design/components/agents.md: missing",
+      "packages/core/src/agent/AGENTS.md: no link to docs/design/components/agents.md",
     ]);
   });
 
@@ -130,10 +130,10 @@ describe("docsSkeletonGaps", () => {
 
   it("reports a folder that two components name, and a doc that two components link", async () => {
     await writeSkeleton();
-    await write("docs/target/components/accounts.md", componentDoc);
+    await write("docs/design/components/accounts.md", componentDoc);
     await write(
       AGENTS,
-      `${agentsDoc}- Also read [accounts](/docs/target/components/accounts.md).\n`,
+      `${agentsDoc}- Also read [accounts](/docs/design/components/accounts.md).\n`,
     );
     await write(
       LIST,
@@ -153,10 +153,10 @@ describe("docsSkeletonGaps", () => {
 
   it("reports a component doc that the list does not name", async () => {
     await writeSkeleton();
-    await write("docs/target/components/chats.md", componentDoc);
+    await write("docs/design/components/chats.md", componentDoc);
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      `docs/target/components/chats.md: not listed in ${LIST}`,
+      `docs/design/components/chats.md: not listed in ${LIST}`,
     ]);
   });
 
@@ -251,9 +251,9 @@ describe("docsSkeletonGaps", () => {
     await write(DOC, "# Connections\n\n## Purpose\n\nConnections holds access.\n");
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      "docs/target/purpose.md: missing",
-      "docs/target/never.md: missing",
-      "docs/target/together.md: missing",
+      "docs/design/purpose.md: missing",
+      "docs/design/never.md: missing",
+      "docs/design/together.md: missing",
       `${LIST}: missing`,
       `${DOC}: not listed in ${LIST}`,
       `${DOC}: no "Concepts"`,
@@ -415,10 +415,10 @@ describe("docsSkeletonGaps", () => {
     await write("packages/core/drizzle/0001.sql", "");
     await write("packages/web/src/main.ts", "");
     await write("packages/ui/src/button.ts", "");
-    await write("docs/target/components/ui.md", componentDoc);
+    await write("docs/design/components/ui.md", componentDoc);
     await write(
       "packages/ui/AGENTS.md",
-      "# packages/ui/\n\n[UI kit](/docs/target/components/ui.md)\n",
+      "# packages/ui/\n\n[UI kit](/docs/design/components/ui.md)\n",
     );
     await write(".gitignore", "node_modules\n");
     await write("packages/old/node_modules/left/index.js", "");
@@ -458,7 +458,7 @@ describe("docsSkeletonGaps", () => {
 
     expect(docsSkeletonGaps(repo)).toEqual([
       `${AGENTS}: no link to ${DOC}`,
-      `${LIST}: component "\`[UI](components/ui.md)\`" has no link to its doc in docs/target/components/`,
+      `${LIST}: component "\`[UI](components/ui.md)\`" has no link to its doc in docs/design/components/`,
     ]);
   });
 

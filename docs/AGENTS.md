@@ -8,7 +8,7 @@ Durable design documentation for Rome. [README.md](README.md) maps what lives wh
 - After changing prose in `docs/`, run `pnpm lint:prose`. Vale checks the rules from WRITING.md that a machine can decide, against the baseline in `scripts/prose-baseline.mjs`. The same check covers comments in `.ts` and `.tsx` sources.
 - Before writing a rulebook for a content type, read [authoring/authoring.md](authoring/authoring.md) — the format, admission, eviction, and intake it must carry.
 - When writing an entry in `domains/`, `concepts/`, `principles/`, or `architecture/`, read that family's rulebook: [authoring/domains.md](authoring/domains.md), [authoring/concepts.md](authoring/concepts.md), [authoring/principles.md](authoring/principles.md), [authoring/architecture.md](authoring/architecture.md).
-- When writing or changing the doc of a component in `target/`, read [authoring/target.md](authoring/target.md), and start from its six headings alone.
+- When writing or changing the doc of a component in `design/`, read [authoring/design.md](authoring/design.md), and start from its six headings alone.
 - When recording a standing decision — the choice, the rejected alternatives, and the forces between them — write an ADR in [`adrs/`](authoring/adrs.md), one file per decision keyed by filename.
 - When filing a GitHub issue, read [authoring/github-issues.md](authoring/github-issues.md).
 - When writing an `AGENTS.md`, read [authoring/agents-md.md](authoring/agents-md.md).

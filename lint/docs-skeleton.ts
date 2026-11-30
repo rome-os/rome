@@ -18,10 +18,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { KNOWN_GAPS } from "./docs-skeleton-gaps.js";
 
-const TARGET = "docs/target";
-const COMPONENTS = `${TARGET}/components.md`;
-const COMPONENT_DOCS = `${TARGET}/components`;
-const WHOLE_PRODUCT = [`${TARGET}/purpose.md`, `${TARGET}/never.md`, `${TARGET}/together.md`];
+const DESIGN = "docs/design";
+const COMPONENTS = `${DESIGN}/components.md`;
+const COMPONENT_DOCS = `${DESIGN}/components`;
+const WHOLE_PRODUCT = [`${DESIGN}/purpose.md`, `${DESIGN}/never.md`, `${DESIGN}/together.md`];
 const BEHAVIOR = "Behavior at the edges";
 const DECISIONS = "Design decisions";
 /** The sections of a component doc, in the order they stand in it. */
@@ -281,7 +281,7 @@ function componentGaps(root: string): string[] {
     if (folders.length === 0) {
       gaps.push(`${COMPONENTS}: component "${name}" names no folder of code`);
     }
-    // Two docs for one folder are two targets for the same code.
+    // Two docs for one folder are two designs for the same code.
     for (const folder of new Set(folders.filter((named) => owned.has(named)))) {
       gaps.push(`${COMPONENTS}: ${folder} is named by two components`);
     }
