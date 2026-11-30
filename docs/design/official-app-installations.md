@@ -6,7 +6,9 @@ Not yet true: Rome Cloud lets only a Rome's owner bind a Slack workspace, withou
 
 ## Property
 
-**Rome Cloud binds installation I to Rome R only when a person who may install the app into that place pressed Connect in R, and is R's owner or confirmed on Rome Cloud's screen that R is the Rome they chose.**
+**Rome Cloud binds installation I to Rome R only when a person who may install the app into that place, and whom R names as the one who pressed Connect, is R's owner in Rome Cloud's own record or confirmed on Rome Cloud's screen that R is the Rome they chose.**
+
+That R names the person is R's claim. An honest R names only someone who may connect it. Against a hostile R, only the screen holds.
 
 It splits into three claims, each proven by the party that can prove it:
 
