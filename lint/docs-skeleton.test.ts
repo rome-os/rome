@@ -13,41 +13,56 @@ async function write(file: string, text: string): Promise<void> {
   await writeFile(path.join(repo, file), text);
 }
 
-const PART = "packages/core/src/connections/AGENTS.md";
-const CONCEPT = "docs/target/concepts/connected-account.md";
+const FOLDER = "packages/core/src/connections";
+const AGENTS = `${FOLDER}/AGENTS.md`;
+const LIST = "docs/target/components.md";
+const DOC = "docs/target/components/connections.md";
 
-const partDoc = [
-  "# packages/core/src/connections/",
+const componentDoc = [
+  "# Connections",
   "",
-  "**Question.** What access does Rome have to which outside account?",
+  "## Purpose",
   "",
-  "**Promises.**",
+  "Connections holds the access that the guardian gave Rome to external accounts.",
   "",
-  "1. It delivers a chat's messages in order.",
+  "## Concepts",
   "",
-  "**May use.** Nothing.",
+  "The guardian **connects** an **account**.",
   "",
-  "## Playbook",
+  "| Word | What it is |",
+  "| --- | --- |",
+  "| Account | A presence on a platform that Rome reaches. |",
+  "",
+  "## Constraints",
+  "",
+  "- **One connection, one account.** A connection never moves to another account.",
+  "",
+  "## Behavior at the edges",
+  "",
+  "1. **It delivers a chat's messages in order.**",
+  "",
+  "## What it uses",
+  "",
+  "- **Apps.** Connections uses its action contract to offer each kind's tools.",
+  "",
+  "## Design decisions",
+  "",
+  "### Chosen",
+  "",
+  "- **A fix makes a new grant.** What the guardian allowed under one grant ends with it.",
 ].join("\n");
 
-const conceptDoc = [
-  "# Connected account",
-  "",
-  "**Purpose.** Rome acts through one outside account.",
-  "",
-  "**Story.** If the guardian connects an account, Rome can send as that account.",
-  "",
-  "**Carried by.** [Connections](../../../packages/core/src/connections/AGENTS.md)",
-].join("\n");
+const listItem = `- [Connections](components/connections.md): \`${FOLDER}\``;
+const agentsDoc = `# ${FOLDER}/\n\n## Playbook\n\n- Before a change here, read [the doc](/${DOC}).\n`;
 
-/** A skeleton with one part and one concept, and nothing missing. */
+/** A skeleton with one component, and nothing missing. */
 async function writeSkeleton(): Promise<void> {
   await write("docs/target/purpose.md", "# Purpose\n\nRome is an agent a team shares.\n");
   await write("docs/target/never.md", "# Never\n\n- An upgrade loses chats.\n");
   await write("docs/target/together.md", "# Together\n\n- A message starts a turn.\n");
-  await write("docs/target/parts.md", `# Parts\n\n- [Connections](../../${PART})\n`);
-  await write(PART, partDoc);
-  await write(CONCEPT, conceptDoc);
+  await write(LIST, `# Components\n\n${listItem}\n`);
+  await write(DOC, componentDoc);
+  await write(AGENTS, agentsDoc);
 }
 
 beforeEach(async () => {
@@ -60,7 +75,7 @@ afterEach(async () => {
 });
 
 describe("docsSkeletonGaps", () => {
-  it("finds no gap in a skeleton with one part and one concept", async () => {
+  it("finds no gap in a skeleton with one component", async () => {
     await writeSkeleton();
 
     expect(docsSkeletonGaps(repo)).toEqual([]);
@@ -71,8 +86,7 @@ describe("docsSkeletonGaps", () => {
       "docs/target/purpose.md: missing",
       "docs/target/never.md: missing",
       "docs/target/together.md: missing",
-      "docs/target/parts.md: missing",
-      "docs/target/concepts: no concept",
+      `${LIST}: missing`,
     ]);
   });
 
@@ -90,84 +104,155 @@ describe("docsSkeletonGaps", () => {
     expect(docsSkeletonGaps(repo)).toEqual(["docs/target/together.md: empty"]);
   });
 
-  it("reports a listed part that has no link, and one whose AGENTS.md does not exist", async () => {
+  it("reports a listed component that has no link to a doc, and one whose doc does not exist", async () => {
     await writeSkeleton();
     await write(
-      "docs/target/parts.md",
-      `- [Connections](../../${PART})\n- Chats\n- [Agents](../../packages/core/src/agent/AGENTS.md)\n`,
+      LIST,
+      `${listItem}\n- Chats\n- [Agents](components/agents.md): \`packages/core/src/agent\`\n`,
     );
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      'docs/target/parts.md: part "Chats" has no link to its AGENTS.md',
-      "packages/core/src/agent/AGENTS.md: missing",
+      `${LIST}: component "Chats" has no link to its doc in docs/target/components/`,
+      "docs/target/components/agents.md: missing",
+      "packages/core/src/agent/AGENTS.md: no link to docs/target/components/agents.md",
     ]);
   });
 
-  it("reports each field a part's AGENTS.md lacks, and promises that are not numbered", async () => {
+  it("reports a listed component that names no folder of code", async () => {
+    await writeSkeleton();
+    await write(LIST, "- [Connections](components/connections.md)\n");
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `${LIST}: component "Connections" names no folder of code`,
+      `${LIST}: no component covers ${FOLDER}`,
+    ]);
+  });
+
+  it("reports a component doc that the list does not name", async () => {
+    await writeSkeleton();
+    await write("docs/target/components/chats.md", componentDoc);
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `docs/target/components/chats.md: not listed in ${LIST}`,
+    ]);
+  });
+
+  it("reports a folder whose AGENTS.md does not link to the component's doc", async () => {
+    await writeSkeleton();
+    await write("packages/core/src/devices/AGENTS.md", "# packages/core/src/devices/\n");
+    await write(LIST, `${listItem}, \`packages/core/src/devices/\`\n`);
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `packages/core/src/devices/AGENTS.md: no link to ${DOC}`,
+    ]);
+  });
+
+  it("reports each section a component doc lacks, one that is not of the six, and a wrong order", async () => {
     await writeSkeleton();
     await write(
-      PART,
-      "# connections\n\n**Promises.** It delivers messages in order.\n\n**May use.**\n",
+      DOC,
+      [
+        "# Connections",
+        "## Concepts",
+        "| Word | What it is |",
+        "| --- | --- |",
+        "| Account | A presence on a platform. |",
+        "## Purpose",
+        "Connections holds access.",
+        "## Notes",
+        "Written last week.",
+      ].join("\n"),
     );
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      `${PART}: no "Question"`,
-      `${PART}: no "May use"`,
-      `${PART}: "Promises" has no numbered promise`,
+      `${DOC}: no "Constraints"`,
+      `${DOC}: no "Behavior at the edges"`,
+      `${DOC}: no "What it uses"`,
+      `${DOC}: no "Design decisions"`,
+      `${DOC}: "Notes" is not one of the six sections`,
+      `${DOC}: the sections are out of order`,
     ]);
   });
 
-  it("reports each field a concept lacks", async () => {
+  it("reports an empty section, except Design decisions", async () => {
     await writeSkeleton();
     await write(
-      CONCEPT,
-      "# Connected account\n\n**Purpose.** Rome acts through one outside account.\n",
+      DOC,
+      componentDoc.replace(/- \*\*One connection.*\n/, "").replace(/### Chosen[\s\S]*$/, ""),
+    );
+
+    expect(docsSkeletonGaps(repo)).toEqual([`${DOC}: "Constraints" is empty`]);
+  });
+
+  it("reports Concepts with no table of words, and Behavior at the edges with no numbered line", async () => {
+    await writeSkeleton();
+    await write(
+      DOC,
+      componentDoc.replace(/\| Word[\s\S]*?reaches\. \|\n/, "").replace("1. **It", "- **It"),
     );
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      `${CONCEPT}: no "Story"`,
-      `${CONCEPT}: no "Carried by"`,
+      `${DOC}: "Concepts" has no table of words`,
+      `${DOC}: "Behavior at the edges" has no numbered line`,
     ]);
   });
 
-  it("reports a concept carried by a part that the parts list does not name", async () => {
-    await writeSkeleton();
-    await write(CONCEPT, conceptDoc.replace("connections/AGENTS.md", "chats/AGENTS.md"));
-
-    expect(docsSkeletonGaps(repo)).toEqual([
-      `${CONCEPT}: "Carried by" links to no part of docs/target/parts.md`,
-    ]);
-  });
-
-  it("does not count a field that only appears in a code example", async () => {
-    await writeSkeleton();
-    await write(CONCEPT, conceptDoc.replace("**Story.**", "```\n**Story.** An example.\n```\n"));
-
-    expect(docsSkeletonGaps(repo)).toEqual([`${CONCEPT}: no "Story"`]);
-  });
-
-  it("does not count a field that only a comment fills, or a field inside a comment", async () => {
+  it("reports a number that two lines of Behavior at the edges share", async () => {
     await writeSkeleton();
     await write(
-      CONCEPT,
-      conceptDoc
-        .replace(/\*\*Purpose\.\*\* .*/, "**Purpose.** <!-- TODO -->")
-        .replace(/(\*\*Carried by\.\*\* .*)/, "<!--\n$1\n-->"),
+      DOC,
+      componentDoc.replace(/(1\. \*\*It delivers.*)/, "$1\n1. **It refuses a second account.**"),
     );
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      `${CONCEPT}: no "Purpose"`,
-      `${CONCEPT}: no "Carried by"`,
+      `${DOC}: "Behavior at the edges" gives the number 1 to two lines`,
+    ]);
+  });
+
+  it("reports an item with no lead in bold, and a part of Design decisions that is not one of its three", async () => {
+    await writeSkeleton();
+    await write(
+      DOC,
+      componentDoc
+        .replace("- **One connection, one account.** A", "- A")
+        .replace("### Chosen", "### Rejected"),
+    );
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `${DOC}: an item under "Constraints" opens with no lead in bold: "A connection never moves to"`,
+      `${DOC}: "Design decisions" has a part "Rejected" that is not one of its three`,
+    ]);
+  });
+
+  it("does not count a section that only appears in a code example", async () => {
+    await writeSkeleton();
+    await write(DOC, componentDoc.replace("## Constraints", "```\n## Constraints\n```"));
+
+    expect(docsSkeletonGaps(repo)).toEqual([`${DOC}: no "Constraints"`]);
+  });
+
+  it("does not count a section that only a comment fills, or a section inside a comment", async () => {
+    await writeSkeleton();
+    await write(
+      DOC,
+      componentDoc
+        .replace(/Connections holds the access.*/, "<!-- TODO -->")
+        .replace(/(## What it uses\n\n.*)/, "<!--\n$1\n-->"),
+    );
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `${DOC}: no "What it uses"`,
+      `${DOC}: "Purpose" is empty`,
     ]);
   });
 
   it("reads a comment opener in inline code or in a code block as text", async () => {
     await writeSkeleton();
     await write(
-      CONCEPT,
-      conceptDoc.replace(
-        "**Story.**",
-        "A doc never holds `<!--` in a line.\n\n```\n<!--\n```\n\n**Story.**",
+      DOC,
+      componentDoc.replace(
+        "## Concepts",
+        "A doc never holds `<!--` in a line.\n\n```\n<!--\n```\n\n## Concepts",
       ),
     );
 
@@ -176,87 +261,85 @@ describe("docsSkeletonGaps", () => {
 
   it("reads a fence inside a comment as part of the comment", async () => {
     await writeSkeleton();
-    await write(CONCEPT, `<!--\n\`\`\`\nTODO example\n-->\n${conceptDoc}`);
+    await write(DOC, `<!--\n\`\`\`\nTODO example\n-->\n${componentDoc}`);
 
     expect(docsSkeletonGaps(repo)).toEqual([]);
   });
 
-  it("does not count a field inside a tilde block, or inside a block that a shorter fence cannot close", async () => {
+  it("does not count a section inside a tilde block, or inside a block that a shorter fence cannot close", async () => {
     await writeSkeleton();
     await write(
-      CONCEPT,
-      conceptDoc
-        .replace("**Purpose.**", "~~~\n**Purpose.** An example.\n~~~\n")
-        .replace("**Story.**", "````\n```\n**Story.** An example.\n```\n````\n"),
+      DOC,
+      componentDoc
+        .replace("## Purpose", "~~~\n## Purpose\n~~~\n")
+        .replace("## Constraints", "````\n```\n## Constraints\n```\n````\n"),
     );
 
-    expect(docsSkeletonGaps(repo)).toEqual([`${CONCEPT}: no "Purpose"`, `${CONCEPT}: no "Story"`]);
+    expect(docsSkeletonGaps(repo)).toEqual([`${DOC}: no "Purpose"`, `${DOC}: no "Constraints"`]);
   });
 
-  it("reads an indented item of the parts list as a note, not as a part", async () => {
+  it("reads an indented item of the list as a note, not as a component", async () => {
     await writeSkeleton();
-    await write("docs/target/parts.md", `- [Connections](../../${PART})\n  - owns accounts\n`);
+    await write(LIST, `${listItem}\n  - owns accounts\n`);
 
     expect(docsSkeletonGaps(repo)).toEqual([]);
   });
 
-  it("reports each folder of code that no part covers, except one named under Not parts or one git ignores", async () => {
+  it("reports each folder of code that no component covers, except one named under Not components or one git ignores", async () => {
     await writeSkeleton();
     await write("packages/core/src/chats/index.ts", "");
     await write("packages/core/src/test/kit.ts", "");
     await write("packages/web/src/main.ts", "");
     await write("packages/ui/src/button.ts", "");
-    await write("packages/ui/AGENTS.md", partDoc);
+    await write("docs/target/components/ui.md", componentDoc);
+    await write(
+      "packages/ui/AGENTS.md",
+      "# packages/ui/\n\n[UI kit](/docs/target/components/ui.md)\n",
+    );
     await write(".gitignore", "node_modules\n");
     await write("packages/old/node_modules/left/index.js", "");
     await write(
-      "docs/target/parts.md",
+      LIST,
       [
-        `- [Connections](../../${PART})`,
-        "- [UI kit](../../packages/ui/AGENTS.md)",
+        listItem,
+        "- [UI kit](components/ui.md): `packages/ui/`",
         "",
-        "## Not parts",
+        "## Not components",
         "",
         "- `packages/core/src/test/`: helpers for tests.",
       ].join("\n"),
     );
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      "docs/target/parts.md: no part covers packages/web",
-      "docs/target/parts.md: no part covers packages/core/src/chats",
+      `${LIST}: no component covers packages/web`,
+      `${LIST}: no component covers packages/core/src/chats`,
     ]);
   });
 
-  it("reports a folder named under Not parts with no reason", async () => {
+  it("reports a folder named under Not components with no reason", async () => {
     await writeSkeleton();
     await write("packages/web/src/main.ts", "");
-    await write(
-      "docs/target/parts.md",
-      `- [Connections](../../${PART})\n\n## Not parts\n\n- \`packages/web/\`\n`,
-    );
+    await write(LIST, `${listItem}\n\n## Not components\n\n- \`packages/web/\`\n`);
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      'docs/target/parts.md: "Not parts" names packages/web with no reason',
+      `${LIST}: "Not components" names packages/web with no reason`,
     ]);
   });
 
-  it("does not follow a link that sits in inline code, for a part or for a concept", async () => {
+  it("does not follow a link that sits in inline code, in the list or in an AGENTS.md", async () => {
     await writeSkeleton();
-    await write(
-      "docs/target/parts.md",
-      `- [Connections](../../${PART})\n- \`[UI](../../packages/ui/AGENTS.md)\`\n`,
-    );
-    await write(CONCEPT, conceptDoc.replace(/(\[Connections\]\(.*\))/, "`$1`"));
+    await write(LIST, `${listItem}\n- \`[UI](components/ui.md)\`\n`);
+    await write(AGENTS, agentsDoc.replace(/(\[the doc\]\(.*\))/, "`$1`"));
 
     expect(docsSkeletonGaps(repo)).toEqual([
-      'docs/target/parts.md: part "`[UI](../../packages/ui/AGENTS.md)`" has no link to its AGENTS.md',
-      `${CONCEPT}: "Carried by" links to no part of docs/target/parts.md`,
+      `${AGENTS}: no link to ${DOC}`,
+      `${LIST}: component "\`[UI](components/ui.md)\`" has no link to its doc in docs/target/components/`,
     ]);
   });
 
-  it("reads a link that opens with a slash from the repo root", async () => {
+  it("reads a relative link from the folder of the file that holds it", async () => {
     await writeSkeleton();
-    await write("docs/target/parts.md", `- [Connections](/${PART})\n`);
+    await write(AGENTS, agentsDoc.replace(`/${DOC}`, `../../../../${DOC}`));
 
     expect(docsSkeletonGaps(repo)).toEqual([]);
   });

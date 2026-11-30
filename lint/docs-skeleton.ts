@@ -4,11 +4,10 @@
  * Rome should be, which the code cannot state.
  *
  * The skeleton is the purpose, the "never" list, how concepts work together,
- * one entry per concept, and the list of parts with each part's `AGENTS.md`.
- * The list of parts covers every folder of code: a folder is a part, sits
- * inside a part, or is named under "Not parts".
- * A concept entry and a part's `AGENTS.md` carry their content in fields: a
- * paragraph that opens with a bold label such as `**Purpose.**`.
+ * and the list of components with one doc for each. The list covers every
+ * folder of code: a folder belongs to a component, sits inside such a folder,
+ * or is named under "Not components". A component doc holds six sections, and
+ * the `AGENTS.md` of each folder the component covers links to the doc.
  *
  * Every gap is either listed in `docs-skeleton-gaps.ts` or fails the check, and
  * a listed gap that is closed fails too, so the list only shrinks.
@@ -20,14 +19,19 @@ import { fileURLToPath } from "node:url";
 import { KNOWN_GAPS } from "./docs-skeleton-gaps.js";
 
 const TARGET = "docs/target";
-const PARTS = `${TARGET}/parts.md`;
-const CONCEPTS = `${TARGET}/concepts`;
+const COMPONENTS = `${TARGET}/components.md`;
+const COMPONENT_DOCS = `${TARGET}/components`;
 const WHOLE_PRODUCT = [`${TARGET}/purpose.md`, `${TARGET}/never.md`, `${TARGET}/together.md`];
-const PART_FIELDS = ["Question", "Promises", "May use"];
-const CONCEPT_FIELDS = ["Purpose", "Story", "Carried by"];
-/** Every folder directly under one of these is a part, sits inside a part, or is named under "Not parts". */
+const BEHAVIOR = "Behavior at the edges";
+const DECISIONS = "Design decisions";
+/** The sections of a component doc, in the order they stand in it. */
+const SECTIONS = ["Purpose", "Concepts", "Constraints", BEHAVIOR, "What it uses", DECISIONS];
+/** The sections whose content is a list of items, each with a lead in bold. */
+const ITEM_SECTIONS = ["Constraints", BEHAVIOR, "What it uses", DECISIONS];
+const DECISION_KINDS = ["Chosen", "Decided against", "Accepted limits"];
+/** Every folder directly under one of these belongs to a component, sits inside such a folder, or is named under "Not components". */
 const CODE_ROOTS = ["packages", "packages/core/src"];
-const NOT_PARTS = /^#{1,6}\s+Not parts\s*$/;
+const NOT_COMPONENTS = /^#{1,6}\s+Not components\s*$/;
 
 function read(root: string, file: string): string | null {
   const full = path.join(root, file);
@@ -82,22 +86,15 @@ function proseLines(text: string): string[] {
   return lines;
 }
 
-/** Each field of a doc by its label. A field runs to the next field or heading. */
-function fieldsOf(text: string): Map<string, string> {
-  const fields = new Map<string, string>();
-  let current: string | null = null;
+/** Each `##` section of a doc with its lines, in the order of the doc. */
+function sectionsOf(text: string): { name: string; lines: string[] }[] {
+  const sections: { name: string; lines: string[] }[] = [];
   for (const line of proseLines(text)) {
-    const label = /^\*\*([^*]+?)\.\*\*\s*(.*)$/.exec(line);
-    if (label) {
-      current = label[1];
-      fields.set(current, label[2]);
-    } else if (/^#{1,6}\s/.test(line)) {
-      current = null;
-    } else if (current !== null) {
-      fields.set(current, `${fields.get(current)}\n${line}`);
-    }
+    const heading = /^##\s+(.+?)\s*$/.exec(line);
+    if (heading) sections.push({ name: heading[1], lines: [] });
+    else sections.at(-1)?.lines.push(line);
   }
-  return fields;
+  return sections;
 }
 
 /**
@@ -120,57 +117,120 @@ function linkedFiles(file: string, text: string): string[] {
     );
 }
 
-function missingFields(file: string, text: string, names: string[]): string[] {
-  const fields = fieldsOf(text);
-  return names.filter((name) => !fields.get(name)?.trim()).map((name) => `${file}: no "${name}"`);
+/** The top-level items of a list, bulleted or numbered, each without its marker. */
+function itemsOf(lines: string[]): string[] {
+  return lines.flatMap((line) => /^(?:[-*]|\d+\.)\s+(.+)$/.exec(line)?.[1] ?? []);
 }
 
-/** The gaps of the parts list and of each listed part, and the `AGENTS.md` of every part that has one. */
-function partGaps(root: string): { gaps: string[]; parts: Set<string> } {
-  const gaps: string[] = [];
-  const parts = new Set<string>();
-  const text = read(root, PARTS);
-  if (text === null) return { gaps: [`${PARTS}: missing`], parts };
+/** The gaps of one component doc: its six sections and what each must hold. */
+function componentDocGaps(file: string, text: string): string[] {
+  const sections = sectionsOf(text);
+  const names = sections.map((section) => section.name);
+  const gaps = SECTIONS.filter((name) => !names.includes(name)).map(
+    (name) => `${file}: no "${name}"`,
+  );
+  for (const name of names) {
+    if (!SECTIONS.includes(name)) gaps.push(`${file}: "${name}" is not one of the six sections`);
+  }
+  const known = names.filter((name) => SECTIONS.includes(name));
+  const inOrder = SECTIONS.filter((name) => names.includes(name));
+  if (known.join("\n") !== inOrder.join("\n")) gaps.push(`${file}: the sections are out of order`);
 
-  // A part is a top-level item. An indented item is a note under its part.
+  for (const { name, lines } of sections) {
+    if (!SECTIONS.includes(name)) continue;
+    if (!lines.some((line) => line.trim())) {
+      if (name !== DECISIONS) gaps.push(`${file}: "${name}" is empty`);
+      continue;
+    }
+    if (name === "Concepts") {
+      const header = lines.findIndex((line) => /^\|\s*Word\s*\|\s*What it is\s*\|\s*$/.test(line));
+      const rows = header === -1 ? [] : lines.slice(header + 2).filter((line) => /^\|/.test(line));
+      if (rows.length === 0) gaps.push(`${file}: "Concepts" has no table of words`);
+    }
+    if (name === BEHAVIOR) {
+      const numbers = lines.flatMap((line) => /^(\d+)\.\s+\S/.exec(line)?.[1] ?? []);
+      if (numbers.length === 0) gaps.push(`${file}: "${BEHAVIOR}" has no numbered line`);
+      for (const number of new Set(numbers.filter((n, at) => numbers.indexOf(n) !== at))) {
+        gaps.push(`${file}: "${BEHAVIOR}" gives the number ${number} to two lines`);
+      }
+    }
+    if (name === DECISIONS) {
+      for (const line of lines) {
+        const kind = /^###\s+(.+?)\s*$/.exec(line)?.[1];
+        if (kind && !DECISION_KINDS.includes(kind)) {
+          gaps.push(`${file}: "${DECISIONS}" has a part "${kind}" that is not one of its three`);
+        }
+      }
+    }
+    if (ITEM_SECTIONS.includes(name)) {
+      for (const item of itemsOf(lines)) {
+        if (/^\*\*[^*]+\*\*/.test(item)) continue;
+        const opening = item.split(/\s+/).slice(0, 5).join(" ");
+        gaps.push(`${file}: an item under "${name}" opens with no lead in bold: "${opening}"`);
+      }
+    }
+  }
+  return gaps;
+}
+
+/** The gaps of the list of components, of each listed component's doc, and of the folders they cover. */
+function componentGaps(root: string): string[] {
+  const text = read(root, COMPONENTS);
+  if (text === null) return [`${COMPONENTS}: missing`];
+  const gaps: string[] = [];
+
+  // A component is a top-level item. An indented item is a note under its component.
   const lines = proseLines(text);
-  const split = lines.findIndex((line) => NOT_PARTS.test(line));
+  const split = lines.findIndex((line) => NOT_COMPONENTS.test(line));
   const listed = split === -1 ? lines : lines.slice(0, split);
   const items = listed.flatMap((line) => /^[-*]\s+(.+)$/.exec(line)?.[1] ?? []);
-  if (items.length === 0) gaps.push(`${PARTS}: lists no part`);
+  if (items.length === 0) gaps.push(`${COMPONENTS}: lists no component`);
   const covering: string[] = [];
   for (const line of split === -1 ? [] : lines.slice(split + 1)) {
     const named = /^[-*]\s+`([^`]+?)\/?`(.*)$/.exec(line);
     if (!named) continue;
     covering.push(named[1]);
-    if (!/\w/.test(named[2])) gaps.push(`${PARTS}: "Not parts" names ${named[1]} with no reason`);
+    if (!/\w/.test(named[2])) {
+      gaps.push(`${COMPONENTS}: "Not components" names ${named[1]} with no reason`);
+    }
   }
 
+  const docs = new Set<string>();
   for (const item of items) {
     const name = (/^\[([^\]]+)\]/.exec(item)?.[1] ?? item).trim();
-    const [doc] = linkedFiles(PARTS, item);
-    if (!doc || path.posix.basename(doc) !== "AGENTS.md") {
-      gaps.push(`${PARTS}: part "${name}" has no link to its AGENTS.md`);
+    const [doc] = linkedFiles(COMPONENTS, item);
+    if (!doc || path.posix.dirname(doc) !== COMPONENT_DOCS) {
+      gaps.push(`${COMPONENTS}: component "${name}" has no link to its doc in ${COMPONENT_DOCS}/`);
       continue;
     }
-    covering.push(path.posix.dirname(doc));
-    const partText = read(root, doc);
-    if (partText === null) {
-      gaps.push(`${doc}: missing`);
-      continue;
+    docs.add(doc);
+    const folders = [...item.matchAll(/`([^`]+?)\/?`/g)].map((named) => named[1]);
+    if (folders.length === 0) {
+      gaps.push(`${COMPONENTS}: component "${name}" names no folder of code`);
     }
-    parts.add(doc);
-    gaps.push(...missingFields(doc, partText, PART_FIELDS));
-    const promises = fieldsOf(partText).get("Promises")?.trim();
-    if (promises && !/^\s*1\.\s+\S/m.test(promises)) {
-      gaps.push(`${doc}: "Promises" has no numbered promise`);
+    covering.push(...folders);
+    const docText = read(root, doc);
+    gaps.push(...(docText === null ? [`${doc}: missing`] : componentDocGaps(doc, docText)));
+    for (const folder of folders) {
+      const agents = `${folder}/AGENTS.md`;
+      const agentsText = read(root, agents);
+      if (agentsText === null || !linkedFiles(agents, agentsText).includes(doc)) {
+        gaps.push(`${agents}: no link to ${doc}`);
+      }
     }
+  }
+
+  const dir = path.join(root, COMPONENT_DOCS);
+  const written = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".md")) : [];
+  for (const name of written.sort()) {
+    const doc = `${COMPONENT_DOCS}/${name}`;
+    if (!docs.has(doc)) gaps.push(`${doc}: not listed in ${COMPONENTS}`);
   }
   for (const folder of codeFolders(root)) {
-    const covered = covering.some((dir) => folder === dir || folder.startsWith(`${dir}/`));
-    if (!covered) gaps.push(`${PARTS}: no part covers ${folder}`);
+    const covered = covering.some((top) => folder === top || folder.startsWith(`${top}/`));
+    if (!covered) gaps.push(`${COMPONENTS}: no component covers ${folder}`);
   }
-  return { gaps, parts };
+  return gaps;
 }
 
 /**
@@ -204,27 +264,6 @@ function codeFolders(root: string): string[] {
   );
 }
 
-function conceptGaps(root: string, parts: Set<string>): string[] {
-  const dir = path.join(root, CONCEPTS);
-  const files = existsSync(dir)
-    ? readdirSync(dir)
-        .filter((name) => name.endsWith(".md"))
-        .sort()
-    : [];
-  if (files.length === 0) return [`${CONCEPTS}: no concept`];
-
-  return files.flatMap((name) => {
-    const file = `${CONCEPTS}/${name}`;
-    const text = readFileSync(path.join(dir, name), "utf8");
-    const gaps = missingFields(file, text, CONCEPT_FIELDS);
-    const carriedBy = fieldsOf(text).get("Carried by")?.trim();
-    if (carriedBy && !linkedFiles(file, carriedBy).some((doc) => parts.has(doc))) {
-      gaps.push(`${file}: "Carried by" links to no part of ${PARTS}`);
-    }
-    return gaps;
-  });
-}
-
 /**
  * Every gap in the docs skeleton under `root`, known or not, each as one line
  * that opens with the file to change. The order is stable between runs.
@@ -236,8 +275,7 @@ export function docsSkeletonGaps(root: string): string[] {
     const body = proseLines(text).filter((line) => line.trim() && !/^#{1,6}\s/.test(line));
     return body.length === 0 ? [`${file}: empty`] : [];
   });
-  const { gaps, parts } = partGaps(root);
-  return [...wholeProduct, ...gaps, ...conceptGaps(root, parts)];
+  return [...wholeProduct, ...componentGaps(root)];
 }
 
 /**
