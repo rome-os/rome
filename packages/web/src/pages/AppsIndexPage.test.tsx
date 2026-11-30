@@ -403,8 +403,8 @@ describe("AppsIndexPage reactivity", () => {
     expect(screen.queryByText("Chat")).toBeNull();
   });
 
-  it("uses page tiles for exactly three first-party apps and keeps other app images", async () => {
-    const firstParty = ["inbox", "showcases", "skills"];
+  it("uses page tiles for exactly two first-party apps and keeps other app images", async () => {
+    const firstParty = ["showcases", "skills"];
     mockBackend({
       installed: [
         ...firstParty.map((id) =>
@@ -425,7 +425,7 @@ describe("AppsIndexPage reactivity", () => {
       ],
     });
     renderPage();
-    await screen.findByText("inbox");
+    await screen.findByText("skills");
     const section = screen.getByRole("region", { name: "Built-in apps" });
     const memoryTile = within(section)
       .getByText("Memory")
@@ -446,7 +446,7 @@ describe("AppsIndexPage reactivity", () => {
     ).toBeTruthy();
   });
 
-  it.each(["inbox"])("keeps a disabled %s page tile muted", async (id) => {
+  it.each(["skills"])("keeps a disabled %s page tile muted", async (id) => {
     mockBackend({
       installed: [
         installedCard({
@@ -455,7 +455,7 @@ describe("AppsIndexPage reactivity", () => {
           origin: "builtin",
           status: "disabled",
           isEnabled: false,
-          iconUrl: "/inbox.svg",
+          iconUrl: "/skills.svg",
         }),
       ],
     });

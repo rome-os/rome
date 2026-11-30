@@ -247,7 +247,7 @@ export interface ConciergeDeps {
   messages: TaskChatMessages;
   sessionRepository: Pick<SessionRepository, "current">;
   /** The agent that answers on a channel: the agent of the account the
-   *  channel is, as the inbox routes it. A chat on a connection stores no
+   *  channel is, as Rome routes it. A chat on a connection stores no
    *  agent of its own. Absent, a chat's stored agent is read. */
   channelAgentOf?: (channel: string) => string | null | undefined;
   /** Reacts to message `messageId` of a chat on a connection with `emoji`, as
@@ -652,7 +652,7 @@ export class ConciergeService {
       return null;
     }
     // A chat on a connection records no agent: the account's agent answers it,
-    // as the inbox routes each message.
+    // as Rome routes each message.
     const agent = this.deps.channelAgentOf?.(chat.sourceChannel) ?? chat.agentName;
     if (!agent || !isConciergeAgent(agent)) return null;
     return { id: chat.id, channel: chat.sourceChannel, threadId: chat.sourceThreadId };

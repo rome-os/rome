@@ -34,8 +34,8 @@ const profiles = [
   },
   {
     agent: "support-agent",
-    ownerId: "inbox",
-    ownerLabel: "Inbox",
+    ownerId: "assistant",
+    ownerLabel: "Assistant",
     model: "gpt-5.4-mini",
     provider: "openai",
     type: "channel",

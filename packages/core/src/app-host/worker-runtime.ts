@@ -1,4 +1,5 @@
 import { registerMailActionProxies } from "./mail-calls.js";
+import { answerMessageAction } from "../chats/answering/answer-action.js";
 import { loadConfig } from "../config.js";
 import { HostExecutionService } from "../apps/host-execution/service.js";
 import { getDb } from "../db/index.js";
@@ -283,6 +284,19 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
   }
 
   registerMailActionProxies(actionRegistry);
+  // Main hands every message said on a connection to this action, and it runs
+  // here so its turn goes through the agent session bridge.
+  const connectionChats = appRuntimeRepositories.chats;
+  if (connectionChats) {
+    actionRegistry.register(
+      answerMessageAction({
+        agentRunner,
+        wakeGateFor,
+        chats: connectionChats,
+        resolveProfilePath: resolveProfileMemoryPath,
+      }),
+    );
+  }
   return actionEngine;
 }
 

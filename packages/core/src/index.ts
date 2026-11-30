@@ -389,6 +389,13 @@ import { ChannelMessageHooks } from "./app-host/channel-message-hooks.js";
 import { enteredChannels } from "./app-host/entered-channels.js";
 import { deprecatedRunsOwnTurns } from "./app-host/deprecated-runs-own-turns.js";
 import {
+  ANSWER_MESSAGE_ACTION,
+  answerArgs,
+  answerMessageAction,
+  answerRunContext,
+} from "./chats/answering/answer-action.js";
+import { ConnectionMessages } from "./chats/answering/listener.js";
+import {
   createCodexImageGenerationProvider,
   createImageGenerationService,
 } from "./capabilities/image-generation/index.js";
@@ -1460,7 +1467,7 @@ async function main() {
       if (!said) throw new Error("This chat stands nowhere a message can be said.");
       return said.sent;
     },
-    // Who answers a chat on a connection, as the inbox routes it: the
+    // Who answers a chat on a connection, as Rome routes it: the
     // account's agent (a task started there reports there when it is the
     // Concierge).
     channelAgentOf: byChannel(channelRecords, accountAgentResolver(accountAgents, agentLoader)),
@@ -2328,19 +2335,6 @@ async function main() {
     appStartedDispatcher.flush(appCatalog);
   });
 
-  /** The app that declares `inbox:message_handler`: Inbox. */
-  const messageHandlerOwner = () =>
-    appCatalog.listArtifacts("action").find((artifact) => artifact.publicName === "message_handler")
-      ?.ownerId ?? "inbox";
-  if (!actionRegistry.has("inbox:message_handler")) {
-    markAppFailed(
-      "message-handler:missing",
-      messageHandlerOwner(),
-      'Required action "inbox:message_handler" is not registered',
-    );
-    log.warn("message_handler action is unavailable; inbound channel messages will be ignored");
-  }
-
   // NO channel adapter is constructed here. Every Talk channel
   // (telegram, whatsapp, discord, feishu, email, telegram_user)
   // is a ConnectionDescriptor and exposes its provider-neutral Talk capability
@@ -2543,10 +2537,31 @@ async function main() {
   // A hook may also hear a channel itself. The host appends to this list too.
   const hookHeardChannels = enteredChannels(hookChannels);
   const hookChatStop = legacyChatIdStop(chatStop);
+  // Rome answers every message said on a connection itself.
+  const connectionChats = appRuntimeRepositories.chats;
+  if (!connectionChats) throw new Error("Rome cannot answer connection messages without Chats");
+  actionRegistry.register(
+    answerMessageAction({
+      agentRunner,
+      wakeGateFor,
+      chats: connectionChats,
+      resolveProfilePath: resolveProfileMemoryPath,
+    }),
+  );
+  const connectionMessages = new ConnectionMessages({
+    answer: (request) =>
+      actionEngine.run(ANSWER_MESSAGE_ACTION, answerArgs(request), answerRunContext(request)),
+    chatSettings: appChatSettings,
+    chatStop: hookChatStop,
+    channels: hookHeardChannels,
+    messagesSaid: hookMessagesSaid,
+    accountAgentOf: hookAgentOf,
+    runsOwnTurns: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
+    wakeGateFor,
+  });
+  await connectionMessages.register();
   // Every app that declares a channel-message hook hears through its own,
-  // each created with the same deps. The app that owns `inbox:message_handler`
-  // (Inbox) loads its hook only while that action is registered, as its hook
-  // dispatches turns to it.
+  // each created with the same deps.
   const clearHookFailure = (appId: string) => {
     runtimeStatusFailures.clearSources((source) => source === `channel-message:init:${appId}`);
     refreshRuntimeAppStatus();
@@ -2566,8 +2581,6 @@ async function main() {
       unsafeTestOnlyBypassesInbox: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
       wakeGateFor,
     },
-    mayLoad: (appId) =>
-      appId !== messageHandlerOwner() || actionRegistry.has("inbox:message_handler"),
     onFailed: (appId, error) => markAppFailed(`channel-message:init:${appId}`, appId, error),
     onLoaded: (appId) => clearHookFailure(appId),
     onReset: (appId) => clearHookFailure(appId),
@@ -2577,12 +2590,8 @@ async function main() {
   // new account first unlocks Talk, reaches the hooks again, through
   // `addChannels`.
   await messageHooks.start();
-  if (messageHooks.size === 0) {
-    log.warn("channel-message hook is unavailable; inbound channel messages will be ignored");
-  }
   // Installing, removing, enabling or disabling an app starts or stops its
-  // hook alone. Runs after the action loader's subscriber, so Inbox's
-  // `inbox:message_handler` is registered by the time its hook asks.
+  // hook alone.
   // The status file was written earlier in the same change, so what a hook
   // change reports is written after it.
   const persistHookStatus = async () => {
@@ -2627,6 +2636,7 @@ async function main() {
     // Subscribe before the new talker starts.
     const heard = enteredChannels(added);
     hookHeardChannels.push(...heard);
+    void connectionMessages.addChannels(heard);
     void messageHooks.addChannels(heard);
   });
 

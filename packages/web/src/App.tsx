@@ -116,8 +116,8 @@ export default function App() {
               <Route key={path} path={path} element={<Component />} />
             ))}
 
-          {/* The Inbox app has no page; old links to the one it had land on
-              the home page. */}
+          {/* Rome has no Inbox app; old links to the page it had land on the
+              home page. */}
           <Route path="/apps/inbox/*" element={<Navigate to="/" replace />} />
           <Route path="/full/apps/inbox/*" element={<Navigate to="/" replace />} />
           {/* Sessions is a host-owned app. show_app addresses it through the

@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { SendRefused } from "@rome-os/app-runtime";
 import type {
-  ActionEngineLike,
   Channel,
   ChatStopHandler,
   ChatId,
@@ -9,11 +8,13 @@ import type {
   ChannelMessage,
   InboundEvent,
   ChannelActivity,
+  ChannelActivitySession,
   ChannelInboundMedia,
   SaidInboundEvent,
   MessagesSaid,
 } from "@rome-os/app-runtime";
-import { ChannelMessageHook, createHook, MissingChannelsError } from "./index.js";
+import type { AnswerOutcome, AnswerRequest } from "./answer.js";
+import { ConnectionMessages, type ConnectionMessagesDeps } from "./listener.js";
 
 const TELEGRAM_ID = "connection:telegram";
 const WHATSAPP_ID = "connection:whatsapp";
@@ -77,11 +78,16 @@ function snapshot(
   };
 }
 
-function createHarness(options: ConstructorParameters<typeof ChannelMessageHook>[4] = {}) {
+type HarnessOptions = Partial<
+  Omit<ConnectionMessagesDeps, "answer" | "chatSettings" | "chatStop" | "channels">
+>;
+
+function createHarness(options: HarnessOptions = {}) {
   const handlers = new Map<string, (event: InboundEvent) => Promise<void>>();
   const features = new Map<string, Partial<ChannelFeatures>>();
-  const run = rs.fn(async () => ({ status: "ok" as const }));
-  const actionEngine = { run } as unknown as ActionEngineLike;
+  const answer = rs.fn(
+    async (_request: AnswerRequest): Promise<AnswerOutcome> => ({ action: "no_response" }),
+  );
   const get = rs.fn(async ({ connectionId, chatId }) => snapshot(connectionId, chatId));
   const chatSettings = { get } as unknown as ChatSettingsControl;
   const stop = rs.fn(async () => ({ status: "stop_requested" as const, turnId: "turn-1" }));
@@ -117,7 +123,7 @@ function createHarness(options: ConstructorParameters<typeof ChannelMessageHook>
     channel("whatsapp", WHATSAPP_ID),
     channel("agents", AGENTS_ID),
   ];
-  const hook = new ChannelMessageHook(actionEngine, chatSettings, chatStop, channels, options);
+  const listener = new ConnectionMessages({ answer, chatSettings, chatStop, channels, ...options });
   // A conversation's events reach the handler one at a time, each after the
   // previous one settles, as rule R4 of `ChannelInbound` requires of a channel.
   const tails = new Map<string, Promise<void>>();
@@ -139,19 +145,19 @@ function createHarness(options: ConstructorParameters<typeof ChannelMessageHook>
     return handled;
   };
 
-  return { hook, run, get, features, emit, stop, send, channels, channel, subscribes };
+  return { listener, answer, get, features, emit, stop, send, channels, channel, subscribes };
 }
 
-describe("ChannelMessageHook", () => {
+describe("ConnectionMessages", () => {
   let harness: ReturnType<typeof createHarness>;
 
   beforeEach(async () => {
     harness = createHarness();
-    await harness.hook.register();
+    await harness.listener.register();
   });
 
   it("subscribes once and dispatches connection-scoped messages", async () => {
-    await harness.hook.register();
+    await harness.listener.register();
     await harness.emit(
       TELEGRAM_ID,
       message({
@@ -165,9 +171,8 @@ describe("ChannelMessageHook", () => {
       }),
     );
 
-    expect(harness.run).toHaveBeenCalledTimes(1);
-    expect(harness.run).toHaveBeenCalledWith(
-      "inbox:message_handler",
+    expect(harness.answer).toHaveBeenCalledTimes(1);
+    expect(harness.answer).toHaveBeenCalledWith(
       expect.objectContaining({
         connectionId: TELEGRAM_ID,
         channel: "telegram",
@@ -175,18 +180,9 @@ describe("ChannelMessageHook", () => {
         threadId: "thread-1",
         parentThreadId: "group-1",
         text: "Hello team",
-        timestamp: "2026-01-20T12:00:00.000Z",
+        timestamp: new Date("2026-01-20T12:00:00Z"),
         messageId: "tg-100",
         inThread: "group-1:tg-90",
-      }),
-      expect.objectContaining({
-        initiator: `connection:${TELEGRAM_ID}`,
-        channelContext: expect.objectContaining({
-          connectionId: TELEGRAM_ID,
-          channel: "telegram",
-          threadId: "thread-1",
-          parentThreadId: "group-1",
-        }),
       }),
     );
   });
@@ -204,7 +200,7 @@ describe("ChannelMessageHook", () => {
       text: "Stopped.",
     });
     expect(harness.get).not.toHaveBeenCalled();
-    expect(harness.run).not.toHaveBeenCalled();
+    expect(harness.answer).not.toHaveBeenCalled();
   });
 
   it("accepts an addressed group /stop even when the conversation is disabled", async () => {
@@ -223,7 +219,7 @@ describe("ChannelMessageHook", () => {
       replyToMessageId: "message-1",
     });
     expect(harness.get).not.toHaveBeenCalled();
-    expect(harness.run).not.toHaveBeenCalled();
+    expect(harness.answer).not.toHaveBeenCalled();
   });
 
   it("answers again without the quote where the platform cannot quote", async () => {
@@ -251,7 +247,7 @@ describe("ChannelMessageHook", () => {
 
     expect(harness.stop).not.toHaveBeenCalled();
     expect(harness.send).not.toHaveBeenCalled();
-    expect(harness.run).not.toHaveBeenCalled();
+    expect(harness.answer).not.toHaveBeenCalled();
   });
 
   it("hands an agent's /stop to message_handler as text, without stopping or answering", async () => {
@@ -271,15 +267,13 @@ describe("ChannelMessageHook", () => {
     expect(harness.stop).not.toHaveBeenCalled();
     expect(harness.send).not.toHaveBeenCalled();
     expect(harness.get).toHaveBeenCalledWith({ connectionId: AGENTS_ID, chatId: agentId });
-    expect(harness.run).toHaveBeenCalledWith(
-      "inbox:message_handler",
+    expect(harness.answer).toHaveBeenCalledWith(
       expect.objectContaining({
         connectionId: AGENTS_ID,
         channel: "agents",
         channelUserId: agentId,
         text: "/stop",
       }),
-      expect.anything(),
     );
   });
 
@@ -288,16 +282,14 @@ describe("ChannelMessageHook", () => {
       snapshot(connectionId, chatId, { enabled: false }),
     );
     await harness.emit(TELEGRAM_ID, message());
-    expect(harness.run).not.toHaveBeenCalled();
+    expect(harness.answer).not.toHaveBeenCalled();
 
     harness.get.mockImplementation(async ({ connectionId, chatId }) =>
       snapshot(connectionId, chatId, { agentName: "assistant" }),
     );
     await harness.emit(TELEGRAM_ID, message({ messageId: "routed" }));
-    expect(harness.run).toHaveBeenCalledWith(
-      "inbox:message_handler",
+    expect(harness.answer).toHaveBeenCalledWith(
       expect.objectContaining({ routedAgentName: "assistant" }),
-      expect.anything(),
     );
   });
 
@@ -311,21 +303,19 @@ describe("ChannelMessageHook", () => {
     await harness.emit(TELEGRAM_ID, incoming);
 
     expect(materialize).toHaveBeenCalledWith(incoming);
-    expect(harness.run).toHaveBeenCalledWith(
-      "inbox:message_handler",
+    expect(harness.answer).toHaveBeenCalledWith(
       expect.objectContaining({
         attachments: [{ type: "image", url: "file-id", localPath: "/tmp/photo.jpg" }],
       }),
-      expect.anything(),
     );
   });
 
   it("finishes activity as done after successful handling", async () => {
     let finishRun!: () => void;
-    harness.run.mockImplementation(
+    harness.answer.mockImplementation(
       () =>
         new Promise((resolve) => {
-          finishRun = () => resolve({ status: "ok" });
+          finishRun = () => resolve({ action: "no_response" });
         }),
     );
     const update = rs.fn(async () => undefined);
@@ -342,7 +332,7 @@ describe("ChannelMessageHook", () => {
   });
 
   it("finishes activity as error when handling fails", async () => {
-    harness.run.mockRejectedValue(new Error("handler failed"));
+    harness.answer.mockRejectedValue(new Error("handler failed"));
     const finish = rs.fn(async () => undefined);
     harness.features.set(TELEGRAM_ID, {
       activity: { begin: rs.fn(async () => ({ update: rs.fn(), finish })) },
@@ -355,44 +345,44 @@ describe("ChannelMessageHook", () => {
 
   it("does not block dispatch when cosmetic activity feedback stalls", async () => {
     harness.features.set(TELEGRAM_ID, {
-      activity: { begin: rs.fn(() => new Promise(() => {})) },
+      activity: { begin: rs.fn(() => new Promise<ChannelActivitySession | null>(() => {})) },
     });
 
     await harness.emit(TELEGRAM_ID, message());
 
-    expect(harness.run).toHaveBeenCalledTimes(1);
+    expect(harness.answer).toHaveBeenCalledTimes(1);
   });
 
   it("skips empty messages and handles connections independently", async () => {
     await harness.emit(TELEGRAM_ID, message({ text: "   ", attachments: [] }));
-    expect(harness.run).not.toHaveBeenCalled();
+    expect(harness.answer).not.toHaveBeenCalled();
 
     await harness.emit(TELEGRAM_ID, message({ text: "from telegram" }));
     await harness.emit(WHATSAPP_ID, message({ chatId: "dm-1" as ChatId, text: "from whatsapp" }));
 
-    expect(harness.run).toHaveBeenCalledTimes(2);
-    expect(harness.run.mock.calls[0]?.[1]).toEqual(
+    expect(harness.answer).toHaveBeenCalledTimes(2);
+    expect(harness.answer.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({ channel: "telegram", connectionId: TELEGRAM_ID }),
     );
-    expect(harness.run.mock.calls[1]?.[1]).toEqual(
+    expect(harness.answer.mock.calls[1]?.[0]).toEqual(
       expect.objectContaining({ channel: "whatsapp", connectionId: WHATSAPP_ID }),
     );
   });
 
   it("unregister detaches every subscription and a fresh register resubscribes", async () => {
-    harness.hook.unregister();
+    harness.listener.unregister();
 
     await expect(harness.emit(TELEGRAM_ID, message())).rejects.toThrow("no subscription");
     await expect(harness.emit(WHATSAPP_ID, message())).rejects.toThrow("no subscription");
 
     // The host swaps in a replacement after an app-keys change; register() on
     // the (here: same) instance must resubscribe every channel that receives.
-    await harness.hook.register();
+    await harness.listener.register();
     await harness.emit(TELEGRAM_ID, message({ text: "after reload" }));
-    expect(harness.run).toHaveBeenCalledTimes(1);
+    expect(harness.answer).toHaveBeenCalledTimes(1);
   });
   it("hears a /stop in a chat whose turn is still running", async () => {
-    harness.run.mockImplementationOnce(() => new Promise(() => {}));
+    harness.answer.mockImplementationOnce(() => new Promise(() => {}));
 
     // The turn never finishes; the conversation is still free for the next
     // message once the turn is dispatched.
@@ -407,8 +397,8 @@ describe("ChannelMessageHook", () => {
   it("reports a turn still running past the threshold, and not one that finished", async () => {
     const warn = rs.fn();
     const slow = createHarness({ slowTurnMs: 20, log: { warn } });
-    await slow.hook.register();
-    slow.run.mockImplementationOnce(() => new Promise(() => {}));
+    await slow.listener.register();
+    slow.answer.mockImplementationOnce(() => new Promise(() => {}));
 
     await slow.emit(TELEGRAM_ID, message({ messageId: "hung" }));
     await slow.emit(TELEGRAM_ID, message({ messageId: "quick" }));
@@ -432,8 +422,8 @@ describe("ChannelMessageHook", () => {
 
     const added = harness.channel("feishu-2", FEISHU_2_ID);
     harness.channels.push(added);
-    await harness.hook.addChannels([added]);
-    await harness.hook.register();
+    await harness.listener.addChannels([added]);
+    await harness.listener.register();
 
     expect(harness.subscribes.mock.calls.map(([name]) => name)).toEqual([
       "telegram",
@@ -442,15 +432,13 @@ describe("ChannelMessageHook", () => {
       "feishu-2",
     ]);
     await harness.emit(FEISHU_2_ID, message({ channel: "feishu-2" }));
-    expect(harness.run).toHaveBeenCalledWith(
-      "inbox:message_handler",
+    expect(harness.answer).toHaveBeenCalledWith(
       expect.objectContaining({ connectionId: FEISHU_2_ID, channel: "feishu-2" }),
-      expect.anything(),
     );
 
-    harness.hook.unregister();
+    harness.listener.unregister();
     await expect(harness.emit(FEISHU_2_ID, message())).rejects.toThrow("no subscription");
-    await harness.hook.register();
+    await harness.listener.register();
     expect(harness.subscribes).toHaveBeenCalledTimes(8);
   });
 
@@ -464,20 +452,16 @@ describe("ChannelMessageHook", () => {
       accountAgentOf.mockClear();
       harness = createHarness({
         accountAgentOf,
-        unsafeTestOnlyBypassesInbox: (agent) => agent === "chief-of-staff:chief-of-staff",
+        runsOwnTurns: (agent) => agent === "chief-of-staff:chief-of-staff",
       });
       harness.channels.push(harness.channel("feishu-2", FEISHU_2_ID));
-      await harness.hook.register();
+      await harness.listener.register();
       harness.get.mockImplementation(async ({ connectionId, chatId }) =>
         snapshot(connectionId, chatId, { agentName: "override" }),
       );
     });
 
-    const passed = (fields: Record<string, unknown>) => [
-      "inbox:message_handler",
-      expect.objectContaining(fields),
-      expect.anything(),
-    ];
+    const passed = (fields: Record<string, unknown>) => [expect.objectContaining(fields)];
 
     it("passes the account's agent read per message, with the group's choice", async () => {
       await harness.emit(FEISHU_2_ID, message({ messageId: "m-1" }));
@@ -485,15 +469,15 @@ describe("ChannelMessageHook", () => {
       await harness.emit(FEISHU_2_ID, message({ messageId: "m-2" }));
       await harness.emit(TELEGRAM_ID, message({ messageId: "m-3" }));
 
-      expect(harness.run).toHaveBeenNthCalledWith(
+      expect(harness.answer).toHaveBeenNthCalledWith(
         1,
         ...passed({ accountAgentName: "sales:agent", routedAgentName: "override" }),
       );
-      expect(harness.run).toHaveBeenNthCalledWith(
+      expect(harness.answer).toHaveBeenNthCalledWith(
         2,
         ...passed({ accountAgentName: "support:agent", routedAgentName: "override" }),
       );
-      expect(harness.run).toHaveBeenNthCalledWith(
+      expect(harness.answer).toHaveBeenNthCalledWith(
         3,
         ...passed({ accountAgentName: undefined, routedAgentName: "override" }),
       );
@@ -509,7 +493,7 @@ describe("ChannelMessageHook", () => {
       await harness.emit(FEISHU_2_ID, message({ account }));
 
       expect(accountAgentOf).toHaveBeenCalledWith(account);
-      expect(harness.run).toHaveBeenCalledWith(...passed({ accountAgentName: "support:agent" }));
+      expect(harness.answer).toHaveBeenCalledWith(...passed({ accountAgentName: "support:agent" }));
       accountAgentOf.mockImplementation((name: unknown) =>
         name === "feishu-2" ? linked : undefined,
       );
@@ -523,7 +507,7 @@ describe("ChannelMessageHook", () => {
 
       await harness.emit(FEISHU_2_ID, message());
 
-      expect(harness.run).toHaveBeenCalledWith(
+      expect(harness.answer).toHaveBeenCalledWith(
         ...passed({ accountAgentName: "sales:agent", routedAgentName: "core:main" }),
       );
     });
@@ -533,13 +517,13 @@ describe("ChannelMessageHook", () => {
 
       await harness.emit(FEISHU_2_ID, message({ messageId: "m-1" }));
 
-      expect(harness.run).not.toHaveBeenCalled();
+      expect(harness.answer).not.toHaveBeenCalled();
       expect(harness.get).not.toHaveBeenCalled();
       expect(harness.send).not.toHaveBeenCalled();
 
       linked = "sales:agent";
       await harness.emit(FEISHU_2_ID, message({ messageId: "m-2" }));
-      expect(harness.run).toHaveBeenCalledWith(
+      expect(harness.answer).toHaveBeenCalledWith(
         ...passed({ channel: "feishu-2", accountAgentName: "sales:agent" }),
       );
     });
@@ -549,12 +533,12 @@ describe("ChannelMessageHook", () => {
 
       await harness.emit(FEISHU_2_ID, message({ messageId: "m-1" }));
 
-      expect(harness.run).not.toHaveBeenCalled();
+      expect(harness.answer).not.toHaveBeenCalled();
       expect(harness.send).not.toHaveBeenCalled();
 
       linked = "sales:agent";
       await harness.emit(FEISHU_2_ID, message({ messageId: "m-2" }));
-      expect(harness.run).toHaveBeenCalledWith(...passed({ accountAgentName: "sales:agent" }));
+      expect(harness.answer).toHaveBeenCalledWith(...passed({ accountAgentName: "sales:agent" }));
     });
 
     it("still stops a running turn on an account that is now unlinked", async () => {
@@ -566,41 +550,20 @@ describe("ChannelMessageHook", () => {
       );
 
       expect(harness.stop).toHaveBeenCalledTimes(1);
-      expect(harness.run).not.toHaveBeenCalled();
+      expect(harness.answer).not.toHaveBeenCalled();
     });
   });
 
-  it("reads every channel as taking no link on a host that passes no accountAgentOf", async () => {
-    const hook = createHook({
-      actionEngine: { run: harness.run } as unknown as ActionEngineLike,
-      chatSettings: { get: harness.get } as unknown as ChatSettingsControl,
-      chatStop: harness.stop,
-      channels: harness.channels,
-    });
-    harness.hook.unregister();
-    await hook.register();
-
+  it("asks no account's agent when given no accountAgentOf", async () => {
     await harness.emit(TELEGRAM_ID, message());
 
-    expect(harness.run).toHaveBeenCalledWith(
-      "inbox:message_handler",
+    expect(harness.answer).toHaveBeenCalledWith(
       expect.objectContaining({ channel: "telegram", accountAgentName: undefined }),
-      expect.anything(),
     );
-  });
-
-  it("refuses, by name, a host that passes no channels", () => {
-    expect(() =>
-      createHook({
-        actionEngine: {} as ActionEngineLike,
-        chatSettings: {} as ChatSettingsControl,
-        chatStop: async () => ({ status: "idle" }),
-      } as unknown as Parameters<typeof createHook>[0]),
-    ).toThrow(MissingChannelsError);
   });
 });
 
-describe("ChannelMessageHook hearing recorded messages", () => {
+describe("ConnectionMessages hearing recorded messages", () => {
   const RECORDED = { chatRecordId: "chat-row-1", messageId: "row-1" };
 
   function recordedHarness() {
@@ -630,16 +593,16 @@ describe("ChannelMessageHook hearing recorded messages", () => {
   it("says the wake is decided once the turn it started ends, and not before", async () => {
     const harness = recordedHarness();
     let finish: () => void = () => undefined;
-    harness.run.mockImplementationOnce(
+    harness.answer.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finish = () => resolve({ status: "ok" as const });
+          finish = () => resolve({ action: "no_response" });
         }),
     );
-    await harness.hook.register();
+    await harness.listener.register();
 
     await harness.hear(TELEGRAM_ID, message());
-    expect(harness.run).toHaveBeenCalledTimes(1);
+    expect(harness.answer).toHaveBeenCalledTimes(1);
     expect(harness.decided).not.toHaveBeenCalled();
 
     finish();
@@ -652,31 +615,29 @@ describe("ChannelMessageHook hearing recorded messages", () => {
     harness.get.mockImplementation(async ({ connectionId, chatId }) =>
       snapshot(connectionId, chatId, { enabled: false }),
     );
-    await harness.hook.register();
+    await harness.listener.register();
 
     await harness.hear(TELEGRAM_ID, message());
 
-    expect(harness.run).not.toHaveBeenCalled();
+    expect(harness.answer).not.toHaveBeenCalled();
     expect(harness.decided).toHaveBeenCalledWith(RECORDED);
   });
 
   it("hears every channel through one subscription and subscribes to none of them", async () => {
     const harness = recordedHarness();
-    await harness.hook.register();
-    await harness.hook.register();
+    await harness.listener.register();
+    await harness.listener.register();
 
     expect(harness.subscribe).toHaveBeenCalledTimes(1);
     expect(harness.subscribes).not.toHaveBeenCalled();
     await harness.hear(WHATSAPP_ID, message({ channel: "whatsapp", messageId: "wa-1" }));
-    expect(harness.run).toHaveBeenCalledWith(
-      "inbox:message_handler",
+    expect(harness.answer).toHaveBeenCalledWith(
       expect.objectContaining({
         connectionId: WHATSAPP_ID,
         channel: "whatsapp",
         messageId: "wa-1",
         recordedMessageId: "row-1",
       }),
-      expect.anything(),
     );
   });
 
@@ -684,25 +645,21 @@ describe("ChannelMessageHook hearing recorded messages", () => {
     const harness = recordedHarness();
     const materialize = rs.fn(async () => []);
     harness.features.set(TELEGRAM_ID, { inboundMedia: { materialize } });
-    await harness.hook.register();
+    await harness.listener.register();
     const saved = [{ type: "image" as const, url: "file-id", localPath: "/tmp/photo.jpg" }];
 
     await harness.hear(TELEGRAM_ID, message({ attachments: saved }));
 
     expect(materialize).not.toHaveBeenCalled();
-    expect(harness.run).toHaveBeenCalledWith(
-      "inbox:message_handler",
-      expect.objectContaining({ attachments: saved }),
-      expect.anything(),
-    );
+    expect(harness.answer).toHaveBeenCalledWith(expect.objectContaining({ attachments: saved }));
   });
 
   it("answers on a channel the host adds later, without subscribing to it", async () => {
     const harness = recordedHarness();
-    await harness.hook.register();
+    await harness.listener.register();
     const added = harness.channel("feishu-2", FEISHU_2_ID);
     harness.channels.push(added);
-    await harness.hook.addChannels([added]);
+    await harness.listener.addChannels([added]);
 
     await harness.hear(
       FEISHU_2_ID,
@@ -716,14 +673,14 @@ describe("ChannelMessageHook hearing recorded messages", () => {
 
   it("stops hearing on unregister, and hears once again after register", async () => {
     const harness = recordedHarness();
-    await harness.hook.register();
-    harness.hook.unregister();
+    await harness.listener.register();
+    harness.listener.unregister();
     expect(harness.listeners.size).toBe(0);
 
-    await harness.hook.register();
+    await harness.listener.register();
     await harness.hear(TELEGRAM_ID, message());
     expect(harness.listeners.size).toBe(1);
-    expect(harness.run).toHaveBeenCalledTimes(1);
+    expect(harness.answer).toHaveBeenCalledTimes(1);
   });
 
   it("drops a recorded message on a channel it does not know, and says so", async () => {
@@ -740,7 +697,7 @@ describe("ChannelMessageHook hearing recorded messages", () => {
         decided,
       },
     });
-    await harness.hook.register();
+    await harness.listener.register();
 
     for (const listener of listeners) {
       await listener({
@@ -751,9 +708,9 @@ describe("ChannelMessageHook hearing recorded messages", () => {
       });
     }
 
-    expect(harness.run).not.toHaveBeenCalled();
+    expect(harness.answer).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
-      "recorded message names no channel the hook knows",
+      "recorded message names no channel the listener knows",
       expect.objectContaining({ service: "slack" }),
     );
     expect(decided).toHaveBeenCalledWith(RECORDED);

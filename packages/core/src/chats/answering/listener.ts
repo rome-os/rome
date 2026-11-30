@@ -1,67 +1,84 @@
-import {
-  chatStopReceipt,
-  createAppLogger,
-  isSendRefused,
-  isStopCommand,
-} from "@rome-os/app-runtime";
+// Hears every message Rome records on a connection and starts the answer to
+// it. Rules: docs/architecture/channels.md and docs/domains/participation.md#wake.
+import { chatStopReceipt, isSendRefused, isStopCommand } from "@rome-os/app-runtime";
 import type {
-  ActionEngineLike,
   Channel,
-  ChatStopHandler,
-  ChannelMessageHook as ChannelMessageHookInterface,
+  ChannelActivitySession,
   ChannelMessageHookDeps,
   ChatSettingsControl,
+  ChatStopHandler,
   InboundEvent,
-  ChannelActivitySession,
-  SaidInboundEvent,
   MessagesSaid,
+  SaidInboundEvent,
 } from "@rome-os/app-runtime";
+import { AGENTS_KIND } from "../../connections/integrations/agents.js";
+import { createLogger } from "../../logger.js";
+import type { WakeGateFor } from "../../participation/wake-gate/index.js";
+import type { AnswerRequest } from "./answer.js";
 
-import type { WakeGateFor } from "../../actions/message-handler/index.js";
+const log = createLogger("connection-messages");
 
-const log = createAppLogger("channel-message-hook");
-
-/** Core's `AGENTS_KIND`, which an app cannot import. */
-const AGENTS_CHANNEL = "agents";
-
-/** The key of the one subscription a hook hearing recorded messages holds. No
- *  channel name starts with a NUL. */
+/** The key of the one subscription the listener holds while it hears
+ *  recorded messages. No channel name starts with a NUL. */
 const RECORDED = "\0recorded";
 
 /**
- * How long a turn may run before the hook reports it as still running: the
+ * How long a turn may run before the listener reports it as still running: the
  * same ten minutes a channel waits before reporting a stuck handler (R4). The
- * hook dispatches turns without waiting on them, so the channel no longer sees
+ * listener dispatches turns without waiting on them, so the channel never sees
  * a turn that hangs; this keeps a silent chat visible. The turn is not stopped.
  */
-export const SLOW_TURN_MS = 10 * 60_000;
+const SLOW_TURN_MS = 10 * 60_000;
 
-export class ChannelMessageHook implements ChannelMessageHookInterface {
-  /** Unsubscribe functions by channel name, one per channel this hook holds.
+/** What the listener needs from the rest of Rome. */
+export interface ConnectionMessagesDeps {
+  /** Answers one message. A rejection is logged and ends the typing as failed. */
+  answer(request: AnswerRequest): Promise<unknown>;
+  chatSettings: ChatSettingsControl;
+  chatStop: ChatStopHandler;
+  channels: readonly Channel[];
+  /** Every message Rome records, each heard once. Absent, the listener
+   *  subscribes to each channel that can receive. */
+  messagesSaid?: MessagesSaid;
+  /** The agent of the account a message arrived on: `null` when the account
+   *  takes no agent, absent when the account names none. */
+  accountAgentOf?: ChannelMessageHookDeps["accountAgentOf"];
+  /** Whether the agent's own app runs its turns, so Rome answers nothing. */
+  runsOwnTurns?: (agent: string) => boolean;
+  wakeGateFor?: WakeGateFor;
+  slowTurnMs?: number;
+  log?: Pick<typeof log, "warn">;
+}
+
+/**
+ * Hears the messages said on Rome's connections and answers each one that may
+ * wake an agent: `/stop`, the account's agent, the wake gate, typing, then
+ * the answer. Each message's answer runs on its own, so a `/stop` is never
+ * held behind the turn it stops.
+ */
+export class ConnectionMessages {
+  /** Unsubscribe functions by channel name, one per channel this listener holds.
    *  Hearing recorded messages, the one subscription is under `RECORDED`. */
   private readonly subscriptions = new Map<string, () => void>();
   /** The channels a recorded message may name, by name. */
   private readonly known = new Map<string, Channel>();
+  private readonly chatSettings: ChatSettingsControl;
+  private readonly chatStop: ChatStopHandler;
+  private readonly channels: readonly Channel[];
+  private readonly options: Omit<ConnectionMessagesDeps, "chatSettings" | "chatStop" | "channels">;
 
-  constructor(
-    private readonly actionEngine: ActionEngineLike,
-    private readonly chatSettings: ChatSettingsControl,
-    private readonly chatStop: ChatStopHandler,
-    private readonly channels: readonly Channel[],
-    private readonly options: {
-      slowTurnMs?: number;
-      log?: Pick<typeof log, "warn">;
-      accountAgentOf?: ChannelMessageHookDeps["accountAgentOf"];
-      unsafeTestOnlyBypassesInbox?: ChannelMessageHookDeps["unsafeTestOnlyBypassesInbox"];
-      messagesSaid?: MessagesSaid;
-      wakeGateFor?: WakeGateFor;
-    } = {},
-  ) {}
+  constructor(deps: ConnectionMessagesDeps) {
+    const { chatSettings, chatStop, channels, ...options } = deps;
+    this.chatSettings = chatSettings;
+    this.chatStop = chatStop;
+    this.channels = channels;
+    this.options = options;
+  }
 
-  /** Hear every message the host records, or, on a host that records none,
-   *  subscribe to every channel that can receive. A channel's subscription
-   *  follows whatever backs it, so a Connection that appears or reconnects
-   *  later needs nothing more from the hook. */
+  /** Hear every message Rome records, or, given no `messagesSaid`, subscribe
+   *  to every channel that can receive. A channel's subscription follows
+   *  whatever backs it, so a Connection that appears or reconnects later
+   *  needs nothing more from the listener. */
   async register(): Promise<void> {
     const messagesSaid = this.options.messagesSaid;
     if (!messagesSaid) {
@@ -76,8 +93,8 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
     );
   }
 
-  /** Take in channels the host added after `register`, such as a second bot
-   *  whose Talk first unlocked. */
+  /** Take in channels added after `register`, such as a second bot whose
+   *  Talk first unlocked. */
   async addChannels(channels: readonly Channel[]): Promise<void> {
     if (!this.options.messagesSaid) {
       this.subscribe(channels);
@@ -86,7 +103,7 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
     for (const channel of channels) this.known.set(channel.name, channel);
   }
 
-  /** Subscribe to each channel that can receive and that this hook does not
+  /** Subscribe to each channel that can receive and that this listener does not
    *  hold yet, so no channel is ever subscribed twice. */
   private subscribe(channels: readonly Channel[]): void {
     for (const channel of channels) {
@@ -103,7 +120,7 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
 
   /** Detach from every channel. Messages still waiting are dropped by the
    *  channel; a turn already running finishes, and the agent session queues
-   *  the successor hook's turns for that conversation behind it. */
+   *  the next listener's turns for that conversation behind it. */
   unregister(): void {
     const unsubscribes = [...this.subscriptions.values()];
     this.subscriptions.clear();
@@ -122,7 +139,7 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
       );
     const channel = this.known.get(event.message.channel);
     if (!channel) {
-      (this.options.log ?? log).warn("recorded message names no channel the hook knows", {
+      (this.options.log ?? log).warn("recorded message names no channel the listener knows", {
         service: event.message.channel,
         messageId: event.message.messageId,
       });
@@ -145,7 +162,7 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
    * then dispatch the turn and settle. The channel holds this conversation
    * until the handler settles (rule R4 of `ChannelInbound`), so waiting for
    * the whole turn would hold a `/stop` in the same chat behind the turn it is
-   * meant to stop. Once dispatched, the order is best-effort: `inbox:message_handler`
+   * meant to stop. Once dispatched, the order is best-effort: the answer
    * awaits a policy check and a store before its turn reaches
    * the agent session's queue, so two quick messages can reach the session in
    * either order, as they could before the channel ordered its handlers.
@@ -166,8 +183,8 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
     }
 
     // A program sends on `agents`, not a person, so `/stop` there is text for
-    // the model, and `inbox:message_handler` decides whether Rome answers it.
-    if (service !== AGENTS_CHANNEL && isStopCommand(message.text)) {
+    // the model, and the wake gate decides whether Rome answers it.
+    if (service !== AGENTS_KIND && isStopCommand(message.text)) {
       const addressing =
         message.addressing ?? (message.thread?.kind === "dm" ? "direct" : "ambient");
       // Another bot cannot stop a turn, however the chat takes bots.
@@ -194,7 +211,7 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
 
     // Read per message, since switching the agent changes it on the same
     // account. `/stop` above still reaches a turn that started before an
-    // unlink. A host that predates accounts names none, and answers the channel.
+    // unlink. A message that names no account is looked up by its channel.
     const accountAgent = this.options.accountAgentOf?.(message.account ?? service);
     if (accountAgent === null) {
       log.debug("account has no agent; not answering", {
@@ -204,7 +221,7 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
       return;
     }
     // The agent's own app runs its turns (`deprecatedRunsOwnTurns`, ZHA-231).
-    if (accountAgent && this.options.unsafeTestOnlyBypassesInbox?.(accountAgent)) {
+    if (accountAgent && this.options.runsOwnTurns?.(accountAgent)) {
       log.debug("account's agent runs its own turns; not answering", {
         service,
         agent: accountAgent,
@@ -222,7 +239,7 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
         ? "core:main"
         : (snapshot.effective.routing.agentName ?? undefined);
     // The wake gate decides a recorded message here, before typing shows.
-    // For a message heard on a channel itself, `inbox:message_handler` asks it.
+    // For a message heard on a channel itself, the answer asks it.
     let wake: "wake" | undefined;
     if (recorded && this.options.wakeGateFor) {
       const gate = await this.options.wakeGateFor({ chat: ref });
@@ -318,42 +335,24 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
     }, slowTurnMs);
     slow.unref?.();
     try {
-      await this.actionEngine.run(
-        "inbox:message_handler",
-        {
-          connectionId,
-          channel: service,
-          channelUserId: message.senderId,
-          threadName: message.thread?.name,
-          threadType: message.thread?.kind === "dm" ? "private" : "group",
-          threadId: message.chatId,
-          parentThreadId: message.parentChatId,
-          displayName: message.senderDisplayName ?? message.senderId,
-          text: message.text,
-          timestamp: message.timestamp.toISOString(),
-          attachments,
-          messageId: message.messageId,
-          replyTo: message.replyTo,
-          ...(message.inThread ? { inThread: message.inThread } : {}),
-          ...addressedBy(message),
-          ...agents,
-        },
-        {
-          initiator: `connection:${connectionId}`,
-          // A burst from more chats than there are workers waits for one
-          // rather than dropping the message. The hook holds no worker.
-          whenWorkersBusy: "queue",
-          channelContext: {
-            connectionId,
-            channel: service,
-            threadId: message.chatId,
-            parentThreadId: message.parentChatId,
-            channelUserId: message.senderId,
-            threadName: message.thread?.name,
-            threadType: message.thread?.kind === "dm" ? "private" : "group",
-          },
-        },
-      );
+      await this.options.answer({
+        connectionId,
+        channel: service,
+        channelUserId: message.senderId,
+        threadName: message.thread?.name,
+        threadType: message.thread?.kind === "dm" ? "private" : "group",
+        threadId: message.chatId,
+        parentThreadId: message.parentChatId,
+        displayName: message.senderDisplayName ?? message.senderId,
+        text: message.text,
+        timestamp: message.timestamp,
+        attachments,
+        messageId: message.messageId,
+        replyTo: message.replyTo,
+        ...(message.inThread ? { inThread: message.inThread } : {}),
+        ...addressedBy(message),
+        ...agents,
+      });
       void activity
         .then((session) => session?.finish("done"))
         .catch((err) =>
@@ -365,7 +364,7 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
         );
     } catch (err) {
       void activity.then((session) => session?.finish("error")).catch(() => {});
-      log.error("inbox:message_handler action failed", {
+      log.error("message answer failed", {
         service,
         messageId: message.messageId,
         senderId: message.senderId,
@@ -401,52 +400,6 @@ export class ChannelMessageHook implements ChannelMessageHookInterface {
       await channel.send.send(message.chatId, { text });
     }
   }
-}
-
-/** A host that passes only `linkedAgentOf` predates accounts, so its messages
- *  name none and the hook asks it by channel name alone. */
-function byChannelName(
-  linkedAgentOf: ChannelMessageHookDeps["linkedAgentOf"],
-): ChannelMessageHookDeps["accountAgentOf"] {
-  if (!linkedAgentOf) return undefined;
-  return (target) => (typeof target === "string" ? linkedAgentOf(target) : undefined);
-}
-
-/** Core's wake gate, passed beside the hook deps the SDK describes. A host
- *  that predates it passes none. */
-function wakeGateForOf(deps: ChannelMessageHookDeps): WakeGateFor | undefined {
-  const candidate = (deps as { wakeGateFor?: unknown }).wakeGateFor;
-  return typeof candidate === "function" ? (candidate as WakeGateFor) : undefined;
-}
-
-/** A host handed the hook no `channels`, so it would hear nothing. */
-export class MissingChannelsError extends Error {
-  constructor() {
-    super(
-      "The channel-message hook needs `channels` in its deps; this host passes none, so inbound messages would go unheard.",
-    );
-    this.name = "MissingChannelsError";
-  }
-}
-
-/** Build the hook. Fails with {@link MissingChannelsError} on a host that
- *  passes no `channels`; the host keeps booting and reports the hook failed. */
-export function createHook(deps: ChannelMessageHookDeps): ChannelMessageHookInterface {
-  if (!Array.isArray(deps.channels)) throw new MissingChannelsError();
-  return new ChannelMessageHook(
-    deps.actionEngine,
-    deps.chatSettings ?? deps.conversationSettings,
-    deps.chatStop,
-    deps.channels,
-    {
-      accountAgentOf: deps.accountAgentOf ?? byChannelName(deps.linkedAgentOf),
-      ...(deps.unsafeTestOnlyBypassesInbox
-        ? { unsafeTestOnlyBypassesInbox: deps.unsafeTestOnlyBypassesInbox }
-        : {}),
-      ...(deps.messagesSaid ? { messagesSaid: deps.messagesSaid } : {}),
-      ...(wakeGateForOf(deps) ? { wakeGateFor: wakeGateForOf(deps) } : {}),
-    },
-  );
 }
 
 /** How the message addressed Rome's account, as its connection reported it. */
