@@ -18,7 +18,13 @@ import {
   type ComparePrompt,
   factsIn,
 } from "./compare-prompts.js";
-import { type CompareRun, type CompareTask, atMs, compareMarkdown } from "./compare-report.js";
+import {
+  type CompareRun,
+  type CompareTask,
+  atMs,
+  compareMarkdown,
+  isClaudeModel,
+} from "./compare-report.js";
 import { drive } from "./drive.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { timedTurns } from "./timing.js";
@@ -27,6 +33,7 @@ import { cardTextOf, textOf, transcriptOf } from "./transcript.js";
 const USAGE = `pnpm concierge:compare --config <label> --chat <plain|concierge> --model <selection id> --effort <effort> [--runs N]
 pnpm concierge:compare --judge      score every unjudged Concierge run beside a plain run
 pnpm concierge:compare --report
+pnpm concierge:compare --backfill-models   read each saved run's turn models from rome-obs
 
 Options:
   --only id,id         play some prompts only
@@ -65,6 +72,11 @@ const { values: args } = parseArgs({
     user: { type: "string", default: "dev" },
     out: { type: "string", default: ".concierge-eval/compare" },
     timeout: { type: "string", default: "25" },
+    "backfill-models": { type: "boolean" },
+    obs: {
+      type: "string",
+      default: process.env.ROME_OBS_QUERY_URL ?? "http://clickhouse.rome.localhost:3000",
+    },
     help: { type: "boolean" },
   },
 });
@@ -133,6 +145,63 @@ async function taskOf(
     brief: firstOwner ? textOf(firstOwner) : "",
     answer: after.map(textOf).filter(Boolean).join("\n\n").replace(MARKERS, "").trim(),
   };
+}
+
+/** The models each chat's model turns ran on, from rome-obs, by chat id. */
+async function turnModels(chatIds: string[], sinceIso: string): Promise<Record<string, string[]>> {
+  const keys = chatIds.map((id) => `'webchat:${id.replace(/[^\w-]/g, "")}'`).join(",");
+  const since = sinceIso
+    .replace(/[^\dT:.Z-]/g, "")
+    .replace("T", " ")
+    .replace("Z", "");
+  const sql = `SELECT DISTINCT SpanAttributes['channel.thread_key'] AS thread, SpanAttributes['model.id'] AS model
+FROM default.otel_traces
+WHERE Timestamp >= toDateTime64('${since}', 3) - INTERVAL 1 MINUTE
+  AND SpanName = 'model.turn' AND SpanAttributes['channel.thread_key'] IN (${keys})
+FORMAT JSONEachRow`;
+  const res = await fetch(`${(args.obs as string).replace(/\/$/, "")}/`, {
+    method: "POST",
+    headers: { authorization: `Basic ${Buffer.from("default:").toString("base64")}` },
+    body: sql,
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`rome-obs answered ${res.status}: ${text.slice(0, 200)}`);
+  const out: Record<string, string[]> = {};
+  for (const line of text.split("\n").filter(Boolean)) {
+    const row = JSON.parse(line) as { thread: string; model: string };
+    const id = row.thread.replace(/^webchat:/, "");
+    if (row.model) out[id] = [...new Set([...(out[id] ?? []), row.model])];
+  }
+  return out;
+}
+
+/** Sets a run's models from rome-obs, and notes any that is not Claude. */
+async function recordModels(run: CompareRun, sinceIso: string): Promise<void> {
+  const ids = [run.chatId, ...run.tasks.map((t) => t.chatId)];
+  const found = await turnModels(ids, sinceIso);
+  run.models = {
+    chat: found[run.chatId] ?? [],
+    tasks: [...new Set(run.tasks.flatMap((t) => found[t.chatId] ?? []))],
+  };
+  run.notes = run.notes.filter((n) => !n.startsWith("model:"));
+  const odd = [...run.models.chat, ...run.models.tasks].filter((m) => !isClaudeModel(m));
+  if (odd.length) run.notes.push(`model: ran on ${[...new Set(odd)].join(", ")}, not Claude`);
+  if (!run.models.chat.length) run.notes.push("model: no model turn found in rome-obs");
+}
+
+/** Fills in the models of saved runs that have none, from rome-obs. */
+async function backfillModels(): Promise<void> {
+  for (const { path, saved } of savedRuns()) {
+    let changed = false;
+    for (const run of saved.prompts) {
+      if (run.models?.chat.length) continue;
+      await recordModels(run, saved.startedAt);
+      console.log(`${saved.config} r${run.run} ${run.id}: ${JSON.stringify(run.models)}`);
+      changed = true;
+    }
+    if (changed) writeFileSync(path, JSON.stringify(saved, null, 2));
+  }
+  writeReport();
 }
 
 async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise<CompareRun> {
@@ -283,8 +352,15 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     notes,
     judged: null,
   };
+  // Spans reach rome-obs in batches.
+  await sleep(10_000);
+  await recordModels(result, sinceIso).catch((error: unknown) => {
+    result.notes.push(
+      `model: rome-obs read failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
   log(
-    `${route ?? "plain"}; first ${result.latency.firstReplyMs}ms, final ${result.latency.finalMs}ms; ${final.length} chars${notes.length ? `; ${notes.join("; ")}` : ""}`,
+    `${route ?? "plain"}; models ${JSON.stringify(result.models)}; first ${result.latency.firstReplyMs}ms, final ${result.latency.finalMs}ms; ${final.length} chars${result.notes.length ? `; ${result.notes.join("; ")}` : ""}`,
   );
   return result;
 }
@@ -393,6 +469,7 @@ async function main(): Promise<void> {
   if (args.help) return void console.log(USAGE);
   if (args.report) return writeReport();
   if (args.judge) return judgeRuns();
+  if (args["backfill-models"]) return backfillModels();
   const config = args.config;
   if (
     !config ||

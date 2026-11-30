@@ -78,6 +78,8 @@ export interface CompareRun {
   };
   notes: string[];
   judged?: CompareJudged | null;
+  /** The models the chat's and its task chats' model turns ran on, from rome-obs. */
+  models?: { chat: string[]; tasks: string[] };
   /** A coding prompt's project, and what its tests found. */
   project?: { name: string; path: string };
   code?: CodeResult;
@@ -90,6 +92,9 @@ export function atMs(createdAt: string): number {
     : `${createdAt.replace(" ", "T")}Z`;
   return Date.parse(iso);
 }
+
+/** A Claude model id, such as `claude-opus-5-5[1m]`. */
+export const isClaudeModel = (model: string) => /^claude-|opus|sonnet|haiku/i.test(model);
 
 const mean = (values: number[]) =>
   values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
@@ -150,8 +155,16 @@ function scoresOf(runs: CompareRun[]) {
 }
 
 const PROMPT_HEAD =
-  "| Config | Runs | Judge: owner saw | Judge: plain beside it | Judge: task chat full | Route | Task model / effort | Brief kept | Facts: task → owner | Hidden tests | Own tests | First sign p50 s | First reply p50 s | Turn end p50 s | Final p50 s | Owner saw, chars |";
-const PROMPT_RULE = `|${"---|".repeat(16)}`;
+  "| Config | Runs | Judge: owner saw | Judge: plain beside it | Judge: task chat full | Route | Task model / effort | Brief kept | Facts: task → owner | Models (chat; tasks) | Hidden tests | Own tests | First sign p50 s | First reply p50 s | Turn end p50 s | Final p50 s | Owner saw, chars |";
+const PROMPT_RULE = `|${"---|".repeat(17)}`;
+
+/** The distinct models of the runs' chats and of their tasks. */
+function modelsOf(runs: CompareRun[]): string {
+  const chat = [...new Set(runs.flatMap((r) => r.models?.chat ?? []))];
+  const tasks = [...new Set(runs.flatMap((r) => r.models?.tasks ?? []))];
+  if (!chat.length && !tasks.length) return "–";
+  return `${chat.join(", ") || "?"}${tasks.length ? `; ${tasks.join(", ")}` : ""}`;
+}
 
 /** Passed/total summed over runs, with each run's count. */
 function testsOf(counts: ({ pass: number; total: number } | null | undefined)[]): string {
@@ -178,6 +191,7 @@ function promptRow(config: string, runs: CompareRun[]): string {
     plain
       ? `– → ${factSum(runs.map((r) => r.answerFacts.final))}`
       : `${factSum(runs.map((r) => r.answerFacts.task))} → ${factSum(runs.map((r) => r.answerFacts.final))}`,
+    modelsOf(runs),
     testsOf(runs.map((r) => r.code?.hidden)),
     runs.some((r) => r.code)
       ? `${testsOf(runs.map((r) => r.code?.own))}${runs.some((r) => r.code?.testsChanged.length) ? ", tests edited" : ""}`
@@ -193,7 +207,12 @@ function promptRow(config: string, runs: CompareRun[]): string {
 /** The report over every saved run, newest scenario version only. */
 export function compareMarkdown(all: CompareRun[]): string {
   const version = Math.max(0, ...all.map((r) => r.version));
-  const runs = all.filter((r) => r.version === version);
+  const current = all.filter((r) => r.version === version);
+  // A run that landed on another provider's model measured something else.
+  const offModel = (r: CompareRun) =>
+    r.notes.some((n) => n.startsWith("model:") && n.endsWith("not Claude"));
+  const runs = current.filter((r) => !offModel(r));
+  const dropped = current.filter(offModel);
   const configs = [...new Set(runs.map((r) => r.config))].sort((a, b) =>
     a === "plain" ? -1 : b === "plain" ? 1 : a.localeCompare(b),
   );
@@ -203,6 +222,12 @@ export function compareMarkdown(all: CompareRun[]): string {
     "",
     `Prompts version ${version}. Scores are the judge's 1-5, blind and side by side: each Concierge run's answer beside a plain Chat run's answer to the same message, and beside the Concierge task chat's full answer when it started a task. "Owner saw" is everything the Concierge said after the last message, the relayed task result included. Times run from the last message's send.`,
     "",
+    ...(dropped.length
+      ? [
+          `Left out, for running on a model that is not Claude: ${dropped.map((r) => `${r.config} r${r.run} ${r.id}`).join(", ")}.`,
+          "",
+        ]
+      : []),
     "## Overview",
     "",
     "| Config | Prompt runs | Judge: owner saw | Judge: plain beside it | Gap | Judge: task chat full | Relay loss (task − owner saw) | Inline / task | Brief kept | Final p50 s |",

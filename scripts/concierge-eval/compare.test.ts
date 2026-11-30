@@ -2,7 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import { fillProject, parseTap } from "./compare-code.js";
 import { parseSideBySide, shuffled, sideBySidePrompt } from "./compare-judge.js";
 import { COMPARE_PROMPTS, factsIn } from "./compare-prompts.js";
-import { type CompareRun, atMs, compareMarkdown } from "./compare-report.js";
+import { type CompareRun, atMs, compareMarkdown, isClaudeModel } from "./compare-report.js";
 
 const run = (over: Partial<CompareRun>): CompareRun => ({
   id: "mortgage-zh",
@@ -124,6 +124,30 @@ describe("compare report", () => {
     expect(md).toContain("| 6/6 → 2/6 |");
     expect(md).toContain("concierge-low: brief dropped 60 paid, 3.6%");
     expect(md).toContain("concierge-low: owner never saw plan B");
+  });
+});
+
+describe("compare models", () => {
+  it("leaves out a run on a model that is not Claude, and says so", () => {
+    const md = compareMarkdown([
+      run({ models: { chat: ["claude-opus-5-5[1m]"], tasks: [] } }),
+      run({
+        run: 2,
+        models: { chat: ["gpt-6.1"], tasks: [] },
+        notes: ["model: ran on gpt-6.1, not Claude"],
+      }),
+    ]);
+    expect(md).toContain(
+      "Left out, for running on a model that is not Claude: plain r2 mortgage-zh.",
+    );
+    expect(md).toContain("| plain | 1 |");
+    expect(md).toContain("claude-opus-5-5[1m]");
+  });
+
+  it("knows a Claude model id", () => {
+    expect(isClaudeModel("claude-opus-5-5[1m]")).toBe(true);
+    expect(isClaudeModel("claude-sonnet-5-5")).toBe(true);
+    expect(isClaudeModel("gpt-6.1-sol")).toBe(false);
   });
 });
 
