@@ -114,6 +114,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
       cloud: romeCloudDiscordApp(),
       depositUrl: async () => null,
       nameOf: async () => undefined,
+      requester: async () => undefined,
     }),
     linkedin({
       syncSink: deps.linkedInStoreRepo,
