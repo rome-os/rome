@@ -2908,7 +2908,7 @@ describe("Chat topic draft with a voice conversation", () => {
 });
 
 describe("Chat Concierge empty state", () => {
-  const guidance = () => screen.queryByRole("region", { name: "concierge.empty.title" });
+  const guidance = () => screen.queryByRole("region", { name: "concierge.topicEmpty.label" });
   // The file's default listing reports a running turn, which would reattach
   // and stream; these chats start idle.
   beforeEach(() => {
@@ -2921,11 +2921,13 @@ describe("Chat Concierge empty state", () => {
   it("guides a chat with no messages, and an example fills the composer", async () => {
     renderChat(<Chat sessionId="concierge" variant="concierge" />);
 
-    expect(await screen.findByRole("region", { name: "concierge.empty.title" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "concierge.topicEmpty.label" })).toBeTruthy();
     expect(screen.queryByTestId("message-list")).toBeNull();
 
-    await userEvent.click(screen.getByRole("button", { name: "concierge.empty.prompts.email" }));
-    expect(conciergeInsertText).toHaveBeenCalledWith("concierge.empty.prompts.email");
+    await userEvent.click(
+      screen.getByRole("button", { name: "concierge.topicEmpty.starters.work.label" }),
+    );
+    expect(conciergeInsertText).toHaveBeenCalledWith("concierge.topicEmpty.starters.work.text");
   });
 
   it("waits for the history, so a chat with messages never shows it", async () => {
@@ -2954,7 +2956,7 @@ describe("Chat Concierge empty state", () => {
   it("goes away as soon as the first message is sent", async () => {
     rs.mocked(postSessionTurn).mockImplementationOnce(() => new Promise(() => {}));
     renderChat(<Chat sessionId="concierge" variant="concierge" />);
-    await screen.findByRole("region", { name: "concierge.empty.title" });
+    await screen.findByRole("region", { name: "concierge.topicEmpty.label" });
 
     fireEvent.click(screen.getByTestId("concierge-send-button"));
 
@@ -3011,20 +3013,21 @@ describe("Chat Concierge empty state", () => {
     await waitFor(() => expect(seen.outlet).toBe(true));
   });
 
-  it("leaves the mascot's badge out while the main chat has no messages, which draws its own", async () => {
+  it("gives a blank main chat the header a blank topic chat has", async () => {
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Concierge",
       pinnedAgentMention: null,
       archivedAt: null,
     });
     renderChat(<Chat sessionId="concierge" variant="concierge" conciergeMainChatId="concierge" />);
-    await screen.findByRole("region", { name: "concierge.empty.title" });
+    await screen.findByRole("region", { name: "concierge.topicEmpty.label" });
     const header = document.querySelector<HTMLElement>("[data-concierge-header]")!;
-    expect(header.querySelector("[data-concierge-header-badge]")).toBeNull();
-    // The name tag takes the badge's row, and the buttons centre on it.
+    expect(header.querySelector("[data-concierge-header-badge]")).not.toBeNull();
     const name = header.querySelector<HTMLElement>("[data-concierge-header-name]")!;
-    expect(name.className).toContain("row-start-1");
+    expect(name.className).toContain("row-start-2");
     expect(within(name).getByText("Rome")).toBeTruthy();
+    const capsule = header.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
+    expect(capsule.textContent).toBe("concierge.topicEmpty.welcome");
     expect(within(header).getByRole("button", { name: "navbar.more" })).toBeTruthy();
   });
 
@@ -3235,8 +3238,17 @@ describe("Chat Concierge empty state", () => {
     );
     waiting.unmount();
 
-    // Idle, the line is there for a screen reader only.
+    // Idle with a message, the line is there for a screen reader only.
     mockConciergeActivity.mockReturnValue({ kind: "idle" });
+    rs.mocked(listSessionMessages).mockResolvedValueOnce([
+      {
+        id: "m-1",
+        sessionId: "concierge",
+        role: "user" as const,
+        content: "hello",
+        createdAt: "2026-10-26T00:00:00.000Z",
+      },
+    ]);
     renderChat(<Chat sessionId="concierge" variant="concierge" />);
     expect(
       (await screen.findByText("concierge.activity.idle")).closest("[aria-live]")!.className,
