@@ -14,13 +14,15 @@ function app(over: Partial<DiscordAppCloud> = {}) {
     servers: async () => [
       { id: "5", name: "Lab renamed", icon: "https://cdn.discordapp.com/icons/5/h.png?size=96" },
     ],
-    installUrl: async () => "https://discord.com/oauth2/authorize",
+    installUrl: async (byAccountId?: string) =>
+      `https://discord.com/oauth2/authorize${byAccountId ? `?by=${byAccountId}` : ""}`,
     removeServer: async () => ({ removed: true, left: false }),
     ...over,
   } as DiscordAppCloud;
   return discordAppRoutes({
     cloud,
     nameOf: async (userId) => (userId === "7" ? "Ray" : undefined),
+    requester: async () => "acct-member",
   });
 }
 
@@ -56,7 +58,10 @@ describe("the dashboard's routes for Rome's Discord bot", () => {
       method: "POST",
       headers: SAME_ORIGIN,
     });
-    expect(await link.json()).toEqual({ url: "https://discord.com/oauth2/authorize" });
+    // The link names the person who asked for it, so only they may finish.
+    expect(await link.json()).toEqual({
+      url: "https://discord.com/oauth2/authorize?by=acct-member",
+    });
     const removed = await app().request("/connections/discord-app/servers/5", {
       method: "DELETE",
       headers: SAME_ORIGIN,

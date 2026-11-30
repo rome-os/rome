@@ -146,6 +146,10 @@ describe("the Discord gateway Worker and Rome Cloud, as the instance calls them"
     const { cloud, calls } = answering(200, { url: "https://discord.com/oauth2/authorize?x=1" });
     expect(await cloud.installUrl()).toBe("https://discord.com/oauth2/authorize?x=1");
     expect(calls[0]?.url).toBe("https://cloud.test/api/instance/discord/install-url");
+    expect(calls[0]?.body).toBeUndefined();
+    const named = answering(200, { url: "https://discord.com/oauth2/authorize?x=1" });
+    await named.cloud.installUrl("acct-member");
+    expect(named.calls[0]?.body).toEqual({ byAccountId: "acct-member" });
     await expect(
       answering(200, { url: "https://evil.test/" }).cloud.installUrl(),
     ).rejects.toBeInstanceOf(DiscordAppRefused);

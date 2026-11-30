@@ -296,6 +296,7 @@ import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
 import { listConnectionViews } from "./api/routes/connections.js";
+import { requestRomeCloudAccount } from "./api/routes/setups.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
 import { createAppStartedDispatcher } from "./apps/app-started.js";
 import { AgentSessionBridge } from "./core/agent-session-bridge.js";
@@ -2422,6 +2423,7 @@ async function main() {
       nameOf: async (userId) =>
         (await createIdentity(db).personOf({ platform: "discord", accountId: userId }))?.name ??
         undefined,
+      requester: requestRomeCloudAccount,
     }),
     linkedin({
       syncSink: refreshingAfter(

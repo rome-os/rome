@@ -4,15 +4,21 @@
 
 import type { KindMount } from "../../kind-mount.js";
 import { createDiscordAppDescriptor, type DiscordAppDescriptorDeps } from "./descriptor.js";
-import { discordAppRoutes } from "./http/routes.js";
+import { type DiscordAppRoutesDeps, discordAppRoutes } from "./http/routes.js";
 
 export { deliverDiscordFrame, isDiscordFrame } from "./drain.js";
 export { romeCloudDiscordApp } from "./worker.js";
 export type { DiscordAppDescriptorDeps } from "./descriptor.js";
 
-export function discordApp(deps: DiscordAppDescriptorDeps): KindMount {
+export function discordApp(
+  deps: DiscordAppDescriptorDeps & Pick<DiscordAppRoutesDeps, "requester">,
+): KindMount {
   return {
     descriptor: createDiscordAppDescriptor(deps),
-    routes: discordAppRoutes({ cloud: deps.cloud, nameOf: deps.nameOf }),
+    routes: discordAppRoutes({
+      cloud: deps.cloud,
+      nameOf: deps.nameOf,
+      requester: deps.requester,
+    }),
   };
 }

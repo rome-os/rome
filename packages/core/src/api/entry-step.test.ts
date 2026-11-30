@@ -54,6 +54,7 @@ describe("the dashboard's entry step", () => {
       cloud: romeCloudDiscordApp(),
       depositUrl: async () => null,
       nameOf: async () => undefined,
+      requester: async () => undefined,
     });
     const wired = { ...deps, connectionKinds: [discord] };
     app = buildApp(wired, { port: 0, host: "127.0.0.1" }).app;
