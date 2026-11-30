@@ -9,7 +9,7 @@ action worker ──fork IPC──► main ──spawn──► delegated worker
 
 ## HTTP surface
 
-A single server hosts every HTTP route behind the [edge](../design/access.md). Four categories share the listener: the dashboard API with its websockets, the access-gated [app surfaces](../design/access.md), the [public allow-list](../design/access.md), and the webhook ingress. [`../design/access.md`](../design/access.md) owns the per-category auth and the fail-closed default. The callers are concepts entries — [guardian](../design/access.md) and [visitor](../design/access.md).
+A single server hosts every HTTP route behind the [edge](../design/access.md). Four categories share the listener: the dashboard API with its websockets, the access-gated [app surfaces](../design/access.md), the [public allow-list](../design/access.md), and the webhook ingress. [`../design/access.md`](../design/access.md) says who may reach them, and that everything is closed unless someone opened it on purpose. The callers are concepts entries — [guardian](../design/access.md) and [visitor](../design/access.md).
 
 ### Invariants
 
