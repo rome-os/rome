@@ -19,7 +19,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
 | Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
 | Working, broken | A connection is working while the platform accepts the access that the guardian gave, and Rome can hear and speak through it. It is broken when the platform stops accepting it, as when someone changes a Feishu app's secret, and Rome can do neither. |
-| Connect, reconnect, disconnect | What the guardian does to a connection. To connect, the guardian picks a kind and gives Rome access to one account. To reconnect, the guardian connects the same account again, and it stays the same connection. To disconnect, the guardian takes the access away, and the connection ends. |
+| Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |
 | Message | What a platform delivered through a connection: where it was said, who said it, what it says, whom it mentions and what it replies to, all in the platform's own ids. |
 | Command | What someone ran from a platform's own command menu, such as a Discord slash command: who ran it, in which chat, the command and its options. It comes with one way to answer. |
 | Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
