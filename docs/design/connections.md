@@ -6,7 +6,7 @@ Connections holds the access that the guardian gave Rome to external accounts an
 
 ## Concepts
 
-The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account. It is **working** until the platform stops accepting that access. Then it is **broken** until the guardian **fixes** it, and it ends when the guardian **disconnects**.
+The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account. It is **working** until the platform stops accepting that access. Then it is **broken** until the guardian **reconnects** it, and it ends when the guardian **disconnects**.
 
 Through a working connection Rome hears each **message** that the platform delivers and each **command** that someone runs. Rome sends as the account, and it can send a **private message** to one person. Where the kind allows, Rome also acts on the external system, or **watches** it: the connection reports each **event** at a **source** to the **followers** of that source.
 
@@ -19,7 +19,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
 | Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
 | Working, broken | A connection is working while the platform accepts the access that the guardian gave, and Rome can hear and speak through it. It is broken when the platform stops accepting it, as when someone changes a Feishu app's secret, and Rome can do neither. |
-| Connect, fix, disconnect | What the guardian does to a connection. To connect, the guardian picks a kind and gives Rome access to one account. To fix a broken connection, the guardian gives the access again, the same way as when they connected, and it stays the same connection to the same account. To disconnect, the guardian takes the access away, and the connection ends. |
+| Connect, reconnect, disconnect | What the guardian does to a connection. To connect, the guardian picks a kind and gives Rome access to one account. To reconnect, the guardian connects the same account again, and it stays the same connection. To disconnect, the guardian takes the access away, and the connection ends. |
 | Message | What a platform delivered through a connection: where it was said, who said it, what it says, whom it mentions and what it replies to, all in the platform's own ids. |
 | Command | What someone ran from a platform's own command menu, such as a Discord slash command: who ran it, in which chat, the command and its options. It comes with one way to answer. |
 | Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
@@ -34,12 +34,11 @@ A **device connection** is the same idea for one **capability** of one of the gu
 ## Constraints
 
 - **One connection, one account.** A connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
-- **Only the guardian gives, fixes or ends access.** The platform can break a connection, and Rome can do none of the three. Case: a connection whose token was revoked stays, broken, until the guardian fixes or disconnects it.
 - **A connection does what was asked, or it refuses and says why.** It never does something else instead. Case: a private message that the platform cannot show to that one person is refused, and it is not posted where others can read it.
 
 ## Behavior at the edges
 
-1. **It offers only what `index.ts` exports:** connect, fix and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, and each kind's tools. Not yet true.
+1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, and each kind's tools. Not yet true.
 2. **This line moved to "What it uses".** It says what Connections takes from Apps, and the number stays so that no other line changes its number.
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
@@ -58,11 +57,11 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 ### Chosen
 
 - **A connection has one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Working or broken is always about that one grant.
-- **A fix makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
+- **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
 
 ### Decided against
 
-- **The dashboard chat as a connection.** It reaches no external account and no access was given for it, so there is nothing to fix or disconnect.
+- **The dashboard chat as a connection.** It reaches no external account and no access was given for it, so there is nothing to reconnect or disconnect.
 - **A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in, and a sign-in gives Rome no access that the guardian asked it to hold.
 - **A connection working out whom a message addresses.** Each connection did it its own way, and one message heard by two of Rome's accounts carried one answer for both.
 - **The device id as the identity of an app install.** A device id changes at every sign-in, so everything kept for an install would start again at each sign-in.

@@ -18,7 +18,7 @@ Example: "Connections holds the access that the guardian gave Rome to external a
 
 The words of the component and what each one means. They are the words that the guardian or another component meets. A word that only a builder needs goes under Design decisions. First a short story, in one to three paragraphs, that uses every word once and shows how the things fit together and how they change over time. Each word is in bold where the story first uses it. Then a table with the columns "Word" and "What it is", with one row per word and its meaning on a real case. A row tells the meaning from what the guardian or the other component sees, not from how the component is built. A meaning is said once, in its own row, and no other row and no later section says it again.
 
-Example of the story: "The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account. It is **working** until the platform stops accepting that access. Then it is **broken** until the guardian **fixes** it, and it ends when the guardian **disconnects**."
+Example of the story: "The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account. It is **working** until the platform stops accepting that access. Then it is **broken** until the guardian **reconnects** it, and it ends when the guardian **disconnects**."
 
 Example of a row: "Working, broken: A connection is working while the platform accepts the access that the guardian gave, and Rome can hear and speak through it. It is broken when the platform stops accepting it, as when someone changes a Feishu app's secret, and Rome can do neither."
 
@@ -68,7 +68,7 @@ The decisions about how the component is built that an agent must follow. There 
 
 An entry goes in only when all three are true: the sections above leave more than one design open, an agent would likely pick another one, and a wrong pick is costly to undo because other parts build on it. For most components this section is short or empty.
 
-Example of a chosen design: "**A fix makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant."
+Example of a chosen design: "**A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant."
 
 Example of a design that was decided against: "**A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in."
 
