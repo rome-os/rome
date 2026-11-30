@@ -272,6 +272,17 @@ describe("docsSkeletonGaps", () => {
     expect(docsSkeletonGaps(repo)).toEqual([]);
   });
 
+  it("does not count a header with no delimiter row, or a row that stands apart, as the table of words", async () => {
+    await writeSkeleton();
+    await write(DOC, componentDoc.replace("| --- | --- |", "The words follow."));
+
+    expect(docsSkeletonGaps(repo)).toEqual([`${DOC}: "Concepts" has no table of words`]);
+
+    await write(DOC, componentDoc.replace(/(\| --- \| --- \|)\n/, "$1\n\nA note.\n\n"));
+
+    expect(docsSkeletonGaps(repo)).toEqual([`${DOC}: "Concepts" has no table of words`]);
+  });
+
   it("reports a number that two lines of Behavior at the edges share", async () => {
     await writeSkeleton();
     await write(

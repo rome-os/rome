@@ -144,6 +144,21 @@ function topItems(lines: string[]): string[] {
 }
 
 /**
+ * The number of rows in the table of words: the rows of two filled cells that
+ * follow the header "Word | What it is" and its delimiter row with no line
+ * between them.
+ */
+function wordRows(lines: string[]): number {
+  const header = lines.findIndex((line) => /^\|\s*Word\s*\|\s*What it is\s*\|\s*$/.test(line));
+  if (header === -1 || !/^\|\s*:?-+:?\s*\|\s*:?-+:?\s*\|\s*$/.test(lines[header + 1] ?? "")) {
+    return 0;
+  }
+  const rest = lines.slice(header + 2);
+  const end = rest.findIndex((line) => !/^\|\s*[^|\s][^|]*\|\s*[^|\s][^|]*\|\s*$/.test(line));
+  return end === -1 ? rest.length : end;
+}
+
+/**
  * The text under a numbered list that belongs to no numbered item: a bulleted
  * item, or a paragraph that stands by itself. An indented line continues the
  * item above it, and so does a line that follows an item with no blank line
@@ -189,10 +204,8 @@ function componentDocGaps(file: string, text: string): string[] {
       if (name !== DECISIONS) gaps.push(`${file}: "${name}" is empty`);
       continue;
     }
-    if (name === "Concepts") {
-      const header = lines.findIndex((line) => /^\|\s*Word\s*\|\s*What it is\s*\|\s*$/.test(line));
-      const rows = header === -1 ? [] : lines.slice(header + 2).filter((line) => /^\|/.test(line));
-      if (rows.length === 0) gaps.push(`${file}: "Concepts" has no table of words`);
+    if (name === "Concepts" && wordRows(lines) === 0) {
+      gaps.push(`${file}: "Concepts" has no table of words`);
     }
     if (name === BEHAVIOR) {
       const numbers = lines.flatMap((line) => /^(\d+)\.\s+\S/.exec(line)?.[1] ?? []);
