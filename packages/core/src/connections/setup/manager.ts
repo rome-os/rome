@@ -87,6 +87,8 @@ interface Managed {
   target: SetupTarget;
   grant: string;
   session: SetupSession;
+  /** The Rome Cloud account of the person who started the setup. */
+  startedBy?: string;
   /** A redirect state this setup owned, kept past the moment the session stops
    *  advertising it — cancellation erases the URL, and an accepted leg moves the
    *  session off `awaiting-redirect`. Either way the correlation is the only
@@ -146,7 +148,9 @@ export class SetupManager {
   /** Start a setup for the addressed `(target, grant)`, or re-attach to the one
    *  already running there. `force` cancels a live setup and starts a fresh one.
    *  Serialized per key so the one-active-setup invariant holds under concurrent
-   *  starts. A re-attach keeps the setup's own `startedBy`. */
+   *  starts. A start by someone other than the live setup's `startedBy`
+   *  starts a fresh setup, as `force` does, because what the live one showed,
+   *  such as a link only its starter may finish, is not theirs. */
   start(
     target: SetupTarget,
     grant: string,
@@ -164,7 +168,7 @@ export class SetupManager {
   ): Promise<SetupStart> {
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
-      if (opts.force) {
+      if (opts.force || existing.startedBy !== opts.startedBy) {
         await this.#cancelManaged(existing);
         // Leave it reachable by cid for a final poll; it is no longer active.
       } else {
@@ -183,7 +187,13 @@ export class SetupManager {
       renewing: target.connectionId !== undefined,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
     });
-    const managed: Managed = { cid, target, grant, session };
+    const managed: Managed = {
+      cid,
+      target,
+      grant,
+      session,
+      ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
+    };
     this.#byKey.set(key, managed);
     this.#byCid.set(cid, managed);
     await session.started();
