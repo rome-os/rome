@@ -17,6 +17,8 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Connection | Rome's access to one external account, which the guardian gave so that Rome can chat or act as that account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. |
 | Account | The external account that a connection reaches, named by its platform and the platform's own id for it. |
 | Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
+| Official app | An app that Rome itself publishes on a platform, such as Rome's Slack app or Discord bot. Rome Cloud holds its platform credential. |
+| Installation | One install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud binds it to one Rome, and that Rome's connection reaches the app's account in that place. |
 | Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
 | Working, broken | A connection is working while the platform accepts the access that the guardian gave, and Rome can hear and speak through it. It is broken when the platform stops accepting it, as when someone changes a Feishu app's secret, and Rome can do neither. |
 | Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |
@@ -35,6 +37,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 - **One connection, one account.** A connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
 - **A connection does what was asked, or it refuses and says why.** It never does something else instead. Case: a private message that the platform cannot show to that one person is refused, and it is not posted where others can read it.
+- **An installation of a Rome official app answers one Rome, the one that a person who may connect it chose.** An installation is one install of an [official app](official-app-installations.md), such as Rome's Slack app, into one place on its platform, such as a Slack workspace, and Rome Cloud holds which Rome each installation answers. Case: connecting a Slack workspace that another Rome holds is refused, and that Rome keeps it until it disconnects. Not yet true: see the binding rule under [Chosen](#chosen).
 
 ## Behavior at the edges
 
@@ -58,6 +61,10 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 - **A connection has one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Working or broken is always about that one grant.
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
+- **Rome Cloud binds an installation to a Rome only when three answers agree.** The platform's approve screen does not say which Rome gets the installation, so each answer comes from the one who can give it. The security argument, with the attackers and the step that stops each one, is in [Binding an official app installation to a Rome](official-app-installations.md). Not yet true: for Slack, only the guardian can connect and the screen in step 3 does not exist. For Discord, Rome Cloud checks no sign-in.
+  1. The platform says that the person may install the app into that place. Its approve screen offers only those places.
+  2. The Rome says that the person may connect it. It names the person who pressed Connect, by the Rome Cloud account they signed in to this Rome with, when it asks Rome Cloud for the link. Rome Cloud carries the Rome and the person in the OAuth `state`, signed by Rome Cloud and good for 10 minutes. When the platform sends the browser back, Rome Cloud requires that it is signed in as that person.
+  3. The person says that they chose this Rome. Rome Cloud shows a screen that names the Rome and its owner by the email address in Rome Cloud's own record, and the person presses Connect. Rome Cloud skips this screen only when the signed-in account is the Rome's owner in Rome Cloud's own record. What the Rome says never makes someone its owner.
 
 ### Decided against
 
@@ -65,6 +72,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in, and a sign-in gives Rome no access that the guardian asked it to hold.
 - **A connection working out whom a message addresses.** Each connection did it its own way, and one message heard by two of Rome's accounts carried one answer for both.
 - **The device id as the identity of an app install.** A device id changes at every sign-in, so everything kept for an install would start again at each sign-in.
+- **A member binding an installation because Rome Cloud finds them on its copy of the Rome's member list.** The copy lags the Rome while a sync is in flight, and for as long as a failed sync stays unfixed, so a removed member could keep connecting. No sign-in path trusts that copy. Step 2 asks the Rome itself when the person presses Connect.
 
 ### Accepted limits
 
@@ -72,4 +80,5 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A write to a device is lost when the device cannot be reached.** It is not kept for later. The agent says so, and the guardian asks again.
 - **Rome learns that a device is offline only when an agent asks it.**
 - **A Discord bot cannot show a private message inside a chat, except in answer to a command.** It sends a direct message to the account.
+- **A person who presses Connect on Rome Cloud's screen without reading it can give a place to a stranger's Rome.** The stranger's Rome can name anyone in step 2, and only the screen stops it.
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
