@@ -144,4 +144,3 @@ describe("the Connections page's Connect", () => {
     });
   });
 });
-

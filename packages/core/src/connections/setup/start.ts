@@ -75,7 +75,9 @@ export async function startConnectionSetup(
     }
   }
   try {
-    return { status: "started", started: await manager.start(target, grant, { force, ...(startedBy ? { startedBy } : {}) }),
+    return {
+      status: "started",
+      started: await manager.start(target, grant, { force, ...(startedBy ? { startedBy } : {}) }),
     };
   } catch (err) {
     if (err instanceof NoSetupError) {
