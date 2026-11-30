@@ -8,7 +8,6 @@ import {
   Link2,
   Power,
   RefreshCw,
-  ScrollText,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
@@ -54,10 +53,9 @@ export interface OverviewViewProps {
   passwordSource: PasswordSource;
   canRemovePassword: boolean;
   onSessionChange: (next: AuthSession) => void;
-  onOpenLog?: () => void;
 }
 
-export function phaseBadgeVariant(phase: HostPhase): BadgeProps["variant"] {
+function phaseBadgeVariant(phase: HostPhase): BadgeProps["variant"] {
   switch (phase) {
     case "online":
       return "success";
@@ -81,7 +79,6 @@ export function OverviewView({
   passwordSource,
   canRemovePassword,
   onSessionChange,
-  onOpenLog,
 }: OverviewViewProps) {
   const [deviceName, setDeviceName] = useState(snapshot.deviceName);
   const [cloudUrl, setCloudUrl] = useState(snapshot.cloudUrl);
@@ -268,52 +265,63 @@ export function OverviewView({
               <Badge variant={phaseBadgeVariant(snapshot.phase)}>{t.phase[snapshot.phase]}</Badge>
             </CardAction>
           </CardHeader>
-          <CardContent className="px-0">
+          <CardContent className="flex-1 px-0">
             <List>
-              <ListRow size="sm">
+              <ListRow size="sm" className="px-4">
                 <ListRowContent>
                   <ListRowDescription>{t.overview.uptime}</ListRowDescription>
                 </ListRowContent>
-                <span className="font-mono text-ui tabular-nums text-foreground">
+                <span className="shrink-0 font-mono text-ui tabular-nums text-foreground">
                   {formatDuration(Math.max(0, now - snapshot.since))}
                 </span>
               </ListRow>
-              <ListRow size="sm">
+              <ListRow size="sm" className="px-4">
                 <ListRowContent>
                   <ListRowDescription>{t.overview.deviceName}</ListRowDescription>
                 </ListRowContent>
-                <span className="truncate text-ui text-foreground">{snapshot.deviceName}</span>
+                <span className="min-w-0 truncate text-ui text-foreground">
+                  {snapshot.deviceName}
+                </span>
               </ListRow>
-              <ListRow size="sm">
+              <ListRow size="sm" className="px-4">
                 <ListRowContent>
                   <ListRowDescription>{t.overview.deviceId}</ListRowDescription>
                 </ListRowContent>
-                <span className="truncate font-mono text-aux text-foreground">
+                <span className="min-w-0 truncate font-mono text-aux text-foreground">
                   {snapshot.deviceId ?? t.overview.notLinked}
                 </span>
               </ListRow>
-              <ListRow size="sm">
+              <ListRow size="sm" className="px-4">
                 <ListRowContent>
                   <ListRowDescription>{t.overview.cloudOrigin}</ListRowDescription>
                 </ListRowContent>
-                <span className="truncate font-mono text-aux text-foreground">
-                  {snapshot.cloudUrl}
-                </span>
+                <a
+                  href={cloudDashboardUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="group inline-flex min-w-0 items-center gap-1.5 rounded-4 font-mono text-aux text-foreground transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="truncate">{snapshot.cloudUrl}</span>
+                  <ExternalLink
+                    className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+                    aria-hidden
+                  />
+                </a>
               </ListRow>
-              <ListRow size="sm">
+              <ListRow size="sm" className="px-4">
                 <ListRowContent>
                   <ListRowDescription>{t.overview.platform}</ListRowDescription>
                 </ListRowContent>
-                <span className="font-mono text-aux text-foreground">
+                <span className="shrink-0 font-mono text-aux text-foreground">
                   {snapshot.platform}
                   {snapshot.version ? ` · v${snapshot.version}` : ""}
                 </span>
               </ListRow>
-              <ListRow size="sm">
+              <ListRow size="sm" className="px-4">
                 <ListRowContent>
                   <ListRowDescription>{t.overview.auditState}</ListRowDescription>
                 </ListRowContent>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <Badge variant={auditOk ? "success" : "destructive"}>
                     {auditOk ? t.overview.auditOk : t.overview.auditUnavailable}
                   </Badge>
@@ -324,27 +332,6 @@ export function OverviewView({
               </ListRow>
             </List>
           </CardContent>
-          {onOpenLog || snapshot.configured ? (
-            <CardFooter className="flex-wrap justify-between gap-2 border-t border-border-subtle">
-              <span className="text-aux text-muted-foreground">{t.overview.auditCloudHint}</span>
-              <div className="flex flex-wrap items-center gap-2">
-                {onOpenLog ? (
-                  <Button type="button" variant="outline" size="sm" onClick={onOpenLog}>
-                    <ScrollText data-icon="inline-start" />
-                    {t.overview.viewLog}
-                  </Button>
-                ) : null}
-                {snapshot.configured ? (
-                  <Button asChild variant="outline" size="sm">
-                    <a href={cloudDashboardUrl} target="_blank" rel="noreferrer noopener">
-                      <ExternalLink data-icon="inline-start" />
-                      {t.overview.openCloud}
-                    </a>
-                  </Button>
-                ) : null}
-              </div>
-            </CardFooter>
-          ) : null}
         </Card>
 
         {pending ? (
@@ -464,9 +451,9 @@ export function OverviewView({
               <CardTitle>{t.overview.controlsTitle}</CardTitle>
               <CardDescription>{t.overview.controlsDescription}</CardDescription>
             </CardHeader>
-            <CardContent className="px-0">
+            <CardContent className="flex-1 px-0">
               <List>
-                <ListRow size="md">
+                <ListRow size="md" className="px-4">
                   <ListRowContent>
                     <ListRowTitle>{t.overview.executionLabel}</ListRowTitle>
                     <ListRowDescription>
@@ -484,7 +471,7 @@ export function OverviewView({
                     }}
                   />
                 </ListRow>
-                <ListRow size="md">
+                <ListRow size="md" className="px-4">
                   <ListRowContent>
                     <ListRowTitle>{t.overview.resetTitle}</ListRowTitle>
                     <ListRowDescription>{t.overview.resetDescription}</ListRowDescription>
@@ -563,7 +550,7 @@ export function OverviewView({
                 : t.password.descriptionNone}
           </CardDescription>
           {passwordSource !== "env" ? (
-            <CardAction>
+            <CardAction className="self-center">
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"

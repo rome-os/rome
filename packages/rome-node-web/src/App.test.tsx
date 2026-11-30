@@ -50,6 +50,13 @@ function submitSetup() {
   fireEvent.click(screen.getByRole("button", { name: "Set password & unlock" }));
 }
 
+async function selectLanguage(triggerName: string, optionName: string) {
+  const trigger = screen.getByRole("button", { name: triggerName });
+  fireEvent.click(trigger);
+  const item = await screen.findByRole("menuitemradio", { name: optionName });
+  fireEvent.click(item);
+}
+
 describe("Rome Node Web UI", () => {
   const originalFetch = globalThis.fetch;
 
@@ -99,9 +106,9 @@ describe("Rome Node Web UI", () => {
     expect(screen.getByText("Rome")).toBeTruthy();
     expect(screen.getByText("Node")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Switch language (简体中文)" }));
+    await selectLanguage("Switch language", "简体中文");
     expect(screen.getByText("解锁控制面")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "切换语言 (English)" }));
+    await selectLanguage("切换语言", "English");
     expect(screen.getByText("Unlock Web UI")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "my-secret-pass" } });
@@ -109,7 +116,8 @@ describe("Rome Node Web UI", () => {
 
     expect(await screen.findByText("dev_123")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Lock UI" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Switch language (简体中文)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Switch language" })).toBeTruthy();
+    expect(screen.getAllByText("Online")).toHaveLength(1);
     expect(screen.getByText("Password set")).toBeTruthy();
   });
 
@@ -219,7 +227,9 @@ describe("Rome Node Web UI", () => {
     });
 
     expect(screen.getByText("Healthy")).toBeTruthy();
-    const cloudLink = screen.getByRole("link", { name: "Open Rome Cloud" });
+    expect(screen.queryByRole("button", { name: "View log" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open Rome Cloud" })).toBeNull();
+    const cloudLink = screen.getByRole("link", { name: "https://rome.ai" });
     expect(cloudLink.getAttribute("href")).toBe("https://rome.ai/dashboard");
   });
 
@@ -662,9 +672,9 @@ describe("Rome Node Web UI", () => {
 
     render(<App />);
 
-    // Open Computer use log via the quick "View log" button on Overview.
-    const viewLogBtn = await screen.findByRole("button", { name: "View log" });
-    fireEvent.click(viewLogBtn);
+    // Open Computer use log via the Log tab.
+    const logTab = await screen.findByRole("tab", { name: "Log" });
+    fireEvent.click(logTab);
     expect(window.location.pathname).toBe("/log");
 
     // Activity summary, storage meta, and initial rows render.
@@ -686,14 +696,14 @@ describe("Rome Node Web UI", () => {
     expect(await screen.findByText("Removed by the retention rule.")).toBeTruthy();
 
     // Switch language to Simplified Chinese and verify Log UI + detail labels translate.
-    fireEvent.click(screen.getByRole("button", { name: "Switch language (简体中文)" }));
+    await selectLanguage("Switch language", "简体中文");
     expect(screen.getByRole("tab", { name: "日志" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "审计日志" })).toBeTruthy();
     expect(screen.getByText("未验证")).toBeTruthy();
     expect(screen.getByText("该内容已按保留策略清理。")).toBeTruthy();
 
     // Switch back to English for remaining assertions.
-    fireEvent.click(screen.getByRole("button", { name: "切换语言 (English)" }));
+    await selectLanguage("切换语言", "English");
     expect(screen.getByRole("tab", { name: "Log" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Audit log" })).toBeTruthy();
 

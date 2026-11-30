@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { KeyRound, Languages } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { Button } from "@rome-os/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@rome-os/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FormError } from "@rome-os/ui/field";
@@ -7,30 +7,33 @@ import { IconButton } from "@rome-os/ui/icon-button";
 import { Input } from "@rome-os/ui/input";
 import { Spinner } from "@rome-os/ui/spinner";
 import { api, ApiError } from "../api";
-import type { Messages } from "../i18n";
+import type { Locale, Messages } from "../i18n";
 import type { AuthSession, AuthSetupWindow, PasswordSource } from "../types";
+import { LanguageMenu } from "./LanguageMenu";
 import { RomeLogo } from "./RomeLogo";
 
 export interface LoginViewProps {
+  locale: Locale;
   t: Messages;
   passwordSource: PasswordSource;
   setup?: AuthSetupWindow;
   themeIcon: ReactNode;
   themeLabel: string;
   onCycleTheme: () => void;
-  onToggleLocale: () => void;
+  onSelectLocale: (locale: Locale) => void;
   onUnlocked: (session: AuthSession) => void;
   onRefreshSession: () => Promise<void> | void;
 }
 
 export function LoginView({
+  locale,
   t,
   passwordSource,
   setup,
   themeIcon,
   themeLabel,
   onCycleTheme,
-  onToggleLocale,
+  onSelectLocale,
   onUnlocked,
   onRefreshSession,
 }: LoginViewProps) {
@@ -139,11 +142,10 @@ export function LoginView({
     <main className="relative flex min-h-screen w-full items-center justify-center bg-background p-4 sm:p-6">
       <div className="absolute right-4 top-4 flex items-center gap-1 sm:right-6 sm:top-6">
         <IconButton label={themeLabel} size="sm" onClick={onCycleTheme} icon={themeIcon} />
-        <IconButton
+        <LanguageMenu
+          locale={locale}
           label={t.header.switchLanguage}
-          size="sm"
-          onClick={onToggleLocale}
-          icon={<Languages />}
+          onSelectLocale={onSelectLocale}
         />
       </div>
       <div className="w-full max-w-md space-y-6">
