@@ -7,7 +7,7 @@ import { setInstanceTokenInMemory } from "../../instance/instance-identity.js";
 import { BUILTIN_ACCOUNT_LINKS } from "../../test/db.js";
 import { feishu, type FeishuDescriptorDeps } from "../kinds/feishu/index.js";
 import { linkedin, type LinkedInDescriptorDeps } from "../kinds/linkedin/index.js";
-import { discordApp, type DiscordAppDescriptorDeps } from "../kinds/discord-app/index.js";
+import { discordApp } from "../kinds/discord-app/index.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../repository.js";
 import type { Logger } from "../../logger.js";
@@ -50,7 +50,7 @@ function registerEveryKind(registry: ConnectionRegistry): void {
   const mounted = [
     feishu({ listAgents: () => [] } as unknown as FeishuDescriptorDeps),
     linkedin({} as unknown as LinkedInDescriptorDeps),
-    discordApp({} as unknown as DiscordAppDescriptorDeps),
+    discordApp({} as unknown as Parameters<typeof discordApp>[0]),
   ];
   for (const kind of mounted) {
     if (kind.descriptor) registry.register(kind.descriptor);

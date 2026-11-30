@@ -73,8 +73,9 @@ export interface DiscordAppCloud {
   react(input: { channelId: string; messageId: string; emoji: string }): Promise<void>;
   /** Takes the bot's own reaction off a message. */
   unreact(input: { channelId: string; messageId: string; emoji: string }): Promise<void>;
-  /** Discord's page where the guardian adds the bot to a server. */
-  installUrl(): Promise<string>;
+  /** The link that adds the bot to a server. `byAccountId` names the Rome
+   *  Cloud account of the person who asked for it; only they may finish. */
+  installUrl(byAccountId?: string): Promise<string>;
 }
 
 /** A server's icon on Discord's CDN, from its icon hash; null for none or for
@@ -238,11 +239,16 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       if (!isString(data?.id)) throw refuse("invalid_response", undefined, 200);
       return { id: data.id };
     },
-    async installUrl() {
+    async installUrl(byAccountId) {
       const origin = getRomeCloudOrigin();
       if (!origin) throw refuse("not_enrolled", undefined, 0);
       const data = (await romeCloudRequest(
-        { url: new URL("/api/instance/discord/install-url", origin), method: "POST", fetchImpl },
+        {
+          url: new URL("/api/instance/discord/install-url", origin),
+          method: "POST",
+          fetchImpl,
+          ...(byAccountId ? { body: { byAccountId } } : {}),
+        },
         refuse,
       )) as { url?: unknown } | null;
       if (!isString(data?.url) || !data.url.startsWith("https://discord.com/")) {

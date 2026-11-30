@@ -10,6 +10,9 @@ export interface DiscordAppRoutesDeps {
   cloud: DiscordAppCloud;
   /** The name of the person a Discord account belongs to. */
   nameOf: (userId: string) => Promise<string | undefined>;
+  /** The Rome Cloud account of the person this request runs for, when they
+   *  have one. Rome Cloud lets only that account finish adding the bot. */
+  requester: () => Promise<string | undefined>;
 }
 
 function refusal(error: unknown) {
@@ -66,7 +69,7 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
     try {
-      return c.json({ url: await deps.cloud.installUrl() });
+      return c.json({ url: await deps.cloud.installUrl(await deps.requester()) });
     } catch (error) {
       const { body, status } = refusal(error);
       return c.json(body, status);
