@@ -160,7 +160,7 @@ export class TraceArchivesRepository {
     return { ...result, durationMs: performance.now() - start };
   }
 
-  quietState(now: Date) {
+  quietState() {
     const latest = this.sqlite
       .prepare(
         `SELECT max(at) AS at FROM (
@@ -168,12 +168,8 @@ export class TraceArchivesRepository {
           UNION ALL SELECT max(said_at) FROM chat_messages)`,
       )
       .get(...TRACE_ACTIVITY_ROLES) as { at: number | null };
-    const due = this.sqlite
-      .prepare("SELECT 1 FROM routines WHERE enabled = 1 AND next_run_at <= ? LIMIT 1")
-      .get(Math.floor(now.getTime() / 1000) + 600);
     return {
       lastActivityAt: latest.at === null ? null : latest.at * 1000,
-      routineDue: Boolean(due),
     };
   }
 }

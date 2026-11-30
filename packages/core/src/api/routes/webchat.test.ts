@@ -9306,7 +9306,6 @@ describe("Webchat API", () => {
         now: new Date("2026-10-25T03:00:00Z"),
         timezone: "UTC",
         lastActivityAt: Date.parse("2026-10-25T02:00:00Z"),
-        routineDue: false,
       };
       expect(canVacuumTraces({ ...guards, turnRunning: runtime.hasActiveTurns() })).toBe(false);
       stream.finished = true;

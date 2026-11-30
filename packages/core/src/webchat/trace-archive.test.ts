@@ -175,7 +175,7 @@ describe("trace archives (real SQLite and worker)", () => {
     expect(await webchat.getTraceArchivedSessionIds(["child"], sessionTraceCutoff(now))).toEqual(
       [],
     );
-    expect(repo.quietState(now).lastActivityAt).toBe(recent * 1000);
+    expect(repo.quietState().lastActivityAt).toBe(recent * 1000);
 
     seed("solo");
     const data = await exportOnly("solo");

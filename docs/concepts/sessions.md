@@ -215,7 +215,7 @@ Deleting a chat, project, or instance keeps its archives. Rome Cloud removes an 
 Restore is separate from this window.
 
 Archive passes start ten minutes after boot and repeat daily. Pruning yields between byte-capped batches.
-Database compaction requires substantial free pages, a quiet 02:00–06:00 guardian-local window, no running turn or imminent routine, and enough disk for a copy.
+Database compaction requires substantial free pages, a quiet 02:00–06:00 guardian-local window, no running turn or archive pass, and enough disk for a copy.
 Compaction never runs at boot.
 
 ## Event

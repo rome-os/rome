@@ -15,7 +15,6 @@ export interface VacuumGuards {
   timezone: string;
   turnRunning: boolean;
   lastActivityAt: number | null;
-  routineDue: boolean;
 }
 
 export function canVacuumTraces(g: VacuumGuards): boolean {
@@ -34,7 +33,6 @@ export function canVacuumTraces(g: VacuumGuards): boolean {
     hour >= 2 &&
     hour < 6 &&
     !g.turnRunning &&
-    !g.routineDue &&
     (g.lastActivityAt === null || g.now.getTime() - g.lastActivityAt >= 30 * 60_000) &&
     g.freeDisk >= 2 * live + GiB
   );
@@ -55,7 +53,7 @@ export function vacuumTraceDatabase(
   if (
     !canVacuumTraces({
       ...options,
-      ...repo.quietState(now),
+      ...repo.quietState(),
       now,
       pageSize,
       pageCount,
