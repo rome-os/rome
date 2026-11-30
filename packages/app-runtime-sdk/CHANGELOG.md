@@ -1,5 +1,13 @@
 # @rome-os/app-runtime
 
+## [0.11.9](https://github.com/rome-os/rome/compare/app-runtime-v0.11.8...app-runtime-v0.11.9) (2026-11-30)
+
+
+### Features
+
+* **app-runtime:** deprecate the channel-message hook and count its uses ([#2904](https://github.com/rome-os/rome/issues/2904)) ([aace30f](https://github.com/rome-os/rome/commit/aace30fa794ddd95857c8f544cbed585691b686c))
+* **webchat:** archive idle traces before pruning heavy blocks ([#1364](https://github.com/rome-os/rome/issues/1364)) ([4bfbcd3](https://github.com/rome-os/rome/commit/4bfbcd3ae5d6b7dcdbea92941e2944308026226b))
+
 ## [0.11.8](https://github.com/rome-os/rome/compare/app-runtime-v0.11.7...app-runtime-v0.11.8) (2026-11-29)
 
 
