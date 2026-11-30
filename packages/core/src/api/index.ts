@@ -146,7 +146,7 @@ export function buildApp(
 
   // Internal dashboard/app routes — mounted under /api. The entry step below
   // asks who may enter once, so no route here asks again
-  // (docs/architecture/access-control.md#entry).
+  // (docs/design/access.md).
   const api = new Hono();
 
   // Dynamic API responses are mutable single-tenant state; default them to

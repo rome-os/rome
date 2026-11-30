@@ -1,5 +1,5 @@
 // The table behind codes that add an account to a person. Vocabulary:
-// docs/domains/identity.md#account-code.
+// docs/design/identity.md.
 
 import { and, eq, isNull } from "drizzle-orm";
 import type { DrizzleDb } from "../db/index.js";

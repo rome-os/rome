@@ -152,7 +152,7 @@ export const dismissedAccounts = sqliteTable(
 );
 
 /**
- * The persons Rome knows, one row each (docs/domains/identity.md#person).
+ * The persons Rome knows, one row each (docs/design/identity.md).
  * Nothing here knows who is a member.
  */
 export const identities = sqliteTable("identities", {
@@ -163,7 +163,7 @@ export const identities = sqliteTable("identities", {
 });
 
 /**
- * Which person each account belongs to (docs/domains/identity.md#account).
+ * Which person each account belongs to (docs/design/identity.md).
  * Keyed by the account, so one account belongs to at most one person.
  */
 export const identityAccounts = sqliteTable(
@@ -183,7 +183,7 @@ export const identityAccounts = sqliteTable(
 );
 
 /**
- * Open codes for adding an account to a person (docs/domains/identity.md#account-code).
+ * Open codes for adding an account to a person (docs/design/identity.md).
  * Keyed by a hash of the code, never the code. One row per person: a new code
  * replaces the earlier one, and deleting the person deletes their row.
  */
@@ -202,7 +202,7 @@ export const accountCodes = sqliteTable(
 );
 
 /**
- * The members: each person with a role in this Rome (docs/domains/access.md#member).
+ * The members: each person with a role in this Rome (docs/design/access.md).
  * Deleting the person deletes their row. The partial unique index holds the
  * Rome to one guardian.
  */
@@ -1552,7 +1552,7 @@ export const connectionGrants = sqliteTable(
   "connection_grants",
   {
     // The connection that holds the grant. A connection holds exactly one.
-    // Vocabulary: docs/domains/connections.md#grant.
+    // Vocabulary: docs/design/connections.md.
     custody: text("custody").primaryKey(),
     state: text("state").notNull(), // unauthorized | authorized | degraded
     credential: text("credential", { mode: "json" }), // PersistedCredential | null
@@ -1571,7 +1571,7 @@ export const connectionGrants = sqliteTable(
     // At most one connection reaches an account at a time, across every kind of
     // connection on its platform. A broken (degraded) grant still counts, so a
     // broken connection keeps its account. Vocabulary:
-    // docs/domains/connections.md#connection.
+    // docs/design/connections.md.
     uniqueIndex("uq_connection_grants_account")
       .on(table.platform, table.accountId)
       .where(sql`${table.accountId} IS NOT NULL AND ${table.state} != 'unauthorized'`),
@@ -1719,7 +1719,7 @@ export const personalDataIngests = sqliteTable(
 // Device connections: what each of the guardian's devices lets Agents reach
 // live over rome-node, one row per device and capability, as the device last
 // reported it. Holds nothing of personal data or sync. Concept:
-// docs/domains/connections.md#device-connection. All access goes through
+// docs/design/connections.md. All access goes through
 // packages/core/src/connections/device/repository.ts.
 export const deviceConnections = sqliteTable(
   "device_connections",

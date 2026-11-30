@@ -87,11 +87,11 @@ Apps consume three supported packages published under the `@rome-os/` scope: `@r
 
 ## Caller identity
 
-The caller is the request identity an app observes: the [guardian](access.md#guardian), a [visitor](access.md#visitor), or anonymous. The host resolves it before an app handler runs and hands the same shape to server code and web code.
+The caller is the request identity an app observes: the [guardian](../design/access.md), a [visitor](../design/access.md), or anonymous. The host resolves it before an app handler runs and hands the same shape to server code and web code.
 
 **Contracts:**
 
-- The host derives the caller from primary session material and strips identity headers arriving from outside before a handler runs — an external caller cannot forge an identity ([access control](../architecture/access-control.md)).
+- The host derives the caller from primary session material and strips identity headers arriving from outside before a handler runs — an external caller cannot forge an identity ([access control](../design/access.md)).
 - The platform gates access at the edge regardless of what the app does with the caller. In-app checks refine the platform gate, never replace it.
 - The web-side caller is advisory, for UI gating only. Enforcement lives server-side.
 - The SDKs ship the standard visitor gate, so apps do not re-implement it. An anonymous caller receives the wire-stable `visitor_auth_required` error, and app frontends key on that code to start visitor sign-in.
@@ -105,7 +105,7 @@ The caller is the request identity an app observes: the [guardian](access.md#gua
 
 ## Connection access
 
-An app uses an existing [Connection](../domains/connections.md#connection) through
+An app uses an existing [Connection](../design/connections.md) through
 `ctx.connections`. Core brokers the call. The app never receives the provider
 credential, client, or unrestricted transport. Provider grants say what the guardian
 has let Rome access. App access says which installed app may use one granted

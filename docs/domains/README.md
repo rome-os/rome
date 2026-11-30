@@ -2,18 +2,18 @@
 
 The language Rome's code, docs and dashboard share for chats, accounts, agents, connections and persons, written with the guardian as the domain expert. It follows Domain-Driven Design: the language is split into contexts, each answering one question, and inside a context every word has one meaning. The code carries the same words, so a reader of the code reads the model.
 
-This folder is the source of truth for what these words mean. Other docs link here instead of defining them again, and [`concepts/`](../concepts/index.md) holds the terms that lie outside these contexts.
+This folder, with the docs in [`../design/`](../design/template.md) that the table below names, is the source of truth for what these words mean. Other docs link here instead of defining them again, and [`concepts/`](../concepts/index.md) holds the terms that lie outside these contexts.
 
 ## Contexts
 
 | Context | Its question | File |
 |---|---|---|
 | **Chats** | Who said what, where, and as whom | [chats.md](chats.md) |
-| **Connections** | What access Rome has to which external account | [connections.md](connections.md) |
+| **Connections** | What access Rome has to which external account | [../design/connections.md](../design/connections.md) |
 | **Participation** | When an agent takes part in a chat, what wakes it, what it reads, and where it speaks | [participation.md](participation.md) |
 | **Agents** | What an agent is and how it runs | [agents.md](agents.md) |
-| **Identity** | Which person an account belongs to, and which accounts are a person's | [identity.md](identity.md) |
-| **Access** | Who has a role in this Rome, and which | [access.md](access.md) |
+| **Identity** | Which person an account belongs to, and which accounts are a person's | [../design/identity.md](../design/identity.md) |
+| **Access** | Who has a role in this Rome, and which | [../design/access.md](../design/access.md) |
 
 ```mermaid
 flowchart LR
@@ -30,7 +30,7 @@ flowchart LR
 
 Connections carry messages between chats and Rome. Participation sits between Chats and Agents: it reads the chat's record, speaks back into it, and starts an agent's turn. The dashed line is the link the guardian sets on a [connected account](chats.md#connected-account) after connecting it, as a separate step: which agent speaks through it. An account may have none. Chats follows the definitions of Connections and Agents and changes neither, and Connections never names an agent. Connections and Agents do not depend on each other.
 
-Who is behind an account is [Identity](identity.md)'s answer, and which role that person has is [Access](access.md)'s. Neither decides what happens to a message. Connections and Identity do not depend on each other, so a disconnect takes no account from anyone.
+Who is behind an account is [Identity](../design/identity.md)'s answer, and which role that person has is [Access](../design/access.md)'s. Neither decides what happens to a message. Connections and Identity do not depend on each other, so a disconnect takes no account from anyone.
 
 The code in `@rome/core` is split into more contexts than these, one folder each under `packages/core/src`. Each folder's `README.md` says what it owns, such as [`chats/README.md`](../../packages/core/src/chats/README.md).
 
@@ -61,7 +61,7 @@ The language is the model. The code holds most of it and owes the rest. A reader
 - The Assistants page sends to a place, the direct message that reaches the account. Rome does not store a message's delivery yet: a message is recorded once the platform took it, and a refused one is not recorded.
 - An assistant's chat is on one Assistants page that switches between assistants, each marked with its kind, from the moment Rome knows the assistant, and the guardian can add the page to the sidebar. Other Romes are left out.
 - What the guardian writes in an assistant's chat goes to the assistant and wakes no agent.
-- An [account code](identity.md#account-code), sent in a direct message to one of Rome's accounts, adds the account it came from to the person the code belongs to.
+- An [account code](../design/identity.md), sent in a direct message to one of Rome's accounts, adds the account it came from to the person the code belongs to.
 - Disconnecting the last of Rome's accounts on a platform takes no account from anyone.
 - The guardian can start topic chats beside the Concierge's main chat. Each follow and each task reports to one Concierge chat, and a follow's alerts and digest go to that chat.
 - The dashboard's chat list has two modes. Chat mode lists the common chats and fork chats under Projects, and Concierge mode lists the main chat, its topic chats and the task chats. The home page opens the main chat, and so does the rail's Chat entry in Concierge mode. Only a common chat or a fork chat can be forked.
@@ -88,8 +88,8 @@ The language is the model. The code holds most of it and owes the rest. A reader
 
 Diffs still owed to the model, each a change of its own:
 
-- Only [Access's steps on members](access.md#steps-rome-takes-today) read or write [Identity](identity.md) yet. The parts that work with a person move onto it one at a time.
-- Every check of who may use the dashboard still recognizes the guardian by the guardian's seat, not by the guardian's role among the [members](access.md#member).
+- Only [Access's steps on members](../design/access.md) read or write [Identity](../design/identity.md) yet. The parts that work with a person move onto it one at a time.
+- Every check of who may use the dashboard still recognizes the guardian by the guardian's seat, not by the guardian's role among the [members](../design/access.md).
 - A fix that reaches another account ends the connection and starts a new one to that account, in one step, and the dashboard says so. Today it is refused.
 - Chat replaces conversation in the dashboard, the docs and the code.
 - The per-chat agent override is removed, with a migration.

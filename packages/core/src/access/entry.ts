@@ -1,5 +1,5 @@
 // Entry: the one check every way in from outside asks before anything runs.
-// Contract: docs/architecture/access-control.md#entry.
+// Contract: docs/design/access.md.
 
 import type { SessionActor } from "./session-actor.js";
 import { type DashboardAllowList, isOnTeam, type TeamActor } from "./team.js";

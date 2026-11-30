@@ -903,7 +903,7 @@ describe("DELETE /connections/:id", () => {
 
 describe("the guardian's accounts across a disconnect", () => {
   // Whose an account is says who is who, not what Rome can reach
-  // (docs/domains/identity.md#person), so connecting again finds the guardian known.
+  // (docs/design/identity.md), so connecting again finds the guardian known.
   it.each([
     "connection",
     "grant",

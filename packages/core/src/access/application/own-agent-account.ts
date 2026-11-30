@@ -1,6 +1,6 @@
 // The account of an agent in the guardian's own Rome Cloud account is the
 // guardian's, like any other account of theirs. Vocabulary:
-// docs/domains/access.md.
+// docs/design/access.md.
 
 import { eq } from "drizzle-orm";
 import type { DrizzleDb } from "../../db/index.js";

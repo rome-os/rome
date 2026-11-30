@@ -1,4 +1,4 @@
-// Connection setup contracts. Vocabulary: docs/domains/connections.md.
+// Connection setup contracts. Vocabulary: docs/design/connections.md.
 //
 // A setup is a server-owned coroutine that walks a guardian through
 // connecting one grant of one connection kind. Builders write linear async code

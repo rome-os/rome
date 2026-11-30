@@ -1,4 +1,4 @@
-// Connection public surface. Vocabulary: docs/domains/connections.md.
+// Connection public surface. Vocabulary: docs/design/connections.md.
 // Promises, and what checks each one: ./AGENTS.md.
 
 export * from "./types.js";

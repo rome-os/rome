@@ -1,4 +1,4 @@
-// A connection is working or broken (docs/domains/connections.md). The state
+// A connection is working or broken (docs/design/connections.md). The state
 // follows its grant: broken while the platform rejects it, working again once
 // access is given again, and neither once a disconnect leaves no access.
 

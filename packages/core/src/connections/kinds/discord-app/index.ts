@@ -1,6 +1,6 @@
 // Rome's own Discord bot, hosted by Rome Cloud. Nothing in Connections imports
 // it, so leaving it out of the wiring leaves every other kind working.
-// Vocabulary: docs/domains/connections.md.
+// Vocabulary: docs/design/connections.md.
 
 import type { KindMount } from "../../kind-mount.js";
 import { createDiscordAppDescriptor, type DiscordAppDescriptorDeps } from "./descriptor.js";

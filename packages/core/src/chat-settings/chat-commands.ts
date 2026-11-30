@@ -3,7 +3,7 @@
 // platform and reports each one run. The entrance (participation/entrance.ts)
 // decides who may run one; this file decides what it does and what the answer
 // says. Vocabulary: docs/domains/chats.md#chat-rule,
-// docs/domains/connections.md#command.
+// docs/design/connections.md.
 
 import {
   type ChatSettingField,

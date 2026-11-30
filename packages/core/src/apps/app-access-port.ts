@@ -1,5 +1,5 @@
 // An app's `ctx.access`, answered by Access's application layer
-// (docs/domains/access.md).
+// (docs/design/access.md).
 
 import type { Access } from "@rome-os/app-runtime";
 import { guardianWithAccounts, memberContext } from "../access/application/members.js";

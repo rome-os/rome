@@ -1,6 +1,6 @@
 // Type checks on the message refactor's layering, checked by `tsc`: a broken
 // assertion fails the type check, and the test below only keeps the file in
-// the unit suite. Vocabulary: docs/domains/connections.md#message,
+// the unit suite. Vocabulary: docs/design/connections.md,
 // docs/domains/participation.md#addressed.
 
 import type { Attachment, ChannelMessage } from "@rome-os/app-runtime";

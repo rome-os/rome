@@ -235,7 +235,7 @@ export function withoutSessionActor<T>(fn: () => T): T {
 /**
  * Annotate-only middleware: captures session material and exposes the actor
  * ambiently for the request. Never gates: the entry step does
- * (docs/architecture/access-control.md#entry). This exists so any action run
+ * (docs/design/access.md). This exists so any action run
  * during the request is attributable without every route threading identity by
  * hand.
  */

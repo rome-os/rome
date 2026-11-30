@@ -1,4 +1,4 @@
-// A connection's grant, as a value. Vocabulary: docs/domains/connections.md#grant.
+// A connection's grant, as a value. Vocabulary: docs/design/connections.md.
 //
 // Invariants the store and tests hold:
 //  1. Runtime never reads inside `material`, only the envelope (`expiresAt`, kind).
@@ -51,7 +51,7 @@ export interface GrantRecord {
 
 /** A connection's grant as one value: everything the ledger keeps for it. A
  *  grant has no identity of its own, so every write replaces it whole.
- *  Vocabulary: docs/domains/connections.md#grant. */
+ *  Vocabulary: docs/design/connections.md. */
 export type GrantValue = Omit<GrantRecord, "custody">;
 
 /** What a connection holds when no grant fills it. */

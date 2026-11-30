@@ -1,6 +1,6 @@
 // LinkedIn: the guardian's signed-in LinkedIn, through Rome's server-side
 // browser. Nothing in Connections imports it, so leaving it out of the wiring
-// leaves every other kind working. Vocabulary: docs/domains/connections.md.
+// leaves every other kind working. Vocabulary: docs/design/connections.md.
 
 import type { KindMount } from "../../kind-mount.js";
 import { createLinkedInDescriptor, type LinkedInDescriptorDeps } from "./descriptor.js";

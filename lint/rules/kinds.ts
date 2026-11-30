@@ -3,7 +3,7 @@
 // lists, and leaving the kind out is deleting its line. A kind builds on the
 // Connections root, and nothing else in Connections, not even another kind,
 // depends on it. The layout: DEVELOPMENT.md, "Established patterns".
-// Vocabulary: docs/domains/connections.md#connection-kind.
+// Vocabulary: docs/design/connections.md.
 
 import type { Import, ImportRule, ListedCrossing } from "../import-rules.js";
 

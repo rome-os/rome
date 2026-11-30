@@ -1,5 +1,5 @@
 // The team: the people who use this Rome as the guardian does. Contract:
-// docs/concepts/access.md#team.
+// docs/design/access.md.
 
 import type { DashboardAccessState } from "./dashboard-access-state.js";
 import type { SessionActor } from "./session-actor.js";

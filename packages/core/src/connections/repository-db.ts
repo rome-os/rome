@@ -1,4 +1,4 @@
-// Drizzle-backed connections repository. Vocabulary: docs/domains/connections.md.
+// Drizzle-backed connections repository. Vocabulary: docs/design/connections.md.
 // Keeps each connection in the `connections` table and its one grant in
 // `connection_grants`, keyed by the connection. The registry contract suites
 // (registry-*.test.ts) run against this implementation.

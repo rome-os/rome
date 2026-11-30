@@ -1,5 +1,5 @@
 /**
- * The steps that hear an [account code](docs/domains/identity.md#account-code)
+ * The steps that hear an [account code](docs/design/identity.md)
  * in a message. A code Rome has seen in any message, heard live or read back
  * from a platform, is dead before anyone else is handed that message, so a
  * code is harmless wherever it is read later. What Rome has seen is all it

@@ -28,6 +28,8 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 - **A Rome has at most one guardian, and the guardian's role never ends.** No second person becomes guardian, and the guardian is never removed or made a member. Case: a request to remove the guardian is refused.
 - **Whoever was not let in stays out.** Without a role, someone has access only to an app that the guardian shared, and when Rome cannot tell who is asking, the answer is no. Case: an app shared with anyone who has the link opens that app only, never the dashboard.
 - **The last decision counts at once.** Access answers from the roles and the shares as they are when it is asked, and it keeps no earlier answer. Case: a member who was removed a minute ago is refused at their next request.
+- **Everything is closed unless someone opened it on purpose.** What is open, such as the dashboard's page and its assets, holds nothing private. Case: a new API route needs a sign-in without anyone writing a check for it, and an app can open its own webhook paths to anyone, and nothing else.
+- **Rome protects a sign-in against the usual web attacks.** It does not believe what a request says about who sent it, and it refuses a request that another website makes from a signed-in browser. Case: a page on another site that tries to open the terminal with the guardian's session is refused.
 
 ## Behavior at the edges
 

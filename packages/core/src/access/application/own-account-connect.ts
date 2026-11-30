@@ -1,5 +1,5 @@
 // A connection signed in as the guardian's own account makes that account the
-// guardian's at once, with no code. Vocabulary: docs/domains/access.md.
+// guardian's at once, with no code. Vocabulary: docs/design/access.md.
 
 import type { DrizzleTx } from "../../db/index.js";
 import { giveGuardian, memberContextWithinTx } from "./members.js";

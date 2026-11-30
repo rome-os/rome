@@ -1,4 +1,4 @@
-// Connection grant HTTP surface. Vocabulary: docs/domains/connections.md.
+// Connection grant HTTP surface. Vocabulary: docs/design/connections.md.
 //
 // Four routes for EVERY connection kind's connect setup (channels + brokered OAuth
 // alike); per-kind knowledge lives in the integration descriptor's

@@ -1,6 +1,6 @@
 # API Surface
 
-How traffic reaches the Rome backend: every external caller arrives over one HTTP listener, and every [action](../concepts/actions.md) worker calls main over one fork IPC channel. This doc owns the constraints that keep those two transports apart, and the delegation rules on the worker channel. [`access-control.md`](access-control.md) owns who an HTTP caller is and what it may reach. The cross-service protocol contracts with [Rome Cloud](../concepts/rome-cloud.md) — [instance sign-in](../concepts/rome-cloud.md#instance-sign-in) and the [OAuth handoff](../concepts/rome-cloud.md#oauth-handoff) — live on the concept.
+How traffic reaches the Rome backend: every external caller arrives over one HTTP listener, and every [action](../concepts/actions.md) worker calls main over one fork IPC channel. This doc owns the constraints that keep those two transports apart, and the delegation rules on the worker channel. [`../design/access.md`](../design/access.md) owns who an HTTP caller is and what it may reach. The cross-service protocol contracts with [Rome Cloud](../concepts/rome-cloud.md) — [instance sign-in](../concepts/rome-cloud.md#instance-sign-in) and the [OAuth handoff](../concepts/rome-cloud.md#oauth-handoff) — live on the concept.
 
 ```
 external caller ──HTTPS──► edge ──verify + proxy──► backend (one route set)
@@ -9,7 +9,7 @@ action worker ──fork IPC──► main ──spawn──► delegated worker
 
 ## HTTP surface
 
-A single server hosts every HTTP route behind the [edge](access-control.md#request-flow). Four categories share the listener: the dashboard API with its websockets, the access-gated [app surfaces](access-control.md#policies), the [public allow-list](access-control.md#request-flow), and the webhook ingress. [`access-control.md`](access-control.md) owns the per-category auth and the fail-closed default. The callers are concepts entries — [guardian](../concepts/access.md#guardian) and [visitor](../concepts/access.md#visitor).
+A single server hosts every HTTP route behind the [edge](../design/access.md). Four categories share the listener: the dashboard API with its websockets, the access-gated [app surfaces](../design/access.md), the [public allow-list](../design/access.md), and the webhook ingress. [`../design/access.md`](../design/access.md) says who may reach them, and that everything is closed unless someone opened it on purpose. The callers are concepts entries — [guardian](../design/access.md) and [visitor](../design/access.md).
 
 ### Invariants
 

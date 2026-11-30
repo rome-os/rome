@@ -4,7 +4,7 @@
 // which share these operations. Both are built from what each
 // device reports of its own registry, so core names no capability and a new
 // one needs no prompt or core change. Which device answers is the live
-// route's choice (live-route.ts). Concept: docs/domains/connections.md#device-connection.
+// route's choice (live-route.ts). Concept: docs/design/connections.md.
 
 import { runningTurn } from "../../apps/actions/agent-tool.js";
 import type { ActionRegistry } from "../../apps/actions/types.js";

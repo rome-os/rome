@@ -1,5 +1,5 @@
 // The tables behind Identity: the people Rome knows and which accounts are
-// theirs. Vocabulary: docs/domains/identity.md.
+// theirs. Vocabulary: docs/design/identity.md.
 
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";

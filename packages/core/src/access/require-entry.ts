@@ -1,5 +1,5 @@
 // The entry step: every dashboard request passes it before its route, so no
-// route asks again. Contract: docs/architecture/access-control.md#entry.
+// route asks again. Contract: docs/design/access.md.
 
 import type { Context, MiddlewareHandler } from "hono";
 import type { DashboardAccessState } from "./dashboard-access-state.js";

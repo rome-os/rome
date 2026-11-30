@@ -1,5 +1,5 @@
 // The guardian's profile: their name and background, and the name they give
-// their agent. Vocabulary: docs/domains/access.md.
+// their agent. Vocabulary: docs/design/access.md.
 
 export {
   applyAgentName,

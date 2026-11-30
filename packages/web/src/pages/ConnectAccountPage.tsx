@@ -88,7 +88,7 @@ function minutesAndSeconds(seconds: number): string {
  * The connect page (`/connect-account`), the link Rome sends a sender it does
  * not know. The guardian and every member get a code here and send it to Rome
  * from the account they want added. Vocabulary:
- * docs/domains/identity.md#account-code.
+ * docs/design/identity.md.
  */
 export default function ConnectAccountPage() {
   const { t } = useTranslation("settings");

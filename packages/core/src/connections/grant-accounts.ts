@@ -1,5 +1,5 @@
 // A grant names the account it reaches. Model:
-// docs/domains/connections.md#grant.
+// docs/design/connections.md.
 
 import { createLogger } from "../logger.js";
 import { reachedAccount } from "./connection.js";

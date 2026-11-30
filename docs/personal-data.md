@@ -2,7 +2,7 @@
 
 The personal-data store: what the guardian's devices push, what Rome keeps, and how an agent reads it. The terms are in [personal data](concepts/data.md#personal-data), and the code is in [`packages/core/src/personal-data/`](../packages/core/src/personal-data/README.md).
 
-How stored data and live reads fit together: [Device connection](domains/connections.md#device-connection).
+How stored data and live reads fit together: [Device connection](design/connections.md).
 
 ## Scope
 
@@ -21,7 +21,7 @@ A new type or source needs a core release before a device sends it, because an i
 
 ## Routes
 
-The ingest takes only `Content-Type: application/json`, and answers 415 otherwise. The data is the guardian's own, so only the guardian's signed-in session, as the iOS app sends it, writes it: the ingest, a state change and a delete. The `GET` routes also answer a [dashboard admin](concepts/access.md#dashboard-admin)'s signed-in session ([decision](adrs/a-dashboard-admin-has-the-guardians-access.md)). Any other caller gets 403: an app visitor, an app key, an anonymous caller, and a loopback caller, which an agent's shell is. Each answer is `Cache-Control: no-store`.
+The ingest takes only `Content-Type: application/json`, and answers 415 otherwise. The data is the guardian's own, so only the guardian's signed-in session, as the iOS app sends it, writes it: the ingest, a state change and a delete. The `GET` routes also answer a [dashboard admin](design/access.md)'s signed-in session ([decision](adrs/a-dashboard-admin-has-the-guardians-access.md)). Any other caller gets 403: an app visitor, an app key, an anonymous caller, and a loopback caller, which an agent's shell is. Each answer is `Cache-Control: no-store`.
 
 | Route | Does |
 | --- | --- |
@@ -95,11 +95,11 @@ Any turn may call both: past [entry](domains/participation.md#entry) nothing ask
 
 ## Live
 
-The store points to where the rest can be read. It never says how to run the device, and it never chooses the device: it asks the [connection layer](domains/connections.md#device-connection) for the connection that reads the source live for this turn. That is the device the guardian is asking from, and only that device. Without one, it is a working connection whose device says it syncs to the source and reported in the last 7 days, the install that reports the origin holding the data first. A fresh connect before the first sync reads live at once.
+The store points to where the rest can be read. It never says how to run the device, and it never chooses the device: it asks the [connection layer](design/connections.md) for the connection that reads the source live for this turn. That is the device the guardian is asking from, and only that device. Without one, it is a working connection whose device says it syncs to the source and reported in the last 7 days, the install that reports the origin holding the data first. A fresh connect before the first sync reads live at once.
 
 When the stored data does not cover a query's window, the reply's `connection` names that device connection: its id, capability as `kind`, title, device id and name, state and `lastSeenAt`. With no connection, it says `not_connected`, with the connect card's `kind` when another device names it. The pointer carries a `next` step for the Agent to take in the same reply. A `working` connection answers from the store when it is under an hour behind, and otherwise reads the gap live now, never through a check scheduled for later, since the device is often in front just after it connects while a backfill is still landing. One that cannot (`off`, `broken` or `not_connected`) answers from the stored data, and offers the connect card or says what to turn on. The step rides on the reply so it does not depend on prompt prose alone. The catalog gives each source the same pointer without the step, and lists a source no device has synced yet when a connection says it syncs to it.
 
-The agent reads the device with `system:run_on_device`, with the operation and arguments from `system:read_devices` ([device connection](domains/connections.md#device-connection)). When the device does not answer, or the connection is `off`, it answers from stored data and says how fresh it is. Live answers are never written to the store.
+The agent reads the device with `system:run_on_device`, with the operation and arguments from `system:read_devices` ([device connection](design/connections.md)). When the device does not answer, or the connection is `off`, it answers from stored data and says how fresh it is. Live answers are never written to the store.
 
 ## Query
 

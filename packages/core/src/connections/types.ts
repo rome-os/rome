@@ -1,4 +1,4 @@
-// Connection caller and builder contracts. Vocabulary: docs/domains/connections.md.
+// Connection caller and builder contracts. Vocabulary: docs/design/connections.md.
 //
 // The runtime never inspects the contents of a credential's `material` (only
 // the `expiresAt` envelope).
@@ -305,7 +305,7 @@ export type CapabilityStatus =
 /**
  * Whether the platform accepts the connection's grant. A broken connection
  * keeps its account and that account's agent until the guardian gives access
- * again (docs/domains/connections.md).
+ * again (docs/design/connections.md).
  */
 export type ConnectionState = "working" | "broken";
 
@@ -415,7 +415,7 @@ export interface Talker extends TalkFeatures {
    * `deliver` from a receive loop never makes the loop wait on recording.
    * Either way `deliver` returns at once, and awaiting the promise never
    * holds up the next `deliver`: the order is the order of the calls
-   * (docs/domains/connections.md#message).
+   * (docs/design/connections.md).
    */
   start(deliver: (msg: Message) => void | Promise<void>, fault: (err: StreamFault) => void): void;
   /** Contract: a Talker that sets this tells its platform it has a message
@@ -489,7 +489,7 @@ export interface ConnectionDescriptor {
     profile?: ProfileRecord,
   ): import("@rome/api-types/app-connection-access").AppAccessProviderGuidance;
   /** How the guardian gives access. A connection holds one grant
-   *  (docs/domains/connections.md#grant). */
+   *  (docs/design/connections.md). */
   auth: AuthScheme;
   /** Revive a grant's stored opaque profile record: re-parse it with this
    *  connection kind's own schema, then map it through the connection kind's pure display
@@ -539,7 +539,7 @@ export interface ConnectionDescriptor {
    *  The ledger stores it on the grant with the account's platform. Grant
    *  refuses an account another live grant reaches on that platform, whatever
    *  its connection kind, and a fix that reaches another account
-   *  (docs/domains/connections.md#connection). A connection kind that leaves it
+   *  (docs/design/connections.md). A connection kind that leaves it
    *  unset, or a profile it answers null for, is never refused. */
   accountIdOf?(profile: ProfileRecord): string | null;
   /** The kind of link an agent has to this kind's accounts: `own_account` for

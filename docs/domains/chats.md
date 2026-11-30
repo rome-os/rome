@@ -1,6 +1,6 @@
 # Chats
 
-Who said what, where, and as whom. Chats follows the definitions in [Connections](connections.md) and [Agents](agents.md) and changes neither. What happens when an agent is woken by a chat is in [Participation](participation.md).
+Who said what, where, and as whom. Chats follows the definitions in [Connections](../design/connections.md) and [Agents](agents.md) and changes neither. What happens when an agent is woken by a chat is in [Participation](participation.md).
 
 ## Chat
 
@@ -298,7 +298,7 @@ One thing a participant said or did in a chat.
 
 - Every message goes one way: to Rome or from Rome.
 - A message that reaches Rome is recorded in its chat before anything acts on it, whether or not an agent is woken by it. A platform delivering the same message again records nothing new.
-- An [account code](identity.md#account-code) Rome sees in any message, heard live or read back from the platform or from a copy Rome keeps of it, is dead before anyone else is handed that message, so a code is harmless wherever it is read later. Only a direct message to an [own account](#own-account) of Rome's whose whole text is the code redeems it: that message is not recorded, no agent or app hears it, and Rome answers there without repeating the code. Every other code is voided and Rome says nothing. A message that is a code alone in a shared chat on an own account is not recorded either. Every other message with a code in it is heard as an ordinary message. A message typed into a dashboard chat redeems nothing: its codes are voided before it is recorded.
+- An [account code](../design/identity.md) Rome sees in any message, heard live or read back from the platform or from a copy Rome keeps of it, is dead before anyone else is handed that message, so a code is harmless wherever it is read later. Only a direct message to an [own account](#own-account) of Rome's whose whole text is the code redeems it: that message is not recorded, no agent or app hears it, and Rome answers there without repeating the code. Every other code is voided and Rome says nothing. A message that is a code alone in a shared chat on an own account is not recorded either. Every other message with a code in it is heard as an ordinary message. A message typed into a dashboard chat redeems nothing: its codes are voided before it is recorded.
 - A message is made of text, attachments and [widgets](#widget).
 - Every message reads as plain text, so any person on any platform, and any agent, can follow the chat. A widget brings its own plain-text line.
 - Acting on a widget that asks something is a message of its own, from whoever did it, in the place the widget is in. It says what they meant, such as answering Q3, approving or picking a place, not how they did it: a button on one platform may be a typed reply on another. Without it, someone reading the chat later could not tell what was chosen.
@@ -419,7 +419,7 @@ A participant's identity on a platform. A colleague's Feishu identity is an acco
 
 ## Connected account
 
-One of Rome's accounts as Chats sees it: an [account](#account) Rome holds, or held, a [connection](connections.md#connection) to that lets Rome chat as it. The agent that speaks through it is its kind of connection's ([Account](#account)).
+One of Rome's accounts as Chats sees it: an [account](#account) Rome holds, or held, a [connection](../design/connections.md) to that lets Rome chat as it. The agent that speaks through it is its kind of connection's ([Account](#account)).
 
 - A connected account has the identity of its account, platform and the platform's own id, and no other.
 - It starts when a connection to the account is first connected. Disconnecting takes away Rome's reach, not the connected account: Rome does not hear or speak through the account until it is connected again, and connecting the same account again finds the same connected account.

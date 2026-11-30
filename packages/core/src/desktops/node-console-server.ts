@@ -1,6 +1,6 @@
 // Dashboard console of the local rome-node daemon at `/ws/node`. Each socket gets one bridge
 // from @rome-os/node-core/client, which forwards the observation methods to the daemon unchanged.
-// Upgrades skip the edge probe like `/ws/terminal`: docs/architecture/access-control.md.
+// Upgrades skip the edge probe like `/ws/terminal`: docs/design/access.md.
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import {

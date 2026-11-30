@@ -1,4 +1,4 @@
-// Connection lifecycle registry. Vocabulary: docs/domains/connections.md.
+// Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
 import type { DrizzleTx } from "../db/index.js";
 import { KeyedMutex } from "../lib/keyed-mutex.js";
@@ -475,7 +475,7 @@ export class ConnectionRegistry {
     // A connection's account never changes. A grant that reaches another
     // account than the one `conn` reaches ends `conn` and starts a new
     // connection to that account, in the same transaction
-    // (docs/domains/connections.md).
+    // (docs/design/connections.md).
     let ending: ConnectionImpl | undefined;
     if (registered && account && conn) {
       const held = (await this.store.grantOf(conn.id)) ?? NO_GRANT;

@@ -88,10 +88,10 @@ The words a turn was asked, plus what Rome adds about where the turn stands: whe
 
 ## Model provider account
 
-Whose subscription an agent's turns run under: the guardian's Codex (ChatGPT) account today. A [login](#model-provider-login) says how Rome reaches it. Rome never acts or chats as this account, so it is not a [connection](connections.md#connection) and has no connected account. Rome credits lead to no account at all.
+Whose subscription an agent's turns run under: the guardian's Codex (ChatGPT) account today. A [login](#model-provider-login) says how Rome reaches it. Rome never acts or chats as this account, so it is not a [connection](../design/connections.md) and has no connected account. Rome credits lead to no account at all.
 
-- The guardian **authorizes** Rome to run models under the account, in a browser or by entering a device code, may **cancel** an authorization still in progress, and **revokes** it to take it back. Signing in to Rome is a different act ([Connections](connections.md#connection)) and never authorizes an account.
-- The account is unauthorized, authorizing or authorized. An authorized account can be **expired**, as a [grant](connections.md#grant) can, when the provider stops accepting it. Authorizing again fixes it.
+- The guardian **authorizes** Rome to run models under the account, in a browser or by entering a device code, may **cancel** an authorization still in progress, and **revokes** it to take it back. Signing in to Rome is a different act ([Connections](../design/connections.md)) and never authorizes an account.
+- The account is unauthorized, authorizing or authorized. An authorized account can be **expired**, as a [grant](../design/connections.md) can, when the provider stops accepting it. Authorizing again fixes it.
 - The account reports its own status ([Model provider account status](#model-provider-account-status)), with the usage it read it off. Rome reads the report and derives nothing from it.
 - The account also reports what the provider lets it do: the models its plan withholds, when the provider withholds some, and whether the provider limits its usage, as a subscription is and a billed account is not. Rome keeps no table of plans.
 - A turn the provider refuses, for the credential or for usage, is learned by the provider's adapter, which tells its own account. The account shows it in its next report and holds a usage refusal until its end or until a later usage read shows capacity, since the provider's usage lags the turn it refused. Nothing else in Rome relays it.

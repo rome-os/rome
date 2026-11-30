@@ -1,6 +1,6 @@
 // The dashboard chat as a channel. It is Rome's own chat behind the guardian's
 // sign-in, not a connection: no access to an external account was given, so
-// no Connection backs it (docs/domains/connections.md#connection). Rome serves
+// no Connection backs it (docs/design/connections.md). Rome serves
 // its ports itself, in-process. Channel contract: channel.ts.
 
 import { AsyncLocalStorage } from "node:async_hooks";

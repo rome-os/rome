@@ -1,7 +1,7 @@
 // Which device connection answers a live read for a turn, and in what state.
 // The one place that chooses a device: a device run and the personal-data
 // pointer both ask here, so neither reads the device table. Concept:
-// docs/domains/connections.md#device-connection.
+// docs/design/connections.md.
 
 import type { ThreadContext } from "@rome-os/app-runtime";
 import type { DeviceConnection, DeviceConnectionsRepository } from "./repository.js";
