@@ -1,3 +1,4 @@
+import { ConnectionAppAccess } from "@/components/connections/ConnectionAppAccess";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { StatusIndicator } from "@/lib/connection-status";
 import { DetailPane } from "@/components/connections/detail-pane";
@@ -79,6 +80,11 @@ export function ConnectionDetailBody({
         );
       })}
       <AccountControls card={card} onRefresh={onRefresh} onOpenAccount={onOpenAccount} />
+      {card.slots.map((slot) =>
+        slot.connectionId ? (
+          <ConnectionAppAccess key={slot.connectionId} connectionId={slot.connectionId} />
+        ) : null,
+      )}
       {chatRuleSlots.map((slot) => (
         <ConnectionChatRules
           key={slot.connectionId}
@@ -89,7 +95,6 @@ export function ConnectionDetailBody({
     </div>
   );
 
-  // A single-slot connection renders its slot bare — the dialog is the card.
   return card.slots.length === 1 ? <SoleSlotScope>{body}</SoleSlotScope> : body;
 }
 

@@ -87,8 +87,13 @@ When bound to a loopback address (default: 127.0.0.1), local loopback access is
 passwordless until you set a custom password inside the Web UI (persisted as an scrypt
 hash in <config dir>/web-auth.json) or via ROME_NODE_UI_PASSWORD.
 When bound to a non-loopback address (such as --host 0.0.0.0 in Docker) with no
-password configured, a one-time setup token is printed to stderr on startup and must
-be used in the Web UI to set the first password.
+password configured, open the Web UI within 10 minutes of startup to set the first
+password. If the window expires, restart the server to reopen it or set
+ROME_NODE_UI_PASSWORD and restart.
+
+First-run setup accepts localhost, .localhost names, and IP addresses by default
+to block DNS rebinding. For a custom domain behind a reverse proxy, list the domain
+in ROME_NODE_UI_SETUP_HOSTS.
 
 Web UI static assets are prebuilt in the official Docker image (ghcr.io/rome-os/rome-node)
 and available in a monorepo checkout after building @rome-os/node-web. The standalone
@@ -105,7 +110,8 @@ Options:
 Environment:
   ROME_NODE_CONFIG_DIR      Configuration directory for credentials, web settings, and audit log.
   ROME_NODE_UI_PASSWORD     Optional password for the Web UI (overrides any UI-managed password
-                            and skips the one-time setup token on non-loopback binds).
+                            and skips first-run browser setup).
+  ROME_NODE_UI_SETUP_HOSTS  Comma-separated custom hostnames allowed during first-run setup.
   ROME_NODE_WEB_ASSETS_DIR  Directory containing the built Web UI assets.
 
 Example:
@@ -212,6 +218,12 @@ Computer actions:
   system.info  No arguments. Returns name, platform, and actions.
   exec         Run a program on the target computer.
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
+
+On a Mac with Window Control:
+  computer.request_access  Request local approval or reopen the approved permission guide.
+  computer.status          Read the current state. Pass {requestId} to follow one request.
+  computer.windows         List windows after the request reaches authorized.
+  computer.bind            Bind a window by its numeric ID after authorization.
 
 exec arguments:
   command      Required nonempty executable name or path.

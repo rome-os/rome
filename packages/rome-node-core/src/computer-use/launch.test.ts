@@ -1,8 +1,8 @@
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
-import { launchPermissionSetup } from "../host.js";
+import { createHelperPermissionCache, launchPermissionSetup, stagedHelperPath } from "../host.js";
 
 let root: string;
 let appPath: string;
@@ -140,4 +140,72 @@ it("rejects an unsigned helper by default", async () => {
     code: "invalid_helper_bundle",
   });
   expect(launcher).not.toHaveBeenCalled();
+});
+
+it("rejects a staged path redirected after discovery, even to a valid helper", async () => {
+  rs.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", root);
+  try {
+    const staged = stagedHelperPath(root);
+    await mkdir(dirname(staged), { recursive: true });
+    await symlink(appPath, staged, "junction");
+    const launcher = rs.fn();
+    await expect(
+      launchPermissionSetup({ appPath: staged, verifyBundle: () => {}, launcher }),
+    ).rejects.toMatchObject({ code: "invalid_helper_bundle" });
+    expect(launcher).not.toHaveBeenCalled();
+  } finally {
+    rs.unstubAllEnvs();
+  }
+});
+
+it("coalesces by path and retains raw results and their completion times", async () => {
+  let now = 0;
+  let resolveProbe!: (value: boolean | undefined) => void;
+  const pending = new Promise<boolean | undefined>((resolve) => {
+    resolveProbe = resolve;
+  });
+  const probe = rs.fn(async (): Promise<boolean | undefined> => false).mockReturnValueOnce(pending);
+  const cache = createHelperPermissionCache({ probe, now: () => now });
+  const check = cache.check(appPath);
+  const forced = cache.check(appPath, { force: true });
+  expect(forced).toBe(check);
+  expect(cache.peek(appPath)).toBeUndefined();
+  const otherPath = join(root, "another.app");
+  await expect(cache.check(otherPath)).resolves.toBe(false);
+  now = 100;
+  resolveProbe(undefined);
+  await expect(check).resolves.toBeUndefined();
+  expect(cache.peek(appPath)).toEqual({ result: undefined, checkedAt: 100 });
+  expect(cache.peek(otherPath)).toEqual({ result: false, checkedAt: 0 });
+  await expect(cache.check(appPath)).resolves.toBeUndefined();
+  expect(probe.mock.calls).toEqual([[appPath], [otherPath]]);
+});
+
+it.each([
+  "path",
+  "all",
+] as const)("ignores superseded probes after %s invalidation", async (scope) => {
+  let resolveOldProbe!: (value: boolean) => void;
+  const oldProbe = new Promise<boolean>((resolve) => {
+    resolveOldProbe = resolve;
+  });
+  const probe = rs.fn(async () => false).mockReturnValueOnce(oldProbe);
+  const cache = createHelperPermissionCache({ probe });
+  const listener = rs.fn();
+  const unsubscribe = cache.onChange(listener);
+  const stale = cache.check(appPath);
+  await Promise.resolve();
+  const otherPath = join(root, "another.app");
+  await cache.check(otherPath);
+  cache.invalidate(scope === "path" ? appPath : undefined);
+  expect(cache.peek(appPath)).toBeUndefined();
+  expect(cache.peek(otherPath)?.result).toBe(scope === "path" ? false : undefined);
+  await expect(cache.check(appPath)).resolves.toBe(false);
+  resolveOldProbe(true);
+  await expect(stale).resolves.toBe(true);
+  expect(cache.peek(appPath)?.result).toBe(false);
+  expect(listener).toHaveBeenCalledTimes(3);
+  unsubscribe();
+  cache.invalidate();
+  expect(listener).toHaveBeenCalledTimes(3);
 });

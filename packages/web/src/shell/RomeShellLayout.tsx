@@ -37,8 +37,15 @@ import { RailLabelsContext } from "./sidebar-shared";
 import { ThisComputerButton } from "./ThisComputerButton";
 import { UpgradeIndicator } from "./UpgradeIndicator";
 import { useChatPeek } from "./use-chat-peek";
-import { SUPPORTED_LANGUAGES } from "@/i18n";
-import { saveSetting } from "@/lib/chat-api";
+import i18n, {
+  clearExplicitAppLanguage,
+  getExplicitAppLanguage,
+  isSupportedLanguage,
+  normalizeDetectedLanguage,
+  onAppLanguageSelected,
+  type SupportedLanguage,
+} from "@/i18n";
+import { saveSettings } from "@/lib/chat-api";
 import { openChatSearch } from "@/lib/chat-search-events";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useDashboardActivity } from "@/hooks/use-dashboard-activity";
@@ -52,12 +59,13 @@ import { isChatPath, MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { useConciergeChat } from "@/hooks/use-concierge";
 import { useChatListFollowsRoute, useChatListModeForShell } from "@/hooks/use-chat-list-mode";
 import { newChatTarget } from "@/lib/chat-list-mode";
-import { isElectronShell } from "@/lib/electron-shell";
+import { isElectronShell, syncDesktopLocale } from "@/lib/electron-shell";
 import { routeTitle } from "@/lib/page-title";
 import { isApplePlatform } from "@/lib/platform";
 import { readStored, writeStored } from "@/lib/stored-preference";
 
 const GUARDIAN_LANGUAGE_SETTING_KEY = "guardianLanguage";
+const GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY = "guardianLanguageSource";
 const SIDEBAR_COLLAPSED_KEY = "rome-sidebar-collapsed";
 const RAIL_NAMES_KEY = "rome-sidebar-names";
 /** The rail's width in rem: names beside the icons, or icons alone. */
@@ -70,9 +78,6 @@ const CHATS_REM = 16;
 const EDGE_SNAP_PX = 24;
 /** Travel under which a press on the edge counts as a click. */
 const EDGE_CLICK_PX = 3;
-
-const isSupportedLanguage = (lng: string | undefined): lng is string =>
-  !!lng && (SUPPORTED_LANGUAGES as readonly string[]).includes(lng);
 
 function readSidebarCollapsed(): boolean {
   return readStored(SIDEBAR_COLLAPSED_KEY) === "1";
@@ -90,7 +95,7 @@ function sidebarShortcutForPlatform(): string {
 }
 
 export function RomeShellLayout() {
-  const { t, i18n } = useTranslation("common");
+  const { t } = useTranslation("common");
   // The chat list can be unmounted on phones and collapsed desktops.
   // Keep identity updates subscribed even when that list is absent.
   const invalidateSettings = useInvalidateSettings();
@@ -247,43 +252,73 @@ export function RomeShellLayout() {
     setChatListOpen(false);
   }, [location.key]);
 
-  // Keep the dashboard language and the backend `guardianLanguage` setting in
-  // sync so server-generated channel notices (e.g. the "no AI tool configured"
-  // nudge) match what the guardian sees here.
-  //
-  // Backend is the cross-device source of truth: i18n only reads localStorage,
-  // so a fresh browser/device falls back to `en`. We hydrate the UI from the
-  // stored setting once on load, then persist *only* on explicit user changes.
-  // We never write on mount — doing so would clobber a preference set on another
-  // device with this browser's localStorage fallback.
-  const { data: settings, isSuccess: settingsLoaded } = useSettings();
-  const hydratedRef = useRef(false);
+  // The account language also controls server-generated channel notices.
+  const { data: settings, isSuccess: settingsLoaded, refetch: refetchSettings } = useSettings();
+  const languageWrite = useRef<Promise<void> | null>(null);
+  const storedLanguage = settings?.[GUARDIAN_LANGUAGE_SETTING_KEY];
+  const accountLanguage = typeof storedLanguage === "string" ? storedLanguage.trim() : "";
+  const accountSource = settings?.[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
+  const persistLanguage = useCallback(
+    (language: SupportedLanguage, source: "explicit" | "auto") => {
+      // A delayed backfill or earlier click must finish before the latest choice is saved.
+      const write = (languageWrite.current ?? Promise.resolve()).then(async () => {
+        const saved = await saveSettings({
+          [GUARDIAN_LANGUAGE_SETTING_KEY]: language,
+          [GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY]: source,
+        }).catch(() => false);
+        if (
+          saved &&
+          languageWrite.current === write &&
+          source === "explicit" &&
+          getExplicitAppLanguage() === language
+        ) {
+          clearExplicitAppLanguage();
+        }
+        try {
+          if (saved) await refetchSettings();
+        } finally {
+          if (languageWrite.current === write) languageWrite.current = null;
+        }
+      });
+      languageWrite.current = write;
+    },
+    [refetchSettings],
+  );
 
   useEffect(() => {
-    if (hydratedRef.current || !settingsLoaded || !settings) return;
-    hydratedRef.current = true;
-    const stored = settings[GUARDIAN_LANGUAGE_SETTING_KEY];
-    if (typeof stored === "string" && isSupportedLanguage(stored)) {
-      // Backend has a preference — it's the source of truth, so hydrate the UI
-      // from it (never overwrite it on mount).
-      if (stored !== i18n.resolvedLanguage) void i18n.changeLanguage(stored);
-    } else if (!Object.prototype.hasOwnProperty.call(settings, GUARDIAN_LANGUAGE_SETTING_KEY)) {
-      // No stored preference yet — backfill once from the current UI language so
-      // external-channel notices match without waiting for an explicit toggle.
-      // Safe: only writes when the backend row is absent, so it can't clobber a
-      // preference set on another device.
-      const current = i18n.resolvedLanguage ?? i18n.language;
-      if (isSupportedLanguage(current)) void saveSetting(GUARDIAN_LANGUAGE_SETTING_KEY, current);
+    if (!settingsLoaded || languageWrite.current) return;
+    const explicitLocal = getExplicitAppLanguage();
+    const useLocal = explicitLocal && (!accountLanguage || accountSource !== "explicit");
+    const language = useLocal ? explicitLocal : accountLanguage;
+    if (isSupportedLanguage(language) && language !== i18n.resolvedLanguage) {
+      void i18n.changeLanguage(language);
     }
-  }, [settings, settingsLoaded, i18n]);
+    if (useLocal) {
+      void syncDesktopLocale(explicitLocal);
+      persistLanguage(explicitLocal, "explicit");
+    } else if (accountLanguage && accountSource === "explicit") {
+      clearExplicitAppLanguage();
+      void syncDesktopLocale(accountLanguage);
+    } else if (accountLanguage && accountSource !== "auto") {
+      const detected =
+        typeof navigator !== "undefined"
+          ? normalizeDetectedLanguage(navigator.language)
+          : undefined;
+      void syncDesktopLocale(accountLanguage === detected ? null : accountLanguage);
+    } else {
+      void syncDesktopLocale(null);
+      const current = i18n.resolvedLanguage ?? i18n.language;
+      if (!accountLanguage && isSupportedLanguage(current)) {
+        persistLanguage(current, "auto");
+      }
+    }
+  }, [settingsLoaded, accountLanguage, accountSource, persistLanguage]);
 
   useEffect(() => {
-    const persist = (lng: string) => {
-      if (isSupportedLanguage(lng)) void saveSetting(GUARDIAN_LANGUAGE_SETTING_KEY, lng);
-    };
-    i18n.on("languageChanged", persist);
-    return () => i18n.off("languageChanged", persist);
-  }, [i18n]);
+    if (settingsLoaded) {
+      return onAppLanguageSelected((language) => persistLanguage(language, "explicit"));
+    }
+  }, [settingsLoaded, persistLanguage]);
 
   // The `rome:host-navigate` bridge (SDK `navigateRome`/`startChat`) is mounted
   // once at the app root via `useHostNavigation` (see App.tsx), so it covers the

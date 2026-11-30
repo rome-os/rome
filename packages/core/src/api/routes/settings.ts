@@ -18,6 +18,10 @@ import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-conf
 import { CONCIERGE_FOLLOWING_SETTING_KEY } from "../../concierge/following.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
+import {
+  GUARDIAN_LANGUAGE_SETTING_KEY,
+  GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY,
+} from "../../db/repositories/settings.js";
 
 // Keys enforced from an in-memory snapshot that only their dedicated route
 // refreshes. Persisting one here would leave the stored and enforced policies
@@ -111,6 +115,19 @@ export function settingsRoutes(deps: ApiDeps): Hono {
       const id = canonicalModelSelection(body.webchatLargeModel);
       if (!id) return c.json({ error: "Unknown fixed model selection" }, 400);
       body.webchatLargeModel = id;
+    }
+
+    const language = body[GUARDIAN_LANGUAGE_SETTING_KEY];
+    if (typeof language === "string" && language.trim()) {
+      const source = body[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
+      await deps.settingsRepo.setGuardianLanguage(
+        language,
+        source === "auto" ? "auto" : "explicit",
+      );
+      delete body[GUARDIAN_LANGUAGE_SETTING_KEY];
+      delete body[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
+    } else if (GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY in body) {
+      delete body[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
     }
 
     for (const [key, value] of Object.entries(body)) {

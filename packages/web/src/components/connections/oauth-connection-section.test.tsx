@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import * as sonner from "sonner";
 import i18n from "@/i18n";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
+import { SoleSlotScope } from "@/components/connection-slot-card";
 import { buildConnectionCards, type ConnectionCard } from "@/lib/connection-cards";
 import type { ApiConnection, ConnectHint, GrantDisplay, GrantState } from "@/lib/connections-api";
 import { stateOfGrants } from "@/test/connection-state";
@@ -112,17 +113,19 @@ function renderSection(
   {
     onRefresh = () => {},
     onFlash = () => {},
-  }: Partial<Record<"onRefresh" | "onFlash", () => void>> = {},
+    compact = false,
+  }: Partial<Record<"onRefresh" | "onFlash", () => void>> & { compact?: boolean } = {},
 ) {
-  return render(
+  const section = (
     <OAuthConnectionSection
       card={card}
       slot={card.slots[0]}
       role="primary"
       onRefresh={onRefresh}
       onFlash={onFlash}
-    />,
+    />
   );
+  return render(compact ? <SoleSlotScope>{section}</SoleSlotScope> : section);
 }
 
 describe("OAuthConnectionSection", () => {
@@ -154,6 +157,7 @@ describe("OAuthConnectionSection", () => {
           avatarUrl: null,
         },
       }),
+      { compact: true },
     );
     // Account identity becomes the card title.
     expect(screen.getByText("Ada Lovelace")).toBeTruthy();
@@ -161,8 +165,11 @@ describe("OAuthConnectionSection", () => {
     expect(screen.getByText("This connection lets your agent")).toBeTruthy();
     expect(screen.queryByText("Access active")).toBeNull();
     expect(screen.queryByText("Connected")).toBeNull();
-    expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    const summary = screen.getByText("Ada Lovelace").closest("[data-slot=card]");
+    const reconnect = screen.getByRole("button", { name: "Reconnect" });
+    expect(summary?.contains(reconnect)).toBe(true);
+    expect(reconnect.getAttribute("data-variant")).toBe("outline");
+    expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
   });
 
   it("marks a degraded grant as expired and promotes Reconnect to the primary action", () => {
@@ -177,10 +184,45 @@ describe("OAuthConnectionSection", () => {
           avatarUrl: null,
         },
       }),
+      { compact: true },
     );
+    const summary = screen.getByText("Ada Lovelace").closest("[data-slot=card]");
     expect(screen.getByText("ada@example.com")).toBeTruthy();
-    expect(screen.getByText("Access expired — reconnect to keep it working")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
+    const notice = screen.getByText("Access expired — reconnect to keep it working");
+    expect(summary?.classList.contains("max-w-md")).toBe(true);
+    const reconnect = screen.getByRole("button", { name: "Reconnect" });
+    expect(summary?.contains(reconnect)).toBe(true);
+    expect(reconnect.getAttribute("data-variant")).toBe("default");
+    expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
+    expect(summary?.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("keeps the compact account summary above Shopify's reconnect controls", () => {
+    const card = shopifyCard("authorized");
+    const store = "an-international-store-with-a-long-domain.myshopify.com";
+    card.slots[0].identity = store;
+    render(
+      <SoleSlotScope>
+        <OAuthConnectionSection
+          card={card}
+          slot={card.slots[0]}
+          role="primary"
+          onRefresh={() => {}}
+          onFlash={() => {}}
+        />
+      </SoleSlotScope>,
+    );
+
+    const summary = screen.getByText(store).closest("[data-slot=card]");
+    expect(summary?.classList.contains("max-w-md")).toBe(true);
+    expect(summary?.contains(screen.getByText("Store"))).toBe(true);
+    expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
+    const reconnect = screen.getByRole("link", { name: "Reconnect" });
+    expect(summary?.contains(reconnect)).toBe(true);
+    expect(reconnect.getAttribute("data-variant")).toBe("outline");
+    expect(
+      summary?.contains(screen.getByRole("button", { name: "Use your own Shopify app" })),
+    ).toBe(false);
   });
 
   it("shows the unavailable reason and a disabled Connect when the service is unavailable", () => {
@@ -192,6 +234,64 @@ describe("OAuthConnectionSection", () => {
     const button = screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(screen.getByText("Not configured on this host.")).toBeTruthy();
+  });
+
+  it.each([
+    "authorized",
+    "degraded",
+  ] as const)("keeps the %s account summary when reconnect is unavailable", (state) => {
+    renderSection(
+      githubCard(state, {
+        display: {
+          displayName: "Ada Lovelace",
+          handle: "ada",
+          email: "ada@example.com",
+          avatarUrl: "https://example.com/ada.png",
+        },
+        connect: { url: null, available: false, unavailableReason: "Not configured on this host." },
+      }),
+      { compact: true },
+    );
+
+    const summary = screen.getByText("Ada Lovelace").closest("[data-slot=card]");
+    const reason = screen.getByText("Not configured on this host.");
+    expect(summary?.contains(screen.getByText("ada@example.com"))).toBe(true);
+    expect(summary?.querySelector("[data-slot=avatar]")).toBeTruthy();
+    expect(summary?.contains(screen.getByText("Personal account"))).toBe(true);
+    expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
+    expect(summary?.compareDocumentPosition(reason)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(screen.queryByText("Access expired — reconnect to keep it working")).toBeNull();
+  });
+
+  it("shows the OAuth account photo once it loads", () => {
+    const avatarUrl = "https://example.com/ada.png";
+    const image = new window.Image();
+    rs.stubGlobal("Image", function () {
+      return image;
+    });
+
+    renderSection(
+      githubCard("authorized", {
+        display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl },
+      }),
+      { compact: true },
+    );
+
+    const avatar = screen
+      .getByText("Ada Lovelace")
+      .closest("[data-slot=card]")
+      ?.querySelector("[data-slot=avatar]");
+    expect(avatar?.querySelector("[data-slot=avatar-fallback] svg.lucide-user")).toBeTruthy();
+    expect(avatar?.querySelector("[data-slot=avatar-image]")).toBeNull();
+
+    fireEvent.load(image);
+
+    const photo = avatar?.querySelector("img[data-slot=avatar-image]");
+    expect(photo?.getAttribute("src")).toBe(avatarUrl);
+    expect(photo?.getAttribute("alt")).toBe("");
+    expect(avatar?.querySelector("[data-slot=avatar-fallback]")).toBeNull();
   });
 
   it("Connect starts the setup and hands off to the broker redirect", async () => {
@@ -339,16 +439,23 @@ describe("OAuthConnectionSection", () => {
           avatarUrl: null,
         },
       }),
+      { compact: true },
     );
 
     const link = screen.getByRole("link", { name: "Reconnect" });
+    const summary = screen.getByText("Acme Goods").closest("[data-slot=card]");
+    expect(summary?.contains(link)).toBe(true);
+    expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(link.getAttribute("href")).toBe(SHOPIFY_INSTALL_URL);
     expect(link.getAttribute("target")).toBe("_blank");
     fireEvent.click(link);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("asks for the store only when the guardian reconnects through their own Shopify app", async () => {
+  it.each([
+    "authorized",
+    "degraded",
+  ] as const)("asks for the store only when the guardian reconnects their %s Shopify connection through their own app", async (state) => {
     const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(
       async () =>
         new Response(
@@ -367,12 +474,19 @@ describe("OAuthConnectionSection", () => {
         ),
     );
     renderSection(
-      shopifyCard("degraded", {
+      shopifyCard(state, {
         display: { displayName: "Acme Goods", handle: null, email: null, avatarUrl: null },
       }),
+      { compact: true },
     );
     fireEvent.click(screen.getByRole("button", { name: "Use your own Shopify app" }));
-    expect(await screen.findByLabelText("Store address")).toBeTruthy();
+    const storeAddress = await screen.findByLabelText("Store address");
+    const summary = screen.getByText("Acme Goods").closest("[data-slot=card]");
+    expect(summary?.compareDocumentPosition(storeAddress)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.queryByRole("link", { name: "Reconnect" })).toBeNull();
+    expect(storeAddress.closest("[data-testid=setup-input]")?.parentElement?.classList).toContain(
+      "bg-surface",
+    );
     expect(screen.getByText("Enter the store your own Shopify app connects to.")).toBeTruthy();
     const call = fetchMock.mock.calls.find(
       ([url]) => url === "/api/connections/conn-shopify/grants/store/setup",
@@ -469,14 +583,63 @@ describe("OAuthConnectionSection", () => {
       githubCard("authorized", {
         display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null },
       }),
+      { compact: true },
     );
     fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
     await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker/authorize?state=reauth"));
 
     // The window stays put now, so the card has to narrate the wait — and
     // Reconnect must not still be sitting there inviting a second hand-off.
-    expect(await screen.findByRole("button", { name: "Cancel" })).toBeTruthy();
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    const summary = screen.getByText("Ada Lovelace").closest("[data-slot=card]");
+    expect(summary?.compareDocumentPosition(cancel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(cancel.closest(".bg-surface")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("frames an active SetupRenderer inside SoleSlotScope without nesting outside it", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            cid: "setup-shop",
+            reattached: false,
+            state: {
+              status: "awaiting-input",
+              form: {
+                instructions: "Enter the store your own Shopify app connects to.",
+                fields: [{ name: "shop", label: "Store address", secret: false }],
+              },
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const card = shopifyCard("unauthorized");
+    const { unmount } = render(
+      <SoleSlotScope>
+        <OAuthConnectionSection
+          card={card}
+          slot={card.slots[0]}
+          role="primary"
+          onRefresh={() => {}}
+          onFlash={() => {}}
+        />
+      </SoleSlotScope>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Use your own Shopify app" }));
+    const soleInput = await screen.findByTestId("setup-input");
+    expect(soleInput.parentElement?.className).toContain("rounded-12");
+    expect(soleInput.parentElement?.className).toContain("border-border");
+    expect(soleInput.parentElement?.className).toContain("bg-surface");
+    unmount();
+
+    renderSection(card);
+    fireEvent.click(screen.getByRole("button", { name: "Use your own Shopify app" }));
+    const multiInput = await screen.findByTestId("setup-input");
+    expect(multiInput.parentElement?.tagName).toBe("SECTION");
+    expect(multiInput.parentElement?.className).toContain("border-dashed");
   });
 });

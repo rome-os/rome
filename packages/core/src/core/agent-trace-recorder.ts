@@ -83,8 +83,8 @@ export interface TurnConversationInput extends RomeSessionIdInput {
 }
 
 // Conversations whose turns only the recorder writes. A webchat conversation
-// belongs to the webchat route, and a channel one to the inbox, which also
-// injects its pending context on a channel turn.
+// belongs to the webchat route, and a connection one to the message answer
+// (chats/answering), which also injects its pending context on that turn.
 const RECORDER_OWNED_CONVERSATION_TYPES: ReadonlySet<RomeSessionType> = new Set([
   "subagent",
   "fork",

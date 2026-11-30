@@ -61,11 +61,6 @@ import {
   chatsSessionInteractions,
   chatsSessionOwnerSpokeAt,
 } from "./chat-read-model.js";
-import {
-  isSessionTraceArchived,
-  sessionTraceCutoff,
-  TRACE_ACTIVITY_ROLES,
-} from "./trace-retention.js";
 import type { MessagePart } from "../types.js";
 
 /** The dashboard's platform: Rome's own chat behind the guardian's sign-in. */
@@ -304,47 +299,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
       super.writeTraceBatch({ ...input, transcriptMessages: own }, now);
       sayAll("assistant", new Date(now.getTime() + 2));
     });
-  }
-
-  /**
-   * The sessions among `sessionIds` whose traces are archived, as
-   * WebChatRepository decides, counting the lines said where each session
-   * or an ancestor stands as its activity too.
-   */
-  override async getTraceArchivedSessionIds(
-    sessionIds: readonly string[],
-    cutoff = sessionTraceCutoff(),
-  ): Promise<string[]> {
-    if (sessionIds.length === 0) return [];
-    const ids = JSON.stringify([...new Set(sessionIds)]);
-    const roles = JSON.stringify(TRACE_ACTIVITY_ROLES);
-    const rows = this.db.all<{ sessionId: string; lastMessageAt: number }>(sql`
-      WITH RECURSIVE ancestors(session_id, ancestor_id, parent_id) AS (
-        SELECT id, id, parent_session_id FROM rome_sessions
-        WHERE id IN (SELECT value FROM json_each(${ids}))
-        UNION
-        SELECT ancestors.session_id, parent.id, parent.parent_session_id
-        FROM ancestors JOIN rome_sessions AS parent ON parent.id = ancestors.parent_id
-      ),
-      activity AS MATERIALIZED (
-        SELECT session_id, max(created_at) AS last_message_at FROM rome_agent_messages
-        WHERE session_id IN (SELECT ancestor_id FROM ancestors)
-          AND role IN (SELECT value FROM json_each(${roles}))
-        GROUP BY session_id
-        UNION ALL
-        SELECT s.id, max(m.said_at) FROM rome_sessions s
-        JOIN chat_messages m ON m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
-          AND m.said_at >= s.created_at
-        WHERE s.id IN (SELECT ancestor_id FROM ancestors)
-        GROUP BY s.id
-      )
-      SELECT ancestors.session_id AS sessionId, max(activity.last_message_at) AS lastMessageAt
-      FROM ancestors JOIN activity ON activity.session_id = ancestors.ancestor_id
-      GROUP BY ancestors.session_id
-    `);
-    return rows
-      .filter((row) => isSessionTraceArchived(new Date(row.lastMessageAt * 1000), cutoff))
-      .map((row) => row.sessionId);
   }
 
   override async recordUserInput(

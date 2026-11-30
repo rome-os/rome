@@ -402,8 +402,8 @@ describe("ChatSearchDialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("uses the page search icon treatment only for the three first-party apps", async () => {
-    const ids = ["inbox", "showcases", "skills"];
+  it("uses the page search icon treatment only for the two first-party apps", async () => {
+    const ids = ["showcases", "skills"];
     mockSessionSearch(
       [],
       [],

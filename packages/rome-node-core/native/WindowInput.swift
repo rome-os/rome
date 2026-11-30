@@ -135,38 +135,194 @@ struct WindowInput {
         return global
     }
 
+    static func activeDisplayBounds() -> [CGRect]? {
+        for _ in 0..<3 {
+            var count: UInt32 = 0
+            guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0, count < UInt32.max else { return nil }
+            // A spare slot detects growth even when Quartz fills the supplied buffer.
+            let capacity = Int(count) + 1
+            var ids = [CGDirectDisplayID](repeating: 0, count: capacity)
+            var actual: UInt32 = 0
+            guard CGGetActiveDisplayList(UInt32(capacity), &ids, &actual) == .success, actual > 0 else { return nil }
+            if Int(actual) >= capacity { continue }
+            let bounds = ids.prefix(Int(actual)).map { CGDisplayBounds($0) }
+            return bounds.allSatisfy(validBounds) ? bounds : nil
+        }
+        return nil
+    }
+
+    private static func dockProbePoints(overlap: CGRect, displays: [CGRect]) -> [CGPoint]? {
+        guard !displays.isEmpty, displays.allSatisfy(validBounds) else { return nil }
+        var probes: [CGPoint] = []
+        for display in displays {
+            let sub = overlap.intersection(display)
+            if sub.isNull || sub.isEmpty { continue }
+            let center = CGPoint(x: sub.midX, y: sub.midY)
+            guard sub.contains(center) else { return nil }
+            probes.append(center)
+            // Edge midpoints catch a visible Dock bar without probing rounded corners.
+            var edges: [CGPoint] = []
+            if sub.width > 4 {
+                let insetX = min(2, sub.width / 4)
+                edges += [
+                    CGPoint(x: sub.minX + insetX, y: sub.midY),
+                    CGPoint(x: sub.maxX - insetX, y: sub.midY),
+                ]
+            }
+            if sub.height > 4 {
+                let insetY = min(2, sub.height / 4)
+                edges += [
+                    CGPoint(x: sub.midX, y: sub.minY + insetY),
+                    CGPoint(x: sub.midX, y: sub.maxY - insetY),
+                ]
+            }
+            guard edges.allSatisfy(sub.contains) else { return nil }
+            probes += edges
+        }
+        return probes.isEmpty ? nil : probes
+    }
+
     static func verifyStack(_ rows: [[String: Any]], target: WindowRow, point: CGPoint?,
+                            refreshRows: () -> [[String: Any]]?,
                             isWindowServer: (pid_t) -> Bool,
                             trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches,
-                            hitsTarget: (CGPoint) -> Bool = { _ in false }) throws {
+                            windowHit: (CGPoint) -> CGWindowID? = { _ in nil },
+                            trustedDock: ([String: Any]) -> (() -> Bool)? = TrustedDockOverlay.verified,
+                            displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds) throws {
         guard target.pid > 0, target.pid != getpid(), target.id != 0, target.visible else {
             throw Failure("window_unavailable")
         }
         if let point, !target.bounds.contains(point) { throw Failure("window_coordinate_out_of_bounds") }
-        let matches = rows.indices.filter {
-            (rows[$0][kCGWindowNumber as String] as? NSNumber)?.uint32Value == target.id
+        func windowID(_ row: [String: Any]) -> CGWindowID? {
+            (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value
         }
-        guard matches.count == 1, let index = matches.first,
-              (rows[index][kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == target.pid,
-              (rows[index][kCGWindowLayer as String] as? NSNumber)?.int32Value == 0,
-              let alpha = (rows[index][kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha > 0,
-              ConsentOcclusion.bounds(rows[index]) == target.bounds else { throw Failure("window_unavailable") }
-        for row in rows[..<index] {
+        func ownerPID(_ row: [String: Any]) -> pid_t? {
+            (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+        }
+        func windowLayer(_ row: [String: Any]) -> Int32? {
+            (row[kCGWindowLayer as String] as? NSNumber)?.int32Value
+        }
+        func hasPositiveAlpha(_ row: [String: Any]) -> Bool {
+            ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0) > 0
+        }
+        func matchingIndices(_ id: CGWindowID, in snapshot: [[String: Any]]) -> [Int] {
+            snapshot.indices.filter { windowID(snapshot[$0]) == id }
+        }
+        func targetIndex(in snapshot: [[String: Any]]) -> Int? {
+            let matches = matchingIndices(target.id, in: snapshot)
+            guard matches.count == 1, let index = matches.first, ownerPID(snapshot[index]) == target.pid,
+                  windowLayer(snapshot[index]) == 0, hasPositiveAlpha(snapshot[index]),
+                  ConsentOcclusion.bounds(snapshot[index]) == target.bounds else { return nil }
+            return index
+        }
+        guard let index = targetIndex(in: rows) else { throw Failure("window_unavailable") }
+
+        func passesThroughDock(_ hitID: CGWindowID, at probe: CGPoint, in snapshot: [[String: Any]],
+                               dockIndex: Int?, dockPID: pid_t, targetIndex: Int) -> Bool {
+            if hitID == target.id { return true }
+            let hits = matchingIndices(hitID, in: snapshot)
+            guard let hitIndex = hits.first else { return dockIndex == nil }
+            guard hits.count == 1 else { return false }
+            guard hitIndex < targetIndex else { return dockIndex == nil }
+            let hitRow = snapshot[hitIndex]
+            let hitPID = ownerPID(hitRow)
+            let hitLayer = windowLayer(hitRow)
+            let ownLayeredWindow = point == nil && hitPID == target.pid &&
+                hitLayer.map { $0 < CGWindowLevelForKey(.screenSaverWindow) } == true
+            if let dockIndex, hitIndex <= dockIndex, !ownLayeredWindow { return false }
+            let allowedHitLayer = hitLayer == 0 || ownLayeredWindow
+            return allowedHitLayer && (hitPID ?? 0) > 0 && hitPID != dockPID &&
+                hasPositiveAlpha(hitRow) && ConsentOcclusion.bounds(hitRow)?.contains(probe) == true
+        }
+        func intersectingBounds(_ row: [String: Any]) throws -> CGRect? {
             guard let bounds = ConsentOcclusion.bounds(row) else { throw Failure("window_occluded") }
-            guard !bounds.isEmpty,
-                  point.map({ bounds.contains($0) }) ?? target.bounds.intersects(bounds) else { continue }
-            let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
-            let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value
+            guard !bounds.isEmpty, point.map({ bounds.contains($0) }) ?? target.bounds.intersects(bounds) else { return nil }
+            return bounds
+        }
+        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?) -> Bool {
             // Normal windows can overlap without intercepting PID-directed events.
-            if let pid, pid > 0, layer == 0 { continue }
-            if pid == target.pid, point == nil, let layer, layer < CGWindowLevelForKey(.screenSaverWindow) { continue }
-            if layer == CGWindowLevelForKey(.cursorWindow),
-               row[kCGWindowOwnerName as String] as? String == "Window Server",
-               let pid, isWindowServer(pid) { continue }
+            if let pid, pid > 0, layer == 0 { return true }
+            if pid == target.pid, point == nil, let layer, layer < CGWindowLevelForKey(.screenSaverWindow) { return true }
+            return layer == CGWindowLevelForKey(.cursorWindow) &&
+                row[kCGWindowOwnerName as String] as? String == "Window Server" && pid.map(isWindowServer) == true
+        }
+
+        typealias DockHit = (probe: CGPoint, hitID: CGWindowID)
+        var exemptedDocks: [CGWindowID: (pid: pid_t, bounds: CGRect, hits: [DockHit], recheck: () -> Bool)] = [:]
+        var verifiedDockPIDs: [pid_t: () -> Bool] = [:]
+        var acceptedOverlays: [CGWindowID: (pid: pid_t?, layer: Int32?, bounds: CGRect)] = [:]
+        for (rowIndex, row) in rows[..<index].enumerated() {
+            guard let bounds = try intersectingBounds(row) else { continue }
+            let pid = ownerPID(row), layer = windowLayer(row)
+            if allowsOverlap(row, pid: pid, layer: layer) { continue }
             if trustedOverlay(row) {
                 let overlap = target.bounds.intersection(bounds)
                 // Keyboard ownership is checked separately against the focused AX root.
-                if hitsTarget(point ?? CGPoint(x: overlap.midX, y: overlap.midY)) { continue }
+                if windowHit(point ?? CGPoint(x: overlap.midX, y: overlap.midY)) == target.id {
+                    if let id = windowID(row), id != 0, matchingIndices(id, in: rows).count == 1 {
+                        acceptedOverlays[id] = (pid, layer, bounds)
+                    }
+                    continue
+                }
+            }
+            guard let pid, pid > 0, layer == CGWindowLevelForKey(.dockWindow),
+                  let dockID = windowID(row), dockID != 0, matchingIndices(dockID, in: rows).count == 1
+            else { throw Failure("window_occluded") }
+            let recheck: () -> Bool
+            if let existing = verifiedDockPIDs[pid] {
+                guard existing() else { throw Failure("window_occluded") }
+                recheck = existing
+            } else {
+                guard let verified = trustedDock(row) else { throw Failure("window_occluded") }
+                verifiedDockPIDs[pid] = verified
+                recheck = verified
+            }
+            let probes: [CGPoint]
+            if let point {
+                probes = [point]
+            } else {
+                guard let displays = displayBounds(),
+                      let displayProbes = dockProbePoints(overlap: target.bounds.intersection(bounds), displays: displays)
+                else { throw Failure("window_occluded") }
+                probes = displayProbes
+            }
+            var hits: [DockHit] = []
+            for probe in probes {
+                guard let hitID = windowHit(probe), hitID != 0,
+                      passesThroughDock(hitID, at: probe, in: rows, dockIndex: rowIndex, dockPID: pid, targetIndex: index)
+                else { throw Failure("window_occluded") }
+                hits.append((probe, hitID))
+            }
+            exemptedDocks[dockID] = (pid, bounds, hits, recheck)
+        }
+
+        guard !exemptedDocks.isEmpty else { return }
+        guard let freshRows = refreshRows(), let freshTargetIndex = targetIndex(in: freshRows)
+        else { throw Failure("window_occluded") }
+        for (dockID, dock) in exemptedDocks {
+            let matches = matchingIndices(dockID, in: freshRows)
+            let dockIndex = matches.first
+            if let dockIndex {
+                let freshRow = freshRows[dockIndex]
+                guard matches.count == 1, ownerPID(freshRow) == dock.pid,
+                      windowLayer(freshRow) == CGWindowLevelForKey(.dockWindow),
+                      ConsentOcclusion.bounds(freshRow) == dock.bounds, dock.recheck()
+                else { throw Failure("window_occluded") }
+            }
+            for (probe, hitID) in dock.hits {
+                guard passesThroughDock(hitID, at: probe, in: freshRows,
+                                        dockIndex: dockIndex, dockPID: dock.pid, targetIndex: freshTargetIndex)
+                else { throw Failure("window_occluded") }
+            }
+        }
+        for row in freshRows[..<freshTargetIndex] {
+            guard let bounds = try intersectingBounds(row) else { continue }
+            let id = windowID(row), pid = ownerPID(row), layer = windowLayer(row)
+            if let id, exemptedDocks[id] != nil { continue }
+            if allowsOverlap(row, pid: pid, layer: layer) { continue }
+            if let id, let accepted = acceptedOverlays[id], accepted.pid == pid, accepted.layer == layer,
+               accepted.bounds == bounds, matchingIndices(id, in: freshRows).count == 1, trustedOverlay(row) {
+                continue
             }
             throw Failure("window_occluded")
         }

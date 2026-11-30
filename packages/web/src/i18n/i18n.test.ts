@@ -1,5 +1,14 @@
-import { describe, expect, it } from "@rstest/core";
-import i18n, { normalizeDetectedLanguage, resources, SUPPORTED_LANGUAGES } from "./index";
+// @rstest-environment jsdom
+import { describe, expect, it, rs } from "@rstest/core";
+import i18n, {
+  clearExplicitAppLanguage,
+  getExplicitAppLanguage,
+  normalizeDetectedLanguage,
+  onAppLanguageSelected,
+  resources,
+  selectAppLanguage,
+  SUPPORTED_LANGUAGES,
+} from "./index";
 
 type Resource = Record<string, unknown>;
 
@@ -50,13 +59,13 @@ describe("i18n resources", () => {
 });
 
 describe("i18n default policy", () => {
-  it("prefers explicit choice, then the system language, then falls back to en", () => {
+  it("prefers the last displayed language, then the system language, then falls back to en", () => {
     expect(i18n.options.fallbackLng).toEqual(["en"]);
     const detection = i18n.options.detection as {
       order: string[];
       convertDetectedLanguage?: (code: string) => string;
     };
-    expect(detection.order).toEqual(["localStorage", "navigator"]);
+    expect(detection.order).toEqual(["romeLocalStorage", "navigator"]);
     // Detected codes must be collapsed onto shipped languages before i18next
     // matches them — its own best-match scan skips codes it can't match, so a
     // secondary exact zh-CN would beat an unsupported primary (ja-JP) or a
@@ -113,4 +122,55 @@ describe("i18n runtime resolution", () => {
       expect(sample).toBe(expected);
     });
   }
+});
+
+it("tracks only language selections in the explicit choice marker", async () => {
+  clearExplicitAppLanguage();
+  const selected = rs.fn();
+  const unsubscribe = onAppLanguageSelected(selected);
+  try {
+    await i18n.changeLanguage("zh-CN");
+    expect(getExplicitAppLanguage()).toBeNull();
+    expect(selected).not.toHaveBeenCalled();
+
+    selectAppLanguage("zh-CN");
+    expect(getExplicitAppLanguage()).toBe("zh-CN");
+    expect(selected).toHaveBeenCalledExactlyOnceWith("zh-CN");
+
+    clearExplicitAppLanguage();
+    expect(getExplicitAppLanguage()).toBeNull();
+    expect(localStorage.getItem("rome.lang")).toBe("zh-CN");
+  } finally {
+    unsubscribe();
+    clearExplicitAppLanguage();
+  }
+});
+
+it("applies the selection when local storage is unavailable", () => {
+  const storage = rs.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  try {
+    selectAppLanguage("en");
+    expect(i18n.resolvedLanguage).toBe("en");
+    expect(getExplicitAppLanguage()).toBeNull();
+    expect(clearExplicitAppLanguage).not.toThrow();
+  } finally {
+    storage.mockRestore();
+  }
+});
+
+describe("connection account-type labels", () => {
+  it.each([
+    ["bot", "Bot", "机器人"],
+    ["officialApp", "Official app", "官方应用"],
+    ["personal", "Personal account", "个人账号"],
+    ["agentInbox", "Agent inbox", "Agent 邮箱"],
+    ["store", "Store", "店铺"],
+    ["agent", "Agent", "Agent"],
+  ])("translates %s in English and Simplified Chinese", (kind, en, zhCN) => {
+    const key = `connections.accountTypes.${kind}`;
+    expect(i18n.t(key, { ns: "settings", lng: "en" })).toBe(en);
+    expect(i18n.t(key, { ns: "settings", lng: "zh-CN" })).toBe(zhCN);
+  });
 });

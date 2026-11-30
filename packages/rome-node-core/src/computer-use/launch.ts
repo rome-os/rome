@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -33,6 +33,10 @@ const STATE_PREFIX = "rome-cu-";
 const SOCKET_PATH_LIMIT = 103;
 const POLL_INTERVAL_MS = 25;
 const run = promisify(execFile);
+
+export function stagedHelperPath(home = homedir()): string {
+  return join(home, ".rome-computer-use", APP_NAME);
+}
 
 interface LaunchContext {
   appPath?: string;
@@ -177,7 +181,7 @@ async function verifySignedBundle(appPath: string, signal: AbortSignal): Promise
   );
 }
 
-async function verifyHelperBundle(
+export async function verifyHelperBundle(
   path: string,
   signal: AbortSignal,
   verify: NonNullable<LaunchOptions["verifyBundle"]> = verifySignedBundle,
@@ -186,6 +190,8 @@ async function verifyHelperBundle(
     const appPath = realpathSync(path);
     const executable = join(appPath, EXECUTABLE);
     if (
+      // The staged path must not redirect LaunchServices back inside Rome.app.
+      (path === stagedHelperPath() && appPath !== stagedHelperPath(realpathSync(homedir()))) ||
       basename(appPath) !== APP_NAME ||
       !stat(appPath)?.isDirectory() ||
       !stat(executable)?.isFile() ||
@@ -312,6 +318,80 @@ export async function probeHelperPermissions(path: string): Promise<boolean | un
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
+}
+
+interface HelperPermissionCheck {
+  result: boolean | undefined;
+  checkedAt: number;
+}
+
+export interface HelperPermissionCache {
+  peek(path: string): HelperPermissionCheck | undefined;
+  check(
+    path: string,
+    options?: { ttlMs?: number; force?: boolean; forceCooldownMs?: number },
+  ): Promise<boolean | undefined>;
+  invalidate(path?: string): void;
+  onChange(listener: () => void): () => void;
+}
+
+/** Shares permission probes by bundle path and retains the last result during revalidation. */
+export function createHelperPermissionCache({
+  probe = probeHelperPermissions,
+  now = Date.now,
+}: {
+  probe?: typeof probeHelperPermissions;
+  now?: () => number;
+} = {}): HelperPermissionCache {
+  const entries = new Map<
+    string,
+    { checked?: HelperPermissionCheck; pending?: Promise<boolean | undefined> }
+  >();
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    peek: (path) => entries.get(path)?.checked,
+    check(path, { ttlMs = 30_000, force = false, forceCooldownMs = 2_000 } = {}) {
+      const entry = entries.get(path) ?? {};
+      if (entry.pending) return entry.pending;
+      const { checked } = entry;
+      if (checked && now() - checked.checkedAt < (force ? forceCooldownMs : ttlMs)) {
+        return Promise.resolve(checked.result);
+      }
+      entries.set(path, entry);
+      entry.pending = Promise.resolve()
+        .then(() => (entries.get(path) === entry ? probe(path) : undefined))
+        .catch(() => undefined)
+        .then((result) => {
+          // Invalidation detaches the entry so queued and late probes cannot repopulate it.
+          if (entries.get(path) === entry) {
+            entry.checked = { result, checkedAt: now() };
+            entry.pending = undefined;
+            notify();
+          }
+          return result;
+        });
+      return entry.pending;
+    },
+    invalidate(path) {
+      if (path !== undefined) {
+        if (!entries.delete(path)) return;
+      } else {
+        if (!entries.size) return;
+        entries.clear();
+      }
+      notify();
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
 }
 
 async function connect(socketPath: string, signal: AbortSignal): Promise<Socket | undefined> {

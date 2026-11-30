@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
-import { desktopApps, isElectronShell } from "./electron-shell";
+import { desktopApps, isElectronShell, syncDesktopLocale } from "./electron-shell";
 
 afterEach(() => {
   Reflect.deleteProperty(window, "rome");
@@ -52,4 +52,13 @@ describe("desktopApps", () => {
     window.rome = { apps };
     expect(desktopApps()).toBe(apps);
   });
+});
+
+it("forwards locale preferences and resets through the same bridge", async () => {
+  const setAppLocale = rs.fn(async () => {});
+  window.rome = { setAppLocale };
+  await syncDesktopLocale("en");
+  await syncDesktopLocale("zh-CN");
+  await syncDesktopLocale(null);
+  expect(setAppLocale.mock.calls).toEqual([["en"], ["zh-CN"], [null]]);
 });

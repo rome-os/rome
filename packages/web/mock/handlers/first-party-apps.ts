@@ -8,7 +8,6 @@ import browserAutomationIcon from "../../../../rome_apps/browser-automation/asse
 import codingIcon from "../../../../rome_apps/coding/assets/icon.svg";
 import connectorIcon from "../../../../rome_apps/connector/assets/icon.svg";
 import dreamIcon from "../../../../rome_apps/dream/assets/icon.svg";
-import inboxIcon from "../../../../rome_apps/inbox/assets/icon.svg";
 import showcasesIcon from "../../../../rome_apps/showcases/src/assets/icon.svg";
 import skillsIcon from "../../../../rome_apps/skills/assets/icon.svg";
 import systemIcon from "../../../../rome_apps/system/assets/icon.svg";
@@ -17,7 +16,7 @@ import workflowStudioIcon from "../../../../rome_apps/workflow-studio/src/assets
 // One entry per rome_apps/<id>/ that has an app.yaml, which is the set
 // `pnpm build:apps` packs into dist/first-party-artifacts/ and boot installs.
 // Each field is copied from that app.yaml. `hasFrontend` mirrors whether the
-// manifest declares `web:`. Core still lists an app without one (assistant, inbox),
+// manifest declares `web:`. Core still lists an app without one (assistant),
 // with no open link. `hideInLauncher` mirrors the manifest's top-level flag.
 const definitions = [
   {
@@ -63,7 +62,7 @@ const definitions = [
   {
     id: "dream",
     displayName: "Dream",
-    version: "0.4.0",
+    version: "0.5.0",
     description:
       "Periodic self-review agent that summarizes recent conversations and updates memory",
     hasFrontend: true,
@@ -71,17 +70,9 @@ const definitions = [
     hideInLauncher: true,
   },
   {
-    id: "inbox",
-    displayName: "Inbox",
-    version: "0.2.13",
-    description: "Incoming-message triage, routing, and channel hooks",
-    hasFrontend: false,
-    iconUrl: inboxIcon,
-  },
-  {
     id: "showcases",
     displayName: "Showcases",
-    version: "0.1.0",
+    version: "0.1.1",
     description: "Import, view, export, and share static Rome agent trace showcases.",
     hasFrontend: true,
     iconUrl: showcasesIcon,

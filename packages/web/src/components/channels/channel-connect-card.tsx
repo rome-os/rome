@@ -4,7 +4,7 @@ import { ArrowUpRight, User } from "lucide-react";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { ConnectionSlotCard } from "@/components/connection-slot-card";
+import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-slot-card";
 import { warnIfAccessKept } from "@/components/connections/access-kept-warning";
 import {
   SetupRenderer,
@@ -12,7 +12,7 @@ import {
   type SetupRenderProps,
 } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
-import type { ConnectionSlot } from "@/lib/connection-cards";
+import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { revokeConnectionGrant } from "@/lib/connections-api";
 import {
   DiscordServersSection,
@@ -37,16 +37,21 @@ import {
  * encodes and hands everything else to the standard renderer.
  */
 function FeishuPresenting(props: SetupRenderProps) {
+  const { t } = useTranslation("settings");
   const { state } = props;
   if (state.status !== "presenting") return <StandardSetupRenderer {...props} />;
   const qr = state.view.links?.find((link) => link.url.startsWith("data:image/"));
   if (!qr) return <StandardSetupRenderer {...props} />;
   const view = { ...state.view, links: state.view.links?.filter((link) => link !== qr) };
+  const qrAlt =
+    state.view.id && qr.id
+      ? t(`connections.setup.views.${state.view.id}.links.${qr.id}`, { defaultValue: qr.label })
+      : qr.label;
   return (
     <div className="flex flex-col gap-3 sm:flex-row">
       <img
         src={qr.url}
-        alt={qr.label}
+        alt={qrAlt}
         className="size-40 rounded-4 border border-border bg-white p-2"
       />
       <div className="min-w-0 flex-1">
@@ -71,7 +76,7 @@ export interface ChannelConnectConfig {
   copyService?: string;
   /** Custom renderer for the `presenting` setup state — Feishu's QR image. */
   renderPresenting?: ComponentType<SetupRenderProps>;
-  /** Header icon override; defaults to the service brand badge. */
+  /** Setup header icon override; defaults to the service brand badge. */
   icon?: ReactNode;
   /** Copy key for the connected title when the slot has no folded identity. */
   identityFallbackKey?: string;
@@ -151,6 +156,7 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   discord_app: {
     service: "discord_app",
     defaultGrant: "bot",
+    identityFallbackKey: "common:appName",
     connectedSection: DiscordServersSection,
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
@@ -263,6 +269,10 @@ export function ChannelConnectCard({
     if (slot.state === "working" && setupStatus === "done") reset();
   }, [slot.state, setupStatus, reset]);
 
+  // A cancelled setup returns the card straight to Connect / Reconnect, matching
+  // OAuthConnectionSection instead of parking on a dead "Cancelled + Try again" view.
+  const activeSetup = setup.state && setup.state.status !== "cancelled" ? setup.state : null;
+
   async function handleDisconnect() {
     if (!slot.connectionId || !slot.grant) return;
     setDisconnecting(true);
@@ -294,8 +304,8 @@ export function ChannelConnectCard({
     </Button>
   ) : undefined;
   const disconnectAction =
-    broken && !setup.state ? (
-      <div className="flex items-center gap-2">
+    broken && !activeSetup ? (
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button size="sm" onClick={() => setup.start(true)} disabled={setup.busy}>
           {setup.busy ? t("common.connecting") : t("channels.reconnect")}
         </Button>
@@ -309,8 +319,20 @@ export function ChannelConnectCard({
     ? (slot.identity ?? (config.identityFallbackKey ? t(config.identityFallbackKey) : null))
     : null;
 
-  // A card with its own connected view draws the account and its action itself.
+  // The connected view supplies its own Disconnect action.
   const ownView = Boolean(config.connectedSection) && connected && !broken;
+
+  const setupRenderer = activeSetup ? (
+    <SetupRenderer
+      state={activeSetup}
+      busy={setup.busy}
+      error={setup.error}
+      onSubmit={setup.submit}
+      onCancel={setup.cancel}
+      onRetry={() => begin(true)}
+      renderPresenting={config.renderPresenting}
+    />
+  ) : null;
 
   return (
     <ConnectionSlotCard
@@ -319,7 +341,8 @@ export function ChannelConnectCard({
       state={connected ? "connected" : "unconnected"}
       role={role}
       icon={config.icon ?? <ConnectionBrandBadge connection={config.service} />}
-      identityTitle={ownView ? null : identityTitle}
+      identityTitle={identityTitle}
+      connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
       action={ownView ? undefined : disconnectAction}
       plain={Boolean(config.connectedSection)}
     >
@@ -328,8 +351,8 @@ export function ChannelConnectCard({
         open={confirming}
         destructive
         title={
-          identityTitle
-            ? t("channels.disconnectConfirmTitle", { name: identityTitle })
+          slot.identity
+            ? t("channels.disconnectConfirmTitle", { name: slot.identity })
             : t("channels.disconnectConfirmTitleUnnamed")
         }
         description={t("channels.disconnectConfirmBody")}
@@ -342,10 +365,10 @@ export function ChannelConnectCard({
         }}
       />
 
-      {broken && setup.error && !setup.state ? (
+      {broken && setup.error && !activeSetup ? (
         <p className="text-aux text-destructive-fg">{setup.error}</p>
       ) : null}
-      {connected && !(broken && setup.state) ? (
+      {connected && !(broken && activeSetup) ? (
         config.connectedSection && !broken ? (
           <config.connectedSection
             onDisconnect={() =>
@@ -354,16 +377,8 @@ export function ChannelConnectCard({
             disconnecting={disconnecting}
           />
         ) : null
-      ) : setup.state ? (
-        <SetupRenderer
-          state={setup.state}
-          busy={setup.busy}
-          error={setup.error}
-          onSubmit={setup.submit}
-          onCancel={setup.cancel}
-          onRetry={() => begin(true)}
-          renderPresenting={config.renderPresenting}
-        />
+      ) : setupRenderer ? (
+        <SlotCeremonyFrame>{setupRenderer}</SlotCeremonyFrame>
       ) : (
         <div
           className={

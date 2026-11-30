@@ -12,6 +12,8 @@
   <string>RomeComputerUse</string>
   <key>CFBundleIconFile</key>
   <string>icon</string>
+  <key>CFBundleIconName</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>

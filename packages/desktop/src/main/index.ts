@@ -1,6 +1,13 @@
 import { join } from "node:path";
 import { release } from "os";
 import {
+  APP_NAME,
+  createHelperPermissionCache,
+  type EnsureComputerUseHelper,
+  findInstalledHelper,
+  stagedHelperPath,
+} from "@rome-os/node-core/host";
+import {
   app,
   BrowserWindow,
   dialog,
@@ -13,6 +20,7 @@ import {
 import { initDatabase } from "./db/database";
 import { createLogger, LOG_FILE } from "./logger";
 import {
+  clearDashboardLanguagePreference,
   createMainWindow,
   createSettingsWindow,
   loadDashboard,
@@ -44,11 +52,13 @@ import type { Runtime } from "./runtime/runtime";
 import { createCloudAccount, deviceName } from "./cloud/electron";
 import { DeviceHost, type DeviceStatus } from "./cloud/device-host";
 import { createComputerUseSettings } from "./computer-use-settings";
+import { createStagedComputerUseHelper } from "./computer-use-staging";
 import { adoptLoginShellPath } from "./cloud/login-path";
 import { KeepAwake } from "./keep-awake";
 import { consumeProtocolFromArgv, registerProtocolClient, setupProtocolHandler } from "./protocol";
 import { openAudit, registerAuditHandlers } from "./audit";
 import { createAuditWindow } from "./window";
+import { createDesktopLocale, registerLocaleHandler } from "./locale";
 import { dashboardOrigin, installMicrophonePermission } from "./microphone-permission";
 import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
@@ -83,10 +93,21 @@ async function bootstrap() {
       app.isPackaged,
       process.env[DEV_DASHBOARD_URL_ENV],
     );
+    const locale = createDesktopLocale(app);
+    const openAuditWindow = () => createAuditWindow(locale);
+    let savedTarget = readRuntimeTarget();
     const controller = new RuntimeController({
       cloudAccount,
-      savedTarget: readRuntimeTarget(),
-      writeTarget: writeRuntimeTarget,
+      savedTarget,
+      writeTarget: (target) => {
+        writeRuntimeTarget(target);
+        if (
+          target.instance?.id !== savedTarget.instance?.id ||
+          target.instance?.origin !== savedTarget.instance?.origin
+        )
+          locale.setAppPreference(null);
+        savedTarget = target;
+      },
       createRemote: (instance, onSelect) =>
         new RemoteRuntime(instance, {
           account: cloudAccount,
@@ -111,33 +132,80 @@ async function bootstrap() {
     const audit = await openAudit();
     if (audit.state.state === "unavailable")
       log.warn(`Audit log unavailable: ${audit.state.message}`);
-    registerAuditHandlers(audit);
-    const computerUseHelperPath =
-      process.platform === "darwin"
-        ? join(
-            app.isPackaged
-              ? process.resourcesPath
-              : join(__dirname, "../../../rome-node-core-darwin-arm64/dist"),
-            "native/Rome Computer Use.app",
-          )
-        : undefined;
-    const computerUseSettings = computerUseHelperPath
-      ? createComputerUseSettings(computerUseHelperPath, readDeviceEnabled)
-      : undefined;
+    registerAuditHandlers(audit, locale.resolve);
+    const instanceOrigin = () =>
+      dashboardOrigin(devDashboardUrl, controller.activeTarget().instance?.origin);
+    registerLocaleHandler(() => (isQuitting() ? null : instanceOrigin()), locale.setAppPreference);
+    const signOut = async () => {
+      // Sign-out can relaunch the app, so clear the renderer's choice first.
+      await clearDashboardLanguagePreference(mainWindow, instanceOrigin()).catch((error) => {
+        log.warn(`Could not clear the dashboard language preference (${String(error)})`);
+      });
+      await controller.signOut();
+      locale.setAppPreference(null);
+    };
+    const deviceListeners = new Set<() => void>();
+    const notifyDeviceListeners = () => {
+      for (const listener of deviceListeners) listener();
+    };
+    const permissionCache = createHelperPermissionCache();
+    let ensureComputerUseHelper: EnsureComputerUseHelper | undefined;
+    let computerUseHelperPath: string | undefined;
+    let computerUseSettings: ReturnType<typeof createComputerUseSettings> | undefined;
+    if (process.platform === "darwin") {
+      if (app.isPackaged) {
+        const stagedPath = stagedHelperPath();
+        const templatePath = join(process.resourcesPath, "native", APP_NAME);
+        const helper = createStagedComputerUseHelper({
+          templatePath,
+          stagedPath,
+          log,
+          onReadyChange: notifyDeviceListeners,
+        });
+        ensureComputerUseHelper = helper.ensureHelper;
+        computerUseHelperPath = stagedPath;
+        computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, {
+          ...helper,
+          permissionCache,
+          getLocale: locale.resolve,
+        });
+      } else {
+        computerUseHelperPath = join(
+          __dirname,
+          "../../../rome-node-core-darwin-arm64/dist/native",
+          APP_NAME,
+        );
+        computerUseSettings = createComputerUseSettings(
+          () => findInstalledHelper({ bundledAppPath: computerUseHelperPath }),
+          readDeviceEnabled,
+          { getLocale: locale.resolve, permissionCache },
+        );
+      }
+    }
+    const refreshPermissions = () => {
+      if (!isQuitting()) void computerUseSettings?.refreshPermissions();
+    };
+    app.on("activate", () => {
+      // The user may have just changed a grant while the cached probe is still fresh.
+      if (!isQuitting()) void computerUseSettings?.refreshPermissions({ force: true });
+    });
+    app.on("browser-window-focus", refreshPermissions);
+
     // The credential file is shared by every build on this computer, so a dev
     // window would connect as the same device and take over its connection.
-    const deviceListeners = new Set<() => void>();
     const deviceHost = !devDashboardUrl
       ? new DeviceHost({
           cloudOrigin: cloudAccount.cloudOrigin,
           deviceName: deviceName(),
           credential: () => cloudAccount.credential(),
           enabled: readDeviceEnabled,
-          signOut: async () => {
-            await controller.signOut();
-          },
+          signOut,
           prepare: process.platform === "darwin" ? adoptLoginShellPath : undefined,
           computerUseHelperPath,
+          permissionCache,
+          computerUseLocale: locale.resolve,
+          ensureComputerUseHelper,
+          strictBundledAppPath: process.platform === "darwin" && app.isPackaged,
           audit,
           // Rome Cloud also sends each push to the desktop apps of the person it is for.
           onNotification: (notification) =>
@@ -153,7 +221,7 @@ async function bootstrap() {
             }),
           onStatus: (status) => {
             keepAwake.sync(status);
-            for (const listener of deviceListeners) listener();
+            notifyDeviceListeners();
             // Only the app's own pages and the open Rome hear it, as with device:get.
             const origin = controller.activeTarget().instance?.origin;
             for (const window of BrowserWindow.getAllWindows()) {
@@ -175,7 +243,10 @@ async function bootstrap() {
       },
       setEnabled: async (enabled: boolean) => {
         writeDeviceEnabled(enabled);
-        for (const listener of deviceListeners) listener();
+        if (!enabled) computerUseSettings?.invalidatePermissions();
+        notifyDeviceListeners();
+        if (enabled && ensureComputerUseHelper)
+          void ensureComputerUseHelper().then(refreshPermissions);
         await deviceHost?.stop();
         await device.start();
       },
@@ -201,21 +272,19 @@ async function bootstrap() {
         : null;
     registerIpcHandlers(controller, {
       openSettingsWindow: () => createSettingsWindow(),
-      openAuditWindow: () => createAuditWindow(),
+      openAuditWindow,
       cloudAccount,
       signOut: async () => {
         cloudAccount.cancelSignIn();
         if (deviceHost) await deviceHost.signOut();
-        else await controller.signOut();
+        else await signOut();
       },
       device,
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,
     });
 
-    installMicrophonePermission(session.defaultSession, () =>
-      dashboardOrigin(devDashboardUrl, controller.activeTarget().instance?.origin),
-    );
+    installMicrophonePermission(session.defaultSession, instanceOrigin);
     // An app on the Desktop that finds Rome closed launches it with this
     // argument, and only wants its own window.
     const launchedByAppShim = process.argv.includes(APP_SHIM_LAUNCH_ARG);
@@ -296,7 +365,7 @@ async function bootstrap() {
         }
       },
       () => createSettingsWindow(),
-      () => createAuditWindow(),
+      openAuditWindow,
       // The check only broadcasts a status, which nothing renders unless the
       // settings window happens to be open — so from a menu the common
       // "already up to date" answer arrived as silence.
@@ -347,13 +416,12 @@ async function bootstrap() {
       openSettings: () => {
         createSettingsWindow();
       },
-      openAuditLog: () => {
-        createAuditWindow();
-      },
+      openAuditLog: openAuditWindow,
       runtime,
       floatingPill,
       shareShortcut,
       computerUseSettings,
+      locale,
       device: {
         status: device.status,
         onChange: (listener) => deviceListeners.add(listener),
@@ -378,6 +446,10 @@ async function bootstrap() {
     // an instance token.
     void runtime.ensureReady();
     void device.start();
+    refreshPermissions();
+    if (ensureComputerUseHelper && readDeviceEnabled()) {
+      void ensureComputerUseHelper().then(refreshPermissions);
+    }
 
     log.info("Bootstrap complete");
   } catch (err) {

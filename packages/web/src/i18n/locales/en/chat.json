@@ -450,6 +450,19 @@
       "rejectFallback": "Failed to reject",
       "approveStatus": "Failed to approve ({{status}})",
       "rejectStatus": "Failed to reject ({{status}})"
+    },
+    "connectionAccess": {
+      "title": "Allow {{appName}} to access {{connectionLabel}}",
+      "readCount": "{{count}} read",
+      "writeCount": "{{count}} write",
+      "writeApprovalNote": "Write actions still ask for your approval each time",
+      "showDetails": "View {{count}} permissions",
+      "hideDetails": "Hide permissions",
+      "readBadge": "Read",
+      "writeBadge": "Write · asks each time",
+      "allow": "Grant access",
+      "allowed": "Granted {{appName}} access to {{connectionLabel}}",
+      "rejected": "Declined {{appName}} access to {{connectionLabel}}"
     }
   },
   "composer": {
@@ -865,20 +878,16 @@
     "edit": "Edit",
     "doneEditing": "Done",
     "filterLabel": "Show",
-    "more": "More",
-    "moreChosen": "More: {{kind}}",
     "today": "Today",
     "earlier": "Earlier",
     "filters": {
       "all": "All",
-      "document": "Documents",
-      "image": "Pictures",
-      "spreadsheet": "Spreadsheets",
-      "page": "Pages",
-      "audio": "Audio",
-      "video": "Videos",
-      "code": "Code",
-      "file": "Other"
+      "files": "Files",
+      "media": "Media"
+    },
+    "filterEmpty": {
+      "files": "No files yet.",
+      "media": "No pictures, videos or audio yet."
     },
     "types": {
       "document": "Document",

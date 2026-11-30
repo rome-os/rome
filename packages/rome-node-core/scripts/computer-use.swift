@@ -29,13 +29,55 @@ func run(_ path: String, _ arguments: [String]) throws {
 func infoPlist(_ app: URL) -> URL { app.appendingPathComponent("Contents/Info.plist") }
 func executable(_ app: URL) -> URL { app.appendingPathComponent("Contents/MacOS/\(executableName)") }
 func bundleIcon(_ app: URL) -> URL { app.appendingPathComponent("Contents/Resources/icon.icns") }
+func assetCatalog(_ app: URL) -> URL { app.appendingPathComponent("Contents/Resources/Assets.car") }
+
+func validateIconResource(_ url: URL, name: String, validate: (FileHandle, Int64) throws -> Bool) throws {
+    var info = stat()
+    guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          let handle = try? FileHandle(forReadingFrom: url) else { throw BuildError("Missing \(name) at \(url.path).") }
+    defer { try? handle.close() }
+    guard (try? validate(handle, info.st_size)) == true else {
+        throw BuildError("Invalid \(name) at \(url.path).")
+    }
+}
+
+func readBigEndianUInt32(_ data: Data, at offset: Int) -> UInt32 {
+    data.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)) }
+}
 
 func validateIcon(_ url: URL) throws {
-    var info = stat()
-    guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 8,
-          let handle = try? FileHandle(forReadingFrom: url) else { throw BuildError("Missing Rome icon at \(url.path).") }
-    defer { try? handle.close() }
-    guard handle.readData(ofLength: 4) == Data("icns".utf8) else { throw BuildError("Invalid Rome icon at \(url.path).") }
+    try validateIconResource(url, name: "Rome icon") { handle, fileSize in
+        guard fileSize > 8, let header = try handle.read(upToCount: 8), header.count == 8,
+              header.prefix(4) == Data("icns".utf8),
+              Int64(readBigEndianUInt32(header, at: 4)) == fileSize else { return false }
+
+        var offset: Int64 = 8
+        while offset < fileSize {
+            guard fileSize - offset >= 8 else { return false }
+            try handle.seek(toOffset: UInt64(offset))
+            guard let entry = try handle.read(upToCount: 8), entry.count == 8 else { return false }
+            let entrySize = Int64(readBigEndianUInt32(entry, at: 4))
+            guard entrySize >= 8, entrySize <= fileSize - offset else { return false }
+            offset += entrySize
+        }
+        return offset == fileSize
+    }
+}
+
+func validateAssetCatalog(_ url: URL) throws {
+    try validateIconResource(url, name: "Rome asset catalog") { handle, fileSize in
+        guard let header = try handle.read(upToCount: 32), header.count == 32,
+              header.prefix(8) == Data("BOMStore".utf8),
+              readBigEndianUInt32(header, at: 8) == 1,
+              readBigEndianUInt32(header, at: 12) > 0 else { return false }
+
+        let indexOffset = Int64(readBigEndianUInt32(header, at: 16))
+        let indexLength = Int64(readBigEndianUInt32(header, at: 20))
+        let varsOffset = Int64(readBigEndianUInt32(header, at: 24))
+        let varsLength = Int64(readBigEndianUInt32(header, at: 28))
+        return indexOffset >= 32 && indexLength > 0 && indexOffset + indexLength <= fileSize &&
+            varsOffset >= 32 && varsLength > 0 && varsOffset + varsLength <= fileSize
+    }
 }
 
 func plist(_ url: URL) throws -> [String: Any] {
@@ -50,7 +92,7 @@ func isDirectory(_ url: URL) -> Bool {
     return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
 }
 
-func validate(_ app: URL, signed: Bool = false, release: Bool = false) throws {
+func validate(_ app: URL, signed: Bool = false, release: Bool = false, allowLegacyIcon: Bool = false) throws {
     let infoPath = infoPlist(app)
     let binary = executable(app)
     var plistInfo = stat(), binaryInfo = stat()
@@ -73,10 +115,21 @@ func validate(_ app: URL, signed: Bool = false, release: Bool = false) throws {
           info["CFBundlePackageType"] as? String == "APPL" else {
         throw BuildError("The helper bundle identity is incorrect.")
     }
-    guard info["CFBundleIconFile"] as? String == "icon", isDirectory(bundleIcon(app).deletingLastPathComponent()) else {
+    guard info["CFBundleIconFile"] as? String == "icon",
+          isDirectory(bundleIcon(app).deletingLastPathComponent()) else {
         throw BuildError("The helper bundle has no Rome icon.")
     }
     try validateIcon(bundleIcon(app))
+    let iconName = info["CFBundleIconName"]
+    let assets = assetCatalog(app)
+    var assetsInfo = stat()
+    let legacyIcon = allowLegacyIcon && iconName == nil && lstat(assets.path, &assetsInfo) != 0 && errno == ENOENT
+    if !legacyIcon {
+        guard iconName as? String == "AppIcon" else {
+            throw BuildError("The helper bundle must declare CFBundleIconName as AppIcon.")
+        }
+        try validateAssetCatalog(assets)
+    }
     if signed || release {
         guard info[testKey] as? Bool == false else { throw BuildError("A compile-only helper cannot be released or installed.") }
         let expression = release ? releaseSigningRequirement : "anchor apple generic and identifier \"\(bundleID)\""
@@ -190,17 +243,21 @@ func applicationIdentifier(in profile: [String: Any]) throws -> String {
     return appID[...separator] + bundleID
 }
 
-func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, iconPath: String?) throws {
+func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, iconPath: String?, assetsPath: String?) throws {
     guard selfTest ? identity == nil && profile == nil : identity != nil && identity != "-" && identity != "" else {
         throw BuildError("Choose either --self-test-build or an Apple code-signing --identity.")
     }
-    let icon = iconPath.map { URL(fileURLWithPath: $0) } ??
-        repository.appendingPathComponent("packages/desktop/build/icon.icns")
+    let icons = repository.appendingPathComponent("packages/desktop/build", isDirectory: true)
+    let icon = iconPath.map { URL(fileURLWithPath: $0) } ?? icons.appendingPathComponent("icon.icns")
+    let assets = assetsPath.map { URL(fileURLWithPath: $0) } ?? icons.appendingPathComponent("Assets.car")
     try validateIcon(icon)
+    try validateAssetCatalog(assets)
     try withPublication(output) { app in
         try files.createDirectory(at: executable(app).deletingLastPathComponent(), withIntermediateDirectories: true)
         try files.createDirectory(at: bundleIcon(app).deletingLastPathComponent(), withIntermediateDirectories: true)
         try files.copyItem(at: icon, to: bundleIcon(app))
+        try files.copyItem(at: assets, to: assetCatalog(app))
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: assetCatalog(app).path)
         var info = try plist(native.appendingPathComponent("Info.plist"))
         info[testKey] = selfTest
         let metadata = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
@@ -266,6 +323,13 @@ func test(_ app: URL) throws {
         try files.moveItem(at: icon, to: icon.appendingPathExtension("fixture"))
         try rejects("Missing Rome icon at \(icon.path).") { try validate(candidate) }
         try files.moveItem(at: icon.appendingPathExtension("fixture"), to: icon)
+        let assets = assetCatalog(candidate)
+        let fixture = assets.appendingPathExtension("fixture")
+        try files.moveItem(at: assets, to: fixture)
+        try rejects("Missing Rome asset catalog at \(assets.path).") { try validate(candidate) }
+        try Data(repeating: 0, count: 64).write(to: assets)
+        try rejects("Invalid Rome asset catalog at \(assets.path).") { try validate(candidate) }
+        _ = try files.replaceItemAt(assets, withItemAt: fixture)
     }
     try validate(installed)
     try rejects("staging failed") {
@@ -373,7 +437,7 @@ func main() throws {
     while let option = args.first {
         args.removeFirst()
         if ["--self-test-build", "--release"].contains(option), flags.insert(option).inserted { continue }
-        guard ["--app", "--source", "--identity", "--provisioning-profile", "--icon"].contains(option), options[option] == nil,
+        guard ["--app", "--source", "--identity", "--provisioning-profile", "--icon", "--assets-car"].contains(option), options[option] == nil,
               let value = args.first, !value.hasPrefix("--") else { throw BuildError("Invalid option \(option).") }
         options[option] = value
         args.removeFirst()
@@ -382,10 +446,10 @@ func main() throws {
         repository.appendingPathComponent(".scratch/rome-node-native/\(appName)", isDirectory: true)
     let buildOptions = Set(options.keys).subtracting(["--app"])
     switch command {
-    case "build" where buildOptions.isSubset(of: ["--identity", "--provisioning-profile", "--icon"]) &&
+    case "build" where buildOptions.isSubset(of: ["--identity", "--provisioning-profile", "--icon", "--assets-car"]) &&
         flags.isSubset(of: ["--self-test-build"]):
         try build(output, selfTest: flags.contains("--self-test-build"), identity: options["--identity"],
-                  profile: options["--provisioning-profile"], iconPath: options["--icon"])
+                  profile: options["--provisioning-profile"], iconPath: options["--icon"], assetsPath: options["--assets-car"])
         print(output.path)
     case "verify" where buildOptions.isEmpty && (flags.isEmpty || flags == ["--release"] || flags == ["--self-test-build"]):
         try validate(output, signed: !flags.contains("--self-test-build"), release: flags.contains("--release"))
@@ -393,10 +457,10 @@ func main() throws {
     case "install" where buildOptions == ["--source"] && flags.isEmpty:
         guard let source = options["--source"] else { throw BuildError("Pass --source PATH.") }
         let app = URL(fileURLWithPath: source)
-        try validate(app, signed: true)
+        try validate(app, signed: true, allowLegacyIcon: true)
         try withPublication(output) { candidate in
             try files.copyItem(at: app, to: candidate)
-            try validate(candidate, signed: true)
+            try validate(candidate, signed: true, allowLegacyIcon: true)
         }
     case "test" where buildOptions.isEmpty && flags.isEmpty:
         try test(output)

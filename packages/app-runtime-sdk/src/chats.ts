@@ -288,6 +288,8 @@ export interface SessionTrace {
   readonly cacheReadTokens: number | null;
   readonly cacheWriteTokens: number | null;
   readonly costUsd: number | null;
+  /** Whether this turn's steps were archived, leaving only its result and usage here. */
+  readonly archived: boolean;
 }
 
 /**

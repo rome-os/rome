@@ -89,7 +89,7 @@ getWorkerIpc();
 function getEngine(): Promise<ActionEngine> {
   if (!enginePromise) {
     enginePromise = (async () => {
-      initTelemetry();
+      initTelemetry("worker");
       const engine = await createWorkerActionEngine();
       await sendMessage({ type: "ready" });
       return engine;

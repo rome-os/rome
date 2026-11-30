@@ -115,6 +115,7 @@ v1 span names:
 | `channel:{name}.handle`  | Channel inbound ports, per message heard  |
 | `hook:{name}`            | Hook registry, per hook fire              |
 | `sdk:{method}`           | `@rome-os/app-runtime` SDK entrypoints       |
+| `db.transaction`         | A `rome.db` transaction that waited for or held the write lock at least 1 second, or failed because the database was locked |
 
 Common `model.call` attributes:
 
@@ -125,6 +126,19 @@ Common `model.call` attributes:
 | `model.output_tokens`  | int    | `128`                     |
 | `model.cost_usd`       | float  | `0.0431`                  |
 | `model.stop_reason`    | string | `end_turn`, `tool_use`    |
+
+`db.transaction` attributes:
+
+| Attribute                 | Type   | Notes                                                   |
+|---------------------------|--------|---------------------------------------------------------|
+| `db.lock.waited_ms`       | int    | Time before the transaction got the write lock          |
+| `db.lock.held_ms`         | int    | Time from getting the lock to commit or rollback; 0 when it never got the lock |
+| `db.transaction.duration_ms` | int | A deferred transaction's whole duration, in place of the two lock times: it may take the lock late or never |
+| `db.transaction.behavior` | string | `immediate` unless the caller asked for another         |
+| `code.stacktrace`         | string | Up to 8 frames that called `db.transaction()`           |
+| `rome.app.id`             | string | The app whose installed code is in those frames, when there is one, decoded from its folder name |
+
+The span's parent is the span that was active, such as the `action:{name}` span that ran the transaction. A long `db.lock.held_ms` names the code that made other writers wait. A failed span names a writer that gave up.
 
 ## Logs
 
@@ -376,6 +390,61 @@ FORMAT JSONEachRow
 
 A process that started before the window counts from its first point inside
 it, so up to one export interval of its uses is missed.
+
+## Local copy
+
+`telemetry.db` in the profile directory (`~/.rome/<profile>/telemetry.db`) holds one instance's recent logs and its slow or failed spans. What it keeps and for how long is in [the architecture doc](../architecture/observability.md#local-copy). An agent on the instance queries it with `system:read_telemetry`: one read-only `SELECT` or `WITH` in its own process, at most 500 rows and 100,000 characters, killed after 10 seconds. Times are milliseconds since the epoch. `attributes` is a JSON object of the fields that have no column of their own. Read it with SQLite's JSON functions, such as `attributes ->> '$.error'`.
+
+`logs`:
+
+| Column        | Notes                                                    |
+|---------------|----------------------------------------------------------|
+| `timestamp`   | Event time                                               |
+| `severity`    | `debug`, `info`, `warn`, `error`                         |
+| `body`        | Human-readable message                                   |
+| `component`   | The `createLogger` component                             |
+| `app_id`      | `rome.app.id` for app-owned records                      |
+| `session_id`  | `session.id` when present                                |
+| `trace_id`, `span_id` | Set when emitted inside a span                   |
+| `process`     | `main`, `worker` or `daemon`                             |
+| `attributes`  | The other `LogAttributes`, with strings cut at 4,000 characters. Attributes that hold what a person wrote or a model was given (`text`, `promptPreview`, `input`, `output`, `html`, `subject`) keep only their length, such as `[hidden: 15 characters]` |
+
+`spans`:
+
+| Column           | Notes                                                 |
+|------------------|-------------------------------------------------------|
+| `start_time`     | Span start                                            |
+| `duration_ms`    | Span duration                                         |
+| `name`           | Span name, such as `action:<app>:<action>`            |
+| `kind`           | `internal`, `server`, `client`, `producer`, `consumer` |
+| `status`         | `error`, `ok` or `unset`                              |
+| `status_message` | The error message for a failed span                   |
+| `trace_id`, `span_id`, `parent_span_id` | Span identity                  |
+| `app_id`, `session_id` | From the span's attributes                      |
+| `process`        | `main`, `worker` or `daemon`                          |
+| `attributes`     | The other span attributes                             |
+| `events`         | JSON array of exception events, or null               |
+
+### Errors by message in the last day
+
+```sql
+SELECT severity, component, app_id, body, count(*) AS n, max(timestamp) AS last
+FROM logs
+WHERE severity IN ('warn', 'error') AND timestamp > (unixepoch() - 86400) * 1000
+GROUP BY severity, component, app_id, body
+ORDER BY n DESC
+LIMIT 20;
+```
+
+### Slowest spans in the last day
+
+```sql
+SELECT name, app_id, process, round(duration_ms) AS ms, datetime(start_time / 1000, 'unixepoch') AS started
+FROM spans
+WHERE start_time > (unixepoch() - 86400) * 1000
+ORDER BY duration_ms DESC
+LIMIT 20;
+```
 
 ## Human UI
 

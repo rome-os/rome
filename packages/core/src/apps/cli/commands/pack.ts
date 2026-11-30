@@ -14,8 +14,8 @@ export default class Pack extends Command {
     "first-party apps; dev apps pack inside the daemon via a source-mode install.";
 
   static override examples = [
-    "pnpm --filter @rome/core app:pack rome_apps/inbox",
-    "pnpm --filter @rome/core app:pack ./my-app --out ./build/inbox-artifact",
+    "pnpm --filter @rome/core app:pack rome_apps/system",
+    "pnpm --filter @rome/core app:pack ./my-app --out ./build/my-app-artifact",
   ];
 
   static override args = {

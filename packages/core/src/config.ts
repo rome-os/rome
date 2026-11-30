@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { z } from "zod";
 import { DEFAULT_SQLITE_PATH } from "./db/index.js";
+import { localTelemetryConfigSchema, localTelemetryRawConfig } from "./local-telemetry/config.js";
 
 /**
  * A relay drain URL must be a parseable ws/wss URL pointing at a `/c/{mailboxId}`
@@ -119,6 +120,9 @@ const configSchema = z.object({
 
   // Observability
   otelExporterEndpoint: z.string().optional(),
+  // The copy of this instance's logs and slow or failed spans kept beside its
+  // database (docs/architecture/observability.md#local-copy).
+  localTelemetry: localTelemetryConfigSchema,
 
   // The Slack gateway Worker for Rome's own Slack app connection (`slack_app`):
   // it holds the app and its tokens, and makes Slack's Web API calls for this
@@ -243,6 +247,7 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   if (env.OTEL_EXPORTER_OTLP_ENDPOINT) {
     raw.otelExporterEndpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT;
   }
+  raw.localTelemetry = localTelemetryRawConfig(env);
 
   if (env.SLACK_GATEWAY_URL) raw.slackGatewayUrl = env.SLACK_GATEWAY_URL;
 

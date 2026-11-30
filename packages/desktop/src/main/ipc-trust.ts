@@ -58,3 +58,17 @@ export function handleFromAppOrInstance(
     return handler(event, ...args);
   });
 }
+
+/** `ipcMain.handle` for channels only the open Rome's top frame may call. */
+export function handleFromInstance(
+  channel: string,
+  instanceOrigin: () => string | null,
+  handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown,
+): void {
+  ipcMain.handle(channel, (event, ...args: unknown[]) => {
+    if (!isInstanceSender(event, instanceOrigin())) {
+      throw new Error(`${channel} is not available to this page`);
+    }
+    return handler(event, ...args);
+  });
+}

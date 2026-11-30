@@ -450,6 +450,19 @@
       "rejectFallback": "拒绝失败",
       "approveStatus": "批准失败({{status}})",
       "rejectStatus": "拒绝失败({{status}})"
+    },
+    "connectionAccess": {
+      "title": "允许 {{appName}} 访问 {{connectionLabel}}",
+      "readCount": "{{count}} 项只读",
+      "writeCount": "{{count}} 项写入",
+      "writeApprovalNote": "写入操作每次仍会先请你确认",
+      "showDetails": "查看 {{count}} 项权限明细",
+      "hideDetails": "收起权限明细",
+      "readBadge": "只读",
+      "writeBadge": "写入 · 需确认",
+      "allow": "授权访问",
+      "allowed": "已授权 {{appName}} 访问 {{connectionLabel}}",
+      "rejected": "已拒绝 {{appName}} 访问 {{connectionLabel}}"
     }
   },
   "composer": {
@@ -865,20 +878,16 @@
     "edit": "编辑",
     "doneEditing": "完成",
     "filterLabel": "显示",
-    "more": "更多",
-    "moreChosen": "更多：{{kind}}",
     "today": "今天",
     "earlier": "更早",
     "filters": {
       "all": "全部",
-      "document": "文档",
-      "image": "图片",
-      "spreadsheet": "表格",
-      "page": "页面",
-      "audio": "音频",
-      "video": "视频",
-      "code": "代码",
-      "file": "其他"
+      "files": "文件",
+      "media": "媒体"
+    },
+    "filterEmpty": {
+      "files": "还没有文件。",
+      "media": "还没有图片、视频或音频。"
     },
     "types": {
       "document": "文档",

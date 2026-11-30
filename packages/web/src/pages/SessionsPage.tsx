@@ -14,16 +14,14 @@ import {
 } from "lucide-react";
 import {
   Link,
+  Navigate,
   Route,
   Routes,
   useLocation,
   useNavigate,
   useParams,
-  useSearchParams,
 } from "react-router-dom";
-import ActivityPage, { PendingApprovalsCallout } from "@/pages/ActivityPage";
 import { staticLiveText } from "@/hooks/live-text";
-import { useApprovals } from "@/hooks/use-approvals";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -278,7 +276,7 @@ function sessionsViewportClass(fullMode: boolean): string {
     : "h-[var(--rome-mobile-content-height)] md:h-[var(--rome-viewport-height)]";
 }
 
-type ActivityView = "overview" | "sessions" | "events";
+type ActivityView = "overview" | "sessions";
 
 /** Where the Activity page lives: in the shell, or mounted as a workspace tile. */
 function useActivityBase(): string {
@@ -287,7 +285,7 @@ function useActivityBase(): string {
     : "/sessions";
 }
 
-/** The switch between the Activity page's three tabs. */
+/** The switch between the Activity page's two tabs. */
 function ActivityViewSwitch({ view }: { view: ActivityView }) {
   const navigate = useNavigate();
   const base = useActivityBase();
@@ -298,37 +296,13 @@ function ActivityViewSwitch({ view }: { view: ActivityView }) {
       value={view}
       onValueChange={(value) => {
         if (value === view) return;
-        navigate(
-          value === "overview" ? base : `${base}/${value === "sessions" ? "all" : "events"}`,
-        );
+        navigate(value === "overview" ? base : `${base}/all`);
       }}
       options={[
         { value: "overview", label: "Overview" },
         { value: "sessions", label: "Sessions" },
-        { value: "events", label: "Events" },
       ]}
     />
-  );
-}
-
-/**
- * Pending approvals wait on the Events tab, so the other tabs say they are
- * there: an approval must not go unseen because another tab is open.
- */
-function PendingApprovalsBanner({ className }: { className?: string }) {
-  const navigate = useNavigate();
-  const base = useActivityBase();
-  // Only the pending ones: the count needs no approval that was decided.
-  const approvals = useApprovals({ status: "pending" });
-  const count = (approvals.data ?? []).filter((approval) => approval.status === "pending").length;
-  if (count === 0) return null;
-  return (
-    <div className={className}>
-      <PendingApprovalsCallout
-        count={count}
-        onReview={() => navigate(`${base}/events?status=pending`)}
-      />
-    </div>
   );
 }
 
@@ -729,7 +703,6 @@ function SessionsIndexPage({
           header={<ActivityHeader title="Sessions" viewSwitch={viewSwitch} />}
         >
           <Page>
-            <PendingApprovalsBanner />
             <ListToolbar aria-label="Filter sessions">
               {/* Search leads and grows: it is the only text control here, and the
                 one the reader reaches for first. */}
@@ -1071,7 +1044,6 @@ function SessionsIndexPage({
             </ActivityHeader>
           }
         >
-          <PendingApprovalsBanner className="px-5 pt-4" />
           <SessionsOverview
             data={metrics.data}
             error={metrics.error}
@@ -1669,26 +1641,10 @@ export default function SessionsPage() {
     <Routes>
       <Route index element={<SessionsIndexPage state={state} view="overview" />} />
       <Route path="all" element={<SessionsIndexPage state={state} view="sessions" />} />
-      <Route path="events" element={<ActivityEventsRoute />} />
+      {/* The Events tab is gone; its old address opens the Overview. */}
+      <Route path="events" element={<Navigate to=".." relative="path" replace />} />
       <Route path=":sessionId" element={<SessionDetailRoute />} />
     </Routes>
-  );
-}
-
-/** The Events tab: the event log. `?status=pending` opens it on the pending approvals. */
-function ActivityEventsRoute() {
-  const [params] = useSearchParams();
-  const fullMode = useActivityBase() !== "/sessions";
-  return (
-    <ActivityPage
-      viewSwitch={<ActivityViewSwitch view="events" />}
-      initialFilter={params.get("status") === "pending" ? "pending" : "all"}
-      renderFrame={(header, children) => (
-        <SessionsListFrame fullMode={fullMode} header={header}>
-          {children}
-        </SessionsListFrame>
-      )}
-    />
   );
 }
 

@@ -96,35 +96,42 @@ lives in `/var/lib/rome-node` (`ROME_NODE_CONFIG_DIR`), so mounting one Docker
 volume keeps the device credential, Web UI preferences, and the
 [device audit log](#device-audit-log) across container replacements.
 
+**Settings → Devices** shows the same Compose configuration and links to this section from its empty-state **Rome Node container** card and from **Link device → Rome Node container**.
+
 ```yaml
 services:
   rome-node:
     image: ghcr.io/rome-os/rome-node:latest
+    # container_name: rome-node
+    restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
       - "127.0.0.1:4310:4310"
-    # Optional: set a custom password for remote access (you can also set one inside the Web UI).
+      # For LAN or NAS access, replace the line above and set ROME_NODE_UI_PASSWORD:
+      # - "<LAN-IP>:4310:4310"
+    # Optional environment variables:
     # environment:
     #   ROME_NODE_UI_PASSWORD: "your-custom-password"
+    #   ROME_NODE_NAME: "My Container"
+    #   TZ: "UTC"
     volumes:
       - rome-node:/var/lib/rome-node
+      # Optional: mount a host directory into the container.
+      # - ./workspace:/home/node/workspace
 volumes:
-  rome-node:
+  rome-node: {}
 ```
 
-1. Start the container with `docker compose up -d` (or pin a release tag such as `ghcr.io/rome-os/rome-node:0.1.12` or an immutable `@sha256:<manifest-digest>`).
-2. Open `http://127.0.0.1:4310` in a browser. Because the container listens on
-   `0.0.0.0`, if you did not set `ROME_NODE_UI_PASSWORD`, run
-   `docker compose logs rome-node` to copy the one-time setup token and choose a
-   custom password on the initial setup screen (persisted as an `scrypt` hash in
-   `/var/lib/rome-node/web-auth.json`). When running `rome-node web` directly on
-   a loopback bind (`127.0.0.1`), local loopback access is passwordless until
-   you set a password. Always set `ROME_NODE_UI_PASSWORD` (or configure a custom
-   password first) before placing any reverse proxy or tunnel in front of the
-   Web UI.
-3. Click **Authorize device**, open the Rome Cloud verification link, confirm
-   the user code, and approve the container with your Rome Cloud account.
+1. Start the container with `docker compose up -d` or a Docker Compose UI (pin a release tag such as `ghcr.io/rome-os/rome-node:0.1.12` or an immutable `@sha256:<manifest-digest>` if you want fixed updates).
+2. Open `http://127.0.0.1:4310` on that Docker host. On first run, if `ROME_NODE_UI_PASSWORD` is unset, set a password in the browser within 10 minutes of startup. The Web UI saves the password as an `scrypt` hash in `/var/lib/rome-node/web-auth.json`. If the setup window expires, restart the container or `rome-node web` process to reopen it, or set `ROME_NODE_UI_PASSWORD` and restart.
+3. Click **Authorize device**, open the Rome Cloud verification link, confirm the user code, and approve the container with the same Rome Cloud account.
+
+Before making the Web UI available on a trusted LAN, set `ROME_NODE_UI_PASSWORD` in Compose or finish first-run browser setup with access limited to the Docker host. Then replace `127.0.0.1:4310:4310` with `<LAN-IP>:4310:4310` and open `http://<LAN-IP>:4310` from another machine. When running `rome-node web` directly on a loopback bind (`127.0.0.1`), local loopback access stays passwordless until a password is set.
+
+First-run browser setup accepts `localhost`, names ending in `.localhost`, and IP addresses by default. To block DNS rebinding, the Web UI rejects other hostnames during setup unless you list them in `ROME_NODE_UI_SETUP_HOSTS`. For a reverse proxy with custom domains, set this variable to a comma-separated list such as `rome.example.com,rome.lan` before starting Rome Node. Include any custom hostnames the proxy forwards in `X-Forwarded-Host`. Once you set a password, the Web UI accepts reverse-proxy domains without this list.
+
+Set `ROME_NODE_UI_PASSWORD` before starting an unattended or internet-exposed deployment. Anyone who can reach the Web UI through an allowed host during the 10-minute setup window can set the first password.
 
 After approval, the container connects to the account Gateway and appears on
 **Settings → Devices** and in `rome-node device`. From the Web UI you can:
@@ -157,8 +164,8 @@ If **Allow remote execution** (`executionEnabled`) was turned off in the Web UI
 (`web-config.json`), `rome-node connect` honors that setting on the shared
 volume and connects in limited mode (`computer_use_off`).
 
-To take this computer off your account, choose **Remove** on its device card. If you added
-a restart policy, stop the container with `docker compose down`.
+To take this computer off your account, choose **Remove** on its device card, then stop
+the container with `docker compose down`.
 
 ### Build the image
 
@@ -1040,28 +1047,45 @@ card cannot set up Window Control on a Mac connected through Rome Node.
 
 1. Run `rome-node device` to find the Mac, then `rome-node device describe <id>`
    to check that it answers and read the advertised `computer.*` actions and usage.
-2. Run `computer.windows` to find the target and `computer.bind` with its window
-   ID. Ask the guardian to grant permission or approve the local consent prompt
-   if the Mac requires it.
-3. Run `computer.observe` with the binding to read its Accessibility tree. For a
+2. Run `rome-node device run <id> computer.request_access`. On `pending_consent`,
+   tell the guardian to respond to the approval prompt on the Mac.
+   On `needs_system_permission`, name the permissions in `missing`.
+   If `guideOpened` is true, the Mac opened the permission guide.
+   Otherwise, run `rome-node computer-use setup` on that Mac.
+3. Once the request returns `authorized`, run `computer.windows` to find the
+   target and `computer.bind` with its window ID. Both reuse the same grant.
+4. Run `computer.observe` with the binding to read its Accessibility tree. For a
    screenshot, pass `screenshot: true` in the arguments and add `--output <path>`
    to `rome-node device run`.
-4. In `computer.act`, prefer an observed `element` with `press`, `set_value`,
+5. In `computer.act`, prefer an observed `element` with `press`, `set_value`,
    `increment` or `decrement` when the element offers that action. Use keyboard
    or pointer input when the tree has no suitable action.
-5. Run `computer.unbind` when finished. On current hosts, `computer.cancel`
+6. Run `computer.unbind` when finished. On current hosts, `computer.cancel`
    stops input for your session in an emergency.
+
+While approval or system permissions are pending, the agent calls `defer` on
+`computer.consent.changed` from `rome-node`. The filter matches `deviceId` and
+`requestId`. The watch needs a deadline within ten minutes. The agent passes
+the revision it saw as `event.afterRevision`.
+Rome checks the request immediately and wakes the chat on a higher revision,
+an unknown request (`not_found`), or the wait's deadline.
+The agent reports `consent_denied`, `consent_expired`, `permissions_expired`,
+`cancelled`, or `not_found` and stops.
 
 Rome Desktop bundles `Rome Computer Use.app` in its macOS arm64 build. On
 macOS arm64, npm installs the helper through `@rome-os/node-core-darwin-arm64`,
 an optional dependency of `@rome-os/node-core`. The host never downloads the
 helper at runtime.
 
-On macOS, the host checks `ROME_NODE_COMPUTER_USE_HELPER` first when set. A
-missing override returns `computer_use_helper_missing`. Otherwise, the host
-checks the Desktop resource, the optional platform package, `/Applications`,
-and `~/Applications`, in that order. A host running under Rosetta can use a
-helper installed in either Applications directory.
+Packaged Rome Desktop uses only `~/.rome-computer-use/Rome Computer Use.app`.
+If the copy is missing, Desktop stages it again from its signed template.
+
+On macOS, the CLI and unpackaged Desktop check `ROME_NODE_COMPUTER_USE_HELPER`
+first when set. A missing override returns `computer_use_helper_missing`.
+Otherwise, they check the Desktop resource (if supplied), then the optional
+platform package, `~/.rome-computer-use/Rome Computer Use.app`, `/Applications`,
+and `~/Applications`. A host running under Rosetta can use a helper installed in
+either Applications directory.
 
 The host verifies the signature at launch before asking for local session
 approval. Set up Accessibility and Screen Recording on the Mac that runs the
@@ -1096,15 +1120,18 @@ ends.
 
 | Action | Arguments and result |
 | --- | --- |
+| `computer.request_access` | `{}` starts or reuses this peer's request and returns its current status immediately. |
+| `computer.status` | `{requestId?}` reads a request without opening a prompt. An unknown ID returns `not_found`. Omit the ID to read the active request, or `idle` if none exists. |
 | `computer.windows` | `{application?}` lists windows, optionally filtered by application. |
 | `computer.bind` | `{window}` returns a binding ID and `bindingTTLms`. |
 | `computer.observe` | `{binding, element?}` returns the Accessibility tree as JSON. Set `screenshot: true` on a binary request to receive raw PNG bytes, up to 8 MiB. |
 | `computer.act` | `{binding, actionId, action, ...}` sends an input to the bound window. Use a UUID for `actionId` and the same ID when checking a timed-out action. |
 | `computer.unbind` | `{binding}` releases the window. |
-| `computer.cancel` | Closes input admission for the calling peer's session and returns the stop status. |
+| `computer.cancel` | Stops input and pending waits for this peer. The request records `cancelled`. |
 
-Each peer needs its own helper approval. Bindings expire when the helper's
-five-minute session ends and on host disconnect. The host remembers each action
+Each peer needs its own helper approval. The five-minute session starts when
+the request reaches `authorized`. Bindings expire with the session or on host
+disconnect. The host remembers each action
 ID for its binding's lifetime. A duplicate returns the recorded dispatch outcome
 without sending input again. After an uncertain outcome, use a fresh observation
 before deciding whether to send a different action.
@@ -1115,10 +1142,11 @@ means input admission is closed and the helper has yet to confirm stopping. When
 the helper reports `cancel_requested`, the host checks for confirmation for up to
 one more second and then closes the bridge. If the helper cannot confirm,
 `cancel_requested` remains the final
-result for that session. A stopped peer receives `session_stopped` on other
-window control actions for the rest of its five-minute session lease, or for up
-to five minutes after a cancel before approval. A host disconnect ends the lock.
-The peer needs local approval for any new helper session.
+result for that session. After stop, `computer.windows` and `computer.bind`
+return `consent_required`. The peer must call `computer.request_access`
+and get fresh local approval. While the host retains the stop, `computer.observe`,
+`computer.act`, and `computer.unbind` return `session_stopped`. A new access
+request also returns `session_stopped` if the stop is still unconfirmed.
 
 With remote execution on, `exec` can also run local system tools. For example,
 `{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}` saves a

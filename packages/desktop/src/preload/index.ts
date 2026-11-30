@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { DesktopLocale } from "../main/locale";
 
 /**
  * This computer as a device of the signed-in account. The open Rome's
@@ -37,6 +38,12 @@ const apps = {
  * other pages get below: main also refuses these channels to any page that is not `file:`.
  */
 const audit = {
+  getLocale: (): Promise<DesktopLocale> => ipcRenderer.invoke("audit:locale"),
+  onLocaleChange: (callback: (locale: DesktopLocale) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, locale: DesktopLocale) => callback(locale);
+    ipcRenderer.on("audit:localeChanged", listener);
+    return () => ipcRenderer.removeListener("audit:localeChanged", listener);
+  },
   status: (): Promise<unknown> => ipcRenderer.invoke("audit:status"),
   list: (query?: unknown): Promise<unknown> => ipcRenderer.invoke("audit:list", query),
   get: (seq: number): Promise<unknown> => ipcRenderer.invoke("audit:get", seq),
@@ -127,7 +134,13 @@ contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
     ? api
-    : { device, microphone: true, ...(process.platform === "darwin" ? { apps } : {}) },
+    : {
+        device,
+        microphone: true,
+        setAppLocale: (locale: string | null): Promise<void> =>
+          ipcRenderer.invoke("locale:setAppPreference", locale),
+        ...(process.platform === "darwin" ? { apps } : {}),
+      },
 );
 
 // Tag the document so the web app can conditionally apply

@@ -7,9 +7,9 @@ import { useTranslation } from "react-i18next";
 import { storyLocale } from "./locale";
 import { Locale } from "./preview";
 
-function ApprovedStatus() {
+function RetryLabel() {
   const { t } = useTranslation("activity");
-  return <span>{t("status.approved")}</span>;
+  return <span>{t("trace.retry")}</span>;
 }
 
 afterEach(async () => {
@@ -24,19 +24,19 @@ test("locale updates existing components without remounting them", async () => {
   const content = (
     <details>
       <summary>Request</summary>
-      <ApprovedStatus />
+      <RetryLabel />
     </details>
   );
   const view = render(<Locale locale="en">{content}</Locale>);
   await user.click(screen.getByText("Request"));
   expect(view.container.querySelector("details")?.open).toBe(true);
   view.rerender(<Locale locale="zh-CN">{content}</Locale>);
-  await screen.findByText("已批准");
+  await screen.findByText("重试");
   expect(view.container.querySelector("details")?.open).toBe(true);
   expect(document.documentElement.lang).toBe("zh-CN");
   expect(document.documentElement.dir).toBe("ltr");
   view.rerender(<Locale locale="en">{content}</Locale>);
-  await screen.findByText("Approved");
+  await screen.findByText("Retry");
   expect(view.container.querySelector("details")?.open).toBe(true);
 });
 

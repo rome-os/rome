@@ -24,6 +24,14 @@ import { accountCodeContext } from "./identity/application/account-codes.js";
 import { botsOfPersons } from "./identity/bots-of-persons.js";
 import { createIdentity } from "./identity/identity.js";
 import { ownAgentAccount } from "./access/application/own-agent-account.js";
+import { TraceArchivesRepository } from "./db/repositories/trace-archives.js";
+import { TraceArchiver } from "./webchat/trace-archive.js";
+import { TraceArchiveStorage } from "./webchat/trace-archive-storage.js";
+import { ChatOutputsRepository } from "./chats/outputs/repository.js";
+import {
+  startTraceArchiveMaintenance,
+  vacuumTraceDatabase,
+} from "./webchat/trace-archive-maintenance.js";
 import { dirname, join } from "node:path";
 import { fork } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -317,6 +325,7 @@ import {
 import type { Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
+import { computerConsentCatalogEntry, ComputerConsentWatcher } from "./events/computer-consent.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
 import { startApi, type ApiHandle, type ApiDeps } from "./api/index.js";
@@ -368,14 +377,23 @@ import {
   ensureProfileDevAppsDirInitialized,
   getProfileAppActionSchemaCachePath,
   getProfileAppsLockfilePath,
+  getProfileDir,
   getProfileInstalledAppsDir,
   getProjectRoot,
   getReleaseNotesCacheDir,
 } from "./paths.js";
+import { LOCAL_TELEMETRY_FILE } from "./local-telemetry/index.js";
 import { createAppActionsSubscriber, registerAppActions } from "./app-host/app-actions-wiring.js";
 import { ChannelMessageHooks } from "./app-host/channel-message-hooks.js";
 import { enteredChannels } from "./app-host/entered-channels.js";
 import { deprecatedRunsOwnTurns } from "./app-host/deprecated-runs-own-turns.js";
+import {
+  ANSWER_MESSAGE_ACTION,
+  answerArgs,
+  answerMessageAction,
+  answerRunContext,
+} from "./chats/answering/answer-action.js";
+import { ConnectionMessages } from "./chats/answering/listener.js";
 import {
   createCodexImageGenerationProvider,
   createImageGenerationService,
@@ -424,6 +442,7 @@ import {
 } from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
 import {
+  APP_CONNECTION_READ_APPROVAL_ACTION,
   APP_CONNECTION_WRITE_ACTION,
   APP_CONNECTION_RETENTION_MS,
   AppConnectionBroker,
@@ -434,7 +453,7 @@ import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
 import { createAppOgImageSubscriber } from "./apps/og/subscriber.js";
 import { createOgImageStore } from "./apps/og/store.js";
-import type { ResolvedApp } from "./apps/state.js";
+import { isResolvedApp, type ResolvedApp } from "./apps/state.js";
 import type { RomeAppRuntimeServices } from "./apps/context.js";
 import { AppApiDispatcher } from "./app-host/api.js";
 import {
@@ -1076,13 +1095,27 @@ async function main() {
     connectionRegistry,
     appConnectionAccessRepo,
     actionEngine,
-    { isReady: () => appConnectionAccessReady },
+    {
+      isReady: () => appConnectionAccessReady,
+      lookupApp: (appId) => {
+        const view = appCatalog.get(appId);
+        return isResolvedApp(view)
+          ? { id: view.appId, displayName: view.displayName, enabled: view.enabled }
+          : null;
+      },
+      findApproval: (approvalId) => approvalsRepo.findById(approvalId),
+    },
   );
   appConnections.registerActions(actionRegistry);
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const activeAppConnectionApprovalInvocationIds = (
-    await approvalsRepo.findActiveActionArgs(APP_CONNECTION_WRITE_ACTION)
-  ).flatMap((args) => (typeof args.invocationId === "string" ? [args.invocationId] : []));
+    await Promise.all([
+      approvalsRepo.findActiveActionArgs(APP_CONNECTION_WRITE_ACTION),
+      approvalsRepo.findActiveActionArgs(APP_CONNECTION_READ_APPROVAL_ACTION),
+    ])
+  )
+    .flat()
+    .flatMap((args) => (typeof args.invocationId === "string" ? [args.invocationId] : []));
   const recoveredAppConnectionInvocations =
     await appConnectionAccessRepo.recoverInterruptedInvocations(
       activeAppConnectionApprovalInvocationIds,
@@ -1227,14 +1260,17 @@ async function main() {
   );
   routineEngine.registerProvider("schedule", scheduleTriggerProvider);
 
-  // Registry of event types producer apps can emit; empty until a producer
-  // registers, read by routine creation.
+  // Core can watch a consent request before any Mac has emitted its first change.
   const eventCatalog = new EventCatalog();
+  eventCatalog.register(computerConsentCatalogEntry);
 
   // In-memory event bus (data plane): apps publish into it via the
   // `events.publish` RPC; the event-bus trigger provider reads from it.
   const eventBus = new EventBus();
-  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(eventBus, routinesRepo));
+  routineEngine.registerProvider(
+    "event-bus",
+    new EventBusTriggerProvider(eventBus, routinesRepo, new ComputerConsentWatcher(nodeDevices)),
+  );
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -1430,7 +1466,7 @@ async function main() {
       if (!said) throw new Error("This chat stands nowhere a message can be said.");
       return said.sent;
     },
-    // Who answers a chat on a connection, as the inbox routes it: the
+    // Who answers a chat on a connection, as Rome routes it: the
     // account's agent (a task started there reports there when it is the
     // Concierge).
     channelAgentOf: byChannel(channelRecords, accountAgentResolver(accountAgents, agentLoader)),
@@ -1902,6 +1938,8 @@ async function main() {
       connections: () => listConnectionViews({ connectionRegistry, setupManager, db }),
       registry: connectionRegistry,
     },
+    // The copy of this instance's telemetry that every Rome process writes.
+    telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },
   });
   const agentNameEvents = registerAgentNameAction(actionRegistry, { settingsRepo });
   // The messages the stopped process left open settle before any turn runs.
@@ -2296,19 +2334,6 @@ async function main() {
     appStartedDispatcher.flush(appCatalog);
   });
 
-  /** The app that declares `inbox:message_handler`: Inbox. */
-  const messageHandlerOwner = () =>
-    appCatalog.listArtifacts("action").find((artifact) => artifact.publicName === "message_handler")
-      ?.ownerId ?? "inbox";
-  if (!actionRegistry.has("inbox:message_handler")) {
-    markAppFailed(
-      "message-handler:missing",
-      messageHandlerOwner(),
-      'Required action "inbox:message_handler" is not registered',
-    );
-    log.warn("message_handler action is unavailable; inbound channel messages will be ignored");
-  }
-
   // NO channel adapter is constructed here. Every Talk channel
   // (telegram, whatsapp, discord, feishu, email, telegram_user)
   // is a ConnectionDescriptor and exposes its provider-neutral Talk capability
@@ -2511,10 +2536,31 @@ async function main() {
   // A hook may also hear a channel itself. The host appends to this list too.
   const hookHeardChannels = enteredChannels(hookChannels);
   const hookChatStop = legacyChatIdStop(chatStop);
+  // Rome answers every message said on a connection itself.
+  const connectionChats = appRuntimeRepositories.chats;
+  if (!connectionChats) throw new Error("Rome cannot answer connection messages without Chats");
+  actionRegistry.register(
+    answerMessageAction({
+      agentRunner,
+      wakeGateFor,
+      chats: connectionChats,
+      resolveProfilePath: resolveProfileMemoryPath,
+    }),
+  );
+  const connectionMessages = new ConnectionMessages({
+    answer: (request) =>
+      actionEngine.run(ANSWER_MESSAGE_ACTION, answerArgs(request), answerRunContext(request)),
+    chatSettings: appChatSettings,
+    chatStop: hookChatStop,
+    channels: hookHeardChannels,
+    messagesSaid: hookMessagesSaid,
+    accountAgentOf: hookAgentOf,
+    runsOwnTurns: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
+    wakeGateFor,
+  });
+  await connectionMessages.register();
   // Every app that declares a channel-message hook hears through its own,
-  // each created with the same deps. The app that owns `inbox:message_handler`
-  // (Inbox) loads its hook only while that action is registered, as its hook
-  // dispatches turns to it.
+  // each created with the same deps.
   const clearHookFailure = (appId: string) => {
     runtimeStatusFailures.clearSources((source) => source === `channel-message:init:${appId}`);
     refreshRuntimeAppStatus();
@@ -2534,8 +2580,6 @@ async function main() {
       unsafeTestOnlyBypassesInbox: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
       wakeGateFor,
     },
-    mayLoad: (appId) =>
-      appId !== messageHandlerOwner() || actionRegistry.has("inbox:message_handler"),
     onFailed: (appId, error) => markAppFailed(`channel-message:init:${appId}`, appId, error),
     onLoaded: (appId) => clearHookFailure(appId),
     onReset: (appId) => clearHookFailure(appId),
@@ -2545,12 +2589,8 @@ async function main() {
   // new account first unlocks Talk, reaches the hooks again, through
   // `addChannels`.
   await messageHooks.start();
-  if (messageHooks.size === 0) {
-    log.warn("channel-message hook is unavailable; inbound channel messages will be ignored");
-  }
   // Installing, removing, enabling or disabling an app starts or stops its
-  // hook alone. Runs after the action loader's subscriber, so Inbox's
-  // `inbox:message_handler` is registered by the time its hook asks.
+  // hook alone.
   // The status file was written earlier in the same change, so what a hook
   // change reports is written after it.
   const persistHookStatus = async () => {
@@ -2595,6 +2635,7 @@ async function main() {
     // Subscribe before the new talker starts.
     const heard = enteredChannels(added);
     hookHeardChannels.push(...heard);
+    void connectionMessages.addChannels(heard);
     void messageHooks.addChannels(heard);
   });
 
@@ -3067,6 +3108,45 @@ async function main() {
     }
   }
 
+  let traceArchiveIdentity:
+    | { accountId: string; instanceId: string; credential: string | null }
+    | undefined;
+  const traceArchivesRepo = new TraceArchivesRepository(db);
+  const chatOutputsRepo = new ChatOutputsRepository(db);
+  const traceArchiver = new TraceArchiver({
+    repo: traceArchivesRepo,
+    storage: new TraceArchiveStorage({
+      linked: isInstanceLinked,
+      bearer: cloudBearer,
+      origin: getRomeCloudOrigin,
+    }),
+    // An older chat reads its Outputs back from tool blocks that pruning removes.
+    beforePrune: async (sessionId) => {
+      const since = chatOutputsRepo.recordingSince();
+      if (chatOutputsRepo.needingBackfill([sessionId], since).length === 0) return;
+      chatOutputsRepo.backfill(sessionId, await webchatRepo.getMessages(sessionId), since);
+    },
+    onPass: (stats) => settingsRepo.set("traceArchiveStatus", stats),
+    identity: () =>
+      traceArchiveIdentity?.credential === instanceCredentialId() && traceArchiveIdentity
+        ? { accountId: traceArchiveIdentity.accountId, instanceId: traceArchiveIdentity.instanceId }
+        : undefined,
+    isRunning: (sessionId) =>
+      (internalApi?.hasActiveTurns(sessionId) ?? false) ||
+      agentTurnStreamRegistry.listBySession(sessionId).length > 0,
+  });
+  const stopTraceArchiveMaintenance = startTraceArchiveMaintenance({
+    archiver: traceArchiver,
+    vacuum: async () => {
+      const timezone = await resolveGuardianTimezone(settingsRepo);
+      vacuumTraceDatabase(traceArchivesRepo, {
+        timezone,
+        turnRunning:
+          (internalApi?.hasActiveTurns() ?? false) || agentTurnStreamRegistry.hasActiveTurns(),
+      });
+    },
+  });
+
   await runJournalCleanup();
   const journalCleanupInterval = setInterval(runJournalCleanup, 6 * 3600000);
 
@@ -3168,6 +3248,11 @@ async function main() {
       // Signer mode links the instance during this check, so provisioning waits for it.
       await provisionAfterLink();
       if (identity.status !== "ok") return;
+      traceArchiveIdentity = {
+        accountId: identity.identity.accountId,
+        instanceId: identity.identity.instanceId,
+        credential: instanceCredentialId(),
+      };
       if (!(await getGuardianAuthState(db)).exists) return;
       await connectEmailWithoutClick("boot");
     })
@@ -3220,6 +3305,9 @@ async function main() {
     shuttingDown = true;
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
+    await stopTraceArchiveMaintenance();
+    routineEngine.stop();
+    shutdownLog.info("routine engine stopped");
     nodeDevices.close();
 
     if (internalApi) {
@@ -3285,9 +3373,6 @@ async function main() {
 
     favorDispatchRunner.stop();
     shutdownLog.info("favor dispatch runner stopped");
-
-    routineEngine.stop();
-    shutdownLog.info("routine engine stopped");
 
     const delegatedCancelled = actionWorkerCoordinator.cancelAll();
     shutdownLog.info("delegated action workers cancellation requested", {

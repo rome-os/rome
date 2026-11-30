@@ -41,6 +41,8 @@ import { openedInChat } from "./session-conversation.js";
 import type { ForkRunParams } from "./types.js";
 import { subagentLiveTurns, subagentSessions, subagentTurnLog } from "./subagent-call-ports.js";
 import { createAgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
+// Before telemetry.js, which imports paths.js: the paths mock below spreads this module.
+import * as pathsModule from "../paths.js" with { rstest: "importActual" };
 import * as telemetry from "../telemetry.js" with { rstest: "importActual" };
 
 const recordMetrics = rs.hoisted(() => rs.fn());
@@ -68,7 +70,6 @@ import {
   formatArtifactId,
   type ArtifactIdentityContext,
 } from "../apps/artifact-id.js";
-import * as pathsModule from "../paths.js" with { rstest: "importActual" };
 
 rs.mock("../paths.js", () => ({
   ...pathsModule,

@@ -14,31 +14,35 @@ for (const { width, height, hasTouch } of [
       page,
     }) => {
       await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
-      await page.goto("/sessions/events");
-      const heading = page.getByRole("heading", { name: "Activity", exact: true });
-      await expect(heading).toBeVisible();
-      await expect(heading).toHaveCSS("font-size", width < 768 ? "28px" : "18px");
+      await page.goto("/dev/gallery");
+      // A title that heads no page keeps its size.
       await expect(page.locator("main .text-title:not(h1)").first()).toHaveCSS("font-size", "18px");
-
-      const filters = page.getByRole("radiogroup", { name: "Activity status" });
-      const pending = filters.getByRole("radio", { name: "Pending", exact: true });
+      const filters = page.getByRole("radiogroup", { name: "Filter by channel" });
+      const telegram = filters.getByRole("radio", { name: "Telegram", exact: true });
       if (hasTouch) {
         for (const radio of await filters.getByRole("radio").all()) {
           expect((await radio.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         }
-        expect(
-          (await page.getByRole("button", { name: "Refresh", exact: true }).boundingBox())!.height,
-        ).toBeGreaterThanOrEqual(44);
       }
-      await pending.click();
-      await expect(pending).toHaveAttribute("aria-checked", "true");
-      await pending.focus();
+      await telegram.click();
+      await expect(telegram).toHaveAttribute("aria-checked", "true");
+      await telegram.focus();
       await page.keyboard.down("ArrowRight");
-      await expect(filters.getByRole("radio", { name: "Running", exact: true })).toHaveAttribute(
+      await expect(filters.getByRole("radio", { name: "WhatsApp", exact: true })).toHaveAttribute(
         "aria-checked",
         "true",
       );
       await page.keyboard.up("ArrowRight");
+
+      await page.goto("/sessions");
+      const heading = page.getByRole("heading", { name: "Overview", exact: true });
+      await expect(heading).toBeVisible();
+      await expect(heading).toHaveCSS("font-size", width < 768 ? "28px" : "18px");
+      if (hasTouch) {
+        expect(
+          (await page.getByRole("button", { name: "Refresh", exact: true }).boundingBox())!.height,
+        ).toBeGreaterThanOrEqual(44);
+      }
 
       if (width < 768)
         await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
@@ -118,10 +122,10 @@ for (const hasTouch of [false, true]) {
       await expect(button).toHaveCSS("height", hasTouch ? "44px" : "24px");
       await choices.getByRole("radio", { name: "Large", exact: true }).click();
       await page.evaluate(() => {
-        window.history.pushState({}, "", "/sessions/events");
+        window.history.pushState({}, "", "/sessions");
         window.dispatchEvent(new PopStateEvent("popstate"));
       });
-      await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute(
         "data-ui-scale",
         hasTouch ? "large" : "medium",

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, rs } from "@rstest/core";
 import { loadConfig } from "./config.js";
+import { loadLocalTelemetryConfig } from "./local-telemetry/config.js";
 import { DEFAULT_SQLITE_PATH } from "./db/index.js";
 
 /**
@@ -171,5 +172,33 @@ describe("loadConfig()", () => {
     const config = loadConfig();
 
     expect(config.internalApi.webhookApiKey).toBe("whk_test_123");
+  });
+});
+
+describe("loadLocalTelemetryConfig()", () => {
+  it("defaults to on, 14 days, 200 MB and 1 s spans", () => {
+    expect(loadLocalTelemetryConfig({})).toEqual({
+      enabled: true,
+      retentionDays: 14,
+      maxMegabytes: 200,
+      slowSpanMs: 1_000,
+    });
+  });
+
+  it("reads the LOCAL_TELEMETRY_* variables", () => {
+    expect(
+      loadLocalTelemetryConfig({
+        LOCAL_TELEMETRY_ENABLED: "false",
+        LOCAL_TELEMETRY_RETENTION_DAYS: "7",
+        LOCAL_TELEMETRY_MAX_MB: "50",
+        LOCAL_TELEMETRY_SLOW_SPAN_MS: "250",
+      }),
+    ).toEqual({ enabled: false, retentionDays: 7, maxMegabytes: 50, slowSpanMs: 250 });
+  });
+
+  it("rejects a value that is not a positive integer", () => {
+    expect(() => loadLocalTelemetryConfig({ LOCAL_TELEMETRY_MAX_MB: "0" })).toThrow(
+      /Invalid local telemetry configuration/,
+    );
   });
 });

@@ -116,8 +116,8 @@ export default function App() {
               <Route key={path} path={path} element={<Component />} />
             ))}
 
-          {/* The Inbox app has no page; old links to the one it had land on
-              the home page. */}
+          {/* Rome has no Inbox app; old links to the page it had land on the
+              home page. */}
           <Route path="/apps/inbox/*" element={<Navigate to="/" replace />} />
           <Route path="/full/apps/inbox/*" element={<Navigate to="/" replace />} />
           {/* Sessions is a host-owned app. show_app addresses it through the
@@ -154,9 +154,8 @@ export default function App() {
                 with /chat/*, so moving between it and a topic chat keeps the
                 workspace mounted. */}
             <Route path="/message" element={<FreePage />} />
-            {/* The event log is a tab of the Activity page, which keeps the
-                Sessions address. */}
-            <Route path="/activity" element={<Navigate to="/sessions/events" replace />} />
+            {/* The Activity page keeps the Sessions address. */}
+            <Route path="/activity" element={<Navigate to="/sessions" replace />} />
             <Route path="/assistants" element={<AssistantsPage />} />
             <Route path="/memory/*" element={<MemoryPage />} />
             <Route path="/projects/*" element={<ProjectsPage />} />

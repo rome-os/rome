@@ -449,7 +449,7 @@ describe("this device", () => {
     await userEvent.click(
       within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: "Device actions" }),
     );
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Computer use log" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Computer Use Log" }));
     expect(openAuditLog).toHaveBeenCalledTimes(1);
     unmount();
     render(
@@ -465,7 +465,7 @@ describe("this device", () => {
       within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: "Device actions" }),
     );
     await screen.findByRole("menuitem", { name: "Disconnect" });
-    expect(screen.queryByRole("menuitem", { name: "Computer use log" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Computer Use Log" })).toBeNull();
   });
 
   it("puts it first even when other devices are busier", async () => {

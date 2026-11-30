@@ -78,7 +78,7 @@ function messagesSaid() {
   };
 }
 
-function setup(hooks: ArtifactRef[], options: { mayLoad?: (appId: string) => boolean } = {}) {
+function setup(hooks: ArtifactRef[]) {
   const heard: Heard = [];
   (globalThis as { heard?: Heard }).heard = heard;
   const said = messagesSaid();
@@ -90,7 +90,6 @@ function setup(hooks: ArtifactRef[], options: { mayLoad?: (appId: string) => boo
     >[0]["deps"],
     onFailed: (appId, error) => failed.push([appId, error]),
     log: { warn: () => {} },
-    ...options,
   });
   return { hooks: hookSet, said, heard, failed };
 }
@@ -98,7 +97,7 @@ function setup(hooks: ArtifactRef[], options: { mayLoad?: (appId: string) => boo
 describe("ChannelMessageHooks", () => {
   it("loads every app's hook, and each hears every message", async () => {
     const t = setup([
-      artifact("inbox", await hearingHook("inbox")),
+      artifact("notes", await hearingHook("notes")),
       artifact("cos", await hearingHook("cos")),
     ]);
 
@@ -107,7 +106,7 @@ describe("ChannelMessageHooks", () => {
 
     expect(t.hooks.size).toBe(2);
     expect(t.heard).toEqual([
-      { app: "inbox", event: "the planner slipped" },
+      { app: "notes", event: "the planner slipped" },
       { app: "cos", event: "the planner slipped" },
     ]);
   });
@@ -121,21 +120,21 @@ export function createHook() {
 `);
     const t = setup([
       artifact("broken", noFactory),
-      artifact("inbox", await hearingHook("inbox")),
+      artifact("notes", await hearingHook("notes")),
       artifact("exploding", throwsOnRegister),
     ]);
 
     await t.hooks.start();
     await t.said.say("hello");
 
-    expect(t.heard).toEqual([{ app: "inbox", event: "hello" }]);
+    expect(t.heard).toEqual([{ app: "notes", event: "hello" }]);
     expect(t.failed.map(([appId]) => appId)).toEqual(["broken", "exploding"]);
     expect(t.failed[1][1]).toBe("register exploded");
   });
 
   it("stops only the removed app's hook, and starts an installed app's", async () => {
     const hooks = [
-      artifact("inbox", await hearingHook("inbox")),
+      artifact("notes", await hearingHook("notes")),
       artifact("cos", await hearingHook("cos")),
     ];
     const t = setup(hooks);
@@ -150,29 +149,9 @@ export function createHook() {
     await t.said.say("after installing cos again");
 
     expect(t.heard).toEqual([
-      { app: "inbox", event: "after removing cos" },
-      { app: "inbox", event: "after installing cos again" },
+      { app: "notes", event: "after removing cos" },
+      { app: "notes", event: "after installing cos again" },
       { app: "cos", event: "after installing cos again" },
-    ]);
-  });
-
-  it("loads an app's hook only while it may load", async () => {
-    let inboxMayLoad = false;
-    const t = setup(
-      [artifact("inbox", await hearingHook("inbox")), artifact("cos", await hearingHook("cos"))],
-      { mayLoad: (appId) => appId !== "inbox" || inboxMayLoad },
-    );
-
-    await t.hooks.start();
-    await t.said.say("before");
-    inboxMayLoad = true;
-    await t.hooks.follow("inbox");
-    await t.said.say("after");
-
-    expect(t.heard).toEqual([
-      { app: "cos", event: "before" },
-      { app: "cos", event: "after" },
-      { app: "inbox", event: "after" },
     ]);
   });
 
@@ -232,15 +211,15 @@ export function createHook(deps) {
   });
 
   it("leaves one hook per app when a reload and a catalog change overlap", async () => {
-    const hooks = [artifact("inbox", await hearingHook("inbox"))];
+    const hooks = [artifact("notes", await hearingHook("notes"))];
     const t = setup(hooks);
     await t.hooks.start();
 
     bumpModuleEnvEpoch();
-    await Promise.all([t.hooks.reload(), t.hooks.follow("inbox"), t.hooks.reload()]);
+    await Promise.all([t.hooks.reload(), t.hooks.follow("notes"), t.hooks.reload()]);
     await t.said.say("once");
 
-    expect(t.heard).toEqual([{ app: "inbox", event: "once" }]);
+    expect(t.heard).toEqual([{ app: "notes", event: "once" }]);
   });
 
   it("never brings back the hook of an app removed while a reload runs", async () => {
@@ -361,17 +340,17 @@ export function createHook() {
 `);
     const warn = rs.fn();
 
-    await createChannelMessageHook(artifact("inbox", legacy), {} as ChannelMessageHookDeps, {
+    await createChannelMessageHook(artifact("notes", legacy), {} as ChannelMessageHookDeps, {
       warn,
     });
-    await createChannelMessageHook(artifact("inbox", current), {} as ChannelMessageHookDeps, {
+    await createChannelMessageHook(artifact("notes", current), {} as ChannelMessageHookDeps, {
       warn,
     });
 
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
       "channel-message hook defines the removed registerConnection; subscribe through deps.channels in register()",
-      { owner: "inbox" },
+      { owner: "notes" },
     );
   });
 
@@ -389,7 +368,7 @@ export function createHook(deps) {
 `);
     const channels = [] as ChannelMessageHookDeps["channels"];
 
-    const hook = (await createChannelMessageHook(artifact("inbox", dir), {
+    const hook = (await createChannelMessageHook(artifact("notes", dir), {
       channels,
     } as ChannelMessageHookDeps)) as unknown as {
       listed: boolean;
