@@ -14,6 +14,9 @@
       "!**/.rome/**",
       "!**/first-party-artifacts/**",
       "!scratch/**",
+      // Seeded repos the Concierge compare eval copies into a project for an
+      // agent to fix or extend: their code must stay exactly as written.
+      "!scripts/concierge-eval/fixtures/**",
       "!**/mockServiceWorker.js",
       "!packages/web/mock/public/recorded-apps/**",
       "!**/*.css",

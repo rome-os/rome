@@ -121,11 +121,21 @@ export class Api {
   }
 
   /** Starts a plain dashboard chat on the main agent, as the dashboard's New chat does. */
-  createChat(name: string, largeModelSelection?: string): Promise<{ id: string }> {
+  createChat(
+    name: string,
+    largeModelSelection?: string,
+    projectPath?: string,
+  ): Promise<{ id: string }> {
     return this.call("POST", "/api/chat/sessions", {
       name,
       ...(largeModelSelection ? { largeModelSelection } : {}),
+      ...(projectPath ? { projectPath } : {}),
     });
+  }
+
+  /** Makes a project; answers its name and its folder inside the stack. */
+  createProject(name: string): Promise<{ name: string; path: string }> {
+    return this.call("POST", "/api/chat/projects", { name });
   }
 
   /** A chat's header: the model and effort its session last ran at, and the task it is. */

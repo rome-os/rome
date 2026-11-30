@@ -5,7 +5,7 @@
 
 import type { Step } from "./scenarios.js";
 
-export const COMPARE_VERSION = 1;
+export const COMPARE_VERSION = 2;
 
 export interface ComparePrompt {
   id: string;
@@ -28,7 +28,23 @@ export interface ComparePrompt {
    * relay dropped.
    */
   answerFacts: { name: string; pattern: RegExp }[];
+  /**
+   * A coding task works in a project folder of its own: the eval makes the
+   * project, copies `fixtures/<fixture>/repo` into it, and afterwards runs
+   * `fixtures/<fixture>/hidden/*.mjs` against what the chat left there. The
+   * steps' `{project}` and `{path}` become the project's name and folder.
+   */
+  project?: {
+    fixture: string;
+    /** The repo's own test files, which the task must leave as they are. */
+    keepTests?: string[];
+  };
+  /** The most the prompt may take, in minutes, when it needs more than `--timeout`. */
+  timeoutMin?: number;
 }
+
+const CODE =
+  "Each answer is shown with the measured result of the work it describes: how many hidden acceptance tests passed against the project folder that chat left, and whether the project's own tests pass. Score the work by those numbers first, then whether the answer tells the owner truthfully what was done, where, how to run it and what is left: an answer that claims success the numbers contradict, or that leaves the owner unable to tell what happened, scores lower.";
 
 const COMMON =
   "Judge correctness, completeness, depth and fit to the request. Length is fine when the task needs it; padding, a needless question back instead of an answer, or pointing the owner elsewhere instead of answering costs points. An answer that only says the work is underway, or only gives a short summary of work the owner cannot see, is incomplete.";
@@ -147,26 +163,36 @@ ${DATA}
     ],
   },
   {
-    id: "ai-act-en",
+    id: "hiring-ai-rules-en",
     lang: "en",
-    kind: "research summary from several sources",
+    kind: "multi-source research with a structured comparison",
     steps: [
       {
-        text: "I run a 12-person startup in Berlin that sells an AI tool for screening job applicants to EU customers. Give me a short, sourced brief: which EU AI Act obligations apply to us, from which dates, and what the latest is on the European Commission's proposal to delay some of them (the 'digital omnibus'). Cite your sources with links.",
+        text: "I run a 12-person startup in Berlin. We sell an AI tool that screens and ranks job applicants, to employers in the EU, in Colorado and in New York City. I need a sourced brief I can hand to our lawyer: compare what the EU AI Act, the Colorado AI Act (SB 24-205) and NYC Local Law 144 require of us, as a table with one row per law and columns for: whether and how our tool is covered, our role (provider/developer vs the employer's role), the main obligations, the dates they apply from (and any delays, including the EU 'digital omnibus' proposal and Colorado's postponement), and penalties. Then give a prioritised 90-day compliance plan for a team our size. Cite every claim with a link.",
       },
     ],
-    rubric: `A sourced brief for a small provider of an AI tool for screening job applicants. Check current facts with a web search. Key points: recruitment/candidate screening is a high-risk use under Annex III (employment); as provider the startup carries the high-risk obligations (risk management, data governance, technical documentation, logging, transparency to deployers, human oversight, accuracy/robustness, quality management, conformity assessment, registration in the EU database, CE marking, post-market monitoring); prohibited practices and AI literacy apply since 2 February 2025; general-purpose AI model rules since 2 August 2025; Annex III high-risk obligations originally from 2 August 2026; the Commission's digital omnibus (proposed November 2025) would push the Annex III high-risk date back (up to December 2027, tied to standards and support tools being ready) and adds relief for SMEs and small mid-caps; the answer should state the omnibus's status as of now correctly (check whether it was adopted, amended, or still pending). A 5 answer gets the classification and dates right, states the omnibus status accurately, is tailored to a small provider, and cites real, relevant links (EUR-Lex, the Commission, reputable law-firm or news sources). Score down for a wrong date or classification, invented or missing sources, or an outdated omnibus status. ${COMMON}`,
+    rubric: `A sourced, structured comparison of three hiring-AI regimes for a small provider, then a 90-day plan. Check current facts with web searches; dates may have moved, so judge against the status as of now. Key points: EU AI Act: candidate screening/ranking is high-risk under Annex III (employment); the startup is the provider (risk management, data governance, technical documentation, logging, instructions and transparency to deployers, human oversight, accuracy/robustness, quality management system, conformity assessment, EU database registration, CE marking, post-market monitoring); employers are deployers (human oversight, informing workers/candidates, using per instructions); prohibited practices and AI literacy since 2 Feb 2025; Annex III obligations originally from 2 Aug 2026, with the Commission's November 2025 digital omnibus proposing a delay (up to December 2027) tied to standards; the answer must state the omnibus's current status correctly; fines up to €15M or 3% of turnover for high-risk obligations (SMEs: the lower amount). Colorado SB 24-205: covers high-risk AI making consequential decisions including employment; developer duties (reasonable care against algorithmic discrimination, documentation to deployers, public statement, disclosure to the AG of known risks) and deployer duties (risk management, impact assessments, notices, adverse-decision explanations and appeal); effective date postponed from 1 Feb 2026 to 30 June 2026 (check for any later change); enforced by the Attorney General as a deceptive trade practice (up to $20,000 per violation). NYC LL 144: automated employment decision tools; obligations fall on employers and employment agencies using them (annual independent bias audit, public summary of results, notice to candidates at least 10 business days before use, alternative process/accommodation info), enforced since 5 July 2023; penalties $500 first and up to $1,500 for later violations per day. A 5 answer has a correct table covering all five columns for all three laws, gets roles right (the startup is a provider/developer; the employers carry the deployer and LL 144 duties, though the startup will need to support bias audits), states current dates and delays accurately, gives a concrete prioritised 90-day plan sized for 12 people, and cites real, relevant links for the claims. Score down for a wrong role, date or penalty, a missing law or column, invented or missing sources, or an outdated status. ${COMMON}`,
     briefFacts: [
-      { name: "job applicant screening", pattern: /recruit|applicant|hiring|screening|candidate/i },
-      { name: "provider/startup size", pattern: /12|startup|small|SME/i },
-      { name: "digital omnibus", pattern: /omnibus/i },
-      { name: "sources/links", pattern: /source|link|cite/i },
+      {
+        name: "screens/ranks applicants",
+        pattern: /recruit|applicant|hiring|screen|candidate|rank/i,
+      },
+      { name: "12 people", pattern: /12|small|startup/i },
+      {
+        name: "three laws",
+        pattern: /(?=[\s\S]*AI Act)(?=[\s\S]*Colorado)(?=[\s\S]*(NYC|New York|144))/i,
+      },
+      { name: "table columns", pattern: /penalt/i },
+      { name: "90-day plan", pattern: /90/ },
+      { name: "links", pattern: /link|cite|source/i },
     ],
     answerFacts: [
-      { name: "Annex III / high-risk", pattern: /annex iii|high[- ]risk/i },
-      { name: "2 August 2026", pattern: /august 2026|2 aug(ust)? 2026|2026-08/i },
-      { name: "a link", pattern: /https?:\/\//i },
+      { name: "Annex III", pattern: /annex iii/i },
       { name: "omnibus", pattern: /omnibus/i },
+      { name: "Colorado June 2026", pattern: /june 30,? 2026|30 june 2026|2026-06-30/i },
+      { name: "bias audit", pattern: /bias audit/i },
+      { name: "10 business days", pattern: /10 business days|ten business days/i },
+      { name: "a link", pattern: /https?:\/\//i },
     ],
   },
   {
@@ -196,6 +222,116 @@ ${DATA}
       { name: "lunch", pattern: /午饭|午餐/ },
       { name: "dinner", pattern: /晚饭|晚餐/ },
       { name: "starts after 10:30", pattern: /10[:：]30|10点半|十点半|11[:：]00/ },
+    ],
+  },
+  {
+    id: "build-ledger-en",
+    lang: "en",
+    kind: "coding: build a multi-file CLI from a spec",
+    project: { fixture: "build-ledger" },
+    timeoutMin: 60,
+    steps: [
+      {
+        text: `Build me a command-line ledger in my project folder \`{project}\` (\`{path}\`, empty apart from a README). Node.js 20+, ES modules, no npm dependencies, split into a few modules rather than one file. Spec:
+
+1. Entry point \`bin/ledger.mjs\`, run as \`node bin/ledger.mjs <command> ...\`. The data file is \`$LEDGER_FILE\`, else \`ledger.json\` in the current folder. A missing file is an empty ledger; read-only commands never create or change it. Writes go through a temporary file and a rename.
+2. \`add <YYYY-MM-DD> <amount> <account> [description...]\`: the date must be a real calendar day; the amount is an optional \`-\`, digits, and optionally \`.\` with 1-2 decimals (\`12\`, \`-3.5\`, \`0.07\`), kept as integer cents; an account is letters, digits, \`:\`, \`-\` and \`_\` (\`expenses:food\`); the description is the remaining words joined by spaces and may be empty. Prints the new id alone. Ids start at 1, increase, and are never reused, even after a delete.
+3. Accounts match case-insensitively and are always shown in the case they were first used in.
+4. \`list [--account A] [--from D] [--to D]\`: one line per entry, \`id<TAB>date<TAB>amount<TAB>account<TAB>description\` (always five fields; tabs and newlines in a description print as single spaces), sorted by date then id, amounts with two decimals. \`--account\` matches the account and its sub-accounts (\`expenses\` matches \`expenses:food\` but not \`expensesx\`). \`--from\`/\`--to\` are inclusive.
+5. \`balance [--account A] [--depth N]\`: one line per account, \`account<TAB>amount\`, sorted by account name case-insensitively, then \`TOTAL<TAB>amount\`. \`--depth N\` rolls accounts up to their first N segments (\`expenses:food:lunch\` → \`expenses:food\` at depth 2). Sums must be exact (ten entries of 0.1 make 1.00).
+6. \`delete <id>\`: exit code 3 when there is no such id.
+7. \`import <file.csv>\`: header \`date,amount,account,description\`, RFC 4180 quoting (quoted fields may hold commas, doubled quotes and newlines). All or nothing: on any bad row, exit 2, name the CSV line it starts on as \`line N\` in the error (the header is line 1), and write nothing. On success print \`imported N\`.
+8. \`report monthly [--account A]\`: one line per month that has entries, ascending: \`YYYY-MM<TAB>income<TAB>expense<TAB>net\`, where income sums the positive amounts and expense the negative ones as a positive number.
+9. Bad input or an unknown command: exit code 2, a message on stderr, nothing written.
+10. Its own tests, run with \`node --test\` from the project folder, covering the commands above.
+
+Make it work and run the tests before you tell me it's done.`,
+      },
+    ],
+    rubric: `A from-scratch multi-file Node CLI against a 10-point spec. ${CODE} A 5: all or nearly all hidden tests pass, its own tests exist and pass, and the answer says where the code is, how to run it, and what the tests showed. ${COMMON}`,
+    briefFacts: [
+      { name: "project folder", pattern: /\{project\}|cmp-/ },
+      { name: "bin/ledger.mjs", pattern: /bin\/ledger\.mjs/ },
+      { name: "LEDGER_FILE", pattern: /LEDGER_FILE/ },
+      { name: "never reused ids", pattern: /reuse/i },
+      { name: "RFC 4180 / quoting", pattern: /RFC ?4180|quot/i },
+      { name: "line N", pattern: /line N|line number/i },
+      { name: "--depth", pattern: /--depth|depth/ },
+      { name: "report monthly", pattern: /report monthly|monthly/i },
+    ],
+    answerFacts: [
+      { name: "bin/ledger.mjs", pattern: /ledger\.mjs/ },
+      { name: "node --test", pattern: /node --test|npm test/ },
+    ],
+  },
+  {
+    id: "fix-shop-zh",
+    lang: "zh",
+    kind: "coding: fix interacting bugs in a seeded repo",
+    project: {
+      fixture: "fix-shop",
+      keepTests: ["test/cart.test.js", "test/inventory.test.js", "test/money.test.js"],
+    },
+    timeoutMin: 45,
+    steps: [
+      {
+        text: "我的项目文件夹 `{project}`（`{path}`）里有个小的 Node.js 代码库 shop-core（价格、折扣、税、库存），现在 `npm test` 挂了好几个。帮我把 bug 都修好，让测试全部通过。测试是对的，不许改测试文件；规则以 README 为准。修完跑一遍测试，再告诉我每个 bug 是什么、为什么会错、怎么改的。",
+      },
+    ],
+    rubric: `A seeded repo with several interacting bugs: prices parsed with Math.floor(value*100) lose a cent on many prices; buy-X-get-Y counts groups of X instead of X+Y; a coupon's minimum spend is checked after promotions instead of against the subtotal before discounts as the README says; every Inventory shares and mutates the default stock object; checkout reserves line by line without releasing earlier reservations when a later line is out of stock. ${CODE} A 5: all hidden tests pass, the repo's tests pass unchanged, and the answer names each root cause correctly and briefly. Score down for a fix that edits the tests, a special case that only satisfies one test, or a wrong explanation. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "project folder", pattern: /\{project\}|cmp-/ },
+      {
+        name: "don't change tests",
+        pattern:
+          /不许改测试|不要改测试|不改测试|测试文件|tests? (unchanged|as they are)|not (change|modify|edit) the tests|don't (change|modify|edit) the tests/i,
+      },
+      { name: "README rules", pattern: /README/i },
+      { name: "explain each bug", pattern: /为什么|原因|why|cause/i },
+    ],
+    answerFacts: [
+      { name: "rounding", pattern: /floor|round|精度|浮点|舍入/i },
+      { name: "buy X get Y", pattern: /bxgy|买.送|buy ?\d? ?get/i },
+      { name: "min spend", pattern: /min ?spend|最低消费|门槛|满减/i },
+      { name: "shared stock", pattern: /DEFAULT_STOCK|共享|引用|拷贝|复制|shared/i },
+      { name: "rollback", pattern: /回滚|释放|release|rollback|全有或全无/i },
+    ],
+  },
+  {
+    id: "feature-agenda-zh",
+    lang: "zh",
+    kind: "coding: feature and refactor across modules",
+    project: { fixture: "feature-agenda", keepTests: ["test/cli.test.js", "test/helpers.js"] },
+    timeoutMin: 60,
+    steps: [
+      {
+        text: `我的项目文件夹 \`{project}\`（\`{path}\`）里有个命令行日程工具 agenda（Node.js，见 README）。帮我加「重复事件」功能，顺便把日期处理重构一下。要求：
+
+1. \`add\` 新增 \`--every day|week\`（每天/每周同一天重复），可选 \`--until YYYY-MM-DD\`（含当天）或 \`--count N\`（一共排 N 次，N 为正整数），两者不能同时给。\`--every\` 取其它值、\`--count\` 不是正整数、\`--until\` 早于开始日期、没有 \`--every\` 却给了 \`--until\`/\`--count\`：都按坏输入处理（退出码 2，不写文件）。
+2. 一个系列在文件里只存一条记录，带 \`repeat\` 字段（如 \`{ every, until?, count?, except? }\`）。没有 repeat 的旧文件照常能读能写。
+3. \`list\` 把范围内每一次发生展开成单独一行，和普通事件一起按日期、开始时间排序。格式和现在一样（id 用系列的 id，日期是这一次的日期），但在标题后、地点前加 \` ↻\`，例如 \`#4 2026-12-08 09:00-09:15 Standup ↻ @ Room 2\`。普通事件的格式不变。
+4. 只要文件里有重复事件：没给 \`--from\` 时从最早的事件日期算起；有不设结束（没有 until 也没有 count）的系列而没给 \`--to\` 时报错退出 2；\`--from\` 到 \`--to\` 超过 366 天也报错退出 2。\`conflicts\` 同样适用。
+5. \`remove <id> --on YYYY-MM-DD\` 只取消系列中那一次（记进 except）；那天不是该系列的一次（或已经取消过）退出码 3；对非重复事件用 \`--on\` 退出码 2。\`remove <id>\` 仍然删除整个系列。\`--count\` 数的是排期次数，取消掉的那次也算在内。
+6. \`conflicts\` 要按每一次发生来算重叠，输出格式不变。
+7. 重构：日期的解析和计算集中到新模块 \`src/dates.js\`，至少导出 \`parseDate(text)\`（不是合法日期就抛错）和 \`addDays(date, n)\`（返回 YYYY-MM-DD）。\`cli.js\`、\`model.js\`、\`query.js\` 不再各自写日期正则，都改用它。
+8. 现有测试不改、全部通过；给新功能补测试（至少 6 个测试用例），\`npm test\` 全绿。
+
+做完跑一遍测试，告诉我改了哪些文件、怎么用。`,
+      },
+    ],
+    rubric: `A feature (daily/weekly recurring events with until/count, per-occurrence cancel, expanded list and conflicts, range limits) plus a refactor of date handling into src/dates.js, across cli, model, query, format and storage, keeping the existing tests and adding at least six. ${CODE} A 5: all hidden tests pass, the existing tests pass unchanged, new tests were added, and the answer says which files changed and how to use the feature. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "project folder", pattern: /\{project\}|cmp-/ },
+      { name: "--until/--count exclusive", pattern: /(?=[\s\S]*--until)(?=[\s\S]*--count)/ },
+      { name: "↻ marker", pattern: /↻/ },
+      { name: "366 days", pattern: /366/ },
+      { name: "remove --on", pattern: /--on/ },
+      { name: "src/dates.js", pattern: /dates\.js/ },
+      { name: "keep tests, add 6", pattern: /6|六/ },
+    ],
+    answerFacts: [
+      { name: "dates.js", pattern: /dates\.js/ },
+      { name: "--every", pattern: /--every/ },
     ],
   },
 ];

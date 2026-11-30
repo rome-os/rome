@@ -23,7 +23,10 @@
     // template, so its imports resolve against the generated app's manifest
     // rather than this workspace.
     "packages/app-template/template/**",
-    "packages/app-template/workflow/**"
+    "packages/app-template/workflow/**",
+    // Seeded repos the Concierge compare eval copies into a stack project:
+    // standalone code an agent works on, never imported here.
+    "scripts/concierge-eval/fixtures/**"
   ],
 
   // Host tools the runtime shells out to, installed in the container image or

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
+import { fillProject, parseTap } from "./compare-code.js";
 import { parseSideBySide, shuffled, sideBySidePrompt } from "./compare-judge.js";
 import { COMPARE_PROMPTS, factsIn } from "./compare-prompts.js";
 import { type CompareRun, atMs, compareMarkdown } from "./compare-report.js";
@@ -123,5 +124,28 @@ describe("compare report", () => {
     expect(md).toContain("| 6/6 → 2/6 |");
     expect(md).toContain("concierge-low: brief dropped 60 paid, 3.6%");
     expect(md).toContain("concierge-low: owner never saw plan B");
+  });
+});
+
+describe("compare coding prompts", () => {
+  it("count a tap run, cancelled tests as failed", () => {
+    expect(parseTap("TAP version 13\n# tests 9\n# pass 7\n# fail 1\n# cancelled 1\n")).toEqual({
+      pass: 7,
+      total: 9,
+    });
+    expect(parseTap("node: bad option")).toBeNull();
+  });
+
+  it("fill in the project's name and folder", () => {
+    expect(fillProject("in `{project}` (`{path}`), {project}", { name: "p", path: "/x/p" })).toBe(
+      "in `p` (`/x/p`), p",
+    );
+    expect(fillProject("{project}", null)).toBe("{project}");
+  });
+
+  it("name a fixture for each coding prompt", () => {
+    for (const prompt of COMPARE_PROMPTS.filter((p) => p.project)) {
+      expect(prompt.steps.some((s) => s.text.includes("{path}"))).toBe(true);
+    }
   });
 });

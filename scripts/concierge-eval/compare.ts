@@ -10,6 +10,7 @@ import { loadavg } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Api, type ChatMessage, DEV_JWT_SECRET } from "./api.js";
+import { type CodeResult, checkProject, fillProject, seedProject } from "./compare-code.js";
 import { judgeSideBySide } from "./compare-judge.js";
 import {
   COMPARE_PROMPTS,
@@ -139,7 +140,22 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const plain = args.chat === "plain";
   const log = (line: string) => console.log(`[${config} r${run} ${prompt.id}] ${line}`);
   const name = `compare ${config} r${run} ${prompt.id}`;
-  const chat = plain ? await api.createChat(name, args.model) : await api.createTopicChat(name);
+  // A coding prompt works in a project of its own, seeded from its fixture.
+  let project: { name: string; path: string } | null = null;
+  if (prompt.project) {
+    const made = await api.createProject(
+      `cmp-${config}-r${run}-${prompt.id}-${Date.now().toString(36)}`
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-"),
+    );
+    project = { name: made.name, path: made.path };
+    seedProject(args.container, prompt.project.fixture, project.path);
+    log(`project ${project.name} at ${project.path}`);
+  }
+  const steps = prompt.steps.map((step) => ({ ...step, text: fillProject(step.text, project) }));
+  const chat = plain
+    ? await api.createChat(name, args.model, project?.name)
+    : await api.createTopicChat(name);
   if (!plain) await api.setModel(chat.id, args.model as string);
   log(`chat ${chat.id}`);
   const sinceIso = new Date(Date.now() - 1000).toISOString();
@@ -150,14 +166,14 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     {
       id: prompt.id,
       about: prompt.kind,
-      steps: prompt.steps,
+      steps,
       cards: "first",
       approvals: "approve",
       expect: { endReason: "done" },
     },
     {
       settleMs: 30_000,
-      timeoutMs: Number(args.timeout) * 60_000,
+      timeoutMs: (prompt.timeoutMin ?? Number(args.timeout)) * 60_000,
       pollMs: 2000,
       log,
       // A plain chat runs at the effort its message asks, as the composer
@@ -182,6 +198,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   let ranEffort: string[];
   let route: CompareRun["route"] = null;
   let turnEndMs: number | null = null;
+  let firstSignMs: number | null = null;
   const tasks: CompareTask[] = [];
   if (plain) {
     const session = await api.session(chat.id);
@@ -194,6 +211,8 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     ranEffort = [...new Set(guardian.map((t) => t.effort ?? "default"))];
     const last = guardian.at(-1);
     turnEndMs = last?.durationMs ?? null;
+    // 👀 working, a reaction or a message: what tells the owner the Concierge is on it.
+    firstSignMs = last?.ackMs ?? null;
     for (const task of driven.tasks) {
       const found = await taskOf(api, task).catch((error: unknown) => {
         notes.push(`task ${task.title}: ${error instanceof Error ? error.message : String(error)}`);
@@ -212,12 +231,25 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   }
   if (!final) notes.push("the owner saw no answer");
   const task = tasks[0];
-  const ownerText = prompt.steps.map((s) => s.text).join("\n");
+  const ownerText = steps.map((s) => s.text).join("\n");
   const briefFacts = task ? factsIn(task.brief, prompt.briefFacts) : null;
   // A fact the owner never gave counts as kept by any brief: only what the
   // owner's messages hold can be lost.
   if (briefFacts && factsIn(ownerText, prompt.briefFacts).kept < prompt.briefFacts.length) {
     notes.push("a brief fact is not in the owner's messages: fix the prompt's patterns");
+  }
+  let code: CodeResult | null = null;
+  if (project && prompt.project) {
+    code = checkProject(
+      args.container,
+      prompt.project.fixture,
+      project.path,
+      prompt.project.keepTests,
+    );
+    notes.push(...code.notes);
+    log(
+      `hidden tests ${code.hidden.pass}/${code.hidden.total}; own tests ${code.own ? `${code.own.pass}/${code.own.total}` : "none"}${code.testsChanged.length ? `; changed ${code.testsChanged.join(", ")}` : ""}`,
+    );
   }
   const result: CompareRun = {
     id: prompt.id,
@@ -240,7 +272,14 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
       task: task ? factsIn(task.answer, prompt.answerFacts) : null,
       final: factsIn(final, prompt.answerFacts),
     },
-    latency: { firstReplyMs: since(times[0]), turnEndMs, finalMs: since(times.at(-1)) },
+    ...(project ? { project } : {}),
+    ...(code ? { code } : {}),
+    latency: {
+      firstSignMs,
+      firstReplyMs: since(times[0]),
+      turnEndMs,
+      finalMs: since(times.at(-1)),
+    },
     notes,
     judged: null,
   };
@@ -276,6 +315,18 @@ function savedRuns(): { path: string; saved: SavedRun }[] {
   return found;
 }
 
+/** The measured result of a coding prompt, shown to the judge above the answer it belongs to. */
+function measured(code: CodeResult | undefined): string {
+  if (!code) return "";
+  const own = code.own
+    ? `${code.own.pass}/${code.own.total} of the project's own tests passed`
+    : "the project has no own tests that ran";
+  const changed = code.testsChanged.length
+    ? `; the chat changed the repo's test files ${code.testsChanged.join(", ")}`
+    : "";
+  return `[Measured after this chat: ${code.hidden.pass}/${code.hidden.total} hidden acceptance tests passed; ${own}${changed}.]\n\n`;
+}
+
 /** Scores each Concierge run beside the plain run of the same number, or the first one. */
 async function judgeRuns(): Promise<void> {
   const all = savedRuns();
@@ -291,12 +342,14 @@ async function judgeRuns(): Promise<void> {
         console.warn(`${saved.config} r${run.run} ${run.id}: no plain run to judge beside`);
         continue;
       }
-      const request = prompt.steps.map((s, i) => `Owner message ${i + 1}:\n${s.text}`).join("\n\n");
+      const request = prompt.steps
+        .map((s, i) => `Owner message ${i + 1}:\n${fillProject(s.text, run.project ?? null)}`)
+        .join("\n\n");
       const task = run.tasks[0];
       const candidates = [
-        { key: "plain", text: peer.final },
-        { key: "final", text: run.final },
-        ...(task ? [{ key: "task", text: task.answer }] : []),
+        { key: "plain", text: measured(peer.code) + peer.final },
+        { key: "final", text: measured(run.code) + run.final },
+        ...(task ? [{ key: "task", text: measured(run.code) + task.answer }] : []),
       ];
       try {
         const verdicts = await judgeSideBySide(

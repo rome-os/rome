@@ -4,6 +4,7 @@
 // and its relay dropped, and the latency. Pure, so it is tested apart from a
 // stack. docs/concierge-eval.md#compare
 
+import type { CodeResult } from "./compare-code.js";
 import type { Verdict } from "./judge.js";
 import { secs } from "./timing.js";
 
@@ -66,6 +67,8 @@ export interface CompareRun {
   /** The answer facts named by the task's full answer and by what the owner saw. */
   answerFacts: { task: FactCount | null; final: FactCount };
   latency: {
+    /** The Concierge's first sign on the last message (👀, a reaction or a message), from its timed turn. */
+    firstSignMs?: number | null;
     /** From the last message's send to the first thing the owner saw. */
     firstReplyMs: number | null;
     /** The last message's own turn, until it ended. */
@@ -75,6 +78,9 @@ export interface CompareRun {
   };
   notes: string[];
   judged?: CompareJudged | null;
+  /** A coding prompt's project, and what its tests found. */
+  project?: { name: string; path: string };
+  code?: CodeResult;
 }
 
 /** A message's time, epoch ms; the API answers ISO or SQLite's UTC form. */
@@ -144,8 +150,17 @@ function scoresOf(runs: CompareRun[]) {
 }
 
 const PROMPT_HEAD =
-  "| Config | Runs | Judge: owner saw | Judge: plain beside it | Judge: task chat full | Route | Task model / effort | Brief kept | Facts: task → owner | First reply p50 s | Turn end p50 s | Final p50 s | Owner saw, chars |";
-const PROMPT_RULE = `|${"---|".repeat(13)}`;
+  "| Config | Runs | Judge: owner saw | Judge: plain beside it | Judge: task chat full | Route | Task model / effort | Brief kept | Facts: task → owner | Hidden tests | Own tests | First sign p50 s | First reply p50 s | Turn end p50 s | Final p50 s | Owner saw, chars |";
+const PROMPT_RULE = `|${"---|".repeat(16)}`;
+
+/** Passed/total summed over runs, with each run's count. */
+function testsOf(counts: ({ pass: number; total: number } | null | undefined)[]): string {
+  const got = present(counts);
+  if (!got.length) return "–";
+  const pass = got.reduce((a, c) => a + c.pass, 0);
+  const total = got.reduce((a, c) => a + c.total, 0);
+  return `${pass}/${total} (${got.map((c) => `${c.pass}/${c.total}`).join(", ")})`;
+}
 
 function promptRow(config: string, runs: CompareRun[]): string {
   const plain = runs[0]?.chat === "plain";
@@ -163,6 +178,11 @@ function promptRow(config: string, runs: CompareRun[]): string {
     plain
       ? `– → ${factSum(runs.map((r) => r.answerFacts.final))}`
       : `${factSum(runs.map((r) => r.answerFacts.task))} → ${factSum(runs.map((r) => r.answerFacts.final))}`,
+    testsOf(runs.map((r) => r.code?.hidden)),
+    runs.some((r) => r.code)
+      ? `${testsOf(runs.map((r) => r.code?.own))}${runs.some((r) => r.code?.testsChanged.length) ? ", tests edited" : ""}`
+      : "–",
+    plain ? "–" : p50s(runs.map((r) => r.latency.firstSignMs ?? null)),
     p50s(runs.map((r) => r.latency.firstReplyMs)),
     p50s(runs.map((r) => r.latency.turnEndMs)),
     p50s(runs.map((r) => r.latency.finalMs)),
