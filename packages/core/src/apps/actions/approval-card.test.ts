@@ -125,17 +125,36 @@ describe("sendApprovalCard", () => {
     ).rejects.toMatchObject({ name: "ChannelSendRefused", reason: "part_unsupported" });
   });
 
-  it("sends nothing without a conversation or on a channel that cannot send", async () => {
-    const sendable = channels(true);
+  it("asks an approval from no conversation in the guardian's main chat, with its preview", async () => {
+    const target = {
+      list: async () => [{ name: "webchat", sendable: true }],
+      send: rs.fn<ChannelsService["send"]>(async () => RECEIPT),
+    };
+    const preview = { kind: "generic", title: "Pay the invoice", summary: "Routine payment" };
+
+    await sendApprovalCard(target, { ...approval, preview } as never);
+
+    expect(target.send).toHaveBeenCalledWith("webchat", "concierge", {
+      parts: [
+        {
+          type: "approval_card",
+          approvalId: "ap-1",
+          actionName: "send_email",
+          preview,
+          status: "pending",
+        },
+      ],
+    });
+  });
+
+  it("sends nothing on a channel that cannot send", async () => {
     const unsendable = channels(false);
 
-    await sendApprovalCard(sendable, approval as never);
     await sendApprovalCard(unsendable, {
       ...approval,
       channelContext: { channel: "telegram_user", threadId: "t1" },
     } as never);
 
-    expect(sendable.send).not.toHaveBeenCalled();
     expect(unsendable.send).not.toHaveBeenCalled();
   });
 });

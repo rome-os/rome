@@ -1,6 +1,7 @@
-// An approval's card, put in the conversation the approval came from. The
-// main process sends it on the connections it records sends on, and an action
-// worker asks main to, so the card is on record in that chat either way.
+// An approval's card, put in the conversation the approval came from, or in
+// the guardian's main Concierge chat when it came from none. The main process
+// sends it on the connections it records sends on, and an action worker asks
+// main to, so the card is on record in that chat either way.
 
 import type {
   Channel,
@@ -9,6 +10,7 @@ import type {
   PreviewPayload,
   ThreadContext,
 } from "@rome-os/app-runtime";
+import { CONCIERGE_CHAT_ID } from "@rome/api-types/concierge";
 import type { ApprovalCreatedEvent } from "./engine.js";
 
 /** What putting an approval's card in a conversation reads of the approval. */
@@ -62,18 +64,25 @@ function showsPreview(context: ThreadContext, platform: string | undefined): boo
   return context.threadType === "private";
 }
 
+/** Where an approval with no conversation is asked: the guardian's main
+ *  Concierge chat, so a routine's or a webhook's approval is still seen. */
+const GUARDIAN_MAIN_CHAT: ThreadContext = {
+  channel: "webchat",
+  threadId: CONCIERGE_CHAT_ID,
+  threadType: "private",
+};
+
 /**
- * Put an approval's card in the conversation the approval came from. Nothing
- * is sent for an approval with no conversation or on a channel that cannot
- * send. The card shows its preview only on the dashboard and in a direct chat. A
+ * Put an approval's card in the conversation the approval came from, or in the
+ * guardian's main Concierge chat when it came from none. Nothing is sent on a
+ * channel that cannot send. The card shows its preview only on the dashboard and in a direct chat. A
  * platform that cannot draw the card sends its plain-text version. A send
  * that fails rejects here, so the engine logs it.
  */
 export async function sendApprovalCard(
   channels: ApprovalCardChannels,
-  { approvalId, actionName, preview, channelContext }: ApprovalCard,
+  { approvalId, actionName, preview, channelContext = GUARDIAN_MAIN_CHAT }: ApprovalCard,
 ): Promise<void> {
-  if (!channelContext) return;
   const target = (await channels.list()).find((channel) => channel.name === channelContext.channel);
   if (!target?.sendable) return;
   const payload = !showsPreview(channelContext, target.platform)
