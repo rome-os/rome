@@ -39,7 +39,7 @@ import { skillsRoutes } from "./routes/skills.js";
 import { discordCliRoutes } from "./routes/discord-cli.js";
 import { chatSettingsRoutes } from "./routes/chat-settings.js";
 import { connectionsRoutes } from "./routes/connections.js";
-import { setupsRoutes } from "./routes/setups.js";
+import { requestRomeCloudAccount, setupsRoutes } from "./routes/setups.js";
 import { approvalsRoutes } from "./routes/approvals.js";
 import { appApiDashboardRoutes, appApiPublicRoutes } from "./routes/app-api.js";
 import { webhookRoutes } from "./routes/webhooks.js";
@@ -256,11 +256,13 @@ export function buildApp(
       forward: (request, env) => app.fetch(request, env),
       // The setup `POST /connections/:id/grants/:name/setup` starts, so the
       // connect card's Connect is the Connections page's.
-      startSetup: (request) =>
-        startConnectionSetup(
+      startSetup: async (request) => {
+        const startedBy = await requestRomeCloudAccount();
+        return startConnectionSetup(
           { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
-          request,
-        ),
+          { ...request, ...(startedBy ? { startedBy } : {}) },
+        );
+      },
     }),
   );
   // The backend-turn orchestrator is the single holder of the webchat runtime

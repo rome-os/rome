@@ -122,6 +122,29 @@ describe("SetupManager", () => {
     expect(mgr.state(started.cid)?.status).toBe("awaiting-input");
   });
 
+  it("tells the setup who started it", async () => {
+    let seen: string | undefined;
+    const { registry } = fakeRegistry(async (interact, ctx) => {
+      seen = ctx.startedBy;
+      return discordSetup(interact, ctx);
+    });
+    const mgr = new SetupManager({ registry });
+    await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-member" });
+    expect(seen).toBe("acct-member");
+  });
+
+  it("starts afresh for a different person, and re-attaches the same person", async () => {
+    const { registry } = fakeRegistry(discordSetup);
+    const mgr = new SetupManager({ registry });
+    const first = await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-a" });
+    const again = await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-a" });
+    expect(again).toMatchObject({ cid: first.cid, reattached: true });
+    const other = await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-b" });
+    expect(other.reattached).toBe(false);
+    expect(other.cid).not.toBe(first.cid);
+    expect(mgr.state(first.cid)?.status).toBe("cancelled");
+  });
+
   it("re-attaches a duplicate start to the live setup (same cid)", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });

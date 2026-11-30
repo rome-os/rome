@@ -6,6 +6,7 @@
 // terminal grant (a connection is minted and its credential imported),
 // cancel, idempotent late delivery, and the same-origin guard.
 
+import { runWithSessionActor } from "../../access/session-actor.js";
 import { ownAccountConnected } from "../../access/application/own-account-connect.js";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -119,6 +120,22 @@ describe("POST /connections/:id/grants/:name/setup", () => {
     const second = await start(app);
     expect(second.json.reattached).toBe(true);
     expect(second.json.cid).toBe(first.json.cid);
+  });
+
+  it("lists a live setup only to the person who started it", async () => {
+    const { app } = harness();
+    const as = <T>(accountId: string, fn: () => T): T =>
+      runWithSessionActor({ kind: "visitor", accountId, email: `${accountId}@example.test` }, fn);
+    const started = await as("acct-a", () => start(app));
+    const listedTo = async (accountId: string) => {
+      const res = await as(accountId, () => app.request("/connections"));
+      const { connections } = (await res.json()) as {
+        connections: Array<{ connectionKind: string; setups: Record<string, string> }>;
+      };
+      return connections.find((view) => view.connectionKind === "fake-telegram")?.setups;
+    };
+    expect(await listedTo("acct-a")).toEqual({ bot: started.json.cid });
+    expect(await listedTo("acct-b")).toEqual({});
   });
 
   it("404s when the grant declares no setup", async () => {

@@ -190,6 +190,9 @@ export interface SetupContext {
    *  always creates a new account offers only the existing one's credentials
    *  here. */
   readonly renewing?: boolean;
+  /** The Rome Cloud account of the person who started the setup, when they
+   *  signed in through Rome Cloud. Absent for a setup no such person started. */
+  readonly startedBy?: string;
 }
 
 /**

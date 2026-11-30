@@ -87,6 +87,8 @@ interface Managed {
   target: SetupTarget;
   grant: string;
   session: SetupSession;
+  /** The Rome Cloud account of the person who started the setup. */
+  startedBy?: string;
   /** A redirect state this setup owned, kept past the moment the session stops
    *  advertising it — cancellation erases the URL, and an accepted leg moves the
    *  session off `awaiting-redirect`. Either way the correlation is the only
@@ -146,8 +148,14 @@ export class SetupManager {
   /** Start a setup for the addressed `(target, grant)`, or re-attach to the one
    *  already running there. `force` cancels a live setup and starts a fresh one.
    *  Serialized per key so the one-active-setup invariant holds under concurrent
-   *  starts. */
-  start(target: SetupTarget, grant: string, opts: { force?: boolean } = {}): Promise<SetupStart> {
+   *  starts. A start by someone other than the live setup's `startedBy`
+   *  starts a fresh setup, as `force` does, because what the live one showed,
+   *  such as a link only its starter may finish, is not theirs. */
+  start(
+    target: SetupTarget,
+    grant: string,
+    opts: { force?: boolean; startedBy?: string } = {},
+  ): Promise<SetupStart> {
     const key = keyOfTarget(target, grant);
     return this.#startMutex.runExclusive(key, () => this.#startLocked(key, target, grant, opts));
   }
@@ -156,11 +164,11 @@ export class SetupManager {
     key: string,
     target: SetupTarget,
     grant: string,
-    opts: { force?: boolean },
+    opts: { force?: boolean; startedBy?: string },
   ): Promise<SetupStart> {
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
-      if (opts.force) {
+      if (opts.force || existing.startedBy !== opts.startedBy) {
         await this.#cancelManaged(existing);
         // Leave it reachable by cid for a final poll; it is no longer active.
       } else {
@@ -177,8 +185,15 @@ export class SetupManager {
       fn,
       commit: (given, signal) => this.#commit(target, grant, given, signal),
       renewing: target.connectionId !== undefined,
+      ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
     });
-    const managed: Managed = { cid, target, grant, session };
+    const managed: Managed = {
+      cid,
+      target,
+      grant,
+      session,
+      ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
+    };
     this.#byKey.set(key, managed);
     this.#byCid.set(cid, managed);
     await session.started();
@@ -195,6 +210,16 @@ export class SetupManager {
   activeFor(idOrKind: string, grant: string): string | null {
     const managed = this.#byKey.get(keyOf(idOrKind, grant));
     return managed && !managed.session.isTerminal ? managed.cid : null;
+  }
+
+  /** The id of the live setup addressed by `idOrKind` and `grant` that
+   *  `startedBy` started, or null when none is. A page lists only this one,
+   *  because another person's setup may show a link only its starter may
+   *  finish. */
+  activeStartedBy(idOrKind: string, grant: string, startedBy: string | undefined): string | null {
+    const managed = this.#byKey.get(keyOf(idOrKind, grant));
+    if (!managed || managed.session.isTerminal) return null;
+    return managed.startedBy === startedBy ? managed.cid : null;
   }
 
   /** Cancel the live setup addressed by `(idOrKind, grant)`, if any, and wait

@@ -25,10 +25,17 @@ export type SetupStartOutcome =
  */
 export async function startConnectionSetup(
   deps: { registry: ConnectionRegistry; manager: SetupManager },
-  request: { idOrKind: string; grant: string; force?: boolean; another?: boolean },
+  request: {
+    idOrKind: string;
+    grant: string;
+    force?: boolean;
+    another?: boolean;
+    /** The Rome Cloud account of the person who pressed Connect. */
+    startedBy?: string;
+  },
 ): Promise<SetupStartOutcome> {
   const { registry, manager } = deps;
-  const { idOrKind, grant, force = false, another = false } = request;
+  const { idOrKind, grant, force = false, another = false, startedBy } = request;
   const target = resolveTarget(registry, idOrKind, another);
   if (!target) {
     return another
@@ -68,7 +75,10 @@ export async function startConnectionSetup(
     }
   }
   try {
-    return { status: "started", started: await manager.start(target, grant, { force }) };
+    return {
+      status: "started",
+      started: await manager.start(target, grant, { force, ...(startedBy ? { startedBy } : {}) }),
+    };
   } catch (err) {
     if (err instanceof NoSetupError) {
       return { status: "refused", code: 404, error: "No setup for this grant." };

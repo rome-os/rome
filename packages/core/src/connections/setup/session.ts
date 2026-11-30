@@ -60,6 +60,8 @@ export interface SetupSessionDeps {
   workingView?: SetupView;
   /** The setup renews a connection that already names its account. */
   renewing?: boolean;
+  /** The Rome Cloud account of the person who started the setup. */
+  startedBy?: string;
 }
 
 type PendingKind = "input" | "redirect";
@@ -161,6 +163,7 @@ export class SetupSession {
       signal: this.#abort.signal,
       step: (label, fn) => this.#step(label, fn),
       renewing: this.#deps.renewing === true,
+      ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
     };
     try {
       const grant = await this.#deps.fn(interact, ctx);
