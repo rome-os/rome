@@ -59,11 +59,11 @@ struct DrawerView: View {
     }
 
     /// A row of the current list, or of Older (`swipe` false): only the
-    /// current list's rows swipe to pin.
+    /// current list's rows swipe to pin. Older's rows sit indented under it.
     @ViewBuilder
     private func topicRow(_ chat: ConciergeChat, swipe: Bool = true) -> some View {
         let pinned = workspace.topics.isPinned(chat.id)
-        let row = TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned) {
+        let row = TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, nested: !swipe) {
             onSection(.topic(chat.id))
         }
         // A row sliding to its new place goes over the rows it passes,
@@ -88,9 +88,9 @@ struct DrawerView: View {
     }
 
     /// An archived chat's row: it opens read only, and its menu unarchives
-    /// or deletes it. No swipe.
-    private func archivedRow(_ chat: ConciergeChat) -> some View {
-        TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true) {
+    /// or deletes it. No swipe. Indented under Archived (`nested`).
+    private func archivedRow(_ chat: ConciergeChat, nested: Bool = true) -> some View {
+        TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true, nested: nested) {
             onSection(.topic(chat.id))
         }
         .zIndex(section == .topic(chat.id) ? 1 : 0)
@@ -212,7 +212,7 @@ struct DrawerView: View {
                 ForEach(rows) { chat in topicRow(chat) }
                 if folded {
                     // Folded, an open archived chat stays reachable too.
-                    ForEach(TopicChatsStore.foldedRows(archived, openId: openId)) { chat in archivedRow(chat) }
+                    ForEach(TopicChatsStore.foldedRows(archived, openId: openId)) { chat in archivedRow(chat, nested: false) }
                 }
                 if !folded && rows.count < groups.current.count {
                     Color.clear
@@ -223,7 +223,7 @@ struct DrawerView: View {
                         .drawerRow()
                 }
                 if !folded && !groups.older.isEmpty {
-                    DrawerGroupRow(title: "Older", icon: "clock", count: groups.older.count, expanded: topics.olderExpanded) {
+                    DrawerGroupRow(title: "Older", count: groups.older.count, expanded: topics.olderExpanded) {
                         toggle { topics.setOlderExpanded(!topics.olderExpanded) }
                     }
                     .accessibilityIdentifier("older-topic-chats-header")
@@ -241,7 +241,7 @@ struct DrawerView: View {
                     }
                 }
                 if !folded && !archived.isEmpty {
-                    DrawerGroupRow(title: "Archived", icon: "archivebox", count: archived.count, expanded: topics.archivedExpanded) {
+                    DrawerGroupRow(title: "Archived", count: archived.count, expanded: topics.archivedExpanded) {
                         toggle { topics.setArchivedExpanded(!topics.archivedExpanded) }
                     }
                     .accessibilityIdentifier("archived-topic-chats-header")
@@ -336,11 +336,11 @@ private struct OpenKey: Hashable {
     let place: OpenPlace
 }
 
-/// The Older and Archived rows under the topic chats: an icon, the name,
-/// how many chats it holds, and a chevron that turns as it opens in place.
+/// The Older and Archived rows under the topic chats: the name, how many
+/// chats it holds, and a chevron that turns as it opens in place. As large
+/// as the "Topic chats" header but lighter, and flush with the chat names.
 private struct DrawerGroupRow: View {
     let title: LocalizedStringKey
-    let icon: String
     let count: Int
     let expanded: Bool
     let action: () -> Void
@@ -348,14 +348,10 @@ private struct DrawerGroupRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .romeFont(15)
-                    .frame(width: 20)
-                    .accessibilityHidden(true)
-                Text(title).romeFont(15)
+                Text(title).romeFont(13, .medium)
                 Spacer(minLength: 8)
                 Text(verbatim: "\(count)")
-                    .romeFont(14, monospacedDigits: true)
+                    .romeFont(12, monospacedDigits: true)
                 Image(systemName: "chevron.right")
                     .romeFont(10, .bold)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
@@ -416,6 +412,8 @@ private struct TopicItem: View {
     let pinned: Bool
     /// An archived chat's name, in the muted text color.
     var muted = false
+    /// A row inside Older or Archived, indented under its group's row.
+    var nested = false
     let action: () -> Void
 
     private var unread: Int { chat.unread ?? 0 }
@@ -447,7 +445,8 @@ private struct TopicItem: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, nested ? 36 : 12)
+            .padding(.trailing, 12)
             .frame(minHeight: 44)
             .background {
                 if selected {
