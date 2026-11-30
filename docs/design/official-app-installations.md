@@ -2,8 +2,6 @@
 
 A Rome **official app** is one app that Rome Cloud runs for every Rome on one platform, such as Rome's Slack app or Rome's Discord bot. An **installation** is one install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud **binds** each installation to the one Rome it answers. This note is the security argument for that binding: the parties, what each one proves, the attackers, and which step stops each attack. The rule itself is in [Connections](connections.md#chosen).
 
-Not yet true: Rome Cloud lets only a Rome's owner bind a Slack workspace, without the confirm screen (amantru/rome-cloud#402 and rome-os/rome#2911 make it true). Binding a Discord server checks no sign-in at all.
-
 ## Property
 
 **Rome Cloud binds installation I to Rome R only when a person who may install the app into that place, and whom R names as the one who pressed Connect, is R's owner in Rome Cloud's own record or confirmed on Rome Cloud's screen that R is the Rome they chose.**
@@ -81,5 +79,5 @@ If the browser comes back signed out of Rome Cloud, Rome Cloud sends it to sign 
 
 - **A person who presses Connect on the screen without reading it can give a place to a stranger's Rome.** The screen proves the person chose, not that they read.
 - **A member removed after pressing Connect can still finish within the 10 minutes of `state`.** R checked them when they pressed it, and nothing checks again before the bind.
-- **The screen does not name the place.** Rome Cloud learns which place was approved only when it exchanges the code, and it binds at that exchange so that it never holds a token for a place that answers no Rome. The person picked the place on the platform's screen a moment before.
+- **The screen does not name the place.** Rome Cloud learns which place was approved only when it exchanges the code, and it binds at that exchange so that it never holds a token for a place that answers no Rome. Rome's Discord bot requires Discord's OAuth2 code grant, so it too joins a server only at that exchange, and a person who cancels on the screen leaves no bot behind. The person picked the place on the platform's screen a moment before.
 - **A setup that one person started can be opened by another.** The link names the person who started it, so anyone else who opens it is refused and starts again.
