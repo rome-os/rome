@@ -36,6 +36,7 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import type { ApiDeps } from "../deps.js";
+import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
 import type { ChatSettingField, ChatSettings } from "@rome-os/app-runtime";
 import {
@@ -60,19 +61,26 @@ function wireCapabilities(
   return { ...status, act: actStatusOf(descriptor, status.act, grants), talk: status.chat };
 }
 
+/** The live setup that a listing shows for `(idOrKind, grant)`, or null. */
+type SetupLookup = (idOrKind: string, grant: string) => string | null;
+
+/** The setups a listing shows: only those that the person asking started. */
+function setupsStartedBy(manager: SetupManager | null, person: string | undefined): SetupLookup {
+  return (idOrKind, grant) => manager?.activeStartedBy(idOrKind, grant, person) ?? null;
+}
+
 /** Per-grant active-setup ids for a connection.
  *  `idOrKind` is the connection id for a real connection, or the connection kind
  *  for an offerable placeholder (the same key the setup route addresses).
- *  Empty when no manager is wired or no setup is live. */
+ *  Empty when no setup that the listing shows is live. */
 function activeSetups(
-  manager: SetupManager | null,
+  setupOf: SetupLookup,
   idOrKind: string,
   grantNames: string[],
 ): Record<GrantName, string> {
   const out: Record<GrantName, string> = {};
-  if (!manager) return out;
   for (const name of grantNames) {
-    const cid = manager.activeFor(idOrKind, name);
+    const cid = setupOf(idOrKind, name);
     if (cid) out[name] = cid;
   }
   return out;
@@ -190,7 +198,7 @@ function buildConnectionView(
   registry: ConnectionRegistry,
   conn: Connection,
   record: GrantValue | null,
-  manager: SetupManager | null,
+  setupOf: SetupLookup,
   channel: { id: string; platformAccountId: string | null } | null,
   agent: string | null,
 ): ConnectionView {
@@ -228,7 +236,7 @@ function buildConnectionView(
       grants,
     ),
     connect: connectHint(conn.connectionKind, conn.state()),
-    setups: activeSetups(manager, conn.id, Object.keys(grants)),
+    setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
     channel: channel?.id ?? null,
     platform: account?.platform ?? null,
     account,
@@ -264,14 +272,14 @@ function buildGrantDetails(
 async function serializeConnection(
   registry: ConnectionRegistry,
   conn: Connection,
-  manager: SetupManager | null,
+  setupOf: SetupLookup,
   channels: ChannelRecordsRepository,
 ): Promise<ConnectionView> {
   return buildConnectionView(
     registry,
     conn,
     await loadGrant(registry, conn),
-    manager,
+    setupOf,
     channels.byConnection(conn.id) ?? null,
     agentOfKindIn(registry)(conn.connectionKind),
   );
@@ -284,7 +292,7 @@ async function serializeConnection(
 function placeholderView(
   connectionKind: string,
   descriptor: ConnectionDescriptor,
-  manager: SetupManager | null,
+  setupOf: SetupLookup,
 ): ConnectionView {
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
@@ -314,7 +322,7 @@ function placeholderView(
       grants,
     ),
     connect: connectHint(connectionKind, null),
-    setups: activeSetups(manager, connectionKind, [descriptor.grant]),
+    setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
     channel: null,
     platform: null,
     account: null,
@@ -330,10 +338,7 @@ function placeholderView(
  *  (env-enabled) — their descriptors register unconditionally so an existing
  *  account's state imports regardless, but a placeholder is a connect
  *  invitation. */
-function placeholderViews(
-  registry: ConnectionRegistry,
-  manager: SetupManager | null,
-): ConnectionView[] {
+function placeholderViews(registry: ConnectionRegistry, setupOf: SetupLookup): ConnectionView[] {
   return registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
@@ -343,7 +348,7 @@ function placeholderViews(
     )
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(connectionKind, descriptor, manager) : null;
+      return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
     })
     .filter((view): view is ConnectionView => view !== null);
 }
@@ -360,19 +365,19 @@ export async function listConnectionViews(
   filter: { platform?: string; accountId?: string } = {},
 ): Promise<ConnectionView[]> {
   const registry = requireConnectionRegistry(deps as ApiDeps);
-  const manager = deps.setupManager ?? null;
+  const setupOf = setupsStartedBy(deps.setupManager ?? null, await requestRomeCloudAccount());
   const channels = new ChannelRecordsRepository(deps.db, accountLinkOf(deps.connectionRegistry));
   const { platform, accountId } = filter;
   const connected = (
     await Promise.all(
-      registry.all().map((conn) => serializeConnection(registry, conn, manager, channels)),
+      registry.all().map((conn) => serializeConnection(registry, conn, setupOf, channels)),
     )
   ).filter(
     (view) =>
       (platform === undefined || view.account?.platform === platform) &&
       (accountId === undefined || view.account?.id === accountId),
   );
-  const placeholders = platform === undefined ? placeholderViews(registry, manager) : [];
+  const placeholders = platform === undefined ? placeholderViews(registry, setupOf) : [];
   // Stable ordering for the UI: by connection kind, then label, then id — the
   // registry's own iteration order is insertion-dependent. Placeholders sort
   // like a connection whose label is its connection kind and whose id is empty.
@@ -416,7 +421,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           registry,
           conn,
           record,
-          deps.setupManager ?? null,
+          setupsStartedBy(deps.setupManager ?? null, await requestRomeCloudAccount()),
           channels.byConnection(conn.id) ?? null,
           agentOfKindIn(registry)(conn.connectionKind),
         ),

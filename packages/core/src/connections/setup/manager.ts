@@ -212,6 +212,16 @@ export class SetupManager {
     return managed && !managed.session.isTerminal ? managed.cid : null;
   }
 
+  /** The id of the live setup addressed by `idOrKind` and `grant` that
+   *  `startedBy` started, or null when none is. A page lists only this one,
+   *  because another person's setup may show a link only its starter may
+   *  finish. */
+  activeStartedBy(idOrKind: string, grant: string, startedBy: string | undefined): string | null {
+    const managed = this.#byKey.get(keyOf(idOrKind, grant));
+    if (!managed || managed.session.isTerminal) return null;
+    return managed.startedBy === startedBy ? managed.cid : null;
+  }
+
   /** Cancel the live setup addressed by `(idOrKind, grant)`, if any, and wait
    *  for it to unwind. Teardown uses this so a revoke cannot be silently undone
    *  by an in-flight setup's terminal write. Answers the state the setup ended
