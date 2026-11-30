@@ -205,6 +205,7 @@ If every session in a tree is idle, all of its traces are archived.
 Rome archives idle steps before removing their heavy database blocks. The archive contains every block and identifies its session without the database.
 Self-hosted instances keep verified local files under `archives/traces` in the profile. Cloud-hosted instances upload to private account storage and remove the local file only after a confirmed upload.
 An unreachable archive store leaves both the local file and database blocks intact.
+A hosted Rome authenticates uploads with its Rome Cloud bearer, and uploads any archive it kept locally on a later pass, removing the local copy once Cloud confirms it.
 Each pass exports only turns not yet archived, so a session's archives never overlap.
 Reactivation keeps exported turns archived and shows new turns in full. History, lazy reads, descendant reads, downloads, and new shares never expose retained accounting blocks as complete steps.
 

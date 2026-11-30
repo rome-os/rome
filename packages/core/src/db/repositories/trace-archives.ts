@@ -48,6 +48,16 @@ export class TraceArchivesRepository {
       .where(sql`${romeTraceArchives.status} IN ('exported', 'stored', 'discarded')`)
       .all();
   }
+  /** Pruned archives kept on this disk, which a Cloud-hosted Rome can still upload. */
+  listLocalPruned(): TraceArchive[] {
+    return this.db
+      .select()
+      .from(romeTraceArchives)
+      .where(
+        sql`${romeTraceArchives.status} = 'pruned' AND ${romeTraceArchives.location} LIKE 'local:%'`,
+      )
+      .all();
+  }
   get(id: string): TraceArchive | undefined {
     return this.db.select().from(romeTraceArchives).where(eq(romeTraceArchives.id, id)).get();
   }

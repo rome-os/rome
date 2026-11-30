@@ -44,7 +44,6 @@ import { createLogger } from "./logger.js";
 import {
   cloudBearer,
   hydrateInstanceToken,
-  getInstanceToken,
   instanceCredentialId,
   isInstanceLinked,
   logInstanceIdentityAtBoot,
@@ -3110,13 +3109,17 @@ async function main() {
   }
 
   let traceArchiveIdentity:
-    | { accountId: string; instanceId: string; token: string | null }
+    | { accountId: string; instanceId: string; credential: string | null }
     | undefined;
   const traceArchivesRepo = new TraceArchivesRepository(db);
   const chatOutputsRepo = new ChatOutputsRepository(db);
   const traceArchiver = new TraceArchiver({
     repo: traceArchivesRepo,
-    storage: new TraceArchiveStorage({ token: getInstanceToken, origin: getRomeCloudOrigin }),
+    storage: new TraceArchiveStorage({
+      linked: isInstanceLinked,
+      bearer: cloudBearer,
+      origin: getRomeCloudOrigin,
+    }),
     // An older chat reads its Outputs back from tool blocks that pruning removes.
     beforePrune: async (sessionId) => {
       const since = chatOutputsRepo.recordingSince();
@@ -3125,7 +3128,7 @@ async function main() {
     },
     onPass: (stats) => settingsRepo.set("traceArchiveStatus", stats),
     identity: () =>
-      traceArchiveIdentity?.token === getInstanceToken() && traceArchiveIdentity
+      traceArchiveIdentity?.credential === instanceCredentialId() && traceArchiveIdentity
         ? { accountId: traceArchiveIdentity.accountId, instanceId: traceArchiveIdentity.instanceId }
         : undefined,
     isRunning: (sessionId) =>
@@ -3234,7 +3237,6 @@ async function main() {
   // It also gates connecting email for a seat created before sign-in connected
   // it: only an enrolled instance can provision an inbox, and a warm-pool
   // instance with no seat has no owner to provision one for.
-  const traceArchiveIdentityToken = getInstanceToken();
   void logInstanceIdentityAtBoot(settingsRepo, getBuildInfo().version)
     .then(async (identity) => {
       await recordResolvedAccount(db, identity);
@@ -3249,7 +3251,7 @@ async function main() {
       traceArchiveIdentity = {
         accountId: identity.identity.accountId,
         instanceId: identity.identity.instanceId,
-        token: traceArchiveIdentityToken,
+        credential: instanceCredentialId(),
       };
       if (!(await getGuardianAuthState(db)).exists) return;
       await connectEmailWithoutClick("boot");

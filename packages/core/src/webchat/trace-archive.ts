@@ -232,6 +232,36 @@ export class TraceArchiver {
     }
   }
 
+  /**
+   * Uploads archives kept on this disk, such as those pruned while a hosted
+   * Rome could not reach Cloud storage, and removes each local copy once Cloud
+   * confirms it. A Rome that is not Cloud-hosted keeps them.
+   */
+  private async uploadLocal(stats: ArchivePassStats) {
+    const repo = this.options.repo;
+    if (!this.storage.mayUpload()) return;
+    for (const row of repo.listLocalPruned()) {
+      // Verifying reads the whole file, so stop as soon as this Rome is known to be local.
+      if (this.stopped || !this.storage.mayUpload()) return;
+      const file = this.file(row);
+      if (!existsSync(file)) continue;
+      // A damaged copy must not block the healthy ones after it; it stays on disk.
+      const data = await this.worker({ action: "verify", file }).catch(() => null);
+      if (!data || data.sha256 !== row.sha256 || data.manifest.archiveId !== row.id) {
+        log.warn("trace archive local copy failed verification", { archiveId: row.id });
+        continue;
+      }
+      const location = await this.storage.store(file, data).catch((error) => {
+        throw new ArchiveStorageFailure(error);
+      });
+      if (!location) return;
+      repo.update(row.id, { location });
+      stats.bytesUploaded += data.bytes;
+      await rm(file, { force: true });
+      await setImmediate();
+    }
+  }
+
   runPass(): Promise<ArchivePassStats> {
     return this.enqueue(async () => {
       try {
@@ -326,6 +356,17 @@ export class TraceArchiver {
             if (error instanceof ArchiveStorageFailure) break;
           }
           await setImmediate();
+        }
+        // After new archiving, so a stuck backlog cannot starve it.
+        if (!storageUnavailable && !this.stopped) {
+          try {
+            await this.uploadLocal(stats);
+          } catch (error) {
+            stats.failures++;
+            log.warn("trace archive upload of local copies will retry", {
+              reason: failureReason(error),
+            });
+          }
         }
         log.info("trace archive pass completed", {
           ...stats,
