@@ -2,12 +2,21 @@ import type { AuditUnavailableCode, HostPhase } from "./types";
 
 export type Locale = "en" | "zh-CN";
 
+export const LOCALE_OPTIONS: ReadonlyArray<{ value: Locale; label: string }> = [
+  { value: "en", label: "English" },
+  { value: "zh-CN", label: "简体中文" },
+];
+
+function isLocale(value: string): value is Locale {
+  return value === "en" || value === "zh-CN";
+}
+
 const LOCALE_STORAGE_KEY = "rome-node-locale";
 
 export function initialLocale(): Locale {
   try {
     const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (stored === "en" || stored === "zh-CN") return stored;
+    if (stored && isLocale(stored)) return stored;
   } catch {
     // Ignore storage errors.
   }
@@ -40,7 +49,7 @@ export const messages = {
       themeLight: "Switch to light mode",
       themeDark: "Switch to dark mode",
       themeSystem: "Follow system appearance",
-      switchLanguage: "Switch language (简体中文)",
+      switchLanguage: "Switch language",
       signOut: "Lock UI",
       refresh: "Refresh",
     },
@@ -119,9 +128,6 @@ export const messages = {
       auditState: "Audit log",
       auditOk: "Healthy",
       auditUnavailable: "Unavailable",
-      auditCloudHint: "Inspect local requests in Audit log or manage devices in Rome Cloud.",
-      viewLog: "View log",
-      openCloud: "Open Rome Cloud",
       auditUnavailableTitle: "Audit log unavailable — remote requests are refused",
       auditUnavailableHint:
         "Check container volume permissions and free disk space, or inspect the database with rome-node audit status.",
@@ -241,7 +247,7 @@ export const messages = {
       themeLight: "切换到浅色模式",
       themeDark: "切换到深色模式",
       themeSystem: "跟随系统外观",
-      switchLanguage: "切换语言 (English)",
+      switchLanguage: "切换语言",
       signOut: "锁定界面",
       refresh: "刷新",
     },
@@ -317,9 +323,6 @@ export const messages = {
       auditState: "审计日志",
       auditOk: "正常",
       auditUnavailable: "不可用",
-      auditCloudHint: "可在「审计日志」查看本机完整请求，或在 Rome Cloud 管理设备。",
-      viewLog: "查看日志",
-      openCloud: "打开 Rome Cloud",
       auditUnavailableTitle: "审计日志不可用 — 所有远程请求将被拒绝",
       auditUnavailableHint:
         "请检查容器挂载卷权限与磁盘空间，或在容器内运行 rome-node audit status 查看详情。",
@@ -350,7 +353,7 @@ export const messages = {
       connect: "连接",
       disconnect: "断开连接",
       reconnect: "重新连接",
-      executionLabel: "允许远程执行（Computer Use）",
+      executionLabel: "允许远程执行 computer use",
       executionOnHint:
         "开启后，账号内已授权实例可以以当前容器用户身份执行命令、列出目录与传输文件。",
       executionOffHint: "关闭后节点仍保持在线，但会以 computer_use_off 拒绝所有远程执行请求。",

@@ -1,16 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Languages,
-  LayoutDashboard,
-  LogOut,
-  Monitor,
-  Moon,
-  RefreshCw,
-  ScrollText,
-  Sun,
-} from "lucide-react";
+import { LayoutDashboard, LogOut, Monitor, Moon, RefreshCw, ScrollText, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@rome-os/ui/alert";
-import { Badge } from "@rome-os/ui/badge";
 import { Button } from "@rome-os/ui/button";
 import { cn } from "@rome-os/ui/cn";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@rome-os/ui/empty-state";
@@ -27,8 +17,9 @@ import { Spinner } from "@rome-os/ui/spinner";
 import { UiScaleProvider } from "@rome-os/ui/ui-scale";
 import { ApiError, api, subscribeEvents } from "./api";
 import { AuditLogView } from "./components/AuditLogView";
+import { LanguageMenu } from "./components/LanguageMenu";
 import { LoginView } from "./components/LoginView";
-import { OverviewView, phaseBadgeVariant } from "./components/OverviewView";
+import { OverviewView } from "./components/OverviewView";
 import { RomeLogo } from "./components/RomeLogo";
 import { initialLocale, messages, saveLocale, type Locale } from "./i18n";
 import {
@@ -146,8 +137,7 @@ export function App() {
     });
   }, [session?.authenticated]);
 
-  function handleToggleLocale() {
-    const next: Locale = locale === "en" ? "zh-CN" : "en";
+  function handleSelectLocale(next: Locale) {
     setLocale(next);
     saveLocale(next);
   }
@@ -190,13 +180,14 @@ export function App() {
       {session && session.authRequired && !session.authenticated ? (
         <LoginView
           key={session.passwordSource}
+          locale={locale}
           t={t}
           passwordSource={session.passwordSource}
           setup={session.setup}
           themeIcon={<ThemeIcon pref={theme} />}
           themeLabel={themeLabel}
           onCycleTheme={handleCycleTheme}
-          onToggleLocale={handleToggleLocale}
+          onSelectLocale={handleSelectLocale}
           onRefreshSession={loadSession}
           onUnlocked={handleUnlocked}
         />
@@ -209,11 +200,6 @@ export function App() {
                   <div className="flex flex-wrap items-center gap-3">
                     <RomeLogo className="size-7 text-foreground" />
                     <PageTitle>{t.brandName}</PageTitle>
-                    {snapshot ? (
-                      <Badge variant={phaseBadgeVariant(snapshot.phase)}>
-                        {t.phase[snapshot.phase]}
-                      </Badge>
-                    ) : null}
                   </div>
                   <PageDescription>{t.appSubtitle}</PageDescription>
                 </PageHeading>
@@ -231,11 +217,10 @@ export function App() {
                     onClick={handleCycleTheme}
                     icon={<ThemeIcon pref={theme} />}
                   />
-                  <IconButton
+                  <LanguageMenu
+                    locale={locale}
                     label={t.header.switchLanguage}
-                    size="sm"
-                    onClick={handleToggleLocale}
-                    icon={<Languages />}
+                    onSelectLocale={handleSelectLocale}
                   />
                   {session?.authRequired ? (
                     <Button
@@ -315,7 +300,6 @@ export function App() {
                   passwordSource={session?.passwordSource ?? "none"}
                   canRemovePassword={session?.canRemovePassword ?? false}
                   onSessionChange={setSession}
-                  onOpenLog={() => navigateTab("log")}
                 />
               )}
             </Page>
