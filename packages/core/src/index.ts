@@ -24,6 +24,14 @@ import { accountCodeContext } from "./identity/application/account-codes.js";
 import { botsOfPersons } from "./identity/bots-of-persons.js";
 import { createIdentity } from "./identity/identity.js";
 import { ownAgentAccount } from "./access/application/own-agent-account.js";
+import { TraceArchivesRepository } from "./db/repositories/trace-archives.js";
+import { TraceArchiver } from "./webchat/trace-archive.js";
+import { TraceArchiveStorage } from "./webchat/trace-archive-storage.js";
+import { ChatOutputsRepository } from "./chats/outputs/repository.js";
+import {
+  startTraceArchiveMaintenance,
+  vacuumTraceDatabase,
+} from "./webchat/trace-archive-maintenance.js";
 import { dirname, join } from "node:path";
 import { fork } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -36,6 +44,7 @@ import { createLogger } from "./logger.js";
 import {
   cloudBearer,
   hydrateInstanceToken,
+  getInstanceToken,
   instanceCredentialId,
   isInstanceLinked,
   logInstanceIdentityAtBoot,
@@ -3090,6 +3099,41 @@ async function main() {
     }
   }
 
+  let traceArchiveIdentity:
+    | { accountId: string; instanceId: string; token: string | null }
+    | undefined;
+  const traceArchivesRepo = new TraceArchivesRepository(db);
+  const chatOutputsRepo = new ChatOutputsRepository(db);
+  const traceArchiver = new TraceArchiver({
+    repo: traceArchivesRepo,
+    storage: new TraceArchiveStorage({ token: getInstanceToken, origin: getRomeCloudOrigin }),
+    // An older chat reads its Outputs back from tool blocks that pruning removes.
+    beforePrune: async (sessionId) => {
+      const since = chatOutputsRepo.recordingSince();
+      if (chatOutputsRepo.needingBackfill([sessionId], since).length === 0) return;
+      chatOutputsRepo.backfill(sessionId, await webchatRepo.getMessages(sessionId), since);
+    },
+    onPass: (stats) => settingsRepo.set("traceArchiveStatus", stats),
+    identity: () =>
+      traceArchiveIdentity?.token === getInstanceToken() && traceArchiveIdentity
+        ? { accountId: traceArchiveIdentity.accountId, instanceId: traceArchiveIdentity.instanceId }
+        : undefined,
+    isRunning: (sessionId) =>
+      (internalApi?.hasActiveTurns(sessionId) ?? false) ||
+      agentTurnStreamRegistry.listBySession(sessionId).length > 0,
+  });
+  const stopTraceArchiveMaintenance = startTraceArchiveMaintenance({
+    archiver: traceArchiver,
+    vacuum: async () => {
+      const timezone = await resolveGuardianTimezone(settingsRepo);
+      vacuumTraceDatabase(traceArchivesRepo, {
+        timezone,
+        turnRunning:
+          (internalApi?.hasActiveTurns() ?? false) || agentTurnStreamRegistry.hasActiveTurns(),
+      });
+    },
+  });
+
   await runJournalCleanup();
   const journalCleanupInterval = setInterval(runJournalCleanup, 6 * 3600000);
 
@@ -3180,6 +3224,7 @@ async function main() {
   // It also gates connecting email for a seat created before sign-in connected
   // it: only an enrolled instance can provision an inbox, and a warm-pool
   // instance with no seat has no owner to provision one for.
+  const traceArchiveIdentityToken = getInstanceToken();
   void logInstanceIdentityAtBoot(settingsRepo, getBuildInfo().version)
     .then(async (identity) => {
       await recordResolvedAccount(db, identity);
@@ -3191,6 +3236,11 @@ async function main() {
       // Signer mode links the instance during this check, so provisioning waits for it.
       await provisionAfterLink();
       if (identity.status !== "ok") return;
+      traceArchiveIdentity = {
+        accountId: identity.identity.accountId,
+        instanceId: identity.identity.instanceId,
+        token: traceArchiveIdentityToken,
+      };
       if (!(await getGuardianAuthState(db)).exists) return;
       await connectEmailWithoutClick("boot");
     })
@@ -3243,6 +3293,7 @@ async function main() {
     shuttingDown = true;
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
+    await stopTraceArchiveMaintenance();
     routineEngine.stop();
     shutdownLog.info("routine engine stopped");
     nodeDevices.close();

@@ -195,18 +195,27 @@ At exactly seven idle days, the session shows chat history only, with an archive
 User messages, assistant replies, cards, and interaction results stay in the transcript.
 History, lazy trace reads, and raw downloads follow the same session-wide decision.
 
-Activity includes user, assistant, trace, and notification rows. Notifications record real out-of-band conversation messages.
+Activity includes user, assistant, trace, and notification rows, and the chat's lines in Chats. Notifications record real out-of-band conversation messages.
 Reading, renaming, pinning, and unknown metadata roles do not count. A session that, with its ancestors, has no conversation messages is not an archive candidate.
 Each read batches session and ancestor message times in one recursive query, without reading trace payloads.
 There are no session-type exceptions: an old subagent remains visible under an active ancestor, and a fork, promoted fork chat, or channel thread can stay active on its own messages under an idle source.
 A new message reactivates the session and its descendants, not its ancestors or siblings.
 If every session in a tree is idle, all of its traces are archived.
 
-This window changes dashboard reads, not storage. It deletes nothing and does not change sharing, usage accounting, or agent resume context.
-Reactivation reveals retained traces while their blocks remain in the database.
-The window and idle predicate live in `packages/core/src/webchat/trace-retention.ts`.
-The repository's `getTraceArchivedSessionIds` applies that predicate to explicitly requested sessions.
-Step 2 will add its own archival selection query.
+Rome archives idle steps before removing their heavy database blocks. The archive contains every block and identifies its session without the database.
+Self-hosted instances keep verified local files under `archives/traces` in the profile. Cloud-hosted instances upload to private account storage and remove the local file only after a confirmed upload.
+An unreachable archive store leaves both the local file and database blocks intact.
+Each pass exports only turns not yet archived, so a session's archives never overlap.
+Reactivation keeps exported turns archived and shows new turns in full. History, lazy reads, descendant reads, downloads, and new shares never expose retained accounting blocks as complete steps.
+
+Usage totals, model attribution, settled turn status, and descendant cost remain identical after archiving.
+An older chat reads its Outputs back from tool blocks, so that read-back runs before pruning.
+Deleting a chat, project, or instance keeps its archives. Rome Cloud removes an account's archives when the account is deleted.
+Restore is separate from this window.
+
+Archive passes start ten minutes after boot and repeat daily. Pruning yields between byte-capped batches.
+Database compaction requires substantial free pages, a quiet 02:00–06:00 guardian-local window, no running turn or imminent routine, and enough disk for a copy.
+Compaction never runs at boot.
 
 ## Event
 

@@ -19,6 +19,7 @@ export interface ActiveAgentTurnStream {
 export interface AgentTurnStreamRegistry {
   register(input: { sessionId: string; chatId: string; turnId: string }): { finish(): void };
   get(turnId: string): ActiveAgentTurnStream | undefined;
+  hasActiveTurns(): boolean;
   listBySession(sessionId: string): ActiveAgentTurnStream[];
   /** Calls `listener` with the session id whenever one of its turns starts or finishes. */
   onSessionChange(listener: (sessionId: string) => void): () => void;
@@ -57,6 +58,10 @@ export function createAgentTurnStreamRegistry(): AgentTurnStreamRegistry {
           }, FINISHED_STREAM_TTL_MS).unref?.();
         },
       };
+    },
+
+    hasActiveTurns() {
+      return [...streams.values()].some((stream) => !stream.finished);
     },
 
     get(turnId) {

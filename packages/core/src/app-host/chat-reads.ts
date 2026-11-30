@@ -148,6 +148,7 @@ async function traces(deps: AppChatReadsDeps, sessionId: string): Promise<Sessio
       cacheReadTokens: romeAgentMessages.cacheReadTokens,
       cacheWriteTokens: romeAgentMessages.cacheWriteTokens,
       costUsd: romeAgentMessages.costUsd,
+      traceArchiveId: romeAgentMessages.traceArchiveId,
     })
     .from(romeAgentMessages)
     .where(and(eq(romeAgentMessages.sessionId, sessionId), eq(romeAgentMessages.role, "trace")))
@@ -157,5 +158,9 @@ async function traces(deps: AppChatReadsDeps, sessionId: string): Promise<Sessio
   const contents = new Map(
     (await deps.webchatRepo.getTraceContents(sessionId)).map((trace) => [trace.id, trace.content]),
   );
-  return stubs.map((stub) => ({ ...stub, content: contents.get(stub.id) ?? "[]" }));
+  return stubs.map(({ traceArchiveId, ...stub }) => ({
+    ...stub,
+    content: contents.get(stub.id) ?? "[]",
+    archived: traceArchiveId !== null,
+  }));
 }

@@ -115,6 +115,11 @@ export const entrypoints = [
     "packages/core/dist/bin/list-required-apps.js",
     "esm",
   ],
+  [
+    "packages/core/src/webchat/trace-archive-worker.ts",
+    "packages/core/dist/webchat/trace-archive-worker.js",
+    "esm",
+  ],
   ["scripts/generate-caddyfile.ts", "dist/scripts/generate-caddyfile.js", "cjs"],
 ];
 

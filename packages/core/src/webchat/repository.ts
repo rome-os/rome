@@ -32,6 +32,7 @@ import {
 } from "drizzle-orm";
 import {
   approvals,
+  ARCHIVE_KEEP_BLOCK_TYPES,
   sharedChats,
   webchatProjects,
   romeSessions,
@@ -44,6 +45,7 @@ import {
   type ModelSelectionBy,
 } from "../db/schema.js";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
+import { traceSessionActivitySql } from "../db/repositories/trace-activity.js";
 import {
   channelChatId,
   isWebchatChat,
@@ -379,11 +381,15 @@ export function pageStartingWithAMessage<T extends { role: string }>(rows: T[]):
 export const THROUGH_CONTEXT_MESSAGES = 5;
 
 function traceReadFields(archivedSessionIds: string[]) {
-  const archived = archivedSessionIds.length
+  const idle = archivedSessionIds.length
     ? sql<boolean>`${romeAgentMessages.role} = 'trace' AND ${inArray(romeAgentMessages.sessionId, archivedSessionIds)}`.mapWith(
         Boolean,
       )
     : sql<boolean>`0`.mapWith(Boolean);
+  const archived =
+    sql<boolean>`${romeAgentMessages.role} = 'trace' AND (${idle} OR ${romeAgentMessages.traceArchiveId} IS NOT NULL)`.mapWith(
+      Boolean,
+    );
   return {
     id: romeAgentMessages.id,
     traceArchived: archived,
@@ -2854,24 +2860,9 @@ export class WebChatRepository {
     cutoff = sessionTraceCutoff(),
   ): Promise<string[]> {
     if (sessionIds.length === 0) return [];
-    const rows = await this.db.all<{ sessionId: string; lastMessageAt: number }>(sql`
-      WITH RECURSIVE ancestors(session_id, ancestor_id, parent_id) AS (
-        SELECT id, id, parent_session_id FROM ${romeSessions}
-        WHERE ${inArray(romeSessions.id, [...new Set(sessionIds)])}
-        UNION
-        SELECT ancestors.session_id, parent.id, parent.parent_session_id
-        FROM ancestors JOIN ${romeSessions} AS parent ON parent.id = ancestors.parent_id
-      ),
-      activity AS MATERIALIZED (
-        SELECT session_id, max(created_at) AS last_message_at FROM ${romeAgentMessages}
-        WHERE session_id IN (SELECT ancestor_id FROM ancestors)
-          AND ${inArray(romeAgentMessages.role, TRACE_ACTIVITY_ROLES)}
-        GROUP BY session_id
-      )
-      SELECT ancestors.session_id AS sessionId, max(activity.last_message_at) AS lastMessageAt
-      FROM ancestors JOIN activity ON activity.session_id = ancestors.ancestor_id
-      GROUP BY ancestors.session_id
-    `);
+    const rows = await this.db.all<{ sessionId: string; lastMessageAt: number }>(
+      traceSessionActivitySql(sessionIds),
+    );
     return rows
       .filter((row) => isSessionTraceArchived(new Date(row.lastMessageAt * 1000), cutoff))
       .map((row) => row.sessionId);
@@ -2895,12 +2886,15 @@ export class WebChatRepository {
       );
     if (stubs.length === 0 || archivedSessionIds.length > 0) return stubs.map(traceContentResult);
 
+    if (!stubs.some((stub) => !stub.traceArchived)) return stubs.map(traceContentResult);
     const blockRows = await this.db
       .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
       .from(romeAgentTraceBlocks)
+      .innerJoin(romeAgentMessages, eq(romeAgentMessages.id, romeAgentTraceBlocks.messageId))
       .where(
         and(
           eq(romeAgentTraceBlocks.sessionId, sessionId),
+          isNull(romeAgentMessages.traceArchiveId),
           onlyIds ? inArray(romeAgentTraceBlocks.messageId, [...onlyIds]) : undefined,
         ),
       )
@@ -2918,13 +2912,28 @@ export class WebChatRepository {
     }
     return stubs.map((stub) => ({
       ...traceContentResult(stub),
-      content: mergeTraceContent(stub.content, blocksByMessage.get(stub.id) ?? []),
+      content: stub.traceArchived
+        ? "[]"
+        : mergeTraceContent(stub.content, blocksByMessage.get(stub.id) ?? []),
     }));
   }
 
   async getTraceContentsByTurns(
     refs: readonly { sessionId: string; turnId: string }[],
     options: TraceReadOptions = {},
+  ) {
+    return this.readTraceTurns(refs, options);
+  }
+
+  /** Accounting/lifecycle only: retained blocks are never a displayable trace. Includes archived turns. */
+  async getTraceAccountingByTurns(refs: readonly { sessionId: string; turnId: string }[]) {
+    return this.readTraceTurns(refs, {}, true);
+  }
+
+  private async readTraceTurns(
+    refs: readonly { sessionId: string; turnId: string }[],
+    options: TraceReadOptions,
+    accountingOnly = false,
   ) {
     const traceTurnKey = (sessionId: string, turnId: string): string =>
       JSON.stringify([sessionId, turnId]);
@@ -2939,7 +2948,9 @@ export class WebChatRepository {
         ? await this.getTraceArchivedSessionIds(requestedSessionIds, options.sessionActivityCutoff)
         : [],
     );
-    const sessionIds = requestedSessionIds.filter((id) => !archivedSessionIds.has(id));
+    const sessionIds = accountingOnly
+      ? requestedSessionIds
+      : requestedSessionIds.filter((id) => !archivedSessionIds.has(id));
     if (sessionIds.length === 0) return [];
     const turnIds = [...new Set(uniqueRefs.map((ref) => ref.turnId))];
 
@@ -2956,6 +2967,7 @@ export class WebChatRepository {
           eq(romeAgentMessages.role, "trace"),
           inArray(romeAgentMessages.sessionId, sessionIds),
           inArray(romeAgentMessages.turnId, turnIds),
+          accountingOnly ? undefined : isNull(romeAgentMessages.traceArchiveId),
         ),
       )
       .orderBy(
@@ -2973,9 +2985,17 @@ export class WebChatRepository {
       .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
       .from(romeAgentTraceBlocks)
       .where(
-        inArray(
-          romeAgentTraceBlocks.messageId,
-          stubs.map((stub) => stub.id),
+        and(
+          inArray(
+            romeAgentTraceBlocks.messageId,
+            stubs.map((stub) => stub.id),
+          ),
+          accountingOnly
+            ? inArray(
+                sql`json_extract(${romeAgentTraceBlocks.content}, '$.type')`,
+                ARCHIVE_KEEP_BLOCK_TYPES,
+              )
+            : undefined,
         ),
       )
       .orderBy(asc(romeAgentTraceBlocks.messageId), asc(romeAgentTraceBlocks.seq));
@@ -3316,6 +3336,7 @@ export class WebChatRepository {
       .where(eq(romeAgentMessages.id, id));
     const stub = rows[0];
     if (!stub) return null;
+    if (stub.traceArchived) return traceContentResult(stub);
     return {
       ...traceContentResult(stub),
       content: mergeTraceContent(stub.content, await this.getTraceBlockContents(id)),
