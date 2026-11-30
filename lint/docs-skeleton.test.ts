@@ -310,6 +310,24 @@ describe("docsSkeletonGaps", () => {
     ]);
   });
 
+  it("reports a decision that stands under none of the three parts", async () => {
+    await writeSkeleton();
+    await write(DOC, componentDoc.replace("### Chosen\n\n", ""));
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `${DOC}: "Design decisions" has an entry under none of its three parts: "**A fix makes a new"`,
+    ]);
+
+    await write(
+      DOC,
+      componentDoc.replace("### Chosen", "**Rome signs in once.** A paragraph.\n\n### Chosen"),
+    );
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `${DOC}: "Design decisions" has an entry under none of its three parts: "**Rome signs in once.** A"`,
+    ]);
+  });
+
   it("does not count a section that only appears in a code example", async () => {
     await writeSkeleton();
     await write(DOC, componentDoc.replace("## Constraints", "```\n## Constraints\n```"));

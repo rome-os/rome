@@ -219,6 +219,13 @@ function componentDocGaps(file: string, text: string): string[] {
       }
     }
     if (name === DECISIONS) {
+      const first = lines.find((line) => line.trim()) ?? "";
+      if (!/^###\s/.test(first)) {
+        const entry = first.replace(/^(?:[-*]|\d+\.)\s+/, "");
+        gaps.push(
+          `${file}: "${DECISIONS}" has an entry under none of its three parts: "${opening(entry)}"`,
+        );
+      }
       for (const line of lines) {
         const kind = /^###\s+(.+?)\s*$/.exec(line)?.[1];
         if (kind && !DECISION_KINDS.includes(kind)) {
