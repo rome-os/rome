@@ -197,6 +197,43 @@ describe("docsSkeletonGaps", () => {
     ]);
   });
 
+  it("reports a line of Behavior at the edges that has no number", async () => {
+    await writeSkeleton();
+    await write(
+      DOC,
+      componentDoc.replace(/(1\. \*\*It delivers.*)/, "$1\n- **It refuses a second account.**"),
+    );
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `${DOC}: "Behavior at the edges" has a line with no number: "**It refuses a second account.**"`,
+    ]);
+  });
+
+  it("reports a component doc that breaks the rules while the list is still missing", async () => {
+    await write(DOC, "# Connections\n\n## Purpose\n\nConnections holds access.\n");
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      "docs/target/purpose.md: missing",
+      "docs/target/never.md: missing",
+      "docs/target/together.md: missing",
+      `${LIST}: missing`,
+      `${DOC}: not listed in ${LIST}`,
+      `${DOC}: no "Concepts"`,
+      `${DOC}: no "Constraints"`,
+      `${DOC}: no "Behavior at the edges"`,
+      `${DOC}: no "What it uses"`,
+      `${DOC}: no "Design decisions"`,
+    ]);
+  });
+
+  it("reads a doc with Windows line endings like any other", async () => {
+    await writeSkeleton();
+    await write(LIST, `# Components\r\n\r\n${listItem}\r\n`);
+    await write(DOC, componentDoc.replaceAll("\n", "\r\n"));
+
+    expect(docsSkeletonGaps(repo)).toEqual([]);
+  });
+
   it("reports a number that two lines of Behavior at the edges share", async () => {
     await writeSkeleton();
     await write(
@@ -289,6 +326,7 @@ describe("docsSkeletonGaps", () => {
     await writeSkeleton();
     await write("packages/core/src/chats/index.ts", "");
     await write("packages/core/src/test/kit.ts", "");
+    await write("packages/core/drizzle/0001.sql", "");
     await write("packages/web/src/main.ts", "");
     await write("packages/ui/src/button.ts", "");
     await write("docs/target/components/ui.md", componentDoc);
@@ -312,6 +350,7 @@ describe("docsSkeletonGaps", () => {
 
     expect(docsSkeletonGaps(repo)).toEqual([
       `${LIST}: no component covers packages/web`,
+      `${LIST}: no component covers packages/core/drizzle`,
       `${LIST}: no component covers packages/core/src/chats`,
     ]);
   });

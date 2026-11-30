@@ -30,7 +30,7 @@ const SECTIONS = ["Purpose", "Concepts", "Constraints", BEHAVIOR, "What it uses"
 const ITEM_SECTIONS = ["Constraints", BEHAVIOR, "What it uses", DECISIONS];
 const DECISION_KINDS = ["Chosen", "Decided against", "Accepted limits"];
 /** Every folder directly under one of these belongs to a component, sits inside such a folder, or is named under "Not components". */
-const CODE_ROOTS = ["packages", "packages/core/src"];
+const CODE_ROOTS = ["packages", "packages/core", "packages/core/src"];
 const NOT_COMPONENTS = /^#{1,6}\s+Not components\s*$/;
 
 function read(root: string, file: string): string | null {
@@ -50,7 +50,7 @@ function proseLines(text: string): string[] {
   const lines: string[] = [];
   let fence: string | null = null;
   let inComment = false;
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/\r?\n/)) {
     if (fence !== null) {
       const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
       if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
@@ -122,6 +122,11 @@ function itemsOf(lines: string[]): string[] {
   return lines.flatMap((line) => /^(?:[-*]|\d+\.)\s+(.+)$/.exec(line)?.[1] ?? []);
 }
 
+/** The first words of an item, enough to find it in its doc. */
+function opening(item: string): string {
+  return item.split(/\s+/).slice(0, 5).join(" ");
+}
+
 /** The gaps of one component doc: its six sections and what each must hold. */
 function componentDocGaps(file: string, text: string): string[] {
   const sections = sectionsOf(text);
@@ -153,6 +158,12 @@ function componentDocGaps(file: string, text: string): string[] {
       for (const number of new Set(numbers.filter((n, at) => numbers.indexOf(n) !== at))) {
         gaps.push(`${file}: "${BEHAVIOR}" gives the number ${number} to two lines`);
       }
+      // With no numbered line at all, the gap above already says it.
+      for (const line of numbers.length === 0 ? [] : lines) {
+        const bullet = /^[-*]\s+(.+)$/.exec(line)?.[1];
+        if (bullet)
+          gaps.push(`${file}: "${BEHAVIOR}" has a line with no number: "${opening(bullet)}"`);
+      }
     }
     if (name === DECISIONS) {
       for (const line of lines) {
@@ -165,8 +176,9 @@ function componentDocGaps(file: string, text: string): string[] {
     if (ITEM_SECTIONS.includes(name)) {
       for (const item of itemsOf(lines)) {
         if (/^\*\*[^*]+\*\*/.test(item)) continue;
-        const opening = item.split(/\s+/).slice(0, 5).join(" ");
-        gaps.push(`${file}: an item under "${name}" opens with no lead in bold: "${opening}"`);
+        gaps.push(
+          `${file}: an item under "${name}" opens with no lead in bold: "${opening(item)}"`,
+        );
       }
     }
   }
@@ -176,15 +188,14 @@ function componentDocGaps(file: string, text: string): string[] {
 /** The gaps of the list of components, of each listed component's doc, and of the folders they cover. */
 function componentGaps(root: string): string[] {
   const text = read(root, COMPONENTS);
-  if (text === null) return [`${COMPONENTS}: missing`];
-  const gaps: string[] = [];
+  const gaps: string[] = text === null ? [`${COMPONENTS}: missing`] : [];
 
   // A component is a top-level item. An indented item is a note under its component.
-  const lines = proseLines(text);
+  const lines = text === null ? [] : proseLines(text);
   const split = lines.findIndex((line) => NOT_COMPONENTS.test(line));
   const listed = split === -1 ? lines : lines.slice(0, split);
   const items = listed.flatMap((line) => /^[-*]\s+(.+)$/.exec(line)?.[1] ?? []);
-  if (items.length === 0) gaps.push(`${COMPONENTS}: lists no component`);
+  if (text !== null && items.length === 0) gaps.push(`${COMPONENTS}: lists no component`);
   const covering: string[] = [];
   for (const line of split === -1 ? [] : lines.slice(split + 1)) {
     const named = /^[-*]\s+`([^`]+?)\/?`(.*)$/.exec(line);
@@ -224,9 +235,13 @@ function componentGaps(root: string): string[] {
   const written = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".md")) : [];
   for (const name of written.sort()) {
     const doc = `${COMPONENT_DOCS}/${name}`;
-    if (!docs.has(doc)) gaps.push(`${doc}: not listed in ${COMPONENTS}`);
+    if (docs.has(doc)) continue;
+    // A doc that the list does not name is still held to the six sections.
+    gaps.push(`${doc}: not listed in ${COMPONENTS}`);
+    gaps.push(...componentDocGaps(doc, readFileSync(path.join(dir, name), "utf8")));
   }
-  for (const folder of codeFolders(root)) {
+  // Without the list no folder is covered, and one gap says so.
+  for (const folder of text === null ? [] : codeFolders(root)) {
     const covered = covering.some((top) => folder === top || folder.startsWith(`${top}/`));
     if (!covered) gaps.push(`${COMPONENTS}: no component covers ${folder}`);
   }
@@ -235,8 +250,8 @@ function componentGaps(root: string): string[] {
 
 /**
  * The folders that hold Rome's code: each folder directly under a code root
- * that holds a file git does not ignore, except a folder that holds another
- * root. A folder left behind with only ignored files, such as `node_modules`,
+ * that holds a file git does not ignore, except a folder that is a root
+ * itself. A folder left behind with only ignored files, such as `node_modules`,
  * is not one, so a local run agrees with CI.
  */
 function codeFolders(root: string): string[] {
@@ -259,9 +274,7 @@ function codeFolders(root: string): string[] {
     }
   }
   // A set keeps the order of the roots, and git lists the files of a root by path.
-  return [...folders].filter(
-    (folder) => !CODE_ROOTS.some((other) => other.startsWith(`${folder}/`)),
-  );
+  return [...folders].filter((folder) => !CODE_ROOTS.includes(folder));
 }
 
 /**

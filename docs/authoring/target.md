@@ -12,7 +12,7 @@ Three files in `docs/target/` cover the whole product. `purpose.md` says what Ro
 
 Each component has one doc in `docs/target/components/`. `docs/target/components.md` lists each component as a top-level item that links to the doc and names, in code formatting, each folder of code the component covers. Every doc in `docs/target/components/` is listed. `[mech]`
 
-Every folder directly under `packages/` and under `packages/core/src/` is covered by a component, sits inside a covered folder, or is named in code formatting under a `## Not components` heading with the reason. `[mech]`
+Every folder directly under `packages/`, `packages/core/` and `packages/core/src/` is covered by a component, sits inside a covered folder, or is named in code formatting under a `## Not components` heading with the reason. `[mech]`
 
 The `AGENTS.md` of each folder a component covers links to the component's doc, so an agent that works on the code finds the target. `[mech]`
 
@@ -74,7 +74,7 @@ Behavior at the edges holds what code outside the component can rely on: what it
 > Prefer: "It delivers a chat's messages in order and at least once, and a repeat has the same id."
 > Over: "It keeps a cursor for each chat and sends again with a longer wait after each failure."
 
-The lines are a numbered list, and no two lines share a number. `[mech]`
+Every line is an item of one numbered list, and no two lines share a number. `[mech]`
 
 A number is the id of its line, so that a test or another doc can point to it. The number of a line that left is never given to another line. `[human]`
 

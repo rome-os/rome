@@ -19,4 +19,4 @@ Other top-level files in `docs/` are operational references paired with the surf
 
 In AI-coding workflows the bottleneck is the cost of communication, not the cost of producing code. The context code derives from — why Rome exists, what the system promises, what each term means — has to live in the repo, where AI reads it. Docs capture that context durably.
 
-Docs state what is true *now*. ADRs record *why* each standing decision was made and what it rejected. Keeping the *why* separate keeps the load-bearing context free of stale designs.
+Docs state what is true *now*. The docs in `target/` are the one exception: a line there may be ahead of the code, and it then ends with a mark. ADRs record *why* each standing decision was made and what it rejected. Keeping the *why* separate keeps the load-bearing context free of stale designs.
