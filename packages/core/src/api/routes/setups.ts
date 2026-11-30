@@ -17,6 +17,7 @@
 // and re-attaches a duplicate start.
 
 import { Hono, type Context } from "hono";
+import { currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
 import type { ApiDeps } from "../deps.js";
@@ -37,6 +38,16 @@ function crossOriginBlocked(c: Context): Response | null {
   return null;
 }
 
+/** The Rome Cloud account of the person this request runs for, when they
+ *  signed in through Rome Cloud: a member, or a guardian whose seat is bound
+ *  to a Rome Cloud account. */
+export async function requestRomeCloudAccount(): Promise<string | undefined> {
+  const actor = await currentSessionActor();
+  if (actor?.kind === "visitor") return actor.accountId;
+  if (actor?.kind === "guardian") return actor.accountId;
+  return undefined;
+}
+
 export function setupsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
@@ -47,6 +58,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const body = await c.req
       .json<{ force?: unknown; another?: unknown }>()
       .catch(() => ({}) as { force?: unknown; another?: unknown });
+    const startedBy = await requestRomeCloudAccount();
     const outcome = await startConnectionSetup(
       { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
       {
@@ -54,6 +66,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         grant: c.req.param("name"),
         force: body.force === true,
         another: body.another === true,
+        ...(startedBy ? { startedBy } : {}),
       },
     );
     if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);

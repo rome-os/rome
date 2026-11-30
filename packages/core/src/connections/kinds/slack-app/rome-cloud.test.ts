@@ -76,6 +76,20 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
 
+  it("names the person who pressed Connect, so only they finish at Slack", async () => {
+    const { cloud, calls } = answering(200, { url: "https://slack.com/oauth/v2/authorize?x=1" });
+    await cloud.installUrl(undefined, "acct-member");
+    expect(calls).toMatchObject([
+      {
+        url: "https://cloud.test/api/instance/slack/install-url",
+        body: { byAccountId: "acct-member" },
+      },
+    ]);
+    const unnamed = answering(200, { url: "https://slack.com/oauth/v2/authorize?x=1" });
+    await unnamed.cloud.installUrl();
+    expect(unnamed.calls[0]?.body).toBeUndefined();
+  });
+
   it("words each refusal for the guardian, and tells a refused token apart", async () => {
     const refused = await answering(401, { error: "unauthorized" })
       .cloud.connect("https://ingest.test/h/a.b")

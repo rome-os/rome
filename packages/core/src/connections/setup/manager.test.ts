@@ -122,6 +122,17 @@ describe("SetupManager", () => {
     expect(mgr.state(started.cid)?.status).toBe("awaiting-input");
   });
 
+  it("tells the setup who started it", async () => {
+    let seen: string | undefined;
+    const { registry } = fakeRegistry(async (interact, ctx) => {
+      seen = ctx.startedBy;
+      return discordSetup(interact, ctx);
+    });
+    const mgr = new SetupManager({ registry });
+    await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-member" });
+    expect(seen).toBe("acct-member");
+  });
+
   it("re-attaches a duplicate start to the live setup (same cid)", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });

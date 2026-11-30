@@ -50,8 +50,11 @@ export interface SlackAppCloud {
    *  Slack, so any Rome may connect them again. Idempotent. */
   disconnect(signal?: AbortSignal): Promise<void>;
   workspaces(signal?: AbortSignal): Promise<SlackAppWorkspace[]>;
-  /** Slack's page where the guardian approves the app for a workspace. */
-  installUrl(signal?: AbortSignal): Promise<string>;
+  /** Slack's page where a person approves the app for a workspace. `byAccountId`
+   *  is the Rome Cloud account of the person who pressed Connect: only that
+   *  person may finish, and Rome Cloud asks anyone but this Rome's owner to
+   *  confirm the Rome first. Without it, only the owner may finish. */
+  installUrl(signal?: AbortSignal, byAccountId?: string): Promise<string>;
 }
 
 /** What each refusal means for the guardian. */
@@ -134,7 +137,7 @@ export function romeCloudSlackApp(
       } | null;
       return workspacesOf(data?.workspaces);
     },
-    async installUrl(signal) {
+    async installUrl(signal, byAccountId) {
       const origin = getRomeCloudOrigin();
       if (!origin) throw refuse("not_enrolled", undefined, 0);
       const data = (await romeCloudRequest(
@@ -142,6 +145,7 @@ export function romeCloudSlackApp(
           url: new URL("/api/instance/slack/install-url", origin),
           method: "POST",
           fetchImpl,
+          ...(byAccountId ? { body: { byAccountId } } : {}),
           ...(signal ? { signal } : {}),
         },
         refuse,

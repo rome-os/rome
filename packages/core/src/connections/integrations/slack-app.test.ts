@@ -126,6 +126,12 @@ const settle = async () => {
 };
 
 describe("connecting Rome's Slack app (R1)", () => {
+  it("asks for Slack's link in the name of the person who started the setup", async () => {
+    const c = cloud();
+    await setup(c)(interaction().interact, { ...ctx, startedBy: "acct-member" });
+    expect(c.installUrl).toHaveBeenCalledWith(expect.anything(), "acct-member");
+  });
+
   it("goes from Connect through Slack's approve screen to a grant with no form and no Slack token", async () => {
     const c = cloud();
     const { interact, prompts, shown } = interaction();

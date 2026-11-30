@@ -193,7 +193,7 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
       // From here the Worker may deposit this workspace's events.
       release = deps.holdSlackFrames?.();
       const url = await ctx.step("slack-app-install-url", (signal) =>
-        deps.cloud.installUrl(signal),
+        deps.cloud.installUrl(signal, ctx.startedBy),
       );
       interact.show({
         title: "Add Rome to Slack",

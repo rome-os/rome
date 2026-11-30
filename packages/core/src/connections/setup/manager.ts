@@ -146,8 +146,12 @@ export class SetupManager {
   /** Start a setup for the addressed `(target, grant)`, or re-attach to the one
    *  already running there. `force` cancels a live setup and starts a fresh one.
    *  Serialized per key so the one-active-setup invariant holds under concurrent
-   *  starts. */
-  start(target: SetupTarget, grant: string, opts: { force?: boolean } = {}): Promise<SetupStart> {
+   *  starts. A re-attach keeps the setup's own `startedBy`. */
+  start(
+    target: SetupTarget,
+    grant: string,
+    opts: { force?: boolean; startedBy?: string } = {},
+  ): Promise<SetupStart> {
     const key = keyOfTarget(target, grant);
     return this.#startMutex.runExclusive(key, () => this.#startLocked(key, target, grant, opts));
   }
@@ -156,7 +160,7 @@ export class SetupManager {
     key: string,
     target: SetupTarget,
     grant: string,
-    opts: { force?: boolean },
+    opts: { force?: boolean; startedBy?: string },
   ): Promise<SetupStart> {
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
@@ -177,6 +181,7 @@ export class SetupManager {
       fn,
       commit: (given, signal) => this.#commit(target, grant, given, signal),
       renewing: target.connectionId !== undefined,
+      ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
     });
     const managed: Managed = { cid, target, grant, session };
     this.#byKey.set(key, managed);

@@ -21,6 +21,7 @@ import { DrizzleConnectionsRepository } from "../../connections/repository-db.js
 import { SetupManager } from "../../connections/setup/manager.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
 import { connectCardUiFromProps } from "../../connections/connect-card.js";
+import { runWithSessionActor } from "../../access/session-actor.js";
 import { createTestDb } from "../../test/db.js";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
@@ -97,7 +98,7 @@ function harness() {
     },
     startSetup: (request) => startConnectionSetup({ registry, manager }, request),
   });
-  return { api, widgets };
+  return { api, widgets, manager };
 }
 
 describe("the connect card's Connect", () => {
@@ -123,3 +124,24 @@ describe("the connect card's Connect", () => {
     });
   });
 });
+
+describe("the Connections page's Connect", () => {
+  it("starts the setup in the name of the Rome Cloud account that pressed it", async () => {
+    const { api, manager } = harness();
+    const start = rs.spyOn(manager, "start");
+    await runWithSessionActor(
+      { kind: "visitor", accountId: "acct-member", email: "member@example.test" },
+      () =>
+        api.request("/connections/github/grants/user/setup", {
+          method: "POST",
+          headers: SAME_ORIGIN,
+          body: "{}",
+        }),
+    );
+    expect(start).toHaveBeenCalledWith(expect.anything(), "user", {
+      force: false,
+      startedBy: "acct-member",
+    });
+  });
+});
+
