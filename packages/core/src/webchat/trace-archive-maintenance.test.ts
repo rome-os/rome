@@ -15,7 +15,6 @@ const valid: VacuumGuards = {
   timezone: "UTC",
   turnRunning: false,
   lastActivityAt: Date.parse("2026-10-25T02:30:00Z"),
-  routineDue: false,
 };
 afterEach(() => {
   rs.useRealTimers();
@@ -32,7 +31,6 @@ describe("quiet-window vacuum", () => {
     "guardian timezone": { timezone: "America/Los_Angeles" },
     "a running turn": { turnRunning: true },
     "recent conversation": { lastActivityAt: valid.now.getTime() - 30 * 60_000 + 1 },
-    "routine due": { routineDue: true },
     "not enough disk": { freeDisk: 3 * GiB - 1 },
   })) {
     it(`skips when ${name}`, () => {
