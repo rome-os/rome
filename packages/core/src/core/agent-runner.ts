@@ -193,7 +193,7 @@ export class AgentRunner {
 
   /**
    * Returns true when the named agent is loaded in the catalog. Lets callers
-   * (e.g. the inbox message handler) gracefully fall back when a channel is
+   * (e.g. the message answer in chats/answering) gracefully fall back when a channel is
    * configured to route to an agent that has been uninstalled.
    */
   hasAgent(name: string): boolean {

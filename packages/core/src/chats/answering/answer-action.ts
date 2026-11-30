@@ -48,6 +48,23 @@ const requestSchema = z.object({
   wake: z.literal("wake").optional(),
 });
 
+// The schema and `AnswerRequest` must name the same fields and values, or a
+// field is dropped on the way to the worker. Each line fails to compile when
+// they drift apart.
+type Wire<T> = Omit<T, "timestamp" | "attachments">;
+type SchemaRequest = Wire<z.infer<typeof requestSchema>>;
+const _schemaTakesEveryRequest = (request: Wire<AnswerRequest>): SchemaRequest => request;
+const _everySchemaRequestIsARequest = (request: SchemaRequest): Wire<AnswerRequest> => request;
+const _sameFields: [
+  Exclude<keyof AnswerRequest, keyof z.infer<typeof requestSchema>>,
+  Exclude<keyof z.infer<typeof requestSchema>, keyof AnswerRequest>,
+] extends [never, never]
+  ? true
+  : false = true;
+const _attachmentTypes = (
+  type: NonNullable<AnswerRequest["attachments"]>[number]["type"],
+): z.infer<typeof attachmentSchema>["type"] => type;
+
 /** `request` as the action's args, which cross into a worker as JSON. */
 export function answerArgs(request: AnswerRequest): Record<string, unknown> {
   const { timestamp, ...rest } = request;
