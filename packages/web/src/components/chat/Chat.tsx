@@ -2808,7 +2808,7 @@ export function Chat({
     ) : undefined,
   };
   const headerBadge = concierge ? (
-    // One header for a blank topic chat and the chat its first send makes, so
+    // One header for a blank Concierge chat and the chat its first send makes, so
     // the badge, the name and the capsule stay put as the first message lands.
     <ConciergeHeaderStatus
       // Every Concierge chat, main or topic, goes by the Concierge's name
@@ -2843,8 +2843,8 @@ export function Chat({
       {mainSessionId && (
         <ChatHeaderActions
           floating={floating}
-          // A Concierge chat's tasks; an ordinary chat, or a topic chat before
-          // its first message, has none.
+          // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
+          // before its first message, has none.
           tasks={
             concierge && !conciergeEmpty
               ? { needsYou: tasksNeedYou, open: () => taskList.open() }

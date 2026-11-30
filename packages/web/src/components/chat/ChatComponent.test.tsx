@@ -373,15 +373,12 @@ describe("ChatComponent topic chat draft", () => {
       }
       return original(input, init);
     }) as typeof fetch);
-    // The topic chat's own empty state, not the home greeting or the main chat's.
+    // The Concierge's empty state, not the home greeting.
     expect(await screen.findByRole("region", { name: "Suggestions" })).toBeTruthy();
     // The header's status capsule says the welcome until the first message.
     expect(screen.getByText("What's on your mind?")).toBeTruthy();
     const badge = document.querySelector("[data-concierge-header-badge]");
     expect(badge).not.toBeNull();
-    expect(
-      screen.queryByRole("region", { name: "Just tell me what you want to get done" }),
-    ).toBeNull();
     const composer = await screen.findByRole("textbox");
     await waitFor(() => expect(document.activeElement).toBe(composer));
     expect(posted).toEqual([]);
@@ -506,16 +503,14 @@ describe("ChatComponent Concierge", () => {
     expect(screen.getByTestId("chat-location").textContent).toBe("/chat/concierge POP");
   });
 
-  it("shows the main chat its own empty state, not a topic chat's", async () => {
+  it("shows the main chat the same empty state as a topic chat", async () => {
     renderChatComponent(
       { sessionId: "concierge" },
       { sessions: [], projects: [] },
       "/chat/concierge",
     );
-    expect(
-      await screen.findByRole("region", { name: "Just tell me what you want to get done" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
+    expect(await screen.findByRole("region", { name: "Suggestions" })).toBeTruthy();
+    expect(screen.getByText("What's on your mind?")).toBeTruthy();
   });
 });
 

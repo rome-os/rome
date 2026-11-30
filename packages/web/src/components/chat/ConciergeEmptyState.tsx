@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
 /** The suggestions a blank Concierge chat offers, the same for everyone. */
-const TOPIC_STARTERS = ["life", "work", "trip"] as const;
+const STARTERS = ["life", "work", "trip"] as const;
 
 /**
  * What a blank Concierge chat, main or topic, shows before its first message: three suggestions on
@@ -21,7 +21,7 @@ export function ConciergeEmptyState({ onStart }: { onStart: (prompt: string) => 
         data-concierge-empty
         className="mx-auto flex w-full max-w-5xl flex-wrap gap-2 px-1 pb-4"
       >
-        {TOPIC_STARTERS.map((key) => (
+        {STARTERS.map((key) => (
           <Button
             key={key}
             type="button"
