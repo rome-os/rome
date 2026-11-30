@@ -239,12 +239,14 @@ export class TraceArchiver {
    */
   private async uploadLocal(stats: ArchivePassStats) {
     const repo = this.options.repo;
+    if (!this.storage.mayUpload()) return;
     for (const row of repo.listLocalPruned()) {
       // Verifying reads the whole file, so stop as soon as this Rome is known to be local.
       if (this.stopped || !this.storage.mayUpload()) return;
       const file = this.file(row);
       if (!existsSync(file)) continue;
-      const data = await this.worker({ action: "verify", file });
+      // A damaged copy must not block the healthy ones after it; it stays on disk.
+      const data = await this.worker({ action: "verify", file }).catch(() => null);
       if (!data || data.sha256 !== row.sha256 || data.manifest.archiveId !== row.id) {
         log.warn("trace archive local copy failed verification", { archiveId: row.id });
         continue;
@@ -291,17 +293,6 @@ export class TraceArchiver {
               reason: failureReason(error),
             });
             if (storageUnavailable) break;
-          }
-        }
-        if (!storageUnavailable && !this.stopped) {
-          try {
-            await this.uploadLocal(stats);
-          } catch (error) {
-            stats.failures++;
-            storageUnavailable = error instanceof ArchiveStorageFailure;
-            log.warn("trace archive upload of local copies will retry", {
-              reason: failureReason(error),
-            });
           }
         }
         for (const candidate of repo.candidates(this.now())) {
@@ -365,6 +356,17 @@ export class TraceArchiver {
             if (error instanceof ArchiveStorageFailure) break;
           }
           await setImmediate();
+        }
+        // After new archiving, so a stuck backlog cannot starve it.
+        if (!storageUnavailable && !this.stopped) {
+          try {
+            await this.uploadLocal(stats);
+          } catch (error) {
+            stats.failures++;
+            log.warn("trace archive upload of local copies will retry", {
+              reason: failureReason(error),
+            });
+          }
         }
         log.info("trace archive pass completed", {
           ...stats,

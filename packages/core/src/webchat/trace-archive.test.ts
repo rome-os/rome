@@ -842,6 +842,20 @@ describe("Pantheon + signed PUT contract", () => {
     expect(existsSync(traceArchiveFile(root, "second", second.id))).toBe(true);
   });
 
+  it("skips a damaged local copy and still uploads the healthy ones", async () => {
+    seed("broken");
+    seed("healthy");
+    await archiver().runPass();
+    const broken = archiveRows().find((r) => r.sessionId === "broken")!;
+    const healthy = archiveRows().find((r) => r.sessionId === "healthy")!;
+    await writeFile(traceArchiveFile(root, "broken", broken.id), "not gzip");
+    const { storage } = await cloud();
+    await archiver({ storage }).runPass();
+    expect(repo.get(broken.id)?.location).toMatch(/^local:/);
+    expect(existsSync(traceArchiveFile(root, "broken", broken.id))).toBe(true);
+    expect(repo.get(healthy.id)?.location).toBe(`s3:key/${healthy.id}`);
+  });
+
   it("shutdown aborts a hanging PUT without waiting for the archive queue", async () => {
     seed();
     const { storage, putStarted } = await cloud(200, "", 0);
