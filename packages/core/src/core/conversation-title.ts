@@ -128,7 +128,7 @@ export function createConversationTitleGenerator(
                 throw new Error("Conversation title generation cannot execute actions");
               },
             },
-            skills: { list: () => [] },
+            skills: { list: () => [], find: () => undefined },
             subagents: {
               list: () => [],
               run: async () => {

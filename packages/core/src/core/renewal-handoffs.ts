@@ -391,7 +391,7 @@ async function askSmallModel(
             throw new Error("A handoff cannot run actions");
           },
         },
-        skills: { list: () => [] },
+        skills: { list: () => [], find: () => undefined },
         subagents: {
           list: () => [],
           run: async () => {
