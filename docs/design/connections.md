@@ -1,0 +1,75 @@
+# Connections
+
+## Purpose
+
+Connections holds the access that the guardian gave Rome to external accounts and to their own devices, and it translates between each platform and Rome.
+
+## Concepts
+
+The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account. It is **working** until the platform stops accepting that access. Then it is **broken** until the guardian **reconnects** it, and it ends when the guardian **disconnects**.
+
+Through a working connection Rome hears each **message** that the platform delivers and each **command** that someone runs. Rome sends as the account, and it can send a **private message** to one person. Where the kind allows, Rome also acts on the external system, or **watches** it: the connection reports each **event** at a **source** to the **followers** of that source.
+
+A **device connection** is the same idea for one **capability** of one of the guardian's devices. The guardian turns on **Live access** on the device. The device connection is then working, and an agent can ask the device while it is online. It is **off** when Live access is off, and broken when the device's own permission is denied.
+
+| Word | What it is |
+| --- | --- |
+| Connection | Rome's access to one external account, which the guardian gave so that Rome can chat or act as that account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. |
+| Account | The external account that a connection reaches, named by its platform and the platform's own id for it. |
+| Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
+| Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
+| Working, broken | A connection is working while the platform accepts the access that the guardian gave, and Rome can hear and speak through it. It is broken when the platform stops accepting it, as when someone changes a Feishu app's secret, and Rome can do neither. |
+| Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |
+| Message | What a platform delivered through a connection: where it was said, who said it, what it says, whom it mentions and what it replies to, all in the platform's own ids. |
+| Command | What someone ran from a platform's own command menu, such as a Discord slash command: who ran it, in which chat, the command and its options. It comes with one way to answer. |
+| Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
+| Watch | What a connection lets Rome hear from an external system without asking, such as a review requested of the guardian on GitHub, or a new mail from a person. |
+| Source | One place that can be watched through a connection, such as a GitHub repository or a mailbox. |
+| Event | One thing that happened at a source, in the same shape for every service: who, what, a link, a short excerpt, whether the guardian did it, and how it is addressed to the guardian. |
+| Follower | Whoever in Rome follows a source and gets its events. |
+| Device connection | What one of the guardian's devices lets an agent reach on it live: one capability of one device, such as Apple Health on the guardian's iPhone. |
+| Capability | One thing that a device can do for an agent, such as reading Apple Health. The device declares it. |
+| Live access | The switch on a device that lets agents use one capability. Together with the device's own permission, such as the iOS permission for Health, it is how the guardian gives Rome access on a device. |
+
+## Constraints
+
+- **One connection, one account.** A connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
+- **A connection does what was asked, or it refuses and says why.** It never does something else instead. Case: a private message that the platform cannot show to that one person is refused, and it is not posted where others can read it.
+
+## Behavior at the edges
+
+1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, and each kind's tools. Not yet true.
+2. **This line moved to "What it uses".** It says what Connections takes from Apps, and the number stays so that no other line changes its number.
+3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
+4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
+5. **It reports what the platform said and decides nothing from it, when an account connects as when a message arrives.** The text is what the sender wrote, with nothing added. It reports every message the platform delivered and leaves none out. Not yet true for Feishu messages with only media and no text, and for Discord system notices. It names an account by the platform's id, and who the account belongs to is for Rome to work out. A message that is only mentions and a command, such as `/stop`, reports the bare command as its text, with the mentions kept in `mentions`: that is reporting, not deciding. Partly checked: `reports-facts.test.ts` bans the addressing and bot fields. The rest is checked by review.
+
+## What it uses
+
+What Connections takes from other parts of Rome. It uses no other part that is not listed here. The common layer that every part uses, such as storage, is not listed. Not yet true: the code still uses parts that are not listed.
+
+- **Apps.** Connections uses its action contract to offer each kind's tools to agents, so every tool is offered and approved in the same way. It uses nothing else of Apps. Not yet true.
+- **Instance.** Connections uses this Rome's identity toward Rome Cloud to ask for the grants that Rome Cloud holds, such as the Google sign-in. *Not yet agreed.*
+- **Desktops.** Connections uses it to ask a device, when an agent reaches the device through a device connection. *Not yet decided.*
+
+## Design decisions
+
+### Chosen
+
+- **A connection has one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Working or broken is always about that one grant.
+- **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
+
+### Decided against
+
+- **The dashboard chat as a connection.** It reaches no external account and no access was given for it, so there is nothing to reconnect or disconnect.
+- **A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in, and a sign-in gives Rome no access that the guardian asked it to hold.
+- **A connection working out whom a message addresses.** Each connection did it its own way, and one message heard by two of Rome's accounts carried one answer for both.
+- **The device id as the identity of an app install.** A device id changes at every sign-in, so everything kept for an install would start again at each sign-in.
+
+### Accepted limits
+
+- **A message may arrive twice.** A platform can send the same event again, and the repeat has the same id.
+- **A write to a device is lost when the device cannot be reached.** It is not kept for later. The agent says so, and the guardian asks again.
+- **Rome learns that a device is offline only when an agent asks it.**
+- **A Discord bot cannot show a private message inside a chat, except in answer to a command.** It sends a direct message to the account.
+- **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
