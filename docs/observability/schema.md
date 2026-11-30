@@ -351,11 +351,13 @@ The host counts a use that reaches it at run time:
 | `APPROVAL_TYPES.person_mapping` | creates an approval of type `person_mapping` in an action |
 | `ThreadContext.senderBondLevel` | passes it to `agentRunner.run()` or `agentRunner.runForked()`, in an action, a turn hook or an `app-started` hook |
 | `ChatStopInput.service`, `ChatStopInput.senderId` | passes it to `deps.chatStop()` in a channel message hook |
+| `hooks.channel-message` | declares a `channel-message` hook, once each time the host loads it |
+| `ChannelMessageHookDeps.unsafeTestOnlyBypassesInbox` | calls `deps.unsafeTestOnlyBypassesInbox()` in a channel message hook |
 | `repositories.guardianProfile.write` | calls it from an action, the app's API, a turn hook or an `app-started` hook |
 
 It cannot count a use that never reaches it:
 
-- Types an app compiles against: `BondLevel`, `SaidSender`, `ChannelMappingRecord`, `PersonRecord`, `PeopleService`, `PersonMappingRepository`, `PolicyEngine`, `PolicyRule`, `PolicyContext`, `GuardianProfileRepository` and `GuardianProfileWrite`.
+- Types an app compiles against: `ChannelMessageHookDeps`, `ChannelMessageHook`, `BondLevel`, `SaidSender`, `ChannelMappingRecord`, `PersonRecord`, `PeopleService`, `PersonMappingRepository`, `PolicyEngine`, `PolicyRule`, `PolicyContext`, `GuardianProfileRepository` and `GuardianProfileWrite`.
 - Reads of fields the host leaves unset: `SaidInboundEvent.sender`, and `senderBondLevel` read from a thread context the host gives.
 - `ChatStopStatus` `"forbidden"` and `chatStopReceipt("forbidden")`, which the host never answers and the app computes alone.
 - The web SDK's `people` page, which runs in the browser.

@@ -1370,9 +1370,9 @@ export interface AgentRunnerInterface {
   runForked?(params: ForkRunParams): AsyncIterable<AgentEvent>;
   /**
    * Returns true when the agent with the given name is loaded in the catalog
-   * and can be invoked via `run`. Used by callers (e.g. the inbox message
-   * handler) to fall back gracefully when a channel is configured to route to
-   * an agent that has been uninstalled. Optional for backwards compatibility;
+   * and can be invoked via `run`. Lets callers fall back gracefully when a
+   * channel is configured to route to an agent that has been uninstalled.
+   * Optional for backwards compatibility;
    * implementations that don't provide it are treated as always-true by
    * callers. May be async — the worker-side runner resolves the catalog over
    * RPC, so callers must `await` the result.
@@ -1382,9 +1382,8 @@ export interface AgentRunnerInterface {
    * Returns true when the named agent is allowed to call the named action —
    * i.e. the action resolves through the agent's allow-list, a public-action
    * wildcard, or a global grant. This is the same resolution the agent session
-   * uses to gate tool calls. Lets callers (e.g. the inbox message handler)
-   * tailor guidance to what the routed agent can actually do, instead of assuming.
-   * Optional for backwards compatibility; implementations that don't provide
+   * uses to gate tool calls. Lets callers tailor guidance to what the routed
+   * agent can actually do, instead of assuming. Optional for backwards compatibility; implementations that don't provide
    * it are treated as "cannot" by callers. May be async — the worker-side
    * runner resolves the catalog over RPC, so callers must `await` the result.
    */
@@ -2280,6 +2279,10 @@ export interface MessagesSaid {
  * What the host hands a `channel-message` hook's `createHook(deps)`. A hook
  * hears inbound messages through `channels`, one subscription per channel that
  * can receive.
+ *
+ * @deprecated Rome answers every message said on a connection itself, so no
+ * app needs a `channel-message` hook. The host counts each hook it loads, and
+ * a later breaking release removes hooks once no app declares one.
  */
 export interface ChannelMessageHookDeps {
   actionEngine: ActionEngineLike;
@@ -2314,17 +2317,21 @@ export interface ChannelMessageHookDeps {
    */
   accountAgentOf?: (account: Account | string) => string | null | undefined;
   /**
-   * @internal For the Inbox app. True when the Inbox app must answer no
-   * message on an account linked to `agent`, a canonical agent id, because
-   * the app that installed it runs the agent's turns itself. The host answers
-   * true only for an agent that declares `runsOwnTurns: true` in an app on its
-   * allow-list, and false for every other. Not for apps to build on.
+   * True when a hook must answer no message on an account linked to `agent`,
+   * a canonical agent id, because the app that installed it runs the agent's
+   * turns itself. The host answers true only for an agent that declares
+   * `runsOwnTurns: true` in an app on its allow-list, and false for every
+   * other.
+   *
+   * @deprecated Rome answers connection messages itself and makes this check
+   * there, so no hook needs it. The host counts each call.
    */
   unsafeTestOnlyBypassesInbox?: (agent: string) => boolean;
   /** @deprecated Use `accountAgentOf`, which answers the same. */
   linkedAgentOf?: (channelName: string) => string | null | undefined;
 }
 
+/** @deprecated See {@link ChannelMessageHookDeps}. */
 export interface ChannelMessageHook {
   /** Subscribe to every channel in the deps' `channels` that can receive. The
    *  host calls this once per activation, and again only after `unregister()`,

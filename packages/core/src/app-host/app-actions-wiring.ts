@@ -35,7 +35,7 @@ import { withRemovedMembers } from "../lib/removed-members.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 import { AppActionSchemaCache } from "../apps/actions/app-action-schema-cache.js";
 import {
-  deprecatedChatStopFor,
+  deprecatedHookDepsFor,
   deprecatedPortsFor,
   withDeprecatedActionDeps,
 } from "./deprecated-app-ports.js";
@@ -333,10 +333,7 @@ export async function createChannelMessageHook(
 
   if (typeof module.createHook === "function") {
     const hook = module.createHook(
-      withRemovedMembers(
-        { ...deps, chatStop: deprecatedChatStopFor(deps.chatStop, artifact.ownerId) },
-        REMOVED_HOOK_DEPS,
-      ),
+      withRemovedMembers(deprecatedHookDepsFor(deps, artifact.ownerId), REMOVED_HOOK_DEPS),
     ) as ChannelMessageHook;
     // A hook built against @rome-os/app-runtime 0.6 may subscribe only in the
     // removed registerConnection, which the host no longer calls: it would hear

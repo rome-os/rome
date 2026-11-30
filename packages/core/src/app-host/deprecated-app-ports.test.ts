@@ -16,6 +16,7 @@ import {
   type AppRuntimeRepositories,
   type BondLevel,
   type ChannelMappingRecord,
+  type ChannelMessageHookDeps,
   type ChatId,
   type ChatStopInput,
   type ChatStopStatus,
@@ -42,6 +43,7 @@ import type { Policy } from "../types.js";
 import {
   deprecatedChatStopFor,
   deprecatedGuardianProfile,
+  deprecatedHookDepsFor,
   deprecatedPolicyEngine,
   deprecatedPortsFor,
   deprecatedRepositoriesFor,
@@ -309,6 +311,44 @@ export function createHook(deps) {
       delete (globalThis as { __deprecatedHookDone?: () => void }).__deprecatedHookDone;
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a channel-message hook's deprecated uses", () => {
+  const hookDeps = (extra: Partial<ChannelMessageHookDeps> = {}): ChannelMessageHookDeps => ({
+    actionEngine: { run: async () => ({ status: "ok" }) },
+    conversationSettings: {} as ChannelMessageHookDeps["conversationSettings"],
+    chatStop: async () => ({ status: "idle" }),
+    channels: [],
+    ...extra,
+  });
+
+  it("reports the hook once, each bypass check, and a stop that names the sender", async () => {
+    const { uses, report } = recordedUses();
+    const deps = deprecatedHookDepsFor(
+      hookDeps({ unsafeTestOnlyBypassesInbox: (agent) => agent === "cos:main" }),
+      "old-app",
+      report,
+    );
+
+    expect(deps.unsafeTestOnlyBypassesInbox?.("cos:main")).toBe(true);
+    expect(deps.unsafeTestOnlyBypassesInbox?.("core:main")).toBe(false);
+    await deps.chatStop({ ref: { connectionId: "c1", chatId: "1" as ChatId }, senderId: "42" });
+
+    expect(uses).toEqual([
+      ["old-app", "hooks.channel-message"],
+      ["old-app", "ChannelMessageHookDeps.unsafeTestOnlyBypassesInbox"],
+      ["old-app", "ChannelMessageHookDeps.unsafeTestOnlyBypassesInbox"],
+      ["old-app", "ChatStopInput.senderId"],
+    ]);
+  });
+
+  it("gives no bypass check to a hook when the host has none", () => {
+    const { report } = recordedUses();
+
+    expect(
+      "unsafeTestOnlyBypassesInbox" in deprecatedHookDepsFor(hookDeps(), "old-app", report),
+    ).toBe(false);
   });
 });
 

@@ -2,9 +2,9 @@
 // it. Rules: docs/architecture/channels.md and docs/domains/participation.md#wake.
 import { chatStopReceipt, isSendRefused, isStopCommand } from "@rome-os/app-runtime";
 import type {
+  Account,
   Channel,
   ChannelActivitySession,
-  ChannelMessageHookDeps,
   ChatSettingsControl,
   ChatStopHandler,
   InboundEvent,
@@ -42,7 +42,7 @@ export interface ConnectionMessagesDeps {
   messagesSaid?: MessagesSaid;
   /** The agent of the account a message arrived on: `null` when the account
    *  takes no agent, absent when the account names none. */
-  accountAgentOf?: ChannelMessageHookDeps["accountAgentOf"];
+  accountAgentOf?: (account: Account | string) => string | null | undefined;
   /** Whether the agent's own app runs its turns, so Rome answers nothing. */
   runsOwnTurns?: (agent: string) => boolean;
   wakeGateFor?: WakeGateFor;
