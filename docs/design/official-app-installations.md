@@ -74,10 +74,11 @@ If the browser comes back signed out of Rome Cloud, Rome Cloud sends it to sign 
 - Rome Cloud's owner record of each Rome is correct.
 - Nobody can sign another person's browser in to Rome Cloud as themselves, as with a login CSRF. Otherwise a hostile owner could send their own link to a victim, whose browser would come back signed in as that owner and skip the screen. The `__Host-` sign-in cookie covers the cookie-tossing form of this.
 - R's own token proves that a request comes from R.
+- Rome's Discord bot keeps Discord's "Requires OAuth2 Code Grant" setting on, so it joins a server only at the code exchange, and a person who cancels on the screen leaves no bot behind. The setting lives in Discord's developer portal, and no code checks it.
 
 ## Accepted risks
 
 - **A person who presses Connect on the screen without reading it can give a place to a stranger's Rome.** The screen proves the person chose, not that they read.
 - **A member removed after pressing Connect can still finish within the 10 minutes of `state`.** R checked them when they pressed it, and nothing checks again before the bind.
-- **The screen does not name the place.** Rome Cloud learns which place was approved only when it exchanges the code, and it binds at that exchange so that it never holds a token for a place that answers no Rome. Rome's Discord bot requires Discord's OAuth2 code grant, so it too joins a server only at that exchange, and a person who cancels on the screen leaves no bot behind. The person picked the place on the platform's screen a moment before.
+- **The screen does not name the place.** Rome Cloud learns which place was approved only when it exchanges the code, and it binds at that exchange so that it never holds a token for a place that answers no Rome. The person picked the place on the platform's screen a moment before.
 - **A setup that one person started can be opened by another.** The link names the person who started it, so anyone else who opens it is refused and starts again.
