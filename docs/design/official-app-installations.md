@@ -63,6 +63,7 @@ If the browser comes back signed out of Rome Cloud, Rome Cloud sends it to sign 
 | Anyone | Reuses an old link or code. | The `state` expires after 10 minutes, and the platform accepts each code once. |
 | A hostile hosted Rome | Plants a Rome Cloud sign-in cookie for its owner in X's browser (cookie tossing), so X comes back signed in as the owner and skips the screen. | Rome Cloud's sign-in cookie is `__Host-` prefixed and read only under that name, so a sibling subdomain cannot set it. |
 | Another website, or a hostile hosted Rome | Makes X's browser press Connect on the screen. | Rome Cloud accepts the confirm only when the browser's `Origin` is Rome Cloud itself. The `SameSite=Lax` sign-in does not stop it, because hosted Romes are subdomains of the same site. |
+| A hostile hosted Rome | Frames the screen in its own page and disguises the Connect button (clickjacking), so the confirm comes from Rome Cloud itself. | Rome Cloud serves the screen with `Content-Security-Policy: frame-ancestors 'none'`, so no other page can frame it. |
 | Anyone | Steals the code on the way back. | The platform sends the code only to the redirect address registered for the app, which is Rome Cloud. |
 | A removed member | Connects after the guardian removed them. | P2: R checks its own current record when they press Connect. Rome Cloud's copy of the member list is never used. A member removed after pressing Connect can still finish within the `state`'s 10 minutes (see Accepted risks). |
 
