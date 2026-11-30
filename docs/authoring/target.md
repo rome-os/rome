@@ -10,7 +10,7 @@ The miss this family guards against is a target spread over many docs. What Conn
 
 Three files in `docs/target/` cover the whole product. `purpose.md` says what Rome is for and what it is not for. `never.md` lists what must never happen, because the first mistake already costs too much. `together.md` holds one line for each place where one concept causes something in another. Each file exists and holds text. `[mech]`
 
-Each component has one doc in `docs/target/components/`. `docs/target/components.md` lists each component as a top-level item that links to the doc and names, in code formatting, each folder of code the component covers. Every doc in `docs/target/components/` is listed. `[mech]`
+Each component has one doc in `docs/target/components/`. `docs/target/components.md` lists each component as a top-level item that links to the doc and names, in code formatting, each folder of code the component covers. Every doc in `docs/target/components/` is listed, and no two components name the same folder or link to the same doc. `[mech]`
 
 Every folder directly under `packages/`, `packages/core/` and `packages/core/src/` is covered by a component, sits inside a covered folder, or is named in code formatting under a `## Not components` heading with the reason. `[mech]`
 

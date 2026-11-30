@@ -128,6 +128,29 @@ describe("docsSkeletonGaps", () => {
     ]);
   });
 
+  it("reports a folder that two components name, and a doc that two components link", async () => {
+    await writeSkeleton();
+    await write("docs/target/components/accounts.md", componentDoc);
+    await write(
+      AGENTS,
+      `${agentsDoc}- Also read [accounts](/docs/target/components/accounts.md).\n`,
+    );
+    await write(
+      LIST,
+      [
+        listItem,
+        `- [Accounts](components/accounts.md): \`${FOLDER}/\``,
+        "- [Devices](components/connections.md): `packages/core/src/devices`",
+      ].join("\n"),
+    );
+    await write("packages/core/src/devices/AGENTS.md", agentsDoc);
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `${LIST}: ${FOLDER} is named by two components`,
+      `${LIST}: ${DOC} is the doc of two components`,
+    ]);
+  });
+
   it("reports a component doc that the list does not name", async () => {
     await writeSkeleton();
     await write("docs/target/components/chats.md", componentDoc);

@@ -247,6 +247,7 @@ function componentGaps(root: string): string[] {
   }
 
   const docs = new Set<string>();
+  const owned = new Set<string>();
   for (const item of items) {
     const name = (/^\[([^\]]+)\]/.exec(item)?.[1] ?? item).trim();
     const [doc] = linkedFiles(COMPONENTS, item);
@@ -254,11 +255,17 @@ function componentGaps(root: string): string[] {
       gaps.push(`${COMPONENTS}: component "${name}" has no link to its doc in ${COMPONENT_DOCS}/`);
       continue;
     }
+    if (docs.has(doc)) gaps.push(`${COMPONENTS}: ${doc} is the doc of two components`);
     docs.add(doc);
     const folders = [...item.matchAll(/`([^`]+?)\/?`/g)].map((named) => named[1]);
     if (folders.length === 0) {
       gaps.push(`${COMPONENTS}: component "${name}" names no folder of code`);
     }
+    // Two docs for one folder are two targets for the same code.
+    for (const folder of new Set(folders.filter((named) => owned.has(named)))) {
+      gaps.push(`${COMPONENTS}: ${folder} is named by two components`);
+    }
+    for (const folder of folders) owned.add(folder);
     covering.push(...folders);
     const docText = read(root, doc);
     gaps.push(...(docText === null ? [`${doc}: missing`] : componentDocGaps(doc, docText)));
