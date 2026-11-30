@@ -61,8 +61,8 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
 - **Rome Cloud connects a workspace to a Rome only when three answers agree.** The platform's approve screen does not say which Rome gets the workspace, so each answer comes from the one who can give it. Not yet true: Rome Cloud names the Rome's guardian in step 2, so only the guardian can connect, and the screen in step 3 does not exist.
   1. The platform says that the person may add apps to the workspace. Its approve screen offers only those workspaces.
-  2. The Rome says that the person may connect it. It names the person who pressed Connect when it asks Rome Cloud for the link. Rome Cloud carries the Rome and the person in the OAuth `state`, signed by Rome Cloud and good for 10 minutes. When the platform sends the browser back, Rome Cloud requires that it is signed in as that person.
-  3. The person says that they chose this Rome. Rome Cloud shows a screen that names the workspace, the Rome and its guardian, and the person presses Connect. The guardian of the Rome skips this screen.
+  2. The Rome says that the person may connect it. It names the person who pressed Connect, by the Rome Cloud account they signed in to this Rome with, when it asks Rome Cloud for the link. Rome Cloud carries the Rome and the person in the OAuth `state`, signed by Rome Cloud and good for 10 minutes. When the platform sends the browser back, Rome Cloud requires that it is signed in as that person.
+  3. The person says that they chose this Rome. Rome Cloud shows a screen that names the workspace, the Rome and its guardian, and the person presses Connect. Rome Cloud skips this screen only when the signed-in account is the Rome's owner in Rome Cloud's own record. What the Rome says never makes someone its guardian.
 
 ### Decided against
 
