@@ -143,6 +143,27 @@ function topItems(lines: string[]): string[] {
   return items;
 }
 
+/**
+ * The text under a numbered list that belongs to no numbered item: a bulleted
+ * item, or a paragraph that stands by itself. An indented line continues the
+ * item above it, and so does a line that follows an item with no blank line
+ * between them.
+ */
+function unnumbered(lines: string[]): string[] {
+  const found: string[] = [];
+  let inItem = false;
+  let inParagraph = false;
+  for (const line of lines) {
+    const bullet = /^[-*]\s+(.+)$/.exec(line)?.[1];
+    if (bullet) found.push(bullet);
+    else if (/^\d+\.\s+\S/.test(line)) inItem = true;
+    else if (!line.trim()) inItem = false;
+    else if (!inItem && !inParagraph && !/^\s/.test(line)) found.push(line.trim());
+    inParagraph = Boolean(line.trim()) && !inItem && !bullet;
+  }
+  return found;
+}
+
 /** The first words of an item, enough to find it in its doc. */
 function opening(item: string): string {
   return item.split(/\s+/).slice(0, 5).join(" ");
@@ -180,10 +201,8 @@ function componentDocGaps(file: string, text: string): string[] {
         gaps.push(`${file}: "${BEHAVIOR}" gives the number ${number} to two lines`);
       }
       // With no numbered line at all, the gap above already says it.
-      for (const line of numbers.length === 0 ? [] : lines) {
-        const bullet = /^[-*]\s+(.+)$/.exec(line)?.[1];
-        if (bullet)
-          gaps.push(`${file}: "${BEHAVIOR}" has a line with no number: "${opening(bullet)}"`);
+      for (const text of numbers.length === 0 ? [] : unnumbered(lines)) {
+        gaps.push(`${file}: "${BEHAVIOR}" has a line with no number: "${opening(text)}"`);
       }
     }
     if (name === DECISIONS) {

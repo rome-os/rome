@@ -209,6 +209,21 @@ describe("docsSkeletonGaps", () => {
     ]);
   });
 
+  it("reports a paragraph of Behavior at the edges that stands outside the numbered list", async () => {
+    await writeSkeleton();
+    await write(
+      DOC,
+      componentDoc.replace(
+        /(1\. \*\*It delivers.*)/,
+        "What code outside can rely on.\nA number is an id.\n\n$1\nIt keeps the order.\n\n   A repeat has the same id.",
+      ),
+    );
+
+    expect(docsSkeletonGaps(repo)).toEqual([
+      `${DOC}: "Behavior at the edges" has a line with no number: "What code outside can rely"`,
+    ]);
+  });
+
   it("reports a component doc that breaks the rules while the list is still missing", async () => {
     await write(DOC, "# Connections\n\n## Purpose\n\nConnections holds access.\n");
 
