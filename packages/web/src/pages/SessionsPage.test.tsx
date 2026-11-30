@@ -221,9 +221,6 @@ function testQueryClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
 }
 
-/** Approvals the Activity page's pending banner and Events tab read. */
-let approvals: Record<string, unknown>[] = [];
-
 function setRouterHistoryIndex(idx: number) {
   window.history.replaceState({ ...window.history.state, idx }, "");
 }
@@ -255,17 +252,6 @@ function renderFullMode(initialEntry: string) {
 
 beforeEach(() => {
   setRouterHistoryIndex(0);
-  approvals = [];
-  const realFetch = globalThis.fetch;
-  rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const url = String(input);
-    if (url === "/api/approvals") return Response.json(approvals);
-    if (url === "/api/approvals?status=pending")
-      return Response.json(approvals.filter((approval) => approval.status === "pending"));
-    if (url.startsWith("/api/action-executions") || url.startsWith("/api/webhook-invocations"))
-      return Response.json([]);
-    return realFetch(input, init);
-  });
   rs.mocked(getRomeSession).mockResolvedValue(FORK_SESSION);
   rs.mocked(listRomeSessions).mockResolvedValue({
     sessions: [],
@@ -873,7 +859,7 @@ describe("Activity page tabs", () => {
     rs.mocked(getSessionMetrics).mockRejectedValue(new Error("Metrics unavailable"));
     const view = base.startsWith("/full") ? renderFullMode(base) : renderIndex(base);
     let headerClass: string | undefined;
-    for (const name of ["Overview", "Sessions", "Events", "Overview"]) {
+    for (const name of ["Overview", "Sessions", "Overview"]) {
       fireEvent.click(await screen.findByRole("radio", { name, exact: true }));
       const selected = await screen.findByRole("radio", { name, checked: true });
       const header = selected.closest("header");
@@ -891,11 +877,7 @@ describe("Activity page tabs", () => {
       expect(frame?.tagName).toBe(base.startsWith("/full") ? "MAIN" : "DIV");
       expect(frame?.classList.contains("pt-safe")).toBe(base.startsWith("/full"));
       expect(view.container.querySelectorAll("main").length).toBe(base.startsWith("/full") ? 1 : 0);
-      const heading = screen.getByRole("heading", {
-        level: 1,
-        name: name === "Events" ? i18n.t("activity:page.title") : name,
-        exact: true,
-      });
+      const heading = screen.getByRole("heading", { level: 1, name, exact: true });
       expect(heading.classList.contains("sr-only")).toBe(true);
       expect(header?.contains(heading)).toBe(true);
       const switchSlot = header?.querySelector('[role="radiogroup"]')?.parentElement;
@@ -906,11 +888,6 @@ describe("Activity page tabs", () => {
       expect(screen.getByRole("button", { name: "Refresh", exact: true })).toBeTruthy();
       if (name === "Sessions") {
         expect(scroll?.contains(screen.getByRole("toolbar", { name: "Filter sessions" }))).toBe(
-          true,
-        );
-      }
-      if (name === "Events") {
-        expect(scroll?.contains(screen.getByRole("radiogroup", { name: "Activity status" }))).toBe(
           true,
         );
       }
@@ -933,86 +910,25 @@ describe("Activity page tabs", () => {
     );
   }
 
-  function renderWithProbe(initialEntry: string) {
-    return render(
+  it.each([
+    ["/sessions/events?status=pending", "/sessions"],
+    ["/full/apps/sessions/events", "/full/apps/sessions"],
+  ])("opens the Overview at the old Events address %s", async (entry, overview) => {
+    await i18n.changeLanguage("en");
+    rs.mocked(getSessionMetrics).mockRejectedValue(new Error("Metrics unavailable"));
+    render(
       <QueryClientProvider client={testQueryClient()}>
-        <MemoryRouter initialEntries={[initialEntry]}>
+        <MemoryRouter initialEntries={[entry]}>
           <Routes>
             <Route path="/sessions/*" element={<SessionsPage />} />
+            <Route path="/full/apps/sessions/*" element={<SessionsPage />} />
           </Routes>
           <PathProbe />
         </MemoryRouter>
       </QueryClientProvider>,
     );
-  }
-
-  it("switches to Events, which holds the event log", async () => {
-    await i18n.changeLanguage("en");
-    renderWithProbe("/sessions/all");
-    const events = await screen.findByRole("radio", { name: "Events" });
-    expect(screen.getByRole("radio", { name: "Overview" })).toBeTruthy();
-    fireEvent.click(events);
-    await waitFor(() => expect(screen.getByTestId("path").textContent).toBe("/sessions/events"));
-    expect(await screen.findByRole("radiogroup", { name: "Activity status" })).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "Events" }).getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("says a pending approval waits on the other tabs, and Review opens it on Events", async () => {
-    await i18n.changeLanguage("en");
-    approvals = [
-      {
-        id: "a1",
-        type: "action_execution",
-        status: "pending",
-        requestedBy: "main",
-        description: "Approval needing a decision",
-        createdAt: new Date().toISOString(),
-        resolvedAt: null,
-        resolvedBy: null,
-        payload: null,
-      },
-    ];
-    renderWithProbe("/sessions/all");
-    const review = await screen.findByRole("button", { name: /1 pending approval/ });
-    fireEvent.click(review);
-    await waitFor(() =>
-      expect(screen.getByTestId("path").textContent).toBe("/sessions/events?status=pending"),
-    );
-    const filters = await screen.findByRole("radiogroup", { name: "Activity status" });
-    expect(filters.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe(
-      "Pending",
-    );
-  });
-
-  it("shows no pending banner while nothing waits", async () => {
-    await i18n.changeLanguage("en");
-    renderWithProbe("/sessions/all");
-    await screen.findByRole("radio", { name: "Events" });
-    await waitFor(() =>
-      expect(globalThis.fetch).toHaveBeenCalledWith(
-        "/api/approvals?status=pending",
-        expect.anything(),
-      ),
-    );
-    expect(screen.queryByRole("button", { name: /pending approval/ })).toBeNull();
-    // It counts from the pending ones alone, and loads no decided approval to do so.
-    expect(globalThis.fetch).not.toHaveBeenCalledWith("/api/approvals", expect.anything());
-  });
-
-  it("gives the full-mode Events tab one main with the safe-area frame", async () => {
-    await i18n.changeLanguage("en");
-    const view = render(
-      <QueryClientProvider client={testQueryClient()}>
-        <MemoryRouter initialEntries={["/full/apps/sessions/events"]}>
-          <Routes>
-            <Route path="/full/apps/sessions/*" element={<SessionsPage />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    await screen.findByRole("radiogroup", { name: "Activity status" });
-    const mains = view.container.querySelectorAll("main");
-    expect(mains.length).toBe(1);
-    expect(mains[0].hasAttribute("data-safe-area-bounded")).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("path").textContent).toBe(overview));
+    expect(await screen.findByRole("radio", { name: "Overview", checked: true })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Events" })).toBeNull();
   });
 });

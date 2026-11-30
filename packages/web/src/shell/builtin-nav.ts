@@ -43,13 +43,13 @@ export const APP_NAV: readonly BuiltinNavEntry[] = [
   { id: "assistants", href: "/assistants", labelKey: "nav.assistants", Icon: Bot },
   { id: "routines", href: "/routines", labelKey: "nav.routines", Icon: CalendarIcon },
   {
-    // One page for sessions and the event log. It keeps the Sessions address,
-    // which the app SDK and show_app open sessions at.
+    // The page for sessions. It keeps the Sessions address, which the app SDK
+    // and show_app open sessions at.
     id: "activity",
     href: "/sessions",
     labelKey: "nav.activity",
     Icon: ActivityLogIcon,
-    aliases: ["sessions", "events"],
+    aliases: ["sessions"],
   },
   {
     id: "desktop",

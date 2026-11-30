@@ -33,7 +33,7 @@ const ROUTES = [
   "/apps",
   "/sessions",
   "/routines",
-  "/sessions/events",
+  "/sessions/all",
   "/memory",
   "/projects",
   "/connect-account",
