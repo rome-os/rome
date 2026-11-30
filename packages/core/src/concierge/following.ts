@@ -275,10 +275,14 @@ export interface ConciergeFollowingDeps {
   callingChat?: () => string | null;
 }
 
-/** The chat whose turn runs the current action, read from the action's context. */
+/**
+ * The chat whose turn runs the current action, read from the action's
+ * context: a dashboard chat by its thread, a chat on a connection by its id.
+ */
 function callingChatOfAction(): string | null {
   const context = actionExecutionContext.getStore()?.channelContext;
-  return context?.channel === "webchat" && context.threadId ? context.threadId : null;
+  if (context?.channel === "webchat") return context.threadId || null;
+  return context?.romeSessionId ?? null;
 }
 
 /**
@@ -615,12 +619,20 @@ export function startConciergeFollowing(
     return quietWindowEnd(at, quietHours, await timezoneOf(owner, stored));
   };
 
-  /** A Concierge chat as a list shows it; one that is gone or archived reads as its owner's main chat. */
+  /** A chat a follow reports to, a live Concierge chat or a chat on a connection, or null. */
+  const reportChat = async (chatId: string): Promise<ConciergeChatRef | null> => {
+    const live = await service.conciergeChat(chatId);
+    if (live) return live;
+    const there = await service.connectionChat(chatId);
+    return there ? { id: there.id, name: there.name, main: false } : null;
+  };
+
+  /** A chat a follow reports to as a list shows it; one that is gone or archived reads as its owner's main chat. */
   const chatRefOf = async (
     chatId: string | null,
     owner: ConciergeOwner,
   ): Promise<ConciergeChatRef> => {
-    const live = chatId ? await service.conciergeChat(chatId) : null;
+    const live = chatId ? await reportChat(chatId) : null;
     if (live) return live;
     const main = mainChatIdOf(owner);
     return (await service.conciergeChat(main)) ?? { id: main, name: MAIN_CHAT_NAME, main: true };
@@ -628,10 +640,11 @@ export function startConciergeFollowing(
 
   /**
    * The stored form of a chat a change names, which must be one of `owner`'s
-   * Concierge chats: null for the guardian's main chat. Throws for any other chat.
+   * Concierge chats or a chat on a connection: null for the guardian's main
+   * chat. Throws for any other chat.
    */
   const storedChatOf = async (chatId: string, owner: ConciergeOwner): Promise<string | null> => {
-    const chat = await service.conciergeChat(chatId);
+    const chat = await reportChat(chatId);
     if (!chat || (await service.ownerOfChat(chatId)) !== owner) {
       throw new Error(`No Concierge chat ${chatId}. Name one the following list shows.`);
     }
@@ -645,7 +658,7 @@ export function startConciergeFollowing(
   ): Promise<string | null> => {
     if (asked) return storedChatOf(asked, owner);
     const calling = callingChat();
-    const chat = calling ? await service.conciergeChat(calling) : null;
+    const chat = calling ? await reportChat(calling) : null;
     if (chat && (await service.ownerOfChat(chat.id)) === owner) return storedChatId(chat.id);
     return storedChatId(mainChatIdOf(owner));
   };

@@ -2772,6 +2772,16 @@ export class WebChatRepository {
     return new Map(rows.flatMap((row) => (row.actor ? [[row.id, row.actor] as const] : [])));
   }
 
+  /** The account that said each message of a session, or each of `ids`, in a
+   * chat on a connection: none of Rome's own. A session kept outside Chats
+   * records no account. */
+  async getMessageAccounts(
+    _sessionId: string,
+    _ids?: readonly string[],
+  ): Promise<Map<string, Account>> {
+    return new Map();
+  }
+
   /** One user or assistant row of the session, with the actor that sent it, or null when the
    * id is not a chat message of this session. */
   async getReplyTarget(

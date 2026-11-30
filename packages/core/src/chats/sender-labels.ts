@@ -39,9 +39,17 @@ export function whoSaid(line: ContextLine, member: NamedMember | null): string |
 export class SenderLabels {
   constructor(private readonly memberOf: MemberOfAccount) {}
 
+  /** Who each of `accounts` is, as {@link whoIs} answers, by account. */
+  async whoOf(accounts: readonly Account[]): Promise<Map<Account, string>> {
+    const members = await this.membersOf(accounts);
+    return new Map(
+      accounts.map((account) => [account, whoIs(members.get(accountKey(account)) ?? null)]),
+    );
+  }
+
   /** `lines` as the agent reads them, in the same order. */
   async read(lines: readonly ContextLine[]): Promise<PromptMessage[]> {
-    const members = await this.membersOf(lines);
+    const members = await this.membersOf(lines.map((line) => line.account));
     return lines.map((line) => this.asRead(line, members));
   }
 
@@ -49,7 +57,7 @@ export class SenderLabels {
    *  agent reads them. */
   async readUnseen(lines: readonly UnseenLine[]): Promise<UnseenMessage[]> {
     const members = await this.membersOf(
-      lines.flatMap((line) => (line.quoted ? [line, line.quoted] : [line])),
+      lines.flatMap((line) => (line.quoted ? [line, line.quoted] : [line])).map((l) => l.account),
     );
     return lines.map((line) => ({
       ...this.asRead(line, members),
@@ -73,13 +81,14 @@ export class SenderLabels {
     };
   }
 
-  /** The member behind each account among `lines`, asked once per account. */
-  private async membersOf(lines: readonly ContextLine[]): Promise<Map<string, NamedMember | null>> {
-    const accounts = new Map<string, Account>();
-    for (const line of lines)
-      if (line.account) accounts.set(accountKey(line.account), line.account);
+  /** The member behind each of `accounts`, asked once per account. */
+  private async membersOf(
+    accounts: readonly (Account | null)[],
+  ): Promise<Map<string, NamedMember | null>> {
+    const distinct = new Map<string, Account>();
+    for (const account of accounts) if (account) distinct.set(accountKey(account), account);
     const answers = await Promise.all(
-      [...accounts].map(async ([key, account]) => [key, await this.memberOf(account)] as const),
+      [...distinct].map(async ([key, account]) => [key, await this.memberOf(account)] as const),
     );
     return new Map(answers);
   }

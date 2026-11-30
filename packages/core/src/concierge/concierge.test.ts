@@ -56,7 +56,6 @@ import {
 import { ConciergeTasks } from "./tasks.js";
 import { WORKING_GRACE_MS } from "./message-status.js";
 import { buildConciergeTools } from "./tools.js";
-import { CONNECTION_TOOLS } from "./on-connection.js";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import {
   reportOf,
@@ -759,15 +758,15 @@ describe("Concierge tools", () => {
     expect(await buildConciergeTools(on.service, on.context("core:main"))).toEqual([]);
   });
 
-  it("register say, react and the task tools for the Concierge in a chat on a connection", async () => {
+  it("register the same tools for the Concierge in a chat on a connection", async () => {
     const on = setup();
     const telegram = {
       ...on.context(),
       getThreadContext: () => ({ channel: "telegram", threadId: "123", channelUserId: "456" }),
     };
-    expect((await buildConciergeTools(on.service, telegram)).map((t) => t.name)).toEqual([
-      ...CONNECTION_TOOLS,
-    ]);
+    expect((await buildConciergeTools(on.service, telegram)).map((t) => t.name)).toEqual(
+      (await buildConciergeTools(on.service, on.context())).map((t) => t.name),
+    );
   });
 
   describe("in a chat on a connection", () => {
@@ -785,6 +784,8 @@ describe("Concierge tools", () => {
     };
     const there = (s: ReturnType<typeof setup>, chatId: string): SessionToolContext => ({
       ...s.context(),
+      // A platform draws no cards.
+      widgets: "plain_text",
       channelThreadKey: "discord_app:900",
       getThreadContext: () => ({
         channel: "discord_app",
@@ -918,7 +919,7 @@ describe("Concierge tools", () => {
       });
       expect(said).toEqual([
         {
-          chat: { id: chatId, channel: "discord_app", threadId: "900" },
+          chat: { id: chatId, channel: "discord_app", threadId: "900", name: expect.any(String) },
           message: {
             text: "Hey!",
             // The turn's first message quotes the one it answers, as the inbox did.
@@ -1107,6 +1108,82 @@ describe("Concierge tools", () => {
         chatId: string;
       }>;
       expect(own.map((chat) => chat.chatId)).not.toContain("line7");
+    });
+
+    /** Runs `fn` with the dashboard's public address set. */
+    const withOrigin = async <T>(fn: () => Promise<T>): Promise<T> => {
+      const before = process.env.PANTHEON_INSTANCE_ORIGIN;
+      process.env.PANTHEON_INSTANCE_ORIGIN = "https://ray.romeos.test";
+      try {
+        return await fn();
+      } finally {
+        if (before === undefined) delete process.env.PANTHEON_INSTANCE_ORIGIN;
+        else process.env.PANTHEON_INSTANCE_ORIGIN = before;
+      }
+    };
+
+    it("answers that no card shows there, and sends no connect card", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.service.attachFollowing({
+        list: async () => ({
+          connectors: [{ service: "mail", label: "Mail", state: null, connect: null }],
+          rules: {},
+        }),
+      } as unknown as ConciergeFollowing);
+      const result = await withOrigin(() =>
+        run(there(s, chatId), s, "connect_card", { service: "mail" }),
+      );
+      expect(result.isError).toBe(true);
+      expect(result.content[0]!.text).toContain("This chat cannot show cards");
+      expect(result.content[0]!.text).toContain(
+        "connect Mail in Settings → Connections (https://ray.romeos.test/settings/connections)",
+      );
+      expect(s.deps.webchatRepo.addBackendMessage).not.toHaveBeenCalled();
+    });
+
+    it("forwards a task's card as its text through the chat's account", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const said: Array<{ text: string }> = [];
+      s.deps.sayInChat = async (_chat, message) => {
+        said.push(message);
+        return `80000000000000001${said.length}`;
+      };
+      s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
+      const started = JSON.parse(
+        (await run(there(s, chatId), s, "chat_start", { title: "Health", brief: "Daily summary" }))
+          .content[0]!.text,
+      ) as { chatId: string };
+      s.messages.get(started.chatId)?.push({
+        id: "card-1",
+        role: "assistant",
+        turnId: "task-turn-1",
+        content: JSON.stringify([
+          {
+            type: "widget",
+            toolUseId: "task-call-1",
+            appId: "core",
+            text: "Sleep 6.1 h.",
+            ui: { components: [{ id: "root", component: "Text", text: "Sleep 6.1 h." }] },
+          },
+        ]),
+      });
+      const result = await run(there(s, chatId), s, "card_forward", { cardId: "card-1" });
+      expect(result.isError).toBeFalsy();
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({ forwarded: "card_text" });
+      expect(said.at(-1)?.text).toBe("Sleep 6.1 h.");
+      expect(s.deps.webchatRepo.addBackendMessage).not.toHaveBeenCalled();
+    });
+
+    it("links a topic chat it starts there by the dashboard's public address", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const result = await withOrigin(() =>
+        run(there(s, chatId), s, "topic_start", { name: "Trips" }),
+      );
+      const started = JSON.parse(result.content[0]!.text) as { chatId: string; link: string };
+      expect(started.link).toBe(`https://ray.romeos.test/chat/${started.chatId}`);
     });
 
     it("lets any turn there use the task tools", async () => {

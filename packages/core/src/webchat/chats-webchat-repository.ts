@@ -986,6 +986,31 @@ export class ChatsWebChatRepository extends WebChatRepository {
     );
   }
 
+  override async getMessageAccounts(
+    sessionId: string,
+    ids?: readonly string[],
+  ): Promise<Map<string, Account>> {
+    const among = ids
+      ? sql`AND m.key IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
+      : sql``;
+    // Said in the chat by an account of a person, not by an agent or by the
+    // account the session answers as.
+    const rows = this.db.all<{ id: string; account_id: string; platform: string }>(sql`
+      SELECT m.key AS id, m.sender_account_id AS account_id, c.platform
+      FROM rome_sessions s
+      JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform != ${WEBCHAT_PLATFORM}
+      JOIN ${CHAT_MESSAGES} m ON m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
+        AND m.said_at >= s.created_at
+      WHERE s.id = ${sessionId} AND m.sender_agent IS NULL
+        AND m.sender_account_id IS NOT NULL AND m.sender_account_id IS NOT s.account_id
+        AND m.sender_account_id NOT GLOB 'automated::*'
+        ${among}
+    `);
+    return new Map(
+      rows.map((row) => [row.id, { platform: row.platform, id: row.account_id }] as const),
+    );
+  }
+
   override async getReplyTarget(
     sessionId: string,
     messageId: string,

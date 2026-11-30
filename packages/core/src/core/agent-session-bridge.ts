@@ -127,10 +127,10 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
     /** What watches each turn's events: a connected chat's typing indicator,
      *  and the status of the message that started it. Absent, nothing does. */
     private observeTurn?: (turn: ObservedTurn) => TurnTyping | null,
-    /** Whether an agent's text stays private on a channel, as the Concierge's
-     *  does: its words reach a chat only through `say`, so a turn's result
+    /** Whether an agent's text stays private, as the Concierge's does: its
+     *  words reach a chat only through `say`, so a turn's result
      *  reaches the worker that asked for it without them. Absent, none is. */
-    private isTextPrivate?: (agentName: string, channel: string) => boolean,
+    private isTextPrivate?: (agentName: string) => boolean,
   ) {}
 
   attach(rpc: IpcRpc, child: ChildProcess): void {
@@ -343,8 +343,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             providerId: () => session.providerId,
           }) ?? null;
         const textPrivate =
-          thread?.channel !== undefined &&
-          this.isTextPrivate?.(req.key.agentName, thread.channel) === true;
+          thread?.channel !== undefined && this.isTextPrivate?.(req.key.agentName) === true;
         // Drain the per-turn events into the IPC stream.
         void (async () => {
           let liveStream: ReturnType<AgentTurnStreamRegistry["register"]> | null = null;

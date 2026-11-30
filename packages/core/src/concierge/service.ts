@@ -633,12 +633,12 @@ export class ConciergeService {
   /**
    * Chat `chatId` when it is a chat on one of Rome's connected accounts where
    * the Concierge answers, such as a Discord or Slack DM, channel or thread:
-   * the channel it is on and the platform's id for it. Null for any other
-   * chat, and for one that is gone.
+   * the channel it is on, the platform's id for it and its name. Null for
+   * any other chat, and for one that is gone.
    */
   async connectionChat(
     chatId: string,
-  ): Promise<{ id: string; channel: string; threadId: string } | null> {
+  ): Promise<{ id: string; channel: string; threadId: string; name: string } | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (
       !chat ||
@@ -655,7 +655,12 @@ export class ConciergeService {
     // as Rome routes each message.
     const agent = this.deps.channelAgentOf?.(chat.sourceChannel) ?? chat.agentName;
     if (!agent || !isConciergeAgent(agent)) return null;
-    return { id: chat.id, channel: chat.sourceChannel, threadId: chat.sourceThreadId };
+    return {
+      id: chat.id,
+      channel: chat.sourceChannel,
+      threadId: chat.sourceThreadId,
+      name: chat.name,
+    };
   }
 
   /** An owner's Concierge chats: the main chat first, then the topic chats, oldest first. */

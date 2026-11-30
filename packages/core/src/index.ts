@@ -245,7 +245,6 @@ import {
   codexLoginKind,
   SharedCodexAccountService,
   romeCreditsProxyRoutes,
-  policyInPlace,
   resolveAgentPolicy,
   createSystemPrompts,
 } from "./agent/index.js";
@@ -292,7 +291,7 @@ import { ConciergeTasks } from "./concierge/tasks.js";
 import { ConciergeTasksRepository } from "./db/repositories/concierge-tasks.js";
 import { buildConciergeTools } from "./concierge/tools.js";
 import { taskChatInstructions } from "./concierge/conclusion.js";
-import { agentOfKindIn, conciergePlaceSetup } from "./concierge/on-connection.js";
+import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
@@ -1583,7 +1582,6 @@ async function main() {
             modelAccounts.read().openai?.account,
           ),
       }),
-      placeSetup: conciergePlaceSetup,
       chatInstructions: taskChatInstructions({ webchatRepo }),
       ownAccountName: ownAccountNames(connectionRegistry),
       sessionTracing: romeSessionTracing,
@@ -1625,11 +1623,22 @@ async function main() {
             limit,
             before: before as MessagePageCursor | undefined,
           });
-          const actors = await webchatRepo.getUserMessageActors(
-            chatId,
-            page.rows.flatMap((row) => (row.role === "user" ? [row.id] : [])),
-          );
-          const rows = page.rows.map((row) => ({ ...row, actor: actors.get(row.id) }));
+          const said = page.rows.flatMap((row) => (row.role === "trace" ? [] : [row.id]));
+          const [actors, accounts] = await Promise.all([
+            webchatRepo.getUserMessageActors(
+              chatId,
+              page.rows.flatMap((row) => (row.role === "user" ? [row.id] : [])),
+            ),
+            webchatRepo.getMessageAccounts(chatId, said),
+          ]);
+          // A chat on a connection names each sender as the agent reads them
+          // there, never the guardian for everyone.
+          const who = await chatsWired.labels.whoOf([...accounts.values()]);
+          const rows = page.rows.map((row) => {
+            const account = accounts.get(row.id);
+            const label = account ? who.get(account) : undefined;
+            return { ...row, actor: actors.get(row.id), ...(label ? { who: label } : {}) };
+          });
           return { rows, next: page.nextCursor };
         },
         openTasks: (chatId) => conciergeOpenTasks(concierge, chatId),
@@ -1662,16 +1671,14 @@ async function main() {
   actionEngine.setActionWorkerCoordinator(actionWorkerCoordinator);
   const chatResetPolicy: ChatResetPolicy = async (chat) =>
     (await chatSettings.get(chat)).effective.session.reset;
-  // Whether an agent's text stays private on a channel: the Concierge's
-  // does everywhere, and it speaks through `say` (docs/architecture/concierge.md).
-  const isTextPrivate = (agentName: string, channel: string) => {
+  // Whether an agent's text stays private: the Concierge's does everywhere,
+  // and it speaks through `say` (docs/architecture/concierge.md).
+  const isTextPrivate = (agentName: string) => {
     const agent = agentLoader.find(agentName);
     return (
       agent !== undefined &&
-      policyInPlace(
-        resolveAgentPolicy({ name: agent.localName, policy: agent.definition.policy }),
-        conciergePlaceSetup(agentName, { channel }),
-      ).finalText === "private"
+      resolveAgentPolicy({ name: agent.localName, policy: agent.definition.policy }).finalText ===
+        "private"
     );
   };
   const agentSessionBridge = new AgentSessionBridge(
