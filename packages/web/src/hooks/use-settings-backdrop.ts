@@ -20,6 +20,7 @@ const REDIRECT_ONLY = [
   "/chat/concierge",
   "/activity",
   "/events",
+  "/sessions/events",
   "/guide",
   "/apps/inbox/*",
   "/full/apps/inbox/*",
