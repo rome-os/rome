@@ -1,5 +1,5 @@
 // A connection exists only while it is connected, whatever its kind. Model:
-// docs/domains/connections.md#connection.
+// docs/design/connections.md.
 
 import { createLogger } from "../logger.js";
 import type { ConnectionRegistry } from "./registry.js";

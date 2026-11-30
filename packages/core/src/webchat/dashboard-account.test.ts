@@ -1,5 +1,5 @@
 // The dashboard chat is a channel Rome serves itself, with no Connection
-// behind it (docs/domains/connections.md#connection).
+// behind it (docs/design/connections.md).
 
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChatId } from "@rome-os/app-runtime";

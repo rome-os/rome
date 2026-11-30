@@ -2,7 +2,7 @@
 // Rome refuses what the person asks for next. Every WebSocket the dashboard
 // opens is held open by the member and by the guardian, and the guardian saves
 // the dashboard list without the member. A live connection is asked about
-// once, when it opens (docs/architecture/access-control.md), so after the
+// once, when it opens (docs/design/access.md), so after the
 // removal the person's next request and each new connection they try must be
 // refused, while the connections they already hold stay open as moved time
 // passes the old 25 s recheck. The guardian's connections must stay open too.

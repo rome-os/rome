@@ -1,6 +1,6 @@
 // Disconnecting one connection, as the Connections page's Disconnect and the
 // agent tool `system:disconnect_service` (agent-tools.ts) both do. Vocabulary:
-// docs/domains/connections.md#connection.
+// docs/design/connections.md.
 
 import type { ConnectionRegistry } from "./registry.js";
 import type { Connection } from "./types.js";

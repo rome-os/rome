@@ -1,6 +1,6 @@
 // Which paths need no entry: the public ones, and an app's, which its own
 // access decides. The edge probe and the entry step (access/require-entry.ts)
-// both read this list. Contract: docs/architecture/access-control.md#entry.
+// both read this list. Contract: docs/design/access.md.
 
 import { decodeAppApiPath, decodeAppIdPathSegment, InvalidAppApiPathError } from "./helpers.js";
 

@@ -58,7 +58,7 @@ export const EMAIL_SETTINGS_KEY = "email";
  * durable operator choices that deliberately survive a disconnect/revoke:
  * `guardianEmail` is the address a send to `"guardian"` goes to. It says
  * nothing about whose mail is whose: a sign-in's email is its person's
- * account here (docs/domains/access.md).
+ * account here (docs/design/access.md).
  */
 export interface EmailSettings {
   enabled: boolean;

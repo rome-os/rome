@@ -1,5 +1,5 @@
 // What a connection hands Rome when someone runs a command on a platform, and
-// how the command is answered. Vocabulary: docs/domains/connections.md#command.
+// how the command is answered. Vocabulary: docs/design/connections.md.
 //
 // The connection puts the commands it is given on the platform, reports each
 // one someone runs in the platform's own ids, and delivers the answer it gets

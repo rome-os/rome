@@ -152,7 +152,7 @@ function withinRead(ts: string, read: TalkHistoryRead): boolean {
 /**
  * The connection's `Message` for `kept`, a message as the connection reads
  * it, said to the bot account `receivedBy`, through an app when `viaApp`. Platform facts only: Rome works out whom it
- * addresses (docs/domains/connections.md#message). The app hears a group only
+ * addresses (docs/design/connections.md). The app hears a group only
  * when it is mentioned, so a mention lists the bot's account; no other account
  * a message mentions is listed.
  */
@@ -330,7 +330,7 @@ export class SlackAppAdapter {
         : {}),
     };
     // The mailbox is told the message was received only once Chats has it on
-    // record (docs/domains/connections.md#message). A delivery that is
+    // record (docs/design/connections.md). A delivery that is
     // refused or not recorded in time answers 500, and the mailbox delivers it
     // again; Chats records a message it already holds only once. The drain
     // drops a frame after its retries, so the refusal also reports the

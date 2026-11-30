@@ -3,7 +3,7 @@
 // the device's own empty report at sign-out; a device silent for 7 days is
 // skipped, never deleted (live-route.ts). Personal data hears only of the
 // origins a removal leaves with no install, through `turnOriginOff`. Concept:
-// docs/domains/connections.md#device-connection.
+// docs/design/connections.md.
 
 import type { DeviceList } from "@rome/api-types/devices";
 import type { DeviceManageResult } from "../../desktops/node-devices.js";

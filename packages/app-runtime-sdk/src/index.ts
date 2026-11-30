@@ -2800,7 +2800,7 @@ export interface AppConnectionsCapability {
   }): Promise<AppConnectionInvokeResult<T>>;
 }
 
-/** Who has a role in this Rome, as an app may ask. Vocabulary: docs/domains/access.md. */
+/** Who has a role in this Rome, as an app may ask. Vocabulary: docs/design/access.md. */
 export interface Access {
   /** Every account of the guardian's, the one given to the guardian last
    *  first, so the first on a platform is the newest there. Empty while

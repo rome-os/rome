@@ -4,7 +4,7 @@
 // through the same service (`PATCH` and `DELETE /api/devices/:deviceId`); a
 // run is `core:device_run`'s (actions.ts). Turning on what a device offers is
 // the connect card's (`connect_service`). Vocabulary:
-// docs/domains/connections.md#device-connection. How a tool is declared:
+// docs/design/connections.md. How a tool is declared:
 // docs/concepts/actions.md#core-agent-tools.
 
 import { type DevicesStatus, deviceRenameSchema } from "@rome/api-types/devices";

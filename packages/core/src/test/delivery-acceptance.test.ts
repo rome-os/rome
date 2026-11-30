@@ -1,6 +1,6 @@
 // A Talker's delivery, through everything between it and Chats' record: the
 // registry, the inbound port, the chat adapter and recording. What this pins
-// is the rule in docs/domains/connections.md#message: a delivery settles once
+// is the rule in docs/design/connections.md: a delivery settles once
 // Chats has the message on record, so a connection tells its platform only
 // then, and a listener still hearing a place's earlier message delays neither
 // the record nor the settling of the next one. Built here in test/ because it

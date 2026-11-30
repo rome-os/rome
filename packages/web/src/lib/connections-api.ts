@@ -19,7 +19,7 @@ export const CONNECTIONS_REFRESH_INTERVAL_MS = 30_000;
 export type GrantState = "unauthorized" | "authorized" | "degraded";
 
 /** Whether the platform accepts the connection's grant
- *  (docs/domains/connections.md). */
+ *  (docs/design/connections.md). */
 export type ConnectionState = "working" | "broken";
 
 export type Capability = "chat" | "act" | "watch";

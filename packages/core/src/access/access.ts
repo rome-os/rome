@@ -1,6 +1,6 @@
 // Access's rules of roles: which role each person has in this Rome. It knows
 // persons only by id and depends on no other context; the steps that also
-// need Identity are in application/. Vocabulary: docs/domains/access.md.
+// need Identity are in application/. Vocabulary: docs/design/access.md.
 
 import { eq, sql } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";

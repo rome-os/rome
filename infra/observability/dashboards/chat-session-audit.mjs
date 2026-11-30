@@ -12,7 +12,7 @@
 //     created audit row are excluded so nothing double-counts.
 //
 // Who did it: both audit events stamp the ambient session actor
-// (docs/architecture/access-control.md § Action attribution) as actorKind /
+// (docs/design/access.md § Action attribution) as actorKind /
 // actorUserId / actorAccountId / actorEmail attributes, so the email column
 // prefers the actor's email. Only rows with no recorded actor at all (history
 // predating the stamp, and inferred creates) fall back to the channel-email

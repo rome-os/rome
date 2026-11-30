@@ -16,7 +16,7 @@ A pnpm monorepo. All TypeScript code lives under `packages/*` and `rome_apps/*`;
 - Before opening a PR, read [`docs/authoring/prs.md`](docs/authoring/prs.md).
 - Before changing code, follow the [established patterns](DEVELOPMENT.md#established-patterns).
 - Before explaining a concept or asserting how a surface behaves, check [`docs/`](docs/README.md) and link instead of re-deriving.
-- Before naming a chat, thread, account, agent, connection or their operations in code, UI copy or docs, use the words in [`docs/domains/`](docs/domains/README.md). When a rule there changes, change the word's entry in the same PR as the code.
+- Before naming a chat, thread, account, agent, connection or their operations in code, UI copy or docs, use the words in [`docs/domains/`](docs/domains/README.md) and in the docs of [`docs/design/`](docs/design/template.md) that it names. When a rule there changes, change the word's entry in the same PR as the code.
 - Before building or editing an app, read [`rome_apps/AGENTS.md`](rome_apps/AGENTS.md).
 - When moving or renaming source files, use the `move-code` skill ([`.claude/skills/move-code`](.claude/skills/move-code/SKILL.md)).
 - When handling code review on an open PR, use the `/babysit-pr` skill ([`.claude/skills/babysit-pr`](.claude/skills/babysit-pr/SKILL.md)). It answers review feedback through `respond-to-review`, fixes failing CI, and resolves merge conflicts until the PR is clean.

@@ -1,6 +1,6 @@
 // A connection reports what the platform said and nothing it would have to
 // decide. Whom a message addresses, and whether its sender counts as a bot to
-// Rome, is worked out above it: docs/domains/connections.md#message.
+// Rome, is worked out above it: docs/design/connections.md.
 //
 // This test reads every source file under connections/ with the TypeScript
 // parser and fails on any identifier, property name or string that names the

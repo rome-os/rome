@@ -1,4 +1,4 @@
-// Reusable visitor sign-in UI. Access control: docs/architecture/access-control.md.
+// Reusable visitor sign-in UI. Access control: docs/design/access.md.
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { BadgeCheck, CircleAlert, Cloud, Loader2, LogOut, ShieldCheck } from "lucide-react";

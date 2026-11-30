@@ -1,5 +1,5 @@
 // Identity answers which person an account is, and which accounts are a
-// person's. Vocabulary: docs/domains/identity.md.
+// person's. Vocabulary: docs/design/identity.md.
 
 import { randomUUID } from "node:crypto";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";

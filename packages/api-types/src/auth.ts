@@ -1,4 +1,4 @@
-// Dashboard identity wire contract. Access control: docs/architecture/access-control.md.
+// Dashboard identity wire contract. Access control: docs/design/access.md.
 export type DashboardIdentity =
   | {
       kind: "guardian";

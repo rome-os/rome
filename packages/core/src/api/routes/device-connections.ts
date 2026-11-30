@@ -1,6 +1,6 @@
 // `/api/device-connections`: where a device reports what it lets Agents reach
 // live, and where the web and the phone read it. Contract:
-// docs/domains/connections.md#device-connection.
+// docs/design/connections.md.
 
 import { Hono } from "hono";
 import { enteredPerson } from "../../access/require-entry.js";

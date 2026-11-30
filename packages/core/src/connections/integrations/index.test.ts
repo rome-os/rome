@@ -186,7 +186,7 @@ describe("registerBuiltinConnections", () => {
   });
 
   // A grant names the account it reaches, and every kind with a platform has
-  // accounts (docs/domains/connections.md#grant).
+  // accounts (docs/design/connections.md).
   it("names the account for every kind", () => {
     const registered = new Map<string, ConnectionDescriptor>();
     const registry = {

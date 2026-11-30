@@ -1,6 +1,6 @@
 // What the Agent tells the guardian when a device connection cannot answer:
 // the step to turn it on. The personal-data pointer and `core:device_run`
-// give the same words. Concept: docs/domains/connections.md#device-connection.
+// give the same words. Concept: docs/design/connections.md.
 
 import type { DeviceConnectionState } from "./report.js";
 

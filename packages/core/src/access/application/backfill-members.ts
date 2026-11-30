@@ -1,6 +1,6 @@
 // The members' starting data: the persons and roles the guardian's seat, the
 // earlier `links` rows of the guardian and the invited emails an older build kept
-// in the `dashboardAccess` setting say (docs/domains/access.md). It runs at
+// in the `dashboardAccess` setting say (docs/design/access.md). It runs at
 // every startup, after migrations, and a run on members that already match
 // changes nothing, so it also repairs a step that failed beside a seat write
 // or a sign-in. The invited emails are read on the first run unless a save

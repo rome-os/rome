@@ -21,7 +21,7 @@ actions:
   # Reads the guardian's synced personal data (docs/personal-data.md).
   - core:personal_data_catalog
   - core:personal_data_query
-  # Lists and reads what the guardian's devices offer live (docs/domains/connections.md#device-connection).
+  # Lists and reads what the guardian's devices offer live (docs/design/connections.md).
   - system:read_devices
   - system:run_on_device
   # Their older names, which defers written before still call.

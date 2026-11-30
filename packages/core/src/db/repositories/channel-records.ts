@@ -24,7 +24,7 @@ import { inTransaction, type DrizzleDb, type DrizzleTx } from "../index.js";
  * it), and the Connection behind it now. Its agent is its connected
  * account's (ConnectedAccountsRepository). The Connection behind it is the
  * one whose live grant reaches its platform and id, or, for a channel that
- * knows no account yet, the one it was claimed for; null when none is. Vocabulary: docs/domains/connections.md#connection.
+ * knows no account yet, the one it was claimed for; null when none is. Vocabulary: docs/design/connections.md.
  */
 export interface ChannelRecord {
   id: string;
@@ -379,7 +379,7 @@ export class ChannelRecordsRepository {
   /** Release the channel `connectionId` backs. The row and its id stay. A
    *  channel of a connection kind that takes an agent also lets go of its
    *  account, so connecting that account again makes a fresh record
-   *  (docs/domains/connections.md#connection). */
+   *  (docs/design/connections.md). */
   vacate(exec: Exec, connectionId: string): void {
     this.ids.clear();
     this.platforms.clear();

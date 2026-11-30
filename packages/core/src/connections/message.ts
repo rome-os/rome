@@ -1,5 +1,5 @@
 // What a connection hands Rome when a platform delivers a message.
-// Vocabulary: docs/domains/connections.md#message.
+// Vocabulary: docs/design/connections.md.
 //
 // Plain platform facts, in the platform's own ids. A connection only
 // translates the platform's payload into this shape: it never decides whom a

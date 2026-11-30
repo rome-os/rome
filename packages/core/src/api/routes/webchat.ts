@@ -4213,7 +4213,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   };
 
   // A code a person types into a dashboard chat is dead before the message is
-  // recorded or reaches an agent (docs/domains/identity.md#account-code):
+  // recorded or reaches an agent (docs/design/identity.md):
   // the text, the quote it replies with, a card's answer and each file's name.
   const voidAccountCodesInSend = (body: SendBody): Promise<void> =>
     deps.voidAccountCodesIn(

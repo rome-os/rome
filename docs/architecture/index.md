@@ -9,7 +9,7 @@ Browse by surface:
 - [`app-artifact.md`](app-artifact.md) — How a packed app artifact crosses from its builder to the installer, and the gates that hold on both sides of the handoff.
 - [`api.md`](api.md) — The backend's two request transports: the single HTTP listener behind the edge, and the worker fork IPC channel with its delegation rules.
 - [`suspensions.md`](suspensions.md) — How a parked action call, its card, and its resolution stay correlated across the chat seam.
-- [`access-control.md`](access-control.md) — The app and dashboard access policies, the fail-closed edge probe, and the visitor sign-in flow.
+- [`../design/access.md`](../design/access.md) — Who has a role in this Rome, who may open an app, and how people sign in.
 - [`build.md`](build.md) — The generated runtime workspace and its closure boundary, the monorepo layout, and the first-party pre-pack step.
 - [`channels.md`](channels.md) — The server-owned setup protocol every channel connects through, and the rules that keep the connect flow generic.
 - [`notification-delivery.md`](notification-delivery.md) — How mobile push travels from an instance through the central Rome Cloud broker to the platform push service (APNs for iOS, FCM for Android), and the account-scoping, content-enforcement, and delivery invariants that hold.

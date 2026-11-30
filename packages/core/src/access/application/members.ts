@@ -1,6 +1,6 @@
 // The steps Rome takes on members that need both Identity and Access: Identity
 // says which person an account is, Access which role that person has.
-// Vocabulary: docs/domains/access.md.
+// Vocabulary: docs/design/access.md.
 
 import type { DrizzleDb, DrizzleTx } from "../../db/index.js";
 import {

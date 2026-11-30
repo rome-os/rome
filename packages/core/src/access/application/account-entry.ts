@@ -1,5 +1,5 @@
 // Entry for an account on a platform: who a message, a command or a press lets
-// in. Contract: docs/architecture/access-control.md#entry.
+// in. Contract: docs/design/access.md.
 
 import type { DrizzleDb } from "../../db/index.js";
 import { createLogger } from "../../logger.js";

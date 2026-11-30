@@ -1,6 +1,6 @@
 // A connection's message as apps receive it, the one point where a Connections
 // message becomes the published `ChannelMessage`.
-// Vocabulary: docs/domains/connections.md#message,
+// Vocabulary: docs/design/connections.md,
 // docs/domains/participation.md#addressed.
 //
 // Outside tests, only connection-ports.ts imports this, which the import rules check

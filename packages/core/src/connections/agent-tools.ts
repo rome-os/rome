@@ -2,7 +2,7 @@
 // works, and disconnect one. The Connections page reads the same projection
 // (`GET /api/connections`) and disconnects through the same operation
 // (disconnect.ts). Connecting is `connect_service`'s card (connect-card.ts).
-// Vocabulary: docs/domains/connections.md. How a tool is declared:
+// Vocabulary: docs/design/connections.md. How a tool is declared:
 // docs/concepts/actions.md#core-agent-tools.
 
 import { z } from "zod";

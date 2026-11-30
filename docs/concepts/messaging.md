@@ -28,7 +28,7 @@ Policy actions:
 
 ## Approvals
 
-The approval system gates sensitive [actions](actions.md) behind [guardian](access.md#guardian) sign-off. When a gated action is triggered, execution pauses and Rome records an approval. The guardian approves or rejects it from the web dashboard.
+The approval system gates sensitive [actions](actions.md) behind [guardian](../design/access.md) sign-off. When a gated action is triggered, execution pauses and Rome records an approval. The guardian approves or rejects it from the web dashboard.
 
 **Contracts:**
 
@@ -44,7 +44,7 @@ An address is a form an [account](../domains/chats.md#account) is reachable at o
 - An address is opaque. No surface parses, constructs, or compares parts of one, so a platform can change the form it hands out without any reader changing.
 - Every address a channel can receive a message on resolves to exactly one account. One account reachable under several addresses is one account, never two.
 - Exactly one of an account's addresses is the account's own, the one a stored message names it by. Which one is the channel's answer, not a rule any reader derives.
-- An address names an account, never a person. Who is behind the account is [Identity](../domains/identity.md#person)'s answer.
+- An address names an account, never a person. Who is behind the account is [Identity](../design/identity.md)'s answer.
 
 **Not to be confused with:**
 

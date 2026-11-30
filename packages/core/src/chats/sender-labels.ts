@@ -1,6 +1,6 @@
 // Who said each message an agent reads: the person behind its account and
 // their role, as Identity and Access answer. Vocabulary:
-// docs/domains/participation.md#projection and docs/domains/access.md.
+// docs/domains/participation.md#projection and docs/design/access.md.
 
 import type { Account } from "@rome-os/app-runtime";
 import type { NamedMember } from "../access/application/members.js";
