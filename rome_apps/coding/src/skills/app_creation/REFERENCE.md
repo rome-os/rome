@@ -36,7 +36,7 @@ A complete Rome app has the following root layout (not every file is required
     │   └── index.test.ts       # Tests (recommended)
     ├── agents/<name>.yaml      # App-private agent definitions
     ├── skills/<name>/SKILL.md  # Skills the agent can pick up
-    ├── hooks/<name>/           # Channel / event hooks (e.g. channel-message)
+    ├── hooks/<name>/           # Event hooks (e.g. app-started)
     ├── api/index.ts            # Entry for /api/apps/<appId>/...
     ├── db/
     │   ├── schema.ts           # Drizzle table definitions
@@ -94,7 +94,7 @@ skills:                          # Optional — skill directories the app ships
   - skills/app_creation
 
 hooks:                           # Optional — runtime hooks
-  - hooks/channel-message
+  - hooks/app-started
 ```
 
 **Rule:** validation is strict — unknown fields in `app.yaml`, `action.yaml`,
@@ -1255,10 +1255,8 @@ The template's `src/db/README.md` has more detail.
 
 ## Hooks
 
-A hook is a callback registered against the daemon's event loop. The
-canonical example is the `channel-message` hook: every incoming channel
-message from someone let in flows through it, and the hook decides whether
-to wake an agent.
+A hook is a callback registered against the daemon's event loop, such as
+`app-started` at boot or `agent-turn-finished` after each agent turn.
 
 Hook directory layout:
 
@@ -1268,11 +1266,13 @@ src/hooks/<name>/
 ```
 
 The directory name is the hook type, and `app.yaml` lists the directory
-under `hooks:`. The hook types are `channel-message`, `agent-turn-started`,
+under `hooks:`. The hook types are `agent-turn-started`,
 `agent-turn-finished`, `turn-middleware`, and `app-started`. Each type's
 `createHook` deps and hook interface are exported from
-`@rome-os/app-runtime`. See the community sample repo for an inbox-style
-channel hook.
+`@rome-os/app-runtime`.
+
+Do not add a `channel-message` hook. It is deprecated: Rome answers every
+message said on a connection itself, and a later release removes the hook.
 
 ### Setting up on start: `app-started`
 

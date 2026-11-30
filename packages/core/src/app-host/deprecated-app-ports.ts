@@ -12,6 +12,7 @@ import type {
   Access,
   AgentRunnerInterface,
   AppRuntimeRepositories,
+  ChannelMessageHookDeps,
   ChatStopHandler,
   GuardianProfileRepository,
   PeopleService,
@@ -261,6 +262,30 @@ export function deprecatedChatStopFor(
     if (input.service !== undefined) report(appId, "ChatStopInput.service");
     if (input.senderId !== undefined) report(appId, "ChatStopInput.senderId");
     return chatStop(input);
+  };
+}
+
+/** The deps app `appId`'s `channel-message` hook is created with, reporting
+ *  the hook itself once, and each call of `unsafeTestOnlyBypassesInbox` and
+ *  each `chatStop` that names the sender. Call it once per hook created. */
+export function deprecatedHookDepsFor<T extends ChannelMessageHookDeps>(
+  deps: T,
+  appId: string,
+  report: ReportDeprecatedUse = reportDeprecatedUse,
+): T {
+  report(appId, "hooks.channel-message");
+  const bypasses = deps.unsafeTestOnlyBypassesInbox;
+  return {
+    ...deps,
+    chatStop: deprecatedChatStopFor(deps.chatStop, appId, report),
+    ...(bypasses
+      ? {
+          unsafeTestOnlyBypassesInbox: (agent: string) => {
+            report(appId, "ChannelMessageHookDeps.unsafeTestOnlyBypassesInbox");
+            return bypasses(agent);
+          },
+        }
+      : {}),
   };
 }
 
