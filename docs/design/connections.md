@@ -35,6 +35,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 - **One connection, one account.** A connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
 - **A connection does what was asked, or it refuses and says why.** It never does something else instead. Case: a private message that the platform cannot show to that one person is refused, and it is not posted where others can read it.
+- **A workspace that Rome's own app is in answers one Rome, the one that a person who may connect it chose.** Rome's own app is one app that Rome Cloud runs for every Rome, such as Rome's Slack app, and Rome Cloud holds which Rome each workspace answers. Case: connecting a Slack workspace that another Rome holds is refused, and that Rome keeps it until it disconnects.
 
 ## Behavior at the edges
 
@@ -58,6 +59,10 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 - **A connection has one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Working or broken is always about that one grant.
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
+- **Rome Cloud connects a workspace to a Rome only when three answers agree.** The platform's approve screen does not say which Rome gets the workspace, so each answer comes from the one who can give it. Not yet true: Rome Cloud names the Rome's guardian in step 2, so only the guardian can connect, and the screen in step 3 does not exist.
+  1. The platform says that the person may add apps to the workspace. Its approve screen offers only those workspaces.
+  2. The Rome says that the person may connect it. It names the person who pressed Connect when it asks Rome Cloud for the link. Rome Cloud carries the Rome and the person in the OAuth `state`, signed by Rome Cloud and good for 10 minutes. When the platform sends the browser back, Rome Cloud requires that it is signed in as that person.
+  3. The person says that they chose this Rome. Rome Cloud shows a screen that names the workspace, the Rome and its guardian, and the person presses Connect. The guardian of the Rome skips this screen.
 
 ### Decided against
 
@@ -65,6 +70,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in, and a sign-in gives Rome no access that the guardian asked it to hold.
 - **A connection working out whom a message addresses.** Each connection did it its own way, and one message heard by two of Rome's accounts carried one answer for both.
 - **The device id as the identity of an app install.** A device id changes at every sign-in, so everything kept for an install would start again at each sign-in.
+- **A member connecting a workspace because Rome Cloud finds them on the Rome's member list.** The Rome writes that list alone, so a stranger's Rome can put anyone on it.
 
 ### Accepted limits
 
@@ -72,4 +78,5 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A write to a device is lost when the device cannot be reached.** It is not kept for later. The agent says so, and the guardian asks again.
 - **Rome learns that a device is offline only when an agent asks it.**
 - **A Discord bot cannot show a private message inside a chat, except in answer to a command.** It sends a direct message to the account.
+- **A person who presses Connect on Rome Cloud's screen without reading it can give their workspace to a stranger's Rome.** The stranger's Rome can name anyone in step 2, and only the screen stops it.
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
