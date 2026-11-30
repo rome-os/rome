@@ -48,6 +48,8 @@ sequenceDiagram
   end
 ```
 
+If the browser comes back signed out of Rome Cloud, Rome Cloud sends it to sign in and then back with the same code and `state`, so the person goes on where they left off.
+
 ## Attackers and what stops them
 
 | Attacker | Attack | Stopped by |
@@ -59,6 +61,7 @@ sequenceDiagram
 | A hostile Rome | Gives itself a trusted-looking name, so the screen misleads. | The screen names the owner by the email address in Rome Cloud's own record. The name a Rome gives itself is never shown alone. |
 | Anyone | Edits the `state` to name another Rome or person. | The signature fails. Only Rome Cloud knows the secret. |
 | Anyone | Reuses an old link or code. | The `state` expires after 10 minutes, and the platform accepts each code once. |
+| A hostile hosted Rome | Plants a Rome Cloud sign-in cookie for its owner in X's browser (cookie tossing), so X comes back signed in as the owner and skips the screen. | Rome Cloud's sign-in cookie is `__Host-` prefixed and read only under that name, so a sibling subdomain cannot set it. |
 | Another website, or a hostile hosted Rome | Makes X's browser press Connect on the screen. | Rome Cloud accepts the confirm only when the browser's `Origin` is Rome Cloud itself. The `SameSite=Lax` sign-in does not stop it, because hosted Romes are subdomains of the same site. |
 | Anyone | Steals the code on the way back. | The platform sends the code only to the redirect address registered for the app, which is Rome Cloud. |
 | A removed member | Connects after the guardian removed them. | P2: R checks its own current record when they press Connect. Rome Cloud's copy of the member list is never used. |
@@ -68,11 +71,11 @@ sequenceDiagram
 - Only Rome Cloud knows the secret that signs `state`.
 - The platform offers a place only to people who may install apps there, and accepts each code once.
 - Rome Cloud's owner record of each Rome is correct.
-- Nobody can sign another person's browser in to Rome Cloud as themselves, as with a login CSRF. Otherwise a hostile owner could send their own link to a victim, whose browser would come back signed in as that owner and skip the screen.
+- Nobody can sign another person's browser in to Rome Cloud as themselves, as with a login CSRF. Otherwise a hostile owner could send their own link to a victim, whose browser would come back signed in as that owner and skip the screen. The `__Host-` sign-in cookie covers the cookie-tossing form of this.
 - R's own token proves that a request comes from R.
 
 ## Accepted risks
 
 - **A person who presses Connect on the screen without reading it can give a place to a stranger's Rome.** The screen proves the person chose, not that they read.
-- **The screen cannot name the place.** Rome Cloud learns which place was approved only when it exchanges the code, and the exchange is the bind. The person picked the place on the platform's screen a moment before.
+- **The screen does not name the place.** Rome Cloud learns which place was approved only when it exchanges the code, and it binds at that exchange so that it never holds a token for a place that answers no Rome. The person picked the place on the platform's screen a moment before.
 - **A setup that one person started can be opened by another.** The link names the person who started it, so anyone else who opens it is refused and starts again.
