@@ -322,6 +322,25 @@ describe("docsSkeletonGaps", () => {
     expect(docsSkeletonGaps(repo)).toEqual([]);
   });
 
+  it("reads an item of the list that runs over several lines as one item", async () => {
+    await writeSkeleton();
+    await write("packages/web/src/main.ts", "");
+    await write(
+      LIST,
+      [
+        "- [Connections](components/connections.md):",
+        `  \`${FOLDER}\``,
+        "",
+        "## Not components",
+        "",
+        "- `packages/web/`:",
+        "  the dashboard has no doc yet.",
+      ].join("\n"),
+    );
+
+    expect(docsSkeletonGaps(repo)).toEqual([]);
+  });
+
   it("reports each folder of code that no component covers, except one named under Not components or one git ignores", async () => {
     await writeSkeleton();
     await write("packages/core/src/chats/index.ts", "");

@@ -122,6 +122,27 @@ function itemsOf(lines: string[]): string[] {
   return lines.flatMap((line) => /^(?:[-*]|\d+\.)\s+(.+)$/.exec(line)?.[1] ?? []);
 }
 
+/**
+ * The top-level bulleted items of a list, each joined with the indented lines
+ * that continue it. An indented item is a note under its item and is left out.
+ */
+function topItems(lines: string[]): string[] {
+  const items: string[] = [];
+  let open = false;
+  for (const line of lines) {
+    const item = /^[-*]\s+(.+)$/.exec(line)?.[1];
+    if (item) {
+      items.push(item);
+      open = true;
+    } else if (open && /^\s+\S/.test(line) && !/^\s+(?:[-*]|\d+\.)\s/.test(line)) {
+      items[items.length - 1] += ` ${line.trim()}`;
+    } else {
+      open = false;
+    }
+  }
+  return items;
+}
+
 /** The first words of an item, enough to find it in its doc. */
 function opening(item: string): string {
   return item.split(/\s+/).slice(0, 5).join(" ");
@@ -190,15 +211,15 @@ function componentGaps(root: string): string[] {
   const text = read(root, COMPONENTS);
   const gaps: string[] = text === null ? [`${COMPONENTS}: missing`] : [];
 
-  // A component is a top-level item. An indented item is a note under its component.
+  // A component is a top-level item, which may run over several lines.
   const lines = text === null ? [] : proseLines(text);
   const split = lines.findIndex((line) => NOT_COMPONENTS.test(line));
   const listed = split === -1 ? lines : lines.slice(0, split);
-  const items = listed.flatMap((line) => /^[-*]\s+(.+)$/.exec(line)?.[1] ?? []);
+  const items = topItems(listed);
   if (text !== null && items.length === 0) gaps.push(`${COMPONENTS}: lists no component`);
   const covering: string[] = [];
-  for (const line of split === -1 ? [] : lines.slice(split + 1)) {
-    const named = /^[-*]\s+`([^`]+?)\/?`(.*)$/.exec(line);
+  for (const item of split === -1 ? [] : topItems(lines.slice(split + 1))) {
+    const named = /^`([^`]+?)\/?`(.*)$/.exec(item);
     if (!named) continue;
     covering.push(named[1]);
     if (!/\w/.test(named[2])) {
