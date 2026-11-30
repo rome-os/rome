@@ -137,10 +137,7 @@ import {
 } from "@/components/chat/reaction";
 import { ConciergeUnreadPill } from "@/components/chat/ConciergeUnreadPill";
 import { summarizeUnread, useUnreadAtOpen } from "@/components/chat/concierge-unread";
-import {
-  ConciergeEmptyState,
-  ConciergeTopicEmptyState,
-} from "@/components/chat/ConciergeEmptyState";
+import { ConciergeEmptyState } from "@/components/chat/ConciergeEmptyState";
 import { onConciergeJump } from "@/components/concierge/concierge-jump";
 import {
   CONCIERGE_LEADING_SLOT,
@@ -2704,9 +2701,6 @@ export function Chat({
   // The name the header shows for the Concierge, which a share of this chat
   // labels its turns by too.
   const conciergeDisplayName = resolveMainAgentDisplayName(conciergeName);
-  // A topic chat before its first message. It has no tasks yet, and its
-  // header's status capsule welcomes the guardian instead of staying hidden.
-  const blankTopicChat = conciergeEmpty && !isMainChat;
   // A chat started in a project the guardian chose names it in the menu. The
   // default project is where a chat goes when none was chosen.
   const chosenProject =
@@ -2814,18 +2808,16 @@ export function Chat({
     ) : undefined,
   };
   const headerBadge = concierge ? (
-    // One header for a blank topic chat and the chat its first send makes, so
+    // One header for a blank Concierge chat and the chat its first send makes, so
     // the badge, the name and the capsule stay put as the first message lands.
     <ConciergeHeaderStatus
       // Every Concierge chat, main or topic, goes by the Concierge's name
       // here; a topic chat's own name is in the chat list.
       name={conciergeDisplayName}
       activity={conciergeActivity}
-      // The main chat with no messages yet draws its own large mascot.
-      badge={!conciergeEmpty || blankTopicChat}
-      // Until its first message, a topic chat's capsule asks what's on the
+      // Until its first message, a chat's capsule asks what's on the
       // guardian's mind; any activity, and then idle, take over from there.
-      idleText={blankTopicChat ? t("concierge.topicEmpty.welcome") : undefined}
+      idleText={conciergeEmpty ? t("concierge.empty.welcome") : undefined}
     />
   ) : (
     <ConciergeHeaderStatus
@@ -2851,10 +2843,10 @@ export function Chat({
       {mainSessionId && (
         <ChatHeaderActions
           floating={floating}
-          // A Concierge chat's tasks; an ordinary chat, or a topic chat before
-          // its first message, has none.
+          // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
+          // before its first message, has none.
           tasks={
-            concierge && !blankTopicChat
+            concierge && !conciergeEmpty
               ? { needsYou: tasksNeedYou, open: () => taskList.open() }
               : undefined
           }
@@ -2971,11 +2963,7 @@ export function Chat({
 
   const blankTranscript = conciergeEmpty ? (
     <>
-      {mainSessionId === conciergeMainChatId ? (
-        <ConciergeEmptyState onPick={(prompt) => composerRef.current?.insertText(prompt)} />
-      ) : (
-        <ConciergeTopicEmptyState onStart={(prompt) => composerRef.current?.insertText(prompt)} />
-      )}
+      <ConciergeEmptyState onStart={(prompt) => composerRef.current?.insertText(prompt)} />
       {pinnedHint ? <div className="px-3 md:px-6">{pinnedHint}</div> : null}
     </>
   ) : (

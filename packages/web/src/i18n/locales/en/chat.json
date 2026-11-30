@@ -69,15 +69,6 @@
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
     "empty": {
-      "title": "Just tell me what you want to get done",
-      "prompts": {
-        "weather": "What's the weather today?",
-        "reminder": "Remind me to stretch in an hour",
-        "email": "Summarize my unread email",
-        "task": "Build me a simple habit tracker app"
-      }
-    },
-    "topicEmpty": {
       "welcome": "What's on your mind?",
       "label": "Suggestions",
       "starters": {
