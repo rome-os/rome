@@ -37,7 +37,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 - **One connection, one account.** A connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
 - **A connection does what was asked, or it refuses and says why.** It never does something else instead. Case: a private message that the platform cannot show to that one person is refused, and it is not posted where others can read it.
-- **An installation of a Rome official app answers one Rome, the one that a person who may connect it chose.** An installation is one install of an [official app](official-app-installations.md), such as Rome's Slack app, into one place on its platform, such as a Slack workspace, and Rome Cloud holds which Rome each installation answers. Case: connecting a Slack workspace that another Rome holds is refused, and that Rome keeps it until it disconnects.
+- **An installation of a Rome official app answers one Rome, the one that a person who may connect it chose.** An installation is one install of an [official app](official-app-installations.md), such as Rome's Slack app, into one place on its platform, such as a Slack workspace, and Rome Cloud holds which Rome each installation answers. Case: connecting a Slack workspace that another Rome holds is refused, and that Rome keeps it until it disconnects. Not yet true: see the binding rule under [Chosen](#chosen).
 
 ## Behavior at the edges
 
