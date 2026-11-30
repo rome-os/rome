@@ -17,6 +17,8 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Connection | Rome's access to one external account, which the guardian gave so that Rome can chat or act as that account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. |
 | Account | The external account that a connection reaches, named by its platform and the platform's own id for it. |
 | Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
+| Official app | An app that Rome itself publishes on a platform, such as Rome's Slack app or Discord bot. Rome Cloud holds its platform credential. |
+| Installation | One install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud binds it to one Rome, and that Rome's connection reaches the app's account in that place. |
 | Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
 | Working, broken | A connection is working while the platform accepts the access that the guardian gave, and Rome can hear and speak through it. It is broken when the platform stops accepting it, as when someone changes a Feishu app's secret, and Rome can do neither. |
 | Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |
