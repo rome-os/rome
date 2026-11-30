@@ -49,7 +49,7 @@ import { isPerson, type SessionActor, sessionOwnerKey } from "../access/session-
 import { GUARDIAN_OWNER, ownerOf } from "../webchat/owner.js";
 import { PRIVATE_CHILD_TRIGGER_KIND } from "../webchat/privacy.js";
 import { getConfiguredInstanceOrigin } from "../instance/rome-cloud-origin.js";
-import { CONNECTION_TOOLS, conciergePlaceSetup } from "./on-connection.js";
+import { isConciergeOnConnection } from "./on-connection.js";
 import {
   parseTaskSchedule,
   SCHEDULE_REPORTS,
@@ -236,10 +236,10 @@ export async function buildConciergeTools(
 ): Promise<RomeTool[]> {
   if (!isConciergeAgent(context.agentName) || context.isSubagent) return [];
   const { webchatRepo, messages, tasks } = service.deps;
-  // On a connection the Concierge answers in plain text, and keeps only the
-  // tools for tasks (CONNECTION_TOOLS): a task started there reports to
-  // that chat. Every other tool needs a Concierge chat on the dashboard.
-  const onConnection = conciergePlaceSetup(context.agentName, context.getThreadContext()) !== null;
+  // On a connection the Concierge keeps every tool: only where a message goes
+  // differs. `say` sends to the platform, a task started there reports to that
+  // chat, and a tool that needs a card answers that this chat shows none.
+  const onConnection = isConciergeOnConnection(context.agentName, context.getThreadContext());
   // The connection chat this session is in, for a turn whose thread does not
   // name it, as a task's report does.
   let sessionChatId: string | null = null;
@@ -305,11 +305,15 @@ export async function buildConciergeTools(
   // dashboard's public address on a connection, where a chip means nothing.
   // With no public address, only the title: a loopback address opens nowhere
   // on the guardian's phone.
+  const dashboardLink = (path: string) => {
+    const origin = getConfiguredInstanceOrigin();
+    return origin ? `${origin}${path}` : null;
+  };
   const linkOf = (title: string, chatId: string) => {
     if (!onConnection) return taskLink(title, chatId);
     const plain = title.replace(/[[\]]/g, "");
-    const origin = getConfiguredInstanceOrigin();
-    return origin ? `[${plain}](${origin}/chat/${encodeURIComponent(chatId)})` : plain;
+    const href = dashboardLink(`/chat/${encodeURIComponent(chatId)}`);
+    return href ? `[${plain}](${href})` : plain;
   };
 
   const taskProjectPath = async (project: string | undefined) =>
@@ -567,7 +571,9 @@ export async function buildConciergeTools(
   // lock-screen line is what the message shows: the Concierge's words, what a
   // card asks, or a forwarded card's preview; one marked private pushes a fixed
   // line.
-  const said = (chatId: string, turnId: string, ownWords: string | null, isPrivate = false) =>
+  // A chat on a connection rings no phone: the platform tells its readers.
+  const said = (chatId: string, turnId: string, ownWords: string | null, isPrivate = false) => {
+    if (onConnection) return;
     service.said({
       turnId,
       chatId,
@@ -575,6 +581,7 @@ export async function buildConciergeTools(
       ...(isPrivate ? { private: true } : {}),
       level: context.getTurnPushLevel(),
     });
+  };
 
   // The messages this turn answers (reply-target.ts).
   const turnPrompts = () => {
@@ -665,6 +672,13 @@ export async function buildConciergeTools(
     parts: Parameters<typeof webchatRepo.addBackendMessage>[2],
     replyTo?: { id: string; role: "user" | "assistant"; content: string; senderId?: string | null },
   ) => {
+    // On a connection the platform draws only text: the parts' text goes there.
+    if (onConnection) {
+      const text = parts
+        .flatMap((part) => (part.type === "text" ? [part.content] : []))
+        .join("\n\n");
+      return await sayOnConnection(text, replyTo?.id);
+    }
     const { chatId, turnId } = currentTurn();
     const quote = replyTo
       ? await replyQuoteOf(replyTo, (card, waitedOn) =>
@@ -779,8 +793,7 @@ export async function buildConciergeTools(
       service.noteSaid(taskId);
       await writeStatus("settle", () => tasks.resultSaid(taskId));
     }
-    // A chat on a connection rings no phone: the platform tells its readers.
-    if (!onConnection) said(chatId, turnId, text, isPrivate);
+    said(chatId, turnId, text, isPrivate);
     await settleAnswered(target?.id, taskId);
     return { id };
   };
@@ -913,7 +926,7 @@ export async function buildConciergeTools(
             [
               {
                 type: "text",
-                content: `${taskLink(title, taskChatId)}: ${line}`,
+                content: `${linkOf(title, taskChatId)}: ${line}`,
               },
             ],
             start,
@@ -1502,7 +1515,7 @@ export async function buildConciergeTools(
           return {
             chatId,
             title: now?.chat.name ?? name ?? row.title,
-            link: taskLink(now?.chat.name ?? name ?? row.title, chatId),
+            link: linkOf(now?.chat.name ?? name ?? row.title, chatId),
             ...(status ? { status: status.status } : {}),
             ...(status?.endReason ? { endReason: status.endReason } : {}),
           };
@@ -1605,7 +1618,10 @@ export async function buildConciergeTools(
         runTool("topic_start", input, async (args) => {
           currentTurn();
           const chat = await service.startTopicChat(await ownerHere(), requireString(args, "name"));
-          return { chatId: chat.id, name: chat.name, link: `/chat/${chat.id}` };
+          const link = onConnection
+            ? dashboardLink(`/chat/${encodeURIComponent(chat.id)}`)
+            : `/chat/${chat.id}`;
+          return { chatId: chat.id, name: chat.name, ...(link ? { link } : {}) };
         }),
     },
     {
@@ -1722,6 +1738,12 @@ export async function buildConciergeTools(
           if (connector.state === "working") {
             return { connected: true, note: "Already connected; no card shown." };
           }
+          if (context.widgets !== "card") {
+            const settings = dashboardLink("/settings/connections");
+            throw new Error(
+              `This chat cannot show cards. Nothing was shown: tell them to connect ${connector.label} in Settings → Connections${settings ? ` (${settings})` : ""}, and go on once they say it is.`,
+            );
+          }
           const id = await service.addCard(chatId, turnId, {
             type: "connect_card",
             service: connector.service,
@@ -1762,6 +1784,5 @@ export async function buildConciergeTools(
         }),
     },
   ];
-  if (!onConnection) return tools;
-  return tools.filter((tool) => (CONNECTION_TOOLS as readonly string[]).includes(tool.name));
+  return tools;
 }

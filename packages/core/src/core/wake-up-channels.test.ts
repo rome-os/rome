@@ -30,4 +30,9 @@ describe("takesWakeUps", () => {
     expect(takesWakeUps("webchat:chat-1", connectionKindOf)).toBe(true);
     expect(takesWakeUps("slack:C1", connectionKindOf)).toBe(false);
   });
+
+  it("takes wake-ups on Rome's own Slack and Discord apps, where the Concierge answers", () => {
+    expect(takesWakeUps("slack_app:C1")).toBe(true);
+    expect(takesWakeUps("discord_app:900")).toBe(true);
+  });
 });

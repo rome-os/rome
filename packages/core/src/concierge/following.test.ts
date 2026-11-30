@@ -204,6 +204,11 @@ function setup(
   const taskNotes = new Map<string, DigestTaskNotes>();
   /** The chat whose turn calls the follow actions. */
   const calling = { chat: null as string | null };
+  /** Chats on a connection where the Concierge answers, such as a Discord channel. */
+  const connectionChats = new Map<
+    string,
+    { id: string; channel: string; threadId: string; name: string }
+  >();
   /** The chat each Concierge turn ran in, in order. */
   const turnChats: string[] = [];
   const routines = new Map<string, Routine>();
@@ -377,8 +382,11 @@ function setup(
     findChatId: async (owner = GUARDIAN_OWNER) => mainChatIdOf(owner),
     ownerOfChat,
     conciergeChat: async (id: string) => liveChats.get(id) ?? null,
+    connectionChat: async (id: string) => connectionChats.get(id) ?? null,
     deliveryChat: async (id: string | null | undefined, owner?: string) =>
-      id && liveChats.has(id) ? id : mainChatIdOf(owner ?? (await ownerOfChat(id))),
+      id && (liveChats.has(id) || connectionChats.has(id))
+        ? id
+        : mainChatIdOf(owner ?? (await ownerOfChat(id))),
     runSystemTurn: async (
       chatId: string,
       prompt: string,
@@ -424,6 +432,7 @@ function setup(
     omitted,
     items,
     liveChats,
+    connectionChats,
     chatOwners,
     taskNotes,
     calling,
@@ -1352,6 +1361,24 @@ describe("follows in several Concierge chats", () => {
       id: "concierge",
       name: "Concierge",
       main: true,
+    });
+    s.stop();
+  });
+
+  it("reports a follow set in a chat on a connection to that chat", async () => {
+    const s = setup();
+    s.connectionChats.set("discord-900", {
+      id: "discord-900",
+      channel: "discord_app",
+      threadId: "900",
+      name: "#team",
+    });
+    s.calling.chat = "discord-900";
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    expect(await chatOf(s, "acme/widgets")).toEqual({
+      id: "discord-900",
+      name: "#team",
+      main: false,
     });
     s.stop();
   });

@@ -566,6 +566,53 @@ describe("ChatsWebChatRepository", () => {
     expect(await repo.getMessageCount("channel:tg-sales:-42")).toBe(2);
   });
 
+  it("names the account behind each message a person said in a chat on a connection, and none of Rome's own", async () => {
+    const group = new ChatRepository(testDb.db).start(
+      chatKey("discord_app", "900" as ChatId),
+      "group",
+      "Team",
+    );
+    await repo.ensureRomeSession({
+      id: "channel:discord_app:900",
+      type: "channel",
+      name: "Team",
+      agentName: null,
+    });
+    testDb.db
+      .update(romeSessions)
+      .set({
+        chatId: group.ref.id,
+        chatPlatform: group.ref.platform,
+        accountId: "bot",
+        createdAt: new Date(0),
+      })
+      .where(eq(romeSessions.id, "channel:discord_app:900"))
+      .run();
+    const messages = new MessageRepository(testDb.db);
+    const said = (key: string, account: string) =>
+      messages.record({
+        direction: "toRome",
+        place: { chat: group.ref },
+        saidBy: { account: { platform: "discord_app", id: account } },
+        key,
+        body: { text: key },
+        at: new Date(1000),
+      });
+    said("1", "ana");
+    // The account the session answers as is Rome's own.
+    said("2", "bot");
+    said("3", "ben");
+
+    const accounts = await repo.getMessageAccounts("channel:discord_app:900");
+    expect([...accounts]).toEqual([
+      ["1", { platform: "discord_app", id: "ana" }],
+      ["3", { platform: "discord_app", id: "ben" }],
+    ]);
+    expect([...(await repo.getMessageAccounts("channel:discord_app:900", ["3"])).keys()]).toEqual([
+      "3",
+    ]);
+  });
+
   it("reads a steered input after the card it answers, in the same turn", async () => {
     await repo.createSession("chat-1", "Plans");
     await repo.recordUserInput("in-1", "chat-1", text("Plan a trip"));

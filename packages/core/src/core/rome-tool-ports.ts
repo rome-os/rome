@@ -79,15 +79,8 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   // model-facing catalog and the execution gate derive from it, so they can't
   // disagree. It's consulted per request, so an action installed
   // mid-conversation by `system:app_management` is callable in the same session.
-  // What the session's place withholds comes off after "*" resolves, so a
-  // wildcard grant cannot bring a withheld action back.
-  const permittedActions = (turn: TurnFacts): Action[] => {
-    const granted = actionRegistry.getForAgent([...turn.actions]);
-    const withheld = turn.withheldActions ?? [];
-    if (withheld.length === 0) return granted;
-    const names = new Set(withheld.map((name) => actionRegistry.get(name)?.config.name ?? name));
-    return granted.filter((action) => !names.has(action.config.name));
-  };
+  const permittedActions = (turn: TurnFacts): Action[] =>
+    actionRegistry.getForAgent([...turn.actions]);
   const findPermittedAction = (turn: TurnFacts, name: string): Action | undefined => {
     const requestedAction = actionRegistry.get(name);
     if (!requestedAction) throw new Error(`Unknown action: ${name}`);
@@ -145,10 +138,12 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       turn.inTurn(() =>
         asTurnActor(turn, async () => {
           const ownerKey = await dashboardChatOwner(deps.webchatRepo, turn.threadContext());
-          // A check names only a task chat of the owner whose chat schedules it.
+          // A check names only a task chat of the owner whose dashboard chat
+          // schedules it. A chat on a connection is every member's, as its
+          // task list is, so a check there names any task chat.
           if (wakeUp.chatId) {
             const owner = (await deps.taskOwner?.(wakeUp.chatId)) ?? null;
-            if (owner === null || owner !== (ownerKey ?? "guardian")) {
+            if (owner === null || (ownerKey !== undefined && owner !== ownerKey)) {
               throw new Error(`No task chat ${wakeUp.chatId}. Use chat_list to find it.`);
             }
           }

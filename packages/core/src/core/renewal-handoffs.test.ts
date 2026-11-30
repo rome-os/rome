@@ -58,6 +58,21 @@ describe("recentMessagesOf with two writers", () => {
   });
 });
 
+describe("recentMessagesOf in a chat on a connection", () => {
+  it("names each sender as the agent reads them there, never the guardian for everyone", () => {
+    const rows = [
+      { ...row("user", "Book dinner", "t1"), who: "Ana Lopez, member" },
+      row("assistant", "Done", "t1"),
+      { ...row("notification", "lol", "t2"), who: "not a member" },
+    ];
+    expect(recentMessagesOf(rows).map((m) => m.senderName)).toEqual([
+      "Ana Lopez, member",
+      "You",
+      "not a member",
+    ]);
+  });
+});
+
 describe("createRenewalHandoffs", () => {
   it("reads the open tasks and recent messages a successor's first turn shows", async () => {
     const handoffs = createRenewalHandoffs({

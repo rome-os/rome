@@ -159,7 +159,7 @@ describe("AgentSessionBridge on a connected chat", () => {
           },
         };
       },
-      (agentName, channel) => agentName === "core:concierge" && channel !== "webchat",
+      (agentName) => agentName === "core:concierge",
     ).attach(
       new IpcRpc(createChildProcessTransport(child as unknown as ChildProcess), "main"),
       child as unknown as ChildProcess,

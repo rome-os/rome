@@ -204,6 +204,20 @@ describe("romeToolPorts defer for a task chat", () => {
     }
     expect(run).not.toHaveBeenCalled();
   });
+
+  it("schedules a check from a chat on a connection for any member's task there", async () => {
+    const { defer, run } = ports(undefined, async (id) =>
+      id === "theirs" ? "visitor:acct-ann" : null,
+    );
+    const there = turn({
+      agentName: "core:concierge",
+      continuityKey: "discord_app:900",
+      threadContext: () => ({ channel: "discord_app", threadId: "900" }),
+    });
+    await defer.schedule(there, wake("theirs"));
+    expect(run).toHaveBeenCalledWith("system:create_routine", expect.anything(), expect.anything());
+    await expect(defer.schedule(there, wake("nope"))).rejects.toThrow("No task chat nope");
+  });
 });
 
 describe("romeToolPorts sessionTools", () => {

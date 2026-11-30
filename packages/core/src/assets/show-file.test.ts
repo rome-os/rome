@@ -93,6 +93,26 @@ describe("showing a local file", () => {
       expect(data.markdown).toBe(`${label}(${data.url})`);
     });
 
+    it("links by the dashboard's public address from a chat on a connection, where a path opens nowhere", async () => {
+      rs.stubEnv("PANTHEON_INSTANCE_ORIGIN", "https://ray.romeos.test");
+      const path = write(join(projects, "default", "chart.png"), "png-bytes");
+      const result = await engine.run(
+        "core:show_file",
+        { path },
+        { channelContext: { channel: "discord_app", threadId: "900" } },
+      );
+      const data = (result as { data: { url: string; markdown: string } }).data;
+      expect(data.url).toMatch(/^https:\/\/ray\.romeos\.test\/api\/assets\/[0-9a-f]{32}\.png$/);
+      expect(data.markdown).toBe(`![chart.png](${data.url})`);
+      // The dashboard keeps the path.
+      const here = await engine.run(
+        "core:show_file",
+        { path },
+        { channelContext: { channel: "webchat", threadId: "chat-1" } },
+      );
+      expect((here as { data: { url: string } }).data.url).toMatch(/^\/api\/assets\//);
+    });
+
     it("escapes brackets in the label", async () => {
       const result = await show(write(join(projects, "default", "a[1](x).png")));
       const data = (result as { data: { markdown: string } }).data;

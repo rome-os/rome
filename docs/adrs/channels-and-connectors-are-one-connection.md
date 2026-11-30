@@ -196,3 +196,11 @@ Rome's Slack app is Slack's only chat connection. Rome does not offer `slack_bot
 ## Amendment (2026-11-21): the Slack sign-in connection is removed
 
 Rome's Slack app is Rome's only connection to Slack. Rome does not offer `slack`, the Rome Cloud OAuth connection that acted in a workspace with the guardian's own Slack tokens. An agent acts on Slack through the app, which keeps its token to itself. A stored `slack` Connection stays in the store, as a stored `slack_bot` one does in the amendment above: its Connection and its grant, which holds the guardian's tokens, are kept, boot skips it with a warning, and nothing lists it, starts or renews it, or counts it as Slack being connected. The token file an older build wrote for the sign-in, `/run/rome/slack-oauth-token` or the path `ROME_SLACK_TOKEN_FILE` names, stays too, and nothing reads it. The tokens are not revoked at Slack: the guardian revokes them there.
+
+## Amendment (2026-11-30): the Concierge on a connection is the same Concierge
+
+The Concierge on a connection has the same instructions, tools and actions as on the dashboard. It speaks through `say`, follows things, sets checks with `defer` and renews with a handoff. Only where a message goes differs: `say` sends it to the platform, a follow, a check and a task started there report to that chat, and a tool that needs a card answers that this chat shows none, so the Concierge says it in words. A renewal's replay names each sender there as the Concierge reads them on that platform, not as the guardian. This replaces the 2026-11-20 amendment's second paragraph.
+
+### Alternatives
+
+- **Keep instructions of its own on a connection.** Rejected by the guardian: two prompts drift apart, and one agent should have one setup.

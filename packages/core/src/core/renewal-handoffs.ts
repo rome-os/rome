@@ -80,6 +80,9 @@ export interface ChatRow {
   createdAt: Date;
   /** The person who wrote it, when that is known. */
   actor?: SessionActor;
+  /** Who said it from their account in a chat on a connection, as the agent
+   *  reads a sender there, such as "Ana Lopez, member" or "not a member". */
+  who?: string;
 }
 
 /** One page of a chat's rows, and where the next older page starts. */
@@ -118,7 +121,8 @@ export function recentMessagesOf(rows: readonly ChatRow[], exceptTurnId?: string
   return rows.flatMap((row) => {
     const email = memberEmail(row.actor);
     const senderName =
-      email === undefined ? SENDER[row.role] : email ? `Visitor (${email})` : "Visitor";
+      row.who ??
+      (email === undefined ? SENDER[row.role] : email ? `Visitor (${email})` : "Visitor");
     if (!senderName || (exceptTurnId && row.turnId === exceptTurnId)) return [];
     const text = messageContentText(row.content);
     return text
