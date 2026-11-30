@@ -90,7 +90,6 @@ afterEach(() => {
 
 describe("Recent apps on the rail", () => {
   it.each([
-    "inbox",
     "showcases",
     "skills",
   ])("renders %s like a page in pins, recents and overflow", async (id) => {

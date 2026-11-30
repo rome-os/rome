@@ -16,8 +16,6 @@ export interface ChannelMessageHooksOptions {
   /** What every app's hook is created with. */
   /** The SDK's hook deps, and the wake gate the SDK does not describe yet. */
   deps: ChannelMessageHookDeps & { wakeGateFor: WakeGateFor };
-  /** Whether an app's hook may load now. Absent, every app's may. */
-  mayLoad?: (appId: string) => boolean;
   /** An app's hook failed to load or to register, and is not live. */
   onFailed: (appId: string, error: string) => void;
   /** An app's hook loaded and registered. */
@@ -171,14 +169,11 @@ export class ChannelMessageHooks {
     }
   }
 
-  /** Each app's `channel-message` hook that may load now. */
+  /** Each app's `channel-message` hook. */
   private artifacts(): ArtifactRef[] {
     return this.options.catalog
       .listArtifacts("hook")
-      .filter(
-        (artifact) =>
-          artifact.publicName === HOOK_NAME && (this.options.mayLoad?.(artifact.ownerId) ?? true),
-      );
+      .filter((artifact) => artifact.publicName === HOOK_NAME);
   }
 
   private async open(artifact: ArtifactRef): Promise<void> {

@@ -2431,10 +2431,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   };
 
   /**
-   * WebChat bypasses message_handler (which is for non-WebChat
-   * channels — Telegram/WhatsApp/Discord). The route assembles the
-   * system-prompt suffix inline. Mirrors the guardian path of
-   * `inbox/buildMessageContext` since WebChat is guardian-only.
+   * WebChat is not a connection, so `answerMessage` never answers it. The
+   * route assembles the system-prompt suffix inline. Mirrors
+   * `buildMessageContext` in chats/answering/answer.ts.
    *
    * Only the STABLE Guardian profile lives here (it's identical across every
    * session, so it stays in the cacheable system prefix). The per-thread,

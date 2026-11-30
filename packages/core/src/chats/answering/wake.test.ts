@@ -1,5 +1,5 @@
 /**
- * Pins what Inbox does with the wake gate's answer, and that the agent's reply
+ * Pins what Rome does with the wake gate's answer, and that the agent's reply
  * goes out. One row is one case: change a row only when the behavior is meant
  * to change.
  *
@@ -8,8 +8,6 @@
  */
 import { describe, expect, it, rs } from "@rstest/core";
 import type {
-  ActionConfig,
-  ActionEngineLike,
   AgentMessage,
   AgentRunnerInterface,
   Channel,
@@ -20,29 +18,24 @@ import type {
   RunParams,
   SaidInboundEvent,
 } from "@rome-os/app-runtime";
-import type { WakeGate } from "./actions/message-handler/index.js";
-import { createAction } from "./actions/message-handler/index.js";
-import { ChannelMessageHook } from "./hooks/channel-message/index.js";
-
-const actionConfig: ActionConfig = {
-  name: "inbox:message_handler",
-  type: "system",
-  description: "Handle incoming messages",
-  complexity: "moderate",
-  speed: "moderate",
-  reliability: "high",
-  sideEffects: "write",
-};
+import type { WakeGate } from "../../participation/wake-gate/index.js";
+import {
+  type AnswerDeps,
+  type AnswerOutcome,
+  type AnswerRequest,
+  answerMessage,
+} from "./answer.js";
+import { ConnectionMessages } from "./listener.js";
 
 interface Setup {
   /** What Core's wake gate answers, `wake` when absent. */
   wake?: ReturnType<WakeGate>;
-  /** The hook's decision passed on with the message, so Inbox asks no gate. */
+  /** The listener's decision passed on with the message, so no gate is asked again. */
   decidedByHook?: "wake";
   /** What each agent answers, in the order they run. */
   answers?: AgentMessage[][];
-  /** The host recorded the message before Inbox heard it, as it does when it
-   *  hands the hook `messagesSaid`. */
+  /** The message is on record before it is answered, as every message Rome
+   *  hears through `messagesSaid` is. */
   recorded?: boolean;
   /** Where the message was said: a direct message, or a group (the default). */
   threadType?: "private" | "group";
@@ -52,7 +45,7 @@ function result(content: string): AgentMessage {
   return { type: "result", content };
 }
 
-/** Runs one message through `inbox:message_handler` and reports what it did. */
+/** Answers one message and reports what was done with it. */
 async function handle(setup: Setup) {
   const runs: RunParams[] = [];
   const answers = setup.answers ?? [];
@@ -70,7 +63,7 @@ async function handle(setup: Setup) {
   const sent: Record<string, unknown>[] = [];
   const wakeRequests: Parameters<WakeGate>[] = [];
 
-  const action = createAction(actionConfig, {
+  const deps = {
     agentRunner,
     wakeGateFor:
       async () =>
@@ -78,28 +71,23 @@ async function handle(setup: Setup) {
         wakeRequests.push(request);
         return setup.wake ?? "wake";
       },
-    appContext: {
-      repositories: {
-        chats: {
-          ensureChannelChat: async () => ({ id: "chat-1", agentName: null }),
-          addMessage: async (message: { role: string }) => {
-            stored.push(message);
-            return { inserted: true };
-          },
-          promoteMessageToUser: async (_chatId: string, messageId: string) => {
-            promoted.push(messageId);
-          },
-        },
+    chats: {
+      ensureChannelChat: async () => ({ id: "chat-1", agentName: null }),
+      addMessage: async (message: { role: string }) => {
+        stored.push(message);
+        return { inserted: true };
       },
-      runAction: async (_name: string, args: Record<string, unknown>) => {
-        sent.push(args);
-        return { status: "ok" };
+      promoteMessageToUser: async (_chatId: string, messageId: string) => {
+        promoted.push(messageId);
       },
     },
+    send: async (input: Record<string, unknown>) => {
+      sent.push(input);
+    },
     resolveProfilePath: (filePath: string) => `/nonexistent/${filePath}`,
-  } as unknown as Parameters<typeof createAction>[1]);
+  } as unknown as AnswerDeps;
 
-  const outcome = await action.execute({
+  const outcome = await answerMessage(deps, {
     connectionId: "connection:telegram",
     channel: "telegram",
     channelUserId: "user-1",
@@ -120,14 +108,14 @@ type Wake = "woke" | "quiet" | "blocked";
 
 /** The wake decision as a caller sees it: which agent ran first, if any. */
 function wakeOf(handled: Awaited<ReturnType<typeof handle>>): Wake {
-  const data = handled.outcome.data as { action?: string } | undefined;
-  if (data?.action === "blocked") return "blocked";
-  if (data?.action === "ignored_by_reply_settings") return "quiet";
+  const data: AnswerOutcome = handled.outcome;
+  if (data.action === "blocked") return "blocked";
+  if (data.action === "ignored_by_reply_settings") return "quiet";
   if (handled.runs[0]?.agentName === "main") return "woke";
   throw new Error(`unexpected handler outcome: ${JSON.stringify(handled.outcome)}`);
 }
 
-describe("wake: what Inbox does with the wake gate's answer", () => {
+describe("wake: what Rome does with the wake gate's answer", () => {
   it.each([
     { wake: "wake", outcome: "woke" },
     { wake: "quiet", outcome: "quiet" },
@@ -147,7 +135,7 @@ describe("wake: what Inbox does with the wake gate's answer", () => {
     expect(blocked.stored).toEqual([]);
   });
 
-  it("on a message the host recorded, makes it the turn's prompt only when it wakes the agent", async () => {
+  it("on a message already on record, makes it the turn's prompt only when it wakes the agent", async () => {
     const woke = await handle({ wake: "wake", recorded: true });
     const quiet = await handle({ wake: "quiet", recorded: true });
     const blocked = await handle({ wake: "block", recorded: true });
@@ -176,7 +164,7 @@ describe("wake: what Inbox does with the wake gate's answer", () => {
     ]);
   });
 
-  it("takes the hook's decision without asking the gate again", async () => {
+  it("takes the listener's decision without asking the gate again", async () => {
     const woke = await handle({ wake: "block", decidedByHook: "wake" });
 
     expect(wakeOf(woke)).toBe("woke");
@@ -188,7 +176,7 @@ describe("send: the agent's reply", () => {
   it("goes out as it is, with no other agent", async () => {
     const handled = await handle({ answers: [[result("Hi")]] });
 
-    expect(handled.outcome.data).toEqual({ action: "sent", response: "Hi" });
+    expect(handled.outcome).toEqual({ action: "sent", response: "Hi" });
     expect(handled.runs.map((run) => run.agentName)).toEqual(["main"]);
     expect(handled.sent).toEqual([expect.objectContaining({ text: "Hi", threadId: "chat-1" })]);
   });
@@ -196,13 +184,13 @@ describe("send: the agent's reply", () => {
   it("sends nothing when the agent says nothing", async () => {
     const handled = await handle({});
 
-    expect(handled.outcome.data).toMatchObject({ action: "no_response" });
+    expect(handled.outcome).toMatchObject({ action: "no_response" });
     expect(handled.runs.map((run) => run.agentName)).toEqual(["main"]);
     expect(handled.sent).toEqual([]);
   });
 });
 
-describe("wake: in the hook", () => {
+describe("wake: in the listener", () => {
   async function hear(options: {
     enabled: boolean;
     accountAgent: string | null | undefined;
@@ -211,7 +199,9 @@ describe("wake: in the hook", () => {
      *  whatever an enabled chat hears, as core's gate does. */
     gate?: ReturnType<WakeGate>;
   }) {
-    const run = rs.fn(async () => ({ status: "ok" as const }));
+    const answer = rs.fn(
+      async (_request: AnswerRequest): Promise<AnswerOutcome> => ({ action: "no_response" }),
+    );
     const typing = rs.fn(async () => null);
     const download = rs.fn(async () => []);
     let handler: ((event: InboundEvent) => Promise<void>) | undefined;
@@ -227,7 +217,7 @@ describe("wake: in the hook", () => {
       name: "telegram",
       send: { send: async () => ({}), activity: { begin: typing } },
       inbound: {
-        subscribe: (h) => {
+        subscribe: (h: (event: InboundEvent) => Promise<void>) => {
           handler = h;
           return () => {};
         },
@@ -240,18 +230,16 @@ describe("wake: in the hook", () => {
         overrides: {},
       }),
     } as unknown as ChatSettingsControl;
-    const hook = new ChannelMessageHook(
-      { run } as unknown as ActionEngineLike,
+    const listener = new ConnectionMessages({
+      answer,
       chatSettings,
-      async () => ({ status: "stop_requested" as const, turnId: "turn-1" }),
-      [channel],
-      {
-        accountAgentOf: () => options.accountAgent,
-        ...(options.recorded ? { messagesSaid } : {}),
-        wakeGateFor: async () => () => options.gate ?? (options.enabled ? "wake" : "quiet"),
-      },
-    );
-    await hook.register();
+      chatStop: async () => ({ status: "stop_requested" as const, turnId: "turn-1" }),
+      channels: [channel],
+      accountAgentOf: () => options.accountAgent,
+      ...(options.recorded ? { messagesSaid } : {}),
+      wakeGateFor: async () => () => options.gate ?? (options.enabled ? "wake" : "quiet"),
+    });
+    await listener.register();
     const event: InboundEvent = {
       kind: "message",
       ref: { connectionId: "connection:telegram", chatId: "chat-1" as ChatId },
@@ -277,9 +265,9 @@ describe("wake: in the hook", () => {
       await handler?.(event);
     }
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const args = run.mock.calls[0]?.[1] as { wake?: string } | undefined;
+    const args = answer.mock.calls[0]?.[0];
     return {
-      heard: run.mock.calls.length > 0 ? "handled" : "quiet",
+      heard: answer.mock.calls.length > 0 ? "handled" : "quiet",
       wake: args?.wake,
       typing: typing.mock.calls.length > 0,
     };
@@ -288,7 +276,7 @@ describe("wake: in the hook", () => {
   it.each(
     [
       { enabled: true, agent: "main", accountAgent: "main", heard: "handled" },
-      // A host that predates accounts names no agent, and answers the connection.
+      // A message whose account names no agent is answered by main.
       { enabled: true, agent: "not named", accountAgent: undefined, heard: "handled" },
       { enabled: false, agent: "main", accountAgent: "main", heard: "quiet" },
       // An account whose agent was unlinked answers nothing.
@@ -306,7 +294,7 @@ describe("wake: in the hook", () => {
     expect(result.heard).toBe(heard);
   });
 
-  // The hook asks the gate for a recorded message, so a message that wakes
+  // The listener asks the gate for a recorded message, so a message that wakes
   // nobody shows no typing.
   it.each([
     { gate: "wake", heard: "handled", wake: "wake", typing: true },

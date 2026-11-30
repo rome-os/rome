@@ -24,7 +24,7 @@ A channel is its name plus four ports: `send`, `inbound`, `accounts` and `messag
 
   The adapter checks all of this itself, before its first request to the platform, so a caller needs no guard of its own. When `text` says anything it is what goes out, in place of the text parts. One suite ([`send-contract.test.ts`](../../packages/core/src/test/send-contract.test.ts)) runs every adapter through the same cases. A new adapter joins it.
 
-  A refusal is never swallowed. An agent's reply that cannot quote the message it answers fails. Where the inbox added the quote itself, it sends the answer again without one. A refusal that fails an app's `runAction` carries its reason as `ActionInvocationError.refusal`.
+  A refusal is never swallowed. An agent's reply that cannot quote the message it answers fails. Where Rome added the quote to an agent's reply itself, it sends the answer again without one. A refusal that fails an app's `runAction` carries its reason as `ActionInvocationError.refusal`.
 - An inbound event carries its chat's `ChatRef`, the address that chat settings and stop take, so a subscriber does not track what backs the channel.
 - An inbound event's message is a `ChannelMessage`, the record `messages` answers: it names the channel and says it came inbound.
 - Inbound is live and at most once. Nothing is acknowledged or replayed, and a subscriber catches up by reading `messages`.
@@ -78,7 +78,7 @@ An agent's reply reaches a chat on an external platform, such as Telegram, Disco
 
 ### Invariants
 
-- The app that ran a reply sends it, through the channel's `send` port, and records it as the turn's answer. A send waits on nothing but the platform.
+- Whoever ran a reply, Rome or an app, sends it through the channel's `send` port, and records it as the turn's answer. A send waits on nothing but the platform.
 - The apps SDK keeps `RunParams.streamReply` and `TurnEndEvent.replyDelivery` so existing apps still build. Both are deprecated: the host ignores `streamReply` and never sets `replyDelivery`.
 - Dashboard chats are Rome's own and still show a reply as it is written. They never went through a connection.
 
@@ -93,7 +93,7 @@ Each of Rome's accounts has the [agent](../concepts/agents.md) its kind of conne
 - An account of a kind that takes an agent starts fresh when it connects. It never takes over a released channel, its own earlier one included, so it inherits no history. Any other service's next account takes back the service's released channel, since apps address that service's one channel by its name.
 - A connected account is keyed by its account, the platform and the platform's own id, and outlives its connection. Connecting the same account again makes a new connection that finds it.
 - A chat's own agent choice, set for a group or channel before account agents existed, still answers there and wins over the account's agent. A private chat follows the account's agent. Every other chat is answered by the account's agent. Per-chat choices are legacy and are removed in a later phase. The sessions explorer labels, filters, searches and counts these chats by the agent that answers. Agent sessions are kept per agent.
-- Rome listens to every account. The account's agent is read by connection id. Each inbound message names the account it arrived on, and the channel-message hook asks for that account's agent. A message on an account whose grant has not reported it names none, and the hook asks by its channel, which answers for the connection behind it. 
+- Rome listens to every account. The account's agent is read by connection id. Each inbound message names the account it arrived on, and Rome asks for that account's agent before it answers ([`chats/answering`](../../packages/core/src/chats/answering/listener.ts)). A message on an account whose grant has not reported it names none, and Rome asks by its channel, which answers for the connection behind it. 
 - A Discord or Feishu chat switched off is not heard either: nothing of it is recorded, except a stop said to Rome's account. An account code said there is still voided, in silence. In a chat switched on, the connection hands over every message it receives as the platform's facts: whom it mentions, who said the message it replies to, who started its thread, and whether another bot sent it (false for a webhook linked to a person). It drops none of them for the reply rule, a bot, or a mention of someone else, and never works out whom a message addresses. Whom it addresses is worked out for the account that received it, at the one point where it becomes what apps receive ([`addressing`](../domains/participation.md#addressed), `fromBot`, `mentionsOthers`). Whether one wakes the agent is the [wake gate's](../domains/participation.md#wake-gate) call.
 - A message two of Rome's accounts hear is recorded once, and raises `MessageSaid` once for each of them, with how it addressed that account. Each account's wake is decided on its own settings, so an account that keeps a message quiet never keeps it from another. A redelivery to an account that heard the message already raises nothing. Which accounts heard a message is kept for ten minutes in the process, so an account that first hears a message after a restart raises nothing for it ([`inbound-recording.ts`](../../packages/core/src/connections/inbound-recording.ts)).
 - An account whose agent is not loaded is still listened to, and answers nothing, overrides included. Rome logs a warning once per connection.
@@ -141,7 +141,7 @@ LinkedIn replies use the shared [send to an account](../concepts/messaging.md#se
 
 ## Unknown senders
 
-Every channel delivers every sender. Rome never asks a sender to pair or to do anything else to be heard. A message is recorded whoever sent it, and reaches the inbox only when its sender is let in ([Entry](../domains/participation.md#entry)).
+Every channel delivers every sender. Rome never asks a sender to pair or to do anything else to be heard. A message is recorded whoever sent it, and reaches the agent only when its sender is let in ([Entry](../domains/participation.md#entry)).
 
 ### Invariants
 

@@ -3,8 +3,8 @@ import { type StoredRoot, walkToRoot } from "../agent/index.js";
 
 // Builds and reads channelThreadKeys. Each builder serializes to the exact
 // string stored in `sessions.channel_thread_key`, so existing rows keep
-// resolving. The inbox app still spells messaging-channel keys, and rows of a
-// past release hold sentinel keys.
+// resolving. The message answer (chats/answering) still spells
+// messaging-channel keys, and rows of a past release hold sentinel keys.
 
 const WEBCHAT_KEY_PREFIX = "webchat:";
 

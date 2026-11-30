@@ -403,7 +403,7 @@ function connectionInbound(backing: Backing): ChannelInbound {
     deps.listening?.listens(connection.id) ?? true;
 
   // Admission runs whether or not anyone subscribes yet: the Agents channel
-  // links an agent to the guardian even before the inbox hears it. A channel that is
+  // links an agent to the guardian even before Rome listens to it. A channel that is
   // not listened to hears nothing, so not even admission runs: its talker
   // stays up for sending, and what it delivers reaches no handler.
   const attach = (connection: Connection): void => {

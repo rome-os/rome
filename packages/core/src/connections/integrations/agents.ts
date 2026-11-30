@@ -238,7 +238,7 @@ export function createAgentsTalker(client: AgentMessagingClient): Talker {
           }
         }
         // Delivery is at most once, as for every channel; a repeat after a
-        // failed acknowledgement keeps its messageId and the inbox drops it.
+        // failed acknowledgement keeps its messageId and Rome drops it.
         await client.acknowledge(messages.map((message) => message.messageId));
         failures = 0;
         if (messages.length >= POLL_PAGE_SIZE) delay = 0;

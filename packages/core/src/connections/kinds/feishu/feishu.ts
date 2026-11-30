@@ -333,8 +333,8 @@ export class FeishuAdapter {
     }
 
     const name = await chatName;
-    // The group's agent is not stamped on the message. The inbox reads it
-    // from the conversation settings.
+    // The group's agent is not stamped on the message. Rome's message
+    // answer reads it from the chat settings.
     // The bot's own id, which its mentions name. Before the SDK knows it, a
     // mention of the bot still names the bot, by this stand-in.
     const me = this.channel.botIdentity?.openId ?? UNKNOWN_BOT;

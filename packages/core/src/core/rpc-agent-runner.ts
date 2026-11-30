@@ -54,7 +54,7 @@ export class RpcAgentRunner implements AgentRunnerInterface {
    * Capability check, bridged to main via worker RPC. The worker has no local
    * `AgentLoader` / `ActionRegistry`, so this asks main whether the agent's
    * allow-list resolves the action. A transport failure throws — callers that
-   * prefer leniency catch and decide locally (the inbox cue treats a thrown or
+   * prefer leniency catch and decide locally (a cue treats a thrown or
    * absent answer as "cannot", which is the safe default for guidance).
    */
   async hasAction(agentName: string, actionName: string): Promise<boolean> {

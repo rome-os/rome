@@ -13,7 +13,6 @@ export const ALWAYS_REQUIRED_APPS = [
   "system",
   "assistant",
   "coding",
-  "inbox",
   "browser-automation",
   "connector",
   // Guardian-facing skills surface: browse/invoke + import/generate.

@@ -719,8 +719,8 @@ export async function buildConciergeTools(
   };
 
   // Says `text` in this chat on a connection. Answers the platform's key.
-  // The turn's first message quotes the message it answers, as the inbox
-  // quoted every reply.
+  // The turn's first message quotes the message it answers, as Rome's
+  // answer quotes every reply.
   const sayOnConnection = async (text: string, replyTo: string | undefined) => {
     const { chatId, turnId } = currentTurn();
     const chat = await service.connectionChat(chatId);

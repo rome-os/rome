@@ -1,11 +1,10 @@
 // A burst of messages from more chats than Rome has action workers, through
-// the Inbox app's channel-message hook and the real action engine: each
-// message waits for a worker and is answered once, rather than failing.
+// Rome's connection message listener and the real action engine: each message
+// waits for a worker and is answered once, rather than failing.
 
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import type {
-  ActionEngineLike,
   Channel,
   ChatId,
   ChatSettingsControl,
@@ -13,10 +12,15 @@ import type {
   InboundEvent,
 } from "@rome-os/app-runtime";
 import { describe, expect, it, rs } from "@rstest/core";
-import { ChannelMessageHook } from "../../../../rome_apps/inbox/src/hooks/channel-message/index.js";
 import { ActionEngine } from "../apps/actions/engine.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import type { ActionResult } from "../apps/actions/types.js";
+import {
+  ANSWER_MESSAGE_ACTION,
+  answerArgs,
+  answerRunContext,
+} from "../chats/answering/answer-action.js";
+import { ConnectionMessages } from "../chats/answering/listener.js";
 import { createActionEngineRepos } from "./db.js";
 import { buildAction } from "./kit/index.js";
 
@@ -44,7 +48,7 @@ class SlowWorker extends EventEmitter {
       this.connected = false;
       this.exitCode = 0;
       queueMicrotask(() => this.emit("exit", 0, null));
-    } else if (sent.actionName === "inbox:message_handler" && sent.args) {
+    } else if (sent.actionName === ANSWER_MESSAGE_ACTION && sent.args) {
       this.runs.push({ messageId: sent.args.messageId });
       this.pending += 1;
       inFlight.now += 1;
@@ -87,11 +91,11 @@ function snapshot(connectionId: string, chatId: ChatId) {
   };
 }
 
-describe("Inbox when every action worker is busy", () => {
+describe("Answering connection messages when every action worker is busy", () => {
   it(`answers each of ${CHATS} direct messages from distinct chats once, at ${MAX_WORKERS} workers`, async () => {
     const workers: SlowWorker[] = [];
     const registry = new ActionRegistryImpl();
-    registry.register(buildAction("inbox:message_handler"));
+    registry.register(buildAction(ANSWER_MESSAGE_ACTION));
     const engine = new ActionEngine(registry, createActionEngineRepos(), {
       processRole: "main",
       workerWarmPoolSize: 0,
@@ -106,19 +110,17 @@ describe("Inbox when every action worker is busy", () => {
     });
 
     const settled: Array<ActionResult | Error> = [];
-    const actionEngine: ActionEngineLike = {
-      run: (name, args, context) =>
-        engine.run(name, args, context).then(
-          (result) => {
-            settled.push(result);
-            return result;
-          },
-          (error: Error) => {
-            settled.push(error);
-            throw error;
-          },
-        ),
-    };
+    const answer = (request: Parameters<typeof answerArgs>[0]) =>
+      engine.run(ANSWER_MESSAGE_ACTION, answerArgs(request), answerRunContext(request)).then(
+        (result) => {
+          settled.push(result);
+          return result;
+        },
+        (error: Error) => {
+          settled.push(error);
+          throw error;
+        },
+      );
 
     let handler: ((event: InboundEvent) => Promise<void>) | undefined;
     const channel: Channel = {
@@ -137,8 +139,13 @@ describe("Inbox when every action worker is busy", () => {
         snapshot(connectionId, chatId),
     } as unknown as ChatSettingsControl;
     const chatStop: ChatStopHandler = async () => ({ status: "stop_requested", turnId: "t" });
-    const hook = new ChannelMessageHook(actionEngine, chatSettings, chatStop, [channel], {});
-    await hook.register();
+    const listener = new ConnectionMessages({
+      answer,
+      chatSettings,
+      chatStop,
+      channels: [channel],
+    });
+    await listener.register();
 
     // The whole backlog drains at once, one message in each chat.
     const delivered = Array.from({ length: CHATS }, (_, i) =>

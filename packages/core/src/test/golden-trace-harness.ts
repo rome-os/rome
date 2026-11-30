@@ -155,9 +155,9 @@ export async function buildGoldenTraceRig(options: GoldenTraceOptions): Promise<
   const handled = new Map<string, () => void>();
 
   // Subscribe the test's hook handler: drive the agent runner for the
-  // configured `agentName`. This takes the place of the real inbox-app
-  // channel-message hook (which has heavy deps — policy engine, person
-  // repo, etc.) and keeps the rig focused on the trace shape.
+  // configured `agentName`. This takes the place of core's
+  // `ConnectionMessages` listener, which needs chats, settings and the wake
+  // gate, and keeps the rig focused on the trace shape.
   for (const channel of channels) {
     channel.inbound?.subscribe(async ({ message }) => {
       try {

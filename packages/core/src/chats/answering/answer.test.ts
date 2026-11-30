@@ -2,29 +2,16 @@ import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type {
-  ActionConfig,
-  AgentMessage,
-  AgentRunnerInterface,
-  RunParams,
-} from "@rome-os/app-runtime";
+import type { AgentMessage, AgentRunnerInterface, RunParams } from "@rome-os/app-runtime";
 import { ActionInvocationError } from "@rome-os/app-runtime";
 import {
+  type AnswerDeps,
+  type AnswerRequest,
+  answerMessage,
   appendAttachmentPathsToPrompt,
   buildMessageContext,
-  createAction as createMessageHandlerAction,
   sendAnswer,
-} from "./index.js";
-
-const actionConfig: ActionConfig = {
-  name: "inbox:message_handler",
-  type: "system",
-  description: "Handle incoming messages",
-  complexity: "moderate",
-  speed: "moderate",
-  reliability: "high",
-  sideEffects: "write",
-};
+} from "./answer.js";
 
 function createTempProfile(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "message-handler-test-"));
@@ -63,23 +50,16 @@ function createMockAgentRunner(
   };
 }
 
-function createAction(
-  config: ActionConfig,
-  deps: Parameters<typeof createMessageHandlerAction>[1],
-) {
-  const action = createMessageHandlerAction(config, deps);
-  return {
-    ...action,
-    execute(args: Record<string, unknown>) {
-      return action.execute({
-        connectionId: `connection:${String(args.channel)}`,
-        ...args,
-      });
-    },
-  };
+/** Answers `request` as the listener would hand it on, on the connection its
+ *  channel names. */
+function answer(deps: AnswerDeps, request: Record<string, unknown>) {
+  return answerMessage(deps, {
+    connectionId: `connection:${String(request.channel)}`,
+    ...request,
+  } as AnswerRequest);
 }
 
-function createMessageHandlerDeps(
+function createAnswerDeps(
   overrides: {
     agentResponses?: AgentMessage[][];
     knownAgents?: string[];
@@ -116,46 +96,24 @@ function createMessageHandlerDeps(
       wake.asked.push({ message });
       return wake.answer;
     }),
-    appContext: {
-      app: { id: "inbox", version: "0.1.0", description: "Inbox" },
-      controller: {},
-      db: {} as never,
-      log: {} as never,
-      repositories: {
-        settings: {
-          get: rs.fn(async () => null),
-          set: rs.fn(async () => undefined),
-        },
-        chats: conversations,
-      },
-      runAction: rs.fn(async (_name: string, args: Record<string, unknown>) => {
-        sentMessages.push(args);
-        return { status: "ok" };
-      }),
-      listRoutines: rs.fn(async () => []),
-    },
+    chats: conversations,
+    send: rs.fn(async (input: Record<string, unknown>) => {
+      sentMessages.push(input);
+    }),
     resolveProfilePath: (filePath: string) => filePath,
-  } as unknown as Parameters<typeof createAction>[1];
+  } as unknown as AnswerDeps;
 
   return { deps, agentRunner, sentMessages, conversations, wake };
 }
 
 describe("buildMessageContext", () => {
-  beforeEach(() => {
-    rs.clearAllMocks();
-  });
-
-  it("loads the guardian's profile and no sender's notes, whoever sends the message", () => {
+  it("holds the guardian's profile and nothing about any sender", () => {
     const profileDir = createTempProfile({
       "memory/relationship/GUARDIAN.md": "# Guardian Profile\n\nName: Test Guardian",
       "memory/relationship/alice.md": "# Alice\n\nLikes concise updates.",
     });
 
     const result = buildMessageContext({
-      channel: "telegram",
-      threadId: "thread-123",
-      channelUserId: "user-456",
-      displayName: "Alice",
       resolveProfilePath: (filePath: string) => join(profileDir, filePath),
     });
 
@@ -163,94 +121,15 @@ describe("buildMessageContext", () => {
     expect(result).toContain("Name: Test Guardian");
     // A group has many senders and this suffix is fixed when the session
     // opens, so a sender's notes reach the agent another way.
-    expect(result).not.toContain("## Sender info");
     expect(result).not.toContain("Likes concise updates.");
-    // Thread + project framing now lives in the `<thread_context>` block on the
-    // session's first user message (see @rome/core buildThreadContextBlock), not
-    // in this system-prompt suffix.
-    expect(result).not.toContain("## Thread context");
-    expect(result).not.toContain("thread id: thread-123");
   });
 
-  it("no longer embeds thread name / type (moved to the <thread_context> block)", () => {
-    const profileDir = createTempProfile({
-      "memory/relationship/GUARDIAN.md": "# Guardian Profile\n\nName: Test Guardian",
-    });
-
+  it("says the guardian's profile is unavailable when there is none", () => {
     const result = buildMessageContext({
-      channel: "telegram",
-      threadId: "thread-group-1",
-      threadName: "Dev Chat",
-      threadType: "group",
-      channelUserId: "user-456",
-      displayName: "Alice",
-      resolveProfilePath: (filePath: string) => join(profileDir, filePath),
+      resolveProfilePath: (filePath: string) => join(createTempProfile({}), filePath),
     });
 
-    expect(result).not.toContain("## Thread context");
-    expect(result).not.toContain("thread name: Dev Chat");
-    expect(result).not.toContain("is group chat: yes");
-  });
-
-  it("no longer embeds the Discord channel-control cue (moved to the turn's injector)", () => {
-    const profileDir = createTempProfile({
-      "memory/relationship/GUARDIAN.md": "# Guardian Profile\n\nName: Test Guardian",
-    });
-
-    const base = {
-      threadId: "thread-discord-1",
-      threadName: "pm-bot",
-      threadType: "group" as const,
-      channelUserId: "user-456",
-      displayName: "Guardian",
-      resolveProfilePath: (filePath: string) => join(profileDir, filePath),
-    };
-
-    // The cue is now appended in runTurnAndReply once the routed target
-    // agent is known, so buildMessageContext itself stays channel-agnostic.
-    const discord = buildMessageContext({ ...base, channel: "discord" });
-    expect(discord).not.toContain("## Discord channel control");
-
-    const telegram = buildMessageContext({ ...base, channel: "telegram" });
-    expect(telegram).not.toContain("## Discord channel control");
-  });
-
-  it("adds nothing about the guardian as a sender", () => {
-    const profileDir = createTempProfile({
-      "memory/relationship/GUARDIAN.md": "# Guardian Profile\n\nName: Test Guardian",
-    });
-
-    const result = buildMessageContext({
-      channel: "webchat",
-      threadId: "session-1",
-      channelUserId: "guardian",
-      displayName: "Guardian",
-      resolveProfilePath: (filePath: string) => join(profileDir, filePath),
-    });
-
-    expect(result).toContain("## Guardian");
-    expect(result).not.toContain("## Thread context");
-    expect(result).not.toContain("## Sender info");
-  });
-
-  it("no longer embeds the selected project (moved to the <thread_context> block)", () => {
-    const profileDir = createTempProfile({
-      "memory/relationship/GUARDIAN.md": "# Guardian Profile\n\nName: Test Guardian",
-    });
-
-    const result = buildMessageContext({
-      channel: "webchat",
-      threadId: "session-1",
-      channelUserId: "guardian",
-      displayName: "Guardian",
-      selectedProjectName: "alpha",
-      selectedProjectPath: "/home/rome/.rome/default/projects/alpha",
-      resolveProfilePath: (filePath: string) => join(profileDir, filePath),
-    });
-
-    expect(result).not.toContain("project name: alpha");
-    expect(result).not.toContain("## Project context");
-    expect(result).not.toContain("Current selected project");
+    expect(result).toContain("Guardian profile unavailable.");
   });
 });
 
@@ -285,12 +164,10 @@ describe("a message that wakes the agent", () => {
   });
 
   it("answers the guardian", async () => {
-    const { deps, agentRunner, sentMessages } = createMessageHandlerDeps({
+    const { deps, agentRunner, sentMessages } = createAnswerDeps({
       agentResponses: [[{ type: "result", content: "Sure." }]],
     });
-    const action = createAction(actionConfig, deps);
-
-    const result = await action.execute({
+    const result = await answer(deps, {
       channel: "telegram",
       channelUserId: "alice-tg",
       threadId: "thread-1",
@@ -300,7 +177,7 @@ describe("a message that wakes the agent", () => {
       messageId: "msg-1",
     });
 
-    expect(result).toEqual({ status: "ok", data: { action: "sent", response: "Sure." } });
+    expect(result).toEqual({ action: "sent", response: "Sure." });
     expect(agentRunner.calls).toHaveLength(1);
     expect(agentRunner.calls[0].prompt).toBe("Can you answer?");
     expect(sentMessages).toEqual([
@@ -317,11 +194,9 @@ describe("a message that wakes the agent", () => {
   });
 
   it("answers nothing the wake gate keeps quiet, whatever name the sender shows", async () => {
-    const { deps, agentRunner, sentMessages, wake } = createMessageHandlerDeps();
+    const { deps, agentRunner, sentMessages, wake } = createAnswerDeps();
     wake.answer = "quiet";
-    const action = createAction(actionConfig, deps);
-
-    const result = await action.execute({
+    const result = await answer(deps, {
       channel: "whatsapp",
       channelUserId: "15550100@s.whatsapp.net",
       threadId: "thread-1",
@@ -331,22 +206,17 @@ describe("a message that wakes the agent", () => {
       messageId: "msg-1",
     });
 
-    expect(result).toEqual({
-      status: "ok",
-      data: { action: "ignored_by_reply_settings" },
-    });
+    expect(result).toEqual({ action: "ignored_by_reply_settings" });
     expect(wake.asked).toHaveLength(1);
     expect(agentRunner.calls).toHaveLength(0);
     expect(sentMessages).toEqual([]);
   });
 
   it("passes provider reply context to the turn without persisting a synthetic message", async () => {
-    const { deps, agentRunner, conversations } = createMessageHandlerDeps({
+    const { deps, agentRunner, conversations } = createAnswerDeps({
       agentResponses: [[{ type: "result", content: "Sure." }]],
     });
-    const action = createAction(actionConfig, deps);
-
-    await action.execute({
+    await answer(deps, {
       channel: "wechat",
       channelUserId: "ray-wechat",
       threadId: "ray-wechat",
@@ -376,14 +246,12 @@ describe("a message that wakes the agent", () => {
   });
 
   it("deduplicates an inbound webhook before starting another agent turn", async () => {
-    const { deps, agentRunner, sentMessages } = createMessageHandlerDeps({
+    const { deps, agentRunner, sentMessages } = createAnswerDeps({
       conversations: {
         addMessage: rs.fn(async () => ({ inserted: false })),
       },
     });
-    const action = createAction(actionConfig, deps);
-
-    const result = await action.execute({
+    const result = await answer(deps, {
       channel: "telegram",
       channelUserId: "alice-tg",
       threadId: "thread-1",
@@ -393,21 +261,16 @@ describe("a message that wakes the agent", () => {
       messageId: "msg-1",
     });
 
-    expect(result).toEqual({
-      status: "ok",
-      data: { action: "duplicate", messageId: "msg-1" },
-    });
+    expect(result).toEqual({ action: "duplicate", messageId: "msg-1" });
     expect(agentRunner.calls).toEqual([]);
     expect(sentMessages).toEqual([]);
   });
 
   it("answers anyone else the same way, with no other agent", async () => {
-    const { deps, agentRunner, sentMessages } = createMessageHandlerDeps({
+    const { deps, agentRunner, sentMessages } = createAnswerDeps({
       agentResponses: [[{ type: "result", content: "Sure." }]],
     });
-    const action = createAction(actionConfig, deps);
-
-    const result = await action.execute({
+    const result = await answer(deps, {
       channel: "telegram",
       channelUserId: "casey-tg",
       threadId: "thread-1",
@@ -417,7 +280,7 @@ describe("a message that wakes the agent", () => {
       messageId: "msg-1",
     });
 
-    expect(result).toEqual({ status: "ok", data: { action: "sent", response: "Sure." } });
+    expect(result).toEqual({ action: "sent", response: "Sure." });
     expect(agentRunner.calls).toHaveLength(1);
     expect(sentMessages).toEqual([
       {
@@ -446,13 +309,11 @@ describe("per-channel agent routing", () => {
   });
 
   it("routes to the app-declared agent when channel binds one and it is in the catalog", async () => {
-    const { deps, agentRunner, sentMessages } = createMessageHandlerDeps({
+    const { deps, agentRunner, sentMessages } = createAnswerDeps({
       knownAgents: ["main", "pm-assistant"],
       agentResponses: [[{ type: "result", content: "On it." }]],
     });
-    const action = createAction(actionConfig, deps);
-
-    const result = await action.execute({
+    const result = await answer(deps, {
       channel: "discord",
       channelUserId: "g-discord",
       threadId: "channel-pm",
@@ -463,20 +324,18 @@ describe("per-channel agent routing", () => {
       routedAgentName: "pm-assistant",
     });
 
-    expect(result).toEqual({ status: "ok", data: { action: "sent", response: "On it." } });
+    expect(result).toEqual({ action: "sent", response: "On it." });
     expect(agentRunner.calls).toHaveLength(1);
     expect(agentRunner.calls[0].agentName).toBe("pm-assistant");
     expect(sentMessages).toHaveLength(1);
   });
 
   it("uses the parent-derived routing for a native thread session", async () => {
-    const { deps, conversations } = createMessageHandlerDeps({
+    const { deps, conversations } = createAnswerDeps({
       knownAgents: ["main", "parent-agent"],
       agentResponses: [[{ type: "result", content: "Child reply" }]],
     });
-    const action = createAction(actionConfig, deps);
-
-    await action.execute({
+    await answer(deps, {
       channel: "discord",
       channelUserId: "g-discord",
       threadId: "child-thread",
@@ -498,49 +357,12 @@ describe("per-channel agent routing", () => {
     );
   });
 
-  it("opens the chat through a host that predates the chat names", async () => {
-    const { deps, conversations } = createMessageHandlerDeps({
-      agentResponses: [[{ type: "result", content: "Hi." }]],
-    });
-    // An older host offers the repository only as `conversations`, with only
-    // the old method, which reads its own receiver.
-    const { ensureChannelChat, ...rest } = conversations;
-    const legacy = {
-      ...rest,
-      open: ensureChannelChat,
-      ensureChannelConversation(input: Record<string, unknown>) {
-        return this.open(input);
-      },
-    };
-    const repositories = deps.appContext.repositories as unknown as Record<string, unknown>;
-    delete repositories.chats;
-    repositories.conversations = legacy;
-    const action = createAction(actionConfig, deps);
-
-    await action.execute({
-      channel: "discord",
-      channelUserId: "g-discord",
-      threadId: "channel-legacy",
-      threadType: "group",
-      displayName: "Guardian",
-      text: "hello",
-      messageId: "msg-legacy",
-    });
-
-    expect(ensureChannelChat).toHaveBeenCalledWith(
-      expect.objectContaining({ channel: "discord", threadId: "channel-legacy" }),
-    );
-    expect(conversations.addMessage).toHaveBeenCalled();
-  });
-
   it("falls back to main when the routed agent is not in the catalog (e.g. app uninstalled)", async () => {
-    const { deps, agentRunner } = createMessageHandlerDeps({
+    const { deps, agentRunner } = createAnswerDeps({
       knownAgents: ["main"], // pm-assistant intentionally absent
       agentResponses: [[{ type: "result", content: "Hi from main." }]],
     });
-    const action = createAction(actionConfig, deps);
-
-    await action.execute({
+    await answer(deps, {
       channel: "discord",
       channelUserId: "g-discord",
       threadId: "channel-pm",
@@ -558,15 +380,13 @@ describe("per-channel agent routing", () => {
     // The worker-side hasAgent throws on transport failure (fail-closed for
     // validators); routing must not drop or re-route the message over that —
     // it honors the requested agent unchanged.
-    const { deps, agentRunner } = createMessageHandlerDeps({
+    const { deps, agentRunner } = createAnswerDeps({
       agentResponses: [[{ type: "result", content: "Hi from pm-assistant." }]],
     });
     agentRunner.hasAgent = () => {
       throw new Error("RPC bridge down");
     };
-    const action = createAction(actionConfig, deps);
-
-    await action.execute({
+    await answer(deps, {
       channel: "discord",
       channelUserId: "g-discord",
       threadId: "channel-pm",
@@ -581,12 +401,10 @@ describe("per-channel agent routing", () => {
   });
 
   it("defaults to main when routedAgentName is absent", async () => {
-    const { deps, agentRunner } = createMessageHandlerDeps({
+    const { deps, agentRunner } = createAnswerDeps({
       agentResponses: [[{ type: "result", content: "Hi." }]],
     });
-    const action = createAction(actionConfig, deps);
-
-    await action.execute({
+    await answer(deps, {
       channel: "discord",
       channelUserId: "g-discord",
       threadId: "channel-x",
@@ -623,7 +441,7 @@ describe("account agent", () => {
   });
 
   const guardianDeps = (knownAgents: string[]) =>
-    createMessageHandlerDeps({
+    createAnswerDeps({
       knownAgents,
       agentResponses: [
         [{ type: "result", content: "Hi." }],
@@ -633,10 +451,9 @@ describe("account agent", () => {
 
   it("answers with the account's agent, in groups and private chats", async () => {
     const { deps, agentRunner } = guardianDeps(["main", "sales:agent"]);
-    const action = createAction(actionConfig, deps);
-
-    await action.execute(inbound({ accountAgentName: "sales:agent" }));
-    await action.execute(
+    await answer(deps, inbound({ accountAgentName: "sales:agent" }));
+    await answer(
+      deps,
       inbound({
         threadId: "g-feishu",
         threadType: "private",
@@ -650,9 +467,7 @@ describe("account agent", () => {
 
   it("answers with main when main is linked", async () => {
     const { deps, agentRunner } = guardianDeps(["main"]);
-    const action = createAction(actionConfig, deps);
-
-    await action.execute(inbound({ accountAgentName: "core:main" }));
+    await answer(deps, inbound({ accountAgentName: "core:main" }));
 
     expect(agentRunner.calls[0].agentName).toBe("main");
   });
@@ -668,9 +483,7 @@ describe("account agent", () => {
         id: "channel:feishu-2:group-1",
         agentName: "pm:assistant",
       }));
-      const action = createAction(actionConfig, deps);
-
-      await action.execute(inbound({ accountAgentName }));
+      await answer(deps, inbound({ accountAgentName }));
 
       expect(agentRunner.calls[0].agentName).toBe("pm:assistant");
     }
@@ -682,20 +495,14 @@ describe("account agent", () => {
       id: "channel:feishu-2:group-1",
       agentName: "pm:assistant",
     }));
-    const action = createAction(actionConfig, deps);
-
-    await action.execute(inbound({ accountAgentName: "sales:agent" }));
+    await answer(deps, inbound({ accountAgentName: "sales:agent" }));
 
     expect(agentRunner.calls[0].agentName).toBe("sales:agent");
   });
 
   it("answers with main in a group pinned to main on an account linked elsewhere", async () => {
     const { deps, agentRunner } = guardianDeps(["main", "sales:agent"]);
-    const action = createAction(actionConfig, deps);
-
-    await action.execute(
-      inbound({ routedAgentName: "core:main", accountAgentName: "sales:agent" }),
-    );
+    await answer(deps, inbound({ routedAgentName: "core:main", accountAgentName: "sales:agent" }));
 
     expect(agentRunner.calls[0].agentName).toBe("main");
   });
@@ -710,9 +517,8 @@ describe("account agent", () => {
       id: "channel:feishu-2:g-feishu",
       agentName: "pm:assistant",
     }));
-    const action = createAction(actionConfig, deps);
-
-    await action.execute(
+    await answer(
+      deps,
       inbound({ threadId: "g-feishu", threadType: "private", accountAgentName: "sales:agent" }),
     );
 
@@ -721,9 +527,8 @@ describe("account agent", () => {
 
   it("stores a group's choice on a linked account's conversation", async () => {
     const { deps, conversations } = guardianDeps(["main", "sales:agent", "pm:assistant"]);
-    const action = createAction(actionConfig, deps);
-
-    await action.execute(
+    await answer(
+      deps,
       inbound({ routedAgentName: "pm:assistant", accountAgentName: "sales:agent" }),
     );
 
@@ -734,9 +539,7 @@ describe("account agent", () => {
 
   it("never stores the account's agent on the conversation", async () => {
     const { deps, conversations } = guardianDeps(["main", "sales:agent"]);
-    const action = createAction(actionConfig, deps);
-
-    await action.execute(inbound({ accountAgentName: "sales:agent" }));
+    await answer(deps, inbound({ accountAgentName: "sales:agent" }));
 
     expect(conversations.ensureChannelChat).toHaveBeenCalledWith(
       expect.objectContaining({ channel: "feishu-2", threadId: "group-1", agentName: "main" }),
@@ -745,11 +548,9 @@ describe("account agent", () => {
 
   it("stays silent, storing nothing, when the account's agent is not loaded", async () => {
     const { deps, agentRunner, conversations } = guardianDeps(["main"]);
-    const action = createAction(actionConfig, deps);
+    const result = await answer(deps, inbound({ accountAgentName: "sales:agent" }));
 
-    const result = await action.execute(inbound({ accountAgentName: "sales:agent" }));
-
-    expect(result).toEqual({ status: "ok", data: { action: "silent" } });
+    expect(result).toEqual({ action: "silent" });
     expect(agentRunner.calls).toHaveLength(0);
     expect(conversations.ensureChannelChat).not.toHaveBeenCalled();
     expect(conversations.addMessage).not.toHaveBeenCalled();
@@ -762,7 +563,7 @@ describe("guardian direct replies", () => {
   });
 
   it("sends a guardian's direct reply whole, without asking the host to stream it", async () => {
-    const { deps, agentRunner, sentMessages } = createMessageHandlerDeps({
+    const { deps, agentRunner, sentMessages } = createAnswerDeps({
       agentResponses: [
         [
           { type: "result", content: "Here it is." },
@@ -771,7 +572,7 @@ describe("guardian direct replies", () => {
       ],
     });
 
-    const result = await createAction(actionConfig, deps).execute({
+    const result = await answer(deps, {
       channel: "telegram",
       channelUserId: "g-telegram",
       threadId: "chat-1",
@@ -783,7 +584,7 @@ describe("guardian direct replies", () => {
 
     expect(agentRunner.calls[0]?.streamReply).toBeUndefined();
     expect(sentMessages).toHaveLength(1);
-    expect(result).toMatchObject({ status: "ok", data: { action: "sent" } });
+    expect(result).toMatchObject({ action: "sent" });
   });
 });
 
@@ -805,7 +606,7 @@ describe("a message the host recorded", () => {
 
   it("makes the recorded message the turn's prompt before the agent runs, storing nothing", async () => {
     let turnsWhenPromoted: number | undefined;
-    const { deps, agentRunner, sentMessages, conversations } = createMessageHandlerDeps({
+    const { deps, agentRunner, sentMessages, conversations } = createAnswerDeps({
       agentResponses: [[{ type: "result", content: "Sure." }]],
       conversations: {
         promoteMessageToUser: rs.fn(async () => {
@@ -814,9 +615,9 @@ describe("a message the host recorded", () => {
       },
     });
 
-    const result = await createAction(actionConfig, deps).execute(recordedArgs);
+    const result = await answer(deps, recordedArgs);
 
-    expect(result).toEqual({ status: "ok", data: { action: "sent", response: "Sure." } });
+    expect(result).toEqual({ action: "sent", response: "Sure." });
     expect(conversations.addMessage).not.toHaveBeenCalled();
     expect(conversations.promoteMessageToUser).toHaveBeenCalledWith(
       "channel:telegram:thread-1",
@@ -827,15 +628,12 @@ describe("a message the host recorded", () => {
   });
 
   it("leaves a message no agent answers as recorded", async () => {
-    const { deps, agentRunner, conversations, wake } = createMessageHandlerDeps({});
+    const { deps, agentRunner, conversations, wake } = createAnswerDeps({});
     wake.answer = "quiet";
 
-    const result = await createAction(actionConfig, deps).execute(recordedArgs);
+    const result = await answer(deps, recordedArgs);
 
-    expect(result).toEqual({
-      status: "ok",
-      data: { action: "ignored_by_reply_settings" },
-    });
+    expect(result).toEqual({ action: "ignored_by_reply_settings" });
     expect(agentRunner.calls).toEqual([]);
     expect(conversations.addMessage).not.toHaveBeenCalled();
     expect(conversations.promoteMessageToUser).not.toHaveBeenCalled();
@@ -844,8 +642,8 @@ describe("a message the host recorded", () => {
 
 describe("sendAnswer", () => {
   it("sends the answer again without its quote when the platform cannot quote", async () => {
-    const runAction = rs
-      .fn()
+    const send = rs
+      .fn<AnswerDeps["send"]>()
       .mockRejectedValueOnce(
         new ActionInvocationError(
           "system:send_message",
@@ -854,27 +652,21 @@ describe("sendAnswer", () => {
           "reply_unaddressable",
         ),
       )
-      .mockResolvedValueOnce({ status: "ok" });
+      .mockResolvedValueOnce(undefined);
 
-    await sendAnswer({ appContext: { runAction } } as never, {
-      text: "hi",
-      replyToMessageId: "m-1",
-    });
+    await sendAnswer({ send }, { text: "hi", replyToMessageId: "m-1" });
 
-    expect(runAction).toHaveBeenNthCalledWith(1, "system:send_message", {
-      text: "hi",
-      replyToMessageId: "m-1",
-    });
-    expect(runAction).toHaveBeenNthCalledWith(2, "system:send_message", { text: "hi" });
+    expect(send).toHaveBeenNthCalledWith(1, { text: "hi", replyToMessageId: "m-1" });
+    expect(send).toHaveBeenNthCalledWith(2, { text: "hi" });
   });
 
   it("lets any other failure through", async () => {
     const failure = new ActionInvocationError("system:send_message", "handler_error", "boom");
-    const runAction = rs.fn().mockRejectedValue(failure);
+    const send = rs.fn<AnswerDeps["send"]>().mockRejectedValue(failure);
 
-    await expect(
-      sendAnswer({ appContext: { runAction } } as never, { text: "hi", replyToMessageId: "m-1" }),
-    ).rejects.toBe(failure);
-    expect(runAction).toHaveBeenCalledTimes(1);
+    await expect(sendAnswer({ send }, { text: "hi", replyToMessageId: "m-1" })).rejects.toBe(
+      failure,
+    );
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
