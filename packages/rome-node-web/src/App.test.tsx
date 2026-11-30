@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rstest } from "@rstest/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "./App";
+import { LanguageMenu } from "./components/LanguageMenu";
 import type { AuthSession, HostSnapshot } from "./types";
 
 function makeSnapshot(overrides: Partial<HostSnapshot> = {}): HostSnapshot {
@@ -1212,5 +1213,52 @@ describe("Rome Node Web UI", () => {
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: /row-200-running/ })).toBeNull();
     });
+  });
+
+  it("supports keyboard focus and navigation in LanguageMenu", () => {
+    const onSelectLocale = rstest.fn();
+    render(<LanguageMenu locale="en" label="Switch language" onSelectLocale={onSelectLocale} />);
+
+    const trigger = screen.getByRole("button", { name: "Switch language" });
+    trigger.focus();
+
+    // Pointer click opens without stealing focus; ArrowDown from the open trigger focuses the first item.
+    fireEvent.click(trigger, { detail: 1 });
+    const firstItem = screen.getByRole("menuitemradio", { name: "English" });
+    const secondItem = screen.getByRole("menuitemradio", { name: "简体中文" });
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(firstItem);
+
+    const menu = screen.getByRole("menu", { name: "Switch language" });
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(secondItem);
+
+    fireEvent.keyDown(menu, { key: "Home" });
+    expect(document.activeElement).toBe(firstItem);
+
+    fireEvent.keyDown(menu, { key: "End" });
+    expect(document.activeElement).toBe(secondItem);
+
+    // Escape closes the menu and restores focus to the trigger.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Pointer click after closing still keeps focus on the trigger (no leaked pending focus).
+    fireEvent.click(trigger, { detail: 1 });
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger, { detail: 1 });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // Keyboard-triggered click (Enter/Space, detail === 0) focuses the first menu item immediately.
+    fireEvent.click(trigger, { detail: 0 });
+    expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "English" }));
+
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "简体中文" }));
+    expect(onSelectLocale).toHaveBeenCalledWith("zh-CN");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });

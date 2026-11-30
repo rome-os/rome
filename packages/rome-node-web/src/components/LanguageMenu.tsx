@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+// Local popover menu instead of @rome-os/ui/dropdown-menu to stay under the 150 KiB gzip bundle budget in rsbuild.config.ts.
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Check, Languages } from "lucide-react";
 import { IconButton } from "@rome-os/ui/icon-button";
 import { LOCALE_OPTIONS, type Locale } from "../i18n";
@@ -18,7 +19,10 @@ export function LanguageMenu({ locale, label, onSelectLocale }: LanguageMenuProp
   const pendingFocusIndexRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      pendingFocusIndexRef.current = null;
+      return;
+    }
 
     if (pendingFocusIndexRef.current !== null) {
       const target = itemRefs.current[pendingFocusIndexRef.current];
@@ -49,8 +53,24 @@ export function LanguageMenu({ locale, label, onSelectLocale }: LanguageMenuProp
   }, [open]);
 
   function openAndFocus(index: number) {
+    if (open) {
+      itemRefs.current[index]?.focus();
+      return;
+    }
     pendingFocusIndexRef.current = index;
     setOpen(true);
+  }
+
+  function handleTriggerClick(event: MouseEvent<HTMLButtonElement>) {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    if (event.detail === 0) {
+      openAndFocus(0);
+    } else {
+      setOpen(true);
+    }
   }
 
   function handleTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
@@ -99,7 +119,7 @@ export function LanguageMenu({ locale, label, onSelectLocale }: LanguageMenuProp
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={handleTriggerClick}
         onKeyDown={handleTriggerKeyDown}
       />
       {open ? (
