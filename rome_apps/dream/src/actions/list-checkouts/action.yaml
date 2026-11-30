@@ -1,0 +1,9 @@
+name: list_checkouts
+type: custom
+description: List the git clones and worktrees under the project directories, grouped by repository, with each one's size, last change, and whether dream:remove_checkout would remove it and why not. Also reports the disk's free space.
+entry: ./index.ts
+complexity: moderate
+speed: slow
+reliability: high
+sideEffects: read-only
+visibility: explicit
