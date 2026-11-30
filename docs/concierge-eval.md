@@ -113,3 +113,24 @@ Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's
 | `zh:` | A Chinese chat gets Chinese answers with full-width punctuation. |
 | `drift:` | In a long chat, a late quick answer is at most twice as long as its early twin, or 150 characters longer. |
 | `card:` | A reply shows at most one card, and a greeting or a simple question gets none. |
+
+## Compare
+
+`pnpm concierge:compare` sends the same complex tasks to a plain dashboard Chat and to a Concierge topic chat, to tell how much a task loses on its way through the Concierge. The prompts live in [`compare-prompts.ts`](../scripts/concierge-eval/compare-prompts.ts): a multi-constraint trip plan, a comparison of three products with current prices, a mortgage calculation with a checkable answer, an analysis of a pasted table, a sourced research brief, and a plan that depends on facts given two messages earlier. Half are in Chinese. Each has a written rubric, the facts from the owner's messages that a task needs, and the facts a good answer names.
+
+Each configuration is one run of its own, on the same snapshot as the baseline:
+
+```bash
+pnpm concierge:compare --config plain --chat plain --model claude-opus-5-5 --effort high --runs 2 --max-load 15
+pnpm concierge:compare --config concierge-low --chat concierge --model claude-opus-5-5 --effort low --runs 2 --max-load 15
+pnpm concierge:compare --judge
+pnpm concierge:compare --report
+```
+
+A plain chat runs on the main agent at the effort `--effort` asks, as the composer sends it. A Concierge chat runs at `reasoningEffort` in [`concierge.yaml`](../packages/core/agents/concierge.yaml), so set that on the stack to measure another effort, and the run notes a mismatch with `--effort`. Rome's efforts are `low`, `high` and `xhigh`, so a run at `medium` also needs `medium` added to `REASONING_EFFORT_VALUES` in the stack's checkout.
+
+For each Concierge run the script records whether the last message was answered inline or started a task, the task chat's model and effort, its brief, its full final answer, and everything the owner saw after the last message, the relayed result included. It counts how many of the owner's facts the brief kept, and how many answer facts the task's full answer and what the owner saw each named. Times run from the last message's send: until the first thing the owner saw, until the message's own turn ended, and until the last thing the owner saw.
+
+`--judge` scores each Concierge run beside the plain run of the same number, through `claude -p` as the baseline's judge does. The judge sees the request and two or three answers under shuffled labels, never which chat wrote which: what the owner saw in the Concierge chat, the plain chat's answer and, when there was a task, the task chat's full answer. It scores each 1 to 5 against the rubric. A low score for what the owner saw beside a high one for the task chat's answer means the relay lost the work; a low one for both means the work itself was worse. `--rejudge` scores judged runs again.
+
+Results go to `.concierge-eval/compare/<config>/run-N.json`, and `--report` writes `.concierge-eval/compare/report.md`: an overview per configuration, then a table per prompt with the scores, the route, the task's model and effort, the facts the brief and the relay dropped, and the latency.

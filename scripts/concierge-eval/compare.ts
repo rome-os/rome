@@ -1,0 +1,401 @@
+// pnpm concierge:compare — sends the same complex tasks to a plain dashboard
+// Chat and to a Concierge topic chat, records how the Concierge routed each
+// (inline or a task, its brief, the task's model and effort, its full answer
+// and what reached the owner) and how long it took, then has a judge score
+// the answers side by side. docs/concierge-eval.md#compare
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { loadavg } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { Api, type ChatMessage, DEV_JWT_SECRET } from "./api.js";
+import { judgeSideBySide } from "./compare-judge.js";
+import {
+  COMPARE_PROMPTS,
+  COMPARE_VERSION,
+  type ComparePrompt,
+  factsIn,
+} from "./compare-prompts.js";
+import { type CompareRun, type CompareTask, atMs, compareMarkdown } from "./compare-report.js";
+import { drive } from "./drive.js";
+import { Stack, checkSnapshotName, sleep } from "./stack.js";
+import { timedTurns } from "./timing.js";
+import { cardTextOf, textOf, transcriptOf } from "./transcript.js";
+
+const USAGE = `pnpm concierge:compare --config <label> --chat <plain|concierge> --model <selection id> --effort <effort> [--runs N]
+pnpm concierge:compare --judge      score every unjudged Concierge run beside a plain run
+pnpm concierge:compare --report
+
+Options:
+  --only id,id         play some prompts only
+  --rejudge            with --judge, score the judged runs again too
+  --max-load N         wait before each prompt until the 1-minute load average is below N
+  --name <snapshot>    restore this snapshot before each run (pnpm concierge:eval --snapshot)
+  --no-restore         keep the stack as it is between runs
+  --judge-model <m>    the judge's model (default claude-opus-5-5) at --judge-effort (default high)
+  --container, --base-url, --user, --out, --timeout: as pnpm concierge:baseline`;
+
+const SLUG = execFileSync("bash", [join("scripts", "worktree-slug.sh")], {
+  encoding: "utf8",
+}).trim();
+
+const { values: args } = parseArgs({
+  options: {
+    config: { type: "string" },
+    chat: { type: "string" },
+    model: { type: "string" },
+    effort: { type: "string" },
+    runs: { type: "string", default: "1" },
+    only: { type: "string" },
+    "max-load": { type: "string" },
+    name: { type: "string", default: "frozen" },
+    "no-restore": { type: "boolean" },
+    judge: { type: "boolean" },
+    rejudge: { type: "boolean" },
+    "judge-model": { type: "string", default: "claude-opus-5-5" },
+    "judge-effort": { type: "string", default: "high" },
+    report: { type: "boolean" },
+    container: { type: "string", default: `${SLUG}-rome-1` },
+    "base-url": {
+      type: "string",
+      default: process.env.ROME_URL ?? `http://${SLUG}.rome.localhost:3000`,
+    },
+    user: { type: "string", default: "dev" },
+    out: { type: "string", default: ".concierge-eval/compare" },
+    timeout: { type: "string", default: "25" },
+    help: { type: "boolean" },
+  },
+});
+
+const stack = new Stack({ container: args.container, baseUrl: args["base-url"] });
+
+function logsSince(sinceIso: string): string {
+  return execFileSync("docker", ["logs", "--since", sinceIso, args.container], {
+    encoding: "utf8",
+    maxBuffer: 512 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+async function belowMaxLoad(id: string): Promise<void> {
+  const max = Number(args["max-load"]);
+  if (!max) return;
+  let waited = 0;
+  while ((loadavg()[0] as number) >= max) {
+    if (waited % 60_000 === 0) {
+      console.log(`[${id}] waiting: load ${(loadavg()[0] as number).toFixed(1)} >= ${max}`);
+    }
+    await sleep(10_000);
+    waited += 10_000;
+  }
+}
+
+const isOwnerText = (m: ChatMessage) => m.role === "user" && textOf(m) !== "";
+const shows = (m: ChatMessage) =>
+  m.role === "assistant" && (textOf(m) !== "" || cardTextOf(m) !== null);
+
+/** The assistant's messages after the owner's last one. */
+function afterLastOwner(messages: ChatMessage[]): { sentAt: number | null; after: ChatMessage[] } {
+  const last = messages.findLastIndex(isOwnerText);
+  const owner = messages[last];
+  return {
+    sentAt: owner ? atMs(owner.createdAt) : null,
+    after: messages.slice(last + 1).filter(shows),
+  };
+}
+
+/** What a message shows the owner: its text, or a card's plain text. */
+const shownText = (m: ChatMessage) => {
+  const card = cardTextOf(m);
+  return card !== null ? `[card] ${card}` : textOf(m);
+};
+
+/** The conclusion markers a task chat's answer carries, which the dashboard hides. */
+const MARKERS = /<!--\s*\/?rome:conclusion\s*-->/g;
+
+async function taskOf(
+  api: Api,
+  task: { title: string; endReason: string | null; chat?: { id: string } | null },
+): Promise<CompareTask | null> {
+  const id = task.chat?.id;
+  if (!id) return null;
+  const [session, messages] = await Promise.all([api.session(id), api.messages(id)]);
+  const firstOwner = messages.find(isOwnerText);
+  const { after } = afterLastOwner(messages);
+  return {
+    chatId: id,
+    title: task.title,
+    model: session.model,
+    effort: session.reasoningEffort,
+    endReason: task.endReason,
+    brief: firstOwner ? textOf(firstOwner) : "",
+    answer: after.map(textOf).filter(Boolean).join("\n\n").replace(MARKERS, "").trim(),
+  };
+}
+
+async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise<CompareRun> {
+  const config = args.config as string;
+  const plain = args.chat === "plain";
+  const log = (line: string) => console.log(`[${config} r${run} ${prompt.id}] ${line}`);
+  const name = `compare ${config} r${run} ${prompt.id}`;
+  const chat = plain ? await api.createChat(name, args.model) : await api.createTopicChat(name);
+  if (!plain) await api.setModel(chat.id, args.model as string);
+  log(`chat ${chat.id}`);
+  const sinceIso = new Date(Date.now() - 1000).toISOString();
+  const notes: string[] = [];
+  const driven = await drive(
+    api,
+    chat.id,
+    {
+      id: prompt.id,
+      about: prompt.kind,
+      steps: prompt.steps,
+      cards: "first",
+      approvals: "approve",
+      expect: { endReason: "done" },
+    },
+    {
+      settleMs: 30_000,
+      timeoutMs: Number(args.timeout) * 60_000,
+      pollMs: 2000,
+      log,
+      // A plain chat runs at the effort its message asks, as the composer
+      // sends it; a Concierge chat at its own, whatever a message asks.
+      ...(plain ? { effort: args.effort, tasks: false } : {}),
+    },
+  ).catch((error: unknown) => {
+    notes.push(`the driver failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { outcomes: [], tasks: [], timedOut: true };
+  });
+  if (driven.timedOut) notes.push("timed out before the chat was quiet");
+  await sleep(1500);
+
+  const messages = await api.messages(chat.id);
+  const { lines } = transcriptOf(messages);
+  const { sentAt, after } = afterLastOwner(messages);
+  const final = after.map(shownText).filter(Boolean).join("\n\n");
+  const times = after.map((m) => atMs(m.createdAt));
+  const since = (at: number | undefined) =>
+    sentAt === null || at === undefined ? null : Math.max(0, at - sentAt);
+
+  let ranEffort: string[];
+  let route: CompareRun["route"] = null;
+  let turnEndMs: number | null = null;
+  const tasks: CompareTask[] = [];
+  if (plain) {
+    const session = await api.session(chat.id);
+    ranEffort = [session.reasoningEffort ?? "default"];
+    // A plain chat's turn ends with its last message.
+    turnEndMs = since(times.at(-1));
+  } else {
+    const turns = timedTurns(logsSince(sinceIso)).filter((t) => t.chatId === chat.id);
+    const guardian = turns.filter((t) => t.trigger === "guardian");
+    ranEffort = [...new Set(guardian.map((t) => t.effort ?? "default"))];
+    const last = guardian.at(-1);
+    turnEndMs = last?.durationMs ?? null;
+    for (const task of driven.tasks) {
+      const found = await taskOf(api, task).catch((error: unknown) => {
+        notes.push(`task ${task.title}: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      });
+      if (found) tasks.push(found);
+    }
+    route = tasks.length || guardian.some((t) => (t.tools.chat_start ?? 0) > 0) ? "task" : "inline";
+    if (tasks.length > 1) notes.push(`${tasks.length} tasks`);
+    const failed = tasks.filter((t) => t.endReason !== "done");
+    if (failed.length)
+      notes.push(`task ended ${failed.map((t) => t.endReason ?? "open").join(", ")}`);
+  }
+  if (ranEffort.some((effort) => effort !== args.effort)) {
+    notes.push(`effort: ran at ${ranEffort.join(", ")}, labelled ${args.effort}`);
+  }
+  if (!final) notes.push("the owner saw no answer");
+  const task = tasks[0];
+  const ownerText = prompt.steps.map((s) => s.text).join("\n");
+  const briefFacts = task ? factsIn(task.brief, prompt.briefFacts) : null;
+  // A fact the owner never gave counts as kept by any brief: only what the
+  // owner's messages hold can be lost.
+  if (briefFacts && factsIn(ownerText, prompt.briefFacts).kept < prompt.briefFacts.length) {
+    notes.push("a brief fact is not in the owner's messages: fix the prompt's patterns");
+  }
+  const result: CompareRun = {
+    id: prompt.id,
+    kind: prompt.kind,
+    lang: prompt.lang,
+    config,
+    chat: plain ? "plain" : "concierge",
+    model: args.model as string,
+    effort: args.effort as string,
+    run,
+    version: COMPARE_VERSION,
+    chatId: chat.id,
+    transcript: lines,
+    final,
+    ranEffort,
+    route,
+    tasks,
+    briefFacts,
+    answerFacts: {
+      task: task ? factsIn(task.answer, prompt.answerFacts) : null,
+      final: factsIn(final, prompt.answerFacts),
+    },
+    latency: { firstReplyMs: since(times[0]), turnEndMs, finalMs: since(times.at(-1)) },
+    notes,
+    judged: null,
+  };
+  log(
+    `${route ?? "plain"}; first ${result.latency.firstReplyMs}ms, final ${result.latency.finalMs}ms; ${final.length} chars${notes.length ? `; ${notes.join("; ")}` : ""}`,
+  );
+  return result;
+}
+
+interface SavedRun {
+  version: number;
+  config: string;
+  chat: "plain" | "concierge";
+  model: string;
+  effort: string;
+  run: number;
+  startedAt: string;
+  load: { before: number[]; after: number[] };
+  prompts: CompareRun[];
+}
+
+function savedRuns(): { path: string; saved: SavedRun }[] {
+  if (!existsSync(args.out)) return [];
+  const found: { path: string; saved: SavedRun }[] = [];
+  for (const config of readdirSync(args.out)) {
+    const dir = join(args.out, config);
+    if (!/^[\w.-]+$/.test(config) || !statSync(dir).isDirectory()) continue;
+    for (const file of readdirSync(dir).filter((f) => /^run-\d+\.json$/.test(f))) {
+      const path = join(dir, file);
+      found.push({ path, saved: JSON.parse(readFileSync(path, "utf8")) as SavedRun });
+    }
+  }
+  return found;
+}
+
+/** Scores each Concierge run beside the plain run of the same number, or the first one. */
+async function judgeRuns(): Promise<void> {
+  const all = savedRuns();
+  const plainRuns = all.flatMap((s) => s.saved.prompts).filter((r) => r.chat === "plain");
+  for (const { path, saved } of all) {
+    if (saved.chat !== "concierge") continue;
+    for (const run of saved.prompts) {
+      if (run.judged && !args.rejudge) continue;
+      const prompt = COMPARE_PROMPTS.find((p) => p.id === run.id);
+      const peers = plainRuns.filter((p) => p.id === run.id && p.version === run.version);
+      const peer = peers.find((p) => p.run === run.run) ?? peers[0];
+      if (!prompt || !peer) {
+        console.warn(`${saved.config} r${run.run} ${run.id}: no plain run to judge beside`);
+        continue;
+      }
+      const request = prompt.steps.map((s, i) => `Owner message ${i + 1}:\n${s.text}`).join("\n\n");
+      const task = run.tasks[0];
+      const candidates = [
+        { key: "plain", text: peer.final },
+        { key: "final", text: run.final },
+        ...(task ? [{ key: "task", text: task.answer }] : []),
+      ];
+      try {
+        const verdicts = await judgeSideBySide(
+          prompt.rubric,
+          request,
+          candidates,
+          `${saved.config}:${run.id}:${run.run}`,
+          { model: args["judge-model"] as string, effort: args["judge-effort"] as string },
+        );
+        run.judged = {
+          judgeModel: args["judge-model"] as string,
+          plainRun: peer.run,
+          plain: verdicts.plain as NonNullable<typeof verdicts.plain>,
+          final: verdicts.final as NonNullable<typeof verdicts.final>,
+          task: verdicts.task ?? null,
+        };
+        console.log(
+          `${saved.config} r${run.run} ${run.id}: owner saw ${run.judged.final.score}, task ${run.judged.task?.score ?? "-"}, plain ${run.judged.plain.score}`,
+        );
+        writeFileSync(path, JSON.stringify(saved, null, 2));
+      } catch (error) {
+        console.warn(
+          `${saved.config} r${run.run} ${run.id}: judge failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+  writeReport();
+}
+
+function writeReport(): void {
+  const md = compareMarkdown(savedRuns().flatMap((s) => s.saved.prompts));
+  const file = join(args.out, "report.md");
+  mkdirSync(args.out, { recursive: true });
+  writeFileSync(file, md);
+  console.log(md);
+  console.log(`wrote ${file}`);
+}
+
+async function main(): Promise<void> {
+  if (args.help) return void console.log(USAGE);
+  if (args.report) return writeReport();
+  if (args.judge) return judgeRuns();
+  const config = args.config;
+  if (
+    !config ||
+    !/^[\w.-]+$/.test(config) ||
+    !args.model ||
+    !args.effort ||
+    (args.chat !== "plain" && args.chat !== "concierge")
+  ) {
+    console.error(USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  checkSnapshotName(args.name);
+  const only = args.only?.split(",").map((s) => s.trim());
+  const prompts = COMPARE_PROMPTS.filter((p) => !only || only.includes(p.id));
+  const dir = join(args.out, config);
+  mkdirSync(dir, { recursive: true });
+  const first = readdirSync(dir).filter((f) => /^run-\d+\.json$/.test(f)).length + 1;
+  for (let run = first; run < first + Number(args.runs); run++) {
+    if (!args["no-restore"]) {
+      console.log(`run ${run}: restoring snapshot ${args.name}`);
+      console.log(await stack.restore(args.name));
+    }
+    await stack.waitHealthy();
+    const api = new Api(
+      args["base-url"],
+      args.user,
+      stack.env("ROME_JWT_SECRET") ?? DEV_JWT_SECRET,
+    );
+    await api.checkGuardian();
+    const loadBefore = loadavg();
+    const startedAt = new Date().toISOString();
+    const results: CompareRun[] = [];
+    // One at a time, so the timings do not compete.
+    for (const prompt of prompts) {
+      await belowMaxLoad(prompt.id);
+      stack.restoreMemory(args.name);
+      results.push(await playPrompt(api, prompt, run));
+    }
+    const saved: SavedRun = {
+      version: COMPARE_VERSION,
+      config,
+      chat: args.chat,
+      model: args.model,
+      effort: args.effort,
+      run,
+      startedAt,
+      load: { before: loadBefore, after: loadavg() },
+      prompts: results,
+    };
+    writeFileSync(join(dir, `run-${run}.json`), JSON.stringify(saved, null, 2));
+  }
+  writeReport();
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.stack : error);
+  process.exitCode = 1;
+});

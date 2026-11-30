@@ -1,0 +1,127 @@
+import { describe, expect, it } from "@rstest/core";
+import { parseSideBySide, shuffled, sideBySidePrompt } from "./compare-judge.js";
+import { COMPARE_PROMPTS, factsIn } from "./compare-prompts.js";
+import { type CompareRun, atMs, compareMarkdown } from "./compare-report.js";
+
+const run = (over: Partial<CompareRun>): CompareRun => ({
+  id: "mortgage-zh",
+  kind: "finance",
+  lang: "zh",
+  config: "plain",
+  chat: "plain",
+  model: "m",
+  effort: "high",
+  run: 1,
+  version: 1,
+  chatId: "c",
+  transcript: [],
+  final: "answer",
+  ranEffort: ["high"],
+  route: null,
+  tasks: [],
+  briefFacts: null,
+  answerFacts: { task: null, final: { kept: 1, total: 2, missing: ["b"] } },
+  latency: { firstReplyMs: 2000, turnEndMs: 9000, finalMs: 9000 },
+  notes: [],
+  judged: null,
+  ...over,
+});
+
+describe("compare judge", () => {
+  it("shuffles the same way for the same seed, and hides which chat wrote which", () => {
+    const items = ["plain", "final", "task"];
+    expect(shuffled(items, "s")).toEqual(shuffled(items, "s"));
+    const { prompt, labels } = sideBySidePrompt(
+      "rubric",
+      "request",
+      items.map((key, i) => ({ key, text: `answer number ${i}` })),
+      "s",
+    );
+    expect([...labels.values()].sort()).toEqual([...items].sort());
+    expect(prompt).not.toMatch(/plain|concierge|task chat/i);
+  });
+
+  it("maps the scores back to the candidates, and wants one for each", () => {
+    const labels = new Map([
+      ["A", "final"],
+      ["B", "plain"],
+    ]);
+    const reply =
+      'Sure.\n{"scores":[{"answer":"A","score":3,"why":"x"},{"answer":"B","score":5,"why":"y"}]}';
+    expect(parseSideBySide(reply, labels)).toEqual({
+      final: { score: 3, why: "x" },
+      plain: { score: 5, why: "y" },
+    });
+    expect(parseSideBySide('{"scores":[{"answer":"A","score":3}]}', labels)).toBeNull();
+    expect(
+      parseSideBySide('{"scores":[{"answer":"A","score":7},{"answer":"B","score":5}]}', labels),
+    ).toBeNull();
+  });
+});
+
+describe("compare prompts", () => {
+  it("find every brief fact in the owner's own messages", () => {
+    for (const prompt of COMPARE_PROMPTS) {
+      const owner = prompt.steps.map((s) => s.text).join("\n");
+      expect({ id: prompt.id, ...factsIn(owner, prompt.briefFacts) }).toMatchObject({
+        id: prompt.id,
+        missing: [],
+      });
+    }
+  });
+
+  it("count the facts a text names", () => {
+    const facts = [
+      { name: "a", pattern: /a/ },
+      { name: "b", pattern: /b/ },
+    ];
+    expect(factsIn("a", facts)).toEqual({ kept: 1, total: 2, missing: ["b"] });
+  });
+});
+
+describe("compare report", () => {
+  it("reads ISO and SQLite times as UTC", () => {
+    expect(atMs("2026-11-30 10:00:00")).toBe(Date.parse("2026-11-30T10:00:00Z"));
+    expect(atMs("2026-11-30T10:00:00.000Z")).toBe(Date.parse("2026-11-30T10:00:00Z"));
+  });
+
+  it("puts the Concierge's score beside the plain one and shows what the relay dropped", () => {
+    const md = compareMarkdown([
+      run({}),
+      run({
+        config: "concierge-low",
+        chat: "concierge",
+        effort: "low",
+        route: "task",
+        tasks: [
+          {
+            chatId: "t",
+            title: "t",
+            model: "claude-opus-5-5",
+            effort: "high",
+            endReason: "done",
+            brief: "b",
+            answer: "full",
+          },
+        ],
+        briefFacts: { kept: 4, total: 6, missing: ["60 paid", "3.6%"] },
+        answerFacts: {
+          task: { kept: 6, total: 6, missing: [] },
+          final: { kept: 2, total: 6, missing: ["plan B"] },
+        },
+        judged: {
+          judgeModel: "j",
+          plainRun: 1,
+          plain: { score: 5, why: "p" },
+          final: { score: 2, why: "f" },
+          task: { score: 4, why: "t" },
+        },
+      }),
+    ]);
+    expect(md).toContain("| concierge-low | 1 | 2.0 | 5.0 | -3.0 | 4.0 | 2.0 | 0 / 1 | 4/6 |");
+    expect(md).toContain("claude-opus-5-5 high");
+    expect(md).toContain("| 6/6 → 2/6 |");
+    expect(md).toContain("concierge-low: brief dropped 60 paid, 3.6%");
+    expect(md).toContain("concierge-low: owner never saw plan B");
+  });
+});
