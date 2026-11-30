@@ -68,7 +68,7 @@
     "composerMenu": "Add files or change the model",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
-    "topicEmpty": {
+    "empty": {
       "welcome": "What's on your mind?",
       "label": "Suggestions",
       "starters": {

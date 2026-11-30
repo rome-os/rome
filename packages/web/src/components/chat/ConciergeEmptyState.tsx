@@ -10,15 +10,15 @@ const TOPIC_STARTERS = ["life", "work", "trip"] as const;
  * the composer, unsent. The welcome is the header's status capsule (see
  * `Chat`), so this holds nothing else.
  */
-export function ConciergeTopicEmptyState({ onStart }: { onStart: (prompt: string) => void }) {
+export function ConciergeEmptyState({ onStart }: { onStart: (prompt: string) => void }) {
   const { t } = useTranslation("chat");
   return (
     <div className="flex flex-1 flex-col justify-end px-3 md:px-6">
       {/* The composer floor's geometry, so the suggestions share its left edge. */}
       <section
         role="region"
-        aria-label={t("concierge.topicEmpty.label")}
-        data-concierge-topic-empty
+        aria-label={t("concierge.empty.label")}
+        data-concierge-empty
         className="mx-auto flex w-full max-w-5xl flex-wrap gap-2 px-1 pb-4"
       >
         {TOPIC_STARTERS.map((key) => (
@@ -28,9 +28,9 @@ export function ConciergeTopicEmptyState({ onStart }: { onStart: (prompt: string
             variant="outline"
             size="sm"
             shape="pill"
-            onClick={() => onStart(t(`concierge.topicEmpty.starters.${key}.text`))}
+            onClick={() => onStart(t(`concierge.empty.starters.${key}.text`))}
           >
-            {t(`concierge.topicEmpty.starters.${key}.label`)}
+            {t(`concierge.empty.starters.${key}.label`)}
           </Button>
         ))}
       </section>

@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
-import { ConciergeTopicEmptyState } from "./ConciergeEmptyState";
+import { ConciergeEmptyState } from "./ConciergeEmptyState";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -18,7 +18,7 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-describe("ConciergeTopicEmptyState", () => {
+describe("ConciergeEmptyState", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
   });
@@ -26,7 +26,7 @@ describe("ConciergeTopicEmptyState", () => {
   it("offers three short suggestions at once, with no request, and hands over the picked one's full message", async () => {
     const fetchSpy = rs.spyOn(globalThis, "fetch");
     const onStart = rs.fn();
-    render(<ConciergeTopicEmptyState onStart={onStart} />);
+    render(<ConciergeEmptyState onStart={onStart} />);
     const region = screen.getByRole("region", { name: "Suggestions" });
     // Only the suggestions: no title, description, link or icon.
     expect(region.textContent).toBe(
@@ -42,7 +42,7 @@ describe("ConciergeTopicEmptyState", () => {
   it("offers them in the guardian's language", async () => {
     await i18n.changeLanguage("zh-CN");
     const onStart = rs.fn();
-    render(<ConciergeTopicEmptyState onStart={onStart} />);
+    render(<ConciergeEmptyState onStart={onStart} />);
     expect(screen.getByRole("region", { name: "建议" })).toBeTruthy();
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
       "账单和杂事放这里",

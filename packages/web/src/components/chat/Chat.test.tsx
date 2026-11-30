@@ -2908,7 +2908,7 @@ describe("Chat topic draft with a voice conversation", () => {
 });
 
 describe("Chat Concierge empty state", () => {
-  const guidance = () => screen.queryByRole("region", { name: "concierge.topicEmpty.label" });
+  const guidance = () => screen.queryByRole("region", { name: "concierge.empty.label" });
   // The file's default listing reports a running turn, which would reattach
   // and stream; these chats start idle.
   beforeEach(() => {
@@ -2921,13 +2921,13 @@ describe("Chat Concierge empty state", () => {
   it("guides a chat with no messages, and an example fills the composer", async () => {
     renderChat(<Chat sessionId="concierge" variant="concierge" />);
 
-    expect(await screen.findByRole("region", { name: "concierge.topicEmpty.label" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "concierge.empty.label" })).toBeTruthy();
     expect(screen.queryByTestId("message-list")).toBeNull();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "concierge.topicEmpty.starters.work.label" }),
+      screen.getByRole("button", { name: "concierge.empty.starters.work.label" }),
     );
-    expect(conciergeInsertText).toHaveBeenCalledWith("concierge.topicEmpty.starters.work.text");
+    expect(conciergeInsertText).toHaveBeenCalledWith("concierge.empty.starters.work.text");
   });
 
   it("waits for the history, so a chat with messages never shows it", async () => {
@@ -2956,7 +2956,7 @@ describe("Chat Concierge empty state", () => {
   it("goes away as soon as the first message is sent", async () => {
     rs.mocked(postSessionTurn).mockImplementationOnce(() => new Promise(() => {}));
     renderChat(<Chat sessionId="concierge" variant="concierge" />);
-    await screen.findByRole("region", { name: "concierge.topicEmpty.label" });
+    await screen.findByRole("region", { name: "concierge.empty.label" });
 
     fireEvent.click(screen.getByTestId("concierge-send-button"));
 
@@ -3020,14 +3020,14 @@ describe("Chat Concierge empty state", () => {
       archivedAt: null,
     });
     renderChat(<Chat sessionId="concierge" variant="concierge" conciergeMainChatId="concierge" />);
-    await screen.findByRole("region", { name: "concierge.topicEmpty.label" });
+    await screen.findByRole("region", { name: "concierge.empty.label" });
     const header = document.querySelector<HTMLElement>("[data-concierge-header]")!;
     expect(header.querySelector("[data-concierge-header-badge]")).not.toBeNull();
     const name = header.querySelector<HTMLElement>("[data-concierge-header-name]")!;
     expect(name.className).toContain("row-start-2");
     expect(within(name).getByText("Rome")).toBeTruthy();
     const capsule = header.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
-    expect(capsule.textContent).toBe("concierge.topicEmpty.welcome");
+    expect(capsule.textContent).toBe("concierge.empty.welcome");
     expect(within(header).getByRole("button", { name: "navbar.more" })).toBeTruthy();
   });
 
@@ -3056,7 +3056,7 @@ describe("Chat Concierge empty state", () => {
     // Idle, the capsule is drawn anyway, with the welcome.
     const capsule = header.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
     expect(capsule.className).not.toContain("sr-only");
-    expect(capsule.textContent).toBe("concierge.topicEmpty.welcome");
+    expect(capsule.textContent).toBe("concierge.empty.welcome");
     // No task list yet: no Tasks button.
     expect(screen.queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
     view.unmount();
