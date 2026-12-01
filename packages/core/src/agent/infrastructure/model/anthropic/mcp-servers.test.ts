@@ -103,7 +103,11 @@ function build(args: BuildArgs = {}) {
           data: await (args.executeAction ?? (async () => ({ ok: true })))(name, input),
         }),
       },
-      skills: { list: args.getSkillCatalog ?? (() => skillSnapshot) },
+      skills: {
+        list: args.getSkillCatalog ?? (() => skillSnapshot),
+        find: (name) =>
+          (args.getSkillCatalog ?? (() => skillSnapshot))().find((skill) => skill.name === name),
+      },
       subagents: args.subagents,
       executeSubagent: args.executeSubagent,
     }),

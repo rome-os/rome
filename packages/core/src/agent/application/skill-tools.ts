@@ -5,8 +5,8 @@ import type { RomeTool } from "../domain/rome-tools.js";
 import { searchSkills, toSkillSummary, type Skill, type SkillCatalog } from "../domain/skill.js";
 import type { RomeToolRunner } from "./rome-tool-runner.js";
 
-function requireSkill(skillCatalog: readonly Skill[], skillName: string): Skill {
-  const skill = skillCatalog.find((entry) => entry.name === skillName);
+function requireSkill(skills: Pick<SkillCatalog, "find">, skillName: string): Skill {
+  const skill = skills.find(skillName);
   if (!skill) {
     throw new Error(`Unknown skill: ${skillName}`);
   }
@@ -22,7 +22,10 @@ function resolveSkillLookupName(args: Record<string, unknown>): string {
 }
 
 /** `list_skills`, `search_skills` and `read_skill`. */
-export function skillTools(skills: Pick<SkillCatalog, "list">, run: RomeToolRunner): RomeTool[] {
+export function skillTools(
+  skills: Pick<SkillCatalog, "list" | "find">,
+  run: RomeToolRunner,
+): RomeTool[] {
   return [
     {
       name: "list_skills",
@@ -81,9 +84,9 @@ export function skillTools(skills: Pick<SkillCatalog, "list">, run: RomeToolRunn
       handler: (input) =>
         run("read_skill", input, async (args) => {
           const skillName = resolveSkillLookupName(args);
-          const skill = requireSkill(skills.list(), skillName);
+          const skill = requireSkill(skills, skillName);
           return {
-            name: skillName,
+            name: skill.name,
             content: skill.content,
             ...(skill.directory && skill.files?.length
               ? { directory: skill.directory, files: skill.files }

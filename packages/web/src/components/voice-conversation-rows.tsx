@@ -9,6 +9,7 @@ import {
   FormRowHeading,
   FormRowLabel,
 } from "@rome-os/ui/layout-form";
+import { Spinner } from "@rome-os/ui/spinner";
 import {
   VOICE_CONVERSATION_SPEEDS,
   VOICE_CONVERSATION_VOICES,
@@ -75,6 +76,9 @@ export function VoiceConversationRows() {
     if (hear) sample.play(next);
   };
   const failed = query.isError || mutation.isError;
+  const sampleLabel = sample.playing
+    ? t("system.voiceConversation.stopSample")
+    : t("system.voiceConversation.playSample");
   const status = failed
     ? fallback
     : sample.failed
@@ -93,18 +97,23 @@ export function VoiceConversationRows() {
           </FormRowDescription>
         </FormRowHeading>
         <FormRowControl>
+          {/* Filled glyphs, and a pressed look while a sample loads or plays, as the microphone shows. */}
           <Button
-            variant="ghost"
+            variant={sample.playing ? "secondary" : "ghost"}
             size="icon-sm"
             disabled={!settings}
-            aria-label={
-              sample.playing
-                ? t("system.voiceConversation.stopSample")
-                : t("system.voiceConversation.playSample")
-            }
+            aria-pressed={sample.playing}
+            aria-label={sampleLabel}
+            title={sampleLabel}
             onClick={() => (sample.playing ? sample.stop() : settings && sample.play(settings))}
           >
-            {sample.playing ? <Square aria-hidden /> : <Play aria-hidden />}
+            {sample.loading ? (
+              <Spinner size="sm" label={t("system.voiceConversation.loadingSample")} />
+            ) : sample.playing ? (
+              <Square aria-hidden className="fill-current" />
+            ) : (
+              <Play aria-hidden className="translate-x-px fill-current" />
+            )}
           </Button>
           <Select
             value={settings?.voice ?? ""}
@@ -171,16 +180,21 @@ export function VoiceConversationRows() {
  * Plays a sample of a voice at a speed, on the player a voice conversation
  * plays its reply on: opened from the click, so a browser that plays only
  * from a gesture, as iOS Safari does, still plays the sample once it is in.
+ * The sample plays as it streams in, and one heard before plays again at once.
  * A new sample stops the one playing.
  */
 function useSample(language: "zh" | "en") {
   const [playing, setPlaying] = useState(false);
+  // Asked for and not in yet: nothing sounds.
+  const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const current = useRef<{
     player: PcmPlayer;
     abort: AbortController;
     timer?: ReturnType<typeof setTimeout>;
   } | null>(null);
+  // The samples heard in full while Settings is open, by voice, speed and language.
+  const heard = useRef(new Map<string, { pcm: ArrayBuffer; sampleRate: number }>());
 
   // Ends the sample, loading or playing, and changes no state, so it also runs as Settings goes away.
   const release = () => {
@@ -195,6 +209,7 @@ function useSample(language: "zh" | "en") {
   const stop = () => {
     release();
     setPlaying(false);
+    setLoading(false);
   };
 
   const play = (settings: VoiceConversationSettings) => {
@@ -204,33 +219,78 @@ function useSample(language: "zh" | "en") {
     >;
     current.current = mine;
     setPlaying(true);
+    setLoading(true);
     setFailed(false);
-    void fetch("/api/voice-conversation/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...settings, language }),
-      signal: mine.abort.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(String(response.status));
-        const wav = await response.arrayBuffer();
-        if (current.current !== mine) return;
-        // A WAV file of mono 16-bit PCM: its sample rate, then its samples after the 44-byte header.
-        mine.player.play(wav.slice(WAV_HEADER_BYTES), new DataView(wav).getUint32(24, true));
-        mine.timer = setTimeout(() => {
-          if (current.current === mine) stop();
-        }, mine.player.ahead() * 1000);
-      })
-      .catch(() => {
-        if (current.current !== mine) return;
-        release();
-        setPlaying(false);
-        setFailed(true);
+    // Stops once all that was queued has played.
+    const stopWhenPlayed = () => {
+      mine.timer = setTimeout(() => {
+        if (current.current === mine) stop();
+      }, mine.player.ahead() * 1000);
+    };
+    const key = `${settings.voice} ${settings.speed} ${language}`;
+    const known = heard.current.get(key);
+    if (known) {
+      mine.player.play(known.pcm, known.sampleRate);
+      setLoading(false);
+      stopWhenPlayed();
+      return;
+    }
+    void (async () => {
+      const response = await fetch("/api/voice-conversation/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...settings, language }),
+        signal: mine.abort.signal,
       });
+      if (!response.ok || !response.body) throw new Error(String(response.status));
+      const reader = response.body.getReader();
+      // A WAV file of mono 16-bit PCM: its sample rate, then its samples after the 44-byte header.
+      let sampleRate = 0;
+      let rest = new Uint8Array(0);
+      const pcm: Uint8Array[] = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (current.current !== mine) return;
+        if (done) break;
+        rest = joined(rest, value);
+        if (!sampleRate) {
+          if (rest.byteLength < WAV_HEADER_BYTES) continue;
+          sampleRate = new DataView(rest.buffer, rest.byteOffset).getUint32(24, true);
+          rest = rest.subarray(WAV_HEADER_BYTES);
+        }
+        // Whole samples only; an odd byte waits for the next part.
+        const whole = rest.byteLength - (rest.byteLength % 2);
+        if (whole === 0) continue;
+        const part = rest.slice(0, whole);
+        rest = rest.subarray(whole);
+        if (pcm.length === 0) setLoading(false);
+        pcm.push(part);
+        mine.player.play(part.buffer, sampleRate);
+      }
+      if (sampleRate) heard.current.set(key, { pcm: joined(...pcm).buffer, sampleRate });
+      stopWhenPlayed();
+    })().catch(() => {
+      if (current.current !== mine) return;
+      release();
+      setPlaying(false);
+      setLoading(false);
+      setFailed(true);
+    });
   };
 
   // Leaving Settings ends the sample, also one still loading.
   useEffect(() => release, []);
 
-  return { play, stop, playing, failed };
+  return { play, stop, playing, loading, failed };
+}
+
+/** The bytes of `parts`, one after another, in a buffer of their own. */
+function joined(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out;
 }

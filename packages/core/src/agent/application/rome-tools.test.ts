@@ -31,7 +31,7 @@ function tools(overrides: Partial<RomeToolsOptions> = {}) {
       find: () => undefined,
       run: async () => ({ status: "ok" }),
     },
-    skills: { list: () => [] },
+    skills: { list: () => [], find: () => undefined },
     subagents: { list: () => [], run: async () => ({}) },
     widgetsShow: false,
     log: { info: () => {}, warn: () => {}, error: () => {} },

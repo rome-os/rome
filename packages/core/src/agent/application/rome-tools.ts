@@ -24,7 +24,7 @@ export interface RomeToolsOptions {
   /** The turns the tools serve. */
   turn: TurnFacts;
   actions: AgentActions;
-  skills: Pick<SkillCatalog, "list">;
+  skills: Pick<SkillCatalog, "list" | "find">;
   subagents: Subagents;
   widgetsShow: boolean;
   log: AgentLog;
