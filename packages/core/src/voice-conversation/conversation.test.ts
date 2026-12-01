@@ -86,6 +86,8 @@ function setup() {
   const priorities: string[] = [];
   // The id of the turn each send lands in: by default a new turn for each.
   const landsIn: string[] = [];
+  // What each send waits for before it resolves: by default nothing.
+  const holds: (Promise<void> | undefined)[] = [];
   const turns: ReturnType<typeof scriptedTurn>[] = [];
   const said: { id: string; text: string }[] = [];
   let stops = 0;
@@ -105,7 +107,9 @@ function setup() {
       inputIds.push(inputId);
       signals.push(signal);
       priorities.push(priority);
-      const turn = scriptedTurn(landsIn.shift() ?? `turn-${turns.length + 1}`);
+      const id = landsIn.shift() ?? `turn-${sent.length}`;
+      await holds.shift();
+      const turn = scriptedTurn(id);
       turns.push(turn);
       return turn.turn;
     },
@@ -141,6 +145,7 @@ function setup() {
     signals,
     priorities,
     landsIn,
+    holds,
     turns,
     said,
     states,
@@ -671,6 +676,67 @@ describe("voice conversation", () => {
     t.turns[0]?.end();
     await settled();
     expect(t.said.map((s) => s.text)).toEqual(["好，两件都交给人了。"]);
+  });
+
+  it("reads each turn joined words started of their own in turn, however late its send resolves", async () => {
+    const t = setup();
+    t.conversation.heard("查一下日程", "");
+    t.conversation.endpoint();
+    await settled();
+    let land = () => {};
+    // Each word more lands in a turn of its own after the running one.
+    t.landsIn.push("turn-2", "turn-3");
+    t.holds.push(
+      undefined,
+      new Promise<void>((resolve) => {
+        land = resolve;
+      }),
+    );
+    t.conversation.heard("还有天气", "");
+    t.conversation.endpoint();
+    t.conversation.heard("还有路况", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "said", text: "明天上午开会。" });
+    t.turns[0]?.end();
+    await settled();
+    t.turns[1]?.push({ type: "said", text: "明天晴。" });
+    t.turns[1]?.end();
+    await settled();
+    // The third send lands only now, after the second turn's reply was read.
+    land();
+    await settled();
+    await settled();
+    t.turns[2]?.push({ type: "said", text: "路上不堵。" });
+    t.turns[2]?.end();
+    await settled();
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["明天上午开会。", "明天晴。", "路上不堵。"]);
+  });
+
+  it("lets go of turns waiting to be read, and of joined sends still out, when a turn ends the work", async () => {
+    const t = setup();
+    t.conversation.heard("查一下日程", "");
+    t.conversation.endpoint();
+    await settled();
+    // The first word more lands in a turn of its own; the second is still out.
+    t.landsIn.push("turn-2");
+    t.holds.push(undefined, new Promise<void>(() => {}));
+    t.conversation.heard("还有天气", "");
+    t.conversation.endpoint();
+    await settled();
+    t.conversation.heard("还有路况", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "明天上午开会。" });
+    await settled();
+    t.conversation.heard("换个话题", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.priorities).toEqual(["now", "next", "next", "now"]);
+    // The turn waiting to be read is let go, and so is the send still out.
+    expect(t.turns[1]?.left()).toBe(1);
+    expect(t.signals[2]?.aborted).toBe(true);
   });
 
   it("ends the running turn with words said once the agent has said something", async () => {

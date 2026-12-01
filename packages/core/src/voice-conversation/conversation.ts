@@ -144,8 +144,6 @@ interface Reply {
   left: AbortController;
   /** The id of the turn it reads, once the send resolved. */
   turnId?: string;
-  /** Turns the guardian's later words started after this one: read once it ends. */
-  after: { turn: ReplyTurn; language: ReplyLanguage }[];
 }
 
 /** A sentence said, until all its audio has gone to the client. */
@@ -189,6 +187,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let lateAfter: Queued[] = [];
 
   let reply: Reply | null = null;
+  // Turns the guardian's words started while the agent worked, after the
+  // running one: read in turn as each reply ends.
+  const waiting: { turn: ReplyTurn; language: ReplyLanguage }[] = [];
+  // The turns read so far, so a later send that joined one is not read again.
+  const readTurns = new Set<string>();
+  // Aborts the joined sends still out once the conversation moves on from them.
+  let joining = new AbortController();
   let replies = 0;
   const queue: Queued[] = [];
   // When the audio sent so far ends, as the client plays it.
@@ -315,11 +320,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
     speakAll(to, [...to.splitter.push(to.filter.end()), ...to.splitter.end()]);
     to.ended = true;
     update();
-    follow(to);
+    readWaiting();
   };
 
   // Stops the reply: what is said and queued, and what the client still plays.
   const drop = () => {
+    leaveWaiting();
     if (reply || queue.length > 0) speaker?.stop();
     reply?.left.abort();
     reply = null;
@@ -400,7 +406,6 @@ export function createConversation(deps: ConversationDeps): Conversation {
       toned: false,
       working: false,
       left: new AbortController(),
-      after: [],
     };
     reply = to;
     return to;
@@ -409,6 +414,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // Reads `turn` as reply `to`.
   const listen = (to: Reply, turn: ReplyTurn) => {
     to.turnId = turn.id;
+    if (turn.id !== undefined) readTurns.add(turn.id);
     read(to, turn).catch((err: unknown) => {
       // The reply still shows in the chat. Rome says what it has.
       log.warn("voice reply not read", {
@@ -428,30 +434,43 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   // Sends the guardian's words into the turn reply `into` reads.
   const steer = (into: Reply, text: string, inputId: string) => {
-    deps.send(text, inputId, into.left.signal, "next").then(
+    const { signal } = joining;
+    deps.send(text, inputId, signal, "next").then(
       (turn) => {
-        // It joined the turn the reply reads, which answers it too.
-        if (turn.id === into.turnId || into.after.some((a) => a.turn.id === turn.id)) {
+        // Joined a turn read already, or one waiting, or the conversation let it go.
+        const known =
+          (turn.id !== undefined && readTurns.has(turn.id)) ||
+          waiting.some((w) => w.turn.id === turn.id);
+        if (known || signal.aborted || closed) {
           turn.leave?.();
           return;
         }
-        // It starts a turn of its own after that one: read it once the reply ends.
-        into.after.push({ turn, language: languageOf(text) });
-        follow(into);
+        // It starts a turn of its own after the running one: read it once that ends.
+        waiting.push({ turn, language: languageOf(text) });
+        readWaiting();
       },
-      (err: unknown) => refused(into, err),
+      (err: unknown) => {
+        if (signal.aborted || closed) return;
+        refused(into, err);
+      },
     );
   };
 
-  // Once reply `from` ends, reads the turn the guardian's later words started.
-  const follow = (from: Reply) => {
-    if (reply !== from || !from.ended || closed) return;
-    const [next, ...rest] = from.after;
+  // Once the reply ends, reads the next turn the guardian's later words started.
+  const readWaiting = () => {
+    if (!reply || !reply.ended || closed) return;
+    const next = waiting.shift();
     if (!next) return;
     const to = open(next.language);
-    to.after = rest;
     update();
     listen(to, next.turn);
+  };
+
+  // Lets go of the turns waiting to be read and of the joined sends still out.
+  const leaveWaiting = () => {
+    for (const w of waiting.splice(0)) w.turn.leave?.();
+    joining.abort();
+    joining = new AbortController();
   };
 
   const conversation: Conversation = {
@@ -555,6 +574,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     close() {
       if (closed) return;
       closed = true;
+      leaveWaiting();
       reply?.left.abort();
       reply = null;
       queue.length = 0;
