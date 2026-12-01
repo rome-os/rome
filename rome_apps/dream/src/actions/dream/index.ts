@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
@@ -13,6 +13,12 @@ import { createRunsRepository } from "../../db/repositories/runs.js";
 import { chatReadsOf, heardSince } from "../../lib/chat-lines.js";
 import { DREAM_WINDOW_HOURS } from "../../lib/dream-routine.js";
 import { appChangesSince, snapshotApps } from "../../lib/app-changes.js";
+import {
+  describeSweep,
+  projectsRoot,
+  type SweepReport,
+  sweepCheckouts,
+} from "../../lib/checkouts.js";
 import { profileMemoryDir } from "../../lib/memory-dir.js";
 import { type FileChange, MAX_CHANGE_CHARS } from "../../lib/changes.js";
 import { RunRecorder, keepRunAlive } from "../../lib/run-recorder.js";
@@ -34,6 +40,8 @@ export interface DreamDeps {
   carrierDir?: string;
   /** The profile's memory directory. Tests point it at a fixed path. */
   memoryDir?: string;
+  /** Removes spare git checkouts after the practice agent. Tests replace it. */
+  sweep?: (appsDir: string) => Promise<SweepReport>;
 }
 
 /** The installed skills a dream added or changed, as writes or as edits of their old text. */
@@ -105,8 +113,42 @@ function earlierPracticeNotes(
     .join("\n\n");
 }
 
+/**
+ * Sweeps spare checkouts and adds one line on it to the practice notes, so it
+ * reaches the journal and the next runs' prompts. Returns the sentence for the
+ * run's summary. A failed sweep is logged and never fails the dream.
+ */
+async function sweepIntoNotes(
+  sweep: (appsDir: string) => Promise<SweepReport>,
+  appsDir: string,
+  notesPath: string,
+  runId: string,
+): Promise<string | null> {
+  try {
+    const report = await sweep(appsDir);
+    log.info("dream swept checkouts", {
+      runId,
+      removed: report.removed,
+      freedBytes: report.freedBytes,
+      kept: report.kept,
+      cachesPruned: report.cachesPruned,
+      freeBytes: report.disk?.freeBytes,
+    });
+    const sentence = describeSweep(report);
+    if (!sentence) return null;
+    const notes = (await readFile(notesPath, "utf8").catch(() => "")).trimEnd();
+    await writeFile(notesPath, `${notes || "## Practice"}\n- Disk: ${sentence}\n`);
+    return sentence;
+  } catch (err) {
+    log.error("dream checkout sweep failed", { error: String(err), runId });
+    return null;
+  }
+}
+
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<DreamDeps>): Action {
   const { agentRunner, appContext } = deps;
+  const sweep =
+    deps.sweep ?? ((appsDir: string) => sweepCheckouts({ root: projectsRoot(), appsDir }));
   const carrierDir = deps.carrierDir ?? userSkillsCarrierDir();
   const memoryDir = deps.memoryDir ?? profileMemoryDir();
   /** Whether anyone sent Rome a message in the last `windowHours`, read
@@ -277,6 +319,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
           earlierPracticeNotes(runs, memoryDir, runId),
         ].join("\n");
         let practiceStopped: ActionResult | null;
+        let swept: string | null = null;
         try {
           practiceStopped = await runAgent(
             "dream-practice",
@@ -284,6 +327,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
             practicePrompt,
             practiceRecorder,
           );
+          if (!practiceStopped) swept = await sweepIntoNotes(sweep, appsDir, notesPath, runId);
         } finally {
           // App changes are live once made, so record them even from a run
           // that failed, for the guardian to review. A failure here must not
@@ -296,7 +340,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
           }
         }
         if (practiceStopped) return practiceStopped;
-        const agentSummary = [memoryRecorder.summary, practiceRecorder.summary]
+        const agentSummary = [memoryRecorder.summary, practiceRecorder.summary, swept]
           .filter(Boolean)
           .join("\n\n");
 
