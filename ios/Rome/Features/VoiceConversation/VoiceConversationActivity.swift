@@ -8,17 +8,23 @@ import ActivityKit
 protocol VoiceConversationPresence: AnyObject {
     /// The conversation started: it shows until `hide`.
     func show()
+    /// The guardian muted or unmuted the microphone, here or on the Lock Screen.
+    func setMuted(_ muted: Bool)
     /// The conversation ended, however it ended.
     func hide()
 }
 
 /// The Live Activity the widget draws (`VoiceConversationLiveActivity`): Rome's
-/// mascot, the time since the conversation started and a still wave. Nothing
-/// shows where the guardian turned Live Activities off, or on Mac Catalyst.
+/// mascot, the time since the conversation started, and buttons to mute and
+/// end it. Nothing shows where the guardian turned Live Activities off, or on
+/// Mac Catalyst.
 @MainActor
 final class VoiceConversationLiveActivityPresence: VoiceConversationPresence {
     #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
     private var activity: Activity<VoiceConversationActivityAttributes>?
+    /// The last mute update sent, which the next waits for, so quick taps
+    /// land in order.
+    private var update: Task<Void, Never>?
     #endif
 
     func show() {
@@ -26,10 +32,25 @@ final class VoiceConversationLiveActivityPresence: VoiceConversationPresence {
         guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         activity = try? Activity.request(
             attributes: VoiceConversationActivityAttributes(startedAt: .now),
-            content: ActivityContent(state: VoiceConversationActivityAttributes.ContentState(), staleDate: nil)
+            content: ActivityContent(state: VoiceConversationActivityAttributes.ContentState(muted: false), staleDate: nil)
         )
         // One left by an app that was closed mid-conversation goes.
         Self.end(VoiceConversationLeftovers.toEnd(showing: Self.showing, keeping: activity?.id))
+        #endif
+    }
+
+    func setMuted(_ muted: Bool) {
+        #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
+        guard let id = activity?.id else { return }
+        // Looked up again off the main actor, by id, as `end` does.
+        let previous = update
+        update = Task.detached {
+            await previous?.value
+            let content = ActivityContent(state: VoiceConversationActivityAttributes.ContentState(muted: muted), staleDate: nil)
+            for activity in Activity<VoiceConversationActivityAttributes>.activities where activity.id == id {
+                await activity.update(content)
+            }
+        }
         #endif
     }
 

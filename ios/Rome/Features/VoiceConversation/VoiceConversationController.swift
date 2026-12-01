@@ -9,7 +9,7 @@ import UIKit
 /// The screen stays on while it runs in front.
 @MainActor
 @Observable
-final class VoiceConversationController {
+final class VoiceConversationController: VoiceConversationRemoteControl {
     private(set) var active = false
     private(set) var state: VoiceConversationState = .listening
     private(set) var muted = false
@@ -23,16 +23,20 @@ final class VoiceConversationController {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// The Lock Screen and Dynamic Island's sign that a conversation runs.
     @ObservationIgnored private let presence: VoiceConversationPresence
+    /// Where the Lock Screen's mute and end buttons find this conversation.
+    @ObservationIgnored private let remote: VoiceConversationRemote
     /// Where the app's trips to the background and audio interruptions are told.
     @ObservationIgnored private let center: NotificationCenter
 
     init(noticeTimer: VoiceNoticeTimer = VoiceNoticeTimer(), center: NotificationCenter = .default,
          makeAudio: @escaping @MainActor () -> VoiceConversationAudio = VoiceConversationAudios.make,
-         presence: VoiceConversationPresence = VoiceConversationLiveActivityPresence()) {
+         presence: VoiceConversationPresence = VoiceConversationLiveActivityPresence(),
+         remote: VoiceConversationRemote = .shared) {
         self.noticeTimer = noticeTimer
         self.center = center
         self.makeAudio = makeAudio
         self.presence = presence
+        self.remote = remote
     }
 
     /// Starts a voice conversation in `chat`. Does nothing while one runs, or
@@ -51,8 +55,10 @@ final class VoiceConversationController {
         active = true
         // In front, the screen stays on while the conversation runs.
         UIApplication.shared.isIdleTimerDisabled = true
-        // On the Lock Screen and in the Dynamic Island, while it runs.
+        // On the Lock Screen and in the Dynamic Island, while it runs, with
+        // buttons that reach this conversation.
         presence.show()
+        remote.current = self
         let audio = makeAudio()
         self.audio = audio
         let conversation = VoiceConversation(
@@ -82,9 +88,16 @@ final class VoiceConversationController {
     }
 
     func toggleMute() {
-        guard let conversation else { return }
-        muted.toggle()
+        setMuted(!muted)
+    }
+
+    /// Mutes or unmutes, as the Lock Screen's button asks: nothing changes
+    /// when it already is so, so a repeated tap does no harm.
+    func setMuted(_ muted: Bool) {
+        guard let conversation, muted != self.muted else { return }
+        self.muted = muted
         conversation.setMuted(muted)
+        presence.setMuted(muted)
     }
 
     /// How loud whoever is talking is, 0 to 1: Rome while it speaks, the guardian otherwise.
@@ -115,6 +128,7 @@ final class VoiceConversationController {
         state = .listening
         UIApplication.shared.isIdleTimerDisabled = false
         presence.hide()
+        remote.release(self)
         for observer in observers { center.removeObserver(observer) }
         observers = []
         guard let reason else { return }

@@ -337,6 +337,60 @@ import Testing
         #expect(refused.hidden == 1)
     }
 
+    @Test func theLockScreensButtonsReachTheRunningConversation() {
+        let presence = FakePresence()
+        let remote = VoiceConversationRemote()
+        let audio = FakeAudio(allowed: true)
+        let controller = VoiceConversationController(makeAudio: { audio }, presence: presence, remote: remote)
+        #expect(remote.current == nil)
+        controller.start(request: Self.request, chat: "chat")
+        #expect(remote.current === controller)
+
+        // Mute from the Lock Screen and unmute in the field: both follow.
+        remote.current?.setMuted(true)
+        #expect(controller.muted)
+        controller.toggleMute()
+        #expect(!controller.muted)
+        #expect(presence.mutes == [true, false])
+
+        // End from the Lock Screen: the buttons reach nothing after.
+        remote.current?.end()
+        #expect(!controller.active)
+        #expect(presence.hidden == 1)
+        #expect(remote.current == nil)
+    }
+
+    @Test func theLockScreensMuteDoesWhatTheButtonShowed() {
+        let presence = FakePresence()
+        let remote = VoiceConversationRemote()
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) }, presence: presence, remote: remote)
+        controller.start(request: Self.request, chat: "chat")
+
+        // A second tap on Mute before the card redraws keeps the microphone muted.
+        remote.current?.setMuted(true)
+        remote.current?.setMuted(true)
+        #expect(controller.muted)
+        // So does Unmute on a card that still shows it after the field unmuted.
+        remote.current?.setMuted(false)
+        remote.current?.setMuted(false)
+        #expect(!controller.muted)
+        // Only real changes reach the Lock Screen.
+        #expect(presence.mutes == [true, false])
+        controller.end()
+    }
+
+    @Test func anEndedConversationLeavesTheButtonsToTheOneRunning() {
+        let remote = VoiceConversationRemote()
+        let first = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) }, presence: FakePresence(), remote: remote)
+        let second = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) }, presence: FakePresence(), remote: remote)
+        first.start(request: Self.request, chat: "one")
+        second.start(request: Self.request, chat: "two")
+        first.end()
+        #expect(remote.current === second)
+        second.end()
+        #expect(remote.current == nil)
+    }
+
     @Test func theGuardiansEndLeavesNoLine() async {
         let audio = FakeAudio(allowed: true)
         let controller = VoiceConversationController(makeAudio: { audio })
@@ -489,6 +543,9 @@ private final class SilentServer: @unchecked Sendable {
 private final class FakePresence: VoiceConversationPresence {
     private(set) var shown = 0
     private(set) var hidden = 0
+    /// Each mute state it was told, in order.
+    private(set) var mutes: [Bool] = []
     func show() { shown += 1 }
+    func setMuted(_ muted: Bool) { mutes.append(muted) }
     func hide() { hidden += 1 }
 }
