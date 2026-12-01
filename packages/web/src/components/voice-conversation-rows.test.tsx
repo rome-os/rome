@@ -219,6 +219,77 @@ describe("a sample in Settings", () => {
     expect(player.played).toEqual([]);
   });
 
+  it("plays each part as it streams in, before the rest is spoken", async () => {
+    let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
+    serve(true, {
+      preview: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              feed = controller;
+            },
+          }),
+          { headers: { "Content-Type": "audio/wav" } },
+        ),
+    });
+    const user = userEvent.setup();
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Conversation voice" }).textContent).toBe("Iris"),
+    );
+    await user.click(screen.getByRole("button", { name: "Play a sample" }));
+    await waitFor(() => expect(feed).toBeDefined());
+    // The header and a part with an odd byte at its end: the odd byte waits for the next part.
+    feed?.enqueue(wav(101).slice(0, 44 + 201));
+    await waitFor(() => expect(player.played).toEqual([{ bytes: 200, sampleRate: 24_000 }]));
+    feed?.enqueue(new Uint8Array(279));
+    feed?.close();
+    await waitFor(() => expect(player.played).toHaveLength(2));
+    expect(player.played[1]).toEqual({ bytes: 280, sampleRate: 24_000 });
+  });
+
+  it("plays a sample heard before again without asking for it", async () => {
+    const { calls } = serve();
+    const user = userEvent.setup();
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Conversation voice" }).textContent).toBe("Iris"),
+    );
+    await user.click(screen.getByRole("button", { name: "Play a sample" }));
+    await waitFor(() => expect(player.played).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Stop the sample" }));
+    await user.click(screen.getByRole("button", { name: "Play a sample" }));
+    await waitFor(() => expect(player.played).toHaveLength(2));
+    expect(player.played[1]).toEqual({ bytes: 480, sampleRate: 24_000 });
+    expect(calls.filter((call) => call.path.endsWith("/preview"))).toHaveLength(1);
+  });
+
+  it("says a sample that breaks off failed, and asks for it again next time", async () => {
+    let previews = 0;
+    const { calls } = serve(true, {
+      preview: async () => {
+        previews += 1;
+        if (previews > 1) return new Response(wav(240));
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(wav(240));
+              controller.error(new Error("gone"));
+            },
+          }),
+        );
+      },
+    });
+    const user = userEvent.setup();
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Conversation voice" }).textContent).toBe("Iris"),
+    );
+    await user.click(screen.getByRole("button", { name: "Play a sample" }));
+    expect(await screen.findByText("This voice couldn't play. Try again.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Play a sample" }));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.path.endsWith("/preview"))).toHaveLength(2),
+    );
+  });
+
   it("takes no new pick while one is saving, so an older save cannot replace it", async () => {
     let saved: () => void = () => {};
     serve(true, { save: () => new Promise<void>((resolve) => (saved = resolve)) });

@@ -97,7 +97,8 @@ export const DEFAULT_VOICE_CONVERSATION_SETTINGS: VoiceConversationSettings = {
 
 /**
  * `POST /api/voice-conversation/preview`: a sample sentence in `language`,
- * spoken in `voice` at `speed`. Answers a WAV file.
+ * spoken in `voice` at `speed`. Answers a WAV file of mono 16-bit PCM that
+ * streams as it is spoken, so its header leaves the sizes unknown.
  */
 export const voiceConversationPreviewSchema = voiceConversationSettingsSchema.extend({
   language: z.enum(["zh", "en"]),
