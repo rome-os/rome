@@ -18,6 +18,7 @@ import type { AgentRunner } from "../../../../../packages/core/src/core/agent-ru
 import { createTestDb, type TestDb } from "../../../../../packages/core/src/test/db.js";
 import { createRunsRepository } from "../../db/repositories/runs.js";
 import { type FakeChat, fakeChatReads } from "../../test-support/fake-chat-reads.js";
+import type { SweepReport } from "../../lib/checkouts.js";
 import { createAction, type DreamDeps } from "./index.js";
 
 const MIGRATIONS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../db/migrations");
@@ -97,6 +98,14 @@ const appDb = () => ({
   tableName: (name: string) => `dream__${name}`,
 });
 
+const QUIET_SWEEP: SweepReport = {
+  removed: [],
+  freedBytes: 0,
+  kept: 0,
+  cachesPruned: [],
+  disk: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
+};
+
 function makeDeps(
   agentMessages: Array<Record<string, unknown>>,
   overrides?: {
@@ -107,6 +116,8 @@ function makeDeps(
   return {
     carrierDir,
     memoryDir: "/p/memory",
+    // Never sweep the machine's real project directories from a test.
+    sweep: rs.fn().mockResolvedValue(QUIET_SWEEP),
     // The memory agent plays the scripted events; the practice agent after it
     // finishes without changing anything.
     agentRunner: {
@@ -625,6 +636,59 @@ describe("dream skills", () => {
         .changes(runId)
         .map((c) => c.path),
     ).toContain(journalPath);
+  });
+
+  it("sweeps spare checkouts after the practice agent, into the notes and the summary", async () => {
+    const memoryDir = mkdtempSync(join(tmpdir(), "dream-memory-"));
+    const runner = skillWritingRunner([{ type: "result", content: "done" }], () => {
+      const notes = /Practice notes file: (.+)$/m.exec(runner.prompts[1] ?? "")?.[1] as string;
+      writeFileSync(notes, "## Practice\n- notes app: fixed the export.");
+    });
+    const { deps } = withRunner(runner);
+    deps.memoryDir = memoryDir;
+    const sweep = rs.fn().mockResolvedValue({
+      ...QUIET_SWEEP,
+      removed: [{ path: "/p/projects/default/repos/r1/head", freedBytes: 2 * 1024 ** 3 }],
+      freedBytes: 2 * 1024 ** 3,
+    });
+    deps.sweep = sweep;
+
+    const result = await createAction(actionConfig, deps).execute({});
+
+    const line = "Removed 1 spare git checkout, freeing 2.0 GB. 50.0 GB of 100.0 GB is free.";
+    expect(sweep).toHaveBeenCalledWith(dirname(carrierDir));
+    expect((result as { data: { summary: string } }).data.summary).toBe(`done\n\n${line}`);
+    const journalPath = /Today's journal entry: (.+)$/m.exec(
+      runner.prompts[0] ?? "",
+    )?.[1] as string;
+    expect(readFileSync(journalPath, "utf8")).toContain(
+      `## Practice\n- notes app: fixed the export.\n- Disk: ${line}`,
+    );
+  });
+
+  it("finishes the dream when the sweep fails, and skips it when the practice agent fails", async () => {
+    const runner = skillWritingRunner([{ type: "result", content: "done" }]);
+    const { deps } = withRunner(runner);
+    deps.sweep = rs.fn().mockRejectedValue(new Error("du failed"));
+    expect(await createAction(actionConfig, deps).execute({})).toMatchObject({
+      status: "ok",
+      data: { summary: "done" },
+    });
+
+    const failing = skillWritingRunner([{ type: "error", error: "Bash denied" }]);
+    const failed = makeDeps([]);
+    (failed.agentRunner as unknown as { run: unknown }).run = async function* (params: {
+      agentName: string;
+      prompt: string;
+    }) {
+      if (params.agentName === "dream") {
+        yield { type: "result", content: "Updated memory." };
+        return;
+      }
+      yield* failing.run(params);
+    };
+    await createAction(actionConfig, failed).execute({});
+    expect(failed.sweep).not.toHaveBeenCalled();
   });
 
   it("records the app files the practice agent changed without file tools", async () => {

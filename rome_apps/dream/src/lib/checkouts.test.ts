@@ -3,17 +3,17 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "@rstest/core";
-import type { ActionConfig, AppActionRuntimeDeps } from "@rome-os/app-runtime";
-import { createAction as createListAction } from "../actions/list-checkouts/index.js";
-import { createAction as createRemoveAction } from "../actions/remove-checkout/index.js";
 import {
-  type CheckoutDeps,
   type CheckoutOptions,
+  type SweepReport,
   assessCheckout,
+  describeSweep,
   projectsRoot,
   readCheckout,
   readCheckouts,
   removeCheckout,
+  repoMapOf,
+  sweepCheckouts,
 } from "./checkouts.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -107,9 +107,9 @@ describe("checkouts", () => {
   it("keeps the last clone when its sibling was deleted after the scan", async () => {
     const a = clone("proj/a");
     const b = clone("proj/b");
-    await readCheckouts(root);
+    const repos = repoMapOf(await readCheckouts(root));
     rmSync(a, { recursive: true, force: true });
-    expect(await removeCheckout(b, options)).toEqual({
+    expect(await removeCheckout(b, options, repos)).toEqual({
       removed: false,
       reasons: ["the only checkout of its repository"],
     });
@@ -209,54 +209,79 @@ describe("checkouts", () => {
   });
 });
 
-describe("checkout actions", () => {
-  const config = { name: "checkouts", type: "custom" } as unknown as ActionConfig;
-  const deps = (): AppActionRuntimeDeps<CheckoutDeps> =>
-    ({
-      projectsRoot: options.root,
-      appsDir: options.appsDir,
-      now: options.now,
-      processCwds: options.processCwds,
-    }) as unknown as AppActionRuntimeDeps<CheckoutDeps>;
+describe("sweepCheckouts", () => {
+  const GB = 1024 ** 3;
+  const disk = (freeGB: number) => async () => ({ totalBytes: 100 * GB, freeBytes: freeGB * GB });
 
-  it("lists checkouts by repository and removes only the removable ones", async () => {
+  it("removes spare checkouts, keeps one per repository and the ones with work", async () => {
     const a = clone("proj/a");
     const b = clone("proj/b");
-    writeFileSync(join(a, "draft.md"), "work in progress");
+    const c = clone("proj/c");
+    writeFileSync(join(c, "draft.md"), "work in progress");
+    const wt = join(root, "proj/wt");
+    git(a, "worktree", "add", "-q", "-b", "review", wt);
 
-    const listed = await createListAction(config, deps()).execute({});
-    expect(listed).toMatchObject({
-      status: "ok",
-      data: {
-        checkouts: 2,
-        removable: { count: 1 },
-        repositories: [
-          {
-            repository: origin,
-            checkouts: [
-              {
-                path: a,
-                kind: "clone",
-                branch: "main",
-                removable: false,
-                keptBecause: ["uncommitted changes (1 paths)"],
-              },
-              { path: b, kind: "clone", branch: "main", removable: true },
-            ],
-          },
-        ],
-      },
-    });
+    const prune = async () => ["npm"];
+    const report = await sweepCheckouts(options, { prune, readDisk: disk(50) });
 
-    const remove = createRemoveAction(config, deps());
-    expect(await remove.execute({ path: a })).toEqual({
-      status: "ok",
-      data: { removed: false, keptBecause: ["uncommitted changes (1 paths)"] },
+    // a has a worktree and c has a draft, so b goes. Removing b leaves a and c,
+    // and the worktree's commits stay in a.
+    expect(report.removed.map((entry) => entry.path).sort()).toEqual([b, wt].sort());
+    expect(report).toMatchObject({ kept: 2, cachesPruned: [] });
+    expect(existsSync(a) && existsSync(c)).toBe(true);
+    expect(existsSync(b) || existsSync(wt)).toBe(false);
+  });
+
+  it("never removes the last checkout of a repository, even when every one looks spare", async () => {
+    clone("proj/a");
+    clone("proj/b");
+    clone("proj/c");
+    const report = await sweepCheckouts(options, { prune: async () => [], readDisk: disk(50) });
+    expect(report.removed).toHaveLength(2);
+    expect(await readCheckouts(root)).toHaveLength(1);
+  });
+
+  it("prunes package caches only while the disk stays low", async () => {
+    let pruned = 0;
+    const prune = async () => {
+      pruned++;
+      return ["pnpm", "npm"];
+    };
+    expect((await sweepCheckouts(options, { prune, readDisk: disk(30) })).cachesPruned).toEqual([]);
+    expect((await sweepCheckouts(options, { prune, readDisk: disk(10) })).cachesPruned).toEqual([
+      "pnpm",
+      "npm",
+    ]);
+    expect(pruned).toBe(1);
+  });
+
+  it("describes a sweep in one sentence, and says nothing when nothing happened on a roomy disk", () => {
+    const report = (over: Partial<SweepReport>): SweepReport => ({
+      removed: [],
+      freedBytes: 0,
+      kept: 3,
+      cachesPruned: [],
+      disk: { totalBytes: 100 * GB, freeBytes: 50 * GB },
+      ...over,
     });
-    expect(await remove.execute({ path: b })).toMatchObject({
-      status: "ok",
-      data: { removed: true },
-    });
-    expect(existsSync(b)).toBe(false);
+    expect(describeSweep(report({}))).toBeNull();
+    expect(
+      describeSweep(
+        report({
+          removed: [
+            { path: "/p/a", freedBytes: 2 * GB },
+            { path: "/p/b", freedBytes: GB },
+          ],
+          freedBytes: 3 * GB,
+        }),
+      ),
+    ).toBe("Removed 2 spare git checkouts, freeing 3.0 GB. 50.0 GB of 100.0 GB is free.");
+    expect(
+      describeSweep(
+        report({ cachesPruned: ["pnpm"], disk: { totalBytes: 100 * GB, freeBytes: 12 * GB } }),
+      ),
+    ).toBe(
+      "No git checkout could be removed without losing work. Pruned the pnpm caches because the disk was low. 12.0 GB of 100.0 GB is free.",
+    );
   });
 });

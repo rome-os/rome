@@ -1,9 +1,0 @@
-name: remove_checkout
-type: custom
-description: Remove one git clone or worktree under the project directories, only when nothing would be lost. It checks again that another checkout of the repository stays, the tree is clean, every commit is on a remote or in another checkout, and nothing changed for 3 days. Otherwise it removes nothing and says why.
-entry: ./index.ts
-complexity: simple
-speed: moderate
-reliability: high
-sideEffects: write
-visibility: explicit

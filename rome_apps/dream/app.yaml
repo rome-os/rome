@@ -28,8 +28,6 @@ agents:
 actions:
   - actions/dream
   - actions/skill-review
-  - actions/list-checkouts
-  - actions/remove-checkout
   - actions/get-webchat-conversations
   - actions/get-account-chats
   - actions/get-action-logs

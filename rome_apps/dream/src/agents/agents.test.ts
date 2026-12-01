@@ -41,13 +41,6 @@ describe("dream agents", () => {
     expect(agent("dream.yaml").actions).not.toContain("system:read_telemetry");
   });
 
-  it("lets only the practice agent remove checkouts", () => {
-    expect(agent("dream-practice.yaml").actions).toEqual(
-      expect.arrayContaining(["dream:list_checkouts", "dream:remove_checkout"]),
-    );
-    expect(agent("dream.yaml").actions).not.toContain("dream:remove_checkout");
-  });
-
   it("never gives the agent that runs code Rome's account chats", () => {
     expect(agent("dream-practice.yaml").actions).not.toContain("dream:get_account_chats");
   });

@@ -3,10 +3,9 @@
  * without losing anything.
  *
  * Agents clone repositories and add worktrees as they work, and nothing
- * removes them afterwards. The practice agent lists them with
- * `dream:list_checkouts` and removes the ones this module clears with
- * `dream:remove_checkout`. Removal is decided here, in code, and checked again
- * just before it happens, so it never rests on the agent's judgment alone.
+ * removes them afterwards. Each dream ends with `sweepCheckouts`, which removes
+ * the ones `assessCheckout` clears. No agent takes part: every rule is checked
+ * here, and checked again just before each removal.
  */
 import { execFile } from "node:child_process";
 import { lstat, readdir, readlink, realpath, rm, stat, statfs } from "node:fs/promises";
@@ -153,39 +152,31 @@ export async function readCheckout(path: string): Promise<Checkout | null> {
   };
 }
 
-/** How long a scan's path-to-repository map spares `removeCheckout` a fresh walk. */
-const SCAN_REUSE_MS = 15 * 60 * 1000;
-
-/**
- * The last full scan of each root. A removal reads only the cached paths of
- * its own repository again, from disk. That stays safe: a sibling deleted
- * since the scan drops out on that read, and one created since is not
- * counted, which can only keep a checkout, never remove one.
- */
-const scans = new Map<string, { at: number; repos: Map<string, string | null> }>();
-
 export async function readCheckouts(root: string): Promise<Checkout[]> {
   const checkouts: Checkout[] = [];
   for (const path of await findCheckoutPaths(root)) {
     const checkout = await readCheckout(path);
     if (checkout) checkouts.push(checkout);
   }
-  scans.set(resolve(root), {
-    at: Date.now(),
-    repos: new Map(checkouts.map((checkout) => [checkout.path, checkout.repo])),
-  });
   return checkouts;
 }
 
-/** `checkout` and the other checkouts of its repository, each read from disk now. */
-async function siblingsOf(checkout: Checkout, root: string): Promise<Checkout[]> {
-  const scan = scans.get(resolve(root));
-  if (!scan || Date.now() - scan.at > SCAN_REUSE_MS) {
-    const all = await readCheckouts(root);
-    return all.some((other) => other.path === checkout.path) ? all : [...all, checkout];
-  }
+/** A scan's checkout paths and the repository each belongs to. */
+export type RepoMap = Map<string, string | null>;
+
+export function repoMapOf(checkouts: Checkout[]): RepoMap {
+  return new Map(checkouts.map((checkout) => [checkout.path, checkout.repo]));
+}
+
+/**
+ * `checkout` and the other checkouts of its repository in `repos`, each read
+ * from disk now. That keeps a stale map safe: a sibling deleted since the scan
+ * drops out on that read, and one created since is not counted, which can only
+ * keep a checkout, never remove one.
+ */
+async function siblingsOf(checkout: Checkout, repos: RepoMap): Promise<Checkout[]> {
   const siblings = [checkout];
-  for (const [path, repo] of scan.repos) {
+  for (const [path, repo] of repos) {
     if (path === checkout.path || repo !== checkout.repo) continue;
     const other = await readCheckout(path).catch(() => null);
     if (other && other.repo === checkout.repo) siblings.push(other);
@@ -371,22 +362,22 @@ export async function diskOf(
 }
 
 /**
- * Removes the checkout at `path` after assessing it again. A worktree goes
- * through `git worktree remove`, which keeps its branch in the shared
- * repository. Never removes a checkout the assessment keeps.
+ * Removes the checkout at `path` after assessing it against the other
+ * checkouts of its repository in `repos`, or in a fresh scan when omitted. A
+ * worktree goes through `git worktree remove`, which keeps its branch in the
+ * shared repository. Never removes a checkout the assessment keeps. Deletes
+ * the removed path from `repos`.
  */
 export async function removeCheckout(
   path: string,
   options: CheckoutOptions,
+  repos?: RepoMap,
 ): Promise<{ removed: true; freedBytes: number | null } | { removed: false; reasons: string[] }> {
   if (!isAbsolute(path)) return { removed: false, reasons: ["the path is not absolute"] };
   const checkout = await readCheckout(path).catch(() => null);
   if (!checkout) return { removed: false, reasons: ["not the top of a git checkout"] };
-  const assessment = await assessCheckout(
-    checkout,
-    await siblingsOf(checkout, options.root),
-    options,
-  );
+  const map = repos ?? repoMapOf(await readCheckouts(options.root));
+  const assessment = await assessCheckout(checkout, await siblingsOf(checkout, map), options);
   if (!assessment.removable) return { removed: false, reasons: assessment.reasons };
   const freedBytes = await sizeOf(checkout.path);
   if (checkout.kind === "worktree") {
@@ -394,23 +385,105 @@ export async function removeCheckout(
   } else {
     await rm(checkout.path, { recursive: true, force: true });
   }
-  scans.get(resolve(options.root))?.repos.delete(checkout.path);
+  map.delete(checkout.path);
   return { removed: true, freedBytes };
 }
 
-/** Overrides for the checkout actions. Tests point them at a temp dir. */
-export interface CheckoutDeps {
-  projectsRoot?: string;
-  appsDir?: string;
-  now?: number;
-  processCwds?: () => Promise<string[]>;
+/** Below this share of free disk, a sweep also prunes the package caches. */
+export const LOW_DISK_FRACTION = 0.2;
+
+/** Package caches each manager can empty without touching an installed tree. */
+const CACHE_PRUNES: Array<{ name: string; command: string; args: string[] }> = [
+  { name: "pnpm", command: "pnpm", args: ["store", "prune"] },
+  { name: "npm", command: "npm", args: ["cache", "clean", "--force"] },
+  { name: "pip", command: "python3", args: ["-m", "pip", "cache", "purge"] },
+];
+
+/** Runs each cache prune whose tool is installed. Returns the names that succeeded. */
+export async function pruneCaches(): Promise<string[]> {
+  const pruned: string[] = [];
+  for (const { name, command, args } of CACHE_PRUNES) {
+    try {
+      await run(command, args, { cwd: homedir(), timeout: 10 * 60 * 1000 });
+      pruned.push(name);
+    } catch {
+      // A missing tool or a failed prune leaves that cache as it was.
+    }
+  }
+  return pruned;
 }
 
-export function checkoutOptions(deps: CheckoutDeps, appsDir: string): CheckoutOptions {
+/** What a sweep runs besides git. Tests replace both. */
+export interface SweepTools {
+  prune?: () => Promise<string[]>;
+  readDisk?: typeof diskOf;
+}
+
+export interface SweepReport {
+  removed: Array<{ path: string; freedBytes: number | null }>;
+  freedBytes: number;
+  /** Checkouts the sweep found and kept. */
+  kept: number;
+  /** Caches pruned because the disk stayed low after the removals. */
+  cachesPruned: string[];
+  disk: { totalBytes: number; freeBytes: number } | null;
+}
+
+/**
+ * Removes every checkout under `options.root` that `assessCheckout` clears,
+ * then prunes the package caches when less than `LOW_DISK_FRACTION` of the
+ * disk is free. A removal can make a checkout's siblings keepers, so each one
+ * is assessed again just before it goes. One that a removal would make
+ * removable, such as a clone whose last worktree went, waits for the next sweep.
+ */
+export async function sweepCheckouts(
+  options: CheckoutOptions,
+  { prune = pruneCaches, readDisk = diskOf }: SweepTools = {},
+): Promise<SweepReport> {
+  const checkouts = await readCheckouts(options.root);
+  const repos = repoMapOf(checkouts);
+  const removed: SweepReport["removed"] = [];
+  for (const checkout of checkouts) {
+    if (!(await assessCheckout(checkout, checkouts, options)).removable) continue;
+    const result = await removeCheckout(checkout.path, options, repos).catch(() => null);
+    if (result?.removed) removed.push({ path: checkout.path, freedBytes: result.freedBytes });
+  }
+  let disk = await readDisk(options.root);
+  let cachesPruned: string[] = [];
+  if (disk && disk.freeBytes / disk.totalBytes < LOW_DISK_FRACTION) {
+    cachesPruned = await prune();
+    disk = await readDisk(options.root);
+  }
   return {
-    root: deps.projectsRoot ?? projectsRoot(),
-    appsDir: deps.appsDir ?? appsDir,
-    ...(deps.now !== undefined ? { now: deps.now } : {}),
-    ...(deps.processCwds ? { processCwds: deps.processCwds } : {}),
+    removed,
+    freedBytes: removed.reduce((sum, entry) => sum + (entry.freedBytes ?? 0), 0),
+    kept: checkouts.length - removed.length,
+    cachesPruned,
+    disk,
   };
+}
+
+const GB = 1024 ** 3;
+const gb = (bytes: number) => `${(bytes / GB).toFixed(1)} GB`;
+
+/** One plain sentence on what a sweep did, or null when it did nothing worth a line. */
+export function describeSweep(report: SweepReport): string | null {
+  const low =
+    report.disk !== null && report.disk.freeBytes / report.disk.totalBytes < LOW_DISK_FRACTION;
+  if (report.removed.length === 0 && report.cachesPruned.length === 0 && !low) return null;
+  const parts: string[] = [];
+  if (report.removed.length > 0) {
+    const n = report.removed.length;
+    parts.push(
+      `Removed ${n} spare git checkout${n === 1 ? "" : "s"}, freeing ${gb(report.freedBytes)}.`,
+    );
+  } else {
+    parts.push("No git checkout could be removed without losing work.");
+  }
+  if (report.cachesPruned.length > 0) {
+    parts.push(`Pruned the ${report.cachesPruned.join(", ")} caches because the disk was low.`);
+  }
+  if (report.disk)
+    parts.push(`${gb(report.disk.freeBytes)} of ${gb(report.disk.totalBytes)} is free.`);
+  return parts.join(" ");
 }
