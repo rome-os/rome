@@ -106,12 +106,25 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
     };
   }, [open, chatId, t]);
 
+  // The name field is disabled until the settings arrive, so it takes the
+  // focus once they do.
+  useEffect(() => {
+    if (open && loaded) nameRef.current?.focus();
+  }, [open, loaded]);
+
   const projectLabel = (path: string) => {
     const project = locations.query.data?.projects.projects.find(
       (candidate) => candidate.name === path,
     );
     return project?.displayName ?? getProjectDisplayName(path);
   };
+  // The whole path, as a long name's tooltip shows it: a project's folder on
+  // Rome, or the folder on its device.
+  const pathOf = (row: FolderRow) =>
+    row.kind === "project"
+      ? (locations.query.data?.projects.projects.find((candidate) => candidate.name === row.path)
+          ?.path ?? row.path)
+      : row.path;
   const labelOf = (row: FolderRow) =>
     row.kind === "project"
       ? projectLabel(row.path)
@@ -213,7 +226,9 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
             ) : folders.length === 0 ? (
               <p className="text-ui text-subtle-foreground">{t("topicSettings.noFolders")}</p>
             ) : (
-              <ul className="flex flex-col gap-2" data-working-folders>
+              // Two folders a row, one on a phone; a long name ends in an
+              // ellipsis, and its title holds the whole path.
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-working-folders>
                 {folders.map((row, index) => {
                   const label = labelOf(row);
                   return (
@@ -228,7 +243,7 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
                       ) : (
                         <Folder className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
                       )}
-                      <span className="min-w-0 flex-1 truncate text-ui" title={row.path}>
+                      <span className="min-w-0 flex-1 truncate text-ui" title={pathOf(row)}>
                         {label}
                       </span>
                       <IconButton

@@ -3357,6 +3357,8 @@ describe("Chat Concierge empty state", () => {
     await user.click(screen.getByRole("menuitem", { name: "recentChats.topicSettings" }));
     const field = await screen.findByRole("textbox", { name: "topicSettings.name" });
     await waitFor(() => expect((field as HTMLInputElement).value).toBe("Calendar"));
+    // The name takes the focus once the settings arrive.
+    await waitFor(() => expect(document.activeElement).toBe(field));
     expect(screen.getByText("topicSettings.noFolders")).toBeTruthy();
     await user.clear(field);
     await user.type(field, "Trip plans{Enter}");
