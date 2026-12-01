@@ -7,6 +7,7 @@ import {
   SPOKEN_TURN_NOTE,
   THINKING_TONE_AFTER_MS,
   THINKING_TONE_EVERY_MS,
+  THINKING_TONE_ON_WORK_MS,
   type ReplyEvent,
   type ReplyTurn,
 } from "./conversation.js";
@@ -577,22 +578,47 @@ describe("voice conversation", () => {
     expect(t.played).toHaveLength(3);
   });
 
-  it("plays the tone only once the short line before a tool has played and the quiet goes on", async () => {
+  it("plays the tone as soon as the agent starts work, such as a task, then every 8 s", async () => {
+    const t = setup();
+    t.conversation.heard("帮我查一下这个 PR", "");
+    t.conversation.endpoint();
+    await settled();
+    t.clock.advance(1000);
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_start", input: {} });
+    await settled();
+    t.clock.advance(THINKING_TONE_ON_WORK_MS - 1);
+    expect(t.played).toEqual([]);
+    t.clock.advance(1);
+    expect(t.played).toHaveLength(1);
+    t.clock.advance(THINKING_TONE_EVERY_MS);
+    expect(t.played).toHaveLength(2);
+    expect(t.said).toEqual([]);
+  });
+
+  it("plays no sooner tone for a call that is no work, such as a reaction", async () => {
+    const t = setup();
+    t.conversation.heard("谢谢", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__react", input: {} });
+    await settled();
+    t.clock.advance(THINKING_TONE_AFTER_MS - 1);
+    expect(t.played).toEqual([]);
+  });
+
+  it("plays no tone once something is said, though the turn goes on working", async () => {
     const t = setup();
     t.conversation.heard("明天有什么安排", "");
     t.conversation.endpoint();
     await settled();
-    t.turns[0]?.push(
-      { type: "said", text: "我看看你明天的日程。" },
-      { type: "tool_use", id: "c1", tool: "calendar", input: {} },
-    );
+    t.turns[0]?.push({ type: "said", text: "明天上午十点开会。" });
     await settled();
     t.speak(0, 1000);
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__memory__write", input: {} });
+    await settled();
+    t.clock.advance(30_000);
+    // Only the answer's audio: no tone after it.
     expect(t.played).toHaveLength(1);
-    t.clock.advance(1000 + THINKING_TONE_AFTER_MS - 1);
-    expect(t.played).toHaveLength(1);
-    t.clock.advance(1);
-    expect(t.played).toHaveLength(2);
   });
 
   it("drops a tone still playing when the guardian speaks again", async () => {
@@ -657,12 +683,9 @@ describe("voice conversation", () => {
 });
 
 describe("the spoken turn's note", () => {
-  it("asks for a secretary's answer on the phone, a short line before a tool, and no decision by voice on what needs its text", () => {
+  it("asks for a secretary's answer on the phone, and no decision by voice on what needs its text", () => {
     for (const rule of [
       "Lead with the conclusion, in one or two",
-      "When you can answer without a tool, answer at once",
-      "first say one short line that names what you are about to look at",
-      'Never a bare "let me check"',
       "Do not repeat back what they said",
       "do not ask follow-up questions",
       "no headings, lists or other formatting",

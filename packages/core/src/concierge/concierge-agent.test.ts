@@ -95,7 +95,6 @@ describe("the Concierge agent", () => {
       'an announcement ("I\'ll…", "let me check")',
       "a card's outcome, their own words back",
       "or the same news twice",
-      "On a voice call, the `<voice_context>` note's short line before a tool call is the one exception",
       "One thing, one message",
       "never end with an offer or a question back",
       "always with an `ask_question` card, never in plain text",

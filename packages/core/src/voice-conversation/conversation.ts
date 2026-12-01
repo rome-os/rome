@@ -1,8 +1,8 @@
 // One voice conversation: what Rome does with what it hears, and what it says
 // back. Each finished turn of the guardian's goes to the chat. The reply is
 // read as it streams, cut into sentences and spoken. Speaking over the reply
-// stops it at once. While the agent works for long with nothing playing, a
-// soft tone plays now and then. The socket, listening and the chat are the
+// stops it at once. Until anything is said, a soft tone plays once the agent
+// starts work such as a data read or a task, or after a long quiet. The socket, listening and the chat are the
 // caller's: this file holds no I/O of its own, so tests drive it by hand.
 
 import type {
@@ -12,6 +12,7 @@ import type {
 } from "@rome/api-types/voice-conversation";
 import { randomUUID } from "node:crypto";
 import type { StreamAgentEvent } from "@rome-os/app-runtime";
+import { isWorkingTool, WORKING_GRACE_MS } from "../concierge/message-status.js";
 import { createLogger } from "../logger.js";
 import type { SpeakerListener, SpeakerSession } from "../voice-output/speaker.js";
 import { enoughWords, isEcho, isLateEcho } from "./barge-in.js";
@@ -30,9 +31,7 @@ const log = createLogger("voice-conversation");
  * Opens the model's prompt for a turn the guardian spoke, for that turn only:
  * the reply is read aloud, as a secretary answers on the phone. It leads with
  * the conclusion in a sentence or two, without echoing the guardian or asking
- * back, names what the guardian must decide, and says what went wrong. Before
- * a tool it must use first, it says in one short line what it looks at, so the
- * call is not silent while the tool runs. Details
+ * back, names what the guardian must decide, and says what went wrong. Details
  * stay in the chat, and nothing that needs its original text is settled by
  * voice. The conversation does not read code or tables out.
  */
@@ -40,7 +39,6 @@ export const SPOKEN_TURN_NOTE = [
   "<voice_context>",
   "This was said aloud on a voice call, and whoever said it hears your reply read aloud. Answer as a secretary on the phone, in the language they spoke:",
   "- Lead with the conclusion, in one or two short spoken sentences.",
-  '- When you can answer without a tool, answer at once. When you must use a tool first, such as reading their calendar or starting a task, first say one short line that names what you are about to look at, such as "Let me look at tomorrow\'s calendar.", so they are not left in silence. Never a bare "let me check", and not the same words every time.',
   "- Do not repeat back what they said, and do not ask follow-up questions.",
   "- Use no headings, lists or other formatting.",
   "- If they must decide something, name it with at most two options.",
@@ -50,7 +48,12 @@ export const SPOKEN_TURN_NOTE = [
   "</voice_context>",
 ].join("\n");
 
-/** How long the agent may work with nothing playing before the thinking tone plays. */
+/**
+ * How long a working tool call runs before the thinking tone plays: as long
+ * as before the chat shows the message being worked on.
+ */
+export const THINKING_TONE_ON_WORK_MS = WORKING_GRACE_MS;
+/** How long the agent may think, with no working tool call, before the tone plays. */
 export const THINKING_TONE_AFTER_MS = 5_000;
 /** How often the tone plays again, from its start, while the quiet goes on. */
 export const THINKING_TONE_EVERY_MS = 8_000;
@@ -115,6 +118,8 @@ interface Reply {
   ended: boolean;
   /** The thinking tone played for this reply. */
   toned: boolean;
+  /** The agent started a working tool call, such as a data read or a task. */
+  working: boolean;
   /** Aborts once the conversation moves on from this reply. */
   left: AbortController;
 }
@@ -189,11 +194,21 @@ export function createConversation(deps: ConversationDeps): Conversation {
     const playing = now() < playsUntil;
     const working = reply !== null && (!reply.ended || queue.length > 0);
     setState(playing ? "speaking" : working ? "thinking" : "listening");
-    // The tone fills a long quiet while the agent works, and goes as soon as anything is said.
+    // The tone tells that the agent works until it first says something. Once
+    // it has, the reply may be all there is, so a tone would promise more.
     const waitingFor = reply;
-    const quiet = waitingFor !== null && !waitingFor.ended && !playing && queue.length === 0;
+    const quiet =
+      waitingFor !== null &&
+      !waitingFor.ended &&
+      waitingFor.said === 0 &&
+      !playing &&
+      queue.length === 0;
     if (waitingFor && quiet && !stopTone) {
-      const after = waitingFor.toned ? THINKING_TONE_EVERY_MS : THINKING_TONE_AFTER_MS;
+      const after = waitingFor.toned
+        ? THINKING_TONE_EVERY_MS
+        : waitingFor.working
+          ? THINKING_TONE_ON_WORK_MS
+          : THINKING_TONE_AFTER_MS;
       stopTone = schedule(after, () => {
         stopTone = null;
         if (reply !== waitingFor || closed || !speaker) return;
@@ -333,6 +348,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
       } else if (event.type === "tool_use" && own) {
         // What came before a tool call is said before the call, not after it.
         feed(to, "\n");
+        // Work starts: the tone comes sooner than for a quiet with no work.
+        if (!to.working && isWorkingTool(event.tool)) {
+          to.working = true;
+          stopTone?.();
+          stopTone = null;
+          update();
+        }
       } else if (event.type === "error" && own && !saidAny) {
         say(to, FAILED[to.language]);
         saidAny = true;
@@ -429,6 +451,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
         said: 0,
         ended: false,
         toned: false,
+        working: false,
         left: new AbortController(),
       };
       reply = to;
