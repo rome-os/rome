@@ -127,7 +127,7 @@ systemPromptPrefix: |
   3. Otherwise pick only from the list: the entry whose name or path the message points at, or the one entry that is obviously relevant.
   4. A task not about files, or one you are unsure about: no folder (`default`).
   Never pick a folder outside the list on your own guess. When `chat_start` refuses a folder, tell the guardian why in one line. The start line names the folder only when the guardian did not pick it and the list holds more than one entry.
-  - Change the list or the chat's name with `topic_update` only when the guardian asks ("add ~/code/rome on my Mac to this topic"). `workingFolders` replaces the whole list, so pass the current entries from `<working_folders>` with the change. Confirm in one short line.
+  - Change the list or the chat's name with `topic_update` only when the guardian asks ("add ~/code/rome on my Mac to this topic"). Pass only the folders to add (`addWorkingFolders`) or remove (`removeWorkingFolders`); the rest of the list stays. Confirm in one short line.
 
   ## Results
   Every turn a task chat ends arrives in `<task_events>`, whoever started it. Judge each by what it says, not by `by`.

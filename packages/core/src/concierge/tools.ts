@@ -192,6 +192,26 @@ function compactTask(
   };
 }
 
+/** One working folder as topic_update names it: a Rome project, or a folder on a device. */
+const WORKING_FOLDER_PARAMETER = {
+  type: "object",
+  required: ["kind", "path"],
+  additionalProperties: false,
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["project", "device"],
+      description: "project: a Rome project. device: a folder on a device.",
+    },
+    path: {
+      type: "string",
+      description:
+        "For a project, its path relative to the projects root; for a device folder, its path on the device.",
+    },
+    deviceId: { type: "string", description: "The device's id, for a device folder." },
+  },
+};
+
 /** The `schedule` parameter of chat_start and chat_update. */
 const SCHEDULE_PARAMETER = {
   type: ["object", "null"],
@@ -1768,8 +1788,8 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a topic chat's settings, the same ones its Settings dialog shows: name renames it; workingFolders sets its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices. " +
-        "Only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. workingFolders replaces the whole list: read the current one from the <working_folders> header first, and pass every folder to keep with the new one. " +
+        "Change a topic chat's settings, the same ones its Settings dialog shows: name renames it; addWorkingFolders and removeWorkingFolders change its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices. " +
+        "Only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the topic's <working_folders> header lists it. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
         type: "object",
@@ -1779,26 +1799,16 @@ export async function buildConciergeTools(
             description: "The topic chat. Defaults to the chat you are in.",
           },
           name: { type: "string", description: "A short name for the chat, shown in the sidebar." },
-          workingFolders: {
+          addWorkingFolders: {
             type: "array",
-            description: "The whole new list of working folders, in order.",
-            items: {
-              type: "object",
-              required: ["kind", "path"],
-              additionalProperties: false,
-              properties: {
-                kind: {
-                  type: "string",
-                  enum: ["project", "device"],
-                  description: "project: a Rome project. device: a folder on a device.",
-                },
-                path: {
-                  type: "string",
-                  description: `For a project, its path relative to the projects root ${getWebchatProjectsRoot()}; for a device folder, its path on the device.`,
-                },
-                deviceId: { type: "string", description: "The device's id, for a device folder." },
-              },
-            },
+            description: "Folders to add at the end of the list. One already there stays once.",
+            items: WORKING_FOLDER_PARAMETER,
+          },
+          removeWorkingFolders: {
+            type: "array",
+            description:
+              "Folders to take out of the list, by kind, path and, for a device folder, deviceId.",
+            items: WORKING_FOLDER_PARAMETER,
           },
         },
       },
@@ -1812,12 +1822,17 @@ export async function buildConciergeTools(
               `No topic chat ${chatId} of yours. The main chat has no settings here; chat_list lists your topic chats.`,
             );
           }
-          if (args.name === undefined && args.workingFolders === undefined) {
-            throw new Error("Pass name, workingFolders or both.");
+          if (
+            args.name === undefined &&
+            args.addWorkingFolders === undefined &&
+            args.removeWorkingFolders === undefined
+          ) {
+            throw new Error("Pass name, addWorkingFolders or removeWorkingFolders.");
           }
           const settings = await service.updateTopicChatSettings(chatId, owner, {
             name: args.name,
-            workingFolders: args.workingFolders,
+            addWorkingFolders: args.addWorkingFolders,
+            removeWorkingFolders: args.removeWorkingFolders,
           });
           return { chatId, ...settings };
         }),

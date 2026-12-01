@@ -109,6 +109,47 @@ export function sameLocations(expected: unknown, stored: readonly WorkingFolder[
   );
 }
 
+/**
+ * The locations `input` names to remove, each as `locationOf` keys it: a
+ * project by its path, a device folder by its device and path. Throws on an
+ * entry that names no location, naming it by its index.
+ */
+export function removalKeys(input: unknown): string[] {
+  if (!Array.isArray(input)) throw new Error("removeWorkingFolders must be a list");
+  return input.map((entry, index) => {
+    const at = `removeWorkingFolders[${index}]`;
+    const { kind, deviceId, path } = (entry ?? {}) as Record<string, unknown>;
+    if (typeof path !== "string" || !path.trim()) throw new Error(`${at}.path is required`);
+    if (kind === "project") return locationOf({ kind, path: path.trim() });
+    if (kind === "device") {
+      if (typeof deviceId !== "string" || !deviceId.trim()) {
+        throw new Error(`${at}.deviceId is required`);
+      }
+      return locationOf({ kind, deviceId: deviceId.trim(), path: path.trim() });
+    }
+    throw new Error(`${at}.kind must be "project" or "device"`);
+  });
+}
+
+/**
+ * `stored` with the folders `remove` keys taken out and `add` appended, each
+ * place once. `missing` holds the removals that name no stored folder.
+ */
+export function applyFolderChanges(
+  stored: readonly WorkingFolder[],
+  add: readonly WorkingFolder[],
+  remove: readonly string[],
+): { next: WorkingFolder[]; missing: string[] } {
+  const storedKeys = new Set(stored.map(locationOf));
+  const missing = remove.filter((key) => !storedKeys.has(key));
+  const gone = new Set(remove);
+  const next = stored.filter((folder) => !gone.has(locationOf(folder)));
+  for (const folder of add) {
+    if (!next.some((other) => sameFolder(other, folder))) next.push(folder);
+  }
+  return { next, missing };
+}
+
 function quoted(value: string): string {
   return /["\u0000-\u001f\u007f]/.test(value) ? JSON.stringify(value) : `"${value}"`;
 }

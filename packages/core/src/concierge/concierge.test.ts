@@ -2565,7 +2565,7 @@ describe("Concierge tools", () => {
       };
       s.turnIn(TOPIC_CHAT);
       const result = await s.tool("topic_update", {
-        workingFolders: [
+        addWorkingFolders: [
           { kind: "project", path: "rome-oss" },
           { kind: "device", deviceId: "mac-1", path: "~/code/rome" },
         ],
@@ -2586,12 +2586,8 @@ describe("Concierge tools", () => {
         name: "Calendar",
         workingFolders: stored,
       });
-      // topic_update reads the list from its header, so it sends no precondition.
-      expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(
-        TOPIC_CHAT,
-        stored,
-        undefined,
-      );
+      // Applied to the list as stored: written only while it is still that list.
+      expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(TOPIC_CHAT, stored, []);
       const header = await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false });
       expect(header).toContain('<working_folders chat="topic-1">');
       expect(header).toContain('- Rome project "rome-oss": chat_start project="rome-oss"');
@@ -2610,7 +2606,66 @@ describe("Concierge tools", () => {
       ).not.toContain("working_folders");
     });
 
-    it("topic_update keeps a device folder already listed while its device is offline", async () => {
+    it("topic_update adds and removes folders and keeps the rest, even ones it never saw", async () => {
+      const s = setup();
+      const site = { kind: "project", path: "rome-oss" };
+      const mine = {
+        kind: "device",
+        deviceId: "mac-1",
+        deviceName: "MacBook",
+        platform: "macos",
+        path: "/Users/ray/code/rome",
+      };
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), workingFolders: [site, mine] });
+      s.turnIn(TOPIC_CHAT);
+      // Removing needs no device: the folder is named as the header lists it.
+      const removed = await s.tool("topic_update", {
+        name: "Rome work",
+        removeWorkingFolders: [{ kind: "device", deviceId: "mac-1", path: mine.path }],
+      });
+      expect(removed.isError).toBeFalsy();
+      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([site]);
+      expect(s.sessions.get(TOPIC_CHAT)?.name).toBe("Rome work");
+      // Another chat's list changes while this one adds: both changes stay.
+      s.service.deps.devices = {
+        listFiles: async () => {
+          s.sessions.set(TOPIC_CHAT, {
+            ...s.sessions.get(TOPIC_CHAT),
+            workingFolders: [site, { kind: "project", path: "default" }],
+          });
+          return listing("/Users/ray/code/other");
+        },
+        listDevices: async () => ({ devices: [mac] }),
+      };
+      const added = await s.tool("topic_update", {
+        addWorkingFolders: [{ kind: "device", deviceId: "mac-1", path: "~/code/other" }],
+      });
+      expect(added.isError).toBeFalsy();
+      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([
+        site,
+        { kind: "project", path: "default" },
+        { ...mine, path: "/Users/ray/code/other" },
+      ]);
+      // A folder not in the list is refused, and nothing changes.
+      const missing = await s.tool("topic_update", {
+        removeWorkingFolders: [{ kind: "project", path: "nowhere" }],
+      });
+      expect(missing.isError).toBe(true);
+      expect(missing.content[0].text).toContain("Not in the list");
+      // A device that is offline is refused with the reason.
+      s.service.deps.devices = {
+        listFiles: async () => ({ ok: false as const, code: "offline" as const }),
+        listDevices: async () => ({ devices: [mac] }),
+      };
+      const offline = await s.tool("topic_update", {
+        addWorkingFolders: [{ kind: "device", deviceId: "mac-1", path: "/tmp/x" }],
+      });
+      expect(offline.isError).toBe(true);
+      expect(offline.content[0].text).toContain("the device is offline");
+      expect(offline.content[0].text).toContain("addWorkingFolders[0]");
+    });
+
+    it("keeps a device folder already listed while its device is offline when the dialog saves", async () => {
       const s = setup();
       const listFiles = rs.fn(async () => ({ ok: false as const, code: "offline" as const }));
       s.service.deps.devices = { listFiles, listDevices: async () => ({ devices: [mac] }) };
@@ -2622,20 +2677,18 @@ describe("Concierge tools", () => {
         path: "/Users/ray/code/rome",
       };
       s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), workingFolders: [kept] });
-      s.turnIn(TOPIC_CHAT);
-      const renamed = await s.tool("topic_update", {
-        name: "Rome work",
-        workingFolders: [{ kind: "device", deviceId: "mac-1", path: kept.path }],
+      await s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+        workingFolders: [
+          { kind: "project", path: "rome-oss" },
+          { kind: "device", deviceId: "mac-1", path: kept.path },
+        ],
+        expectedWorkingFolders: [kept],
       });
-      expect(renamed.isError).toBeFalsy();
       expect(listFiles).not.toHaveBeenCalled();
-      // A new one is checked, and refused with the reason.
-      const added = await s.tool("topic_update", {
-        workingFolders: [kept, { kind: "device", deviceId: "mac-1", path: "/tmp/other" }],
-      });
-      expect(added.isError).toBe(true);
-      expect(added.content[0].text).toContain("the device is offline");
-      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([kept]);
+      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([
+        { kind: "project", path: "rome-oss" },
+        kept,
+      ]);
     });
 
     it("refuses a change made against a list someone changed meanwhile, writing nothing", async () => {
@@ -2698,7 +2751,7 @@ describe("Concierge tools", () => {
       expect(main.content[0].text).toContain("The main chat has no settings here");
       s.turnIn(TOPIC_CHAT);
       const unknown = await s.tool("topic_update", {
-        workingFolders: [{ kind: "project", path: "nowhere" }],
+        addWorkingFolders: [{ kind: "project", path: "nowhere" }],
       });
       expect(unknown.isError).toBe(true);
       expect(unknown.content[0].text).toContain('No project "nowhere"');

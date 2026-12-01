@@ -1,6 +1,12 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { WorkingFolder } from "@rome/api-types/concierge";
-import { checkWorkingFolders, sameLocations, workingFoldersBlock } from "./working-folders.js";
+import {
+  applyFolderChanges,
+  checkWorkingFolders,
+  removalKeys,
+  sameLocations,
+  workingFoldersBlock,
+} from "./working-folders.js";
 
 const projectPaths = async () => ["default", "rome-oss", "apps/notes"];
 const mac = { id: "mac-1", name: "MacBook", platform: "macos" };
@@ -156,5 +162,34 @@ describe("sameLocations", () => {
     expect(sameLocations([stored[1], stored[0]], stored)).toBe(false);
     expect(sameLocations([stored[0]], stored)).toBe(false);
     expect(sameLocations("x", stored)).toBe(false);
+  });
+});
+
+describe("applyFolderChanges", () => {
+  const site = { kind: "project" as const, path: "site" };
+  const notes = { kind: "project" as const, path: "notes" };
+  const mac = {
+    kind: "device" as const,
+    deviceId: "mac-1",
+    deviceName: "Mac",
+    platform: null,
+    path: "/code",
+  };
+  it("takes the named folders out, adds new ones at the end, and keeps the rest", () => {
+    const remove = removalKeys([{ kind: "device", deviceId: "mac-1", path: "/code" }]);
+    expect(applyFolderChanges([site, mac], [notes, site], remove)).toEqual({
+      next: [site, notes],
+      missing: [],
+    });
+  });
+  it("says which removals name no stored folder", () => {
+    const remove = removalKeys([{ kind: "project", path: "gone" }]);
+    expect(applyFolderChanges([site], [], remove).missing).toHaveLength(1);
+  });
+  it("refuses a removal that names no location", () => {
+    expect(() => removalKeys([{ kind: "device", path: "/x" }])).toThrow(
+      "removeWorkingFolders[0].deviceId is required",
+    );
+    expect(() => removalKeys("x")).toThrow("must be a list");
   });
 });

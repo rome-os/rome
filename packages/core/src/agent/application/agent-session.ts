@@ -564,12 +564,19 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
   // Likewise the platform threads each closed session's thread was shown, so
   // a reopen that resumes it reads a thread only from the last message shown.
   const threadsRead = new Map<string, ThreadsRead>();
+  // The closed sessions whose thread still owes a device folder's rules file
+  // a compaction dropped, so a reopen that resumes it sends the file again.
+  const deviceRulesOwed = new Set<string>();
   const writtenHandoffs = new Map<string, string>();
   const onSessionClosed = (sess: AgentSessionImpl) => {
     const k = keyOf(sess.key);
     // A late close must not evict a newer live session under the same key.
     if (sessions.get(k) !== sess) return;
     sessions.delete(k);
+    if (sess.owesDeviceRules) {
+      if (deviceRulesOwed.size >= 1_000) deviceRulesOwed.clear();
+      deviceRulesOwed.add(sess.sessionId);
+    } else deviceRulesOwed.delete(sess.sessionId);
     if (sess.readThreads.size === 0) threadsRead.delete(sess.sessionId);
     else {
       if (threadsRead.size >= 1_000) threadsRead.clear();
@@ -799,6 +806,7 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
         onContextFull,
         sentHeaders,
         threadsRead,
+        deviceRulesOwed,
         writtenHandoffs,
         isSubagent,
         turns,
@@ -913,6 +921,8 @@ interface OpenOptions {
   sentHeaders?: ReadonlyMap<string, SentHeaders>;
   /** The platform threads each session's thread had been shown when it last closed, by session id. */
   threadsRead?: ReadonlyMap<string, ThreadsRead>;
+  /** The sessions whose thread owed a device folder's rules file when it last closed. */
+  deviceRulesOwed?: ReadonlySet<string>;
   /**
    * Handoffs written for a renewal whose fresh session has not opened yet, by
    * the retired session's id, so a retry after a failed open reuses one.
@@ -2103,6 +2113,7 @@ async function openSession(
     // A thread this open resumes already read what it read before the close.
     sentHeaders: threadResumed ? opts.sentHeaders?.get(sessionId) : undefined,
     threadsRead: threadResumed ? opts.threadsRead?.get(sessionId) : undefined,
+    deviceRulesOwed: threadResumed && (opts.deviceRulesOwed?.has(sessionId) ?? false),
   });
 
   impl.startModelSessionEvents();
@@ -2187,6 +2198,8 @@ interface ImplArgs {
   sentHeaders?: SentHeaders;
   /** The platform threads the resumed thread was already shown. */
   threadsRead?: ThreadsRead;
+  /** The resumed thread still owes a device folder's rules file a compaction dropped. */
+  deviceRulesOwed?: boolean;
 }
 
 interface TurnSink {
@@ -2555,6 +2568,7 @@ class AgentSessionImpl implements AgentSession {
     this.onContextFull = args.onContextFull;
     if (args.sentHeaders) this.sentHeaders = args.sentHeaders;
     if (args.threadsRead) this.threadsRead = new Map(args.threadsRead);
+    if (args.deviceRulesOwed) this.deviceRulesDropped = true;
     // A resumed thread is where its row's last turn left it.
     if (args.threadResumed) this.lastContextTokens = args.session.contextTokens ?? undefined;
   }
@@ -2575,6 +2589,11 @@ class AgentSessionImpl implements AgentSession {
         return session.steerUserInput!(input);
       },
     };
+  }
+
+  /** Whether the thread owes a device folder's rules file a compaction dropped. */
+  get owesDeviceRules(): boolean {
+    return this.deviceRulesDropped;
   }
 
   get readHeaders(): SentHeaders {

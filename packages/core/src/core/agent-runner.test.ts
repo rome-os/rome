@@ -4220,6 +4220,64 @@ describe("AgentRunner", () => {
         ]);
       });
 
+      it("sends a device folder's rules file owed after a compaction once the session reopens", async () => {
+        const provider = threadedProvider(3);
+        const result = (usedTokens: number) => ({
+          type: "result" as const,
+          content: "ok",
+          accounting: {
+            provider: "mock",
+            model: "mock",
+            usage: {
+              inputTokens: usedTokens,
+              outputTokens: 1,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+            },
+            context: { usedTokens },
+            costUsd: 0,
+          },
+        });
+        provider["responses"][0] = [result(120_000)];
+        provider["responses"][1] = [
+          { type: "model_context_compacted" } as unknown as AgentEvent,
+          result(130_000),
+        ];
+        provider["responses"][2] = [result(131_000)];
+        const runner = renewingRunner(provider);
+        const deviceFolder = {
+          deviceId: "mac-1",
+          deviceName: "mac",
+          platform: "macos",
+          path: "/code/rome",
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
+        };
+        const say = (text: string) =>
+          collectMessages(
+            runner.run({
+              agentName: "test-renewing",
+              prompt: text,
+              channelThreadKey: key,
+              threadContext: { channel: "webchat", threadId: "chat-1", deviceFolder },
+            }),
+          );
+        await say("one");
+        await say("two");
+        // Evicted while idle, with the rules still owed; reopened on the same thread.
+        await evict(runner);
+        await say("three");
+        expect(provider.sessions.at(-1)?.thread).toEqual({
+          kind: "resume",
+          modelThreadId: "thread-1",
+        });
+        const prompts = provider.calls.map((call) => call.prompt);
+        expect(prompts.map((prompt) => prompt.includes('<rules file="AGENTS.md">'))).toEqual([
+          true,
+          false,
+          true,
+        ]);
+      });
+
       it("sends the headers again after a turn that did not return a result", async () => {
         const provider = threadedProvider(3);
         provider["responses"][1] = [{ type: "error", error: "provider failed" }];

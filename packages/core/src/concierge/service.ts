@@ -47,7 +47,13 @@ import {
 import { v7 as uuidv7 } from "uuid";
 import { createLogger } from "../logger.js";
 import type { DeviceFolderDevices } from "../webchat/device-folder.js";
-import { checkWorkingFolders, sameLocations, workingFoldersBlock } from "./working-folders.js";
+import {
+  applyFolderChanges,
+  checkWorkingFolders,
+  removalKeys,
+  sameLocations,
+  workingFoldersBlock,
+} from "./working-folders.js";
 import {
   CONVERSATION_TITLE_MAX_LENGTH,
   conversationTitleLength,
@@ -612,14 +618,24 @@ export class ConciergeService {
   /**
    * Changes topic chat `chatId`'s settings, as its Settings dialog and the
    * Concierge's `topic_update` both do: fields left out stay, and
-   * `workingFolders` replaces the whole list. Everything is checked before
-   * anything is written, so a refusal changes nothing. An archived topic chat
-   * is changed once it is unarchived. Answers the settings as they now are.
+   * `workingFolders` replaces the whole list, as the Settings dialog sends
+   * it. `addWorkingFolders` and `removeWorkingFolders` change the list as it
+   * is stored when they are written, as the Concierge's topic_update sends
+   * them, so a folder added meanwhile elsewhere stays. Everything is checked
+   * before anything is written, so a refusal changes nothing. An archived
+   * topic chat is changed once it is unarchived. Answers the settings as they
+   * now are.
    */
   async updateTopicChatSettings(
     chatId: string,
     owner: ConciergeOwner,
-    update: { name?: unknown; workingFolders?: unknown; expectedWorkingFolders?: unknown },
+    update: {
+      name?: unknown;
+      workingFolders?: unknown;
+      expectedWorkingFolders?: unknown;
+      addWorkingFolders?: unknown;
+      removeWorkingFolders?: unknown;
+    },
   ): Promise<TopicChatSettings> {
     const settings = await this.topicChatSettings(chatId, owner);
     if (!settings) throw new TopicChatSettingsError(`No topic chat ${chatId}`, "not_found");
@@ -653,22 +669,65 @@ export class ConciergeService {
         );
       }
     }
+    const changes =
+      update.addWorkingFolders !== undefined || update.removeWorkingFolders !== undefined;
+    if (changes && update.workingFolders !== undefined) {
+      throw new TopicChatSettingsError(
+        "Pass workingFolders or the folders to add and remove, not both",
+        "invalid",
+      );
+    }
+    const check = (input: unknown) =>
+      checkWorkingFolders(input, settings.workingFolders, {
+        projectPaths: async () =>
+          (await this.deps.webchatRepo.listProjects()).map((project) => project.path),
+        ...(this.deps.devices ? { devices: this.deps.devices } : {}),
+      });
     let workingFolders: WorkingFolder[] | undefined;
-    if (update.workingFolders !== undefined) {
-      try {
-        workingFolders = await checkWorkingFolders(update.workingFolders, settings.workingFolders, {
-          projectPaths: async () =>
-            (await this.deps.webchatRepo.listProjects()).map((project) => project.path),
-          ...(this.deps.devices ? { devices: this.deps.devices } : {}),
-        });
-      } catch (error) {
+    let added: WorkingFolder[] = [];
+    let removed: string[] = [];
+    try {
+      if (update.workingFolders !== undefined) workingFolders = await check(update.workingFolders);
+      if (update.addWorkingFolders !== undefined) {
+        added = await check(update.addWorkingFolders);
+      }
+      if (update.removeWorkingFolders !== undefined) {
+        removed = removalKeys(update.removeWorkingFolders);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new TopicChatSettingsError(
+        changes ? message.replace(/^workingFolders\[/, "addWorkingFolders[") : message,
+        "invalid",
+      );
+    }
+    if (changes) {
+      const missing = applyFolderChanges(settings.workingFolders, added, removed).missing;
+      if (missing.length > 0) {
         throw new TopicChatSettingsError(
-          error instanceof Error ? error.message : String(error),
+          `Not in the list, so nothing to remove: ${missing.join(", ")}`,
           "invalid",
         );
       }
-    }
-    if (workingFolders !== undefined) {
+      // Applied to the list as it is stored when written: a change made
+      // meanwhile fails the conditional write, and the changes go again on
+      // the list as it now is.
+      let stored = settings.workingFolders;
+      for (let attempt = 0; ; attempt++) {
+        const next = applyFolderChanges(stored, added, removed).next;
+        if (await this.deps.webchatRepo.setWorkingFolders(chatId, next, stored)) {
+          workingFolders = next;
+          break;
+        }
+        if (attempt >= 4) {
+          throw new TopicChatSettingsError(
+            "The working folders kept changing. Try again.",
+            "conflict",
+          );
+        }
+        stored = (await this.deps.webchatRepo.getSession(chatId))?.workingFolders ?? [];
+      }
+    } else if (workingFolders !== undefined) {
       // A change made while the folders were checked, which can wait on a
       // device, fails this write instead of being overwritten by it.
       const wrote = await this.deps.webchatRepo.setWorkingFolders(
