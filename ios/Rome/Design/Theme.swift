@@ -128,8 +128,8 @@ enum Metrics {
     static let groupRadius: CGFloat = 16
     static let bigCardRadius: CGFloat = 18
     static let bubbleMaxWidthRatio: CGFloat = 0.78
-    /// The room an agent's bubble leaves free on the right, so a long one
-    /// stops short of the column's edge. Every card stops there too.
+    /// The room a card leaves free on the right, so it stops short of the
+    /// column's edge. An agent's bubble and an agent card take the whole width.
     static let bubbleInset: CGFloat = 64
     /// The widest a conversation runs, its page padding included. On a phone
     /// the screen is narrower; on an iPad the column stays this wide and
@@ -146,12 +146,13 @@ enum Metrics {
 }
 
 extension View {
-    /// The one width rule of a transcript: left aligned, never wider than an
-    /// agent's bubble can run, so the right edges of cards and long bubbles
-    /// line up. A light card or a bubble hugs its content inside this
+    /// The one width rule of a transcript: left aligned, and short of the
+    /// column's right edge by `Metrics.bubbleInset`, so the right edges of
+    /// cards line up. `full` takes the whole width, as an agent's bubble and
+    /// an agent card do. A light card or a bubble hugs its content inside this
     /// width; an interactive card also asks `fillsBubbleWidth()` and takes all
-    /// of it. Bubbles and cards both go through `Metrics.bubbleInset`. A
-    /// tinted message's tint goes on before the width, so it hugs the bubble.
+    /// of it. A tinted message's tint goes on before the width, so it hugs
+    /// the bubble.
     func bubbleWidth(full: Bool = false) -> some View {
         modifier(BubbleWidth(full: full))
     }
@@ -170,7 +171,7 @@ extension View {
 }
 
 private struct BubbleWidth: ViewModifier {
-    /// The chat's whole width, as an agent card takes it, rather than a bubble's.
+    /// The chat's whole width, as an agent's bubble and an agent card take it.
     let full: Bool
     @Environment(\.rowTinted) private var tinted
 

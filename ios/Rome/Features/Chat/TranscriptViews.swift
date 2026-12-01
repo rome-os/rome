@@ -459,7 +459,9 @@ struct AgentBubble: View {
         .threadFocusHitArea()
         .contentShape(.contextMenuPreview, shape)
         .bubbleMenu(text: text, menu: menu, selects: MarkdownText.hasSelectableText(text))
-        .bubbleWidth()
+        // The chat's whole width, as an agent card takes it, so a long reply
+        // wraps less; a short one still hugs its text.
+        .bubbleWidth(full: true)
     }
 
     /// A small grey chevron, centred. Folded, its backdrop is the fade into
