@@ -1466,6 +1466,8 @@ async function main() {
       if (!said) throw new Error("This chat stands nowhere a message can be said.");
       return said.sent;
     },
+    textLimitIn: (chat) =>
+      connectionOfChannel(chat.channel)?.withTalker((talker) => talker.textLimit),
     // Who answers a chat on a connection, as Rome routes it: the
     // account's agent (a task started there reports there when it is the
     // Concierge).

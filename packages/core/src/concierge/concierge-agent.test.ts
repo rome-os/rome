@@ -160,33 +160,49 @@ describe("the Concierge agent", () => {
       expect(prompt).not.toContain(removed);
   });
 
-  it("tells a finished task's result with one say from its conclusion, never its whole report", () => {
-    const finished = line("- A new `conclusion:` you have not told");
+  it("tells an outcome with one say from its conclusion, never its whole report", () => {
+    const results = section("## Results");
     for (const text of [
-      "tell the result in ONE `say` written from the `conclusion:`",
-      "keeping every link, version, PR number, id and figure exactly",
-      "Never retell the rest of the answer or tell them to open the task chat",
-      "Without a `conclusion:`, say the outcome in a few sentences with the key specifics",
+      "- An outcome (code changed, a PR opened, something sent, fixed or booked) or a short answer:",
+      "With no card line, tell the result in ONE `say` written from the `conclusion:`",
+      "keeps every link, version, PR number, id and figure exactly",
+      "Never retell the rest of the answer yourself or tell them to open the task chat",
     ])
-      expect(finished).toContain(text);
-    expect(line("- When the guardian, in a message this turn, asked for the full text")).toContain(
-      "`chat_read` the answer and send it in one long `say`",
+      expect(results).toContain(text);
+    expect(line("- Without a `conclusion:`")).toContain(
+      "say the outcome in a few sentences with the key specifics",
     );
-    expect(line("- A failed or stopped task")).toContain("say so plainly");
     expect(section("## Task events")).toContain(
       "`conclusion:` is the task chat's whole closing section",
     );
     expect(line("- Content they ask you to write")).toContain("ONE long message");
-    // The only forward tool the prompt names is `card_forward`.
+    // The forward tools the prompt names are `card_forward` and `answer_forward`.
     expect(prompt).not.toContain("chat_forward");
-    expect(prompt.replaceAll("card_forward", "")).not.toMatch(/forward/i);
+    expect(prompt.replaceAll("card_forward", "").replaceAll("answer_forward", "")).not.toMatch(
+      /forward/i,
+    );
     expect(prompt).not.toContain("A short finding: 1 to 3 bubbles in your own words");
+    expect(line("- A failed or stopped task")).toContain("say so plainly");
+  });
+
+  it("forwards content a task wrote with answer_forward, never retyped", () => {
+    const results = section("## Results");
+    expect(results).toContain(
+      "- Content (a plan, an itinerary, a table, a comparison, a report, a draft, an explanation): `answer_forward` with the task's `chat_id`, and nothing else.",
+    );
+    expect(results).toContain(
+      "When `answer_forward` or `card_forward` refuses, tell the result in ONE `say` written from the `conclusion:`",
+    );
+    const fullText = line(
+      "- When the guardian, in a message this turn, asked for a task's full text",
+    );
+    expect(fullText).toContain("send it with `answer_forward`");
+    expect(fullText).toContain("Only when it refuses, `chat_read` the answer");
   });
 
   it("forwards a task's card with card_forward, alone, and never composes a card from a result", () => {
-    const finished = line("- A new `conclusion:` you have not told");
-    expect(finished).toContain("send each `card id=` card with `card_forward` and nothing else");
-    expect(finished).toContain("or when `card_forward` refuses, tell the result in ONE `say`");
+    const results = section("## Results");
+    expect(results).toContain("send each `card id=` card with `card_forward` and nothing else");
     expect(section("## Task events")).toContain("`chat_read` shows every card's `cardId`");
     expect(section("## Content")).toContain(
       "Never make a card from a task's result: `card_forward` sends the task's own card.",
@@ -199,11 +215,26 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("writes a task's brief in the guardian's language, one task per request", () => {
-    expect(line("- Start it with `chat_start`")).toContain("in the guardian's language");
+  it("opens a task's brief with the guardian's own request, one task per request", () => {
+    const start = line("- Start it with `chat_start`");
+    expect(start).toContain(
+      "Open the brief with the guardian's request in their own words and language",
+    );
+    expect(start).toContain("then add only what the task chat cannot know");
+    expect(start).not.toContain("with every detail it needs");
     expect(prompt).toContain(
       "One task per request, even when the guardian sends several at once or they look alike",
     );
+  });
+
+  it("asks a task for the output the guardian asked for, and adds no delivery form", () => {
+    const output = line("- Ask for the output the guardian asked for");
+    for (const text of [
+      "as they asked it: a table, a plan, a short answer",
+      "Add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card",
+      "What they left open stays open",
+    ])
+      expect(output).toContain(text);
   });
 
   it("forwards a task's question card or approval itself, and never decides one", () => {

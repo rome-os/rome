@@ -424,6 +424,10 @@ export interface Talker extends TalkFeatures {
    *  `deliver` return the acceptance promise (`start`). Absent means it does
    *  not wait. */
   readonly awaitsAcceptance?: boolean;
+  /** The longest text, in UTF-16 code units, one `send` takes: the platform
+   *  refuses a longer one. Absent, `send` takes text of any length, splitting
+   *  it where the platform needs. */
+  readonly textLimit?: number;
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
    *  drain before the process exits; relock teardown does NOT await it. */

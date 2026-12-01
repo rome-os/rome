@@ -3,7 +3,8 @@ import type { WebChatRepository } from "../webchat/repository.js";
 import { TASK_CHAT_TRIGGER_KIND } from "../webchat/privacy.js";
 
 // A task chat's conclusion: the closing section of each final answer, which
-// the Concierge tells the guardian from instead of the whole answer. The
+// the Concierge judges the result by, and tells an outcome from, when it does
+// not forward the answer's body whole. The
 // marker is an HTML comment pair, so the dashboard's Markdown hides it and the
 // section reads as a paragraph of its own (docs/architecture/concierge.md).
 
@@ -87,29 +88,55 @@ export function withoutConclusion(answer: string): string {
 }
 
 /**
+ * The part of an answer the guardian reads when the Concierge forwards it
+ * whole: the answer without its conclusion section, any stray marker, and
+ * its recurring line, which are for the Concierge. Every other line stays
+ * as written, a code block's blank lines included. Empty when the answer is
+ * only those.
+ */
+export function answerBody(answer: string): string {
+  const open = [...answer.matchAll(OPEN)].at(-1);
+  let body = answer;
+  if (open) {
+    const rest = answer.slice(open.index + open[0].length);
+    const close = CLOSE.exec(rest);
+    const after = close ? rest.slice(close.index + close[0].length).trim() : "";
+    const before = answer.slice(0, open.index).trimEnd();
+    body = after ? `${before}\n\n${after}` : before;
+  }
+  return withoutMarkers(body)
+    .split("\n")
+    .filter((line) => !line.trim().startsWith(RECURRING_PREFIX))
+    .join("\n")
+    .trim();
+}
+
+/**
  * What every task chat is told, whoever writes to it. It rides the chat's
  * system prompt, so a follow-up, a continuation and the guardian's own
  * message get it too. The conclusion follows the language of the guardian's
  * request as the Concierge's brief gives it.
  */
 export const CONCLUSION_INSTRUCTION = [
-  "## Your conclusion",
+  "## Your answer and its conclusion",
   "",
-  "The guardian's Concierge started this chat for a task. Every final answer you give here keeps its full content. End it with a separate conclusion section, written in the language of the guardian's request as your brief gives it, on lines of their own between these two markers, exactly:",
+  "The guardian's Concierge started this chat for a task. Your final answer is written for the guardian to read whole: when they asked for content, such as a plan, a table, a comparison or a report, the Concierge forwards it to them as it is. Lead with the result, written in the language of the guardian's request as your brief gives it, and keep its full content. Open it with no account of what you did and close it with no summary or recap: the conclusion section below is that summary, and the guardian never reads it twice.",
+  "",
+  "End every final answer with a separate conclusion section, in the same language, on lines of their own between these two markers, exactly:",
   "",
   CONCLUSION_OPEN,
   "the conclusion",
   CONCLUSION_CLOSE,
   "",
-  `The conclusion is three to five sentences, at most ${CONCLUSION_MAX_CHARS} characters, that stand on their own: the outcome and the specifics the guardian needs from it, such as key numbers, names, dates, prices and links, plus anything they must decide or do, such as a question you need answered. Lead with the answer, then cover every point the request asked for and nothing it did not: for a comparison, give each option's figure on each point asked, one short line per option when sentences would get dense, and leave side notes out. The Concierge tells the guardian from this section and nothing else of your answer, so it must make sense alone: never send them elsewhere for details, with words such as "see the task chat", "details above" or "open the chat". Never put a secret, code, password or token in it. Write it in every final answer, after a follow-up and when the guardian writes to you directly too.`,
+  `The conclusion is three to five sentences, at most ${CONCLUSION_MAX_CHARS} characters, that stand on their own: the outcome and the specifics the guardian needs from it, such as key numbers, names, dates, prices and links, plus anything they must decide or do, such as a question you need answered. Lead with the answer, then cover every point the request asked for and nothing it did not: for a comparison, give each option's figure on each point asked, one short line per option when sentences would get dense, and leave side notes out. The Concierge judges your result by this section, and tells the guardian an outcome or a short answer from this section alone, so it must make sense alone: never send them elsewhere for details, with words such as "see the task chat", "details above" or "open the chat". Never put a secret, code, password or token in it. Write it in every final answer, after a follow-up and when the guardian writes to you directly too.`,
   "",
   `The conclusion is news for the guardian, not a receipt. When your result only confirms or carries out what they just chose on a card or approved, such as saving the option they picked or writing the file they approved, they already know it: the conclusion is then exactly "${NOTHING_TO_REPORT}", word for word whatever their language, and the Concierge sends nothing. The same holds when they turned an approval down and you did nothing. Report a result, a finding, a failure, or a question for them.`,
   "",
-  "A result that is a few key numbers against their usual ranges (a daily health or budget summary), three or more steps or an itinerary, or options compared side by side reads better as a card: show it with `show_card` in your final answer, with each number's `range`, and the Concierge forwards that card to the guardian as it is, or its `text` where cards cannot show. Never a card for a short answer, a single fact, or a result that needs the guardian to decide or answer something. The guardian receives only the card, so everything they need goes on it, a note such as a bill due tomorrow included, as its callout. With a card, still write the conclusion section, for the Concierge to judge the result by: restate the card's gist in a sentence or two, and add nothing the card does not hold.",
+  'Show a card with `show_card` only for a few key numbers against their usual ranges, such as a daily health or budget summary, each number with its `range`. The Concierge forwards that card to the guardian as it is, or its `text` where cards cannot show, and the guardian may receive only the card, so everything they need from those numbers goes on it, a note such as a bill due tomorrow included, as its callout. An itinerary, steps, or options compared side by side go in the body of your answer, as a Markdown table where rows and columns read better, never on a card. Never a card for a short answer, a single fact, or a result that needs the guardian to decide or answer something. Never point the body at a card, with words such as "see the card above": the body stands on its own. With a card, still write the conclusion section, for the Concierge to judge the result by: restate the card\'s gist in a sentence or two, and add nothing the card does not hold.',
   "",
-  "Your answer here is how your result reaches the guardian: the Concierge reads it and tells the guardian, or forwards your card. Never send a message into the guardian's Concierge chat yourself, with `system:send_message` or any other tool, and never set up a routine that does.",
+  "Your answer here is how your result reaches the guardian: the Concierge forwards it, tells them from its conclusion, or forwards your card. Never send a message into the guardian's Concierge chat yourself, with `system:send_message` or any other tool, and never set up a routine that does.",
   "",
-  `When the guardian asks for recurring work for themselves ("every day at 10:00", "each Monday"), set up no routine or schedule yourself: the Concierge makes it a scheduled task of this chat. Do the work now if they asked for it now, and put one line before the conclusion, starting with "${RECURRING_PREFIX}" and saying when, such as "${RECURRING_PREFIX} every day at 10:00". Keep it out of the conclusion, which the guardian reads. Checks you defer while you work on the task are yours to keep.`,
+  `Only when the guardian asks for recurring work for themselves ("every day at 10:00", "each Monday"): set up no routine or schedule yourself, since the Concierge makes it a scheduled task of this chat. Do the work now if they asked for it now, and put one line before the conclusion, starting with "${RECURRING_PREFIX}" and saying when, such as "${RECURRING_PREFIX} every day at 10:00". Keep it out of the conclusion, which the guardian reads. When they asked for no recurring work, write no such line at all, not even one that says none was asked. Checks you defer while you work on the task are yours to keep.`,
 ].join("\n");
 
 /**

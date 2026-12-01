@@ -116,10 +116,15 @@ const startKeyOf = async (
 /** What a reply to the acknowledgement, which a started task points to, quotes. */
 const ACK_QUOTE = { type: "reply_to", messageId: "ack-1", author: "agent", text: "On it" };
 
+// As Chats reads it: a turn's narration on its way to the answer is no text.
 const textOf = (content: string): string => {
-  const parts = JSON.parse(content) as Array<{ type: string; content?: string }>;
+  const parts = JSON.parse(content) as Array<{
+    type: string;
+    content?: string;
+    turnPhase?: string;
+  }>;
   return parts
-    .filter((part) => part.type === "text")
+    .filter((part) => part.type === "text" && part.turnPhase !== "commentary")
     .map((part) => part.content)
     .join("\n");
 };
@@ -752,6 +757,7 @@ describe("Concierge tools", () => {
       "chat_list",
       "topic_start",
       "card_forward",
+      "answer_forward",
       "connect_card",
       "show_card",
     ]);
@@ -1174,6 +1180,62 @@ describe("Concierge tools", () => {
       expect(JSON.parse(result.content[0]!.text)).toMatchObject({ forwarded: "card_text" });
       expect(said.at(-1)?.text).toBe("Sleep 6.1 h.");
       expect(s.deps.webchatRepo.addBackendMessage).not.toHaveBeenCalled();
+    });
+
+    describe("answer_forward there", () => {
+      const started = async (s: ReturnType<typeof setup>, chatId: string, answer: string) => {
+        const task = JSON.parse(
+          (await run(there(s, chatId), s, "chat_start", { title: "Trip", brief: "Plan a trip" }))
+            .content[0]!.text,
+        ) as { chatId: string };
+        s.messages.get(task.chatId)?.push({
+          id: "answer-1",
+          role: "assistant",
+          turnId: "task-turn-1",
+          content: textContent(answer),
+        });
+        return task.chatId;
+      };
+
+      it("sends the answer's text through the chat's account", async () => {
+        const s = setup();
+        const chatId = await connectionChat(s);
+        const said: Array<{ text: string }> = [];
+        s.deps.sayInChat = async (_chat, message) => {
+          said.push(message);
+          return "800000000000000021";
+        };
+        s.deps.textLimitIn = () => 2000;
+        s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
+        const task = await started(s, chatId, concluded("A two-day plan.", "| Day | Plan |"));
+        const result = await run(there(s, chatId), s, "answer_forward", { chatId: task });
+        expect(result.isError).toBeFalsy();
+        expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+          forwarded: "answer",
+          messageId: "800000000000000021",
+        });
+        expect(said.at(-1)?.text).toBe("| Day | Plan |");
+        expect(s.deps.webchatRepo.addBackendMessage).not.toHaveBeenCalled();
+      });
+
+      it("refuses an answer longer than a message there holds, and sends nothing", async () => {
+        const s = setup();
+        const chatId = await connectionChat(s);
+        const said: unknown[] = [];
+        s.deps.sayInChat = async (_chat, message) => {
+          said.push(message);
+          return "1";
+        };
+        s.deps.textLimitIn = (chat) => (chat.channel === "discord_app" ? 20 : undefined);
+        s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
+        const task = await started(s, chatId, concluded("Gist.", "x".repeat(21)));
+        const before = said.length;
+        const result = await run(there(s, chatId), s, "answer_forward", { chatId: task });
+        expect(result.isError).toBe(true);
+        expect(result.content[0]!.text).toContain("at most 20");
+        expect(result.content[0]!.text).toContain("tell the result from the conclusion");
+        expect(said).toHaveLength(before);
+      });
     });
 
     it("links a topic chat it starts there by the dashboard's public address", async () => {
@@ -2463,11 +2525,17 @@ describe("Concierge tools", () => {
     );
   });
 
-  it("chat_start asks for a brief written in the guardian's language", async () => {
+  it("chat_start asks for a brief that opens with the guardian's request and adds no delivery form", async () => {
     const s = setup();
     const tools = await buildConciergeTools(s.service, s.context());
     const start = tools.find((candidate) => candidate.name === "chat_start")!;
-    expect(JSON.stringify(start.inputSchema)).toContain("written in the guardian's language");
+    const brief = (start.inputSchema as { properties: { brief: { description: string } } })
+      .properties.brief.description;
+    expect(brief).toContain("the guardian's request in their own words and language first");
+    expect(brief).toContain("Ask for the output the guardian asked for, as they asked it");
+    expect(brief).toContain(
+      "add no delivery form they did not ask for: no file to save, no closing conclusion or summary",
+    );
   });
 
   describe("card_forward sends a card of a task chat by its id", () => {
@@ -2805,6 +2873,175 @@ describe("Concierge tools", () => {
       expect(read.messages.filter((message: { cardId?: string }) => message.cardId)).toHaveLength(
         1,
       );
+    });
+  });
+
+  describe("answer_forward sends a task chat's final answer as it is", () => {
+    const text = (result: { content: Array<{ text: string }> }) =>
+      JSON.parse(result.content[0].text);
+    const TABLE = "| Day | Plan | Cost |\n|---|---|---|\n| Sat | Lake boat | ¥180 |";
+    const answerRow = (content: string, turnId = "task-turn-1", id = "answer-1") => ({
+      id,
+      role: "assistant",
+      turnId,
+      content: JSON.stringify([{ type: "text", content, turnPhase: "final" }]),
+    });
+    const narration = (content: string, turnId = "task-turn-1") => ({
+      role: "assistant",
+      turnId,
+      content: JSON.stringify([{ type: "text", content, turnPhase: "commentary" }]),
+    });
+    const cardRow = (id: string, line: string) => ({
+      id,
+      role: "assistant",
+      turnId: "task-turn-1",
+      content: JSON.stringify([
+        {
+          type: "widget",
+          toolUseId: `call-${id}`,
+          appId: "core",
+          text: line,
+          ui: { components: [{ id: "root", component: "Text", text: line }] },
+        },
+      ]),
+    });
+    /** A started task chat "Trip" with `rows` as its messages. */
+    const withRows = async (...rows: Row[]) => {
+      const s = setup();
+      await s.tool("chat_start", { title: "Trip", brief: "Plan a trip" });
+      s.messages.get("task-1")?.push(...rows);
+      return s;
+    };
+    const said = (s: ReturnType<typeof setup>, id: string) =>
+      s.messages.get(CONCIERGE_CHAT)?.find((row) => row.id === id);
+
+    it("sends the last text after the narration, without conclusion, markers or recurring line", async () => {
+      const s = await withRows(
+        narration("I'll check the trains first."),
+        answerRow(
+          `${TABLE}\n${RECURRING_PREFIX} every Friday\n\n${CONCLUSION_OPEN}\nA plan for ¥2,870.\n${CONCLUSION_CLOSE}`,
+        ),
+      );
+      const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
+      expect(result).toMatchObject({ forwarded: "answer" });
+      expect(result.cards).toBeUndefined();
+      const row = said(s, result.messageId);
+      expect(JSON.parse(row?.content ?? "[]")).toEqual([
+        ACK_QUOTE,
+        { type: "text", content: TABLE, format: "long" },
+      ]);
+      // It replies to the task's start message.
+      expect(row?.replyTo).toBe("ack-1");
+    });
+
+    it("sends the latest turn's answer only", async () => {
+      const s = await withRows(
+        answerRow(concluded("Old.", "The first plan."), "task-turn-1", "answer-0"),
+        { role: "user", turnId: "task-turn-2", content: textContent("Cheaper, please") },
+        answerRow(concluded("Cheaper.", "The cheaper plan."), "task-turn-2"),
+      );
+      const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
+      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe("The cheaper plan.");
+    });
+
+    it("forwards the answer's cards after it, each replying to the task's start", async () => {
+      const s = await withRows(
+        cardRow("card-1", "Sleep 6.1 h."),
+        answerRow(concluded("Gist.", TABLE)),
+        cardRow("card-2", "Steps 8,000."),
+      );
+      const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
+      expect(result.cards).toHaveLength(2);
+      const rows = s.messages.get(CONCIERGE_CHAT) ?? [];
+      const at = (id: string) => rows.findIndex((row) => row.id === id);
+      expect(at(result.messageId)).toBeLessThan(at(result.cards[0]));
+      expect(at(result.cards[0])).toBeLessThan(at(result.cards[1]));
+      const cards = result.cards.map((id: string) => JSON.parse(said(s, id)?.content ?? "[]")[0]);
+      expect(cards.map((part: { text: string }) => part.text)).toEqual([
+        "Sleep 6.1 h.",
+        "Steps 8,000.",
+      ]);
+      expect(cards[0]).toMatchObject({ forwardedFrom: { chatId: "task-1", title: "Trip" } });
+      expect(result.cards.map((id: string) => said(s, id)?.replyTo)).toEqual(["ack-1", "ack-1"]);
+    });
+
+    it("still sends the answer when one of its cards cannot be shown, and names that card", async () => {
+      const broken = {
+        id: "card-bad",
+        role: "assistant",
+        turnId: "task-turn-1",
+        content: JSON.stringify([
+          {
+            type: "widget",
+            toolUseId: "call-bad",
+            appId: "core",
+            text: "Broken.",
+            ui: { components: [{ id: "root", component: "NoSuchComponent" }] },
+          },
+        ]),
+      };
+      const s = await withRows(answerRow(concluded("Gist.", TABLE)), broken);
+      const result = await s.tool("answer_forward", { chatId: "task-1" });
+      expect(result.isError).toBeFalsy();
+      const sent = text(result);
+      expect(textOf(said(s, sent.messageId)?.content ?? "[]")).toBe(TABLE);
+      expect(sent.cards).toBeUndefined();
+      expect(sent.cardsNotSent).toEqual([{ cardId: "card-bad", reason: expect.any(String) }]);
+    });
+
+    it("sends an answer once when it is forwarded twice in a turn", async () => {
+      const s = await withRows(answerRow(concluded("Gist.", TABLE)));
+      const first = text(await s.tool("answer_forward", { chatId: "task-1" }));
+      const again = text(await s.tool("answer_forward", { chatId: "task-1" }));
+      expect(again.messageId).toBe(first.messageId);
+      expect(
+        (s.messages.get(CONCIERGE_CHAT) ?? []).filter((row) => textOf(row.content) === TABLE),
+      ).toHaveLength(1);
+    });
+
+    it("settles the task's result as told, and pushes the task's title and the answer", async () => {
+      const s = await withRows(answerRow(concluded("Gist.", "Two days in Hangzhou.")));
+      const taskId = (await s.taskRepo.findBySession("task-1"))!.id;
+      const noted = rs.spyOn(s.service, "noteSaid");
+      const settled = rs.spyOn(s.tasks, "resultSaid");
+      s.pushLevel("active");
+      await s.tool("answer_forward", { chatId: "task-1" });
+      await s.settle();
+      expect(noted).toHaveBeenCalledWith(taskId);
+      expect(settled).toHaveBeenCalledWith(taskId);
+      expect(s.pushes.map((push) => push.body)).toEqual(["Trip: Two days in Hangzhou."]);
+    });
+
+    it("refuses a task with no answer, one with nothing to report, and one that is only its conclusion", async () => {
+      for (const rows of [
+        [narration("Checking.")],
+        [answerRow(concluded(NOTHING_TO_REPORT, "Saved your pick."))],
+        [answerRow(`${CONCLUSION_OPEN}\nOnly a gist.\n${CONCLUSION_CLOSE}`)],
+      ]) {
+        const s = await withRows(...rows);
+        const before = s.messages.get(CONCIERGE_CHAT)?.length;
+        const result = await s.tool("answer_forward", { chatId: "task-1" });
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain("Nothing was sent");
+        expect(s.messages.get(CONCIERGE_CHAT)?.length).toBe(before);
+      }
+    });
+
+    it("refuses a chat that is no task chat", async () => {
+      const s = setup();
+      const result = await s.tool("answer_forward", { chatId: "no-such-chat" });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("No task chat no-such-chat");
+    });
+
+    it("takes the task's chatId alone", async () => {
+      const s = setup();
+      const tools = await buildConciergeTools(s.service, s.context());
+      const forward = tools.find((candidate) => candidate.name === "answer_forward")!;
+      expect(Object.keys((forward.inputSchema as { properties: object }).properties)).toEqual([
+        "chatId",
+      ]);
+      expect(forward.description).toContain("you pass no content");
     });
   });
 

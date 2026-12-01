@@ -1,8 +1,9 @@
 // Concierge's session tools: `say` is its only way to speak, the `chat_*`
 // tools run its task chats (a task is its task chat) and read its other
 // Concierge chats, `topic_start` starts a topic chat, `react` puts an emoji on
-// a guardian message, `connect_card` shows a card that connects a service, and
-// `show_card` shows a card the Concierge composes itself.
+// a guardian message, `connect_card` shows a card that connects a service,
+// `show_card` shows a card the Concierge composes itself, and `card_forward`
+// and `answer_forward` pass on a task chat's card and answer as they are.
 
 import { randomUUID } from "node:crypto";
 import { pushBody } from "./push.js";
@@ -41,7 +42,8 @@ import {
   isMainConciergeChat,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
-import { hasText, latestSaid, MAX_READ_LIMIT, taskChatPlace } from "./task-chat.js";
+import { answerBody, conclusionOf, NOTHING_TO_REPORT } from "./conclusion.js";
+import { finalAnswer, hasText, latestSaid, MAX_READ_LIMIT, taskChatPlace } from "./task-chat.js";
 import { openQuestion } from "./transcript.js";
 import { automatedSource } from "../webchat/automated-source.js";
 import { replyQuoteOf } from "../webchat/reply-quote.js";
@@ -981,6 +983,70 @@ export async function buildConciergeTools(
     return id;
   };
 
+  // Forwards the final answer of task chat `taskChatId` as it is: its body,
+  // which the guardian reads whole, as one long message replying to the
+  // task's start message, then each card that answer showed. Everything that
+  // can refuse comes before anything is said. Forwarding the same answer
+  // twice in one turn is one message.
+  const forwardAnswer = async (taskChatId: string, title: string) => {
+    const { chatId, turnId } = currentTurn();
+    const final = await finalAnswer(messages, taskChatPlace(taskChatId));
+    const answer = final?.answer;
+    if (!answer) {
+      throw new Error(
+        `Task chat ${taskChatId} has no answer with text yet. Nothing was sent. For a card it showed, use card_forward.`,
+      );
+    }
+    const conclusion = conclusionOf(answer.body.text);
+    if (conclusion.kind === "found" && conclusion.text === NOTHING_TO_REPORT) {
+      throw new Error(
+        "Its conclusion has nothing to report. Nothing was sent, and nothing needs to be.",
+      );
+    }
+    const body = answerBody(answer.body.text);
+    if (!body) {
+      throw new Error(
+        "Its answer holds nothing beyond its conclusion. Nothing was sent: tell the result from the conclusion with say.",
+      );
+    }
+    if (onConnection) {
+      const chat = await service.connectionChat(chatId);
+      const limit = chat ? service.deps.textLimitIn?.(chat) : undefined;
+      if (limit !== undefined && body.length > limit) {
+        throw new Error(
+          `The answer is ${body.length} characters, and a message here holds at most ${limit}. Nothing was sent: tell the result from the conclusion with say, replying to the task's start message.`,
+        );
+      }
+    }
+    const key = sayKey(`answer:${answer.id}`, undefined);
+    const task = await tasks.repo.findBySession(taskChatId);
+    let messageId = service.saidInTurn(turnId, key);
+    if (!messageId) {
+      const start = await startMessageOf(task?.id);
+      messageId = await addMessage([{ type: "text", content: body, format: "long" }], start);
+      service.keepSaid(turnId, key, messageId);
+      if (task) {
+        service.noteSaid(task.id);
+        await writeStatus("settle", () => tasks.resultSaid(task.id));
+      }
+      await settleAnswered(undefined, task?.id);
+      said(chatId, turnId, `${title}: ${pushBody(body)}`);
+    }
+    // The answer is said by now, so a card that cannot go is reported, not
+    // thrown: a refusal would read as nothing sent.
+    const cards: string[] = [];
+    const cardsNotSent: Array<{ cardId: string; reason: string }> = [];
+    for (const card of final.cards) {
+      try {
+        cards.push(await forwardCard(card.card, card.id, { chatId: taskChatId, title }));
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        cardsNotSent.push({ cardId: card.id, reason });
+      }
+    }
+    return { messageId, cards, cardsNotSent };
+  };
+
   const tools: RomeTool[] = [
     {
       name: "say",
@@ -1104,7 +1170,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The full request for the other agent, with every detail it needs, written in the guardian's language. It does not see this conversation.",
+              "The request for the other agent, which does not see this conversation: the guardian's request in their own words and language first, then only what the agent cannot know (resolved dates, facts from memory or this chat, attached file paths, the folder). Ask for the output the guardian asked for, as they asked it, and add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card.",
           },
           skill: {
             type: "string",
@@ -1699,6 +1765,34 @@ export async function buildConciergeTools(
             title: chat.name,
           });
           return { forwarded: context.widgets === "card" ? "card" : "card_text", messageId };
+        }),
+    },
+    {
+      name: "answer_forward",
+      description:
+        "Send the guardian a task chat's latest final answer as it is, by the task's chatId: Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, then every card that answer showed, each a message of its own. " +
+        "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent. " +
+        (onConnection
+          ? "An answer longer than a message here holds is refused and nothing is sent: then tell the result from its conclusion with say. "
+          : "") +
+        "Send nothing that repeats it.",
+      inputSchema: {
+        type: "object",
+        required: ["chatId"],
+        properties: { chatId: { type: "string", description: "The task chat's id." } },
+      },
+      handler: (input) =>
+        runTool("answer_forward", input, async (args) => {
+          const taskChatId = requireString(args, "chatId");
+          currentTurn();
+          const chat = await requireOwnTaskChat(taskChatId);
+          const { messageId, cards, cardsNotSent } = await forwardAnswer(taskChatId, chat.name);
+          return {
+            forwarded: "answer",
+            messageId,
+            ...(cards.length > 0 ? { cards } : {}),
+            ...(cardsNotSent.length > 0 ? { cardsNotSent } : {}),
+          };
         }),
     },
     {
