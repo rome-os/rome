@@ -4,11 +4,12 @@
  *
  * Agents clone repositories and add worktrees as they work, and nothing
  * removes them afterwards. Each dream ends with `sweepCheckouts`, which removes
- * the ones `assessCheckout` clears. No agent takes part: every rule is checked
- * here, and checked again just before each removal.
+ * the ones `assessCheckout` clears. Every rule is checked here, and checked
+ * again just before each removal. A review can then keep a cleared checkout,
+ * such as one the guardian asked to keep, but never adds one.
  */
 import { execFile } from "node:child_process";
-import { lstat, readdir, readlink, realpath, rm, stat, statfs } from "node:fs/promises";
+import { lstat, readFile, readdir, readlink, realpath, rm, stat, statfs } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -213,21 +214,114 @@ async function refContains(cwd: string, sha: string, refs: string[]): Promise<bo
 }
 
 /**
+ * Whether a remote with this URL keeps commits after the sweep: a network
+ * remote, or a local repository outside the project directories. A local path
+ * inside them can be a checkout this sweep removes.
+ */
+async function isDurableRemote(url: string, root: string): Promise<boolean> {
+  if (/^file:\/\//i.test(url)) url = decodeURIComponent(url.slice("file://".length));
+  else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) || /^[^/]+:/.test(url)) return true;
+  if (!isAbsolute(url)) return false;
+  const real = await realpath(url).catch(() => null);
+  return real !== null && real !== root && !inside(root, real);
+}
+
+/**
+ * The commits at the tips of a clone's refs and HEAD that no durable remote
+ * holds: everything removing the clone could lose, unless another checkout
+ * has it. Tags, notes and local remotes count; one history walk covers them.
+ * Null when git cannot tell.
+ */
+async function unsavedTips(
+  path: string,
+  head: string | null,
+  root: string,
+): Promise<string[] | null> {
+  const durable: string[] = [];
+  for (const name of ((await gitOrNull(path, ["remote"])) ?? "").split("\n").filter(Boolean)) {
+    const url = await gitOrNull(path, ["config", "--get", `remote.${name}.url`]);
+    if (url && (await isDurableRemote(url, root))) durable.push(name);
+  }
+  const unsaved = await gitOrNull(path, [
+    "rev-list",
+    // A stash keeps the checkout on its own, with a clearer reason.
+    "--exclude=refs/stash",
+    "--all",
+    ...(head ? ["HEAD"] : []),
+    "--not",
+    ...durable.map((name) => `--remotes=${name}`),
+  ]);
+  if (unsaved === null) return null;
+  if (unsaved === "") return [];
+  const commits = new Set(unsaved.split("\n"));
+  const refs = await gitOrNull(path, [
+    "for-each-ref",
+    "--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)",
+  ]);
+  if (refs === null) return null;
+  const tips = new Set(refs.split("\n").filter((sha) => commits.has(sha)));
+  if (head && commits.has(head)) tips.add(head);
+  return [...tips];
+}
+
+/**
+ * Whether removing `path` would take something another repository needs: a
+ * repository nested inside it, such as one under an ignored `build/`, or a
+ * checkout that borrows its objects through `objects/info/alternates`
+ * (`git clone --shared` or `--reference`).
+ */
+async function dependents(path: string, scanPaths: string[]): Promise<string | null> {
+  const nested = await run(
+    "find",
+    [
+      path,
+      "-mindepth",
+      "1",
+      "-path",
+      join(path, ".git"),
+      "-prune",
+      "-o",
+      "-name",
+      ".git",
+      "-print",
+      "-quit",
+    ],
+    { maxBuffer: 1024 * 1024 },
+  )
+    .then(({ stdout }) => stdout.trim())
+    .catch(() => "find failed");
+  if (nested) return "another repository is inside it";
+  for (const other of scanPaths) {
+    if (other === path) continue;
+    const objects = join(other, ".git", "objects");
+    const alternates = await readFile(join(objects, "info", "alternates"), "utf8").catch(() => "");
+    for (const line of alternates.split("\n").map((entry) => entry.trim())) {
+      if (!line || line.startsWith("#")) continue;
+      const target = await realpath(resolve(objects, line)).catch(() => resolve(objects, line));
+      if (target === path || inside(path, target)) return "another checkout borrows its objects";
+    }
+  }
+  return null;
+}
+
+/**
  * Whether `checkout` can be removed without losing anything, judged against
  * the other checkouts. Removable means all of:
  *
  * - it sits below a top-level project directory, outside the apps directory;
  * - another checkout of the same repository stays (for a worktree, its main checkout);
- * - no tracked file is modified and no file is untracked;
+ * - no tracked file is modified, none is hidden from status, and no file is untracked;
  * - every ignored file is one a build or an install recreates;
  * - it has no submodules, no stash, and no linked worktrees of its own;
- * - every branch tip and HEAD is on a remote or in a checkout that stays;
- * - nothing changed in it for `QUIET_DAYS`, and no process works inside it.
+ * - every ref and HEAD is on a durable remote or in a checkout that stays;
+ * - nothing changed in it for `QUIET_DAYS`, and no process works inside it;
+ * - no repository sits inside it, and no checkout in `scanPaths` borrows its objects.
  */
 export async function assessCheckout(
   checkout: Checkout,
   all: Checkout[],
   options: CheckoutOptions,
+  scanPaths: string[] = all.map((other) => other.path),
 ): Promise<Assessment> {
   const now = options.now ?? Date.now();
   const { path } = checkout;
@@ -251,6 +345,12 @@ export async function assessCheckout(
   const status = await gitOrNull(path, ["status", "--porcelain=v1", "--untracked-files=all"]);
   if (status === null) reasons.push("git status failed");
   else if (status !== "") reasons.push(`uncommitted changes (${status.split("\n").length} paths)`);
+  // `git status` does not see edits to files marked assume-unchanged (a
+  // lowercase tag) or skip-worktree (`S`).
+  const flagged = await gitOrNull(path, ["ls-files", "-v"]);
+  if (flagged === null || /^(?:[a-z]|S) /m.test(flagged)) {
+    reasons.push("files hidden from git status");
+  }
 
   const ignored = (
     (await gitOrNull(path, [
@@ -282,29 +382,27 @@ export async function assessCheckout(
     if (worktrees.length > 1) {
       reasons.push("other worktrees depend on it");
     }
-    // A clone's commits go with it, so each branch tip and HEAD must be on one
-    // of its remotes or in a checkout that stays. Tags are left out: checking
-    // each one costs a history walk, and a repository can carry thousands.
-    const tips = new Set(
-      ((await gitOrNull(path, ["for-each-ref", "--format=%(objectname)", "refs/heads"])) ?? "")
-        .split("\n")
-        .filter(Boolean),
-    );
-    if (checkout.head) tips.add(checkout.head);
-    const unsaved: string[] = [];
-    for (const sha of tips) {
-      if (await refContains(path, sha, ["refs/remotes"])) continue;
-      let elsewhere = false;
-      for (const other of others) {
-        if (await refContains(other.path, sha, ["refs/heads", "refs/remotes", "refs/tags"])) {
-          elsewhere = true;
-          break;
+    // A clone's commits go with it, so every ref and HEAD must be on a remote
+    // that outlives the sweep, or held by a ref of a checkout that stays. That
+    // checkout's own assessment protects all its refs in turn, so a commit
+    // cannot be handed from one removal to the next and lost.
+    const unsaved = await unsavedTips(path, checkout.head, root);
+    if (unsaved === null) reasons.push("could not read its history");
+    else {
+      const missing: string[] = [];
+      for (const sha of unsaved) {
+        let elsewhere = false;
+        for (const other of others) {
+          if (await refContains(other.path, sha, [])) {
+            elsewhere = true;
+            break;
+          }
         }
+        if (!elsewhere) missing.push(sha.slice(0, 10));
       }
-      if (!elsewhere) unsaved.push(sha.slice(0, 10));
+      if (missing.length > 0)
+        reasons.push(`commits on no remote and in no other checkout: ${missing.join(", ")}`);
     }
-    if (unsaved.length > 0)
-      reasons.push(`commits on no remote and in no other checkout: ${unsaved.join(", ")}`);
   } else if (
     checkout.head &&
     !(await refContains(path, checkout.head, ["refs/heads", "refs/remotes", "refs/tags"]))
@@ -335,6 +433,12 @@ export async function assessCheckout(
   const cwds = await (options.processCwds ?? procCwds)();
   if (cwds.some((cwd) => cwd === path || inside(path, cwd)))
     reasons.push("a running process works inside it");
+
+  // Walks the whole tree, so only a checkout that passed everything else pays for it.
+  if (reasons.length === 0) {
+    const dependent = await dependents(path, scanPaths);
+    if (dependent) reasons.push(dependent);
+  }
 
   return { removable: reasons.length === 0, reasons, lastChangedAt: new Date(lastChanged) };
 }
@@ -377,7 +481,9 @@ export async function removeCheckout(
   const checkout = await readCheckout(path).catch(() => null);
   if (!checkout) return { removed: false, reasons: ["not the top of a git checkout"] };
   const map = repos ?? repoMapOf(await readCheckouts(options.root));
-  const assessment = await assessCheckout(checkout, await siblingsOf(checkout, map), options);
+  const assessment = await assessCheckout(checkout, await siblingsOf(checkout, map), options, [
+    ...map.keys(),
+  ]);
   if (!assessment.removable) return { removed: false, reasons: assessment.reasons };
   const freedBytes = await sizeOf(checkout.path);
   if (checkout.kind === "worktree") {
@@ -413,10 +519,26 @@ export async function pruneCaches(): Promise<string[]> {
   return pruned;
 }
 
-/** What a sweep runs besides git. Tests replace both. */
+/** A checkout the sweep may remove, as a reviewer sees it. */
+export interface Candidate {
+  path: string;
+  origin: string | null;
+  branch: string | null;
+  lastChangedAt: Date;
+}
+
+/**
+ * Looks over the checkouts the rules cleared and names the ones to keep, with
+ * a reason each. It can only keep: a path that is not a candidate is ignored.
+ * Null when the review did not finish, and then nothing is removed.
+ */
+export type CandidateReview = (candidates: Candidate[]) => Promise<Map<string, string> | null>;
+
+/** What a sweep runs besides git. Tests replace them. */
 export interface SweepTools {
   prune?: () => Promise<string[]>;
   readDisk?: typeof diskOf;
+  review?: CandidateReview;
 }
 
 export interface SweepReport {
@@ -424,29 +546,77 @@ export interface SweepReport {
   freedBytes: number;
   /** Checkouts the sweep found and kept. */
   kept: number;
+  /** Candidates the review kept, with its reason. */
+  vetoed: Array<{ path: string; reason: string }>;
+  /** True when a review was asked for and did not finish, so nothing was removed. */
+  reviewFailed: boolean;
   /** Caches pruned because the disk stayed low after the removals. */
   cachesPruned: string[];
   disk: { totalBytes: number; freeBytes: number } | null;
 }
 
+/** The repository name in an origin URL, such as `rome` for `.../rome-os/rome.git`. */
+function repoName(origin: string | null): string | null {
+  return (
+    origin
+      ?.replace(/\/+$/, "")
+      .split(/[/:]/)
+      .pop()
+      ?.replace(/\.git$/, "") || null
+  );
+}
+
 /**
- * Removes every checkout under `options.root` that `assessCheckout` clears,
- * then prunes the package caches when less than `LOW_DISK_FRACTION` of the
- * disk is free. A removal can make a checkout's siblings keepers, so each one
- * is assessed again just before it goes. One that a removal would make
- * removable, such as a clone whose last worktree went, waits for the next sweep.
+ * Removal order. The last checkout of a repository always stays, so the one
+ * tried last is the one kept: a checkout named after its repository (the
+ * usual clone that memory and skills point at), then the most recently used.
+ */
+function removalOrder(a: Candidate, b: Candidate): number {
+  const canonical = (c: Candidate) => (c.path.split(sep).pop() === repoName(c.origin) ? 1 : 0);
+  return canonical(a) - canonical(b) || a.lastChangedAt.getTime() - b.lastChangedAt.getTime();
+}
+
+/**
+ * Removes every checkout under `options.root` that `assessCheckout` clears and
+ * the review, when given, does not keep. Then prunes the package caches when
+ * less than `LOW_DISK_FRACTION` of the disk is free. A removal can make a
+ * checkout's siblings keepers, so each one is assessed again just before it
+ * goes. One that a removal would make removable, such as a clone whose last
+ * worktree went, waits for the next sweep.
  */
 export async function sweepCheckouts(
   options: CheckoutOptions,
-  { prune = pruneCaches, readDisk = diskOf }: SweepTools = {},
+  { prune = pruneCaches, readDisk = diskOf, review }: SweepTools = {},
 ): Promise<SweepReport> {
   const checkouts = await readCheckouts(options.root);
   const repos = repoMapOf(checkouts);
-  const removed: SweepReport["removed"] = [];
+  const candidates: Candidate[] = [];
   for (const checkout of checkouts) {
-    if (!(await assessCheckout(checkout, checkouts, options)).removable) continue;
-    const result = await removeCheckout(checkout.path, options, repos).catch(() => null);
-    if (result?.removed) removed.push({ path: checkout.path, freedBytes: result.freedBytes });
+    const assessment = await assessCheckout(checkout, checkouts, options);
+    if (!assessment.removable) continue;
+    const { path, origin, branch } = checkout;
+    candidates.push({ path, origin, branch, lastChangedAt: assessment.lastChangedAt });
+  }
+  candidates.sort(removalOrder);
+
+  let keep = new Map<string, string>();
+  let reviewFailed = false;
+  if (review && candidates.length > 0) {
+    const verdict = await review(candidates).catch(() => null);
+    if (verdict === null) reviewFailed = true;
+    else keep = verdict;
+  }
+
+  const removed: SweepReport["removed"] = [];
+  const vetoed: SweepReport["vetoed"] = [];
+  for (const candidate of reviewFailed ? [] : candidates) {
+    const reason = keep.get(candidate.path);
+    if (reason !== undefined) {
+      vetoed.push({ path: candidate.path, reason });
+      continue;
+    }
+    const result = await removeCheckout(candidate.path, options, repos).catch(() => null);
+    if (result?.removed) removed.push({ path: candidate.path, freedBytes: result.freedBytes });
   }
   let disk = await readDisk(options.root);
   let cachesPruned: string[] = [];
@@ -458,6 +628,8 @@ export async function sweepCheckouts(
     removed,
     freedBytes: removed.reduce((sum, entry) => sum + (entry.freedBytes ?? 0), 0),
     kept: checkouts.length - removed.length,
+    vetoed,
+    reviewFailed,
     cachesPruned,
     disk,
   };
@@ -470,15 +642,28 @@ const gb = (bytes: number) => `${(bytes / GB).toFixed(1)} GB`;
 export function describeSweep(report: SweepReport): string | null {
   const low =
     report.disk !== null && report.disk.freeBytes / report.disk.totalBytes < LOW_DISK_FRACTION;
-  if (report.removed.length === 0 && report.cachesPruned.length === 0 && !low) return null;
+  if (
+    report.removed.length === 0 &&
+    report.vetoed.length === 0 &&
+    !report.reviewFailed &&
+    report.cachesPruned.length === 0 &&
+    !low
+  )
+    return null;
   const parts: string[] = [];
-  if (report.removed.length > 0) {
+  if (report.reviewFailed) {
+    parts.push("Removed no git checkout because the review of the spare ones did not finish.");
+  } else if (report.removed.length > 0) {
     const n = report.removed.length;
     parts.push(
       `Removed ${n} spare git checkout${n === 1 ? "" : "s"}, freeing ${gb(report.freedBytes)}.`,
     );
-  } else {
+  } else if (report.vetoed.length === 0) {
     parts.push("No git checkout could be removed without losing work.");
+  }
+  if (report.vetoed.length > 0) {
+    const kept = report.vetoed.map(({ path, reason }) => `${path} (${reason})`).join("; ");
+    parts.push(`Kept on review: ${kept}.`);
   }
   if (report.cachesPruned.length > 0) {
     parts.push(`Pruned the ${report.cachesPruned.join(", ")} caches because the disk was low.`);

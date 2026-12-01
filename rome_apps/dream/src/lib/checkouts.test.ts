@@ -194,6 +194,56 @@ describe("checkouts", () => {
     expect((await assess(wt)).reasons).toEqual(["a detached HEAD that no branch holds"]);
   });
 
+  it("keeps a clone whose only copy of a commit is a local tag", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    git(b, "checkout", "-q", "--detach");
+    commit(b, "tagged.txt", "release");
+    git(b, "tag", "-a", "-m", "v1", "v1");
+    git(b, "checkout", "-q", "main");
+    expect((await assess(b)).reasons).toEqual([
+      expect.stringMatching(/^commits on no remote and in no other checkout: /),
+    ]);
+  });
+
+  it("does not count a remote that is another checkout as a backup", async () => {
+    const a = clone("proj/a");
+    commit(a, "work.txt", "unpushed");
+    const b = clone("proj/b");
+    git(b, "remote", "add", "a", a);
+    git(b, "fetch", "-q", "a");
+    clone("proj/c");
+
+    // b holds a's commit, so a can go. Then b is the only holder, and its
+    // remote-tracking copy of a is not a remote that outlives the sweep.
+    expect((await removeCheckout(a, options)).removed).toBe(true);
+    expect((await assess(b)).reasons).toEqual([
+      expect.stringMatching(/^commits on no remote and in no other checkout: /),
+    ]);
+  });
+
+  it("keeps a clone with edits hidden from git status", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    git(b, "update-index", "--assume-unchanged", ".gitignore");
+    writeFileSync(join(b, ".gitignore"), "draft\n");
+    expect((await assess(b)).reasons).toEqual(["files hidden from git status"]);
+  });
+
+  it("keeps a clone that holds another repository or lends its objects", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    writeFileSync(join(b, ".git/info/exclude"), "build/\n");
+    const inner = join(b, "build/inner");
+    mkdirSync(inner, { recursive: true });
+    git(inner, "init", "-q");
+    expect((await assess(b)).reasons).toEqual(["another repository is inside it"]);
+    rmSync(join(b, "build"), { recursive: true });
+
+    git(base, "clone", "-q", "--shared", b, join(root, "proj/shared"));
+    expect((await assess(b)).reasons).toEqual(["another checkout borrows its objects"]);
+  });
+
   it("refuses a path that is not the top of a checkout", async () => {
     clone("proj/a");
     const b = clone("proj/b");
@@ -241,6 +291,51 @@ describe("sweepCheckouts", () => {
     expect(await readCheckouts(root)).toHaveLength(1);
   });
 
+  it("keeps the clone named after its repository", async () => {
+    const spare = clone("proj/origin-fix-123");
+    const usual = clone("proj/origin");
+    const report = await sweepCheckouts(options, { prune: async () => [], readDisk: disk(50) });
+    expect(report.removed.map((entry) => entry.path)).toEqual([spare]);
+    expect(existsSync(usual)).toBe(true);
+  });
+
+  it("keeps what the review keeps, and removes nothing when the review fails", async () => {
+    const a = clone("proj/a");
+    const b = clone("proj/b");
+    const c = clone("proj/c");
+    const tools = { prune: async () => [], readDisk: disk(50) };
+
+    const failed = await sweepCheckouts(options, { ...tools, review: async () => null });
+    expect(failed).toMatchObject({ removed: [], reviewFailed: true });
+
+    const seen: string[][] = [];
+    const report = await sweepCheckouts(options, {
+      ...tools,
+      review: async (candidates) => {
+        seen.push(candidates.map((candidate) => candidate.path));
+        return new Map([
+          [a, "the notes routine works in it"],
+          ["/elsewhere", "not a candidate"],
+        ]);
+      },
+    });
+    expect(seen[0]?.sort()).toEqual([a, b, c]);
+    expect(report.vetoed).toEqual([{ path: a, reason: "the notes routine works in it" }]);
+    // The kept checkout is a copy that stays, so both others can go.
+    expect(report.removed.map((entry) => entry.path).sort()).toEqual([b, c]);
+    expect(existsSync(a)).toBe(true);
+
+    let asked = false;
+    await sweepCheckouts(options, {
+      ...tools,
+      review: async () => {
+        asked = true;
+        return new Map();
+      },
+    });
+    expect(asked).toBe(false);
+  });
+
   it("prunes package caches only while the disk stays low", async () => {
     let pruned = 0;
     const prune = async () => {
@@ -260,6 +355,8 @@ describe("sweepCheckouts", () => {
       removed: [],
       freedBytes: 0,
       kept: 3,
+      vetoed: [],
+      reviewFailed: false,
       cachesPruned: [],
       disk: { totalBytes: 100 * GB, freeBytes: 50 * GB },
       ...over,

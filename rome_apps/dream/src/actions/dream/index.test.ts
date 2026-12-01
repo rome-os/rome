@@ -102,6 +102,8 @@ const QUIET_SWEEP: SweepReport = {
   removed: [],
   freedBytes: 0,
   kept: 0,
+  vetoed: [],
+  reviewFailed: false,
   cachesPruned: [],
   disk: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
 };
@@ -666,7 +668,7 @@ describe("dream skills", () => {
     );
   });
 
-  it("finishes the dream when the sweep fails, and skips it when the practice agent fails", async () => {
+  it("finishes the dream when the sweep fails, and sweeps when the practice agent fails", async () => {
     const runner = skillWritingRunner([{ type: "result", content: "done" }]);
     const { deps } = withRunner(runner);
     deps.sweep = rs.fn().mockRejectedValue(new Error("du failed"));
@@ -687,8 +689,10 @@ describe("dream skills", () => {
       }
       yield* failing.run(params);
     };
-    await createAction(actionConfig, failed).execute({});
-    expect(failed.sweep).not.toHaveBeenCalled();
+    expect(await createAction(actionConfig, failed).execute({})).toMatchObject({
+      status: "error",
+    });
+    expect(failed.sweep).toHaveBeenCalledTimes(1);
   });
 
   it("records the app files the practice agent changed without file tools", async () => {
