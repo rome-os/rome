@@ -88,6 +88,7 @@ docker compose -f infra/observability/compose.yml logs -f    # tail the obs sing
 | `service.name`           | `rome`               | `rome`               |
 | `service.instance.id`    | `unknown` (no slug)  | tenant slug          |
 | `deployment.environment` | `development`        | `production`         |
+| `service.version`        | absent (no release)  | release, e.g. `1.1.233` |
 
 **Scoping rule**: programmatic queries MUST filter by `service.instance.id`
 to isolate to one instance's telemetry. The helper in `@rome-os/app-runtime`
@@ -392,6 +393,23 @@ FORMAT JSONEachRow
 
 A process that started before the window counts from its first point inside
 it, so up to one export interval of its uses is missed.
+
+The counter writes no point until its first use, so a symbol with no rows
+looks the same as a Rome that does not count it. A Rome counts a symbol only
+from the release that added it to the table above. Its `service.version`
+names its release, so the Romes that count and still export metrics are:
+
+```sql
+SELECT ResourceAttributes['service.version'] AS version,
+  uniqExact(ResourceAttributes['service.instance.id']) AS romes
+FROM default.otel_metrics_sum
+WHERE TimeUnix > now() - INTERVAL 1 DAY
+GROUP BY version
+ORDER BY version
+```
+
+No rows for a symbol mean no use only across the Romes on a release that
+counts it.
 
 ## Local copy
 

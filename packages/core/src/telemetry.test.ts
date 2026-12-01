@@ -88,6 +88,14 @@ describe("buildResourceAttributes", () => {
     expect(attrs["deployment.environment"]).toBe("development");
   });
 
+  it("names the release the build came from", () => {
+    expect(buildResourceAttributes("1.1.233")["service.version"]).toBe("1.1.233");
+  });
+
+  it("leaves the version out of a build that is not a release", () => {
+    expect(buildResourceAttributes(null)).not.toHaveProperty("service.version");
+  });
+
   it("falls back to unknown instance id and development environment when env vars are absent", () => {
     const attrs = buildResourceAttributes();
 

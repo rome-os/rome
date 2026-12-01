@@ -30,6 +30,7 @@ import {
   type AgentAccounting,
   type ChannelInbound,
 } from "@rome-os/app-runtime";
+import { getBuildInfo } from "./build-info.js";
 import { currentSessionId, runWithSession } from "./telemetry-context.js";
 import { resolveInstanceSlug, runningInsideDocker } from "./instance/runtime.js";
 import { createLogger } from "./logger.js";
@@ -78,11 +79,14 @@ function resolveEnvironment(): string {
  * Build the resource attributes Rome injects at init. `initTelemetry()`
  * serializes these into `OTEL_RESOURCE_ATTRIBUTES` for NodeSDK's envDetector.
  */
-export function buildResourceAttributes(): Record<string, string> {
+export function buildResourceAttributes(
+  version: string | null = getBuildInfo().version,
+): Record<string, string> {
   return {
     "service.name": SERVICE_NAME,
     "service.instance.id": resolveInstanceId(),
     "deployment.environment": resolveEnvironment(),
+    ...(version ? { "service.version": version } : {}),
   };
 }
 
