@@ -1,8 +1,6 @@
 # Binding an official app installation to a Rome
 
-A Rome **official app** is one app that Rome Cloud runs for every Rome on one platform, such as Rome's Slack app or Rome's Discord bot. An **installation** is one install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud **binds** each installation to the one Rome it answers. This note is the security argument for that binding: the parties, what each one proves, the attackers, and which step stops each attack. The rule itself is in [Connections](connections.md#chosen).
-
-Not yet true: Rome Cloud lets only a Rome's owner bind a Slack workspace, without the confirm screen (amantru/rome-cloud#402 and rome-os/rome#2911 make it true). Binding a Discord server checks no sign-in at all.
+A Rome **official app** is one app that Rome Cloud runs for every Rome on one platform, such as Rome's Slack app or Rome's Discord bot. An **installation** is one install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud **binds** each installation to the one Rome it answers. This note is the rule for that binding and its security argument: the parties, what each one proves, the attackers, and which step stops each attack.
 
 ## Property
 
@@ -76,6 +74,7 @@ If the browser comes back signed out of Rome Cloud, Rome Cloud sends it to sign 
 - Rome Cloud's owner record of each Rome is correct.
 - Nobody can sign another person's browser in to Rome Cloud as themselves, as with a login CSRF. Otherwise a hostile owner could send their own link to a victim, whose browser would come back signed in as that owner and skip the screen. The `__Host-` sign-in cookie covers the cookie-tossing form of this.
 - R's own token proves that a request comes from R.
+- Rome's Discord bot keeps Discord's "Requires OAuth2 Code Grant" setting on, so it joins a server only at the code exchange, and a person who cancels on the screen leaves no bot behind. The setting lives in Discord's developer portal, and no code checks it.
 
 ## Accepted risks
 
