@@ -433,8 +433,8 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
             speaker: deps.speaker,
             speaking: () => readSpeakingPick(deps.settingsRepo),
             canTalkIn: (chatId) => webchatRuntime.canSendSpoken(chatId),
-            send: (chatId, text, inputId, signal) =>
-              webchatRuntime.sendSpoken(chatId, text, signal, inputId),
+            send: (chatId, text, inputId, signal, priority) =>
+              webchatRuntime.sendSpoken(chatId, text, signal, inputId, priority),
             ...(deps.phoneWatching
               ? { follow: deps.phoneWatching.watch.bind(deps.phoneWatching) }
               : {}),

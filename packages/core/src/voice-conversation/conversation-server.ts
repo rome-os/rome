@@ -31,7 +31,7 @@ import type { TranscriptionStream } from "../voice-input/transcriber.js";
 import type { ListeningSource, VoiceInputSource } from "../voice-input/voice-input-source.js";
 import { readVoiceTerms } from "../voice-input/voice-terms.js";
 import type { SpeakerSource, SpeakingChoice } from "../voice-output/speaker-source.js";
-import { createConversation, type ReplyTurn } from "./conversation.js";
+import { createConversation, type ReplyTurn, type TurnPriority } from "./conversation.js";
 
 const log = createLogger("voice-conversation");
 
@@ -51,8 +51,14 @@ export interface VoiceConversationDeps {
   speaking?: () => Promise<SpeakingChoice | undefined>;
   /** Whether `chatId` can take spoken turns from the ambient session actor, asked before any session opens. */
   canTalkIn(chatId: string): Promise<boolean>;
-  /** Sends the speaker's turn into `chatId` as the message `inputId`, and resolves with the turn that answers it. `signal` aborts once the conversation stops waiting. */
-  send(chatId: string, text: string, inputId: string, signal: AbortSignal): Promise<ReplyTurn>;
+  /** Sends the speaker's turn into `chatId` as the message `inputId`, and resolves with the turn that answers it. `signal` aborts once the conversation stops waiting. `priority` says whether it ends the running turn or joins it. */
+  send(
+    chatId: string,
+    text: string,
+    inputId: string,
+    signal: AbortSignal,
+    priority: TurnPriority,
+  ): Promise<ReplyTurn>;
   usage?: TranscriptionUsageSink | null;
   voiceTerms?: () => Promise<string[]>;
   maxConversationMs?: number;
@@ -158,15 +164,15 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
   };
 
   const conversation = createConversation({
-    send: (text, inputId, signal) => {
+    send: (text, inputId, signal, priority) => {
       const to = chatId;
       if (!to) return Promise.reject(new Error("no chat"));
       // They hear this turn's reply: the Concierge does not also push it.
       const release = follow(to);
       signal.addEventListener("abort", release, { once: true });
       const sent = actor
-        ? runWithSessionActor(actor, () => deps.send(to, text, inputId, signal))
-        : deps.send(to, text, inputId, signal);
+        ? runWithSessionActor(actor, () => deps.send(to, text, inputId, signal, priority))
+        : deps.send(to, text, inputId, signal, priority);
       return sent.then(
         (turn) => heardThrough(turn, release),
         (err: unknown) => {
@@ -340,6 +346,10 @@ function heardThrough(turn: ReplyTurn, release: () => void): ReplyTurn {
   return {
     ...turn,
     events: () => releasing(turn.events(), release),
+    leave: () => {
+      release();
+      turn.leave?.();
+    },
   };
 }
 

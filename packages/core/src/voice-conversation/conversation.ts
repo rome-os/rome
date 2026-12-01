@@ -79,8 +79,18 @@ export type ReplyEvent =
 
 /** A turn of the chat's agent, as far as the conversation reads it. */
 export interface ReplyTurn {
+  /** The turn's id, to tell whether a later send joined this same turn. */
+  id?: string;
   events(): AsyncIterable<ReplyEvent>;
+  /** Lets go of what the send holds for a turn the conversation does not read. */
+  leave?(): void;
 }
+
+/**
+ * How a turn goes to the chat: `now` ends the turn the chat is running, and
+ * `next` joins it, so the agent takes it in without stopping its work.
+ */
+export type TurnPriority = "now" | "next";
 
 export interface ConversationDeps {
   /**
@@ -89,7 +99,12 @@ export interface ConversationDeps {
    * `signal` aborts once the conversation no longer waits for that turn, so
    * the send lets go of what it holds.
    */
-  send(text: string, inputId: string, signal: AbortSignal): Promise<ReplyTurn>;
+  send(
+    text: string,
+    inputId: string,
+    signal: AbortSignal,
+    priority: TurnPriority,
+  ): Promise<ReplyTurn>;
   /** A text frame to the client. */
   message(message: VoiceConversationServerMessage): void;
   /** Reply audio to the client, in the order to play it. */
@@ -127,6 +142,10 @@ interface Reply {
   working: boolean;
   /** Aborts once the conversation moves on from this reply. */
   left: AbortController;
+  /** The id of the turn it reads, once the send resolved. */
+  turnId?: string;
+  /** Turns the guardian's later words started after this one: read once it ends. */
+  after: { turn: ReplyTurn; language: ReplyLanguage }[];
 }
 
 /** A sentence said, until all its audio has gone to the client. */
@@ -296,6 +315,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     speakAll(to, [...to.splitter.push(to.filter.end()), ...to.splitter.end()]);
     to.ended = true;
     update();
+    follow(to);
   };
 
   // Stops the reply: what is said and queued, and what the client still plays.
@@ -366,6 +386,72 @@ export function createConversation(deps: ConversationDeps): Conversation {
       }
     }
     if (reply === to) finish(to);
+  };
+
+  // A new reply, in the language of the words it answers.
+  const open = (language: ReplyLanguage): Reply => {
+    replies++;
+    const to: Reply = {
+      language,
+      filter: createSpeakableFilter(language),
+      splitter: createSentenceSplitter(),
+      said: 0,
+      ended: false,
+      toned: false,
+      working: false,
+      left: new AbortController(),
+      after: [],
+    };
+    reply = to;
+    return to;
+  };
+
+  // Reads `turn` as reply `to`.
+  const listen = (to: Reply, turn: ReplyTurn) => {
+    to.turnId = turn.id;
+    read(to, turn).catch((err: unknown) => {
+      // The reply still shows in the chat. Rome says what it has.
+      log.warn("voice reply not read", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      if (reply === to) finish(to);
+    });
+  };
+
+  const refused = (to: Reply, err: unknown) => {
+    if (reply !== to || closed) return;
+    log.warn("voice turn not sent", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    deps.fail("chat-refused");
+  };
+
+  // Sends the guardian's words into the turn reply `into` reads.
+  const steer = (into: Reply, text: string, inputId: string) => {
+    deps.send(text, inputId, into.left.signal, "next").then(
+      (turn) => {
+        // It joined the turn the reply reads, which answers it too.
+        if (turn.id === into.turnId || into.after.some((a) => a.turn.id === turn.id)) {
+          turn.leave?.();
+          return;
+        }
+        // It starts a turn of its own after that one: read it once the reply ends.
+        into.after.push({ turn, language: languageOf(text) });
+        follow(into);
+      },
+      (err: unknown) => refused(into, err),
+    );
+  };
+
+  // Once reply `from` ends, reads the turn the guardian's later words started.
+  const follow = (from: Reply) => {
+    if (reply !== from || !from.ended || closed) return;
+    const [next, ...rest] = from.after;
+    if (!next) return;
+    const to = open(next.language);
+    to.after = rest;
+    update();
+    listen(to, next.turn);
   };
 
   const conversation: Conversation = {
@@ -447,39 +533,22 @@ export function createConversation(deps: ConversationDeps): Conversation {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
         return;
       }
-      drop();
-      replies++;
-      const to: Reply = {
-        language: languageOf(text),
-        filter: createSpeakableFilter(languageOf(text)),
-        splitter: createSentenceSplitter(),
-        said: 0,
-        ended: false,
-        toned: false,
-        working: false,
-        left: new AbortController(),
-      };
-      reply = to;
       // The client shows the turn as this message until the chat has it.
       const inputId = randomUUID();
       deps.message({ type: "turn", text, inputId });
+      // While the agent works and has said nothing, the turn joins its work:
+      // the agent takes it in, as a reply to a line or a word more, and does
+      // not lose what it was doing.
+      if (reply && !reply.ended && reply.said === 0 && reply.turnId !== undefined) {
+        steer(reply, text, inputId);
+        return;
+      }
+      drop();
+      const to = open(languageOf(text));
       update();
-      deps.send(text, inputId, to.left.signal).then(
-        (turn) =>
-          read(to, turn).catch((err: unknown) => {
-            // The reply still shows in the chat. Rome says what it has.
-            log.warn("voice reply not read", {
-              error: err instanceof Error ? err.message : String(err),
-            });
-            if (reply === to) finish(to);
-          }),
-        (err: unknown) => {
-          if (reply !== to || closed) return;
-          log.warn("voice turn not sent", {
-            error: err instanceof Error ? err.message : String(err),
-          });
-          deps.fail("chat-refused");
-        },
+      deps.send(text, inputId, to.left.signal, "now").then(
+        (turn) => listen(to, turn),
+        (err: unknown) => refused(to, err),
       );
     },
 

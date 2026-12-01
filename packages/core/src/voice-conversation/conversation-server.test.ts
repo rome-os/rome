@@ -327,6 +327,66 @@ describe("voice conversation socket", () => {
     expect(released).toBe(1);
   });
 
+  it("sends words said while the agent works into its turn, and lets go of that send's hold", async () => {
+    const ear = standInTranscriber();
+    const priorities: string[] = [];
+    let held = 0;
+    let released = 0;
+    let finishReply = () => {};
+    const replyDone = new Promise<void>((resolve) => {
+      finishReply = resolve;
+    });
+    const guardian: SessionActor = { kind: "guardian", userId: "seat", via: "cookie" };
+    const { client, messages, closed } = await connect(
+      {
+        listening: {
+          open: async () => ({
+            ok: true,
+            source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+          }),
+        },
+        speaker: standInSpeaker().source,
+        canTalkIn: async () => true,
+        // One running turn, which every send lands in, that has said nothing yet.
+        send: async (_chatId, _text, _inputId, _signal, priority) => {
+          priorities.push(priority);
+          return {
+            id: "turn-1",
+            events: () => ({
+              async *[Symbol.asyncIterator]() {
+                await replyDone;
+              },
+            }),
+          };
+        },
+        follow: () => {
+          held++;
+          return () => {
+            released++;
+          };
+        },
+      },
+      guardian,
+    );
+    client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
+    await until(() => messages.some((m) => m.type === "ready"), "ready");
+    ear.listener().onText("帮我派个任务", "");
+    ear.listener().onEndpoint?.();
+    await until(() => held === 1, "first turn held");
+    // The turn's reply is being read.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    ear.listener().onText("嗯好", "");
+    ear.listener().onEndpoint?.();
+    await until(() => released === 1, "joined send let go");
+    expect(priorities).toEqual(["now", "next"]);
+    expect(held).toBe(2);
+    finishReply();
+    await until(() => released === 2, "reply read");
+
+    client.send(JSON.stringify({ type: "stop" }));
+    await closed;
+  });
+
   it("lets go of a turn's hold when the conversation ends mid-reply", async () => {
     const ear = standInTranscriber();
     let followed = 0;

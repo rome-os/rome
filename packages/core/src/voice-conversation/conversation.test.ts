@@ -17,11 +17,16 @@ const RATE = 24_000;
 const audio = (ms: number) => new Uint8Array((RATE * 2 * ms) / 1000);
 
 /** A turn whose events the test pushes. */
-function scriptedTurn() {
+function scriptedTurn(id: string) {
   const events: ReplyEvent[] = [];
   let ended = false;
+  let left = 0;
   let wake = () => {};
   const turn: ReplyTurn = {
+    id,
+    leave: () => {
+      left++;
+    },
     events: () => ({
       async *[Symbol.asyncIterator]() {
         let next = 0;
@@ -37,6 +42,7 @@ function scriptedTurn() {
   };
   return {
     turn,
+    left: () => left,
     push(...more: ReplyEvent[]) {
       events.push(...more);
       wake();
@@ -77,6 +83,9 @@ function setup() {
   const sent: string[] = [];
   const inputIds: string[] = [];
   const signals: AbortSignal[] = [];
+  const priorities: string[] = [];
+  // The id of the turn each send lands in: by default a new turn for each.
+  const landsIn: string[] = [];
   const turns: ReturnType<typeof scriptedTurn>[] = [];
   const said: { id: string; text: string }[] = [];
   let stops = 0;
@@ -91,11 +100,12 @@ function setup() {
     close: () => {},
   };
   const conversation = createConversation({
-    send: async (text, inputId, signal) => {
+    send: async (text, inputId, signal, priority) => {
       sent.push(text);
       inputIds.push(inputId);
       signals.push(signal);
-      const turn = scriptedTurn();
+      priorities.push(priority);
+      const turn = scriptedTurn(landsIn.shift() ?? `turn-${turns.length + 1}`);
       turns.push(turn);
       return turn.turn;
     },
@@ -129,6 +139,8 @@ function setup() {
     sent,
     inputIds,
     signals,
+    priorities,
+    landsIn,
     turns,
     said,
     states,
@@ -634,17 +646,68 @@ describe("voice conversation", () => {
     expect(t.played).toHaveLength(1);
   });
 
-  it("drops a tone still playing when the guardian speaks again", async () => {
+  it("lets the guardian's words join the agent's work while it has said nothing", async () => {
     const t = setup();
-    t.conversation.heard("查一下天气", "");
+    t.conversation.heard("帮我把这个 PR 交给人去看", "");
     t.conversation.endpoint();
     await settled();
-    t.clock.advance(THINKING_TONE_AFTER_MS);
-    t.conversation.heard("算了", "");
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_start", input: {} });
+    await settled();
+    t.clock.advance(THINKING_TONE_ON_WORK_MS);
+    expect(t.played).toHaveLength(1);
+    // A reply to the tone, or a word more: it joins the running turn.
+    t.landsIn.push("turn-1");
+    t.conversation.heard("嗯好，顺便看下 CI", "");
     t.conversation.endpoint();
     await settled();
-    expect(t.messages.filter((m) => m.type === "clear")).toHaveLength(1);
-    expect(t.sent).toEqual(["查一下天气", "算了"]);
+    expect(t.sent).toEqual(["帮我把这个 PR 交给人去看", "嗯好，顺便看下 CI"]);
+    expect(t.priorities).toEqual(["now", "next"]);
+    // The work goes on: nothing is dropped, and the turn's reply is read once.
+    expect(t.signals[0]?.aborted).toBe(false);
+    expect(t.messages.filter((m) => m.type === "clear")).toEqual([]);
+    expect(t.turns[1]?.left()).toBe(1);
+    expect(t.messages.filter((m) => m.type === "turn")).toHaveLength(2);
+    t.turns[0]?.push({ type: "said", text: "好，两件都交给人了。" });
+    t.turns[0]?.end();
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好，两件都交给人了。"]);
+  });
+
+  it("ends the running turn with words said once the agent has said something", async () => {
+    const t = setup();
+    t.conversation.heard("讲个故事", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "从前有座山。" });
+    await settled();
+    t.conversation.heard("换一个话题", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.priorities).toEqual(["now", "now"]);
+    expect(t.signals[0]?.aborted).toBe(true);
+  });
+
+  it("reads a turn the joined words started of their own once the running one ends", async () => {
+    const t = setup();
+    t.conversation.heard("查一下日程", "");
+    t.conversation.endpoint();
+    await settled();
+    // The running turn was about to end: the words land in a turn of their own.
+    t.landsIn.push("turn-2");
+    t.conversation.heard("还有天气", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.priorities).toEqual(["now", "next"]);
+    t.turns[1]?.push({ type: "said", text: "明天晴。" });
+    await settled();
+    // Not before the running turn's own answer.
+    expect(t.said).toEqual([]);
+    t.turns[0]?.push({ type: "said", text: "明天上午开会。" });
+    t.turns[0]?.end();
+    await settled();
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["明天上午开会。", "明天晴。"]);
+    expect(t.turns[1]?.left()).toBe(0);
   });
 
   it("says what came before a tool call before the call, and nothing more while the tool runs", async () => {

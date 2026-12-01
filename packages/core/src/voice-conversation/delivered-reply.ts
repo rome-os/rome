@@ -56,6 +56,8 @@ export function gatherDelivered(
   return {
     stop,
     of: (turn, stored) => ({
+      id: turn.id,
+      leave: stop,
       events: () =>
         readDelivered(chatId, turn, stored, early, stop, (listener) => {
           take = listener;

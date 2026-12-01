@@ -1137,7 +1137,8 @@ export interface WebchatRuntime {
   sendAsGuardian(chatId: string, text: string): Promise<void>;
   /**
    * Sends what the guardian said aloud in a voice conversation as their message,
-   * marked spoken, ending any turn the chat is running. Resolves with the reply:
+   * marked spoken. With `priority` `now`, the default, it ends any turn the chat
+   * is running; with `next` it joins that turn. Resolves with the reply:
    * the turn that answers it, or, for an agent whose text is private, the
    * messages that turn adds to the chat. Throws the route's error, and also for
    * a chat the guardian may not open or a send that started no turn. Once
@@ -1149,6 +1150,7 @@ export interface WebchatRuntime {
     text: string,
     signal?: AbortSignal,
     inputId?: string,
+    priority?: "now" | "next",
   ): Promise<ReplyTurn>;
   /** Whether `sendSpoken` would take a turn for `chatId`: one the ambient session actor may open. */
   canSendSpoken(chatId: string): Promise<boolean>;
@@ -5889,7 +5891,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
     },
     canSendSpoken: async (chatId) => (await spokenRefusal(chatId)) === null,
-    async sendSpoken(chatId, text, signal, inputId = randomUUID()) {
+    async sendSpoken(chatId, text, signal, inputId = randomUUID(), priority = "now") {
       const refusal = await spokenRefusal(chatId);
       if (refusal) throw new Error(refusal);
       // An agent whose text is private answers with the messages its tools add,
@@ -5906,7 +5908,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       try {
         const sent = await handleChatSend(
           chatId,
-          { inputId, text, spoken: true, priority: "now" },
+          { inputId, text, spoken: true, priority },
           { onTurn: (turn) => (started.turn = turn) },
         );
         if (sent.status >= 400) throw new Error(routeError(sent));

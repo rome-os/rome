@@ -3309,6 +3309,31 @@ describe("Webchat API", () => {
     }
   });
 
+  it("names the turn a private-text spoken reply reads, and lets go of one the conversation does not read", async () => {
+    rs.spyOn(deps.agentLoader, "find").mockImplementation((name) =>
+      buildAgent(name, { name: "main", policy: { finalText: "private" } }),
+    );
+    const subscribe = deps.webchatRepo.onMessageInserted.bind(deps.webchatRepo);
+    let listening = 0;
+    rs.spyOn(deps.webchatRepo, "onMessageInserted").mockImplementation((listener) => {
+      listening++;
+      const unsubscribe = subscribe(listener);
+      return () => {
+        listening--;
+        unsubscribe();
+      };
+    });
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await conciergeTopic();
+    const before = listening;
+    const reply = await runtime.sendSpoken(id, "订好了吗", undefined, undefined, "next");
+    const turnId = (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.turnId;
+    expect(reply.id).toBe(turnId);
+    expect(listening).toBe(before + 1);
+    reply.leave?.();
+    expect(listening).toBe(before);
+  });
+
   it("rejects a spoken input whose agent cannot be opened, rather than waiting for a turn", async () => {
     deps.agentSessionManager = {
       open: rs.fn(async () => {
