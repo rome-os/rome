@@ -41,7 +41,14 @@ describe("dream agents", () => {
     expect(agent("dream.yaml").actions).not.toContain("system:read_telemetry");
   });
 
-  it("never gives the agent that runs code Rome's account chats", () => {
+  it("never gives an agent that runs code Rome's account chats", () => {
     expect(agent("dream-practice.yaml").actions).not.toContain("dream:get_account_chats");
+    expect(agent("dream-checkout-review.yaml").actions).not.toContain("dream:get_account_chats");
+  });
+
+  it("gives the checkout reviewer no file-writing tool and only read actions", () => {
+    const reviewer = agent("dream-checkout-review.yaml");
+    expect(reviewer.tools).toEqual(["Read", "Glob", "Grep", "Bash"]);
+    expect(reviewer.actions).toEqual(["dream:search_chats", "system:read_routines"]);
   });
 });

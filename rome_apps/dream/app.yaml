@@ -2,8 +2,8 @@ formatVersion: 1
 id: dream
 name: Dream
 icon: assets/icon.svg
-version: 0.5.0
-description: Periodic self-review agent that updates memory from recent chats, fixes the guardian's apps that broke, and turns repeated work into skills and tools
+version: 0.6.0
+description: Periodic self-review agent that updates memory from recent chats, fixes the guardian's apps that broke, turns repeated work into skills and tools, and removes spare git checkouts
 tagline: "Your Rome reflects on recent conversations and remembers what matters."
 hideInLauncher: true
 appRoot: dist
@@ -23,6 +23,7 @@ db:
 agents:
   - agents/dream.yaml
   - agents/dream-practice.yaml
+  - agents/dream-checkout-review.yaml
   - agents/skill-review.yaml
 
 actions:

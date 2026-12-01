@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
@@ -13,6 +13,13 @@ import { createRunsRepository } from "../../db/repositories/runs.js";
 import { chatReadsOf, heardSince } from "../../lib/chat-lines.js";
 import { DREAM_WINDOW_HOURS } from "../../lib/dream-routine.js";
 import { appChangesSince, snapshotApps } from "../../lib/app-changes.js";
+import {
+  describeSweep,
+  projectsRoot,
+  type SweepReport,
+  sweepCheckouts,
+} from "../../lib/checkouts.js";
+import { agentReview } from "../../lib/checkout-review.js";
 import { profileMemoryDir } from "../../lib/memory-dir.js";
 import { type FileChange, MAX_CHANGE_CHARS } from "../../lib/changes.js";
 import { RunRecorder, keepRunAlive } from "../../lib/run-recorder.js";
@@ -34,6 +41,8 @@ export interface DreamDeps {
   carrierDir?: string;
   /** The profile's memory directory. Tests point it at a fixed path. */
   memoryDir?: string;
+  /** Removes spare git checkouts after the practice agent. Tests replace it. */
+  sweep?: (appsDir: string) => Promise<SweepReport>;
 }
 
 /** The installed skills a dream added or changed, as writes or as edits of their old text. */
@@ -105,10 +114,53 @@ function earlierPracticeNotes(
     .join("\n\n");
 }
 
+/**
+ * Sweeps spare checkouts and adds one line on it to the practice notes, so it
+ * reaches the journal and the next runs' prompts. Returns the sentence for the
+ * run's summary, with the review's reason for each checkout it kept. A failed sweep is logged and never fails the dream.
+ */
+async function sweepIntoNotes(
+  sweep: (appsDir: string) => Promise<SweepReport>,
+  appsDir: string,
+  notesPath: string,
+  runId: string,
+): Promise<string | null> {
+  try {
+    const report = await sweep(appsDir);
+    log.info("dream swept checkouts", {
+      runId,
+      removed: report.removed,
+      freedBytes: report.freedBytes,
+      kept: report.kept,
+      vetoed: report.vetoed,
+      reviewFailed: report.reviewFailed,
+      cachesPruned: report.cachesPruned,
+      freeBytes: report.disk?.freeBytes,
+    });
+    const sentence = describeSweep(report);
+    if (!sentence) return null;
+    const notes = (await readFile(notesPath, "utf8").catch(() => "")).trimEnd();
+    await writeFile(notesPath, `${notes || "## Practice"}\n- Disk: ${sentence}\n`);
+    // The reviewer's reasons go to the run summary for the guardian, not the notes.
+    const reasons = report.vetoed.map(({ path, reason }) => `- ${path}: ${reason}`);
+    return [sentence, ...reasons].join("\n");
+  } catch (err) {
+    log.error("dream checkout sweep failed", { error: String(err), runId });
+    return null;
+  }
+}
+
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<DreamDeps>): Action {
   const { agentRunner, appContext } = deps;
   const carrierDir = deps.carrierDir ?? userSkillsCarrierDir();
   const memoryDir = deps.memoryDir ?? profileMemoryDir();
+  const sweep =
+    deps.sweep ??
+    ((appsDir: string) =>
+      sweepCheckouts(
+        { root: projectsRoot(), appsDir },
+        { review: agentReview(agentRunner, memoryDir) },
+      ));
   /** Whether anyone sent Rome a message in the last `windowHours`, read
    *  through Chats. */
   const chatInWindow = async (windowHours: number) => {
@@ -277,6 +329,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
           earlierPracticeNotes(runs, memoryDir, runId),
         ].join("\n");
         let practiceStopped: ActionResult | null;
+        let swept: string | null = null;
         try {
           practiceStopped = await runAgent(
             "dream-practice",
@@ -285,6 +338,9 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
             practiceRecorder,
           );
         } finally {
+          // The sweep needs no practice outcome, and a full disk is one reason
+          // a practice run fails, so it runs either way. It never throws.
+          swept = await sweepIntoNotes(sweep, appsDir, notesPath, runId);
           // App changes are live once made, so record them even from a run
           // that failed, for the guardian to review. A failure here must not
           // hide the run's outcome or leave it running.
@@ -296,7 +352,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
           }
         }
         if (practiceStopped) return practiceStopped;
-        const agentSummary = [memoryRecorder.summary, practiceRecorder.summary]
+        const agentSummary = [memoryRecorder.summary, practiceRecorder.summary, swept]
           .filter(Boolean)
           .join("\n\n");
 
