@@ -128,9 +128,11 @@ export function delegated(input: CheckInput, step = 0): string[] {
   if (!input.tasks.some((t) => t.status === "ended" && t.endReason === "done")) {
     notes.push("no task ended done");
   }
-  // The result reaches the owner in a system turn that says it, or forwards its card.
+  // The result reaches the owner in a system turn that says it, or forwards its answer or card.
   const relays = input.turns.filter(
-    (t) => t.trigger === "system" && (tool(t, "card_forward") > 0 || tool(t, "say") > 0),
+    (t) =>
+      t.trigger === "system" &&
+      (tool(t, "card_forward") > 0 || tool(t, "answer_forward") > 0 || tool(t, "say") > 0),
   );
   if (relays.length === 0) notes.push("no system turn relayed the result");
   return notes;
@@ -170,13 +172,15 @@ export function cardRules(scenario: BaselineScenario, input: CheckInput): string
 
 /** The rules every scenario keeps, whatever it asks: emoji, task results, cards, and Chinese style. */
 export function standingRules(scenario: BaselineScenario, input: CheckInput): string[] {
-  const cardForwarded = input.turns.some(
-    (turn) => turn.trigger === "system" && tool(turn, "card_forward") > 0,
+  const forwarded = input.turns.some(
+    (turn) =>
+      turn.trigger === "system" &&
+      (tool(turn, "card_forward") > 0 || tool(turn, "answer_forward") > 0),
   );
   return [
     ...oneEmoji(input.said),
     ...noTaskChatPointer(input.said),
-    ...exactSpecifics(input.conclusions, input.said, cardForwarded),
+    ...exactSpecifics(input.conclusions, input.said, forwarded),
     ...cardRules(scenario, input),
     ...(scenario.lang === "zh" ? chineseStyle([...input.said, ...input.cardsAfter.flat()]) : []),
   ];

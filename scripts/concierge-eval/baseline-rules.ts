@@ -136,15 +136,15 @@ export function specificsOf(conclusion: string): string[] {
  * A result the Concierge tells in its own words keeps the conclusion's
  * specifics exactly: each URL, version, id, PR number and measured number of
  * a task's conclusion appears verbatim in what the Concierge said. A result
- * sent as a forwarded card is not told in words, so `cardForwarded` skips the
+ * sent as a forwarded answer or card is not told in words, so `forwarded` skips the
  * check, and so does a conclusion with no news.
  */
 export function exactSpecifics(
   conclusions: string[],
   said: string[],
-  cardForwarded: boolean,
+  forwarded: boolean,
 ): string[] {
-  if (cardForwarded) return [];
+  if (forwarded) return [];
   const told = said.join("\n");
   return conclusions
     .filter((conclusion) => conclusion !== "Nothing to report.")

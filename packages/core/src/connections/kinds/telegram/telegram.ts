@@ -17,6 +17,7 @@ import {
   textToSend,
 } from "../../outbound/send-refusals.js";
 import { basename } from "node:path";
+import { splitMarkdown, TELEGRAM_TEXT_LIMIT, tablesAsLists } from "./telegram-text.js";
 
 const log = createLogger("telegram");
 
@@ -94,6 +95,23 @@ function markdownToTelegramHtml(md: string): string {
   const raw = telegramMarked.parse(md) as string;
   // marked wraps output in <p> tags and may add trailing whitespace; clean up
   return raw.replace(/<\/?p>/g, "").trim();
+}
+
+/** The Markdown as Telegram HTML, or null when it does not convert. */
+function telegramHtmlOf(md: string): string | null {
+  try {
+    return markdownToTelegramHtml(md) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the Markdown goes in one message, as HTML and, should Telegram
+ *  refuse that, as the plain text sent instead. */
+export function fitsOneMessage(md: string): boolean {
+  if (md.length > TELEGRAM_TEXT_LIMIT) return false;
+  const html = telegramHtmlOf(md);
+  return html === null || html.length <= TELEGRAM_TEXT_LIMIT;
 }
 
 /**
@@ -229,40 +247,12 @@ export class TelegramAdapter {
     try {
       let messageId: string | undefined;
       if (text) {
-        let html: string | null = null;
-        try {
-          html = markdownToTelegramHtml(text);
-        } catch (mdErr) {
-          log.warn("markdown→html conversion failed, will send as plain text", {
-            threadId,
-            error: mdErr instanceof Error ? mdErr.message : String(mdErr),
-            input: text.slice(0, 500),
-          });
-        }
-
-        if (html) {
-          log.info("markdown→html conversion", {
-            input: text.slice(0, 500),
-            output: html.slice(0, 500),
-          });
-          try {
-            const sent = await this.bot.api.sendMessage(threadId, html, {
-              parse_mode: "HTML",
-              ...replyParams,
-            });
-            messageId = String(sent.message_id);
-          } catch (parseErr) {
-            log.warn("HTML parse failed, sending as plain text", {
-              threadId,
-              error: parseErr instanceof Error ? parseErr.message : String(parseErr),
-              html: html.slice(0, 500),
-            });
-            const sent = await this.bot.api.sendMessage(threadId, text, replyParams);
-            messageId = String(sent.message_id);
-          }
-        } else {
-          const sent = await this.bot.api.sendMessage(threadId, text, replyParams);
-          messageId = String(sent.message_id);
+        // One message holds 4096 characters, so a longer text goes as several,
+        // the first quoting the message it replies to.
+        const chunks = splitMarkdown(tablesAsLists(text), fitsOneMessage);
+        for (const [index, chunk] of chunks.entries()) {
+          const sent = await this.sendText(threadId, chunk, index === 0 ? replyParams : {});
+          messageId ??= sent;
         }
       }
 
@@ -282,6 +272,42 @@ export class TelegramAdapter {
       });
       throw err;
     }
+  }
+
+  /** Sends one message's Markdown as Telegram HTML, or as plain text when
+   *  that fails, and gives its id. */
+  private async sendText(
+    threadId: string,
+    text: string,
+    replyParams: { reply_parameters?: { message_id: number } },
+  ): Promise<string> {
+    const html = telegramHtmlOf(text);
+    if (html === null) {
+      log.warn("markdown→html conversion failed, will send as plain text", {
+        threadId,
+        input: text.slice(0, 500),
+      });
+    } else {
+      log.info("markdown→html conversion", {
+        input: text.slice(0, 500),
+        output: html.slice(0, 500),
+      });
+      try {
+        const sent = await this.bot.api.sendMessage(threadId, html, {
+          parse_mode: "HTML",
+          ...replyParams,
+        });
+        return String(sent.message_id);
+      } catch (parseErr) {
+        log.warn("HTML parse failed, sending as plain text", {
+          threadId,
+          error: parseErr instanceof Error ? parseErr.message : String(parseErr),
+          html: html.slice(0, 500),
+        });
+      }
+    }
+    const sent = await this.bot.api.sendMessage(threadId, text, replyParams);
+    return String(sent.message_id);
   }
 
   onInbound(handler: (msg: connections.Message) => Promise<void>): void {

@@ -4,6 +4,7 @@ import { TurnLinks } from "../sessions/turn-links.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { speakerFixture } from "../test/speakers.js";
 import {
+  answerTextIn,
   chatsTaskChatMessages,
   finalAnswer,
   hasText,
@@ -126,6 +127,32 @@ describe("chatsTaskChatMessages", () => {
       });
     }
 
+    it("with ownText, passes over a message whose text is only an app widget's line", async () => {
+      ask("q", 1, "t1");
+      answer("a", 2, "t1", [text("Hangzhou plan.")]);
+      answer("w", 3, "t1", [
+        { type: "widget", toolUseId: "app-call", appId: "weather", text: "Hangzhou 12°C" },
+      ]);
+
+      const read = await latestSaid(messages(), taskChatPlace("task-1"), 1, hasText);
+      expect(read[0]).toMatchObject({ id: "w", widgetLinesOnly: true });
+      expect((await final())?.answer?.id).toBe("w");
+      const own = await finalAnswer(messages(), taskChatPlace("task-1"), { ownText: true });
+      expect(own?.answer?.id).toBe("a");
+      expect(own?.answer?.widgetLinesOnly).toBeUndefined();
+    });
+
+    it("with ownText, gives no older turn's answer when the latest turn said only a widget's line", async () => {
+      ask("q", 1, "t1");
+      answer("a", 2, "t1", [text("Yesterday's plan.")]);
+      ask("q2", 3, "t2");
+      answer("w", 4, "t2", [
+        { type: "widget", toolUseId: "app-call", appId: "weather", text: "Hangzhou 12°C" },
+      ]);
+
+      expect(await finalAnswer(messages(), taskChatPlace("task-1"), { ownText: true })).toBeNull();
+    });
+
     it("gives the answer with the card its turn showed, before or after it", async () => {
       ask("q", 1, "t1");
       answer("card", 2, "t1", [agentCard("Sleep 6.1 h")]);
@@ -231,5 +258,102 @@ describe("chatsTaskChatMessages", () => {
 
   it("reads nothing for a chat Chats does not hold", async () => {
     expect(await latestSaid(messages(), taskChatPlace("missing"), 5, hasText)).toEqual([]);
+  });
+});
+
+describe("answerTextIn", () => {
+  const said = (content: string, turnPhase?: string, agent?: string) => ({
+    type: "text",
+    content,
+    ...(turnPhase ? { turnPhase } : {}),
+    ...(agent ? { agent } : {}),
+  });
+  const tool = (name: string, agent?: string) => ({
+    type: "tool_use",
+    tool: name,
+    input: {},
+    ...(agent ? { agent } : {}),
+  });
+
+  it("reads the text after the last tool call other than show_card, narration included", () => {
+    expect(
+      answerTextIn([
+        said("Checking.", "commentary"),
+        tool("WebSearch"),
+        said("| A | B |", "commentary"),
+        tool("mcp__rome__show_card"),
+        said("Gist.", "final"),
+      ]),
+    ).toBe("| A | B |\n\nGist.");
+  });
+
+  it("drops what came before any other tool call, and leaves a subagent's events out", () => {
+    expect(
+      answerTextIn([
+        said("Draft.", "commentary"),
+        tool("Read"),
+        said("Answer.", "final", "main"),
+        said("Subagent text.", undefined, "researcher"),
+        tool("Read", "researcher"),
+      ]),
+    ).toBe("Answer.");
+  });
+
+  it("reads a trace as production tags it, with its root agent's canonical name", () => {
+    const start = (agent: string) => ({ type: "turn_start", turnId: "t1", agent });
+    expect(
+      answerTextIn([
+        start("core:main"),
+        tool("WebSearch", "core:main"),
+        said("| Day | Plan |", "commentary", "core:main"),
+        said("Helper notes.", undefined, "core:researcher"),
+        tool("mcp__rome__show_card", "core:main"),
+        tool("Read", "core:researcher"),
+        said("Gist.", "final", "core:main"),
+      ]),
+    ).toBe("| Day | Plan |\n\nGist.");
+    // A task chat run by its own agent.
+    expect(
+      answerTextIn([
+        start("core:coder"),
+        tool("Bash", "core:coder"),
+        said("Done: tests pass.", "final", "core:coder"),
+      ]),
+    ).toBe("Done: tests pass.");
+  });
+
+  it("leaves out narration before a subagent call, which the trace shows as subagent_start", () => {
+    const root = "core:main";
+    expect(
+      answerTextIn([
+        { type: "turn_start", turnId: "t1", agent: root },
+        said("I'll dispatch three researchers.", "commentary", root),
+        {
+          type: "subagent_start",
+          toolUseId: "call-1",
+          agentName: "core:researcher",
+          input: {},
+          sessionId: "child",
+          turnId: "child-turn",
+          agent: root,
+        },
+        {
+          type: "subagent_result",
+          toolUseId: "call-1",
+          agentName: "core:researcher",
+          status: "completed",
+          output: "notes",
+          sessionId: "child",
+          turnId: "child-turn",
+          agent: root,
+        },
+        said("| Option | Cost |", "final", root),
+      ]),
+    ).toBe("| Option | Cost |");
+  });
+
+  it("is null for a trace with no text after its last tool call", () => {
+    expect(answerTextIn([said("Checking.", "commentary"), tool("Read")])).toBeNull();
+    expect(answerTextIn([])).toBeNull();
   });
 });

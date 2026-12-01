@@ -19,6 +19,7 @@ import {
   saveIncomingAttachmentPayloads,
 } from "../../inbound/attachment-files.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
+import { splitMarkdown, TELEGRAM_TEXT_LIMIT, tablesAsLists } from "../telegram/telegram-text.js";
 
 // GramJS loads when a Telegram account first connects, not with every boot.
 const telegram = requireOnFirstUse<typeof import("telegram")>("telegram");
@@ -223,11 +224,19 @@ export class TelegramUserAdapter {
 
     let messageId: string | undefined;
     if (text) {
-      const sent = await this.client.sendMessage(entity, {
-        message: text,
-        replyTo,
-      });
-      messageId = String(sent.id);
+      // One message holds 4096 characters, so a longer text goes as several,
+      // the first quoting the message it replies to.
+      const chunks = splitMarkdown(
+        tablesAsLists(text),
+        (chunk) => chunk.length <= TELEGRAM_TEXT_LIMIT,
+      );
+      for (const [index, chunk] of chunks.entries()) {
+        const sent = await this.client.sendMessage(entity, {
+          message: chunk,
+          replyTo: index === 0 ? replyTo : undefined,
+        });
+        messageId ??= String(sent.id);
+      }
     }
 
     // With no text, the first attachment carries the quote.

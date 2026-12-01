@@ -220,6 +220,7 @@ export interface ConciergeDeps {
     | "updateSessionName"
     | "updateSessionLargeModelSelection"
     | "getTurnChatMessages"
+    | "getTraceContentByTurn"
     | "getReplyTarget"
     | "addBackendMessage"
     | "setMessageReaction"
