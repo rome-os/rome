@@ -9,6 +9,7 @@ import {
   FormRowHeading,
   FormRowLabel,
 } from "@rome-os/ui/layout-form";
+import { Spinner } from "@rome-os/ui/spinner";
 import {
   VOICE_CONVERSATION_SPEEDS,
   VOICE_CONVERSATION_VOICES,
@@ -75,6 +76,9 @@ export function VoiceConversationRows() {
     if (hear) sample.play(next);
   };
   const failed = query.isError || mutation.isError;
+  const sampleLabel = sample.playing
+    ? t("system.voiceConversation.stopSample")
+    : t("system.voiceConversation.playSample");
   const status = failed
     ? fallback
     : sample.failed
@@ -93,18 +97,23 @@ export function VoiceConversationRows() {
           </FormRowDescription>
         </FormRowHeading>
         <FormRowControl>
+          {/* Filled glyphs, and a pressed look while a sample loads or plays, as the microphone shows. */}
           <Button
-            variant="ghost"
+            variant={sample.playing ? "secondary" : "ghost"}
             size="icon-sm"
             disabled={!settings}
-            aria-label={
-              sample.playing
-                ? t("system.voiceConversation.stopSample")
-                : t("system.voiceConversation.playSample")
-            }
+            aria-pressed={sample.playing}
+            aria-label={sampleLabel}
+            title={sampleLabel}
             onClick={() => (sample.playing ? sample.stop() : settings && sample.play(settings))}
           >
-            {sample.playing ? <Square aria-hidden /> : <Play aria-hidden />}
+            {sample.loading ? (
+              <Spinner size="sm" label={t("system.voiceConversation.loadingSample")} />
+            ) : sample.playing ? (
+              <Square aria-hidden className="fill-current" />
+            ) : (
+              <Play aria-hidden className="translate-x-px fill-current" />
+            )}
           </Button>
           <Select
             value={settings?.voice ?? ""}
@@ -176,6 +185,8 @@ export function VoiceConversationRows() {
  */
 function useSample(language: "zh" | "en") {
   const [playing, setPlaying] = useState(false);
+  // Asked for and not in yet: nothing sounds.
+  const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const current = useRef<{
     player: PcmPlayer;
@@ -198,6 +209,7 @@ function useSample(language: "zh" | "en") {
   const stop = () => {
     release();
     setPlaying(false);
+    setLoading(false);
   };
 
   const play = (settings: VoiceConversationSettings) => {
@@ -207,6 +219,7 @@ function useSample(language: "zh" | "en") {
     >;
     current.current = mine;
     setPlaying(true);
+    setLoading(true);
     setFailed(false);
     // Stops once all that was queued has played.
     const stopWhenPlayed = () => {
@@ -218,6 +231,7 @@ function useSample(language: "zh" | "en") {
     const known = heard.current.get(key);
     if (known) {
       mine.player.play(known.pcm, known.sampleRate);
+      setLoading(false);
       stopWhenPlayed();
       return;
     }
@@ -249,6 +263,7 @@ function useSample(language: "zh" | "en") {
         if (whole === 0) continue;
         const part = rest.slice(0, whole);
         rest = rest.subarray(whole);
+        if (pcm.length === 0) setLoading(false);
         pcm.push(part);
         mine.player.play(part.buffer, sampleRate);
       }
@@ -258,6 +273,7 @@ function useSample(language: "zh" | "en") {
       if (current.current !== mine) return;
       release();
       setPlaying(false);
+      setLoading(false);
       setFailed(true);
     });
   };
@@ -265,7 +281,7 @@ function useSample(language: "zh" | "en") {
   // Leaving Settings ends the sample, also one still loading.
   useEffect(() => release, []);
 
-  return { play, stop, playing, failed };
+  return { play, stop, playing, loading, failed };
 }
 
 /** The bytes of `parts`, one after another, in a buffer of their own. */

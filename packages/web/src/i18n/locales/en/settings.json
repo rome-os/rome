@@ -1119,6 +1119,7 @@
       "sampleFailed": "This voice couldn't play. Try again.",
       "playSample": "Play a sample",
       "stopSample": "Stop the sample",
+      "loadingSample": "Loading the sample",
       "voice": {
         "title": "Conversation voice",
         "description": "Rome speaks in this voice in a voice conversation, on the web and on iPhone. Picking one plays a sample."
