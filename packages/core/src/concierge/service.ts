@@ -267,9 +267,6 @@ export interface ConciergeDeps {
     chat: { id: string; channel: string; threadId: string },
     message: { text: string; replyTo?: string; turnId: string },
   ) => Promise<string>;
-  /** The longest text one message in a chat on a connection holds, in UTF-16
-   *  code units, or undefined when the platform takes any length. */
-  textLimitIn?: (chat: { channel: string }) => number | undefined;
   accounts: Pick<ModelAccounts, "read">;
   /** The default provider. Absent, none is set, and chats keep their models. */
   defaults?: Pick<DefaultProviders, "current"> & Partial<Pick<DefaultProviders, "signedIn">>;

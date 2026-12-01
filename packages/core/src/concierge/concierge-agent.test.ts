@@ -201,9 +201,7 @@ describe("the Concierge agent", () => {
     expect(fullText).toContain(
       "Only when it refuses because the task has no answer with text, `chat_read` the answer",
     );
-    expect(fullText).toContain(
-      "When it refuses because the answer is longer than a message here holds, tell them the result from the conclusion, never in a long `say`",
-    );
+    expect(fullText).not.toContain("longer than a message here holds");
     expect(results).toContain(
       "When `answer_forward` refuses because the conclusion has nothing to report, send nothing.",
     );

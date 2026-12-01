@@ -291,7 +291,7 @@ import { ConciergeTasks } from "./concierge/tasks.js";
 import { ConciergeTasksRepository } from "./db/repositories/concierge-tasks.js";
 import { buildConciergeTools } from "./concierge/tools.js";
 import { taskChatInstructions } from "./concierge/conclusion.js";
-import { agentOfKindIn, textLimitIn } from "./concierge/on-connection.js";
+import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
@@ -1466,7 +1466,6 @@ async function main() {
       if (!said) throw new Error("This chat stands nowhere a message can be said.");
       return said.sent;
     },
-    textLimitIn: textLimitIn(connectionOfChannel),
     // Who answers a chat on a connection, as Rome routes it: the
     // account's agent (a task started there reports there when it is the
     // Concierge).

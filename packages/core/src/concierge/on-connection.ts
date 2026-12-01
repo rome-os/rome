@@ -1,7 +1,6 @@
 import { type AccountLink, MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import type { ThreadContext } from "@rome-os/app-runtime";
 import type { ConnectionRegistry } from "../connections/registry.js";
-import type { Connection } from "../connections/types.js";
 import { WEBCHAT_CHANNEL } from "../webchat/dashboard-account.js";
 import { CONCIERGE_AGENT_ID, isConciergeAgent } from "../webchat/privacy.js";
 
@@ -41,16 +40,4 @@ export function isConciergeOnConnection(
   thread: Pick<ThreadContext, "channel"> | undefined,
 ): boolean {
   return isConciergeAgent(agentName) && thread !== undefined && thread.channel !== WEBCHAT_CHANNEL;
-}
-
-/**
- * The longest text one message holds in a chat on a connection, as the
- * talker of the connection behind its channel declares it: undefined when
- * the talker takes any length, or when no live connection is behind the
- * channel.
- */
-export function textLimitIn(
-  connectionOf: (channel: string) => Pick<Connection, "withTalker"> | undefined,
-): (chat: { channel: string }) => number | undefined {
-  return (chat) => connectionOf(chat.channel)?.withTalker((talker) => talker.textLimit);
 }

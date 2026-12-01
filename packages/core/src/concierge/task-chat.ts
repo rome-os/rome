@@ -68,45 +68,59 @@ export interface FinalAnswer {
  *  a defer wake-up or an approval's resumption answers with no prompt of its
  *  own, and a card-only turn has no text to stop at. With `ownText`, a
  *  message whose text is only its widgets' lines, such as an approval's
- *  preview, answers nothing. */
+ *  preview, answers nothing, though its turn is still the latest one. */
 export async function finalAnswer(
   messages: Pick<MessageRepository, "recent" | "before">,
   place: Place,
   { ownText = false }: { ownText?: boolean } = {},
 ): Promise<FinalAnswer | null> {
+  let claimed = false;
   let turn: string | undefined;
   let answer: SaidMessage | undefined;
   const cards: CardMessage[] = [];
-  const found = (): FinalAnswer => ({ ...(answer ? { answer } : {}), cards: [...cards].reverse() });
+  const found = (): FinalAnswer | null =>
+    answer || cards.length > 0
+      ? { ...(answer ? { answer } : {}), cards: [...cards].reverse() }
+      : null;
   let page = await messages.recent(place, MAX_READ_LIMIT, DASHBOARD);
   for (;;) {
     // Newest message first.
     for (const message of [...page.messages].reverse()) {
       if (message.direction !== "fromRome" || (!message.card && !hasText(message))) continue;
-      if (ownText && !message.card && message.widgetLinesOnly) continue;
-      if (answer || cards.length > 0) {
-        // Only the latest answering turn counts.
-        if (!turn || message.turnId !== turn) return found();
-      } else {
+      // Only the latest answering turn counts.
+      if (!claimed) {
+        claimed = true;
         turn = message.turnId;
+      } else if (!turn || message.turnId !== turn) {
+        return found();
+      }
+      // A preview still claims its turn, so an older turn's answer never
+      // stands in for it.
+      if (ownText && !message.card && message.widgetLinesOnly) {
+        if (!turn) return found();
+        continue;
       }
       if (message.card) cards.push({ id: message.id, card: message.card });
       else answer ??= message;
       if (!turn) return found();
     }
-    if (!page.older) return answer || cards.length > 0 ? found() : null;
+    if (!page.older) return found();
     page = await messages.before(place, page.older, MAX_READ_LIMIT, DASHBOARD);
   }
 }
 
 /**
  * The answer a task chat's turn wrote, read from the turn's trace events: its
- * main agent's text after its last tool call other than `show_card`, oldest
+ * root agent's text after its last tool call other than `show_card`, oldest
  * first, narration included. A body the agent wrote before it showed a card
  * is narration to the stored messages, since a tool call followed it, but it
- * is the answer. Null when the trace holds no such text.
+ * is the answer. The root agent is the one the trace's `turn_start` names, or
+ * else the first event that names one, as the session tags it, such as
+ * `core:main` or a task chat's own agent. Null when the trace holds no such
+ * text.
  */
 export function answerTextIn(trace: readonly unknown[]): string | null {
+  const root = rootAgentOf(trace);
   let texts: string[] = [];
   for (const event of trace) {
     if (typeof event !== "object" || event === null) continue;
@@ -116,8 +130,8 @@ export function answerTextIn(trace: readonly unknown[]): string | null {
       tool?: unknown;
       content?: unknown;
     };
-    // A subagent's events are its own work, not the answer.
-    if (agent !== undefined && agent !== "main") continue;
+    // Another agent's events are its own work, not the answer.
+    if (agent !== undefined && root !== undefined && agent !== root) continue;
     if (type === "tool_use" && typeof tool === "string" && bareTool(tool) !== SHOW_CARD_TOOL) {
       texts = [];
     } else if (type === "text" && typeof content === "string" && content.trim() !== "") {
@@ -125,6 +139,24 @@ export function answerTextIn(trace: readonly unknown[]): string | null {
     }
   }
   return texts.length > 0 ? texts.join("\n\n") : null;
+}
+
+/** The agent a turn's trace runs as: the one its `turn_start` names, or the
+ *  first event's that names one. */
+function rootAgentOf(trace: readonly unknown[]): string | undefined {
+  const agentOf = (event: unknown) =>
+    typeof event === "object" &&
+    event !== null &&
+    typeof (event as { agent?: unknown }).agent === "string"
+      ? (event as { agent: string }).agent
+      : undefined;
+  const start = trace.find(
+    (event) =>
+      typeof event === "object" &&
+      event !== null &&
+      (event as { type?: unknown }).type === "turn_start",
+  );
+  return agentOf(start) ?? trace.map(agentOf).find((agent) => agent !== undefined);
 }
 
 /** What Concierge reads of the chats it works in: their messages, and the

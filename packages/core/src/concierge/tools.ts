@@ -581,13 +581,20 @@ export async function buildConciergeTools(
   // card asks, or a forwarded card's preview; one marked private pushes a fixed
   // line.
   // A chat on a connection rings no phone: the platform tells its readers.
-  const said = (chatId: string, turnId: string, ownWords: string | null, isPrivate = false) => {
+  const said = (
+    chatId: string,
+    turnId: string,
+    ownWords: string | null,
+    isPrivate = false,
+    resultOf?: string,
+  ) => {
     if (onConnection) return;
     service.said({
       turnId,
       chatId,
       ownWords,
       ...(isPrivate ? { private: true } : {}),
+      ...(resultOf !== undefined ? { resultOf } : {}),
       level: context.getTurnPushLevel(),
     });
   };
@@ -1048,15 +1055,6 @@ export async function buildConciergeTools(
         "Its answer holds nothing beyond its conclusion. Nothing was sent: tell the result from the conclusion with say.",
       );
     }
-    if (onConnection) {
-      const chat = await service.connectionChat(chatId);
-      const limit = chat ? service.deps.textLimitIn?.(chat) : undefined;
-      if (limit !== undefined && body.length > limit) {
-        throw new Error(
-          `The answer is ${body.length} characters, and a message here holds at most ${limit}. Nothing was sent: tell the result from the conclusion with say, replying to the task's start message.`,
-        );
-      }
-    }
     const key = sayKey(`answer:${answer.id}`, undefined);
     const task = await tasks.repo.findBySession(taskChatId);
     let messageId = service.saidInTurn(turnId, key);
@@ -1069,7 +1067,8 @@ export async function buildConciergeTools(
         await writeStatus("settle", () => tasks.resultSaid(task.id));
       }
       await settleAnswered(undefined, task?.id);
-      said(chatId, turnId, `${title}: ${pushBody(body)}`, isPrivate);
+      // The push names the task only: the body may hold a secret no one marked.
+      said(chatId, turnId, null, isPrivate, title);
     }
     // The answer is said by now, so a card that cannot go is reported, not
     // thrown: a refusal would read as nothing sent.
@@ -1811,9 +1810,6 @@ export async function buildConciergeTools(
       description:
         "Send the guardian a task chat's latest final answer as it is, by the task's chatId: Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, then every card that answer showed, each a message of its own. " +
         "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
-        (onConnection
-          ? "An answer longer than a message here holds is refused and nothing is sent: then tell the result from its conclusion with say. "
-          : "") +
         "Send nothing that repeats it.",
       inputSchema: {
         type: "object",
@@ -1824,7 +1820,7 @@ export async function buildConciergeTools(
             type: "boolean",
             description: onConnection
               ? "Refused here: this chat has no private messages."
-              : "Set when the answer holds a code, password, token or other secret, as its conclusion says: the phone shows a fixed line instead.",
+              : "Set when the answer holds a code, password, token or other secret, as its conclusion says. The phone never shows a forwarded answer, only the task's name.",
           },
         },
       },

@@ -1223,7 +1223,6 @@ describe("Concierge tools", () => {
           said.push(message);
           return "800000000000000021";
         };
-        s.deps.textLimitIn = () => 2000;
         s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
         const task = await started(s, chatId, concluded("A two-day plan.", "| Day | Plan |"));
         const result = await run(there(s, chatId), s, "answer_forward", { chatId: task });
@@ -1236,26 +1235,7 @@ describe("Concierge tools", () => {
         expect(s.deps.webchatRepo.addBackendMessage).not.toHaveBeenCalled();
       });
 
-      it("refuses an answer longer than a message there holds, and sends nothing", async () => {
-        const s = setup();
-        const chatId = await connectionChat(s);
-        const said: unknown[] = [];
-        s.deps.sayInChat = async (_chat, message) => {
-          said.push(message);
-          return "1";
-        };
-        s.deps.textLimitIn = (chat) => (chat.channel === "discord_app" ? 20 : undefined);
-        s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
-        const task = await started(s, chatId, concluded("Gist.", "x".repeat(21)));
-        const before = said.length;
-        const result = await run(there(s, chatId), s, "answer_forward", { chatId: task });
-        expect(result.isError).toBe(true);
-        expect(result.content[0]!.text).toContain("at most 20");
-        expect(result.content[0]!.text).toContain("tell the result from the conclusion");
-        expect(said).toHaveLength(before);
-      });
-
-      it("sends a long answer where the platform takes any length", async () => {
+      it("sends a long answer whole, for the platform's talker to split", async () => {
         const s = setup();
         const chatId = await connectionChat(s);
         const said: Array<{ text: string }> = [];
@@ -1263,8 +1243,7 @@ describe("Concierge tools", () => {
           said.push(message);
           return "1";
         };
-        // Slack's talker splits a long message itself and declares no limit.
-        s.deps.textLimitIn = () => undefined;
+        // The platform's talker splits a long message itself.
         s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
         const long = "row\n".repeat(3000).trim();
         const task = await started(s, chatId, concluded("Gist.", long));
@@ -3057,7 +3036,7 @@ describe("Concierge tools", () => {
       ).toHaveLength(1);
     });
 
-    it("settles the task's result as told, and pushes the task's title and the answer", async () => {
+    it("settles the task's result as told, and pushes the task's title only", async () => {
       const s = await withRows(answerRow(concluded("Gist.", "Two days in Hangzhou.")));
       const taskId = (await s.taskRepo.findBySession("task-1"))!.id;
       const noted = rs.spyOn(s.service, "noteSaid");
@@ -3067,7 +3046,7 @@ describe("Concierge tools", () => {
       await s.settle();
       expect(noted).toHaveBeenCalledWith(taskId);
       expect(settled).toHaveBeenCalledWith(taskId);
-      expect(s.pushes.map((push) => push.body)).toEqual(["Trip: Two days in Hangzhou."]);
+      expect(s.pushes.map((push) => push.body)).toEqual(["Trip: the result is in"]);
     });
 
     it("refuses a task with no answer, one with nothing to report, and one that is only its conclusion", async () => {
@@ -3156,13 +3135,15 @@ describe("Concierge tools", () => {
       expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
     });
 
-    it("pushes the fixed line for an answer marked private", async () => {
-      const s = await withRows(answerRow(concluded("A code, not shown here.", "Code: 7291.")));
-      s.pushLevel("active");
-      const result = text(await s.tool("answer_forward", { chatId: "task-1", private: true }));
-      await s.settle();
-      expect(s.pushes.map((push) => push.body)).toEqual(["A task has an update"]);
-      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe("Code: 7291.");
+    it("never pushes the answer's body, marked private or not", async () => {
+      for (const marked of [true, false]) {
+        const s = await withRows(answerRow(concluded("A code, not shown here.", "Code: 7291.")));
+        s.pushLevel("active");
+        const result = text(await s.tool("answer_forward", { chatId: "task-1", private: marked }));
+        await s.settle();
+        expect(s.pushes.map((push) => push.body)).toEqual(["Trip: the result is in"]);
+        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe("Code: 7291.");
+      }
     });
 
     it("refuses a chat that is no task chat", async () => {

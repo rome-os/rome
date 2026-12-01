@@ -142,6 +142,17 @@ describe("chatsTaskChatMessages", () => {
       expect(own?.answer?.widgetLinesOnly).toBeUndefined();
     });
 
+    it("with ownText, gives no older turn's answer when the latest turn said only a widget's line", async () => {
+      ask("q", 1, "t1");
+      answer("a", 2, "t1", [text("Yesterday's plan.")]);
+      ask("q2", 3, "t2");
+      answer("w", 4, "t2", [
+        { type: "widget", toolUseId: "app-call", appId: "weather", text: "Hangzhou 12°C" },
+      ]);
+
+      expect(await finalAnswer(messages(), taskChatPlace("task-1"), { ownText: true })).toBeNull();
+    });
+
     it("gives the answer with the card its turn showed, before or after it", async () => {
       ask("q", 1, "t1");
       answer("card", 2, "t1", [agentCard("Sleep 6.1 h")]);
@@ -286,6 +297,29 @@ describe("answerTextIn", () => {
         tool("Read", "researcher"),
       ]),
     ).toBe("Answer.");
+  });
+
+  it("reads a trace as production tags it, with its root agent's canonical name", () => {
+    const start = (agent: string) => ({ type: "turn_start", turnId: "t1", agent });
+    expect(
+      answerTextIn([
+        start("core:main"),
+        tool("WebSearch", "core:main"),
+        said("| Day | Plan |", "commentary", "core:main"),
+        said("Helper notes.", undefined, "core:researcher"),
+        tool("mcp__rome__show_card", "core:main"),
+        tool("Read", "core:researcher"),
+        said("Gist.", "final", "core:main"),
+      ]),
+    ).toBe("| Day | Plan |\n\nGist.");
+    // A task chat run by its own agent.
+    expect(
+      answerTextIn([
+        start("core:coder"),
+        tool("Bash", "core:coder"),
+        said("Done: tests pass.", "final", "core:coder"),
+      ]),
+    ).toBe("Done: tests pass.");
   });
 
   it("is null for a trace with no text after its last tool call", () => {

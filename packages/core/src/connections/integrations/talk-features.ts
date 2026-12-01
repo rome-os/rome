@@ -56,6 +56,3 @@ export function addressIsConversationFeature(): Pick<ChannelDirectMessaging, "ch
     },
   };
 }
-
-/** The longest text one Telegram message holds, for a bot and a user account alike. */
-export const TELEGRAM_TEXT_LIMIT = 4096;

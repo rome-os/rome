@@ -163,6 +163,25 @@ describe("TelegramUserAdapter", () => {
     expect(sendMessage).toHaveBeenCalledWith(123, { message: "hi", replyTo: undefined });
   });
 
+  it("sends a long text as several messages of at most 4096 characters, the first quoting", async () => {
+    let id = 0;
+    const sendMessage = rs.fn().mockImplementation(async () => ({ id: ++id }));
+    internals.client = { sendMessage };
+    const paragraph = "word ".repeat(400).trim();
+    const text = [paragraph, paragraph, paragraph, "| A | B |\n| - | - |\n| 1 | 2 |"].join("\n\n");
+
+    await expect(
+      adapter.send("123" as ChatId, { text, replyToMessageId: "7" }),
+    ).resolves.toStrictEqual({ chatId: "123", messageId: "1" });
+    const sent = sendMessage.mock.calls.map(
+      ([, options]) => options as { message: string; replyTo?: number },
+    );
+    expect(sent.length).toBeGreaterThan(1);
+    for (const { message } of sent) expect(message.length).toBeLessThanOrEqual(4096);
+    expect(sent.map(({ replyTo }) => replyTo)).toEqual([7, ...sent.slice(1).map(() => undefined)]);
+    expect(sent.at(-1)?.message).toContain("- A: 1 · B: 2");
+  });
+
   it("answers an attachment-only send with no message id", async () => {
     internals.client = { sendMessage: rs.fn().mockResolvedValue({ id: 1 }) };
     const file = join(sandboxHome, "a.pdf");

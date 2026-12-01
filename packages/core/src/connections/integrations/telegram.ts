@@ -21,7 +21,7 @@ import { CredentialRejected, Disconnected } from "../errors.js";
 import { tokenPaste } from "../schemes.js";
 import type { SetupFn } from "../setup/types.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../types.js";
-import { addressIsConversationFeature, TELEGRAM_TEXT_LIMIT } from "./talk-features.js";
+import { addressIsConversationFeature } from "./talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /**
@@ -245,7 +245,6 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
             directMessaging: addressIsConversationFeature(),
           };
           return {
-            textLimit: TELEGRAM_TEXT_LIMIT,
             start(deliver, fault): void {
               faultSink = fault;
               adapter.onInbound(async (msg) => deliver(msg));
