@@ -13,8 +13,8 @@ protocol VoiceConversationPresence: AnyObject {
 }
 
 /// The Live Activity the widget draws (`VoiceConversationLiveActivity`): Rome's
-/// mascot and a still wave. Nothing shows where the guardian turned Live
-/// Activities off, or on Mac Catalyst.
+/// mascot, the time since the conversation started and a still wave. Nothing
+/// shows where the guardian turned Live Activities off, or on Mac Catalyst.
 @MainActor
 final class VoiceConversationLiveActivityPresence: VoiceConversationPresence {
     #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
@@ -25,7 +25,7 @@ final class VoiceConversationLiveActivityPresence: VoiceConversationPresence {
         #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
         guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         activity = try? Activity.request(
-            attributes: VoiceConversationActivityAttributes(),
+            attributes: VoiceConversationActivityAttributes(startedAt: .now),
             content: ActivityContent(state: VoiceConversationActivityAttributes.ContentState(), staleDate: nil)
         )
         // One left by an app that was closed mid-conversation goes.
