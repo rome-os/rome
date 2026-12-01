@@ -32,6 +32,9 @@ import type { AgentMention } from "@/lib/chat-types";
 import type { WorkingFolder } from "@rome/api-types/concierge";
 import { readStored, writeStored } from "@/lib/stored-preference";
 
+/** A draft that picked no working folders, one array so callbacks built on it stay stable. */
+const NO_FOLDERS: WorkingFolder[] = [];
+
 export type { SessionMessage };
 
 /**
@@ -139,7 +142,9 @@ export function ChatComponent({
     draftKey,
     folders: [],
   });
-  const draftFolders = picked.draftKey === draftKey ? picked.folders : [];
+  const draftFolders = picked.draftKey === draftKey ? picked.folders : NO_FOLDERS;
+  // While the first send starts the chat, the folders it sends are fixed.
+  const [startingTopic, setStartingTopic] = useState(false);
   const surfaceKey = !sessionId || sessionId === createdSessionId ? `draft-${draftKey}` : sessionId;
   // Queued before the host's own update, so the render that receives the new
   // sessionId already knows this surface created it and keeps the key.
@@ -300,15 +305,20 @@ export function ChatComponent({
   // other chat out, and those do no pre-read work.
   const mayBeConcierge = isConcierge || conciergeChats.length === 0;
   const startTopicChat = useCallback(async () => {
-    const chat = await startConciergeTopicChat(
-      draftFolders.map((folder) =>
-        folder.kind === "project"
-          ? { kind: "project", path: folder.path }
-          : { kind: "device", deviceId: folder.deviceId, path: folder.path },
-      ),
-    );
-    void refreshTopicChats(queryClient);
-    return chat.id;
+    setStartingTopic(true);
+    try {
+      const chat = await startConciergeTopicChat(
+        draftFolders.map((folder) =>
+          folder.kind === "project"
+            ? { kind: "project", path: folder.path }
+            : { kind: "device", deviceId: folder.deviceId, path: folder.path },
+        ),
+      );
+      void refreshTopicChats(queryClient);
+      return chat.id;
+    } finally {
+      setStartingTopic(false);
+    }
   }, [queryClient, draftFolders]);
   const recoverMissingSession = useCallback(
     async (missingSessionId: string) => {
@@ -348,6 +358,7 @@ export function ChatComponent({
           topicDraft ? (
             <DraftWorkingFolders
               folders={draftFolders}
+              disabled={startingTopic}
               onChange={(folders) => setPicked({ draftKey, folders })}
             />
           ) : undefined

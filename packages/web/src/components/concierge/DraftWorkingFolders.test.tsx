@@ -59,4 +59,19 @@ describe("DraftWorkingFolders", () => {
     await userEvent.click(screen.getByRole("button", { name: "Remove rome" }));
     expect(onChange).toHaveBeenCalledWith([mac]);
   });
+
+  it("cannot change while the first send starts the chat with them", () => {
+    locations.data = catalog(["default", "rome"]);
+    render(
+      <DraftWorkingFolders
+        folders={[{ kind: "project", path: "rome" }]}
+        onChange={() => {}}
+        disabled
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Remove rome" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Add folder" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
 });

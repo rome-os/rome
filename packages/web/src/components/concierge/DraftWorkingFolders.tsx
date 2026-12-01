@@ -20,6 +20,8 @@ function sameFolder(a: WorkingFolder, b: WorkingFolder): boolean {
 interface DraftWorkingFoldersProps {
   folders: WorkingFolder[];
   onChange: (folders: WorkingFolder[]) => void;
+  /** While the first send starts the chat with these folders, they cannot change. */
+  disabled?: boolean;
 }
 
 /**
@@ -29,7 +31,11 @@ interface DraftWorkingFoldersProps {
  * dialog changes them. With no project but the default one and no device,
  * there is nothing to pick, so it shows nothing.
  */
-export function DraftWorkingFolders({ folders, onChange }: DraftWorkingFoldersProps) {
+export function DraftWorkingFolders({
+  folders,
+  onChange,
+  disabled = false,
+}: DraftWorkingFoldersProps) {
   const { t } = useTranslation("chat");
   const locations = useChatLocations(true);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -79,7 +85,9 @@ export function DraftWorkingFolders({ folders, onChange }: DraftWorkingFoldersPr
             }
             title={folder.path}
             removeLabel={t("topicSettings.remove", { folder: label })}
-            onRemove={() => onChange(folders.filter((_, at) => at !== index))}
+            onRemove={
+              disabled ? undefined : () => onChange(folders.filter((_, at) => at !== index))
+            }
           >
             {label}
           </ComposerChip>
@@ -91,6 +99,7 @@ export function DraftWorkingFolders({ folders, onChange }: DraftWorkingFoldersPr
           variant="ghost"
           size="sm"
           shape="pill"
+          disabled={disabled}
           onClick={() => {
             setPickerOpen((open) => !open);
             setSearch("");
