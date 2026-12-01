@@ -10,6 +10,11 @@ import { bareTool } from "../lib/tool-name.js";
 /** The tools whose call is itself a message the chat shows. */
 const MESSAGE_TOOLS = new Set(["say"]);
 
+/** Whether a call of `tool` is itself a message the chat shows. */
+export function isMessageTool(tool: string): boolean {
+  return MESSAGE_TOOLS.has(bareTool(tool));
+}
+
 /**
  * How a provider's turns show the typing dots: exactly where it streams a
  * call's input as it is written (Claude), simulated where it hands a call
@@ -44,7 +49,7 @@ export class MessageWriting {
     if (this.mode !== "exact") return null;
     const before = this.writing;
     if (msg.type === "tool_input_delta" && msg.toolUseId && msg.tool) {
-      if (!MESSAGE_TOOLS.has(bareTool(msg.tool)) || this.landed.has(msg.toolUseId)) return null;
+      if (!isMessageTool(msg.tool) || this.landed.has(msg.toolUseId)) return null;
       this.open.add(msg.toolUseId);
     } else if (msg.type === "tool_use" && msg.id) {
       this.landed.add(msg.id);

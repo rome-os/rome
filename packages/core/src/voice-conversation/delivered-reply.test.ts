@@ -174,6 +174,44 @@ describe("a reply delivered as messages", () => {
     ]);
   });
 
+  it("says a repeated or retried message once", async () => {
+    const room = chat();
+    const delivered = gatherDelivered("chat-1", room.subscribe);
+    const answering = turn("t1");
+    const seen = all(delivered.of(answering).events());
+    const call = async (id: string, text: string) => {
+      answering.push({
+        type: "tool_input_delta",
+        toolUseId: id,
+        tool: "say",
+        content: '{"text":"',
+      });
+      answering.push({ type: "tool_input_delta", toolUseId: id, tool: "say", content: text });
+      answering.push({ type: "tool_input_delta", toolUseId: id, tool: "say", content: '"}' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    // A word-for-word repeat: the chat stores the message once.
+    await call("c1", "好的。");
+    room.add("t1", [{ type: "text", content: "好的。" }]);
+    await call("c2", "好的。");
+    // A call the tool refuses, then its retry: only the retry is stored.
+    await call("c3", "明天十点开会。");
+    await call("c4", "明天十点开会。");
+    room.add("t1", [{ type: "text", content: "明天十点开会。" }]);
+    // The same words as another message, stored as a message of its own.
+    await call("c5", "好的。");
+    room.add("t1", [{ type: "text", content: "好的。" }]);
+    answering.end();
+
+    expect((await seen).filter((e) => e.type === "said" || e.type === "writing")).toEqual([
+      { type: "writing", text: "好的。" },
+      { type: "said", text: "" },
+      { type: "writing", text: "明天十点开会。" },
+      { type: "said", text: "" },
+      { type: "said", text: "好的。" },
+    ]);
+  });
+
   it("reads a message call's text only as far as it is whole", () => {
     expect(writtenText('{"replyTo": "m1", "te')).toBeNull();
     expect(writtenText('{"text": "a\\')).toEqual({ text: "a", closed: false });

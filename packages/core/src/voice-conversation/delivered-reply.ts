@@ -7,11 +7,8 @@
 // said as it comes, and the stored message is not said again.
 
 import type { StreamAgentEvent } from "@rome-os/app-runtime";
-import { bareTool } from "../lib/tool-name.js";
+import { isMessageTool } from "../core/message-writing.js";
 import type { ReplyEvent, ReplyTurn } from "./conversation.js";
-
-/** The tool whose call is a message the chat shows. */
-const MESSAGE_TOOL = "say";
 
 // How long a reply waits, after its turn ends, for the turn's messages to be stored.
 const STORED_WITHIN_MS = 5_000;
@@ -83,6 +80,9 @@ async function* readDelivered(
   // Messages said whole that no such call has claimed yet: the chat may store
   // a message before the last of its call's input reaches the reply.
   const landed: string[] = [];
+  // Every message said in this turn. A call that repeats one, as a retry or a
+  // word-for-word repeat the chat does not store again, is not said twice.
+  const said: string[] = [];
 
   // A stored message's text: the rest of a call said as it was written, or the whole.
   const store = (text: string) => {
@@ -91,10 +91,14 @@ async function* readDelivered(
       const written = call.text.trimEnd();
       if (call.closed ? written !== text : !text.startsWith(written)) continue;
       call.settled = true;
-      if (!call.closed) queue.push({ type: "said", text: text.slice(call.sent) });
+      if (!call.closed) {
+        said.push(text);
+        queue.push({ type: "said", text: text.slice(call.sent) });
+      }
       return;
     }
     landed.push(text);
+    said.push(text);
     queue.push({ type: "said", text });
   };
 
@@ -123,11 +127,23 @@ async function* readDelivered(
       }
       return;
     }
+    // It may repeat a message said already: held while it does, and dropped
+    // when it ends the same. Its own stored message, if any, is said then.
+    const repeated = said.some((text) =>
+      call.closed ? text === written : written !== "" && text.startsWith(written),
+    );
+    if (repeated) {
+      if (call.closed) call.settled = true;
+      return;
+    }
     const more = call.text.slice(call.sent);
     call.sent = call.text.length;
     if (more) queue.push({ type: "writing", text: more });
     // The message ends its sentence.
-    if (call.closed) queue.push({ type: "said", text: "" });
+    if (call.closed) {
+      said.push(written);
+      queue.push({ type: "said", text: "" });
+    }
   };
 
   const add = (message: AddedMessage) => {
@@ -148,7 +164,7 @@ async function* readDelivered(
       for await (const event of turn.events()) {
         if (event.type === "text" || event.type === "text_delta") continue;
         queue.push(event);
-        if (event.type === "tool_input_delta" && bareTool(event.tool) === MESSAGE_TOOL) {
+        if (event.type === "tool_input_delta" && isMessageTool(event.tool)) {
           write(event.toolUseId, event.content);
         }
         wake();
