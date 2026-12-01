@@ -209,7 +209,8 @@ opens on two levels: first Rome Cloud and each device, then Rome Cloud's
 projects or that device's folders. The selector reads its projects and devices
 in one request, `GET /api/chat/locations`, so the menu draws once. Its device
 list is Cloud's list, which sends nothing to any device, so it shows no online
-status. When Cloud's list fails or takes longer than 3 seconds, the answer has
+status. It lists only devices that run rome-node, by their platform (macOS,
+Windows or Linux), so a phone is not offered. When Cloud's list fails or takes longer than 3 seconds, the answer has
 no devices and the menu keeps one level. In the Mac app, the computer the app
 runs on lists first, marked "This device", and opening it shows the system
 folder dialog instead of the drawn folder list while the app connects it.

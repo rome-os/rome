@@ -18,6 +18,7 @@ import {
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import {
   deviceFolderErrorReason,
+  offersFolders,
   readDeviceFolderRules,
   resolveDeviceFolder,
 } from "../../webchat/device-folder.js";
@@ -3010,14 +3011,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/projects", async (c) => c.json(await projectCatalog()));
 
   // Everything the new-chat location menu shows, in one answer, so the menu
-  // draws once. `devices` is null when Cloud's list is unavailable or slow.
+  // draws once. `devices` is null when Cloud's list is unavailable or slow,
+  // and leaves out devices with no folders, such as phones.
   app.get("/chat/locations", async (c) => {
     c.header("Cache-Control", "no-store");
     const [projects, list] = await Promise.all([
       projectCatalog(),
       withinBudget(deps.nodeDevices.listDevices(), LOCATIONS_DEVICE_LIST_BUDGET_MS),
     ]);
-    return c.json({ projects, devices: list?.devices ?? null });
+    return c.json({ projects, devices: list?.devices.filter(offersFolders) ?? null });
   });
 
   app.post("/chat/projects", async (c) => {
