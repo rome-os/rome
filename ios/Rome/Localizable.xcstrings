@@ -1765,6 +1765,16 @@
         }
       }
     },
+    "End the voice conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "结束语音对话"
+          }
+        }
+      }
+    },
     "Enter this code on the ChatGPT login page." : {
       "localizations" : {
         "zh-Hans" : {
@@ -3649,6 +3659,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "静音"
+          }
+        }
+      }
+    },
+    "Mute or unmute the voice conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音对话静音或取消静音"
           }
         }
       }
