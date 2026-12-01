@@ -651,7 +651,7 @@ describe("voice conversation", () => {
     t.conversation.heard("帮我把这个 PR 交给人去看", "");
     t.conversation.endpoint();
     await settled();
-    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_start", input: {} });
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_list", input: {} });
     await settled();
     t.clock.advance(THINKING_TONE_ON_WORK_MS);
     expect(t.played).toHaveLength(1);
