@@ -504,7 +504,7 @@ describe("ChatComponent Concierge", () => {
     expect(screen.getByTestId("chat-location").textContent).toBe("/chat/concierge POP");
   });
 
-  it("shows the main chat the same empty state as a topic chat", async () => {
+  it("shows the main chat the welcome and the suggestions, which a topic chat does not offer", async () => {
     renderChatComponent(
       { sessionId: "concierge" },
       { sessions: [], projects: [] },
