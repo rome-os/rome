@@ -194,12 +194,12 @@ A Concierge chat its owner starts for one topic, such as the calendar or a proje
 
 ## Working folder
 
-A place a [topic chat](#topic-chat)'s tasks can work in: a project, or a folder on a device, with an optional one-line note from its owner, such as "Rome main repo". The dashboard calls them working folders, "工作目录" in Chinese. A working folder is not a third kind of place: it names a project or a device folder that a [common chat](#common-chat) could work in too.
+A place a [topic chat](#topic-chat)'s tasks can work in: a project, or a folder on a device. It is only its location: the project's path, or the device and the folder's path. The dashboard calls them working folders, "工作目录" in Chinese. A working folder is not a third kind of place: it names a project or a device folder that a [common chat](#common-chat) could work in too.
 
 - A topic chat holds a list of them, in its owner's order. The main chat has none.
 - Its owner edits the list in the topic chat's **Settings** dialog, which its ⋯ menus open: from its row in the [chat list](#chat-list) and from its header. The dialog also renames the chat, and picks folders with the composer's folder picker. Its owner can also ask the Concierge ("add ~/code/rome on my Mac to this topic"), which changes the same list.
 - Adding a device folder checks it as starting a chat in it does: the device is online, allows remote execution, and lists the folder. A device folder already in the list stays while its device is offline.
-- Each Concierge turn in the topic chat reads the list. When the Concierge starts a task, it picks the folder the task works in: the one its owner picked in the composer, else one the message names, else the list's entry the message points at or the one obviously relevant entry, else none, and the task works in the default project. It never picks a folder outside the list on its own guess.
+- Each Concierge turn in the topic chat reads the list. When the Concierge starts a task, it picks the folder the task works in: the one its owner picked in the composer, else one the message names, else the list's entry whose name or path the message points at, or the one obviously relevant entry, else none, and the task works in the default project. It never picks a folder outside the list on its own guess.
 - A task chat started in a project works in that project's folder, and its AGENTS.md or CLAUDE.md applies, with the folder's own settings, as in a common chat in that project. One started in a device folder runs its programs on the device, and Rome reads the folder's root AGENTS.md, else CLAUDE.md, once when the chat starts, as it does for a common chat in a device folder. Either way the task chat keeps its folder for its whole life.
 - Removing a working folder changes no task chat already started in it.
 

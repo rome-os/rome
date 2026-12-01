@@ -936,8 +936,6 @@
     "folders": "Working folders",
     "noFolders": "No working folders yet.",
     "addFolder": "Add folder",
-    "note": "Note for {{folder}}",
-    "notePlaceholder": "Note (optional)",
     "remove": "Remove {{folder}}",
     "onDevice": "{{folder}} on {{device}}",
     "save": "Save",

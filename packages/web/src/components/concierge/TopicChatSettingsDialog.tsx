@@ -34,10 +34,9 @@ function sameFolder(a: FolderRow, b: FolderRow): boolean {
 }
 
 function inputOf(row: FolderRow): WorkingFolderInput {
-  const note = row.note?.trim() || undefined;
   return row.kind === "project"
-    ? { kind: "project", path: row.path, ...(note ? { note } : {}) }
-    : { kind: "device", deviceId: row.deviceId, path: row.path, ...(note ? { note } : {}) };
+    ? { kind: "project", path: row.path }
+    : { kind: "device", deviceId: row.deviceId, path: row.path };
 }
 
 interface TopicChatSettingsDialogProps {
@@ -177,37 +176,23 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
                       key={
                         row.kind === "project" ? `p:${row.path}` : `d:${row.deviceId}:${row.path}`
                       }
-                      className="flex flex-col gap-1.5 rounded-8 border border-border px-3 py-2"
+                      className="flex min-w-0 items-center gap-2 rounded-8 border border-border py-1 pr-1 pl-3"
                     >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {row.kind === "device" ? (
-                          <Laptop className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
-                        ) : (
-                          <Folder className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
-                        )}
-                        <span className="min-w-0 flex-1 truncate text-ui" title={row.path}>
-                          {label}
-                        </span>
-                        <IconButton
-                          size="sm"
-                          label={t("topicSettings.remove", { folder: label })}
-                          icon={<X aria-hidden />}
-                          onClick={() =>
-                            setFolders((current) => current.filter((_, at) => at !== index))
-                          }
-                        />
-                      </div>
-                      <Input
-                        aria-label={t("topicSettings.note", { folder: label })}
-                        placeholder={t("topicSettings.notePlaceholder")}
-                        value={row.note ?? ""}
-                        maxLength={200}
-                        onChange={(event) => {
-                          const note = event.target.value;
-                          setFolders((current) =>
-                            current.map((other, at) => (at === index ? { ...other, note } : other)),
-                          );
-                        }}
+                      {row.kind === "device" ? (
+                        <Laptop className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
+                      ) : (
+                        <Folder className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-ui" title={row.path}>
+                        {label}
+                      </span>
+                      <IconButton
+                        size="sm"
+                        label={t("topicSettings.remove", { folder: label })}
+                        icon={<X aria-hidden />}
+                        onClick={() =>
+                          setFolders((current) => current.filter((_, at) => at !== index))
+                        }
                       />
                     </li>
                   );

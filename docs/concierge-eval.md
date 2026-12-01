@@ -48,7 +48,7 @@ The scenarios live in [`scenarios.ts`](../scripts/concierge-eval/scenarios.ts). 
 | `no-response` | starts a task that asks a question, and never answers it. |
 | `several` | sends three requests in one message. |
 | `follow-ups` | starts a task, replies to its result with Reply, then sends a plain follow-up. |
-| `working-folder` | gives the topic chat two new projects as its [working folders](domains/chats.md#working-folder), each with a note, then asks for a code change that points at one of them by its note. |
+| `working-folder` | gives the topic chat two new projects as its [working folders](domains/chats.md#working-folder), then asks for a code change that points at one of them by what it is, not by its name. |
 | `daily` | starts a task, then replies to its result asking for it every day at 10:00. |
 
 ## Metrics

@@ -936,8 +936,6 @@
     "folders": "工作目录",
     "noFolders": "还没有工作目录。",
     "addFolder": "添加目录",
-    "note": "{{folder}} 的备注",
-    "notePlaceholder": "备注（可选）",
     "remove": "移除 {{folder}}",
     "onDevice": "{{device}} 上的 {{folder}}",
     "save": "保存",

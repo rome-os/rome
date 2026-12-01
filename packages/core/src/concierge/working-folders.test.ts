@@ -22,14 +22,14 @@ describe("checkWorkingFolders", () => {
     expect(
       await checkWorkingFolders(
         [
-          { kind: "project", path: "apps/notes", note: " Notes\napp " },
-          { kind: "device", deviceId: "mac-1", path: "/code/rome", note: "" },
+          { kind: "project", path: "apps/notes" },
+          { kind: "device", deviceId: "mac-1", path: "/code/rome" },
         ],
         [],
         checks,
       ),
     ).toEqual([
-      { kind: "project", path: "apps/notes", note: "Notes app" },
+      { kind: "project", path: "apps/notes" },
       {
         kind: "device",
         deviceId: "mac-1",
@@ -50,11 +50,15 @@ describe("checkWorkingFolders", () => {
     };
     const offline = devices("offline");
     expect(
-      await checkWorkingFolders([{ ...kept, note: "Rome" }], [kept], {
-        projectPaths,
-        devices: offline,
-      }),
-    ).toEqual([{ ...kept, note: "Rome" }]);
+      await checkWorkingFolders(
+        [
+          { kind: "project", path: "rome-oss" },
+          { kind: "device", deviceId: "mac-1", path: "/code/rome" },
+        ],
+        [kept],
+        { projectPaths, devices: offline },
+      ),
+    ).toEqual([{ kind: "project", path: "rome-oss" }, kept]);
     expect(offline.listFiles).not.toHaveBeenCalled();
     await expect(
       checkWorkingFolders([kept, { kind: "device", deviceId: "mac-1", path: "/new" }], [kept], {
@@ -83,13 +87,6 @@ describe("checkWorkingFolders", () => {
     );
     await expect(
       checkWorkingFolders(
-        [{ kind: "project", path: "rome-oss", note: "n".repeat(201) }],
-        [],
-        checks,
-      ),
-    ).rejects.toThrow("note is too long");
-    await expect(
-      checkWorkingFolders(
         Array.from({ length: 21 }, () => ({ kind: "project", path: "rome-oss" })),
         [],
         checks,
@@ -102,17 +99,17 @@ describe("checkWorkingFolders", () => {
     ).rejects.toThrow("no device connection");
   });
 
-  it("keeps one entry for the same place, with the later note", async () => {
+  it("keeps one entry for the same place, and stores only its location", async () => {
     expect(
       await checkWorkingFolders(
         [
-          { kind: "project", path: "rome-oss", note: "old" },
-          { kind: "project", path: "rome-oss", note: "new" },
+          { kind: "project", path: "rome-oss", note: "ignored" },
+          { kind: "project", path: "rome-oss" },
         ],
         [],
         { projectPaths },
       ),
-    ).toEqual([{ kind: "project", path: "rome-oss", note: "new" }]);
+    ).toEqual([{ kind: "project", path: "rome-oss" }]);
   });
 });
 
@@ -120,20 +117,20 @@ describe("workingFoldersBlock", () => {
   it("lists each folder with the chat_start argument that picks it", () => {
     expect(
       workingFoldersBlock("t1", [
-        { kind: "project", path: "rome-oss", note: "Rome <main> repo" },
+        { kind: "project", path: "rome-oss" },
         {
           kind: "device",
           deviceId: "mac-1",
           deviceName: "MacBook",
           platform: "macos",
-          path: "/code/rome",
+          path: "/code/<rome>",
         },
       ]),
     ).toBe(
       [
         '<working_folders chat="t1">',
-        '- Rome project "rome-oss": chat_start project="rome-oss" (note: Rome ‹main› repo)',
-        '- folder "/code/rome" on device "MacBook": chat_start deviceFolder={"deviceId":"mac-1","path":"/code/rome"}',
+        '- Rome project "rome-oss": chat_start project="rome-oss"',
+        '- folder "/code/‹rome›" on device "MacBook": chat_start deviceFolder={"deviceId":"mac-1","path":"/code/‹rome›"}',
         "</working_folders>",
       ].join("\n"),
     );

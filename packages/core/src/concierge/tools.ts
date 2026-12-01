@@ -1765,7 +1765,7 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a topic chat's settings, the same ones its Settings dialog shows: name renames it; workingFolders sets its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices, with an optional one-line note. " +
+        "Change a topic chat's settings, the same ones its Settings dialog shows: name renames it; workingFolders sets its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices. " +
         "Only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. workingFolders replaces the whole list: read the current one from the <working_folders> header first, and pass every folder to keep with the new one. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
@@ -1794,10 +1794,6 @@ export async function buildConciergeTools(
                   description: `For a project, its path relative to the projects root ${getWebchatProjectsRoot()}; for a device folder, its path on the device.`,
                 },
                 deviceId: { type: "string", description: "The device's id, for a device folder." },
-                note: {
-                  type: "string",
-                  description: "One short line on what the folder is, such as 'Rome main repo'.",
-                },
               },
             },
           },

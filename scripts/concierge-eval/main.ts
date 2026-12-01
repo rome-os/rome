@@ -335,20 +335,15 @@ async function runScenario(
   log(`chat ${chat.id}`);
   // Fresh projects each round, so a task never finds an earlier round's work.
   const projects: Record<string, string> = {};
-  for (const folder of scenario.workingFolders ?? []) {
-    const made = await api.createProject(
-      `eval-${scenario.id}-r${round}-${folder.key}-${Date.now().toString(36)}`,
-    );
-    projects[folder.key] = made.name;
+  // Named after its key, so a message can point at it by what it is.
+  for (const key of scenario.workingFolders ?? []) {
+    const made = await api.createProject(`eval-r${round}-${Date.now().toString(36)}-${key}`);
+    projects[key] = made.name;
   }
   if (scenario.workingFolders) {
     await api.setWorkingFolders(
       chat.id,
-      scenario.workingFolders.map((folder) => ({
-        kind: "project" as const,
-        path: projects[folder.key]!,
-        note: folder.note,
-      })),
+      scenario.workingFolders.map((key) => ({ kind: "project" as const, path: projects[key]! })),
     );
     log(`working folders ${Object.values(projects).join(", ")}`);
   }

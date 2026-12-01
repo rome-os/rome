@@ -2560,13 +2560,13 @@ describe("Concierge tools", () => {
       s.turnIn(TOPIC_CHAT);
       const result = await s.tool("topic_update", {
         workingFolders: [
-          { kind: "project", path: "rome-oss", note: "  Rome   main repo " },
+          { kind: "project", path: "rome-oss" },
           { kind: "device", deviceId: "mac-1", path: "~/code/rome" },
         ],
       });
       expect(result.isError).toBeFalsy();
       const stored = [
-        { kind: "project", path: "rome-oss", note: "Rome main repo" },
+        { kind: "project", path: "rome-oss" },
         {
           kind: "device",
           deviceId: "mac-1",
@@ -2583,9 +2583,7 @@ describe("Concierge tools", () => {
       expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(TOPIC_CHAT, stored);
       const header = await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false });
       expect(header).toContain('<working_folders chat="topic-1">');
-      expect(header).toContain(
-        '- Rome project "rome-oss": chat_start project="rome-oss" (note: Rome main repo)',
-      );
+      expect(header).toContain('- Rome project "rome-oss": chat_start project="rome-oss"');
       expect(header).toContain(
         '- folder "/Users/ray/code/rome" on device "MacBook": chat_start deviceFolder={"deviceId":"mac-1","path":"/Users/ray/code/rome"}',
       );
@@ -2614,10 +2612,11 @@ describe("Concierge tools", () => {
       };
       s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), workingFolders: [kept] });
       s.turnIn(TOPIC_CHAT);
-      const noted = await s.tool("topic_update", {
-        workingFolders: [{ ...kept, note: "Rome" }],
+      const renamed = await s.tool("topic_update", {
+        name: "Rome work",
+        workingFolders: [{ kind: "device", deviceId: "mac-1", path: kept.path }],
       });
-      expect(noted.isError).toBeFalsy();
+      expect(renamed.isError).toBeFalsy();
       expect(listFiles).not.toHaveBeenCalled();
       // A new one is checked, and refused with the reason.
       const added = await s.tool("topic_update", {
@@ -2625,7 +2624,7 @@ describe("Concierge tools", () => {
       });
       expect(added.isError).toBe(true);
       expect(added.content[0].text).toContain("the device is offline");
-      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([{ ...kept, note: "Rome" }]);
+      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([kept]);
     });
 
     it("topic_update refuses the main chat, an unknown project and an archived topic chat", async () => {

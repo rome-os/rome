@@ -1344,7 +1344,7 @@ const chatSessions: ChatSession[] = [
 const topicChatUnread: Record<string, number> = { "mock-topic-travel": 2 };
 /** Each topic chat's working folders, as its Settings dialog edits them. */
 const topicWorkingFolders: Record<string, WorkingFolder[]> = {
-  "mock-topic-travel": [{ kind: "project", path: "garden-plans", note: "Trip notes and bookings" }],
+  "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
 };
 
 const messageText = (message: ChatMessage): string =>

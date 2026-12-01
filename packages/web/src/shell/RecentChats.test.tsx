@@ -432,7 +432,7 @@ describe("RecentChats", () => {
           return method === "GET"
             ? Response.json({
                 name: "Calendar",
-                workingFolders: [{ kind: "project", path: "rome", note: "Rome repo" }],
+                workingFolders: [{ kind: "project", path: "rome" }],
               })
             : Response.json(JSON.parse(String(init?.body)));
         }
@@ -495,26 +495,21 @@ describe("RecentChats", () => {
       expect(screen.queryByRole("textbox")).toBeNull();
     });
 
-    it("edits a topic chat's working folders in Settings from its menu", async () => {
+    it("removes a topic chat's working folder in Settings from its menu", async () => {
       mockTopics();
       const user = userEvent.setup();
       renderRecentChats("/chat/topic-1");
       await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
       expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
       await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
-      const note = await screen.findByRole("textbox", { name: "Note for rome" });
-      expect((note as HTMLInputElement).value).toBe("Rome repo");
-      await user.clear(note);
-      await user.type(note, "Rome main repo");
+      await user.click(await screen.findByRole("button", { name: "Remove rome" }));
+      expect(screen.getByText("No working folders yet.")).toBeTruthy();
       await user.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() =>
         expect(requests).toContainEqual({
           url: "/api/concierge/chats/topic-1/settings",
           method: "PATCH",
-          body: {
-            name: "Calendar",
-            workingFolders: [{ kind: "project", path: "rome", note: "Rome main repo" }],
-          },
+          body: { name: "Calendar", workingFolders: [] },
         }),
       );
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

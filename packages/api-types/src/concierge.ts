@@ -103,32 +103,29 @@ export interface ConciergeChatsResponse {
 }
 
 /**
- * A topic chat's working folder: a place its tasks can work in, with an
- * optional one-line note. A Rome project is named by its path relative to the
- * projects root; a device folder by its device and absolute path, with the
- * device's name and platform as they were when the folder was added.
+ * A topic chat's working folder: a place its tasks can work in. A Rome
+ * project is named by its path relative to the projects root; a device folder
+ * by its device and absolute path, with the device's name and platform as
+ * they were when the folder was added.
  * docs/domains/chats.md#working-folder
  */
 export type WorkingFolder =
-  | { kind: "project"; path: string; note?: string }
+  | { kind: "project"; path: string }
   | {
       kind: "device";
       deviceId: string;
       deviceName: string;
       platform: string | null;
       path: string;
-      note?: string;
     };
 
 /** A working folder as a client sends it: a project path, or a device and a path. */
 export type WorkingFolderInput =
-  | { kind: "project"; path: string; note?: string }
-  | { kind: "device"; deviceId: string; path: string; note?: string };
+  | { kind: "project"; path: string }
+  | { kind: "device"; deviceId: string; path: string };
 
 /** The most working folders a topic chat holds. */
 export const WORKING_FOLDERS_MAX = 20;
-/** The longest note a working folder holds, in characters. */
-export const WORKING_FOLDER_NOTE_MAX = 200;
 
 /** `GET` and `PATCH /api/concierge/chats/:chatId/settings`: a topic chat's settings. */
 export interface TopicChatSettings {

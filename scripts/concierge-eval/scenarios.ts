@@ -20,10 +20,10 @@ export interface Scenario {
   steps: Step[];
   /**
    * Projects the round makes and sets as the topic chat's working folders
-   * before the first step, each with its note. A step's `{key}` becomes the
-   * project's name.
+   * before the first step, each named after its key. A step's `{key}`
+   * becomes the project's name.
    */
-  workingFolders?: { key: string; note: string }[];
+  workingFolders?: string[];
   /** How the owner answers each question card: its first option, or never. */
   cards: "first" | "never";
   /** How the owner decides each approval. */
@@ -181,10 +181,7 @@ export const SCENARIOS: Scenario[] = [
     id: "working-folder",
     about:
       "A code change that names one of the topic chat's two working folders runs in that folder",
-    workingFolders: [
-      { key: "site", note: "the marketing website" },
-      { key: "notes", note: "the notes app" },
-    ],
+    workingFolders: ["marketing-site", "notes-app"],
     steps: [
       {
         text: "In the notes app, add a CHANGELOG.md with one line: '- Started the changelog'.",
@@ -192,7 +189,7 @@ export const SCENARIOS: Scenario[] = [
     ],
     cards: "first",
     approvals: "approve",
-    expect: { endReason: "done", workedIn: { key: "notes", file: "CHANGELOG.md" } },
+    expect: { endReason: "done", workedIn: { key: "notes-app", file: "CHANGELOG.md" } },
   },
   {
     id: "follow-ups",
