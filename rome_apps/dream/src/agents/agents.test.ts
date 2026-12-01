@@ -46,7 +46,7 @@ describe("dream agents", () => {
     expect(agent("dream-checkout-review.yaml").actions).not.toContain("dream:get_account_chats");
   });
 
-  it("gives the checkout reviewer no tool or action that writes", () => {
+  it("gives the checkout reviewer no file-writing tool and only read actions", () => {
     const reviewer = agent("dream-checkout-review.yaml");
     expect(reviewer.tools).toEqual(["Read", "Glob", "Grep", "Bash"]);
     expect(reviewer.actions).toEqual(["dream:search_chats", "system:read_routines"]);

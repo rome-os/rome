@@ -22,8 +22,9 @@ describe("checkout review", () => {
   it("lists every candidate and the memory directory in the prompt", () => {
     const prompt = reviewPrompt(candidates, "/m");
     expect(prompt).toContain("Memory directory: /m");
-    expect(prompt).toContain("- /p/default/a (origin: https://x/a.git, branch: main");
-    expect(prompt).toContain("- /p/default/b (origin: none, branch: detached");
+    expect(prompt).toContain("- /p/default/a (origin: https://x/a.git, last used");
+    expect(prompt).not.toContain("main");
+    expect(prompt).toContain("- /p/default/b (origin: none, last used");
   });
 
   it("keeps only listed candidates", () => {

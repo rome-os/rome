@@ -14,7 +14,8 @@ export function reviewPrompt(candidates: Candidate[], memoryDir: string): string
   const list = candidates
     .map(
       (c) =>
-        `- ${c.path} (origin: ${c.origin ?? "none"}, branch: ${c.branch ?? "detached"}, last used ${c.lastChangedAt.toISOString().slice(0, 10)})`,
+        // No branch name: a cloned repository chooses it, and it is not needed.
+        `- ${c.path} (origin: ${c.origin ?? "none"}, last used ${c.lastChangedAt.toISOString().slice(0, 10)})`,
     )
     .join("\n");
   return [`Memory directory: ${memoryDir}`, "", "Checkouts Dream is about to delete:", list].join(

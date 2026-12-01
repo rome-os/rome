@@ -638,7 +638,10 @@ export async function sweepCheckouts(
   const vetoed: SweepReport["vetoed"] = [];
   // A clone created during the review may borrow a candidate's objects, and
   // creating it does not touch the candidate, so the quiet-days rule misses it.
-  const removal = { ...options, borrowed: reviewFailed ? null : await walk() };
+  const removal = {
+    ...options,
+    borrowed: reviewFailed || candidates.length === 0 ? null : await walk(),
+  };
   for (const candidate of reviewFailed ? [] : candidates) {
     const reason = keep.get(candidate.path);
     if (reason !== undefined) {
