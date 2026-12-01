@@ -1119,6 +1119,7 @@
       "sampleFailed": "这个声音没能播放，请再试一次。",
       "playSample": "试听",
       "stopSample": "停止试听",
+      "loadingSample": "正在准备试听",
       "voice": {
         "title": "对话声音",
         "description": "语音对话时 Rome 用这个声音说话，网页和 iPhone 都一样。选中就会试听。"

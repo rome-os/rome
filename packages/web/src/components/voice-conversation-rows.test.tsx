@@ -181,6 +181,27 @@ describe("a sample in Settings", () => {
     await waitFor(() => expect(player.played).toEqual([{ bytes: 480, sampleRate: 24_000 }]));
   });
 
+  it("shows the sample loading, then playing, on a pressed button", async () => {
+    let answer: (response: Response) => void = () => {};
+    serve(true, { preview: () => new Promise<Response>((resolve) => (answer = resolve)) });
+    const user = userEvent.setup();
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Conversation voice" }).textContent).toBe("Iris"),
+    );
+    const button = () => screen.getByRole("button", { name: /sample/ });
+    expect(button().getAttribute("aria-pressed")).toBe("false");
+    await user.click(button());
+    expect(screen.getByRole("status", { name: "Loading the sample" })).toBeTruthy();
+    expect(button().getAttribute("aria-pressed")).toBe("true");
+    expect(button().getAttribute("aria-label")).toBe("Stop the sample");
+    answer(new Response(wav(240)));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(button().getAttribute("aria-pressed")).toBe("true");
+    await user.click(button());
+    expect(button().getAttribute("aria-pressed")).toBe("false");
+    expect(button().getAttribute("aria-label")).toBe("Play a sample");
+  });
+
   it("stays silent when Settings is left while the sample still loads", async () => {
     let answer: (response: Response) => void = () => {};
     const { view } = serve(true, {
