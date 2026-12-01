@@ -100,7 +100,7 @@ struct ActivityMuteButton: View {
     private var label: LocalizedStringKey { muted ? "Unmute" : "Mute" }
 
     var body: some View {
-        Button(intent: ToggleVoiceConversationMuteIntent()) {
+        Button(intent: SetVoiceConversationMutedIntent(muted: !muted)) {
             Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(muted ? Color.black : Color.white)

@@ -88,8 +88,14 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     }
 
     func toggleMute() {
-        guard let conversation else { return }
-        muted.toggle()
+        setMuted(!muted)
+    }
+
+    /// Mutes or unmutes, as the Lock Screen's button asks: nothing changes
+    /// when it already is so, so a repeated tap does no harm.
+    func setMuted(_ muted: Bool) {
+        guard let conversation, muted != self.muted else { return }
+        self.muted = muted
         conversation.setMuted(muted)
         presence.setMuted(muted)
     }

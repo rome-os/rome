@@ -91,6 +91,16 @@
         }
       }
     },
+    "Muted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已静音"
+          }
+        }
+      }
+    },
     "Open your Rome apps from the home screen." : {
       "localizations" : {
         "zh-Hans" : {

@@ -346,8 +346,8 @@ import Testing
         controller.start(request: Self.request, chat: "chat")
         #expect(remote.current === controller)
 
-        // Mute and unmute from the Lock Screen: the field and the Lock Screen follow.
-        remote.current?.toggleMute()
+        // Mute from the Lock Screen and unmute in the field: both follow.
+        remote.current?.setMuted(true)
         #expect(controller.muted)
         controller.toggleMute()
         #expect(!controller.muted)
@@ -358,6 +358,25 @@ import Testing
         #expect(!controller.active)
         #expect(presence.hidden == 1)
         #expect(remote.current == nil)
+    }
+
+    @Test func theLockScreensMuteDoesWhatTheButtonShowed() {
+        let presence = FakePresence()
+        let remote = VoiceConversationRemote()
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) }, presence: presence, remote: remote)
+        controller.start(request: Self.request, chat: "chat")
+
+        // A second tap on Mute before the card redraws keeps the microphone muted.
+        remote.current?.setMuted(true)
+        remote.current?.setMuted(true)
+        #expect(controller.muted)
+        // So does Unmute on a card that still shows it after the field unmuted.
+        remote.current?.setMuted(false)
+        remote.current?.setMuted(false)
+        #expect(!controller.muted)
+        // Only real changes reach the Lock Screen.
+        #expect(presence.mutes == [true, false])
+        controller.end()
     }
 
     @Test func anEndedConversationLeavesTheButtonsToTheOneRunning() {

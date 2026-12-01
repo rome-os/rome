@@ -9,7 +9,8 @@ import AppIntents
 /// What the Lock Screen's buttons do to the running conversation.
 @MainActor
 protocol VoiceConversationRemoteControl: AnyObject {
-    func toggleMute()
+    /// Mutes or unmutes; nothing changes when it already is so.
+    func setMuted(_ muted: Bool)
     func end()
 }
 
@@ -29,13 +30,26 @@ final class VoiceConversationRemote {
 }
 
 #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
-/// The Lock Screen's mute button. Not offered in Shortcuts.
-struct ToggleVoiceConversationMuteIntent: LiveActivityIntent {
+/// The Lock Screen's mute button. It carries the state the button offered,
+/// not a toggle, so a tap on a card that has not caught up yet, or a second
+/// tap before it redraws, still does what the button showed. Not offered in
+/// Shortcuts.
+struct SetVoiceConversationMutedIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Mute or unmute the voice conversation"
     static let isDiscoverable = false
 
+    @Parameter(title: "Muted")
+    var muted: Bool
+
+    init() {}
+
+    init(muted: Bool) {
+        self.muted = muted
+    }
+
     func perform() async throws -> some IntentResult {
-        await MainActor.run { VoiceConversationRemote.shared.current?.toggleMute() }
+        let muted = muted
+        await MainActor.run { VoiceConversationRemote.shared.current?.setMuted(muted) }
         return .result()
     }
 }
