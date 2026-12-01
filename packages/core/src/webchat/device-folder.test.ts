@@ -1,6 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import {
   deviceFolderErrorReason,
+  homeRelativePath,
   publicDeviceFolder,
   readDeviceFolderRules,
   resolveDeviceFolder,
@@ -37,6 +38,23 @@ describe("resolveDeviceFolder", () => {
     expect(resolved).toEqual({ ok: false, code: "offline" });
     expect(deviceFolderErrorReason("offline")).toBe("the device is offline");
     expect(deviceFolderErrorReason("unavailable")).toContain("remote execution turned off");
+  });
+});
+
+describe("homeRelativePath", () => {
+  it("drops a leading ~, since the device resolves paths against home with no shell", () => {
+    expect(homeRelativePath("~/code/rome")).toBe("code/rome");
+    expect(homeRelativePath("~\\code")).toBe("code");
+    expect(homeRelativePath("~")).toBeUndefined();
+    expect(homeRelativePath("~/")).toBeUndefined();
+    expect(homeRelativePath("/Users/ray/code")).toBe("/Users/ray/code");
+    expect(homeRelativePath("~ray/code")).toBe("~ray/code");
+  });
+
+  it("lists a ~ path under home", async () => {
+    const listFiles = rs.fn(async () => ({ ok: true as const, folder: listing() }));
+    await resolveDeviceFolder({ listFiles, listDevices: async () => null }, "mac-1", "~/code/rome");
+    expect(listFiles).toHaveBeenCalledWith("mac-1", "code/rome");
   });
 });
 

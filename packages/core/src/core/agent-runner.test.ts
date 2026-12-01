@@ -4167,6 +4167,59 @@ describe("AgentRunner", () => {
         ]);
       });
 
+      it("sends a device folder's rules file again when the turn that carried it failed", async () => {
+        const provider = threadedProvider(4);
+        const result = (usedTokens: number) => ({
+          type: "result" as const,
+          content: "ok",
+          accounting: {
+            provider: "mock",
+            model: "mock",
+            usage: {
+              inputTokens: usedTokens,
+              outputTokens: 1,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+            },
+            context: { usedTokens },
+            costUsd: 0,
+          },
+        });
+        provider["responses"][0] = [result(120_000)];
+        provider["responses"][1] = [
+          { type: "model_context_compacted" } as unknown as AgentEvent,
+          result(130_000),
+        ];
+        // The turn that carries the rules after the compaction fails.
+        provider["responses"][2] = [{ type: "error", error: "provider failed" }];
+        provider["responses"][3] = [result(131_000)];
+        const runner = renewingRunner(provider);
+        const deviceFolder = {
+          deviceId: "mac-1",
+          deviceName: "mac",
+          platform: "macos",
+          path: "/code/rome",
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
+        };
+        for (const text of ["one", "two", "three", "four"]) {
+          await collectMessages(
+            runner.run({
+              agentName: "test-renewing",
+              prompt: text,
+              channelThreadKey: key,
+              threadContext: { channel: "webchat", threadId: "chat-1", deviceFolder },
+            }),
+          );
+        }
+        const prompts = provider.calls.map((call) => call.prompt);
+        expect(prompts.map((prompt) => prompt.includes('<rules file="AGENTS.md">'))).toEqual([
+          true,
+          false,
+          true,
+          true,
+        ]);
+      });
+
       it("sends the headers again after a turn that did not return a result", async () => {
         const provider = threadedProvider(3);
         provider["responses"][1] = [{ type: "error", error: "provider failed" }];

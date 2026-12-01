@@ -2200,6 +2200,8 @@ interface TurnSink {
   sentHeaders?: Map<string, string>;
   /** The provider compacted the thread while the turn ran. */
   contextCompacted?: boolean;
+  /** The turn carries a device folder's rules file that a compaction dropped. */
+  carriesDeviceRules?: boolean;
   /** Prompt that opened the turn; carried on the turn_start event. */
   userPrompt: string;
   /** Guards the one-turn_start-per-stream invariant across error paths. */
@@ -2989,6 +2991,7 @@ class AgentSessionImpl implements AgentSession {
               outbound.accounting?.context?.usedTokens,
             );
             if (sink.carriesContinuation) this.continuationPending = false;
+            if (sink.carriesDeviceRules) this.deviceRulesDropped = false;
             if (sink.carriesHandoff) {
               this.handoff = undefined;
               this.carriesMessages = undefined;
@@ -4290,7 +4293,8 @@ class AgentSessionImpl implements AgentSession {
       // and the first turn after a compaction that may have dropped it.
       const withRules =
         (this.threadFresh && !this.threadContextInjected) || this.deviceRulesDropped;
-      this.deviceRulesDropped = false;
+      // Owed until a turn that carries them returns a result.
+      if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
       const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;

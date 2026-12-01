@@ -3007,7 +3007,8 @@ describe("Webchat API", () => {
         deviceFolder: unknown;
         projectPath: string;
       };
-      expect(listFiles).toHaveBeenCalledWith("mac-1", "~/code/foo");
+      // The device resolves paths against home and expands no `~`.
+      expect(listFiles).toHaveBeenCalledWith("mac-1", "code/foo");
       expect(session.deviceFolder).toEqual(expected);
       expect(session.projectPath).toBe("default");
       expect((await deps.webchatRepo.getSession(session.id))?.deviceFolder).toEqual(expected);

@@ -668,11 +668,24 @@ export class ConciergeService {
         );
       }
     }
+    if (workingFolders !== undefined) {
+      // A change made while the folders were checked, which can wait on a
+      // device, fails this write instead of being overwritten by it.
+      const wrote = await this.deps.webchatRepo.setWorkingFolders(
+        chatId,
+        workingFolders,
+        update.expectedWorkingFolders === undefined ? undefined : settings.workingFolders,
+      );
+      if (wrote === false) {
+        throw new TopicChatSettingsError(
+          "The working folders changed since they were read. Read them again.",
+          "conflict",
+        );
+      }
+    }
+    // Renamed once the folders are written, so a refused save changes nothing.
     if (name !== undefined && name !== settings.name) {
       await this.deps.webchatRepo.updateSessionName(chatId, name);
-    }
-    if (workingFolders !== undefined) {
-      await this.deps.webchatRepo.setWorkingFolders(chatId, workingFolders);
     }
     return {
       name: name ?? settings.name,

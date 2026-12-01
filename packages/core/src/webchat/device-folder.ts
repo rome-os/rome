@@ -34,6 +34,17 @@ export type ResolvedDeviceFolder =
   | { ok: false; code: DeviceFilesErrorCode };
 
 /**
+ * `path` as `fs.list` takes it. The device resolves a path against the home
+ * folder and runs no shell, so a `~` would stay a folder named `~`: `~/code`
+ * goes as `code`, and `~` alone as no path, which lists the home folder.
+ */
+export function homeRelativePath(path: string): string | undefined {
+  if (path === "~") return undefined;
+  if (/^~[\\/]/.test(path)) return path.slice(2) || undefined;
+  return path;
+}
+
+/**
  * Checks that `path` is a folder Rome can use on device `deviceId`: the
  * device is online, lets Rome run actions (a device with remote execution
  * turned off refuses the listing), and lists the folder. Answers the real path
@@ -48,7 +59,7 @@ export async function resolveDeviceFolder(
   // The listing is the only request to the device; the name and platform
   // come from Cloud's list, which probes nothing.
   const [listing, list] = await Promise.all([
-    devices.listFiles(deviceId, path),
+    devices.listFiles(deviceId, homeRelativePath(path)),
     devices.listDevices(),
   ]);
   if (!listing.ok) return listing;

@@ -426,11 +426,17 @@ function setup(
         sessions.delete(id);
       }),
       listProjects: async () => [{ path: "default" }, { path: "rome-oss" }],
-      setWorkingFolders: rs.fn(async (id: string, folders: unknown[]) => {
+      setWorkingFolders: rs.fn(async (id: string, folders: unknown[], ifCurrent?: unknown[]) => {
+        // Writes only while the stored list is still `ifCurrent`, as the real one does.
+        const stored = sessions.get(id)?.workingFolders ?? [];
+        if (ifCurrent !== undefined && JSON.stringify(stored) !== JSON.stringify(ifCurrent)) {
+          return false;
+        }
         sessions.set(id, {
           ...sessions.get(id),
           workingFolders: folders.length > 0 ? [...folders] : null,
         });
+        return true;
       }),
       // The activity's own sources (activity.test.ts covers it).
       onMessageInserted: () => () => {},
@@ -2580,7 +2586,12 @@ describe("Concierge tools", () => {
         name: "Calendar",
         workingFolders: stored,
       });
-      expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(TOPIC_CHAT, stored);
+      // topic_update reads the list from its header, so it sends no precondition.
+      expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(
+        TOPIC_CHAT,
+        stored,
+        undefined,
+      );
       const header = await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false });
       expect(header).toContain('<working_folders chat="topic-1">');
       expect(header).toContain('- Rome project "rome-oss": chat_start project="rome-oss"');
@@ -2646,6 +2657,38 @@ describe("Concierge tools", () => {
           expectedWorkingFolders: [{ kind: "project", path: "rome-oss" }],
         }),
       ).resolves.toMatchObject({ workingFolders: [] });
+    });
+
+    it("refuses a save when the list changes while a device folder is checked, renaming nothing", async () => {
+      const s = setup();
+      const site = { kind: "project", path: "rome-oss" };
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), workingFolders: [site] });
+      s.service.deps.devices = {
+        // topic_update adds a folder while the device answers.
+        listFiles: async () => {
+          s.sessions.set(TOPIC_CHAT, {
+            ...s.sessions.get(TOPIC_CHAT),
+            workingFolders: [site, { kind: "project", path: "default" }],
+          });
+          return {
+            ok: true as const,
+            folder: { path: "/code/x", parent: null, entries: [], truncated: false },
+          };
+        },
+        listDevices: async () => ({ devices: [mac] }),
+      };
+      await expect(
+        s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+          name: "Renamed",
+          workingFolders: [site, { kind: "device", deviceId: "mac-1", path: "/code/x" }],
+          expectedWorkingFolders: [site],
+        }),
+      ).rejects.toMatchObject({ code: "conflict" });
+      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([
+        site,
+        { kind: "project", path: "default" },
+      ]);
+      expect(s.sessions.get(TOPIC_CHAT)?.name).toBe("Calendar");
     });
 
     it("topic_update refuses the main chat, an unknown project and an archived topic chat", async () => {

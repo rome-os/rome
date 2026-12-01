@@ -1885,12 +1885,31 @@ export class WebChatRepository {
     return row?.askingDeviceId ?? null;
   }
 
-  /** Replaces a topic chat's working folders; an empty list stores none. */
-  async setWorkingFolders(id: string, folders: readonly WorkingFolder[]): Promise<void> {
-    await this.db
+  /**
+   * Replaces a topic chat's working folders; an empty list stores none. With
+   * `ifCurrent`, only while the stored list is still that one, as it was
+   * read: the check and the write are one statement, so a change made in
+   * between is never overwritten. Answers whether it wrote.
+   */
+  async setWorkingFolders(
+    id: string,
+    folders: readonly WorkingFolder[],
+    ifCurrent?: readonly WorkingFolder[],
+  ): Promise<boolean> {
+    const current =
+      ifCurrent === undefined
+        ? undefined
+        : ifCurrent.length === 0
+          ? isNull(romeSessions.workingFolders)
+          : // Stored as JSON.stringify writes it, and a list read back
+            // stringifies to the same text.
+            sql`${romeSessions.workingFolders} = ${JSON.stringify(ifCurrent)}`;
+    const rows = await this.db
       .update(romeSessions)
       .set({ workingFolders: folders.length > 0 ? [...folders] : null })
-      .where(eq(romeSessions.id, id));
+      .where(and(eq(romeSessions.id, id), current))
+      .returning({ id: romeSessions.id });
+    return rows.length > 0;
   }
 
   /** Keeps the device a task chat's live reads ask; null asks none in particular. */
