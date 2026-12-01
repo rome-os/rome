@@ -24,10 +24,12 @@ import { http, HttpResponse } from "msw";
 import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatsResponse,
+  type ConciergeChatStartRequest,
   type ConciergeChatWorkResponse,
   type TopicChatSettings,
   type TopicChatSettingsUpdate,
   type WorkingFolder,
+  type WorkingFolderInput,
 } from "@rome/api-types/concierge";
 import type { Capability } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
@@ -1347,6 +1349,20 @@ const topicWorkingFolders: Record<string, WorkingFolder[]> = {
   "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
 };
 
+/** Working folders as a client sends them, stored with their device's name. */
+function storedFolders(folders: WorkingFolderInput[]): WorkingFolder[] {
+  return folders.map((folder) =>
+    folder.kind === "project"
+      ? folder
+      : {
+          ...folder,
+          deviceName:
+            pickerDevices.find((device) => device.id === folder.deviceId)?.name ?? folder.deviceId,
+          platform: null,
+        },
+  );
+}
+
 const messageText = (message: ChatMessage): string =>
   (JSON.parse(message.content) as TranscriptPart[])
     .flatMap((b) => (b.type === "text" ? [b.content] : []))
@@ -1751,10 +1767,14 @@ export const handlers = [
     } satisfies ConciergeChatsResponse),
   ),
   http.post("/api/concierge/chats", async ({ request }) => {
-    const body = (await request.json().catch(() => ({}))) as { name?: string };
+    const body = (await request.json().catch(() => ({}))) as ConciergeChatStartRequest;
     const id = `mock-topic-${chatSessions.length + 1}`;
     transcripts[id] = [];
     chatSessions.push(session(id, body.name?.trim() ?? "", "default", CONCIERGE_AGENT_ID));
+    // The working folders its blank page picked, stored as Settings stores them.
+    if (body.workingFolders?.length) {
+      topicWorkingFolders[id] = storedFolders(body.workingFolders);
+    }
     return HttpResponse.json(
       { id, name: body.name?.trim() ?? "", main: false, unread: 0 },
       {
@@ -1781,17 +1801,7 @@ export const handlers = [
     const body = (await request.json()) as TopicChatSettingsUpdate;
     if (body.name) chat.name = body.name;
     if (body.workingFolders) {
-      topicWorkingFolders[chat.id] = body.workingFolders.map((folder) =>
-        folder.kind === "project"
-          ? folder
-          : {
-              ...folder,
-              deviceName:
-                pickerDevices.find((device) => device.id === folder.deviceId)?.name ??
-                folder.deviceId,
-              platform: null,
-            },
-      );
+      topicWorkingFolders[chat.id] = storedFolders(body.workingFolders);
     }
     return HttpResponse.json({
       name: chat.name,
