@@ -1,6 +1,6 @@
 # Binding an official app installation to a Rome
 
-A Rome **official app** is one app that Rome Cloud runs for every Rome on one platform, such as Rome's Slack app or Rome's Discord bot. An **installation** is one install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud **binds** each installation to the one Rome it answers. This note is the security argument for that binding: the parties, what each one proves, the attackers, and which step stops each attack. The rule itself is in [Connections](connections.md#chosen).
+A Rome **official app** is one app that Rome Cloud runs for every Rome on one platform, such as Rome's Slack app or Rome's Discord bot. An **installation** is one install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud **binds** each installation to the one Rome it answers. This note is the rule for that binding and its security argument: the parties, what each one proves, the attackers, and which step stops each attack.
 
 ## Property
 

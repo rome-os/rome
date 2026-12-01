@@ -61,10 +61,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 - **A connection has one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Working or broken is always about that one grant.
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
-- **Rome Cloud binds an installation to a Rome only when three answers agree.** The platform's approve screen does not say which Rome gets the installation, so each answer comes from the one who can give it. The security argument, with the attackers and the step that stops each one, is in [Binding an official app installation to a Rome](official-app-installations.md).
-  1. The platform says that the person may install the app into that place. Its approve screen offers only those places.
-  2. The Rome says that the person may connect it. It names the person who pressed Connect, by the Rome Cloud account they signed in to this Rome with, when it asks Rome Cloud for the link. Rome Cloud carries the Rome and the person in the OAuth `state`, signed by Rome Cloud and good for 10 minutes. When the platform sends the browser back, Rome Cloud requires that it is signed in as that person.
-  3. The person says that they chose this Rome. Rome Cloud shows a screen that names the Rome and its owner by the email address in Rome Cloud's own record, and the person presses Connect. Rome Cloud skips this screen only when the signed-in account is the Rome's owner in Rome Cloud's own record. What the Rome says never makes someone its owner.
+- **Rome Cloud binds an official app installation to a Rome only as [Binding an official app installation to a Rome](official-app-installations.md) says.**
 
 ### Decided against
 
@@ -72,7 +69,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in, and a sign-in gives Rome no access that the guardian asked it to hold.
 - **A connection working out whom a message addresses.** Each connection did it its own way, and one message heard by two of Rome's accounts carried one answer for both.
 - **The device id as the identity of an app install.** A device id changes at every sign-in, so everything kept for an install would start again at each sign-in.
-- **A member binding an installation because Rome Cloud finds them on its copy of the Rome's member list.** The copy lags the Rome while a sync is in flight, and for as long as a failed sync stays unfixed, so a removed member could keep connecting. No sign-in path trusts that copy. Step 2 asks the Rome itself when the person presses Connect.
+- **A member binding an installation because Rome Cloud finds them on its copy of the Rome's member list.** The copy lags the Rome while a sync is in flight, and for as long as a failed sync stays unfixed, so a removed member could keep connecting. No sign-in path trusts that copy. The Rome itself names the person when they press Connect.
 
 ### Accepted limits
 
@@ -80,5 +77,5 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A write to a device is lost when the device cannot be reached.** It is not kept for later. The agent says so, and the guardian asks again.
 - **Rome learns that a device is offline only when an agent asks it.**
 - **A Discord bot cannot show a private message inside a chat, except in answer to a command.** It sends a direct message to the account.
-- **A person who presses Connect on Rome Cloud's screen without reading it can give a place to a stranger's Rome.** The stranger's Rome can name anyone in step 2, and only the screen stops it.
+- **A person who presses Connect on Rome Cloud's screen without reading it can give a place to a stranger's Rome.** The stranger's Rome can name anyone as the person who pressed Connect, and only the screen stops it.
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
