@@ -132,14 +132,16 @@ struct ActivityEndButton: View {
 
 /// The time since `since`, which the system counts up each second, with no
 /// update from the app. Minutes go past 59 rather than an hour showing, so it
-/// keeps the width of "00:00", which it takes: timer text otherwise takes all
-/// the width it is offered, and would push the Dynamic Island wide.
+/// keeps the width of "000:00", room for conversations of 100 minutes or more,
+/// which it takes: timer text otherwise takes all the width it is offered, and
+/// would push the Dynamic Island wide. An archived view never lays out again
+/// as the time grows, so the width has to fit the longest it will show.
 struct ElapsedTime: View {
     var since: Date
     var alignment: HorizontalAlignment
 
     var body: some View {
-        Text(verbatim: "00:00")
+        Text(verbatim: "000:00")
             .monospacedDigit()
             .hidden()
             .overlay(alignment: Alignment(horizontal: alignment, vertical: .center)) {
