@@ -612,15 +612,14 @@ export async function sweepCheckouts(
 ): Promise<SweepReport> {
   const checkouts = await readCheckouts(options.root);
   const repos = repoMapOf(checkouts);
-  // One walk for the sweep: a borrower that appears during it would be a
-  // repository created in the last few minutes, and a candidate has been
-  // untouched for days.
-  if (options.borrowed === undefined) {
-    options = { ...options, borrowed: await findBorrowedObjects(options.root) };
-  }
+  // One walk for the first pass instead of one per checkout. Removals walk
+  // again after the review, which can take minutes.
+  const walk = async () =>
+    options.borrowed === undefined ? await findBorrowedObjects(options.root) : options.borrowed;
   const candidates: Candidate[] = [];
+  const firstPass = { ...options, borrowed: await walk() };
   for (const checkout of checkouts) {
-    const assessment = await assessCheckout(checkout, checkouts, options);
+    const assessment = await assessCheckout(checkout, checkouts, firstPass);
     if (!assessment.removable) continue;
     const { path, origin, branch } = checkout;
     candidates.push({ path, origin, branch, lastChangedAt: assessment.lastChangedAt });
@@ -637,13 +636,16 @@ export async function sweepCheckouts(
 
   const removed: SweepReport["removed"] = [];
   const vetoed: SweepReport["vetoed"] = [];
+  // A clone created during the review may borrow a candidate's objects, and
+  // creating it does not touch the candidate, so the quiet-days rule misses it.
+  const removal = { ...options, borrowed: reviewFailed ? null : await walk() };
   for (const candidate of reviewFailed ? [] : candidates) {
     const reason = keep.get(candidate.path);
     if (reason !== undefined) {
       vetoed.push({ path: candidate.path, reason });
       continue;
     }
-    const result = await removeCheckout(candidate.path, options, repos).catch(() => null);
+    const result = await removeCheckout(candidate.path, removal, repos).catch(() => null);
     if (result?.removed) removed.push({ path: candidate.path, freedBytes: result.freedBytes });
   }
   let disk = await readDisk(options.root);

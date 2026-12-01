@@ -355,6 +355,24 @@ describe("sweepCheckouts", () => {
     expect(asked).toBe(false);
   });
 
+  it("keeps a clone that something started borrowing from during the review", async () => {
+    clone("proj/x");
+    clone("proj/y");
+    let first = "";
+    const report = await sweepCheckouts(options, {
+      prune: async () => [],
+      readDisk: disk(50),
+      review: async (candidates) => {
+        // The first one tried for removal gets a borrower while the review runs.
+        first = candidates[0]?.path as string;
+        git(base, "clone", "-q", "--shared", first, join(root, "proj/node_modules/late"));
+        return new Map();
+      },
+    });
+    expect(report.removed.map((entry) => entry.path)).not.toContain(first);
+    expect(existsSync(first)).toBe(true);
+  });
+
   it("prunes package caches only while the disk stays low", async () => {
     let pruned = 0;
     const prune = async () => {
