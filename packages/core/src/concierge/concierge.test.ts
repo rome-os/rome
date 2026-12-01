@@ -1365,6 +1365,16 @@ describe("Concierge tools", () => {
     ]);
   });
 
+  it("say refuses a picture at an address the asset store never gave, and posts nothing", async () => {
+    const s = setup();
+    const result = (await s.tool("say", {
+      text: "Here:\n\n![shot](/api/assets/pr2934-1-picker.png)",
+    })) as { isError?: boolean; content: { text: string }[] };
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("core:show_file");
+    expect(s.messages.get(CONCIERGE_CHAT) ?? []).toEqual([]);
+  });
+
   it("sends a message repeated word for word in one turn once, so the phone rings once", async () => {
     const s = setup();
     const idOf = (result: unknown) =>
