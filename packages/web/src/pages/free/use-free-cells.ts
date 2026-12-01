@@ -511,7 +511,28 @@ export function placeWidgetsIfSessionActive(
     snapshot.find(
       (p) => p.type === last.type && (last.type !== "app" || p.targetId === last.appId),
     );
-  if (!placed) return true;
+  if (placed) showPlaced(placed, chatFirst);
+  return true;
+}
+
+/**
+ * Shows app `appId`'s tab while `sessionId` is the active session, as an app
+ * chat opens with its app beside it (docs/domains/chats.md#app-chat). A tab
+ * the chat has keeps the page it was on; a chat without one gets it.
+ */
+export function showAppIfSessionActive(
+  sessionId: string,
+  appId: string,
+  { chatFirst = false }: { chatFirst?: boolean } = {},
+): void {
+  if (activeSessionId !== sessionId) return;
+  const existing = snapshot.find((p) => p.type === "app" && p.targetId === appId);
+  if (existing) showPlaced(existing, chatFirst);
+  else placeWidgetsIfSessionActive(sessionId, [{ type: "app", appId }], { chatFirst });
+}
+
+/** Selects tab `placed`, or, `chatFirst`, marks it unread behind the collapsed pane. */
+function showPlaced(placed: WidgetPlacement, chatFirst: boolean): void {
   if (chatFirst) {
     saveToolView({
       activeId: placed.id,
@@ -522,7 +543,6 @@ export function placeWidgetsIfSessionActive(
   } else {
     selectTool(placed.id);
   }
-  return true;
 }
 
 function paramsEqual(

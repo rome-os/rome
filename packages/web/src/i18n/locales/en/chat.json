@@ -1005,5 +1005,8 @@
     "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "Remove “{{decision}}”"
+  },
+  "appChat": {
+    "newChat": "New chat with {{name}}"
   }
 }

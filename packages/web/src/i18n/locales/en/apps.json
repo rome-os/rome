@@ -84,7 +84,7 @@
     "updateBanner": "Version {{version}} is available.",
     "enabledTitle": "Enabled",
     "enabledHint": "When off, the app is hidden and its agents, actions, and hooks stop running.",
-    "chatHint": "Opens a chat in this app's source project.",
+    "chatHint": "Opens this app's chat, with the app beside it.",
     "publishTitle": "Publish to App Store",
     "publishHint": "Publishes v{{version}} to the Rome App Store.",
     "publishHintListed": "Publishes v{{version}} to the Rome App Store. Latest published: v{{storeVersion}}.",
@@ -290,5 +290,15 @@
     "signingIn": "Opening Rome Cloud...",
     "startFailed": "Could not start Rome Cloud sign-in.",
     "networkFailed": "Network error while starting Rome Cloud sign-in."
+  },
+  "appChat": {
+    "placeholder": "Message {{name}}",
+    "expand": "Message {{name}}",
+    "minimize": "Minimize",
+    "newChat": "New chat",
+    "untitled": "Untitled",
+    "chats": "Chats",
+    "chooseChat": "Send to {{name}}",
+    "send": "Send"
   }
 }

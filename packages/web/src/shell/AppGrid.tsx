@@ -19,7 +19,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import type { AppOrigin, InstalledAppCard } from "@rome/api-types/apps";
 import {
   ContextMenu,
@@ -34,6 +34,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useChatListModeForShell, useLastOrdinaryChatId } from "@/hooks/use-chat-list-mode";
 import { useChatSessionMayExist } from "@/hooks/use-chat-sessions";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
+import { useOpenAppChat } from "@/lib/app-chat";
 import { railChatHref } from "@/lib/chat-list-mode";
 import { addAppToDesktop } from "@/lib/add-to-desktop";
 import { desktopApps, isElectronShell } from "@/lib/electron-shell";
@@ -45,7 +46,6 @@ import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
 import { useRecentApps } from "@/hooks/use-recent-apps";
 import { chatSearchShortcutForPlatform } from "@/lib/chat-search-shortcut";
 import { isHiddenInLauncher } from "@/lib/chat-helpers";
-import { isChatPath } from "@/lib/chat-session";
 import { APP_NAV, type BuiltinNavEntry } from "./builtin-nav";
 import { RailAppIcon, RailLabel, RecentAppsRail, railDotClass } from "./RecentAppsRail";
 import {
@@ -88,7 +88,6 @@ interface CachedApp {
   status: string;
   origin?: AppOrigin;
   installedAt?: string | null;
-  projectPath?: string | null;
 }
 
 type RailApp = (InstalledAppCard | CachedApp) & { href: string };
@@ -162,7 +161,6 @@ function writeLocalApps(apps: InstalledAppCard[]): void {
     status: a.status,
     origin: a.origin,
     installedAt: a.installedAt ?? null,
-    projectPath: a.projectPath,
   }));
   writeStoredJson(APPS_CACHE_KEY, cached);
 }
@@ -197,7 +195,6 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
   const { t } = useTranslation("common");
   const { t: tApps } = useTranslation("apps");
   const location = useLocation();
-  const navigate = useNavigate();
   const [pins, setPins] = useState<PinnedEntry[]>(() =>
     normalizeSidebarPins(readLocalPins() ?? DEFAULT_SIDEBAR_PINS),
   );
@@ -291,25 +288,7 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
     [invalidateSettings],
   );
 
-  const openAppInSplitView = useCallback(
-    (app: InstalledAppCard | CachedApp) => {
-      const currentChat = isChatPath(location.pathname);
-      const destination = currentChat
-        ? `${location.pathname}${location.search}${location.hash}`
-        : "/chat";
-      // Outside a chat, Chat with app starts a new one in the app's source
-      // folder, as the app actions menu does. Inside a chat, the app joins the
-      // conversation and the chat keeps its folder.
-      const projectPath = currentChat && location.pathname !== "/chat" ? null : app.projectPath;
-      navigate(destination, {
-        state: {
-          widgets: [{ type: "app", appId: app.id }],
-          ...(projectPath ? { projectPath } : {}),
-        },
-      });
-    },
-    [location.hash, location.pathname, location.search, navigate],
-  );
+  const openAppChat = useOpenAppChat();
 
   // A plain click on a sidebar row already opens it in place, so the menu's
   // open is the one a click cannot do: a new tab — wherever there are tabs.
@@ -378,7 +357,7 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
           {renderOpenMenuItem(app.href, onSelect)}
           <ContextMenuItem
             onSelect={() => {
-              openAppInSplitView(app);
+              openAppChat(app.id);
               onSelect?.();
             }}
           >

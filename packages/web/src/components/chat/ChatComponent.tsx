@@ -23,6 +23,7 @@ import {
 } from "@/lib/chat-draft-storage";
 import { readChatListMode, readLastConciergeChatId } from "@/lib/chat-list-mode";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
+import type { AppChatState } from "@/lib/app-chat";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { useSettings } from "@/hooks/use-settings";
 import {
@@ -165,6 +166,16 @@ export function ChatComponent({
   );
   // While the first send starts the chat, the folders it sends are fixed.
   const [startingTopic, setStartingTopic] = useState(false);
+  // An app chat (docs/domains/chats.md#app-chat): a listed topic chat with an
+  // app, or a blank topic chat opened for one, which its first send creates
+  // with that app.
+  const draftAppId = wantsTopicDraft
+    ? (location.state as AppChatState | null)?.appChat || undefined
+    : undefined;
+  const [createdAppId, setCreatedAppId] = useState<string | undefined>(undefined);
+  const appId =
+    conciergeChats.find((chat) => chat.id === sessionId)?.appId ??
+    (topicDraft ? (draftAppId ?? createdAppId) : undefined);
   const surfaceKey = !sessionId || sessionId === createdSessionId ? `draft-${draftKey}` : sessionId;
   // Queued before the host's own update, so the render that receives the new
   // sessionId already knows this surface created it and keeps the key.
@@ -201,6 +212,8 @@ export function ChatComponent({
       "agentMention",
       "agentName",
       "widgets",
+      // Sent by the effect below; never carried on, so it is sent once.
+      "appChatSend",
     ];
     if (!prefillKeys.some((key) => key in state)) return;
     for (const key of prefillKeys) delete state[key];
@@ -334,7 +347,11 @@ export function ChatComponent({
             ? { kind: "project", path: folder.path }
             : { kind: "device", deviceId: folder.deviceId, path: folder.path },
         ),
+        draftAppId,
       );
+      // The history state that named the app is gone once the chat's address
+      // replaces the draft's, so the new chat keeps it until the list has it.
+      setCreatedAppId(draftAppId);
       // The chat holds what the draft held. A part changed while the chat was
       // made, as by a newer topic draft, stays.
       if (handed) clearUnchangedChatDraft(NEW_TOPIC_DRAFT, handed);
@@ -343,7 +360,25 @@ export function ChatComponent({
     } finally {
       setStartingTopic(false);
     }
-  }, [queryClient, draftFolders]);
+  }, [queryClient, draftFolders, draftAppId]);
+
+  // A message sent from an app's page (`appChatSend`) is sent here once the
+  // chat opens, then dropped from history, so a reload or Back does not send
+  // it again.
+  const appChatSend = (location.state as AppChatState | null)?.appChatSend;
+  // The history entry it came with, so an effect run twice before the entry
+  // is replaced (React's development double run) sends it once.
+  const appChatSentFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!appChatSend || appChatSentFor.current === location.key) return;
+    appChatSentFor.current = location.key;
+    const { appChatSend: _sent, ...rest } = (location.state ?? {}) as AppChatState;
+    navigate(location.pathname + location.search, {
+      replace: true,
+      state: Object.keys(rest).length ? rest : null,
+    });
+    composerRef.current?.submit(appChatSend);
+  }, [appChatSend, location.key, location.pathname, location.search, location.state, navigate]);
   const recoverMissingSession = useCallback(
     async (missingSessionId: string) => {
       try {
@@ -377,6 +412,7 @@ export function ChatComponent({
         variant={isConcierge ? "concierge" : "default"}
         conciergeMainChatId={concierge.chatId ?? CONCIERGE_CHAT_ID}
         conciergeName={conciergeName}
+        appChatId={isConcierge ? appId : undefined}
         startSession={topicDraft ? startTopicChat : undefined}
         draftFolders={
           topicDraft ? (

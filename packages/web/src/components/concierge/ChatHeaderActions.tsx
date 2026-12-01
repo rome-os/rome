@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ListChecks, MoreHorizontal } from "lucide-react";
+import { ListChecks, MoreHorizontal, SquarePen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { dropdownMenuItemVariants } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -39,16 +39,20 @@ export interface HeaderMenu {
 /**
  * The right of a chat's header: one capsule holding Tasks and ⋯. Tasks opens
  * the chat's task list in the side pane, with a dot while a task needs the
- * guardian; a chat with no task list has ⋯ alone, a round button. Floating,
- * the capsule takes the header's translucent surface; in the Mac app's title
- * bar the buttons are any window's.
+ * guardian; a chat with no task list has ⋯ alone, a round button. An app chat
+ * leads with a button that starts another chat with its app. Floating, the
+ * capsule takes the header's translucent surface; in the Mac app's title bar
+ * the buttons are any window's.
  */
 export function ChatHeaderActions({
   tasks,
+  newAppChat,
   menu,
   floating,
 }: {
   tasks?: { needsYou: boolean; open: () => void };
+  /** An app chat's "New chat with <app>". */
+  newAppChat?: { label: string; open: () => void };
   menu: HeaderMenu;
   floating: boolean;
 }) {
@@ -62,6 +66,19 @@ export function ChatHeaderActions({
       data-chat-header-actions
       className={cn("flex items-center", floating && cn("rounded-full", FLOATING_SURFACE))}
     >
+      {newAppChat ? (
+        <>
+          <IconButton
+            size={size}
+            label={newAppChat.label}
+            data-chat-header-new-app-chat
+            className={button}
+            onClick={newAppChat.open}
+            icon={<SquarePen />}
+          />
+          <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+        </>
+      ) : null}
       {tasks ? (
         <>
           <IconButton

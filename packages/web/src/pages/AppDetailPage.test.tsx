@@ -435,7 +435,9 @@ describe("AppDetailPage manage section", () => {
         installedCard({
           id: "weather",
           displayName: "Weather",
-          projectPath: "apps/weather",
+          // Chat with app is offered for an app with a page.
+          hasFrontend: true,
+          href: "/apps/weather",
           canManagePublicAccess: true,
         }),
       ],

@@ -224,12 +224,17 @@ export function useConciergeChatWork(chatId: string, enabled: boolean) {
 
 /**
  * Starts an untitled topic chat, which its first message names, with the
- * working folders its blank page picked, and answers it.
+ * working folders its blank page picked, and answers it: an app chat with
+ * `appId` when given (docs/domains/chats.md#app-chat).
  */
 export async function startConciergeTopicChat(
   workingFolders: WorkingFolderInput[] = [],
+  appId?: string,
 ): Promise<ConciergeChatDto> {
-  const body: ConciergeChatStartRequest = workingFolders.length > 0 ? { workingFolders } : {};
+  const body: ConciergeChatStartRequest = {
+    ...(workingFolders.length > 0 ? { workingFolders } : {}),
+    ...(appId ? { appId } : {}),
+  };
   return fetchJson<ConciergeChatDto>("/api/concierge/chats", {
     method: "POST",
     json: body,
