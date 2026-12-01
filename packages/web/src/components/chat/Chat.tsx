@@ -2984,6 +2984,8 @@ export function Chat({
     <>
       <ConciergeEmptyState
         onStart={(prompt) => composerRef.current?.insertText(prompt)}
+        // Only the main chat offers suggestions; a topic chat's draft holds its folders there.
+        suggestions={isMainChat}
         folders={mainSessionId ? undefined : draftFolders}
       />
       {pinnedHint ? <div className="px-3 md:px-6">{pinnedHint}</div> : null}
