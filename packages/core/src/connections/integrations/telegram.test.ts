@@ -184,6 +184,16 @@ describe("telegram descriptor shape", () => {
     expect(desc.capabilities.watcher).toBeUndefined();
   });
 
+  it("declares Telegram's text limit on its talker", () => {
+    const desc = makeTelegramDescriptor({ createBot: new FaultBotFactory(true).createBot });
+    const talker = desc.capabilities.talker!.build(validCred(), {
+      connectionId: "telegram-test",
+      persist: async () => {},
+      registerIngress: () => () => {},
+    });
+    expect(talker.textLimit).toBe(4096);
+  });
+
   it("exposes an awaitable stop() and forwards saveIncomingAttachments", () => {
     const factory = new FaultBotFactory(true);
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });

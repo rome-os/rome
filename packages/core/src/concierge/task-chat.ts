@@ -3,7 +3,8 @@
 
 import type { ChatId } from "@rome-os/app-runtime";
 import { sql } from "drizzle-orm";
-import { type AgentCardPart, agentCardIn } from "../chats/agent-card.js";
+import { type AgentCardPart, agentCardIn, SHOW_CARD_TOOL } from "../chats/agent-card.js";
+import { bareTool } from "../lib/tool-name.js";
 import { messageContentText } from "../chats/history/messages-agent.js";
 import type { SaidMessage as StoredLine } from "../chats/storage/message.js";
 import { MessageRepository as ChatLines } from "../chats/storage/message-repository.js";
@@ -65,10 +66,13 @@ export interface FinalAnswer {
 /** The final answer of a task chat, or null for none yet. Turns are told
  *  apart by the turn that said each message, never by where a prompt sits:
  *  a defer wake-up or an approval's resumption answers with no prompt of its
- *  own, and a card-only turn has no text to stop at. */
+ *  own, and a card-only turn has no text to stop at. With `ownText`, a
+ *  message whose text is only its widgets' lines, such as an approval's
+ *  preview, answers nothing. */
 export async function finalAnswer(
   messages: Pick<MessageRepository, "recent" | "before">,
   place: Place,
+  { ownText = false }: { ownText?: boolean } = {},
 ): Promise<FinalAnswer | null> {
   let turn: string | undefined;
   let answer: SaidMessage | undefined;
@@ -79,6 +83,7 @@ export async function finalAnswer(
     // Newest message first.
     for (const message of [...page.messages].reverse()) {
       if (message.direction !== "fromRome" || (!message.card && !hasText(message))) continue;
+      if (ownText && !message.card && message.widgetLinesOnly) continue;
       if (answer || cards.length > 0) {
         // Only the latest answering turn counts.
         if (!turn || message.turnId !== turn) return found();
@@ -92,6 +97,34 @@ export async function finalAnswer(
     if (!page.older) return answer || cards.length > 0 ? found() : null;
     page = await messages.before(place, page.older, MAX_READ_LIMIT, DASHBOARD);
   }
+}
+
+/**
+ * The answer a task chat's turn wrote, read from the turn's trace events: its
+ * main agent's text after its last tool call other than `show_card`, oldest
+ * first, narration included. A body the agent wrote before it showed a card
+ * is narration to the stored messages, since a tool call followed it, but it
+ * is the answer. Null when the trace holds no such text.
+ */
+export function answerTextIn(trace: readonly unknown[]): string | null {
+  let texts: string[] = [];
+  for (const event of trace) {
+    if (typeof event !== "object" || event === null) continue;
+    const { type, agent, tool, content } = event as {
+      type?: unknown;
+      agent?: unknown;
+      tool?: unknown;
+      content?: unknown;
+    };
+    // A subagent's events are its own work, not the answer.
+    if (agent !== undefined && agent !== "main") continue;
+    if (type === "tool_use" && typeof tool === "string" && bareTool(tool) !== SHOW_CARD_TOOL) {
+      texts = [];
+    } else if (type === "text" && typeof content === "string" && content.trim() !== "") {
+      texts.push(content);
+    }
+  }
+  return texts.length > 0 ? texts.join("\n\n") : null;
 }
 
 /** What Concierge reads of the chats it works in: their messages, and the
@@ -158,18 +191,42 @@ export function chatsTaskChatMessages(db: DrizzleDb): TaskChatMessages {
  *  agents said; any other line from Rome is the task's. */
 function saidIn(place: Place, line: StoredLine, link: TurnLink | undefined): SaidMessage {
   const card = agentCardOf(line.parts);
+  const text = messageContentText(line.parts) ?? "";
   return {
     id: line.key,
     direction: link?.role === "prompt" ? "toRome" : line.direction,
     place,
     ...(line.saidBy && !line.saidBy.agent ? { saidBy: { account: line.saidBy.account } } : {}),
     ...(line.senderName === undefined ? {} : { senderName: line.senderName }),
-    body: { text: messageContentText(line.parts) ?? "" },
+    body: { text },
     at: line.at,
     ...(line.chatThread === undefined ? {} : { chatThread: line.chatThread }),
     ...(card ? { card } : {}),
+    ...(text.trim() !== "" && !hasOwnText(line.parts) ? { widgetLinesOnly: true as const } : {}),
     ...(link?.turnId ? { turnId: link.turnId } : {}),
   };
+}
+
+/** Whether a stored line's parts say text of their own, beside any widget's
+ *  line: a text part that is no narration. */
+function hasOwnText(parts: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(parts);
+    return (
+      Array.isArray(parsed) &&
+      parsed.some((part: unknown) => {
+        const { type, content, turnPhase } = (part ?? {}) as Record<string, unknown>;
+        return (
+          type === "text" &&
+          typeof content === "string" &&
+          content.trim() !== "" &&
+          turnPhase !== "commentary"
+        );
+      })
+    );
+  } catch {
+    return false;
+  }
 }
 
 function agentCardOf(parts: string): AgentCardPart | undefined {

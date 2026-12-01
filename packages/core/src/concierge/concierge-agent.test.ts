@@ -129,7 +129,8 @@ describe("the Concierge agent", () => {
     expect(section("## Form")).toContain(
       "A code, password, token or other secret goes in `say` with `private: true`, never on a card",
     );
-    expect(prompt.match(/`private: true`/g)).toHaveLength(1);
+    // The other is a forwarded answer that holds a secret.
+    expect(prompt.match(/`private: true`/g)).toHaveLength(2);
   });
 
   it("makes recurring work a scheduled task, never a routine posting into this chat", () => {
@@ -191,13 +192,24 @@ describe("the Concierge agent", () => {
       "- Content (a plan, an itinerary, a table, a comparison, a report, a draft, an explanation): `answer_forward` with the task's `chat_id`, and nothing else.",
     );
     expect(results).toContain(
-      "When `answer_forward` or `card_forward` refuses, tell the result in ONE `say` written from the `conclusion:`",
+      "When it or `card_forward` refuses for any other reason, tell the result in ONE `say` written from the `conclusion:`",
     );
     const fullText = line(
       "- When the guardian, in a message this turn, asked for a task's full text",
     );
     expect(fullText).toContain("send it with `answer_forward`");
-    expect(fullText).toContain("Only when it refuses, `chat_read` the answer");
+    expect(fullText).toContain(
+      "Only when it refuses because the task has no answer with text, `chat_read` the answer",
+    );
+    expect(fullText).toContain(
+      "When it refuses because the answer is longer than a message here holds, tell them the result from the conclusion, never in a long `say`",
+    );
+    expect(results).toContain(
+      "When `answer_forward` refuses because the conclusion has nothing to report, send nothing.",
+    );
+    expect(results).toContain(
+      "- Content whose conclusion says it holds a secret (a code, password or token): `answer_forward` with `private: true`. In a chat on a connection, tell the result from the `conclusion:` only.",
+    );
   });
 
   it("forwards a task's card with card_forward, alone, and never composes a card from a result", () => {

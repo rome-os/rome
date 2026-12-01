@@ -20,6 +20,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MessagePage } from "../chats/message-repository.js";
 import { agentCardIn } from "../chats/agent-card.js";
+import { widgetText } from "../chats/widget-text.js";
+import type { MessagePart } from "@rome-os/app-runtime";
 import type { SaidMessage } from "../chats/message.js";
 import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
@@ -135,13 +137,20 @@ function pageOf(rows: Row[], place: Place, end: number, limit: number): MessageP
   const messages: SaidMessage[] = rows.slice(start, end).map((row, index) => {
     // As Chats reads it: a card's plain-text line is its message's text.
     const card = agentCardIn(JSON.parse(row.content) as unknown[]);
+    // Any other widget's line is the text of a message that says none itself.
+    const own = textOf(row.content);
+    const widgetLines = (JSON.parse(row.content) as MessagePart[])
+      .flatMap((part) => widgetText(part) ?? [])
+      .join("\n");
+    const widgetsOnly = !card && own.trim() === "" && widgetLines !== "";
     return {
       id: row.id ?? `row-${start + index}`,
       direction: row.role === "assistant" ? "fromRome" : "toRome",
       place,
-      body: { text: card ? card.text : textOf(row.content) },
+      body: { text: card ? card.text : widgetsOnly ? widgetLines : own },
       at: new Date(Date.UTC(2026, 9, 29, 0, 0, start + index)),
       ...(card ? { card } : {}),
+      ...(widgetsOnly ? { widgetLinesOnly: true as const } : {}),
       ...(row.turnId ? { turnId: row.turnId } : {}),
       ...(row.senderName ? { senderName: row.senderName } : {}),
       ...(row.senderId ? { saidBy: { account: { platform: "webchat", id: row.senderId } } } : {}),
@@ -257,6 +266,8 @@ function setup(
     widgets: "card" as WidgetDrawing,
   };
   const messages = new Map<string, Row[]>();
+  /** Each turn's trace events, by `chat:turn`. */
+  const traces = new Map<string, unknown[]>();
   /** Every input posted to a task chat, by id, in order. */
   const posted: string[] = [];
   /** What the next send answers when it is refused. */
@@ -418,6 +429,10 @@ function setup(
       // The activity's own sources (activity.test.ts covers it).
       onMessageInserted: () => () => {},
       awaitingGuardianSince: async () => new Map<string, number>(),
+      getTraceContentByTurn: async (chatId: string, turnId: string) => {
+        const trace = traces.get(`${chatId}:${turnId}`);
+        return trace ? { id: `trace-${turnId}`, content: JSON.stringify(trace) } : null;
+      },
       openWaitsOf: async () => new Map(),
       widgetMessage: async (id: string) => {
         for (const [chatId, rows] of messages) {
@@ -721,6 +736,7 @@ function setup(
     chats,
     send,
     messages,
+    traces,
     backendTurns,
     order,
     context,
@@ -1194,6 +1210,8 @@ describe("Concierge tools", () => {
           turnId: "task-turn-1",
           content: textContent(answer),
         });
+        // Its turn has ended.
+        s.chats.activeTurns = () => [];
         return task.chatId;
       };
 
@@ -1234,6 +1252,44 @@ describe("Concierge tools", () => {
         expect(result.isError).toBe(true);
         expect(result.content[0]!.text).toContain("at most 20");
         expect(result.content[0]!.text).toContain("tell the result from the conclusion");
+        expect(said).toHaveLength(before);
+      });
+
+      it("sends a long answer where the platform takes any length", async () => {
+        const s = setup();
+        const chatId = await connectionChat(s);
+        const said: Array<{ text: string }> = [];
+        s.deps.sayInChat = async (_chat, message) => {
+          said.push(message);
+          return "1";
+        };
+        // Slack's talker splits a long message itself and declares no limit.
+        s.deps.textLimitIn = () => undefined;
+        s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
+        const long = "row\n".repeat(3000).trim();
+        const task = await started(s, chatId, concluded("Gist.", long));
+        const result = await run(there(s, chatId), s, "answer_forward", { chatId: task });
+        expect(result.isError).toBeFalsy();
+        expect(said.at(-1)?.text).toBe(long);
+      });
+
+      it("refuses private there, and sends nothing", async () => {
+        const s = setup();
+        const chatId = await connectionChat(s);
+        const said: unknown[] = [];
+        s.deps.sayInChat = async (_chat, message) => {
+          said.push(message);
+          return "1";
+        };
+        s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
+        const task = await started(s, chatId, concluded("Gist.", "Your code is 7291."));
+        const before = said.length;
+        const result = await run(there(s, chatId), s, "answer_forward", {
+          chatId: task,
+          private: true,
+        });
+        expect(result.isError).toBe(true);
+        expect(result.content[0]!.text).toContain("This chat has no private messages");
         expect(said).toHaveLength(before);
       });
     });
@@ -2910,6 +2966,8 @@ describe("Concierge tools", () => {
       const s = setup();
       await s.tool("chat_start", { title: "Trip", brief: "Plan a trip" });
       s.messages.get("task-1")?.push(...rows);
+      // Its turn has ended.
+      s.chats.activeTurns = () => [];
       return s;
     };
     const said = (s: ReturnType<typeof setup>, id: string) =>
@@ -3027,6 +3085,86 @@ describe("Concierge tools", () => {
       }
     });
 
+    it("forwards a body written before show_card, read from the turn's trace", async () => {
+      const s = await withRows(
+        narration("I'll look up the trains."),
+        narration(TABLE),
+        cardRow("card-1", "Total ¥2,870 of ¥3,000."),
+        answerRow(`${CONCLUSION_OPEN}\nA plan for ¥2,870.\n${CONCLUSION_CLOSE}`),
+      );
+      s.traces.set("task-1:task-turn-1", [
+        { type: "text", content: "I'll look up the trains.", turnPhase: "commentary" },
+        { type: "tool_use", tool: "WebSearch", input: {} },
+        { type: "tool_result", tool: "WebSearch", output: "…" },
+        // A subagent's text is its own work.
+        { type: "text", content: "Subagent notes.", agent: "researcher" },
+        { type: "tool_use", tool: "Read", input: {}, agent: "researcher" },
+        { type: "text", content: TABLE, turnPhase: "commentary" },
+        { type: "tool_use", tool: "mcp__rome__show_card", input: {} },
+        { type: "tool_result", tool: "mcp__rome__show_card", output: "shown" },
+        {
+          type: "text",
+          content: `${CONCLUSION_OPEN}\nA plan for ¥2,870.\n${CONCLUSION_CLOSE}`,
+          turnPhase: "final",
+        },
+      ]);
+      const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
+      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
+      expect(result.cards).toHaveLength(1);
+    });
+
+    it("refuses an answer that is only its conclusion when no trace holds its body", async () => {
+      const s = await withRows(
+        narration(TABLE),
+        answerRow(`${CONCLUSION_OPEN}\nA plan.\n${CONCLUSION_CLOSE}`),
+      );
+      const result = await s.tool("answer_forward", { chatId: "task-1" });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("holds nothing beyond its conclusion");
+    });
+
+    it("refuses while the task chat is still working, and while it waits on the guardian", async () => {
+      const running = await withRows(answerRow(concluded("Gist.", TABLE)));
+      running.chats.activeTurns = (id: string) => (id === "task-1" ? ["task-turn-2"] : []);
+      const busy = await running.tool("answer_forward", { chatId: "task-1" });
+      expect(busy.isError).toBe(true);
+      expect(busy.content[0].text).toContain("is still working");
+
+      const waiting = await withRows(answerRow(concluded("Gist.", TABLE)));
+      waiting.deps.webchatRepo.awaitingGuardianSince = (async (ids: readonly string[]) =>
+        new Map(ids.map((id) => [id, 1]))) as never;
+      const asks = await waiting.tool("answer_forward", { chatId: "task-1" });
+      expect(asks.isError).toBe(true);
+      expect(asks.content[0].text).toContain("forward that card with card_forward");
+      for (const s of [running, waiting]) {
+        expect(
+          (s.messages.get(CONCIERGE_CHAT) ?? []).filter((row) => textOf(row.content) === TABLE),
+        ).toHaveLength(0);
+      }
+    });
+
+    it("passes over a message whose text is only an app widget's line", async () => {
+      const s = await withRows(answerRow(concluded("Gist.", TABLE)), {
+        id: "app-widget",
+        role: "assistant",
+        turnId: "task-turn-1",
+        content: JSON.stringify([
+          { type: "widget", toolUseId: "app-call", appId: "weather", text: "Hangzhou 12°C" },
+        ]),
+      });
+      const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
+      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
+    });
+
+    it("pushes the fixed line for an answer marked private", async () => {
+      const s = await withRows(answerRow(concluded("A code, not shown here.", "Code: 7291.")));
+      s.pushLevel("active");
+      const result = text(await s.tool("answer_forward", { chatId: "task-1", private: true }));
+      await s.settle();
+      expect(s.pushes.map((push) => push.body)).toEqual(["A task has an update"]);
+      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe("Code: 7291.");
+    });
+
     it("refuses a chat that is no task chat", async () => {
       const s = setup();
       const result = await s.tool("answer_forward", { chatId: "no-such-chat" });
@@ -3040,6 +3178,7 @@ describe("Concierge tools", () => {
       const forward = tools.find((candidate) => candidate.name === "answer_forward")!;
       expect(Object.keys((forward.inputSchema as { properties: object }).properties)).toEqual([
         "chatId",
+        "private",
       ]);
       expect(forward.description).toContain("you pass no content");
     });

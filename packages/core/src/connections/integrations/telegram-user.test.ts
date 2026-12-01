@@ -176,6 +176,10 @@ describe("telegram_user material round-trip", () => {
 });
 
 describe("telegram_user descriptor shape", () => {
+  it("declares Telegram's text limit on its talker", () => {
+    expect(buildTalker().talker.textLimit).toBe(4096);
+  });
+
   it("declares one setup-driven `session` grant and a talker needing it", () => {
     const desc = makeTelegramUserDescriptor();
     expect(desc.connectionKind).toBe("telegram_user");

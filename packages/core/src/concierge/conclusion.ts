@@ -16,11 +16,23 @@ export const RECURRING_PREFIX = "Recurring:";
 
 /** The answer's recurring line, without its prefix, or null for none. */
 export function recurringOf(answer: string): string | null {
-  const line = withoutConclusion(answer)
-    .split("\n")
-    .map((l) => l.trim())
-    .find((l) => l.startsWith(RECURRING_PREFIX));
+  const lines = withoutConclusion(answer).split("\n");
+  const line = lines[recurringLineIn(lines)]?.trim();
   return line ? line.slice(RECURRING_PREFIX.length).trim() || null : null;
+}
+
+const FENCE = /^(```|~~~)/;
+
+/** The index of the first line that starts with {@link RECURRING_PREFIX}
+ *  outside a fenced code block, or -1 for none. */
+function recurringLineIn(lines: readonly string[]): number {
+  let fenced = false;
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (FENCE.test(trimmed)) fenced = !fenced;
+    else if (!fenced && trimmed.startsWith(RECURRING_PREFIX)) return index;
+  }
+  return -1;
 }
 
 /** The conclusion of an answer that has nothing new for the guardian. */
@@ -32,6 +44,7 @@ export const CONCLUSION_CLOSE = "<!-- /rome:conclusion -->";
 // Spaces inside the comment are forgiven, and the closing marker is optional:
 // a section the task forgot to close runs to the end of its answer.
 const OPEN = /<!--\s*rome:conclusion\s*-->/g;
+const OPEN_ONE = /<!--\s*rome:conclusion\s*-->/;
 const CLOSE = /<!--\s*\/rome:conclusion\s*-->/;
 const ANY_MARKER = /<!--\s*\/?rome:conclusion\s*-->/g;
 
@@ -89,24 +102,37 @@ export function withoutConclusion(answer: string): string {
 
 /**
  * The part of an answer the guardian reads when the Concierge forwards it
- * whole: the answer without its conclusion section, any stray marker, and
- * its recurring line, which are for the Concierge. Every other line stays
- * as written, a code block's blank lines included. Empty when the answer is
+ * whole: the answer without its conclusion sections, any stray marker, and
+ * the recurring line {@link recurringOf} reads, which are for the Concierge.
+ * Every other line stays as written, a code block's blank lines and a
+ * recurring line inside a code block included. Empty when the answer is
  * only those.
  */
 export function answerBody(answer: string): string {
-  const open = [...answer.matchAll(OPEN)].at(-1);
-  let body = answer;
-  if (open) {
-    const rest = answer.slice(open.index + open[0].length);
-    const close = CLOSE.exec(rest);
-    const after = close ? rest.slice(close.index + close[0].length).trim() : "";
-    const before = answer.slice(0, open.index).trimEnd();
-    body = after ? `${before}\n\n${after}` : before;
+  // Every section goes, not only the last one the Concierge reads: a second
+  // section is a summary the guardian would read twice.
+  const pieces: string[] = [];
+  let rest = answer;
+  for (;;) {
+    const open = OPEN_ONE.exec(rest);
+    if (!open) {
+      pieces.push(rest);
+      break;
+    }
+    pieces.push(rest.slice(0, open.index));
+    const after = rest.slice(open.index + open[0].length);
+    const close = CLOSE.exec(after);
+    if (!close) break;
+    rest = after.slice(close.index + close[0].length);
   }
-  return withoutMarkers(body)
-    .split("\n")
-    .filter((line) => !line.trim().startsWith(RECURRING_PREFIX))
+  const body = pieces
+    .map((piece) => piece.replace(/^\s*\n/, "").trimEnd())
+    .filter((piece) => piece.trim() !== "")
+    .join("\n\n");
+  const lines = withoutMarkers(body).split("\n");
+  const recurring = recurringLineIn(lines);
+  return lines
+    .filter((_, index) => index !== recurring)
     .join("\n")
     .trim();
 }
@@ -128,7 +154,7 @@ export const CONCLUSION_INSTRUCTION = [
   "the conclusion",
   CONCLUSION_CLOSE,
   "",
-  `The conclusion is three to five sentences, at most ${CONCLUSION_MAX_CHARS} characters, that stand on their own: the outcome and the specifics the guardian needs from it, such as key numbers, names, dates, prices and links, plus anything they must decide or do, such as a question you need answered. Lead with the answer, then cover every point the request asked for and nothing it did not: for a comparison, give each option's figure on each point asked, one short line per option when sentences would get dense, and leave side notes out. The Concierge judges your result by this section, and tells the guardian an outcome or a short answer from this section alone, so it must make sense alone: never send them elsewhere for details, with words such as "see the task chat", "details above" or "open the chat". Never put a secret, code, password or token in it. Write it in every final answer, after a follow-up and when the guardian writes to you directly too.`,
+  `The conclusion is three to five sentences, at most ${CONCLUSION_MAX_CHARS} characters, that stand on their own: the outcome and the specifics the guardian needs from it, such as key numbers, names, dates, prices and links, plus anything they must decide or do, such as a question you need answered. Lead with the answer, then cover every point the request asked for and nothing it did not: for a comparison, give each option's figure on each point asked, one short line per option when sentences would get dense, and leave side notes out. The Concierge judges your result by this section, and tells the guardian an outcome or a short answer from this section alone, so it must make sense alone: never send them elsewhere for details, with words such as "see the task chat", "details above" or "open the chat". Never put a secret, code, password or token in it: when your answer holds one, say in the conclusion that it does, without the secret. Write it in every final answer, after a follow-up and when the guardian writes to you directly too.`,
   "",
   `The conclusion is news for the guardian, not a receipt. When your result only confirms or carries out what they just chose on a card or approved, such as saving the option they picked or writing the file they approved, they already know it: the conclusion is then exactly "${NOTHING_TO_REPORT}", word for word whatever their language, and the Concierge sends nothing. The same holds when they turned an approval down and you did nothing. Report a result, a finding, a failure, or a question for them.`,
   "",

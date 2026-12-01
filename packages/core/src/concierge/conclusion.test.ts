@@ -132,6 +132,33 @@ describe("answerBody", () => {
     expect(answerBody("No section.")).toBe("No section.");
   });
 
+  it("drops every conclusion section, not only the last", () => {
+    expect(
+      answerBody(
+        `Plan.\n\n${CONCLUSION_OPEN}\nFirst gist.\n${CONCLUSION_CLOSE}\n\nMore.\n\n${CONCLUSION_OPEN}\nSecond gist.\n${CONCLUSION_CLOSE}`,
+      ),
+    ).toBe("Plan.\n\nMore.");
+  });
+
+  it("keeps a recurring line inside a code block, and drops only the one recurringOf reads", () => {
+    const text = [
+      "```yaml",
+      `${RECURRING_PREFIX} sample`,
+      "```",
+      `${RECURRING_PREFIX} every day at 10:00`,
+      `${RECURRING_PREFIX} each Monday`,
+      CONCLUSION_OPEN,
+      "Gist.",
+      CONCLUSION_CLOSE,
+    ].join("\n");
+    expect(recurringOf(text)).toBe("every day at 10:00");
+    expect(answerBody(text)).toBe(
+      ["```yaml", `${RECURRING_PREFIX} sample`, "```", `${RECURRING_PREFIX} each Monday`].join(
+        "\n",
+      ),
+    );
+  });
+
   it("is empty for an answer that is only its conclusion", () => {
     expect(answerBody(`${CONCLUSION_OPEN}\nGist.\n${CONCLUSION_CLOSE}`)).toBe("");
   });
@@ -149,6 +176,9 @@ describe("the instruction every task chat gets", () => {
     expect(CONCLUSION_INSTRUCTION).toContain("in every final answer");
     expect(CONCLUSION_INSTRUCTION).toContain("when the guardian writes to you directly");
     expect(CONCLUSION_INSTRUCTION).toContain("Never put a secret");
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "when your answer holds one, say in the conclusion that it does, without the secret",
+    );
   });
 
   it("asks for a conclusion that stands on its own, never one that points elsewhere", () => {

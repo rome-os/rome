@@ -43,7 +43,14 @@ import {
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
 import { answerBody, conclusionOf, NOTHING_TO_REPORT } from "./conclusion.js";
-import { finalAnswer, hasText, latestSaid, MAX_READ_LIMIT, taskChatPlace } from "./task-chat.js";
+import {
+  answerTextIn,
+  finalAnswer,
+  hasText,
+  latestSaid,
+  MAX_READ_LIMIT,
+  taskChatPlace,
+} from "./task-chat.js";
 import { openQuestion } from "./transcript.js";
 import { automatedSource } from "../webchat/automated-source.js";
 import { replyQuoteOf } from "../webchat/reply-quote.js";
@@ -983,27 +990,59 @@ export async function buildConciergeTools(
     return id;
   };
 
+  // The answer turn `turnId` of task chat `taskChatId` wrote, read from its
+  // trace, or null when the trace is gone or holds none.
+  const traceAnswerText = async (taskChatId: string, answerTurn: string | undefined) => {
+    if (!answerTurn) return null;
+    try {
+      const trace = await webchatRepo.getTraceContentByTurn(taskChatId, answerTurn);
+      if (!trace?.content) return null;
+      const events: unknown = JSON.parse(trace.content);
+      return Array.isArray(events) ? answerTextIn(events) : null;
+    } catch {
+      return null;
+    }
+  };
+
   // Forwards the final answer of task chat `taskChatId` as it is: its body,
   // which the guardian reads whole, as one long message replying to the
   // task's start message, then each card that answer showed. Everything that
   // can refuse comes before anything is said. Forwarding the same answer
   // twice in one turn is one message.
-  const forwardAnswer = async (taskChatId: string, title: string) => {
+  const forwardAnswer = async (taskChatId: string, title: string, isPrivate: boolean) => {
     const { chatId, turnId } = currentTurn();
-    const final = await finalAnswer(messages, taskChatPlace(taskChatId));
+    if (onConnection && isPrivate) {
+      throw new Error(
+        "This chat has no private messages. Nothing was sent: tell the result from the conclusion with say, without the secret.",
+      );
+    }
+    // A turn still running, or a question or approval waiting, means the
+    // latest answer is not the one this result is about.
+    if (service.dashboard.chats.activeTurns(taskChatId).length > 0) {
+      throw new Error(
+        `Task chat ${taskChatId} is still working. Nothing was sent: forward its answer once its turn ends.`,
+      );
+    }
+    if ((await webchatRepo.awaitingGuardianSince([taskChatId])).has(taskChatId)) {
+      throw new Error(
+        `Task chat ${taskChatId} waits on the guardian's answer to its question or approval. Nothing was sent: forward that card with card_forward.`,
+      );
+    }
+    const final = await finalAnswer(messages, taskChatPlace(taskChatId), { ownText: true });
     const answer = final?.answer;
     if (!answer) {
       throw new Error(
         `Task chat ${taskChatId} has no answer with text yet. Nothing was sent. For a card it showed, use card_forward.`,
       );
     }
-    const conclusion = conclusionOf(answer.body.text);
+    const text = (await traceAnswerText(taskChatId, answer.turnId)) ?? answer.body.text;
+    const conclusion = conclusionOf(text);
     if (conclusion.kind === "found" && conclusion.text === NOTHING_TO_REPORT) {
       throw new Error(
         "Its conclusion has nothing to report. Nothing was sent, and nothing needs to be.",
       );
     }
-    const body = answerBody(answer.body.text);
+    const body = answerBody(text);
     if (!body) {
       throw new Error(
         "Its answer holds nothing beyond its conclusion. Nothing was sent: tell the result from the conclusion with say.",
@@ -1030,7 +1069,7 @@ export async function buildConciergeTools(
         await writeStatus("settle", () => tasks.resultSaid(task.id));
       }
       await settleAnswered(undefined, task?.id);
-      said(chatId, turnId, `${title}: ${pushBody(body)}`);
+      said(chatId, turnId, `${title}: ${pushBody(body)}`, isPrivate);
     }
     // The answer is said by now, so a card that cannot go is reported, not
     // thrown: a refusal would read as nothing sent.
@@ -1771,7 +1810,7 @@ export async function buildConciergeTools(
       name: "answer_forward",
       description:
         "Send the guardian a task chat's latest final answer as it is, by the task's chatId: Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, then every card that answer showed, each a message of its own. " +
-        "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent. " +
+        "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
         (onConnection
           ? "An answer longer than a message here holds is refused and nothing is sent: then tell the result from its conclusion with say. "
           : "") +
@@ -1779,14 +1818,26 @@ export async function buildConciergeTools(
       inputSchema: {
         type: "object",
         required: ["chatId"],
-        properties: { chatId: { type: "string", description: "The task chat's id." } },
+        properties: {
+          chatId: { type: "string", description: "The task chat's id." },
+          private: {
+            type: "boolean",
+            description: onConnection
+              ? "Refused here: this chat has no private messages."
+              : "Set when the answer holds a code, password, token or other secret, as its conclusion says: the phone shows a fixed line instead.",
+          },
+        },
       },
       handler: (input) =>
         runTool("answer_forward", input, async (args) => {
           const taskChatId = requireString(args, "chatId");
           currentTurn();
           const chat = await requireOwnTaskChat(taskChatId);
-          const { messageId, cards, cardsNotSent } = await forwardAnswer(taskChatId, chat.name);
+          const { messageId, cards, cardsNotSent } = await forwardAnswer(
+            taskChatId,
+            chat.name,
+            args.private === true,
+          );
           return {
             forwarded: "answer",
             messageId,
