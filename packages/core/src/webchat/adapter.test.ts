@@ -280,4 +280,17 @@ describe("WebChatAdapter", () => {
     }
     await expect(repo.getMessages("sess-empty")).resolves.toEqual([]);
   });
+
+  it("refuses a picture at an address the asset store never gave, and persists nothing", async () => {
+    await repo.createSession("sess-asset", "Asset");
+
+    await expect(
+      adapter.send("sess-asset" as ChatId, { text: "![shot](/api/assets/pr2934-1-picker.png)" }),
+    ).rejects.toMatchObject({
+      name: "ChannelSendRefused",
+      reason: "part_unsupported",
+      message: expect.stringContaining("core:show_file"),
+    });
+    await expect(repo.getMessages("sess-asset")).resolves.toEqual([]);
+  });
 });

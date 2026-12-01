@@ -72,6 +72,24 @@ describe("brokenAssetLinks", () => {
     expect(await brokenAssetLinks(text, dir)).toEqual([]);
   });
 
+  it("skips indented code and code fenced inside a quote", async () => {
+    const text = [
+      "An example:",
+      "",
+      "    ![shot](/api/assets/shot.png)",
+      "",
+      "> ```md",
+      "> ![shot](/api/assets/shot.png)",
+      "> ```",
+    ].join("\n");
+    expect(await brokenAssetLinks(text, dir)).toEqual([]);
+  });
+
+  it("names a broken picture inside a quote or a list", async () => {
+    const text = "> ![a](/api/assets/a.png)\n\n- [b](/api/assets/b.png)";
+    expect(await brokenAssetLinks(text, dir)).toEqual(["/api/assets/a.png", "/api/assets/b.png"]);
+  });
+
   it("skips outside addresses", async () => {
     expect(await brokenAssetLinks("![x](https://example.com/api/assets/a.png)", dir)).toEqual([]);
   });

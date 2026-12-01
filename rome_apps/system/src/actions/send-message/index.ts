@@ -16,7 +16,6 @@ import type {
   PreviewPayload,
 } from "@rome-os/app-runtime";
 import { type AccountSelector, addressOf, romeAccountNamed } from "../rome-account.js";
-import { brokenAssetLinks, brokenAssetLinksMessage } from "./asset-links.js";
 import type { SendMessageInput, SendMessageChatInput, SendMessageEmailInput } from "./types.js";
 export type { SendMessageInput, SendMessageOutput } from "./types.js";
 
@@ -450,14 +449,6 @@ export async function executeSendMessage(
   if (!text && !hasAttachments && !hasParts) {
     throw new Error("At least one of `text`, `attachments`, or `parts` must be provided");
   }
-  // A picture at an address the asset store never gave shows broken on
-  // every client: the agent hears why and resends.
-  const written = [
-    text ?? "",
-    ...(parts ?? []).map((part) => (part.type === "text" ? part.content : "")),
-  ];
-  const broken = await brokenAssetLinks(written.join("\n"), join(getProfileDir(), "assets"));
-  if (broken.length > 0) throw new Error(brokenAssetLinksMessage(broken));
   const threadId = await resolveChatThreadId(chat, platform, deps);
   const channelUserId = chat.channelUserId ?? threadId;
 

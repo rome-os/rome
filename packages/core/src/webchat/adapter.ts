@@ -5,6 +5,7 @@ import type { MessagePart } from "../types.js";
 import { v4 as uuid } from "uuid";
 import { createLogger } from "../logger.js";
 import { SendRefused } from "@rome-os/app-runtime";
+import { brokenAssetLinks, brokenAssetLinksMessage } from "../assets/asset-links.js";
 import { withoutHostOnlyParts } from "../chats/host-only-parts.js";
 import { artifactLocalName, isCoreMainAgentId } from "../apps/artifact-id.js";
 import { DEFAULT_BOT_DISPLAY_NAME } from "../participation/mention-only.js";
@@ -71,8 +72,9 @@ export class WebChatAdapter {
   }
 
   /** Persist an assistant reply into the session. A message that shows
-   *  nothing, with no nonblank text, no other part and no attachment, is
-   *  refused and writes nothing. */
+   *  nothing, with no nonblank text, no other part and no attachment, or
+   *  that links an `/api/assets/` address no stored file is at, is refused
+   *  and writes nothing. */
   async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
     const threadId: string = chatId;
     // Only the host authors routine cards, and it writes them to the
@@ -105,6 +107,13 @@ export class WebChatAdapter {
 
     if (parts.length === 0) {
       throw new SendRefused("empty", "A dashboard message needs text, parts or an attachment");
+    }
+    // A picture at an address the asset store never gave shows broken on
+    // every client: the sender hears why and resends.
+    const written = parts.flatMap((part) => (part.type === "text" ? [part.content] : []));
+    const broken = await brokenAssetLinks(written.join("\n\n"));
+    if (broken.length > 0) {
+      throw new SendRefused("part_unsupported", brokenAssetLinksMessage(broken));
     }
 
     const messageId = uuid();
