@@ -1,7 +1,8 @@
 // Concierge's session tools: `say` is its only way to speak, the `chat_*`
 // tools run its task chats (a task is its task chat) and read its other
-// Concierge chats, `topic_start` starts a topic chat, `react` puts an emoji on
-// a guardian message, `connect_card` shows a card that connects a service,
+// Concierge chats, `topic_start` starts a topic chat and `topic_update`
+// changes its settings, `react` puts an emoji on a guardian message,
+// `connect_card` shows a card that connects a service,
 // `show_card` shows a card the Concierge composes itself, and `card_forward`
 // and `answer_forward` pass on a task chat's card and answer as they are.
 
@@ -332,6 +333,22 @@ export async function buildConciergeTools(
           project,
           (await webchatRepo.listProjects()).map((stored) => stored.path),
         );
+
+  // The device folder chat_start names, or undefined for none. Its device and
+  // folder are checked when the chat starts, as a new chat's are.
+  const taskDeviceFolder = (value: unknown): { deviceId: string; path: string } | undefined => {
+    if (value === undefined || value === null) return undefined;
+    const { deviceId, path } = (typeof value === "object" ? value : {}) as Record<string, unknown>;
+    if (
+      typeof deviceId !== "string" ||
+      !deviceId.trim() ||
+      typeof path !== "string" ||
+      !path.trim()
+    ) {
+      throw new Error("deviceFolder needs a deviceId and a path");
+    }
+    return { deviceId: deviceId.trim(), path: path.trim() };
+  };
 
   // Whose Concierge this turn is: the owner of the chat it runs in. The
   // chats and rows its lists show are that owner's, and so is what it makes.
@@ -1230,7 +1247,18 @@ export async function buildConciergeTools(
           },
           project: {
             type: "string",
-            description: `Project the chat works in, as a path relative to the projects root ${getWebchatProjectsRoot()}, such as "website" or "apps/notes". Defaults to "default".`,
+            description: `The Rome project the task chat works in, as a path relative to the projects root ${getWebchatProjectsRoot()}, such as "website" or "apps/notes": its folder becomes the task's working directory, and its AGENTS.md or CLAUDE.md loads. Pick it by the rules for working folders. Leave it and deviceFolder out to work in "default".`,
+          },
+          deviceFolder: {
+            type: "object",
+            required: ["deviceId", "path"],
+            additionalProperties: false,
+            description:
+              "A folder on one of the guardian's devices the task chat works in, instead of a project: the task runs its programs there through rome-node, and Rome reads the folder's AGENTS.md (else CLAUDE.md) into the task's prompt. The device must be online and allow remote execution. Pick it by the rules for working folders. Not with project.",
+            properties: {
+              deviceId: { type: "string", description: "The device's id." },
+              path: { type: "string", description: "The folder's path on the device." },
+            },
           },
           messageId: {
             type: "string",
@@ -1306,10 +1334,16 @@ export async function buildConciergeTools(
           // The chat exists before its first turn runs, so a start that fails
           // is a task chat whose first turn failed: its owner opens it to read
           // what went wrong, and writes in it to try again.
+          const project = optionalString(args, "project");
+          const deviceFolder = taskDeviceFolder(args.deviceFolder);
+          if (project && deviceFolder) {
+            throw new Error("Pass project or deviceFolder, not both: a task works in one folder.");
+          }
           const chatId = await service.dashboard.chats.startChat(
             {
               agentName: optionalString(args, "agent"),
-              projectPath: await taskProjectPath(optionalString(args, "project")),
+              projectPath: await taskProjectPath(project),
+              ...(deviceFolder ? { deviceFolder } : {}),
               ...(model ? { model } : {}),
               ...(effort ? { reasoningEffort: effort } : {}),
             },
@@ -1726,6 +1760,67 @@ export async function buildConciergeTools(
             ? dashboardLink(`/chat/${encodeURIComponent(chat.id)}`)
             : `/chat/${chat.id}`;
           return { chatId: chat.id, name: chat.name, ...(link ? { link } : {}) };
+        }),
+    },
+    {
+      name: "topic_update",
+      description:
+        "Change a topic chat's settings, the same ones its Settings dialog shows: name renames it; workingFolders sets its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices, with an optional one-line note. " +
+        "Only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. workingFolders replaces the whole list: read the current one from the <working_folders> header first, and pass every folder to keep with the new one. " +
+        "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          chatId: {
+            type: "string",
+            description: "The topic chat. Defaults to the chat you are in.",
+          },
+          name: { type: "string", description: "A short name for the chat, shown in the sidebar." },
+          workingFolders: {
+            type: "array",
+            description: "The whole new list of working folders, in order.",
+            items: {
+              type: "object",
+              required: ["kind", "path"],
+              additionalProperties: false,
+              properties: {
+                kind: {
+                  type: "string",
+                  enum: ["project", "device"],
+                  description: "project: a Rome project. device: a folder on a device.",
+                },
+                path: {
+                  type: "string",
+                  description: `For a project, its path relative to the projects root ${getWebchatProjectsRoot()}; for a device folder, its path on the device.`,
+                },
+                deviceId: { type: "string", description: "The device's id, for a device folder." },
+                note: {
+                  type: "string",
+                  description: "One short line on what the folder is, such as 'Rome main repo'.",
+                },
+              },
+            },
+          },
+        },
+      },
+      handler: (input) =>
+        runTool("topic_update", input, async (args) => {
+          const { chatId: here } = currentTurn();
+          const chatId = optionalString(args, "chatId") ?? here;
+          const owner = await ownerHere();
+          if (!(await service.topicChatSettings(chatId, owner))) {
+            throw new Error(
+              `No topic chat ${chatId} of yours. The main chat has no settings here; chat_list lists your topic chats.`,
+            );
+          }
+          if (args.name === undefined && args.workingFolders === undefined) {
+            throw new Error("Pass name, workingFolders or both.");
+          }
+          const settings = await service.updateTopicChatSettings(chatId, owner, {
+            name: args.name,
+            workingFolders: args.workingFolders,
+          });
+          return { chatId, ...settings };
         }),
     },
     {

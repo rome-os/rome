@@ -1,8 +1,8 @@
 import { canonicalModelSelection } from "@rome/api-types/models";
-import type { DeviceFolder } from "@rome/api-types/devices";
+import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
 import type { TranscriptPart } from "@rome/api-types/chat";
-import type { MessageReactionEvent } from "@rome/api-types/concierge";
+import type { MessageReactionEvent, WorkingFolder } from "@rome/api-types/concierge";
 import { PRIVATE_CHILD_TRIGGER_KIND, privateChildren, shownSql } from "./privacy.js";
 import {
   ChatOutputsRepository,
@@ -425,6 +425,8 @@ const sessionSelectFields = {
   projectPath: romeSessions.projectPath,
   // The sidebar groups a device-folder chat under its folder, not its project.
   deviceFolder: romeSessions.deviceFolder,
+  // A topic chat's working folders, which its Concierge turns list.
+  workingFolders: romeSessions.workingFolders,
   agentName: romeSessions.agentName,
   // Read to keep a Concierge or task chat from everyone but its owner.
   ownerKey: romeSessions.ownerKey,
@@ -1151,7 +1153,7 @@ export class WebChatRepository {
     handoffSpec: string | null = null,
     ownership: { ownerKey?: string | null; inheritOwnerFrom?: string } = {},
     // Set only here: a chat's device folder never changes after creation.
-    deviceFolder: DeviceFolder | null = null,
+    deviceFolder: StoredDeviceFolder | null = null,
     // Who chose largeModelSelection: its owner, or Rome; null when unknown.
     largeModelSelectionBy: ModelSelectionBy | null = "owner",
   ) {
@@ -1884,6 +1886,14 @@ export class WebChatRepository {
   }
 
   /** Keeps the device a task chat's live reads ask; null asks none in particular. */
+  /** Replaces a topic chat's working folders; an empty list stores none. */
+  async setWorkingFolders(id: string, folders: readonly WorkingFolder[]): Promise<void> {
+    await this.db
+      .update(romeSessions)
+      .set({ workingFolders: folders.length > 0 ? [...folders] : null })
+      .where(eq(romeSessions.id, id));
+  }
+
   async setAskingDevice(id: string, deviceId: string | null): Promise<void> {
     await this.db
       .update(romeSessions)

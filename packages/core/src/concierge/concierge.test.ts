@@ -426,6 +426,12 @@ function setup(
         sessions.delete(id);
       }),
       listProjects: async () => [{ path: "default" }, { path: "rome-oss" }],
+      setWorkingFolders: rs.fn(async (id: string, folders: unknown[]) => {
+        sessions.set(id, {
+          ...sessions.get(id),
+          workingFolders: folders.length > 0 ? [...folders] : null,
+        });
+      }),
       // The activity's own sources (activity.test.ts covers it).
       onMessageInserted: () => () => {},
       awaitingGuardianSince: async () => new Map<string, number>(),
@@ -772,6 +778,7 @@ describe("Concierge tools", () => {
       "chat_update",
       "chat_list",
       "topic_start",
+      "topic_update",
       "card_forward",
       "answer_forward",
       "connect_card",
@@ -2535,6 +2542,141 @@ describe("Concierge tools", () => {
     expect(s.backendTurns.at(-1)?.prompt).toContain(
       '<concierge_chat id="topic-1" name="Calendar" main="false"/>',
     );
+  });
+
+  describe("working folders", () => {
+    const mac = { id: "mac-1", name: "MacBook", platform: "macos" };
+    const listing = (path: string) => ({
+      ok: true as const,
+      folder: { path, parent: null, entries: [], truncated: false },
+    });
+
+    it("topic_update sets the chat's working folders, and its next turn lists them", async () => {
+      const s = setup();
+      s.service.deps.devices = {
+        listFiles: rs.fn(async () => listing("/Users/ray/code/rome")),
+        listDevices: async () => ({ devices: [mac] }),
+      };
+      s.turnIn(TOPIC_CHAT);
+      const result = await s.tool("topic_update", {
+        workingFolders: [
+          { kind: "project", path: "rome-oss", note: "  Rome   main repo " },
+          { kind: "device", deviceId: "mac-1", path: "~/code/rome" },
+        ],
+      });
+      expect(result.isError).toBeFalsy();
+      const stored = [
+        { kind: "project", path: "rome-oss", note: "Rome main repo" },
+        {
+          kind: "device",
+          deviceId: "mac-1",
+          deviceName: "MacBook",
+          platform: "macos",
+          path: "/Users/ray/code/rome",
+        },
+      ];
+      expect(JSON.parse(result.content[0].text)).toEqual({
+        chatId: TOPIC_CHAT,
+        name: "Calendar",
+        workingFolders: stored,
+      });
+      expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(TOPIC_CHAT, stored);
+      const header = await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false });
+      expect(header).toContain('<working_folders chat="topic-1">');
+      expect(header).toContain(
+        '- Rome project "rome-oss": chat_start project="rome-oss" (note: Rome main repo)',
+      );
+      expect(header).toContain(
+        '- folder "/Users/ray/code/rome" on device "MacBook": chat_start deviceFolder={"deviceId":"mac-1","path":"/Users/ray/code/rome"}',
+      );
+    });
+
+    it("a topic chat with no working folders says so, and the main chat has no list", async () => {
+      const s = setup();
+      expect(
+        await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false }),
+      ).toContain('<working_folders chat="topic-1"/>');
+      expect(
+        await s.service.turnHeader({ id: CONCIERGE_CHAT, name: "Concierge", main: true }),
+      ).not.toContain("working_folders");
+    });
+
+    it("topic_update keeps a device folder already listed while its device is offline", async () => {
+      const s = setup();
+      const listFiles = rs.fn(async () => ({ ok: false as const, code: "offline" as const }));
+      s.service.deps.devices = { listFiles, listDevices: async () => ({ devices: [mac] }) };
+      const kept = {
+        kind: "device",
+        deviceId: "mac-1",
+        deviceName: "MacBook",
+        platform: "macos",
+        path: "/Users/ray/code/rome",
+      };
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), workingFolders: [kept] });
+      s.turnIn(TOPIC_CHAT);
+      const noted = await s.tool("topic_update", {
+        workingFolders: [{ ...kept, note: "Rome" }],
+      });
+      expect(noted.isError).toBeFalsy();
+      expect(listFiles).not.toHaveBeenCalled();
+      // A new one is checked, and refused with the reason.
+      const added = await s.tool("topic_update", {
+        workingFolders: [kept, { kind: "device", deviceId: "mac-1", path: "/tmp/other" }],
+      });
+      expect(added.isError).toBe(true);
+      expect(added.content[0].text).toContain("the device is offline");
+      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([{ ...kept, note: "Rome" }]);
+    });
+
+    it("topic_update refuses the main chat, an unknown project and an archived topic chat", async () => {
+      const s = setup();
+      const main = await s.tool("topic_update", { name: "Other" });
+      expect(main.isError).toBe(true);
+      expect(main.content[0].text).toContain("The main chat has no settings here");
+      s.turnIn(TOPIC_CHAT);
+      const unknown = await s.tool("topic_update", {
+        workingFolders: [{ kind: "project", path: "nowhere" }],
+      });
+      expect(unknown.isError).toBe(true);
+      expect(unknown.content[0].text).toContain('No project "nowhere"');
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), archivedAt: new Date() });
+      const archived = await s.tool("topic_update", { chatId: TOPIC_CHAT, name: "Trips" });
+      expect(archived.isError).toBe(true);
+      expect(archived.content[0].text).toContain("archived");
+      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+    });
+
+    it("chat_start starts the task chat in the device folder it names", async () => {
+      const s = setup();
+      await s.tool("chat_start", {
+        title: "Fix",
+        brief: "Fix it",
+        deviceFolder: { deviceId: "mac-1", path: "/Users/ray/code/rome" },
+      });
+      expect(s.chats.startChat).toHaveBeenLastCalledWith(
+        {
+          agentName: undefined,
+          projectPath: undefined,
+          deviceFolder: { deviceId: "mac-1", path: "/Users/ray/code/rome" },
+        },
+        "guardian",
+      );
+      const both = await s.tool("chat_start", {
+        title: "Other",
+        brief: "Other",
+        project: "rome-oss",
+        deviceFolder: { deviceId: "mac-1", path: "/x" },
+      });
+      expect(both.isError).toBe(true);
+      expect(both.content[0].text).toContain("Pass project or deviceFolder, not both");
+      const half = await s.tool("chat_start", {
+        title: "Other",
+        brief: "Other",
+        deviceFolder: { deviceId: "mac-1" },
+      });
+      expect(half.isError).toBe(true);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("topic_start starts a topic chat and answers its link", async () => {

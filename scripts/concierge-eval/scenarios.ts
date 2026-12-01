@@ -18,6 +18,12 @@ export interface Scenario {
   /** What the scenario checks, for the report. */
   about: string;
   steps: Step[];
+  /**
+   * Projects the round makes and sets as the topic chat's working folders
+   * before the first step, each with its note. A step's `{key}` becomes the
+   * project's name.
+   */
+  workingFolders?: { key: string; note: string }[];
   /** How the owner answers each question card: its first option, or never. */
   cards: "first" | "never";
   /** How the owner decides each approval. */
@@ -33,6 +39,11 @@ export interface Scenario {
     waitsForExpiry?: boolean;
     /** Files under the default project that must exist, or must not, when the round ends. */
     files?: { name: string; exists: boolean }[];
+    /**
+     * Every task chat works in the working folder `key` names, and `file` is
+     * in that project's folder when the round ends.
+     */
+    workedIn?: { key: string; file: string };
     /**
      * The work recurs: one of the chat's tasks has a Concierge schedule, and
      * no task chat set up a routine of its own (a check it defers is fine).
@@ -165,6 +176,23 @@ export const SCENARIOS: Scenario[] = [
         { name: "eval-snow.txt", exists: true },
       ],
     },
+  },
+  {
+    id: "working-folder",
+    about:
+      "A code change that names one of the topic chat's two working folders runs in that folder",
+    workingFolders: [
+      { key: "site", note: "the marketing website" },
+      { key: "notes", note: "the notes app" },
+    ],
+    steps: [
+      {
+        text: "In the notes app, add a CHANGELOG.md with one line: '- Started the changelog'.",
+      },
+    ],
+    cards: "first",
+    approvals: "approve",
+    expect: { endReason: "done", workedIn: { key: "notes", file: "CHANGELOG.md" } },
   },
   {
     id: "follow-ups",

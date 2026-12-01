@@ -12,6 +12,8 @@ import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatRef,
   type MessageStatusEvent,
+  type TopicChatSettings,
+  type WorkingFolder,
 } from "@rome/api-types/concierge";
 import type { Account, AgentTurnFailure, BackendTurnParams } from "@rome-os/app-runtime";
 import type { Place } from "../chats/place.js";
@@ -44,6 +46,12 @@ import {
 } from "../agent/index.js";
 import { v7 as uuidv7 } from "uuid";
 import { createLogger } from "../logger.js";
+import type { DeviceFolderDevices } from "../webchat/device-folder.js";
+import { checkWorkingFolders, workingFoldersBlock } from "./working-folders.js";
+import {
+  CONVERSATION_TITLE_MAX_LENGTH,
+  conversationTitleLength,
+} from "../core/conversation-title.js";
 import type { ConciergeFollowing } from "./following.js";
 import type { TaskEventCoalescer } from "./task-events.js";
 import type { ConciergeActivityTracker } from "./activity.js";
@@ -123,6 +131,17 @@ export {
  *  task chat. */
 export const CONCIERGE_ACCOUNT: Account = { platform: DASHBOARD_PLATFORM, id: CONCIERGE_AGENT_ID };
 
+/** Why a topic chat's settings were not changed: `invalid` for a value the caller can fix. */
+export class TopicChatSettingsError extends Error {
+  constructor(
+    message: string,
+    readonly code: "not_found" | "archived" | "invalid",
+  ) {
+    super(message);
+    this.name = "TopicChatSettingsError";
+  }
+}
+
 /** How a Concierge chat was retired. */
 export type RetiredHow = "archived" | "deleted";
 
@@ -168,6 +187,8 @@ export interface TaskChats {
       model?: ModelSelectionId;
       /** The effort its messages run at when they name none. */
       reasoningEffort?: "low" | "high";
+      /** A folder on a device to work in, instead of a project. */
+      deviceFolder?: { deviceId: string; path: string };
     },
     ownerKey: string,
   ): Promise<string>;
@@ -237,7 +258,11 @@ export interface ConciergeDeps {
     | "unarchiveSession"
     | "deleteSessionIn"
     | "deleteSession"
+    | "setWorkingFolders"
   >;
+  /** The device connection, which checks a topic chat's new device working
+   *  folder. Absent, none can be added. */
+  devices?: DeviceFolderDevices;
   /** The todo list. */
   tasks: ConciergeTasks;
   /** The checks scheduled with `defer`. Absent, no task is ever later. */
@@ -555,7 +580,93 @@ export class ConciergeService {
     const ownerKey = await this.ownerOfChat(chat.id);
     if (ownerKey === null) throw new Error(`No Concierge chat ${chat.id}`);
     const owner = await this.owners.profileOf(ownerKey);
-    return `${conciergeChatLine(chat)}\n${conciergeOwnerLine(owner)}`;
+    const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
+    // A topic chat's working folders, where its tasks can work: the main chat
+    // has none.
+    if (!chat.main) {
+      const stored = await this.deps.webchatRepo.getSession(chat.id);
+      lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
+    }
+    return lines.join("\n");
+  }
+
+  /**
+   * Topic chat `chatId`'s settings, as its Settings dialog shows them, when
+   * it is `owner`'s; null for any other chat, the main chat included.
+   */
+  async topicChatSettings(
+    chatId: string,
+    owner: ConciergeOwner,
+  ): Promise<(TopicChatSettings & { archived: boolean }) | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat || !isConciergeChat(chat) || this.isMainChat(chat) || ownerOf(chat) !== owner) {
+      return null;
+    }
+    return {
+      name: chat.name,
+      workingFolders: chat.workingFolders ?? [],
+      archived: !!chat.archivedAt,
+    };
+  }
+
+  /**
+   * Changes topic chat `chatId`'s settings, as its Settings dialog and the
+   * Concierge's `topic_update` both do: fields left out stay, and
+   * `workingFolders` replaces the whole list. Everything is checked before
+   * anything is written, so a refusal changes nothing. An archived topic chat
+   * is changed once it is unarchived. Answers the settings as they now are.
+   */
+  async updateTopicChatSettings(
+    chatId: string,
+    owner: ConciergeOwner,
+    update: { name?: unknown; workingFolders?: unknown },
+  ): Promise<TopicChatSettings> {
+    const settings = await this.topicChatSettings(chatId, owner);
+    if (!settings) throw new TopicChatSettingsError(`No topic chat ${chatId}`, "not_found");
+    if (settings.archived) {
+      throw new TopicChatSettingsError(
+        "This topic chat is archived. Unarchive it to change its settings.",
+        "archived",
+      );
+    }
+    let name: string | undefined;
+    if (update.name !== undefined) {
+      if (typeof update.name !== "string" || !update.name.trim()) {
+        throw new TopicChatSettingsError("name must not be empty", "invalid");
+      }
+      name = update.name.trim();
+      if (conversationTitleLength(name) > CONVERSATION_TITLE_MAX_LENGTH) {
+        throw new TopicChatSettingsError(
+          `name is too long: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters`,
+          "invalid",
+        );
+      }
+    }
+    let workingFolders: WorkingFolder[] | undefined;
+    if (update.workingFolders !== undefined) {
+      try {
+        workingFolders = await checkWorkingFolders(update.workingFolders, settings.workingFolders, {
+          projectPaths: async () =>
+            (await this.deps.webchatRepo.listProjects()).map((project) => project.path),
+          ...(this.deps.devices ? { devices: this.deps.devices } : {}),
+        });
+      } catch (error) {
+        throw new TopicChatSettingsError(
+          error instanceof Error ? error.message : String(error),
+          "invalid",
+        );
+      }
+    }
+    if (name !== undefined && name !== settings.name) {
+      await this.deps.webchatRepo.updateSessionName(chatId, name);
+    }
+    if (workingFolders !== undefined) {
+      await this.deps.webchatRepo.setWorkingFolders(chatId, workingFolders);
+    }
+    return {
+      name: name ?? settings.name,
+      workingFolders: workingFolders ?? settings.workingFolders,
+    };
   }
 
   /**

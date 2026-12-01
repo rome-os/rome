@@ -54,6 +54,7 @@ import {
   pinSession,
   postSessionTurn,
   renameSession,
+  updateTopicChatSettings,
 } from "@/lib/chat-api";
 
 let agentRoleLabel = enChat.roles.agent;
@@ -550,6 +551,12 @@ rs.mock("@/lib/chat-api", () => {
     createSession: rs.fn(),
     deleteSession: rs.fn(),
     renameSession: rs.fn().mockResolvedValue(undefined),
+    getTopicChatSettings: rs.fn().mockResolvedValue({ name: "Calendar", workingFolders: [] }),
+    updateTopicChatSettings: rs.fn().mockResolvedValue({ name: "Trip plans", workingFolders: [] }),
+    listChatLocations: rs.fn().mockResolvedValue({
+      projects: { rootPath: "/projects", defaultPath: "/projects/default", projects: [] },
+      devices: [],
+    }),
     pinSession: rs.fn().mockResolvedValue(undefined),
     interruptTurn: rs.fn(),
     listSessionMessages,
@@ -3280,7 +3287,7 @@ describe("Chat Concierge empty state", () => {
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
-      "recentChats.rename",
+      "recentChats.topicSettings",
       "recentChats.pin",
       "share.title",
       "navbar.archive",
@@ -3319,7 +3326,26 @@ describe("Chat Concierge empty state", () => {
     expect(screen.getByRole("menuitem", { name: "share.title" })).toBeTruthy();
   });
 
-  it("renames the chat from the header's ⋯ menu", async () => {
+  it("renames an ordinary chat from the header's ⋯ menu", async () => {
+    const user = userEvent.setup();
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "Trips",
+      pinnedAgentMention: null,
+      archivedAt: null,
+    });
+    renderChat(<Chat sessionId="session-1" />);
+    await user.click(await screen.findByRole("button", { name: "navbar.more" }));
+    await user.click(screen.getByRole("menuitem", { name: "recentChats.rename" }));
+    const field = await screen.findByRole("textbox", { name: "recentChats.renameLabel" });
+    expect((field as HTMLInputElement).value).toBe("Trips");
+    await user.clear(field);
+    await user.type(field, "Trip plans{Enter}");
+    await waitFor(() =>
+      expect(rs.mocked(renameSession)).toHaveBeenCalledWith("session-1", "Trip plans"),
+    );
+  });
+
+  it("edits a topic chat's name in its Settings from the header's ⋯ menu", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Calendar",
@@ -3328,14 +3354,19 @@ describe("Chat Concierge empty state", () => {
     });
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    await user.click(screen.getByRole("menuitem", { name: "recentChats.rename" }));
-    const field = await screen.findByRole("textbox", { name: "recentChats.renameLabel" });
-    expect((field as HTMLInputElement).value).toBe("Calendar");
+    await user.click(screen.getByRole("menuitem", { name: "recentChats.topicSettings" }));
+    const field = await screen.findByRole("textbox", { name: "topicSettings.name" });
+    await waitFor(() => expect((field as HTMLInputElement).value).toBe("Calendar"));
+    expect(screen.getByText("topicSettings.noFolders")).toBeTruthy();
     await user.clear(field);
     await user.type(field, "Trip plans{Enter}");
     await waitFor(() =>
-      expect(rs.mocked(renameSession)).toHaveBeenCalledWith("topic-1", "Trip plans"),
+      expect(rs.mocked(updateTopicChatSettings)).toHaveBeenCalledWith("topic-1", {
+        name: "Trip plans",
+        workingFolders: [],
+      }),
     );
+    expect(rs.mocked(renameSession)).not.toHaveBeenCalled();
   });
 
   it("pins and unpins a topic chat from the header's ⋯ menu, and offers no pin in the main chat", async () => {
@@ -4485,12 +4516,12 @@ describe("Chat header archive of a Concierge topic chat", () => {
     );
   });
 
-  it("offers no Rename or Pin in an archived topic chat's menu", async () => {
+  it("offers no Settings or Pin in an archived topic chat's menu", async () => {
     identity("2026-11-01T00:00:00.000Z");
     const user = userEvent.setup();
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    // An archived topic chat is renamed and pinned once it is unarchived.
+    // An archived topic chat's settings and pin change once it is unarchived.
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
       "share.title",

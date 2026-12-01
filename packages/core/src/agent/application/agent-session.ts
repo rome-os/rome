@@ -4279,7 +4279,11 @@ class AgentSessionImpl implements AgentSession {
         });
       }
       // Every turn, subagents included: the folder is where the work happens.
-      const deviceFolderBlock = buildDeviceFolderBlock(tc);
+      // Its rules file rides the turn that opens a thread, with
+      // <thread_context>, as a local cwd's AGENTS.md loads once per session.
+      const deviceFolderBlock = buildDeviceFolderBlock(tc, {
+        withRules: this.threadFresh && !this.threadContextInjected,
+      });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;
       }

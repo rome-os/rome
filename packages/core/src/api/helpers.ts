@@ -1,4 +1,5 @@
-import type { DeviceFolder } from "@rome/api-types/devices";
+import type { StoredDeviceFolder } from "@rome/api-types/devices";
+import { publicDeviceFolder } from "../webchat/device-folder.js";
 import type { TraceEventDto } from "@rome/api-types/trace-segments";
 import type { AgentEvent } from "../types.js";
 import type { ActionResult } from "../apps/actions/types.js";
@@ -107,7 +108,7 @@ export function toWebchatSessionResponse(
     largeModelSelectionBy?: string | null;
     projectName: string;
     projectPath?: string | null;
-    deviceFolder?: DeviceFolder | null;
+    deviceFolder?: StoredDeviceFolder | null;
     agentName?: string | null;
     parentSessionId?: string | null;
     triggerKind?: string | null;
@@ -138,7 +139,8 @@ export function toWebchatSessionResponse(
     pinnedModel,
     projectName: session.projectName,
     projectPath: session.projectPath ?? session.projectName,
-    deviceFolder: session.deviceFolder ?? null,
+    // The rules file read from the folder is the agent's, not the client's.
+    deviceFolder: session.deviceFolder ? publicDeviceFolder(session.deviceFolder) : null,
     agentName: session.agentName ?? null,
     parentSessionId: session.parentSessionId ?? null,
     triggerKind: session.triggerKind ?? null,

@@ -929,5 +929,21 @@
       "bodyNoDefault": "This chat follows your default from its next reply.",
       "cancel": "Cancel"
     }
+  },
+  "topicSettings": {
+    "title": "Topic settings",
+    "name": "Name",
+    "folders": "Working folders",
+    "foldersHint": "Tasks from this chat can work in these folders and follow their AGENTS.md.",
+    "noFolders": "No working folders yet.",
+    "addFolder": "Add folder",
+    "note": "Note for {{folder}}",
+    "notePlaceholder": "Note (optional)",
+    "remove": "Remove {{folder}}",
+    "onDevice": "{{folder}} on {{device}}",
+    "save": "Save",
+    "cancel": "Cancel",
+    "loadFailed": "Couldn't load the settings.",
+    "nameRequired": "Enter a name."
   }
 }

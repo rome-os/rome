@@ -15,7 +15,12 @@ import {
   isMainConciergeChat,
   TASK_CHAT_TRIGGER_KIND,
 } from "../../concierge/service.js";
-import type { DeviceFolder } from "@rome/api-types/devices";
+import type { StoredDeviceFolder } from "@rome/api-types/devices";
+import {
+  deviceFolderErrorReason,
+  readDeviceFolderRules,
+  resolveDeviceFolder,
+} from "../../webchat/device-folder.js";
 import type {
   ChatPendingChecksResponse,
   ConciergeMessageStatus,
@@ -324,6 +329,8 @@ export interface ChatStart {
   model?: ModelSelectionId;
   /** The effort its messages run at when they name none. */
   reasoningEffort?: ModelReasoningEffort;
+  /** A folder on a device to work in, checked as a new chat's is. Excludes a project. */
+  deviceFolder?: { deviceId: string; path: string };
 }
 
 export interface NewChatBody {
@@ -3046,7 +3053,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (error) {
       return answer({ error: String(error) }, 400);
     }
-    let deviceFolder: DeviceFolder | null = null;
+    let deviceFolder: StoredDeviceFolder | null = null;
     if (body.deviceFolder) {
       const { deviceId, path } = body.deviceFolder;
       if (typeof deviceId !== "string" || !deviceId || typeof path !== "string" || !path) {
@@ -3064,22 +3071,18 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       if (requestedProject !== DEFAULT_WEBCHAT_PROJECT_NAME) {
         return answer({ error: "A chat cannot have both a project and a device folder" }, 400);
       }
-      // Store the real path the device reports, plus a name and platform snapshot,
-      // so the prompt names the folder even while the device is offline.
-      // The listing is the only request to the device; the name and platform
-      // come from Cloud's list, which probes nothing.
-      const [listing, list] = await Promise.all([
-        deps.nodeDevices.listFiles(deviceId, path),
-        deps.nodeDevices.listDevices(),
-      ]);
-      if (!listing.ok) return answer({ error: listing.code }, 409);
-      const device = list?.devices.find((item) => item.id === deviceId);
-      deviceFolder = {
-        deviceId,
-        deviceName: device?.name ?? deviceId,
-        platform: device?.platform ?? null,
-        path: listing.folder.path,
-      };
+      // Store the real path the device reports, plus a name and platform
+      // snapshot, so the prompt names the folder even while the device is offline.
+      const resolved = await resolveDeviceFolder(deps.nodeDevices, deviceId, path);
+      if (!resolved.ok) return answer({ error: resolved.code }, 409);
+      // The folder's rules file is read once, here: the agent runs on Rome, so
+      // nothing else would load the AGENTS.md it would follow on the device.
+      const rules = await readDeviceFolderRules(
+        deps.nodeDevices,
+        resolved.folder,
+        resolved.listing,
+      );
+      deviceFolder = { ...resolved.folder, ...(rules ? { rules } : {}) };
     }
     // Time-ordered, so new chats sit together in the id index (RFC 9562).
     const id = uuidv7();
@@ -5821,7 +5824,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // A task chat is the owner's whose Concierge started it.
       const started = await startChat(input, ownerKey);
       const id = started.body.id;
-      if (started.status >= 400 || typeof id !== "string") throw new Error(routeError(started));
+      if (started.status >= 400 || typeof id !== "string") {
+        // A device folder the device cannot serve says why, for the agent to pass on.
+        if (input.deviceFolder && started.status === 409) {
+          const { deviceId, path } = input.deviceFolder;
+          throw new Error(
+            `Cannot work in "${path}" on device ${deviceId}: ${deviceFolderErrorReason(routeError(started))}.`,
+          );
+        }
+        throw new Error(routeError(started));
+      }
       // The model and effort Rome picked for the chat hold whatever the
       // dashboard's model selector says, as a Concierge chat's model does.
       if (model) await deps.webchatRepo.updateSessionLargeModelSelection(id, model, "auto");

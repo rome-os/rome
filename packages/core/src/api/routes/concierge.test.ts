@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import type { ConciergeService } from "../../concierge/service.js";
+import { type ConciergeService, TopicChatSettingsError } from "../../concierge/service.js";
 import { ConciergeTasks } from "../../concierge/tasks.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { WebChatRepository } from "../../webchat/repository.js";
@@ -304,6 +304,75 @@ describe("GET /concierge/chats/:chatId/follows-and-tasks", () => {
       ["topic-1", "guardian"],
     ]);
     expect((await get("topic-1", { headers: {} })).status).toBe(401);
+  });
+});
+
+describe("/concierge/chats/:chatId/settings", () => {
+  let testDb: TestDb;
+  const updates: [string, string, unknown][] = [];
+  const app = () =>
+    mount(
+      testDb,
+      {
+        ownerOfTopicChat: async (id: string) =>
+          id === "topic-1" || id === "archived" ? "guardian" : null,
+        topicChatSettings: async (id: string) =>
+          id === "topic-1" || id === "archived"
+            ? {
+                name: "Rome",
+                workingFolders: [{ kind: "project", path: "rome" }],
+                archived: id === "archived",
+              }
+            : null,
+        updateTopicChatSettings: async (id: string, owner: string, update: unknown) => {
+          updates.push([id, owner, update]);
+          if (id === "archived") throw new TopicChatSettingsError("archived", "archived");
+          const { workingFolders } = update as { workingFolders?: unknown };
+          if (Array.isArray(workingFolders) && workingFolders.length > 1) {
+            throw new TopicChatSettingsError("workingFolders[1]: the device is offline", "invalid");
+          }
+          return { name: "Rome", workingFolders: workingFolders ?? [] };
+        },
+      } as unknown as ConciergeService,
+      new ChatsWebChatRepository(testDb.db),
+    );
+  const patch = (id: string, body: unknown, who: object = guardian) =>
+    app().request(`/concierge/chats/${id}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...(who as { headers: object }).headers },
+    });
+  beforeEach(() => {
+    testDb = createTestDb();
+    updates.length = 0;
+  });
+  afterEach(() => testDb.close());
+
+  it("answers a topic chat's name and working folders, and 404 for any other chat", async () => {
+    const res = await app().request("/concierge/chats/topic-1/settings", guardian);
+    await expect(res.json()).resolves.toEqual({
+      name: "Rome",
+      workingFolders: [{ kind: "project", path: "rome" }],
+    });
+    expect((await app().request("/concierge/chats/concierge/settings", guardian)).status).toBe(404);
+  });
+
+  it("changes them as the chat's owner, whoever asks, and says why a change is refused", async () => {
+    const ok = await patch("topic-1", { workingFolders: [{ kind: "project", path: "rome" }] }, ann);
+    expect(ok.status).toBe(200);
+    expect(updates[0]).toEqual([
+      "topic-1",
+      "guardian",
+      { name: undefined, workingFolders: [{ kind: "project", path: "rome" }] },
+    ]);
+    const refused = await patch("topic-1", { workingFolders: [{}, {}] });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({
+      error: "workingFolders[1]: the device is offline",
+    });
+    expect((await patch("archived", { name: "x" })).status).toBe(409);
+    expect((await patch("concierge", { name: "x" })).status).toBe(404);
+    expect((await patch("topic-1", [1])).status).toBe(400);
   });
 });
 

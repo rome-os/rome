@@ -929,5 +929,21 @@
       "bodyNoDefault": "这个聊天从下一次回复起改用你的默认。",
       "cancel": "取消"
     }
+  },
+  "topicSettings": {
+    "title": "话题设置",
+    "name": "名称",
+    "folders": "工作目录",
+    "foldersHint": "这个话题的任务可以在这些目录里工作，并遵循其中的 AGENTS.md。",
+    "noFolders": "还没有工作目录。",
+    "addFolder": "添加目录",
+    "note": "{{folder}} 的备注",
+    "notePlaceholder": "备注（可选）",
+    "remove": "移除 {{folder}}",
+    "onDevice": "{{device}} 上的 {{folder}}",
+    "save": "保存",
+    "cancel": "取消",
+    "loadFailed": "无法加载设置。",
+    "nameRequired": "请输入名称。"
   }
 }

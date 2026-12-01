@@ -3080,6 +3080,67 @@ describe("Webchat API", () => {
       expect(withDefault.status).toBe(200);
     });
 
+    it("reads the folder's AGENTS.md once, for the agent and never for the client", async () => {
+      mockDevices(async () => ({
+        ok: true,
+        folder: { ...folder, entries: [{ name: "AGENTS.md", type: "file" as const }] },
+      }));
+      const runAction = rs.fn(async () => ({
+        ok: true as const,
+        result: { exitCode: 0, stdout: "Run pnpm test before you commit.\n", stderr: "" },
+      }));
+      deps.nodeDevices = { ...deps.nodeDevices, runAction };
+      const app = createWebchatRuntime(deps).routes;
+      const res = await app.request("/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceFolder: { deviceId: "mac-1", path: "~/code/foo" } }),
+      });
+      const session = (await res.json()) as { id: string; deviceFolder: unknown };
+      expect(session.deviceFolder).not.toHaveProperty("rules");
+      expect(runAction).toHaveBeenCalledTimes(1);
+      expect(runAction).toHaveBeenCalledWith("mac-1", "exec", {
+        command: "head",
+        args: ["-c", String(32 * 1024 + 1), "--", "AGENTS.md"],
+        cwd: "/Users/ray/code/foo",
+      });
+      expect((await deps.webchatRepo.getSession(session.id))?.deviceFolder?.rules).toEqual({
+        file: "AGENTS.md",
+        text: "Run pnpm test before you commit.\n",
+        truncated: false,
+      });
+    });
+
+    it("starts a task chat in the project it names, with no device folder", async () => {
+      const listFiles = mockDevices(async () => ({ ok: true, folder }));
+      const { runtime } = createWebchatRuntime(deps);
+      const id = await runtime.startChat({ projectPath: "alpha" }, "guardian");
+      const session = await deps.webchatRepo.getSession(id);
+      expect(session?.projectPath).toBe("alpha");
+      expect(session?.deviceFolder ?? null).toBeNull();
+      expect(listFiles).not.toHaveBeenCalled();
+    });
+
+    it("starts a task chat in a device folder, and says why a folder cannot be used", async () => {
+      mockDevices(async (_deviceId, path) =>
+        path === "/gone" ? { ok: false, code: "offline" } : { ok: true, folder },
+      );
+      const { runtime } = createWebchatRuntime(deps);
+      const id = await runtime.startChat(
+        { deviceFolder: { deviceId: "mac-1", path: "~/code/foo" } },
+        "guardian",
+      );
+      const session = await deps.webchatRepo.getSession(id);
+      expect(session?.deviceFolder).toMatchObject({
+        deviceId: "mac-1",
+        path: "/Users/ray/code/foo",
+      });
+      expect(session?.projectPath ?? "default").toBe("default");
+      await expect(
+        runtime.startChat({ deviceFolder: { deviceId: "mac-1", path: "/gone" } }, "guardian"),
+      ).rejects.toThrow('Cannot work in "/gone" on device mac-1: the device is offline.');
+    });
+
     it("lists chats with their device folder", async () => {
       mockDevices(async () => ({ ok: true, folder }));
       const app = createWebchatRuntime(deps).routes;

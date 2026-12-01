@@ -428,6 +428,14 @@ describe("RecentChats", () => {
             ? Response.json(work.answer)
             : new Response("unavailable", { status: 500 });
         }
+        if (url === "/api/concierge/chats/topic-1/settings") {
+          return method === "GET"
+            ? Response.json({
+                name: "Calendar",
+                workingFolders: [{ kind: "project", path: "rome", note: "Rome repo" }],
+              })
+            : Response.json(JSON.parse(String(init?.body)));
+        }
         const body =
           url === "/api/concierge/chats" && method === "POST"
             ? { id: "topic-2", name: "Trips", main: false, unread: 0 }
@@ -485,6 +493,31 @@ describe("RecentChats", () => {
       // Like a new chat, nothing exists until the first send.
       expect(requests).toEqual([]);
       expect(screen.queryByRole("textbox")).toBeNull();
+    });
+
+    it("edits a topic chat's working folders in Settings from its menu", async () => {
+      mockTopics();
+      const user = userEvent.setup();
+      renderRecentChats("/chat/topic-1");
+      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
+      expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+      const note = await screen.findByRole("textbox", { name: "Note for rome" });
+      expect((note as HTMLInputElement).value).toBe("Rome repo");
+      await user.clear(note);
+      await user.type(note, "Rome main repo");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(requests).toContainEqual({
+          url: "/api/concierge/chats/topic-1/settings",
+          method: "PATCH",
+          body: {
+            name: "Calendar",
+            workingFolders: [{ kind: "project", path: "rome", note: "Rome main repo" }],
+          },
+        }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     });
 
     it("archives an open topic chat from its menu and returns to the main chat", async () => {
@@ -2039,7 +2072,7 @@ describe("RecentChats", () => {
       expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
 
       await user.click(screen.getByRole("button", { name: "Actions for Old topic" }));
-      // An archived topic chat is renamed once it is unarchived.
+      // An archived topic chat's settings change once it is unarchived.
       expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
         "Unarchive chat",
         "Delete",

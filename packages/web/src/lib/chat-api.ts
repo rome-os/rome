@@ -1,5 +1,6 @@
 import { clearChatDraft } from "./chat-draft-storage";
 import type { DeviceFilesResponse } from "@rome/api-types/devices";
+import type { TopicChatSettings, TopicChatSettingsUpdate } from "@rome/api-types/concierge";
 import type {
   AgentCatalogGroup,
   ApprovalRecord,
@@ -169,6 +170,32 @@ export async function renameSession(sessionId: string, name: string): Promise<Ch
     body: JSON.stringify({ name }),
   });
   return jsonOrThrow<ChatSession>(res);
+}
+
+/** A topic chat's settings: its name and working folders. */
+export async function getTopicChatSettings(chatId: string): Promise<TopicChatSettings> {
+  const res = await fetch(`/api/concierge/chats/${encodeURIComponent(chatId)}/settings`, {
+    credentials: "include",
+  });
+  return jsonOrThrow<TopicChatSettings>(res);
+}
+
+/**
+ * Changes a topic chat's settings. Fields left out stay; `workingFolders`
+ * replaces the whole list. Rejects with the server's reason for a value that
+ * fails its check, such as a device that is offline.
+ */
+export async function updateTopicChatSettings(
+  chatId: string,
+  update: TopicChatSettingsUpdate,
+): Promise<TopicChatSettings> {
+  const res = await fetch(`/api/concierge/chats/${encodeURIComponent(chatId)}/settings`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(update),
+  });
+  return jsonOrThrow<TopicChatSettings>(res);
 }
 
 /** Store the model an open chat runs on from its next turn. "auto" clears it. */

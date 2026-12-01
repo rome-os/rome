@@ -88,3 +88,18 @@ export const deviceFolderSchema = z.object({
   path: z.string().min(1),
 });
 export type DeviceFolder = z.infer<typeof deviceFolderSchema>;
+
+/**
+ * The rules file Rome read from a device folder's root when the chat was
+ * created: AGENTS.md, else CLAUDE.md, cut at a size cap. The server keeps it
+ * for the agent's prompt; no API answers it.
+ */
+export interface DeviceFolderRules {
+  file: string;
+  text: string;
+  /** The file was longer than the cap, and `text` is its start. */
+  truncated: boolean;
+}
+
+/** A chat's device folder as the server stores it. */
+export type StoredDeviceFolder = DeviceFolder & { rules?: DeviceFolderRules };
