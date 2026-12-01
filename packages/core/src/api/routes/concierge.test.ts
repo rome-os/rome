@@ -363,12 +363,17 @@ describe("/concierge/chats/:chatId/settings", () => {
     expect(updates[0]).toEqual([
       "topic-1",
       "guardian",
-      { name: undefined, workingFolders: [{ kind: "project", path: "rome" }] },
+      {
+        name: undefined,
+        workingFolders: [{ kind: "project", path: "rome" }],
+        expectedWorkingFolders: undefined,
+      },
     ]);
     const refused = await patch("topic-1", { workingFolders: [{}, {}] });
     expect(refused.status).toBe(400);
     await expect(refused.json()).resolves.toEqual({
       error: "workingFolders[1]: the device is offline",
+      code: "invalid",
     });
     expect((await patch("archived", { name: "x" })).status).toBe(409);
     expect((await patch("concierge", { name: "x" })).status).toBe(404);

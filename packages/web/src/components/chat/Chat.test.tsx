@@ -3361,9 +3361,9 @@ describe("Chat Concierge empty state", () => {
     await user.clear(field);
     await user.type(field, "Trip plans{Enter}");
     await waitFor(() =>
+      // Only the name changed, so only the name goes.
       expect(rs.mocked(updateTopicChatSettings)).toHaveBeenCalledWith("topic-1", {
         name: "Trip plans",
-        workingFolders: [],
       }),
     );
     expect(rs.mocked(renameSession)).not.toHaveBeenCalled();

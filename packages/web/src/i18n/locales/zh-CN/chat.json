@@ -940,6 +940,7 @@
     "onDevice": "{{device}} 上的 {{folder}}",
     "save": "保存",
     "cancel": "取消",
+    "changedMeanwhile": "工作目录在你编辑时被改过了。请检查后再保存。",
     "loadFailed": "无法加载设置。",
     "nameRequired": "请输入名称。"
   }

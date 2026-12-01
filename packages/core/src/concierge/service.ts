@@ -47,7 +47,7 @@ import {
 import { v7 as uuidv7 } from "uuid";
 import { createLogger } from "../logger.js";
 import type { DeviceFolderDevices } from "../webchat/device-folder.js";
-import { checkWorkingFolders, workingFoldersBlock } from "./working-folders.js";
+import { checkWorkingFolders, sameLocations, workingFoldersBlock } from "./working-folders.js";
 import {
   CONVERSATION_TITLE_MAX_LENGTH,
   conversationTitleLength,
@@ -135,7 +135,7 @@ export const CONCIERGE_ACCOUNT: Account = { platform: DASHBOARD_PLATFORM, id: CO
 export class TopicChatSettingsError extends Error {
   constructor(
     message: string,
-    readonly code: "not_found" | "archived" | "invalid",
+    readonly code: "not_found" | "archived" | "invalid" | "conflict",
   ) {
     super(message);
     this.name = "TopicChatSettingsError";
@@ -619,7 +619,7 @@ export class ConciergeService {
   async updateTopicChatSettings(
     chatId: string,
     owner: ConciergeOwner,
-    update: { name?: unknown; workingFolders?: unknown },
+    update: { name?: unknown; workingFolders?: unknown; expectedWorkingFolders?: unknown },
   ): Promise<TopicChatSettings> {
     const settings = await this.topicChatSettings(chatId, owner);
     if (!settings) throw new TopicChatSettingsError(`No topic chat ${chatId}`, "not_found");
@@ -627,6 +627,17 @@ export class ConciergeService {
       throw new TopicChatSettingsError(
         "This topic chat is archived. Unarchive it to change its settings.",
         "archived",
+      );
+    }
+    // A client that read the list before someone else changed it would
+    // overwrite that change: it reads the list again instead.
+    if (
+      update.expectedWorkingFolders !== undefined &&
+      !sameLocations(update.expectedWorkingFolders, settings.workingFolders)
+    ) {
+      throw new TopicChatSettingsError(
+        "The working folders changed since they were read. Read them again.",
+        "conflict",
       );
     }
     let name: string | undefined;

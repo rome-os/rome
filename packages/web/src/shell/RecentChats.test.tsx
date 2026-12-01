@@ -413,6 +413,12 @@ describe("RecentChats", () => {
         openTasks: { id: string; title: string }[];
       } | null,
     };
+    // What the settings route holds for topic-1, and whether the next save
+    // finds the list changed since the dialog read it.
+    const settings = {
+      folders: [] as { kind: string; path: string }[],
+      changedMeanwhile: false,
+    };
     const mockTopics = () =>
       rs.spyOn(globalThis, "fetch").mockImplementation((async (
         input: RequestInfo | URL,
@@ -429,12 +435,19 @@ describe("RecentChats", () => {
             : new Response("unavailable", { status: 500 });
         }
         if (url === "/api/concierge/chats/topic-1/settings") {
-          return method === "GET"
-            ? Response.json({
-                name: "Calendar",
-                workingFolders: [{ kind: "project", path: "rome" }],
-              })
-            : Response.json(JSON.parse(String(init?.body)));
+          if (method === "GET") {
+            return Response.json({ name: "Calendar", workingFolders: settings.folders });
+          }
+          if (settings.changedMeanwhile) {
+            // The Concierge changed the list after the dialog read it.
+            settings.changedMeanwhile = false;
+            settings.folders = [...settings.folders, { kind: "project", path: "notes" }];
+            return Response.json(
+              { error: "The working folders changed since they were read.", code: "conflict" },
+              { status: 409 },
+            );
+          }
+          return Response.json(JSON.parse(String(init?.body)));
         }
         const body =
           url === "/api/concierge/chats" && method === "POST"
@@ -456,6 +469,8 @@ describe("RecentChats", () => {
     beforeEach(() => {
       requests.length = 0;
       work.answer = { follows: [], openTasks: [] };
+      settings.folders = [{ kind: "project", path: "rome" }];
+      settings.changedMeanwhile = false;
       concierge.chatId = "concierge";
       concierge.chats = [
         { id: "concierge", name: "Concierge", main: true, unread: 0 },
@@ -509,10 +524,30 @@ describe("RecentChats", () => {
         expect(requests).toContainEqual({
           url: "/api/concierge/chats/topic-1/settings",
           method: "PATCH",
-          body: { name: "Calendar", workingFolders: [] },
+          // Only the list changed: it goes whole, with the list as read.
+          body: { workingFolders: [], expectedWorkingFolders: [{ kind: "project", path: "rome" }] },
         }),
       );
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("shows a list the Concierge changed meanwhile instead of overwriting it", async () => {
+      mockTopics();
+      settings.changedMeanwhile = true;
+      const user = userEvent.setup();
+      renderRecentChats("/chat/topic-1");
+      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+      await user.click(await screen.findByRole("button", { name: "Remove rome" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByText(
+          "The working folders changed while this was open. Check them and save again.",
+        ),
+      ).toBeTruthy();
+      // The dialog stays open on the list as it is now.
+      expect(screen.getByRole("button", { name: "Remove rome" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Remove notes" })).toBeTruthy();
     });
 
     it("archives an open topic chat from its menu and returns to the main chat", async () => {

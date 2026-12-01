@@ -1885,7 +1885,6 @@ export class WebChatRepository {
     return row?.askingDeviceId ?? null;
   }
 
-  /** Keeps the device a task chat's live reads ask; null asks none in particular. */
   /** Replaces a topic chat's working folders; an empty list stores none. */
   async setWorkingFolders(id: string, folders: readonly WorkingFolder[]): Promise<void> {
     await this.db
@@ -1894,6 +1893,7 @@ export class WebChatRepository {
       .where(eq(romeSessions.id, id));
   }
 
+  /** Keeps the device a task chat's live reads ask; null asks none in particular. */
   async setAskingDevice(id: string, deviceId: string | null): Promise<void> {
     await this.db
       .update(romeSessions)

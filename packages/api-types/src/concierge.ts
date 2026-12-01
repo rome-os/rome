@@ -140,6 +140,12 @@ export interface TopicChatSettings {
 export interface TopicChatSettingsUpdate {
   name?: string;
   workingFolders?: WorkingFolderInput[];
+  /**
+   * The working folders as the client last read them. When the stored list
+   * differs, as after the Concierge changed it meanwhile, nothing is written
+   * and the server answers 409 with `code: "conflict"`.
+   */
+  expectedWorkingFolders?: WorkingFolderInput[];
 }
 
 /** `POST /api/concierge/chats`. Without a name the chat is untitled until its first message names it. */

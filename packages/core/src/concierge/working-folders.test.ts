@@ -1,6 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { WorkingFolder } from "@rome/api-types/concierge";
-import { checkWorkingFolders, workingFoldersBlock } from "./working-folders.js";
+import { checkWorkingFolders, sameLocations, workingFoldersBlock } from "./working-folders.js";
 
 const projectPaths = async () => ["default", "rome-oss", "apps/notes"];
 const mac = { id: "mac-1", name: "MacBook", platform: "macos" };
@@ -135,5 +135,26 @@ describe("workingFoldersBlock", () => {
       ].join("\n"),
     );
     expect(workingFoldersBlock("t1", [])).toBe('<working_folders chat="t1"/>');
+  });
+});
+
+describe("sameLocations", () => {
+  const stored = [
+    { kind: "project" as const, path: "rome-oss" },
+    { kind: "device" as const, deviceId: "mac-1", deviceName: "Mac", platform: null, path: "/x" },
+  ];
+  it("matches the same places in the same order, whatever else an entry carries", () => {
+    expect(
+      sameLocations(
+        [
+          { kind: "project", path: "rome-oss", note: "old" },
+          { kind: "device", deviceId: "mac-1", path: "/x" },
+        ],
+        stored,
+      ),
+    ).toBe(true);
+    expect(sameLocations([stored[1], stored[0]], stored)).toBe(false);
+    expect(sameLocations([stored[0]], stored)).toBe(false);
+    expect(sameLocations("x", stored)).toBe(false);
   });
 });

@@ -2627,6 +2627,27 @@ describe("Concierge tools", () => {
       expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([kept]);
     });
 
+    it("refuses a change made against a list someone changed meanwhile, writing nothing", async () => {
+      const s = setup();
+      s.sessions.set(TOPIC_CHAT, {
+        ...s.sessions.get(TOPIC_CHAT),
+        workingFolders: [{ kind: "project", path: "rome-oss" }],
+      });
+      await expect(
+        s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+          workingFolders: [],
+          expectedWorkingFolders: [],
+        }),
+      ).rejects.toMatchObject({ code: "conflict" });
+      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+      await expect(
+        s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+          workingFolders: [],
+          expectedWorkingFolders: [{ kind: "project", path: "rome-oss" }],
+        }),
+      ).resolves.toMatchObject({ workingFolders: [] });
+    });
+
     it("topic_update refuses the main chat, an unknown project and an archived topic chat", async () => {
       const s = setup();
       const main = await s.tool("topic_update", { name: "Other" });
@@ -2668,13 +2689,28 @@ describe("Concierge tools", () => {
       });
       expect(both.isError).toBe(true);
       expect(both.content[0].text).toContain("Pass project or deviceFolder, not both");
+      // "default" is no project of its own, so it goes with a device folder.
+      await s.tool("chat_start", {
+        title: "Default",
+        brief: "Default",
+        project: "default",
+        deviceFolder: { deviceId: "mac-1", path: "/x" },
+      });
+      expect(s.chats.startChat).toHaveBeenLastCalledWith(
+        {
+          agentName: undefined,
+          projectPath: undefined,
+          deviceFolder: { deviceId: "mac-1", path: "/x" },
+        },
+        "guardian",
+      );
       const half = await s.tool("chat_start", {
         title: "Other",
         brief: "Other",
         deviceFolder: { deviceId: "mac-1" },
       });
       expect(half.isError).toBe(true);
-      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
     });
   });
 

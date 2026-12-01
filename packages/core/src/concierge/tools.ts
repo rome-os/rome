@@ -35,6 +35,7 @@ import { REPLY_TO_PARAMETER, romeToolRunner, type RomeTool } from "../agent/inde
 import type { TaskInputSender, SessionToolContext } from "../core/session-tools.js";
 import { createLogger } from "../logger.js";
 import { getWebchatProjectsRoot, resolveAgentProjectPath } from "../webchat/projects.js";
+import { DEFAULT_WEBCHAT_PROJECT_NAME } from "../webchat/constants.js";
 import {
   CONCIERGE_ACCOUNT,
   type ConciergeService,
@@ -1334,15 +1335,17 @@ export async function buildConciergeTools(
           // The chat exists before its first turn runs, so a start that fails
           // is a task chat whose first turn failed: its owner opens it to read
           // what went wrong, and writes in it to try again.
-          const project = optionalString(args, "project");
           const deviceFolder = taskDeviceFolder(args.deviceFolder);
-          if (project && deviceFolder) {
+          const projectPath = await taskProjectPath(optionalString(args, "project"));
+          // "default" is no folder of its own, so it goes with a device folder.
+          const ownProject = projectPath === DEFAULT_WEBCHAT_PROJECT_NAME ? undefined : projectPath;
+          if (ownProject && deviceFolder) {
             throw new Error("Pass project or deviceFolder, not both: a task works in one folder.");
           }
           const chatId = await service.dashboard.chats.startChat(
             {
               agentName: optionalString(args, "agent"),
-              projectPath: await taskProjectPath(project),
+              projectPath: deviceFolder ? undefined : projectPath,
               ...(deviceFolder ? { deviceFolder } : {}),
               ...(model ? { model } : {}),
               ...(effort ? { reasoningEffort: effort } : {}),

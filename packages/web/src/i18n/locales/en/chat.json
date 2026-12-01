@@ -940,6 +940,7 @@
     "onDevice": "{{folder}} on {{device}}",
     "save": "Save",
     "cancel": "Cancel",
+    "changedMeanwhile": "The working folders changed while this was open. Check them and save again.",
     "loadFailed": "Couldn't load the settings.",
     "nameRequired": "Enter a name."
   }

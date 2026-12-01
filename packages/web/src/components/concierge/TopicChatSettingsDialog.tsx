@@ -1,7 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Folder, Laptop, Plus, X } from "lucide-react";
-import type { WorkingFolder, WorkingFolderInput } from "@rome/api-types/concierge";
+import type {
+  TopicChatSettingsUpdate,
+  WorkingFolder,
+  WorkingFolderInput,
+} from "@rome/api-types/concierge";
 import { ProjectSelector } from "@/components/project-selector";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useChatLocations } from "@/hooks/use-chat-locations";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
-import { getTopicChatSettings, updateTopicChatSettings } from "@/lib/chat-api";
+import { ChatApiError, getTopicChatSettings, updateTopicChatSettings } from "@/lib/chat-api";
 import { tildePath } from "@/lib/device-folder";
 import { emitSessionsChanged } from "@/lib/session-events";
 
@@ -39,6 +43,12 @@ function inputOf(row: FolderRow): WorkingFolderInput {
     : { kind: "device", deviceId: row.deviceId, path: row.path };
 }
 
+/** Whether a 409 says the list changed since it was read, not that the chat is archived. */
+function isConflict(failure: ChatApiError): boolean {
+  const payload = failure.payload as { code?: unknown } | null | undefined;
+  return payload?.code === "conflict";
+}
+
 interface TopicChatSettingsDialogProps {
   open: boolean;
   chatId: string;
@@ -48,8 +58,10 @@ interface TopicChatSettingsDialogProps {
 /**
  * A topic chat's Settings: its name and its working folders, the places its
  * tasks can work in (docs/domains/chats.md#working-folder). The Concierge's
- * `topic_update` changes the same settings. Saving sends the whole list; the
- * server checks a newly added device folder and answers why it cannot use it.
+ * `topic_update` changes the same settings. Saving sends only what the owner
+ * changed: a changed list goes whole, with the list as the dialog read it, so
+ * a change the Concierge made meanwhile is never overwritten. The server
+ * checks a newly added device folder and answers why it cannot use it.
  */
 export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSettingsDialogProps) {
   const { t } = useTranslation("chat");
@@ -58,6 +70,11 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
   const [loaded, setLoaded] = useState(false);
   const [name, setName] = useState("");
   const [folders, setFolders] = useState<FolderRow[]>([]);
+  // The settings as last read, which a save compares against.
+  const readRef = useRef<{ name: string; folders: WorkingFolderInput[] }>({
+    name: "",
+    folders: [],
+  });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -73,6 +90,10 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
     getTopicChatSettings(chatId)
       .then((settings) => {
         if (cancelled) return;
+        readRef.current = {
+          name: settings.name,
+          folders: settings.workingFolders.map(inputOf),
+        };
         setName(settings.name);
         setFolders(settings.workingFolders);
         setLoaded(true);
@@ -113,18 +134,42 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
       setError(t("topicSettings.nameRequired"));
       return;
     }
+    const read = readRef.current;
+    const nextFolders = folders.map(inputOf);
+    const update: TopicChatSettingsUpdate = {
+      ...(trimmed !== read.name ? { name: trimmed } : {}),
+      ...(JSON.stringify(nextFolders) !== JSON.stringify(read.folders)
+        ? { workingFolders: nextFolders, expectedWorkingFolders: read.folders }
+        : {}),
+    };
+    if (Object.keys(update).length === 0) {
+      onClose();
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await updateTopicChatSettings(chatId, {
-        name: trimmed,
-        workingFolders: folders.map(inputOf),
-      });
+      await updateTopicChatSettings(chatId, update);
       // The chat list and the header read the name again.
       emitSessionsChanged();
       onClose();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      if (failure instanceof ChatApiError && failure.status === 409 && isConflict(failure)) {
+        // Someone changed the list meanwhile: show theirs, keep the name typed.
+        try {
+          const settings = await getTopicChatSettings(chatId);
+          readRef.current = {
+            name: settings.name,
+            folders: settings.workingFolders.map(inputOf),
+          };
+          setFolders(settings.workingFolders);
+          setError(t("topicSettings.changedMeanwhile"));
+        } catch {
+          setError(t("topicSettings.loadFailed"));
+        }
+      } else {
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
     } finally {
       setSaving(false);
     }

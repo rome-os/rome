@@ -137,7 +137,8 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
 
   // Changes a topic chat's settings, as the Concierge's topic_update does:
   // fields left out stay, and workingFolders replaces the whole list. 409 while
-  // it is archived; 400 with the reason for a value that fails its check.
+  // it is archived, or when expectedWorkingFolders is no longer the stored
+  // list (code "conflict"); 400 with the reason for a value that fails its check.
   app.patch("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -153,12 +154,13 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
       const settings = await concierge.updateTopicChatSettings(chatId, owner, {
         name: update.name,
         workingFolders: update.workingFolders,
+        expectedWorkingFolders: update.expectedWorkingFolders,
       });
       return c.json(settings satisfies TopicChatSettings);
     } catch (error) {
       if (!(error instanceof TopicChatSettingsError)) throw error;
-      const status = error.code === "not_found" ? 404 : error.code === "archived" ? 409 : 400;
-      return c.json({ error: error.message }, status);
+      const status = error.code === "not_found" ? 404 : error.code === "invalid" ? 400 : 409;
+      return c.json({ error: error.message, code: error.code }, status);
     }
   });
 

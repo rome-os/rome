@@ -2440,6 +2440,9 @@ class AgentSessionImpl implements AgentSession {
   // turn of a fresh session only. Flipped the first time runOneTurn considers it
   // so it never reappears on later turns of the same session.
   private threadContextInjected = false;
+  /** A compaction may have dropped the device folder's rules file the thread
+   *  read, so the next turn carries it again. */
+  private deviceRulesDropped = false;
   /** The platform threads whose earlier messages the model thread has read,
    *  by the chat id a read of each takes, each with the id of the last
    *  message there the model was shown. */
@@ -2999,7 +3002,10 @@ class AgentSessionImpl implements AgentSession {
               used !== undefined &&
               this.lastContextTokens !== undefined &&
               used < this.lastContextTokens;
-            if (sink.contextCompacted || shrank) this.sentHeaders = new Map();
+            if (sink.contextCompacted || shrank) {
+              this.sentHeaders = new Map();
+              this.deviceRulesDropped = true;
+            }
             if (used !== undefined) this.lastContextTokens = used;
             if (this.contextLimitTokens && used !== undefined && used >= this.contextLimitTokens) {
               this.onContextFull?.();
@@ -4280,10 +4286,12 @@ class AgentSessionImpl implements AgentSession {
       }
       // Every turn, subagents included: the folder is where the work happens.
       // Its rules file rides the turn that opens a thread, with
-      // <thread_context>, as a local cwd's AGENTS.md loads once per session.
-      const deviceFolderBlock = buildDeviceFolderBlock(tc, {
-        withRules: this.threadFresh && !this.threadContextInjected,
-      });
+      // <thread_context>, as a local cwd's AGENTS.md loads once per session,
+      // and the first turn after a compaction that may have dropped it.
+      const withRules =
+        (this.threadFresh && !this.threadContextInjected) || this.deviceRulesDropped;
+      this.deviceRulesDropped = false;
+      const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;
       }

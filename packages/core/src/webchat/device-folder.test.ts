@@ -103,18 +103,18 @@ describe("readDeviceFolderRules", () => {
     ).toMatchObject({ file: "CLAUDE.md", text: "fallback" });
   });
 
-  it("uses type on Windows", async () => {
+  it("reads at most the cap on Windows too, through PowerShell", async () => {
     const runAction = rs.fn(async () => printed("rules"));
     await readDeviceFolderRules(
       { runAction },
       { ...folder, platform: "windows", path: "C:\\code" },
       listing("AGENTS.md"),
     );
-    expect(runAction).toHaveBeenCalledWith("mac-1", "exec", {
-      command: "cmd.exe",
-      args: ["/d", "/c", "type", "AGENTS.md"],
-      cwd: "C:\\code",
-    });
+    const call = runAction.mock.calls[0] as unknown as [string, string, Record<string, unknown>];
+    expect(call[2]).toMatchObject({ command: "powershell.exe", cwd: "C:\\code" });
+    const script = (call[2].args as string[]).at(-1) ?? "";
+    expect(script).toContain("'AGENTS.md'");
+    expect(script).toContain(`byte[] ${DEVICE_FOLDER_RULES_MAX_BYTES + 1}`);
   });
 });
 

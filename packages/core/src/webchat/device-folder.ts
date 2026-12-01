@@ -101,11 +101,33 @@ function cutToBytes(text: string, maxBytes: number): { text: string; truncated: 
   return { text: bytes.subarray(0, end).toString("utf8"), truncated: true };
 }
 
-/** The program that prints the first `bytes` bytes of `file` on `platform`. */
-function readCommand(platform: string | null, file: string, bytes: number) {
-  return platform === "windows" || platform === "win32"
-    ? { command: "cmd.exe", args: ["/d", "/c", "type", file] }
-    : { command: "head", args: ["-c", String(bytes), "--", file] };
+/**
+ * The program that prints the first `bytes` bytes of `file`, one of
+ * {@link DEVICE_FOLDER_RULES_FILES}, in the working folder on `platform`.
+ * Windows has no `head`, so PowerShell reads the bytes; `file` is a fixed
+ * name of ours, never input, so it is safe inside the script.
+ */
+function readCommand(
+  platform: string | null,
+  file: (typeof DEVICE_FOLDER_RULES_FILES)[number],
+  bytes: number,
+) {
+  if (platform === "windows" || platform === "win32") {
+    const script = [
+      `$f = [IO.File]::OpenRead([IO.Path]::Combine((Get-Location).Path, '${file}'))`,
+      `$b = New-Object byte[] ${bytes}`,
+      "$n = $f.Read($b, 0, $b.Length)",
+      "$f.Close()",
+      "$o = [Console]::OpenStandardOutput()",
+      "$o.Write($b, 0, $n)",
+      "$o.Flush()",
+    ].join("; ");
+    return {
+      command: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-Command", script],
+    };
+  }
+  return { command: "head", args: ["-c", String(bytes), "--", file] };
 }
 
 /**

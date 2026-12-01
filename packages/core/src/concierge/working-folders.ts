@@ -94,6 +94,21 @@ export async function checkWorkingFolders(
   return folders;
 }
 
+/** The location of a working folder, as a stored one or one a client sends. */
+function locationOf(folder: unknown): string {
+  const { kind, deviceId, path } = (folder ?? {}) as Record<string, unknown>;
+  return JSON.stringify([kind, kind === "device" ? deviceId : null, path]);
+}
+
+/** Whether `expected`, a list a client read, names the same places as `stored`, in order. */
+export function sameLocations(expected: unknown, stored: readonly WorkingFolder[]): boolean {
+  return (
+    Array.isArray(expected) &&
+    expected.length === stored.length &&
+    expected.every((folder, index) => locationOf(folder) === locationOf(stored[index]))
+  );
+}
+
 function quoted(value: string): string {
   return /["\u0000-\u001f\u007f]/.test(value) ? JSON.stringify(value) : `"${value}"`;
 }
