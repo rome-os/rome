@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Api, type ChatMessage, DEV_JWT_SECRET } from "./api.js";
 import { type CodeResult, checkProject, fillProject, seedProject } from "./compare-code.js";
-import { judgeSideBySide } from "./compare-judge.js";
+import { judgeSideBySide, messagesText } from "./compare-judge.js";
 import {
   COMPARE_PROMPTS,
   COMPARE_VERSION,
@@ -262,6 +262,13 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const times = after.map((m) => atMs(m.createdAt));
   const since = (at: number | undefined) =>
     sentAt === null || at === undefined ? null : Math.max(0, at - sentAt);
+  // A Concierge's task-start message and its forwarded result are apart in the
+  // app, minutes apart; the judge reads them so.
+  const shown = plain
+    ? undefined
+    : after
+        .map((m) => ({ afterMs: since(atMs(m.createdAt)), text: shownText(m) }))
+        .filter((m) => m.text !== "");
 
   let ranEffort: string[];
   let route: CompareRun["route"] = null;
@@ -332,6 +339,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     chatId: chat.id,
     transcript: lines,
     final,
+    ...(shown ? { shown } : {}),
     ranEffort,
     route,
     tasks,
@@ -423,7 +431,10 @@ async function judgeRuns(): Promise<void> {
       const task = run.tasks[0];
       const candidates = [
         { key: "plain", text: measured(peer.code) + peer.final },
-        { key: "final", text: measured(run.code) + run.final },
+        {
+          key: "final",
+          text: measured(run.code) + (run.shown ? messagesText(run.shown) : run.final),
+        },
         ...(task ? [{ key: "task", text: measured(run.code) + task.answer }] : []),
       ];
       try {

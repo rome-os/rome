@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { fillProject, parseTap } from "./compare-code.js";
-import { parseSideBySide, shuffled, sideBySidePrompt } from "./compare-judge.js";
+import { messagesText, parseSideBySide, shuffled, sideBySidePrompt } from "./compare-judge.js";
 import { COMPARE_PROMPTS, factsIn } from "./compare-prompts.js";
 import { type CompareRun, atMs, compareMarkdown, isClaudeModel } from "./compare-report.js";
 
@@ -40,6 +40,34 @@ describe("compare judge", () => {
     );
     expect([...labels.values()].sort()).toEqual([...items].sort());
     expect(prompt).not.toMatch(/plain|concierge|task chat/i);
+  });
+
+  it("shows a task's start and its result as separate messages, with their times", () => {
+    const text = messagesText([
+      { afterMs: 7_400, text: "On it: [Ledger](#rome-task=abc)" },
+      { afterMs: 236_000, text: "Built; 32 tests pass." },
+    ]);
+    expect(text).toBe(
+      "[Message 1, +7 s after the request]\nOn it: [Ledger](#rome-task=abc)\n\n[Message 2, +236 s after the request]\nBuilt; 32 tests pass.",
+    );
+    expect(
+      messagesText([
+        { afterMs: null, text: "a" },
+        { afterMs: 5_000, text: "b" },
+      ]),
+    ).toBe("[Message 1]\na\n\n[Message 2, +5 s after the request]\nb");
+  });
+
+  it("leaves a single message as it is, as a plain answer reads", () => {
+    expect(messagesText([{ afterMs: 20_000, text: "The answer." }])).toBe("The answer.");
+    expect(messagesText([])).toBe("");
+  });
+
+  it("tells the judge a task-start line is the live task chip, and to score the result", () => {
+    const { prompt } = sideBySidePrompt("rubric", "request", [{ key: "final", text: "x" }], "s");
+    expect(prompt).toContain("#rome-task=");
+    expect(prompt).toContain("Score the delivered result");
+    expect(prompt).toMatch(/only if it is long, wrong, or no result follows/);
   });
 
   it("maps the scores back to the candidates, and wants one for each", () => {

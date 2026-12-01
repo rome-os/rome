@@ -40,6 +40,12 @@ export interface CompareJudged {
   task: Verdict | null;
 }
 
+/** One message the owner saw, and when, from the last message's send. */
+export interface ShownMessage {
+  afterMs: number | null;
+  text: string;
+}
+
 /** One prompt played once in one configuration. */
 export interface CompareRun {
   id: string;
@@ -55,8 +61,14 @@ export interface CompareRun {
   chatId: string;
   /** The owner's messages, then everything the owner saw after the last one. */
   transcript: string[];
-  /** What the owner saw after the last message: the answer the judge scores. */
+  /** What the owner saw after the last message, joined: the text the facts and lengths are counted on. */
   final: string;
+  /**
+   * The same, one entry per message with its time after the last message's
+   * send: what the judge reads for a Concierge run. Absent for plain runs
+   * and for runs saved before it was collected.
+   */
+  shown?: ShownMessage[];
   /** The efforts the chat's own turns ran at. */
   ranEffort: string[];
   /** Null for a plain chat. */

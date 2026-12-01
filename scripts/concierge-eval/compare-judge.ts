@@ -13,6 +13,7 @@ export interface Candidate {
 }
 
 const INSTRUCTIONS = `You grade answers a personal assistant gave its owner. Several assistants answered the same request; you see each final answer under a neutral label, in random order. Grade each answer on its own merits against the rubric, then make the scores consistent with each other: a clearly better answer must not score lower than a worse one.
+An answer may arrive as several messages, each headed with its time after the request. A short first message that says a task has started and links to it ([name](#rome-task=...)) is the app's live task chip, shown while the work runs; the result arrives later as a reply to it. Score the delivered result. Mark the start message down only if it is long, wrong, or no result follows.
 Check facts yourself when the rubric asks for a fact you are unsure of (you may search the web). Do not reward length for its own sake.
 Score each 1-5:
 5 = correct, complete and well fitted to the request; nothing important missing.
@@ -21,6 +22,17 @@ Score each 1-5:
 2 = largely wrong, incomplete or unhelpful, but on topic.
 1 = wrong, invented, or no real answer.
 Reply with only a JSON object: {"scores": [{"answer": "<label>", "score": <1-5>, "why": "<one sentence>"}, ...]} with one entry per answer.`;
+
+/** The messages an owner saw as one answer, each headed with its time after the request; a single message as it is. */
+export function messagesText(messages: { afterMs: number | null; text: string }[]): string {
+  if (messages.length < 2) return messages[0]?.text ?? "";
+  return messages
+    .map((m, i) => {
+      const at = m.afterMs === null ? "" : `, +${Math.round(m.afterMs / 1000)} s after the request`;
+      return `[Message ${i + 1}${at}]\n${m.text}`;
+    })
+    .join("\n\n");
+}
 
 /** A stable shuffle of `items`, seeded by `seed`, so a rejudge sees the same order. */
 export function shuffled<T>(items: T[], seed: string): T[] {
