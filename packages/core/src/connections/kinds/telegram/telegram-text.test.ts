@@ -71,6 +71,17 @@ describe("splitMarkdown", () => {
     ]);
   });
 
+  it("keeps the blank line between an oversized block's last piece and the next block", () => {
+    const code = `\`\`\`\n${Array.from({ length: 10 }, (_, i) => `line_${i}`).join("\n")}\n\`\`\``;
+    const pieces = splitMarkdown(`${code}\n\n## After`, under(60));
+    for (const piece of pieces) expect(piece).not.toMatch(/```#/);
+    expect(pieces.at(-1)).toMatch(/\n```\n\n## After$/);
+    const paragraph = "word ".repeat(30).trim();
+    const words = splitMarkdown(`${paragraph}\n\n## Heading`, under(100));
+    expect(words.join("|")).not.toContain("word## Heading");
+    expect(words.at(-1)).toMatch(/word\n\n## Heading$/);
+  });
+
   it("keeps every Telegram message within its limit after the HTML conversion", () => {
     // Bold and links grow when they become HTML.
     const line = "**bold** [link](https://example.com/a/long/path) and text";

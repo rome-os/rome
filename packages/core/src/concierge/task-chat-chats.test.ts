@@ -322,6 +322,36 @@ describe("answerTextIn", () => {
     ).toBe("Done: tests pass.");
   });
 
+  it("leaves out narration before a subagent call, which the trace shows as subagent_start", () => {
+    const root = "core:main";
+    expect(
+      answerTextIn([
+        { type: "turn_start", turnId: "t1", agent: root },
+        said("I'll dispatch three researchers.", "commentary", root),
+        {
+          type: "subagent_start",
+          toolUseId: "call-1",
+          agentName: "core:researcher",
+          input: {},
+          sessionId: "child",
+          turnId: "child-turn",
+          agent: root,
+        },
+        {
+          type: "subagent_result",
+          toolUseId: "call-1",
+          agentName: "core:researcher",
+          status: "completed",
+          output: "notes",
+          sessionId: "child",
+          turnId: "child-turn",
+          agent: root,
+        },
+        said("| Option | Cost |", "final", root),
+      ]),
+    ).toBe("| Option | Cost |");
+  });
+
   it("is null for a trace with no text after its last tool call", () => {
     expect(answerTextIn([said("Checking.", "commentary"), tool("Read")])).toBeNull();
     expect(answerTextIn([])).toBeNull();

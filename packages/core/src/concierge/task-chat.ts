@@ -111,7 +111,8 @@ export async function finalAnswer(
 
 /**
  * The answer a task chat's turn wrote, read from the turn's trace events: its
- * root agent's text after its last tool call other than `show_card`, oldest
+ * root agent's text after its last tool call other than `show_card`, a
+ * subagent call included, oldest
  * first, narration included. A body the agent wrote before it showed a card
  * is narration to the stored messages, since a tool call followed it, but it
  * is the answer. The root agent is the one the trace's `turn_start` names, or
@@ -132,7 +133,13 @@ export function answerTextIn(trace: readonly unknown[]): string | null {
     };
     // Another agent's events are its own work, not the answer.
     if (agent !== undefined && root !== undefined && agent !== root) continue;
-    if (type === "tool_use" && typeof tool === "string" && bareTool(tool) !== SHOW_CARD_TOOL) {
+    // A subagent call shows as `subagent_start` and `subagent_result`, never
+    // as the root agent's `tool_use`: it is a tool call all the same.
+    const called =
+      (type === "tool_use" && typeof tool === "string" && bareTool(tool) !== SHOW_CARD_TOOL) ||
+      type === "subagent_start" ||
+      type === "subagent_result";
+    if (called) {
       texts = [];
     } else if (type === "text" && typeof content === "string" && content.trim() !== "") {
       texts.push(content);

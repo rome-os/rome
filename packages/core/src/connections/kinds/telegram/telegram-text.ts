@@ -64,7 +64,9 @@ export function splitMarkdown(markdown: string, fits: (chunk: string) => boolean
     }
     const pieces = cutBlock(block, fits);
     chunks.push(...pieces.slice(0, -1));
-    current = pieces.at(-1) ?? "";
+    // The cut pieces are trimmed, so the last one gets back the blank lines
+    // that part it from the next block.
+    current = `${pieces.at(-1) ?? ""}${/\n*$/.exec(block)?.[0] || "\n\n"}`;
   }
   if (current.trim()) chunks.push(current.trim());
   return chunks;
