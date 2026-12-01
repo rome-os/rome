@@ -37,7 +37,7 @@ import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { timedTurns } from "./timing.js";
 import {
   answerAfterLastOwner,
-  answerTextOf,
+  taskAnswerTextOf,
   cardTextOf,
   textOf,
   transcriptOf,
@@ -157,7 +157,7 @@ async function taskOf(
     effort: session.reasoningEffort,
     endReason: task.endReason,
     brief: firstOwner ? textOf(firstOwner) : "",
-    answer: after.map(answerTextOf).filter(Boolean).join("\n\n").replace(MARKERS, "").trim(),
+    answer: after.map(taskAnswerTextOf).filter(Boolean).join("\n\n").replace(MARKERS, "").trim(),
   };
 }
 
@@ -485,7 +485,11 @@ async function judgeRuns(): Promise<void> {
                 key: "task",
                 text:
                   measured(run.code) +
-                  neutralProject(messagesText([{ afterMs: null, text: task.answer }]), run.project),
+                  neutralProject(
+                    // Timed as the result reached the owner, so its header reads like the others.
+                    messagesText([{ afterMs: run.latency.finalMs, text: task.answer }]),
+                    run.project,
+                  ),
               },
             ]
           : []),

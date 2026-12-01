@@ -5,7 +5,7 @@
 
 import type { Step } from "./scenarios.js";
 
-export const COMPARE_VERSION = 2;
+export const COMPARE_VERSION = 3;
 
 export interface ComparePrompt {
   id: string;

@@ -33,6 +33,12 @@ export function cardTextOf(message: ChatMessage): string | null {
   return card ? String(card.text ?? "").trim() : null;
 }
 
+/** What a task chat's message adds to its closing answer: a card's plain text, or its text without commentary. */
+export function taskAnswerTextOf(message: ChatMessage): string {
+  const card = cardTextOf(message);
+  return card !== null ? `[card] ${card}` : answerTextOf(message);
+}
+
 const isOwner = (m: ChatMessage) =>
   m.role === "user" && partsOf(m).some((p) => p.type === "text") && textOf(m) !== "";
 

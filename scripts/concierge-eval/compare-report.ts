@@ -69,8 +69,7 @@ export interface CompareRun {
   final: string;
   /**
    * The same, one entry per message with its time after the last message's
-   * send: what the judge reads for a Concierge run. Absent for plain runs
-   * and for runs saved before it was collected.
+   * send: what the judge reads. Absent for runs saved before it was collected.
    */
   shown?: ShownMessage[];
   /** The efforts the chat's own turns ran at. */

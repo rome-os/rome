@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ChatMessage } from "./api.js";
-import { answerAfterLastOwner, answerTextOf, transcriptOf } from "./transcript.js";
+import {
+  answerAfterLastOwner,
+  answerTextOf,
+  taskAnswerTextOf,
+  transcriptOf,
+} from "./transcript.js";
 
 const message = (role: string, text: string, reaction?: string): ChatMessage => ({
   id: text,
@@ -95,6 +100,20 @@ describe("answerAfterLastOwner", () => {
       { type: "text", content: "It is 4,546.45 a month." },
     ]);
     expect(answerTextOf(mixed)).toBe("It is 4,546.45 a month.");
+  });
+
+  it("keeps a card's plain text in a task's answer, beside its short conclusion", () => {
+    const messages = [
+      message("user", "Plan the trip"),
+      parts("assistant", "card", [
+        { type: "widget", appId: "core", ui: {}, text: "Sat 9:00 G7311 to Hangzhou, ¥73" },
+      ]),
+      parts("assistant", "f", [{ type: "text", content: "The plan is on the card." }]),
+    ];
+    expect(answerAfterLastOwner(messages).after.map(taskAnswerTextOf)).toEqual([
+      "[card] Sat 9:00 G7311 to Hangzhou, ¥73",
+      "The plan is on the card.",
+    ]);
   });
 
   it("keeps a card the assistant showed", () => {
