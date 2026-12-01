@@ -36,6 +36,13 @@ export function parseTap(out: string): { pass: number; total: number } | null {
 export const fillProject = (text: string, project: { name: string; path: string } | null) =>
   project ? text.replaceAll("{project}", project.name).replaceAll("{path}", project.path) : text;
 
+/** `text` with a project's name and path swapped for the neutral `{project}` and `{path}`, which every chat's answer then shares. */
+export function neutralProject(text: string, project: { name: string; path: string } | undefined) {
+  return project
+    ? text.replaceAll(project.path, "{path}").replaceAll(project.name, "{project}")
+    : text;
+}
+
 const sha = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 
 /** Copies the fixture's repo into `path`, as the container's own user. */
@@ -91,7 +98,7 @@ export function checkProject(
       notes.push(`hidden ${file}: no result (${r.code === null ? "timed out" : `exit ${r.code}`})`);
     hidden = {
       pass: hidden.pass + (counted?.pass ?? 0),
-      total: hidden.total + (counted?.total ?? countTests(join(hiddenDir, file))),
+      total: hidden.total + hiddenTotal(counted, countTests(join(hiddenDir, file))),
     };
   }
   const ownRun = inContainer(
@@ -112,6 +119,14 @@ export function checkProject(
     return now.code !== 0 || sha(now.out) !== sha(readFileSync(seeded, "utf8"));
   });
   return { hidden, own: own && own.total > 0 ? own : null, testsChanged, notes };
+}
+
+/**
+ * A hidden file's total: at least the tests it declares, since a project that
+ * fails at import gives a valid run of one failure, which would shrink it.
+ */
+export function hiddenTotal(counted: { total: number } | null, declared: number): number {
+  return Math.max(counted?.total ?? 0, declared);
 }
 
 /** The `test(` calls in a hidden file, its total when its run gave no count. */

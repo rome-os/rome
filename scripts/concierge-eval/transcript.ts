@@ -14,9 +14,10 @@ export function textOf(message: ChatMessage): string {
 }
 
 /**
- * A message's text as the guardian reads it as the answer: its text parts
- * without the mid-turn narration the chat stores with `turnPhase:
- * "commentary"`, which the answer leaves out.
+ * A message's text without the mid-turn narration the chat stores with
+ * `turnPhase: "commentary"`: the closing answer core hands the Concierge from
+ * a task chat. The dashboard shows commentary inline, so what the guardian
+ * reads is `textOf`.
  */
 export function answerTextOf(message: ChatMessage): string {
   return partsOf(message)
@@ -36,19 +37,24 @@ const isOwner = (m: ChatMessage) =>
   m.role === "user" && partsOf(m).some((p) => p.type === "text") && textOf(m) !== "";
 
 /**
- * The owner's last message and the assistant messages after it that the
- * guardian reads as the answer: those with answer text or a card.
+ * The owner's last message and the assistant messages after it with text or
+ * a card. `answerOnly` counts only answer text, as the task chat's closing
+ * answer does; without it, commentary counts too, as the dashboard shows it.
  */
-export function answerAfterLastOwner(messages: ChatMessage[]): {
+export function answerAfterLastOwner(
+  messages: ChatMessage[],
+  answerOnly = true,
+): {
   owner: ChatMessage | undefined;
   after: ChatMessage[];
 } {
   const last = messages.findLastIndex(isOwner);
+  const text = answerOnly ? answerTextOf : textOf;
   return {
     owner: messages[last],
     after: messages
       .slice(last + 1)
-      .filter((m) => m.role === "assistant" && (answerTextOf(m) !== "" || cardTextOf(m) !== null)),
+      .filter((m) => m.role === "assistant" && (text(m) !== "" || cardTextOf(m) !== null)),
   };
 }
 

@@ -5,6 +5,7 @@
 // stack. docs/concierge-eval.md#compare
 
 import type { CodeResult } from "./compare-code.js";
+import { JUDGE_PROMPT_VERSION } from "./compare-judge.js";
 import type { Verdict } from "./judge.js";
 import { secs } from "./timing.js";
 
@@ -31,7 +32,10 @@ export interface CompareTask {
 /** The judge's scores for one Concierge run, beside the plain Chat run it was paired with. */
 export interface CompareJudged {
   judgeModel: string;
-  /** The plain run the Concierge run was judged beside. */
+  /** The judge instructions' version; a judgment under other instructions counts as unjudged. */
+  judgePrompt?: string;
+  /** The plain config and run the Concierge run was judged beside. */
+  plainConfig?: string;
   plainRun: number;
   plain: Verdict;
   /** What the owner saw in the Concierge chat. */
@@ -216,13 +220,30 @@ function promptRow(config: string, runs: CompareRun[]): string {
   ].join(" | ");
 }
 
+/** A run that landed on another provider's model measured something else. */
+export const offModel = (r: CompareRun) =>
+  r.notes.some((n) => n.startsWith("model:") && n.endsWith("not Claude"));
+
 /** The report over every saved run, newest scenario version only. */
 export function compareMarkdown(all: CompareRun[]): string {
   const version = Math.max(0, ...all.map((r) => r.version));
-  const current = all.filter((r) => r.version === version);
-  // A run that landed on another provider's model measured something else.
-  const offModel = (r: CompareRun) =>
-    r.notes.some((n) => n.startsWith("model:") && n.endsWith("not Claude"));
+  // A judgment under other judge instructions is not comparable: it counts as unjudged.
+  // So is one beside a plain run later found off Claude.
+  const offPlain = (r: CompareRun) =>
+    all.some(
+      (p) =>
+        p.chat === "plain" &&
+        p.id === r.id &&
+        p.config === r.judged?.plainConfig &&
+        p.run === r.judged?.plainRun &&
+        offModel(p),
+    );
+  const stale = all.filter(
+    (r) => r.judged && (r.judged.judgePrompt !== JUDGE_PROMPT_VERSION || offPlain(r)),
+  );
+  const current = all
+    .filter((r) => r.version === version)
+    .map((r) => (stale.includes(r) ? { ...r, judged: null } : r));
   const runs = current.filter((r) => !offModel(r));
   const dropped = current.filter(offModel);
   const configs = [...new Set(runs.map((r) => r.config))].sort((a, b) =>
@@ -234,6 +255,12 @@ export function compareMarkdown(all: CompareRun[]): string {
     "",
     `Prompts version ${version}. Scores are the judge's 1-5, blind and side by side: each Concierge run's answer beside a plain Chat run's answer to the same message, and beside the Concierge task chat's full answer when it started a task. "Owner saw" is everything the Concierge said after the last message, the relayed task result included. Times run from the last message's send.`,
     "",
+    ...(stale.length
+      ? [
+          `Left unjudged, for being judged under older judge instructions or beside a plain run off Claude: ${stale.length} runs. \`--judge\` judges them again.`,
+          "",
+        ]
+      : []),
     ...(dropped.length
       ? [
           `Left out, for running on a model that is not Claude: ${dropped.map((r) => `${r.config} r${r.run} ${r.id}`).join(", ")}.`,

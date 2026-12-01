@@ -62,7 +62,7 @@ describe("answerAfterLastOwner", () => {
     createdAt: "",
   });
 
-  it("leaves out mid-turn commentary, as the guardian's view does", () => {
+  it("leaves out mid-turn commentary from a task chat's answer, as core hands it on", () => {
     const messages = [
       message("user", "Plan my day"),
       message("assistant", "an earlier answer"),
@@ -76,6 +76,17 @@ describe("answerAfterLastOwner", () => {
     expect(owner?.id).toBe("And Sunday?");
     expect(after.map((m) => m.id)).toEqual(["f"]);
     expect(after.map(answerTextOf)).toEqual(["Sunday: the zoo."]);
+  });
+
+  it("keeps commentary in what the owner reads, as the dashboard shows it inline", () => {
+    const messages = [
+      message("user", "And Sunday?"),
+      parts("assistant", "c1", [
+        { type: "text", content: "| day | plan |", turnPhase: "commentary" },
+      ]),
+      parts("assistant", "f", [{ type: "text", content: "Sunday: the zoo.", turnPhase: "final" }]),
+    ];
+    expect(answerAfterLastOwner(messages, false).after.map((m) => m.id)).toEqual(["c1", "f"]);
   });
 
   it("drops a commentary part from a message that also holds the answer", () => {

@@ -10,8 +10,14 @@ import { loadavg } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Api, type ChatMessage, DEV_JWT_SECRET } from "./api.js";
-import { type CodeResult, checkProject, fillProject, seedProject } from "./compare-code.js";
-import { judgeSideBySide, messagesText } from "./compare-judge.js";
+import {
+  type CodeResult,
+  checkProject,
+  fillProject,
+  neutralProject,
+  seedProject,
+} from "./compare-code.js";
+import { JUDGE_PROMPT_VERSION, judgeSideBySide, messagesText } from "./compare-judge.js";
 import {
   COMPARE_PROMPTS,
   COMPARE_VERSION,
@@ -24,6 +30,7 @@ import {
   atMs,
   compareMarkdown,
   isClaudeModel,
+  offModel,
 } from "./compare-report.js";
 import { drive } from "./drive.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
@@ -67,6 +74,7 @@ const { values: args } = parseArgs({
     "no-restore": { type: "boolean" },
     judge: { type: "boolean" },
     rejudge: { type: "boolean" },
+    plain: { type: "string", default: "plain" },
     "judge-model": { type: "string", default: "claude-opus-5-5" },
     "judge-effort": { type: "string", default: "high" },
     report: { type: "boolean" },
@@ -111,16 +119,23 @@ async function belowMaxLoad(id: string): Promise<void> {
 }
 
 const isOwnerText = (m: ChatMessage) => m.role === "user" && textOf(m) !== "";
-/** The answer after the owner's last message, without mid-turn commentary. */
-function afterLastOwner(messages: ChatMessage[]): { sentAt: number | null; after: ChatMessage[] } {
-  const { owner, after } = answerAfterLastOwner(messages);
+/**
+ * The messages after the owner's last one. A chat the owner reads keeps its
+ * commentary, which the dashboard shows inline; a task chat's answer leaves it
+ * out, as core does when it hands the answer to the Concierge.
+ */
+function afterLastOwner(
+  messages: ChatMessage[],
+  answerOnly = false,
+): { sentAt: number | null; after: ChatMessage[] } {
+  const { owner, after } = answerAfterLastOwner(messages, answerOnly);
   return { sentAt: owner ? atMs(owner.createdAt) : null, after };
 }
 
-/** What a message shows the owner: its text, or a card's plain text. */
+/** What a message shows the owner: its text, commentary included, or a card's plain text. */
 const shownText = (m: ChatMessage) => {
   const card = cardTextOf(m);
-  return card !== null ? `[card] ${card}` : answerTextOf(m);
+  return card !== null ? `[card] ${card}` : textOf(m);
 };
 
 /** The conclusion markers a task chat's answer carries, which the dashboard hides. */
@@ -134,7 +149,7 @@ async function taskOf(
   if (!id) return null;
   const [session, messages] = await Promise.all([api.session(id), api.messages(id)]);
   const firstOwner = messages.find(isOwnerText);
-  const { after } = afterLastOwner(messages);
+  const { after } = afterLastOwner(messages, true);
   return {
     chatId: id,
     title: task.title,
@@ -262,13 +277,12 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const times = after.map((m) => atMs(m.createdAt));
   const since = (at: number | undefined) =>
     sentAt === null || at === undefined ? null : Math.max(0, at - sentAt);
-  // A Concierge's task-start message and its forwarded result are apart in the
-  // app, minutes apart; the judge reads them so.
-  const shown = plain
-    ? undefined
-    : after
-        .map((m) => ({ afterMs: since(atMs(m.createdAt)), text: shownText(m) }))
-        .filter((m) => m.text !== "");
+  // A Concierge's task-start message and its forwarded result arrive minutes
+  // apart in the app, so the judge reads each answer as its messages, the
+  // plain chat's too, laid out the same way so the layout tells nothing.
+  const shown = after
+    .map((m) => ({ afterMs: since(atMs(m.createdAt)), text: shownText(m) }))
+    .filter((m) => m.text !== "");
 
   let ranEffort: string[];
   let route: CompareRun["route"] = null;
@@ -339,7 +353,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     chatId: chat.id,
     transcript: lines,
     final,
-    ...(shown ? { shown } : {}),
+    shown,
     ranEffort,
     route,
     tasks,
@@ -410,32 +424,71 @@ function measured(code: CodeResult | undefined): string {
   return `[Measured after this chat: ${code.hidden.pass}/${code.hidden.total} hidden acceptance tests passed; ${own}${changed}.]\n\n`;
 }
 
-/** Scores each Concierge run beside the plain run of the same number, or the first one. */
+/** What an answer shows the judge: its messages, laid out the same way for every chat. */
+const asMessages = (r: CompareRun) =>
+  messagesText(r.shown ?? [{ afterMs: r.latency.finalMs, text: r.final }]);
+
+/**
+ * Scores each Concierge run beside the run of the same number, or the first
+ * one, of the plain config `--plain` names, leaving out runs off Claude.
+ * A judgment under other judge instructions or beside another config is
+ * judged again.
+ */
 async function judgeRuns(): Promise<void> {
   const all = savedRuns();
-  const plainRuns = all.flatMap((s) => s.saved.prompts).filter((r) => r.chat === "plain");
+  const plainConfig = args.plain as string;
+  const plainRuns = all
+    .flatMap((s) => s.saved.prompts)
+    .filter((r) => r.chat === "plain" && r.config === plainConfig && !offModel(r));
+  if (!plainRuns.length) {
+    const configs = [
+      ...new Set(
+        all.flatMap((s) => s.saved.prompts.filter((r) => r.chat === "plain").map((r) => r.config)),
+      ),
+    ];
+    throw new Error(
+      `no plain runs in config ${plainConfig}${configs.length ? `; plain configs here: ${configs.join(", ")}` : ""}`,
+    );
+  }
   for (const { path, saved } of all) {
     if (saved.chat !== "concierge") continue;
     for (const run of saved.prompts) {
-      if (run.judged && !args.rejudge) continue;
+      // A baseline later found off Claude leaves its judgments to be redone.
+      const current =
+        run.judged?.judgePrompt === JUDGE_PROMPT_VERSION &&
+        run.judged.plainConfig === plainConfig &&
+        plainRuns.some((p) => p.id === run.id && p.run === run.judged?.plainRun);
+      if (current && !args.rejudge) continue;
+      if (offModel(run)) continue;
       const prompt = COMPARE_PROMPTS.find((p) => p.id === run.id);
       const peers = plainRuns.filter((p) => p.id === run.id && p.version === run.version);
       const peer = peers.find((p) => p.run === run.run) ?? peers[0];
       if (!prompt || !peer) {
-        console.warn(`${saved.config} r${run.run} ${run.id}: no plain run to judge beside`);
+        console.warn(
+          `${saved.config} r${run.run} ${run.id}: no ${plainConfig} run to judge beside`,
+        );
         continue;
       }
-      const request = prompt.steps
-        .map((s, i) => `Owner message ${i + 1}:\n${fillProject(s.text, run.project ?? null)}`)
-        .join("\n\n");
+      // Each chat worked in its own project folder, named after its config:
+      // the judge sees one neutral name for all of them.
+      const request = prompt.steps.map((s, i) => `Owner message ${i + 1}:\n${s.text}`).join("\n\n");
       const task = run.tasks[0];
       const candidates = [
-        { key: "plain", text: measured(peer.code) + peer.final },
         {
-          key: "final",
-          text: measured(run.code) + (run.shown ? messagesText(run.shown) : run.final),
+          key: "plain",
+          text: measured(peer.code) + neutralProject(asMessages(peer), peer.project),
         },
-        ...(task ? [{ key: "task", text: measured(run.code) + task.answer }] : []),
+        { key: "final", text: measured(run.code) + neutralProject(asMessages(run), run.project) },
+        ...(task
+          ? [
+              {
+                key: "task",
+                text:
+                  measured(run.code) +
+                  neutralProject(messagesText([{ afterMs: null, text: task.answer }]), run.project),
+              },
+            ]
+          : []),
       ];
       try {
         const verdicts = await judgeSideBySide(
@@ -447,6 +500,8 @@ async function judgeRuns(): Promise<void> {
         );
         run.judged = {
           judgeModel: args["judge-model"] as string,
+          judgePrompt: JUDGE_PROMPT_VERSION,
+          plainConfig,
           plainRun: peer.run,
           plain: verdicts.plain as NonNullable<typeof verdicts.plain>,
           final: verdicts.final as NonNullable<typeof verdicts.final>,

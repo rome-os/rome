@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@rstest/core";
-import { fillProject, parseTap } from "./compare-code.js";
-import { messagesText, parseSideBySide, shuffled, sideBySidePrompt } from "./compare-judge.js";
+import { fillProject, hiddenTotal, neutralProject, parseTap } from "./compare-code.js";
+import {
+  JUDGE_PROMPT_VERSION,
+  messagesText,
+  parseSideBySide,
+  shuffled,
+  sideBySidePrompt,
+} from "./compare-judge.js";
 import { COMPARE_PROMPTS, factsIn } from "./compare-prompts.js";
 import { type CompareRun, atMs, compareMarkdown, isClaudeModel } from "./compare-report.js";
 
@@ -58,9 +64,19 @@ describe("compare judge", () => {
     ).toBe("[Message 1]\na\n\n[Message 2, +5 s after the request]\nb");
   });
 
-  it("leaves a single message as it is, as a plain answer reads", () => {
-    expect(messagesText([{ afterMs: 20_000, text: "The answer." }])).toBe("The answer.");
+  it("heads a single message the same way, so the layout never tells the chats apart", () => {
+    expect(messagesText([{ afterMs: 20_000, text: "The answer." }])).toBe(
+      "[Message 1, +20 s after the request]\nThe answer.",
+    );
     expect(messagesText([])).toBe("");
+  });
+
+  it("names every chat's project folder the same way", () => {
+    const project = { name: "cmp-plain-r1-x-ab", path: "/p/cmp-plain-r1-x-ab" };
+    expect(neutralProject("in /p/cmp-plain-r1-x-ab (cmp-plain-r1-x-ab)", project)).toBe(
+      "in {path} ({project})",
+    );
+    expect(neutralProject("as is", undefined)).toBe("as is");
   });
 
   it("tells the judge a task-start line is the live task chip, and to score the result", () => {
@@ -68,6 +84,7 @@ describe("compare judge", () => {
     expect(prompt).toContain("#rome-task=");
     expect(prompt).toContain("Score the delivered result");
     expect(prompt).toMatch(/only if it is long, wrong, or no result follows/);
+    expect(prompt).toMatch(/times are context, not something to score/);
   });
 
   it("maps the scores back to the candidates, and wants one for each", () => {
@@ -140,6 +157,8 @@ describe("compare report", () => {
         },
         judged: {
           judgeModel: "j",
+          judgePrompt: JUDGE_PROMPT_VERSION,
+          plainConfig: "plain",
           plainRun: 1,
           plain: { score: 5, why: "p" },
           final: { score: 2, why: "f" },
@@ -152,6 +171,39 @@ describe("compare report", () => {
     expect(md).toContain("| 6/6 → 2/6 |");
     expect(md).toContain("concierge-low: brief dropped 60 paid, 3.6%");
     expect(md).toContain("concierge-low: owner never saw plan B");
+  });
+});
+
+describe("compare judgments", () => {
+  const judged = (judgePrompt: string) =>
+    run({
+      config: "concierge-low",
+      chat: "concierge",
+      route: "inline",
+      judged: {
+        judgeModel: "j",
+        judgePrompt,
+        plainConfig: "plain",
+        plainRun: 1,
+        plain: { score: 5, why: "p" },
+        final: { score: 2, why: "f" },
+        task: null,
+      },
+    });
+
+  it("counts a judgment under older judge instructions as unjudged, and says so", () => {
+    const md = compareMarkdown([run({}), judged("old")]);
+    expect(md).toContain("Left unjudged, for being judged under older judge instructions");
+    expect(md).not.toContain("| 2.0 | 5.0 |");
+    expect(compareMarkdown([run({}), judged(JUDGE_PROMPT_VERSION)])).toContain("| 2.0 | 5.0 |");
+  });
+
+  it("counts a judgment beside a plain run off Claude as unjudged", () => {
+    const md = compareMarkdown([
+      run({ notes: ["model: gpt-5 is not Claude"] }),
+      judged(JUDGE_PROMPT_VERSION),
+    ]);
+    expect(md).toContain("Left unjudged");
   });
 });
 
@@ -180,6 +232,12 @@ describe("compare models", () => {
 });
 
 describe("compare coding prompts", () => {
+  it("keeps a hidden file's declared total when the project fails at import", () => {
+    expect(hiddenTotal({ total: 1 }, 9)).toBe(9);
+    expect(hiddenTotal(null, 9)).toBe(9);
+    expect(hiddenTotal({ total: 9 }, 9)).toBe(9);
+  });
+
   it("count a tap run, cancelled tests as failed", () => {
     expect(parseTap("TAP version 13\n# tests 9\n# pass 7\n# fail 1\n# cancelled 1\n")).toEqual({
       pass: 7,
