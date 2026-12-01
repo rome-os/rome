@@ -45,6 +45,18 @@ export function homeRelativePath(path: string): string | undefined {
 }
 
 /**
+ * The platforms rome-node runs on, which are the only devices with `fs.list`.
+ * Cloud's list carries no actions, and every rome-node since before `fs.list`
+ * reports one of these. A phone reports `ios` and has no folders to offer.
+ */
+const FOLDER_PLATFORMS = new Set(["macos", "windows", "linux"]);
+
+/** Whether a device from Cloud's list can offer folders to work in. */
+export function offersFolders(device: DeviceList["devices"][number]): boolean {
+  return device.platform !== null && FOLDER_PLATFORMS.has(device.platform);
+}
+
+/**
  * Checks that `path` is a folder Rome can use on device `deviceId`: the
  * device is online, lets Rome run actions (a device with remote execution
  * turned off refuses the listing), and lists the folder. Answers the real path

@@ -1835,6 +1835,17 @@ describe("Webchat API", () => {
       expect(body.devices).toEqual([mac]);
     });
 
+    it("leaves out devices that offer no folders", async () => {
+      const iphone = { id: "iphone-1", name: "iPhone", platform: "ios" };
+      const unknown = { id: "old-1", name: "old", platform: null };
+      deps.nodeDevices = {
+        ...deps.nodeDevices,
+        listDevices: async () => ({ devices: [iphone, mac, unknown] }),
+      };
+      const res = await createWebchatRuntime(deps).routes.request("/chat/locations");
+      expect(await res.json()).toMatchObject({ devices: [mac] });
+    });
+
     it("answers without devices when Cloud's list is unavailable", async () => {
       deps.nodeDevices = { ...deps.nodeDevices, listDevices: async () => null };
       const res = await createWebchatRuntime(deps).routes.request("/chat/locations");
