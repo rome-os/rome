@@ -934,7 +934,6 @@
     "title": "话题设置",
     "name": "名称",
     "folders": "工作目录",
-    "foldersHint": "这个话题的任务可以在这些目录里工作，并遵循其中的 AGENTS.md。",
     "noFolders": "还没有工作目录。",
     "addFolder": "添加目录",
     "note": "{{folder}} 的备注",

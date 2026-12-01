@@ -161,12 +161,9 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
             />
           </Field>
           <section aria-labelledby={`${errorId}-folders`} className="flex flex-col gap-2">
-            <div>
-              <h3 id={`${errorId}-folders`} className="text-ui font-medium text-foreground">
-                {t("topicSettings.folders")}
-              </h3>
-              <p className="text-ui text-muted-foreground">{t("topicSettings.foldersHint")}</p>
-            </div>
+            <h3 id={`${errorId}-folders`} className="text-ui font-medium text-foreground">
+              {t("topicSettings.folders")}
+            </h3>
             {!loaded && !error ? (
               <Skeleton className="h-[var(--control-h-md)] w-full" />
             ) : folders.length === 0 ? (
