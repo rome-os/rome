@@ -49,6 +49,7 @@ import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { SlotContent, SlotOutlet } from "@/components/slot";
 import "react-medium-image-zoom/dist/styles.css";
 import { cn } from "@/lib/utils";
+import { FetchJsonError } from "@/lib/fetch-json";
 import { allowsVerticalScroll } from "@/lib/scroll-container";
 import { usePresentationMode } from "@/lib/presentation-mode";
 import { extractFilesFromDataTransfer } from "@/lib/clipboard-files";
@@ -443,6 +444,8 @@ export interface ChatProps {
    * dashboard chat, as a Concierge topic chat does. Answers its id.
    */
   startSession?: () => Promise<string>;
+  /** A topic chat draft's working folders, shown with its suggestions until its first send. */
+  draftFolders?: ReactNode;
   /** Rendered in place of the transcript while the chat has no session. */
   emptyState?: ReactNode;
   /**
@@ -497,6 +500,7 @@ export function Chat({
   onSessionLayout,
   onSessionCreated,
   startSession,
+  draftFolders,
   emptyState,
   centerDraftComposer = false,
   initialProjectName,
@@ -2237,7 +2241,8 @@ export function Chat({
           controls.onSessionCreated?.();
         } catch (error) {
           setStreamError(
-            error instanceof ChatApiError && error.message
+            // A topic chat's start answers why a working folder it was given is refused.
+            (error instanceof ChatApiError || error instanceof FetchJsonError) && error.message
               ? snapshot.deviceFolder && error.status === 409
                 ? // Core answers a folder it could not check with a DeviceFilesErrorCode.
                   t(`project.devices.errors.${error.message}`, {
@@ -2977,7 +2982,10 @@ export function Chat({
 
   const blankTranscript = conciergeEmpty ? (
     <>
-      <ConciergeEmptyState onStart={(prompt) => composerRef.current?.insertText(prompt)} />
+      <ConciergeEmptyState
+        onStart={(prompt) => composerRef.current?.insertText(prompt)}
+        folders={mainSessionId ? undefined : draftFolders}
+      />
       {pinnedHint ? <div className="px-3 md:px-6">{pinnedHint}</div> : null}
     </>
   ) : (

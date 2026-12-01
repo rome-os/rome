@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
@@ -8,12 +9,20 @@ const STARTERS = ["life", "work", "trip"] as const;
  * What a blank Concierge chat, main or topic, shows before its first message: three suggestions on
  * the composer's edge, right above it. Picking one puts its full message in
  * the composer, unsent. The welcome is the header's status capsule (see
- * `Chat`), so this holds nothing else.
+ * `Chat`). A new topic chat's draft also shows `folders`, its working folders,
+ * on the row above.
  */
-export function ConciergeEmptyState({ onStart }: { onStart: (prompt: string) => void }) {
+export function ConciergeEmptyState({
+  onStart,
+  folders,
+}: {
+  onStart: (prompt: string) => void;
+  folders?: ReactNode;
+}) {
   const { t } = useTranslation("chat");
   return (
     <div className="flex flex-1 flex-col justify-end px-3 md:px-6">
+      {folders ? <div className="mx-auto w-full max-w-5xl px-1 pb-3">{folders}</div> : null}
       {/* The composer floor's geometry, so the suggestions share its left edge. */}
       <section
         role="region"

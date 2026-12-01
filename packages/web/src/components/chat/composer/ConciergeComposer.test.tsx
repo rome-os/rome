@@ -375,7 +375,9 @@ describe("ConciergeComposer reply", () => {
     it("sends a device folder as a line of text and clears the chip", async () => {
       const { onSend } = renderComposer();
       await pickDeviceFolder();
-      expect(await screen.findByRole("button", { name: "Remove folder" })).toBeTruthy();
+      const remove = await screen.findByRole("button", { name: "Remove folder" });
+      // The chip says the folder holds for this message only, unlike a topic's working folders.
+      expect(remove.parentElement?.textContent).toContain("This message only");
 
       await userEvent.type(box(), "run the tests{Enter}");
 

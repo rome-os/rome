@@ -65,6 +65,8 @@
     "messageDetails": "Message details",
     "chooseFolder": "Choose folder…",
     "removeFolder": "Remove folder",
+    "folderThisMessage": "This message only",
+    "draftFolders": "Topic working folders",
     "composerMenu": "Add files or change the model",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",

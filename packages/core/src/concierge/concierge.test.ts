@@ -2833,6 +2833,37 @@ describe("Concierge tools", () => {
     );
   });
 
+  it("starts a topic chat with the working folders its blank page picked", async () => {
+    const s = setup();
+    const chat = await s.service.startTopicChat("guardian", undefined, [
+      { kind: "project", path: "rome-oss" },
+      { kind: "project", path: "rome-oss" },
+    ]);
+    expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(chat.id, [
+      { kind: "project", path: "rome-oss" },
+    ]);
+    expect(s.sessions.get(chat.id)?.workingFolders).toEqual([
+      { kind: "project", path: "rome-oss" },
+    ]);
+  });
+
+  it("starts no topic chat when a picked working folder is refused", async () => {
+    const s = setup();
+    s.service.deps.devices = {
+      listFiles: async () => ({ ok: false as const, code: "offline" as const }),
+      listDevices: async () => ({
+        devices: [{ id: "mac-1", name: "MacBook", platform: "macos" }],
+      }),
+    };
+    await expect(
+      s.service.startTopicChat("guardian", undefined, [
+        { kind: "device", deviceId: "mac-1", path: "/tmp/x" },
+      ]),
+    ).rejects.toMatchObject({ code: "invalid", message: expect.stringContaining("offline") });
+    expect(s.deps.webchatRepo.createSession).not.toHaveBeenCalled();
+    expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+  });
+
   it("chat_start asks for a brief that opens with the guardian's request and adds no delivery form", async () => {
     const s = setup();
     const tools = await buildConciergeTools(s.service, s.context());
