@@ -416,7 +416,7 @@ describe("RecentChats", () => {
     // What the settings route holds for topic-1, and whether the next save
     // finds the list changed since the dialog read it.
     const settings = {
-      folders: [] as { kind: string; path: string }[],
+      folders: [] as Record<string, unknown>[],
       changedMeanwhile: false,
     };
     const mockTopics = () =>
@@ -529,6 +529,26 @@ describe("RecentChats", () => {
         }),
       );
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("names a device folder by its last segment and device, with the whole path as its title", async () => {
+      mockTopics();
+      settings.folders = [
+        {
+          kind: "device",
+          deviceId: "mac-1",
+          deviceName: "Mac",
+          platform: "macos",
+          path: "/Users/ray/code/rome",
+        },
+      ];
+      const user = userEvent.setup();
+      renderRecentChats("/chat/topic-1");
+      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+      const cell = await screen.findByText("rome · Mac");
+      expect(cell.getAttribute("title")).toBe("/Users/ray/code/rome on Mac");
+      expect(screen.getByRole("button", { name: "Remove rome · Mac" })).toBeTruthy();
     });
 
     it("shows a list the Concierge changed meanwhile instead of overwriting it", async () => {

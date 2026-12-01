@@ -24,11 +24,11 @@ import { useChatLocations } from "@/hooks/use-chat-locations";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
 import { ChatApiError, getTopicChatSettings, updateTopicChatSettings } from "@/lib/chat-api";
-import { tildePath } from "@/lib/device-folder";
+import { deviceFolderName } from "@/lib/device-folder";
 import { emitSessionsChanged } from "@/lib/session-events";
 
-/** A working folder in the dialog: as stored, or just picked, with the home the picker learned. */
-type FolderRow = WorkingFolder & { home?: string | null };
+/** A working folder in the dialog: as stored, or just picked. */
+type FolderRow = WorkingFolder;
 
 function sameFolder(a: FolderRow, b: FolderRow): boolean {
   if (a.kind === "project" || b.kind === "project") {
@@ -118,18 +118,19 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
     );
     return project?.displayName ?? getProjectDisplayName(path);
   };
-  // The whole path, as a long name's tooltip shows it: a project's folder on
-  // Rome, or the folder on its device.
+  // The whole place, as a cell's tooltip shows it: a project's folder on
+  // Rome, or the folder's path and its device.
   const pathOf = (row: FolderRow) =>
     row.kind === "project"
       ? (locations.query.data?.projects.projects.find((candidate) => candidate.name === row.path)
           ?.path ?? row.path)
-      : row.path;
+      : t("topicSettings.pathOnDevice", { path: row.path, device: row.deviceName });
+  // A cell names a folder as briefly as a project: its last segment and device.
   const labelOf = (row: FolderRow) =>
     row.kind === "project"
       ? projectLabel(row.path)
       : t("topicSettings.onDevice", {
-          folder: row.home ? tildePath(row.path, row.home) : row.path,
+          folder: deviceFolderName(row.path),
           device: row.deviceName,
         });
 
@@ -306,7 +307,6 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
                     deviceName: picked.deviceName,
                     platform: null,
                     path: picked.path,
-                    home: picked.home,
                   })
                 }
               />
