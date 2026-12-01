@@ -21,7 +21,8 @@ Some platforms have **threads** inside a chat. The **place** of a message is whe
 
 ## Constraints
 
-Not written yet.
+- **A message is on record once.** When the platform delivers the same message again, the record does not change. Case: Telegram sends one message twice after a lost connection, and the chat still holds it once.
+- **A message belongs to one chat, and its account is on that chat's platform.** Case: recording a message in a Telegram chat as said by a Slack account is refused.
 
 ## Behavior at the edges
 
@@ -33,4 +34,6 @@ Not written yet.
 
 ## Design decisions
 
-Not written yet.
+### Accepted limits
+
+- **Chats is an incomplete copy of a conversation.** It holds only the messages that passed through Rome, and the platform holds the rest. Case: Rome's bot joined a group on Monday, so Chats has nothing from Sunday. A reader that needs the whole conversation cannot get it from Chats.
