@@ -85,54 +85,22 @@ export function deviceFolderErrorReason(code: string): string {
 
 /** The rules files read from a device folder's root, in the order tried. */
 export const DEVICE_FOLDER_RULES_FILES = ["AGENTS.md", "CLAUDE.md"] as const;
-/** The most of a rules file Rome reads, in bytes. */
-export const DEVICE_FOLDER_RULES_MAX_BYTES = 32 * 1024;
 
 /**
- * The start of `text` that fits in `maxBytes` of UTF-8, never cutting a
- * character in two.
+ * The program that prints `file`, one of {@link DEVICE_FOLDER_RULES_FILES},
+ * in the working folder on `platform`. The whole file: rome-node cuts no exec
+ * output, and one whose reply would pass its 32 MiB frame fails with
+ * `output_too_large`, which leaves the chat with no rules file.
  */
-function cutToBytes(text: string, maxBytes: number): { text: string; truncated: boolean } {
-  const bytes = Buffer.from(text, "utf8");
-  if (bytes.length <= maxBytes) return { text, truncated: false };
-  let end = maxBytes;
-  // Step back over continuation bytes to the start of a character.
-  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
-  return { text: bytes.subarray(0, end).toString("utf8"), truncated: true };
+function readCommand(platform: string | null, file: (typeof DEVICE_FOLDER_RULES_FILES)[number]) {
+  return platform === "windows" || platform === "win32"
+    ? { command: "cmd.exe", args: ["/d", "/c", "type", file] }
+    : { command: "cat", args: ["--", file] };
 }
 
 /**
- * The program that prints the first `bytes` bytes of `file`, one of
- * {@link DEVICE_FOLDER_RULES_FILES}, in the working folder on `platform`.
- * Windows has no `head`, so PowerShell reads the bytes; `file` is a fixed
- * name of ours, never input, so it is safe inside the script.
- */
-function readCommand(
-  platform: string | null,
-  file: (typeof DEVICE_FOLDER_RULES_FILES)[number],
-  bytes: number,
-) {
-  if (platform === "windows" || platform === "win32") {
-    const script = [
-      `$f = [IO.File]::OpenRead([IO.Path]::Combine((Get-Location).Path, '${file}'))`,
-      `$b = New-Object byte[] ${bytes}`,
-      "$n = $f.Read($b, 0, $b.Length)",
-      "$f.Close()",
-      "$o = [Console]::OpenStandardOutput()",
-      "$o.Write($b, 0, $n)",
-      "$o.Flush()",
-    ].join("; ");
-    return {
-      command: "powershell.exe",
-      args: ["-NoProfile", "-NonInteractive", "-Command", script],
-    };
-  }
-  return { command: "head", args: ["-c", String(bytes), "--", file] };
-}
-
-/**
- * Reads the root rules file of `folder`, AGENTS.md else CLAUDE.md, once, with
- * one `exec` on the device, capped at {@link DEVICE_FOLDER_RULES_MAX_BYTES}.
+ * Reads the whole root rules file of `folder`, AGENTS.md else CLAUDE.md,
+ * once, with one `exec` on the device.
  * `listing` is the folder's listing when it is at hand: a file it does not
  * show is not asked for. Null when the folder has neither file or the device
  * cannot read it; a folder without rules is still a folder to work in.
@@ -150,7 +118,7 @@ export async function readDeviceFolderRules(
     );
   for (const file of DEVICE_FOLDER_RULES_FILES.filter(listed)) {
     const ran = await reader.runAction(folder.deviceId, "exec", {
-      ...readCommand(folder.platform, file, DEVICE_FOLDER_RULES_MAX_BYTES + 1),
+      ...readCommand(folder.platform, file),
       cwd: folder.path,
     });
     if (!ran.ok) {
@@ -161,9 +129,8 @@ export async function readDeviceFolderRules(
     }
     const result = ran.result as { exitCode?: unknown; stdout?: unknown } | null;
     if (result?.exitCode !== 0 || typeof result.stdout !== "string") continue;
-    const cut = cutToBytes(result.stdout, DEVICE_FOLDER_RULES_MAX_BYTES);
-    if (!cut.text.trim()) continue;
-    return { file, text: cut.text, truncated: cut.truncated };
+    if (!result.stdout.trim()) continue;
+    return { file, text: result.stdout };
   }
   return null;
 }

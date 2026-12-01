@@ -3100,14 +3100,13 @@ describe("Webchat API", () => {
       expect(session.deviceFolder).not.toHaveProperty("rules");
       expect(runAction).toHaveBeenCalledTimes(1);
       expect(runAction).toHaveBeenCalledWith("mac-1", "exec", {
-        command: "head",
-        args: ["-c", String(32 * 1024 + 1), "--", "AGENTS.md"],
+        command: "cat",
+        args: ["--", "AGENTS.md"],
         cwd: "/Users/ray/code/foo",
       });
       expect((await deps.webchatRepo.getSession(session.id))?.deviceFolder?.rules).toEqual({
         file: "AGENTS.md",
         text: "Run pnpm test before you commit.\n",
-        truncated: false,
       });
     });
 

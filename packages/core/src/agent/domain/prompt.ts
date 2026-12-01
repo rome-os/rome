@@ -209,16 +209,13 @@ export function buildContinuationBlock(input: {
 interface DeviceFolderRulesLike {
   file: string;
   text: string;
-  truncated: boolean;
 }
 
 function rulesOf(folder: object): DeviceFolderRulesLike | null {
   const rules = (folder as { rules?: unknown }).rules;
   if (!rules || typeof rules !== "object") return null;
-  const { file, text, truncated } = rules as Record<string, unknown>;
-  return typeof file === "string" && typeof text === "string"
-    ? { file, text, truncated: truncated === true }
-    : null;
+  const { file, text } = rules as Record<string, unknown>;
+  return typeof file === "string" && typeof text === "string" ? { file, text } : null;
 }
 
 /**
@@ -245,7 +242,7 @@ export function buildDeviceFolderBlock(
     `Run programs there with \`rome-node device run ${xmlEscape(folder.deviceId)} exec\` and cwd set to that folder.`,
     ...(rules
       ? [
-          `The folder's ${xmlEscape(rules.file)} holds its rules for agents. Follow them as you would a local one${rules.truncated ? "; it is cut at 32 KiB, so read the rest on the device when you need it" : ""}. Before working in a subfolder, read that subfolder's AGENTS.md or CLAUDE.md on the device if it has one.`,
+          `The folder's ${xmlEscape(rules.file)} holds its rules for agents. Follow them as you would a local one. Before working in a subfolder, read that subfolder's AGENTS.md or CLAUDE.md on the device if it has one.`,
           `<rules file="${xmlAttr(rules.file)}">`,
           xmlEscape(rules.text.trimEnd()),
           "</rules>",

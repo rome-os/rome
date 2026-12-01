@@ -4143,7 +4143,7 @@ describe("AgentRunner", () => {
           deviceName: "mac",
           platform: "macos",
           path: "/code/rome",
-          rules: { file: "AGENTS.md", text: "Use pnpm.", truncated: false },
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
         };
         for (const text of ["one", "two", "three", "four"]) {
           await collectMessages(

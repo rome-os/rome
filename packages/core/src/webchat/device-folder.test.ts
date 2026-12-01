@@ -1,6 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import {
-  DEVICE_FOLDER_RULES_MAX_BYTES,
   deviceFolderErrorReason,
   publicDeviceFolder,
   readDeviceFolderRules,
@@ -49,11 +48,11 @@ describe("readDeviceFolderRules", () => {
       folder,
       listing("CLAUDE.md", "AGENTS.md"),
     );
-    expect(rules).toEqual({ file: "AGENTS.md", text: "rules", truncated: false });
+    expect(rules).toEqual({ file: "AGENTS.md", text: "rules" });
     expect(runAction).toHaveBeenCalledTimes(1);
     expect(runAction).toHaveBeenCalledWith("mac-1", "exec", {
-      command: "head",
-      args: ["-c", String(DEVICE_FOLDER_RULES_MAX_BYTES + 1), "--", "AGENTS.md"],
+      command: "cat",
+      args: ["--", "AGENTS.md"],
       cwd: "/code/rome",
     });
   });
@@ -63,21 +62,19 @@ describe("readDeviceFolderRules", () => {
     expect(await readDeviceFolderRules({ runAction }, folder, listing("CLAUDE.md"))).toEqual({
       file: "CLAUDE.md",
       text: "claude rules",
-      truncated: false,
     });
     expect(await readDeviceFolderRules({ runAction }, folder, listing("README.md"))).toBeNull();
     expect(runAction).toHaveBeenCalledTimes(1);
   });
 
-  it("cuts a long file at the cap without splitting a character", async () => {
-    const long = `${"a".repeat(DEVICE_FOLDER_RULES_MAX_BYTES - 1)}é and more`;
+  it("reads the whole file, however long", async () => {
+    const long = `${"a".repeat(100_000)}é`;
     const rules = await readDeviceFolderRules(
       { runAction: async () => printed(long) },
       folder,
       listing("AGENTS.md"),
     );
-    expect(rules?.truncated).toBe(true);
-    expect(rules?.text).toBe("a".repeat(DEVICE_FOLDER_RULES_MAX_BYTES - 1));
+    expect(rules?.text).toBe(long);
   });
 
   it("answers null when the device cannot run it, and tries the next file when one fails", async () => {
@@ -103,23 +100,23 @@ describe("readDeviceFolderRules", () => {
     ).toMatchObject({ file: "CLAUDE.md", text: "fallback" });
   });
 
-  it("reads at most the cap on Windows too, through PowerShell", async () => {
+  it("uses type on Windows", async () => {
     const runAction = rs.fn(async () => printed("rules"));
     await readDeviceFolderRules(
       { runAction },
       { ...folder, platform: "windows", path: "C:\\code" },
       listing("AGENTS.md"),
     );
-    const call = runAction.mock.calls[0] as unknown as [string, string, Record<string, unknown>];
-    expect(call[2]).toMatchObject({ command: "powershell.exe", cwd: "C:\\code" });
-    const script = (call[2].args as string[]).at(-1) ?? "";
-    expect(script).toContain("'AGENTS.md'");
-    expect(script).toContain(`byte[] ${DEVICE_FOLDER_RULES_MAX_BYTES + 1}`);
+    expect(runAction).toHaveBeenCalledWith("mac-1", "exec", {
+      command: "cmd.exe",
+      args: ["/d", "/c", "type", "AGENTS.md"],
+      cwd: "C:\\code",
+    });
   });
 });
 
 it("publicDeviceFolder leaves the rules out", () => {
-  expect(
-    publicDeviceFolder({ ...folder, rules: { file: "AGENTS.md", text: "x", truncated: false } }),
-  ).toEqual(folder);
+  expect(publicDeviceFolder({ ...folder, rules: { file: "AGENTS.md", text: "x" } })).toEqual(
+    folder,
+  );
 });
