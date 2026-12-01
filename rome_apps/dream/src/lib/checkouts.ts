@@ -11,7 +11,7 @@
 import { execFile } from "node:child_process";
 import { lstat, readFile, readdir, readlink, realpath, rm, stat, statfs } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -91,6 +91,8 @@ export interface CheckoutOptions {
   now?: number;
   /** Working directories of running processes. Defaults to reading `/proc`. */
   processCwds?: () => Promise<string[]>;
+  /** Object directories that repositories under `root` borrow. Defaults to `findBorrowedObjects(root)`. */
+  borrowed?: string[] | null;
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -254,52 +256,73 @@ async function unsavedTips(
   if (unsaved === null) return null;
   if (unsaved === "") return [];
   const commits = new Set(unsaved.split("\n"));
+  // `--no-walk` lists the commit each ref points at, peeling tags of tags.
   const refs = await gitOrNull(path, [
-    "for-each-ref",
-    "--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)",
+    "rev-list",
+    "--no-walk",
+    "--exclude=refs/stash",
+    "--all",
+    ...(head ? ["HEAD"] : []),
   ]);
   if (refs === null) return null;
-  const tips = new Set(refs.split("\n").filter((sha) => commits.has(sha)));
-  if (head && commits.has(head)) tips.add(head);
-  return [...tips];
+  return [...new Set(refs.split("\n").filter((sha) => commits.has(sha)))];
+}
+
+/**
+ * Every object directory a repository under `root` borrows through
+ * `objects/info/alternates` (`git clone --shared` or `--reference`). The walk
+ * enters every directory, since a borrower can sit where checkout discovery
+ * does not look, such as under `node_modules`. Null when the walk fails.
+ */
+export async function findBorrowedObjects(root: string): Promise<string[] | null> {
+  const files = await run("find", [root, "-path", "*/objects/info/alternates", "-type", "f"], {
+    maxBuffer: 16 * 1024 * 1024,
+  })
+    .then(({ stdout }) => stdout.split("\n").filter(Boolean))
+    .catch(() => null);
+  if (files === null) return null;
+  const borrowed: string[] = [];
+  for (const file of files) {
+    const objects = dirname(dirname(file));
+    const text = await readFile(file, "utf8").catch(() => "");
+    for (const line of text.split("\n").map((entry) => entry.trim())) {
+      if (!line || line.startsWith("#")) continue;
+      borrowed.push(await realpath(resolve(objects, line)).catch(() => resolve(objects, line)));
+    }
+  }
+  return borrowed;
 }
 
 /**
  * Whether removing `path` would take something another repository needs: a
- * repository nested inside it, such as one under an ignored `build/`, or a
- * checkout that borrows its objects through `objects/info/alternates`
- * (`git clone --shared` or `--reference`).
+ * repository nested inside it, such as a clone or a bare repository under an
+ * ignored `build/`, or objects another repository borrows.
  */
-async function dependents(path: string, scanPaths: string[]): Promise<string | null> {
-  const nested = await run(
+async function dependents(path: string, borrowed: string[] | null): Promise<string | null> {
+  const found = await run(
     "find",
-    [
-      path,
-      "-mindepth",
-      "1",
-      "-path",
-      join(path, ".git"),
-      "-prune",
-      "-o",
-      "-name",
-      ".git",
-      "-print",
-      "-quit",
-    ],
-    { maxBuffer: 1024 * 1024 },
+    // biome-ignore format: one find expression
+    [path, "-mindepth", "1", "-path", join(path, ".git"), "-prune",
+      "-o", "-name", ".git", "-print", "-prune",
+      "-o", "-type", "f", "-name", "HEAD", "-print"],
+    { maxBuffer: 16 * 1024 * 1024 },
   )
-    .then(({ stdout }) => stdout.trim())
-    .catch(() => "find failed");
-  if (nested) return "another repository is inside it";
-  for (const other of scanPaths) {
-    if (other === path) continue;
-    const objects = join(other, ".git", "objects");
-    const alternates = await readFile(join(objects, "info", "alternates"), "utf8").catch(() => "");
-    for (const line of alternates.split("\n").map((entry) => entry.trim())) {
-      if (!line || line.startsWith("#")) continue;
-      const target = await realpath(resolve(objects, line)).catch(() => resolve(objects, line));
-      if (target === path || inside(path, target)) return "another checkout borrows its objects";
-    }
+    .then(({ stdout }) => stdout.split("\n").filter(Boolean))
+    .catch(() => null);
+  if (found === null) return "could not look inside it";
+  for (const entry of found) {
+    if (basename(entry) === ".git") return "another repository is inside it";
+    // A bare repository: HEAD next to objects/ and refs/.
+    const dir = dirname(entry);
+    const [objects, refs] = await Promise.all([
+      stat(join(dir, "objects")).catch(() => null),
+      stat(join(dir, "refs")).catch(() => null),
+    ]);
+    if (objects?.isDirectory() && refs?.isDirectory()) return "another repository is inside it";
+  }
+  if (borrowed === null) return "could not tell whether another repository borrows its objects";
+  if (borrowed.some((target) => target === path || inside(path, target))) {
+    return "another repository borrows its objects";
   }
   return null;
 }
@@ -315,13 +338,12 @@ async function dependents(path: string, scanPaths: string[]): Promise<string | n
  * - it has no submodules, no stash, and no linked worktrees of its own;
  * - every ref and HEAD is on a durable remote or in a checkout that stays;
  * - nothing changed in it for `QUIET_DAYS`, and no process works inside it;
- * - no repository sits inside it, and no checkout in `scanPaths` borrows its objects.
+ * - no repository sits inside it, and no repository borrows its objects.
  */
 export async function assessCheckout(
   checkout: Checkout,
   all: Checkout[],
   options: CheckoutOptions,
-  scanPaths: string[] = all.map((other) => other.path),
 ): Promise<Assessment> {
   const now = options.now ?? Date.now();
   const { path } = checkout;
@@ -436,7 +458,9 @@ export async function assessCheckout(
 
   // Walks the whole tree, so only a checkout that passed everything else pays for it.
   if (reasons.length === 0) {
-    const dependent = await dependents(path, scanPaths);
+    const borrowed =
+      options.borrowed === undefined ? await findBorrowedObjects(root) : options.borrowed;
+    const dependent = await dependents(path, borrowed);
     if (dependent) reasons.push(dependent);
   }
 
@@ -481,9 +505,7 @@ export async function removeCheckout(
   const checkout = await readCheckout(path).catch(() => null);
   if (!checkout) return { removed: false, reasons: ["not the top of a git checkout"] };
   const map = repos ?? repoMapOf(await readCheckouts(options.root));
-  const assessment = await assessCheckout(checkout, await siblingsOf(checkout, map), options, [
-    ...map.keys(),
-  ]);
+  const assessment = await assessCheckout(checkout, await siblingsOf(checkout, map), options);
   if (!assessment.removable) return { removed: false, reasons: assessment.reasons };
   const freedBytes = await sizeOf(checkout.path);
   if (checkout.kind === "worktree") {
@@ -590,6 +612,12 @@ export async function sweepCheckouts(
 ): Promise<SweepReport> {
   const checkouts = await readCheckouts(options.root);
   const repos = repoMapOf(checkouts);
+  // One walk for the sweep: a borrower that appears during it would be a
+  // repository created in the last few minutes, and a candidate has been
+  // untouched for days.
+  if (options.borrowed === undefined) {
+    options = { ...options, borrowed: await findBorrowedObjects(options.root) };
+  }
   const candidates: Candidate[] = [];
   for (const checkout of checkouts) {
     const assessment = await assessCheckout(checkout, checkouts, options);

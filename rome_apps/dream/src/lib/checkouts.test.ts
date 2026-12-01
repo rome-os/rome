@@ -240,8 +240,27 @@ describe("checkouts", () => {
     expect((await assess(b)).reasons).toEqual(["another repository is inside it"]);
     rmSync(join(b, "build"), { recursive: true });
 
-    git(base, "clone", "-q", "--shared", b, join(root, "proj/shared"));
-    expect((await assess(b)).reasons).toEqual(["another checkout borrows its objects"]);
+    git(base, "init", "-q", "--bare", join(b, "build/store.git"));
+    expect((await assess(b)).reasons).toEqual(["another repository is inside it"]);
+    rmSync(join(b, "build"), { recursive: true });
+
+    // Checkout discovery skips node_modules, and the borrower there still counts.
+    git(base, "clone", "-q", "--shared", b, join(root, "proj/node_modules/borrower"));
+    expect((await assess(b)).reasons).toEqual(["another repository borrows its objects"]);
+  });
+
+  it("keeps a clone whose only copy of a commit is a tag of a tag", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    git(b, "checkout", "-q", "--detach");
+    commit(b, "tagged.txt", "release");
+    git(b, "tag", "-a", "-m", "inner", "inner");
+    git(b, "tag", "-a", "-m", "outer", "outer", "inner");
+    git(b, "tag", "-d", "inner");
+    git(b, "checkout", "-q", "main");
+    expect((await assess(b)).reasons).toEqual([
+      expect.stringMatching(/^commits on no remote and in no other checkout: /),
+    ]);
   });
 
   it("refuses a path that is not the top of a checkout", async () => {
