@@ -431,6 +431,7 @@ const sessionSelectFields = {
   triggerKind: romeSessions.triggerKind,
   archivedAt: romeSessions.archivedAt,
   pinnedAt: romeSessions.pinnedAt,
+  appId: romeSessions.appId,
   createdAt: romeSessions.createdAt,
   activityAt: sql<number>`cast(${romeSessions.activityAt} as integer)`.mapWith(Number),
   lastSeenActivityAt: romeSessions.lastSeenActivityAt,
@@ -1154,6 +1155,8 @@ export class WebChatRepository {
     deviceFolder: DeviceFolder | null = null,
     // Who chose largeModelSelection: its owner, or Rome; null when unknown.
     largeModelSelectionBy: ModelSelectionBy | null = "owner",
+    // The app a Concierge topic chat is with; set only here, it never changes.
+    appId: string | null = null,
   ) {
     const now = new Date();
     if (projectPath?.trim()) {
@@ -1181,6 +1184,7 @@ export class WebChatRepository {
       sourceThreadName: name,
       sourceThreadType: "private",
       handoffSpec,
+      appId,
       createdAt: now,
       activityAt: now,
       lastSeenActivityAt: type === "webchat" ? now : null,

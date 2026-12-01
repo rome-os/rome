@@ -929,5 +929,8 @@
       "bodyNoDefault": "这个聊天从下一次回复起改用你的默认。",
       "cancel": "取消"
     }
+  },
+  "appChat": {
+    "newChat": "与 {{name}} 新建对话"
   }
 }

@@ -929,5 +929,8 @@
       "bodyNoDefault": "This chat follows your default from its next reply.",
       "cancel": "Cancel"
     }
+  },
+  "appChat": {
+    "newChat": "New chat with {{name}}"
   }
 }

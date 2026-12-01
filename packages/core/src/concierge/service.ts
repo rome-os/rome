@@ -8,6 +8,7 @@ import { automatedInputLabel } from "./automated-input.js";
 import type { PhoneWatching } from "../lib/phone-watching.js";
 import type { DashboardActivity } from "../lib/dashboard-activity.js";
 import { MessageStatusTracker } from "./message-status.js";
+import { type AppDescription, appContextBlock, appHomePath } from "./app-context.js";
 import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatRef,
@@ -125,6 +126,22 @@ export const CONCIERGE_ACCOUNT: Account = { platform: DASHBOARD_PLATFORM, id: CO
 
 /** How a Concierge chat was retired. */
 export type RetiredHow = "archived" | "deleted";
+
+/**
+ * A stored time as ISO 8601: a list reads it in seconds, a row as a Date.
+ * Undefined when there is none.
+ */
+function isoOfStoredTime(value: Date | number | null | undefined): string | undefined {
+  const at =
+    value instanceof Date
+      ? value.getTime()
+      : typeof value === "number"
+        ? value > 1_000_000_000_000
+          ? value
+          : value * 1000
+        : Number.NaN;
+  return Number.isFinite(at) ? new Date(at).toISOString() : undefined;
+}
 
 function attr(value: string): string {
   return value
@@ -286,6 +303,8 @@ export interface ConciergeDeps {
   phoneWatching?: Pick<PhoneWatching, "watchersOf">;
   /** Whether each person is at a web dashboard; while they are, nothing is pushed to them. */
   dashboardActivity?: Pick<DashboardActivity, "activeOwners">;
+  /** What an app chat tells the Concierge about its app; null for an app not installed now. Absent, every app reads as not installed. */
+  describeApp?: (appId: string) => Promise<AppDescription | null>;
 }
 
 /** A backend turn where it runs, with the message it answers when it reports on a task. */
@@ -548,14 +567,36 @@ export class ConciergeService {
 
   /**
    * What every turn in a Concierge chat opens with: the chat it runs in, and
-   * the person whose chat it is, who may not be the guardian.
+   * the person whose chat it is, who may not be the guardian. An app chat adds
+   * its app, at `appPage` when the turn's message names the page open beside it.
    */
-  async turnHeader(chat: ConciergeChatRef): Promise<string> {
+  async turnHeader(chat: ConciergeChatRef, appPage?: string | null): Promise<string> {
     // A chat whose owner cannot be found serves no one: never the guardian by default.
     const ownerKey = await this.ownerOfChat(chat.id);
     if (ownerKey === null) throw new Error(`No Concierge chat ${chat.id}`);
     const owner = await this.owners.profileOf(ownerKey);
-    return `${conciergeChatLine(chat)}\n${conciergeOwnerLine(owner)}`;
+    const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
+    if (chat.appId) lines.push(await this.appContext(chat.id, chat.appId, appPage));
+    return lines.join("\n");
+  }
+
+  /**
+   * The pages of the app each app chat last had open, by chat id, as its
+   * person's messages said. Kept in memory: a turn with no page, such as a
+   * task's report or one sent after a restart, names the last one, else the
+   * app's home page.
+   */
+  private readonly appPages = new Map<string, string>();
+
+  /** The `<app_context>` line of app chat `chatId` with `appId`, at `page` when a message names one. */
+  private async appContext(
+    chatId: string,
+    appId: string,
+    page: string | null | undefined,
+  ): Promise<string> {
+    if (page) this.appPages.set(chatId, page);
+    const app = (await this.deps.describeApp?.(appId)) ?? null;
+    return appContextBlock(appId, app, this.appPages.get(chatId) ?? appHomePath(appId));
   }
 
   /**
@@ -610,7 +651,12 @@ export class ConciergeService {
   async conciergeChat(chatId: string): Promise<ConciergeChatRef | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat || !isConciergeChat(chat) || chat.archivedAt) return null;
-    return { id: chat.id, name: chat.name, main: this.isMainChat(chat) };
+    return {
+      id: chat.id,
+      name: chat.name,
+      main: this.isMainChat(chat),
+      ...(chat.appId ? { appId: chat.appId } : {}),
+    };
   }
 
   /**
@@ -664,22 +710,41 @@ export class ConciergeService {
     };
   }
 
-  /** An owner's Concierge chats: the main chat first, then the topic chats, oldest first. */
-  async listChats(owner: ConciergeOwner = GUARDIAN_OWNER): Promise<ConciergeChatRef[]> {
+  /**
+   * An owner's Concierge chats: the main chat first, then the topic chats,
+   * oldest first, each topic chat with when it last had a message.
+   */
+  async listChats(
+    owner: ConciergeOwner = GUARDIAN_OWNER,
+  ): Promise<Array<ConciergeChatRef & { activityAt?: string }>> {
     const main = await this.conciergeChat(await this.ensureChatId(owner));
     const topics = (await this.deps.webchatRepo.listSessions("active", owner))
       .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat))
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((chat) => ({ id: chat.id, name: chat.name, main: false }));
+      .map((chat) => {
+        const activityAt = isoOfStoredTime(chat.activityAt);
+        return {
+          id: chat.id,
+          name: chat.name,
+          main: false,
+          ...(chat.appId ? { appId: chat.appId } : {}),
+          ...(activityAt ? { activityAt } : {}),
+        };
+      });
     return [...(main ? [main] : []), ...topics];
   }
 
   /**
    * Starts a topic chat of `owner` on the model their main chat uses, and
    * answers it. With no name it is untitled (an empty name), and its first
-   * message names it.
+   * message names it. With `appId` it is an app chat with that app
+   * (docs/domains/chats.md#app-chat); the caller checks the app.
    */
-  async startTopicChat(owner: ConciergeOwner, name?: string): Promise<ConciergeChatRef> {
+  async startTopicChat(
+    owner: ConciergeOwner,
+    name?: string,
+    appId?: string,
+  ): Promise<ConciergeChatRef> {
     const trimmed = name?.trim() ?? "";
     if (name !== undefined && !trimmed) throw new Error("A topic chat needs a name");
     const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
@@ -698,9 +763,10 @@ export class ConciergeService {
       null,
       // A topic chat takes the main chat's model as its owner or Rome chose it.
       main?.largeModelSelection ? (main.largeModelSelectionBy ?? null) : "auto",
+      appId ?? null,
     );
-    log.info("concierge topic chat started", { chatId: id });
-    return { id, name: trimmed, main: false };
+    log.info("concierge topic chat started", { chatId: id, ...(appId ? { appId } : {}) });
+    return { id, name: trimmed, main: false, ...(appId ? { appId } : {}) };
   }
 
   /**

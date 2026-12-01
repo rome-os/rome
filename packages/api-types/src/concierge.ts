@@ -84,6 +84,12 @@ export interface ConciergeChatRef {
   id: string;
   name: string;
   main: boolean;
+  /**
+   * The app a topic chat is with (docs/domains/chats.md#app-chat), set when
+   * the chat is started and never changed. Absent for every other chat, and
+   * from servers before app chats.
+   */
+  appId?: string;
 }
 
 /** A Concierge chat: the main chat, or a topic chat its owner started. */
@@ -95,6 +101,8 @@ export interface ConciergeChatDto extends ConciergeChatRef {
    * says it, so a fresh load starts right. Absent from servers before it.
    */
   activity?: ConciergeActivity;
+  /** When the chat last had a message, ISO 8601. Absent from servers before app chats. */
+  activityAt?: string;
 }
 
 /** `GET /api/concierge/chats`: the main chat first, then the topic chats, oldest first. */
@@ -105,6 +113,8 @@ export interface ConciergeChatsResponse {
 /** `POST /api/concierge/chats`. Without a name the chat is untitled until its first message names it. */
 export interface ConciergeChatStartRequest {
   name?: string;
+  /** Starts an app chat with this installed app, which must have a page. */
+  appId?: string;
 }
 
 /**

@@ -9,6 +9,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { enteredOwnerKey } from "../../access/require-entry.js";
 import type { ApiDeps } from "../deps.js";
+import { appHasPage } from "./apps.js";
 
 /** The most unread messages the Concierge entry counts; the badge reads 99+ at this. */
 export const CONCIERGE_UNREAD_CAP = 100;
@@ -43,7 +44,9 @@ export function streamEvents(
   });
 }
 
-export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">): Hono {
+export function conciergeRoutes(
+  deps: Pick<ApiDeps, "concierge" | "webchatRepo"> & Partial<Pick<ApiDeps, "appCatalog">>,
+): Hono {
   const app = new Hono();
 
   // The caller's main Concierge chat, created on first use, and how many
@@ -99,7 +102,8 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     } satisfies ConciergeChatWorkResponse);
   });
 
-  // Starts a topic chat for the caller on their main chat's model. 404 without the Concierge service.
+  // Starts a topic chat for the caller on their main chat's model, an app
+  // chat when the body names an app. 404 without the Concierge service.
   app.post("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
@@ -113,7 +117,14 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       return c.json({ error: "name must not be empty" }, 400);
     }
-    const chat = await concierge.startTopicChat(owner, body.name);
+    // An app chat is with an app the dashboard can open beside it.
+    if (body.appId !== undefined) {
+      const appId = body.appId;
+      if (typeof appId !== "string" || !deps.appCatalog || !appHasPage(deps.appCatalog, appId)) {
+        return c.json({ error: "appId must name an installed app with a page" }, 400);
+      }
+    }
+    const chat = await concierge.startTopicChat(owner, body.name, body.appId);
     return c.json({ ...chat, unread: 0 }, 201);
   });
 
