@@ -1,6 +1,6 @@
 # Template: the doc of one component
 
-Each component of a product gets one doc with the six sections below. Plain text says what goes into a section. Nothing in this template is copied into a doc. The examples are from the doc of a component named Sessions, which keeps track of who is signed in.
+Each component of a product gets one doc with the six sections below. Plain text says what goes into a section. Nothing in this template is copied into a doc, and the part "For the whole doc" is not one of the six sections. The examples are from the doc of a component named Sessions, which keeps track of who is signed in.
 
 ## For the whole doc
 
@@ -13,7 +13,7 @@ Each component of a product gets one doc with the six sections below. Plain text
 
 What the component is for, in one or two sentences.
 
-Example: "Sessions keeps track of who is signed in on which device, and it ends a sign-in when the person or the product asks for it."
+Example: "Sessions keeps track of who is signed in on which device, and it ends a session when the person or the product asks for it."
 
 ## Concepts
 
@@ -23,7 +23,7 @@ The story is told one concern at a time: each paragraph opens with a question th
 
 The table has the columns "Word" and "What it is", with one row per word. A row says what the word means from what the user or the other component sees, not how it is built.
 
-Example of a paragraph: "**How does a sign-in end?** A **session** ends when the person **signs out**, or when it **expires** after thirty days without use. The person can also end all their sessions at once, for example after losing a phone."
+Example of a paragraph: "**How does a session end?** A **session** ends when the person **signs out**, or when it **expires** after thirty days without use. The person can also end all their sessions at once, for example after losing a phone."
 
 Example of a row: "Expires: A session expires when nobody used it for thirty days. The person then signs in again, and nothing else is lost."
 
@@ -51,6 +51,6 @@ How the component is built, in three parts: Chosen, Decided against, and Accepte
 
 Example of a chosen design: "**The session is kept on the server, and the cookie holds only its id.** Ending a session then works at once."
 
-Example of a design decided against: "**A token that proves the sign-in by itself.** It cannot be ended before it expires."
+Example of a design decided against: "**A token that proves by itself who is signed in.** It cannot be ended before it expires."
 
 Example of an accepted limit: "**Every request reads the session from storage.** That is one read more per request."
