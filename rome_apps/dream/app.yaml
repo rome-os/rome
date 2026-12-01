@@ -23,6 +23,7 @@ db:
 agents:
   - agents/dream.yaml
   - agents/dream-practice.yaml
+  - agents/dream-checkout-review.yaml
   - agents/skill-review.yaml
 
 actions:

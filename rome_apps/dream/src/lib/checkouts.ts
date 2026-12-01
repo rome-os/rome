@@ -690,8 +690,9 @@ export function describeSweep(report: SweepReport): string | null {
     parts.push("No git checkout could be removed without losing work.");
   }
   if (report.vetoed.length > 0) {
-    const kept = report.vetoed.map(({ path, reason }) => `${path} (${reason})`).join("; ");
-    parts.push(`Kept on review: ${kept}.`);
+    // Paths only: this line reaches the practice agent's later prompts, and
+    // the reviewer's reasons come from text other people may have written.
+    parts.push(`Kept on review: ${report.vetoed.map(({ path }) => path).join(", ")}.`);
   }
   if (report.cachesPruned.length > 0) {
     parts.push(`Pruned the ${report.cachesPruned.join(", ")} caches because the disk was low.`);

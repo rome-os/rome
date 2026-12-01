@@ -19,7 +19,7 @@ import {
   type SweepReport,
   sweepCheckouts,
 } from "../../lib/checkouts.js";
-import { mainAgentReview } from "../../lib/checkout-review.js";
+import { agentReview } from "../../lib/checkout-review.js";
 import { profileMemoryDir } from "../../lib/memory-dir.js";
 import { type FileChange, MAX_CHANGE_CHARS } from "../../lib/changes.js";
 import { RunRecorder, keepRunAlive } from "../../lib/run-recorder.js";
@@ -117,7 +117,7 @@ function earlierPracticeNotes(
 /**
  * Sweeps spare checkouts and adds one line on it to the practice notes, so it
  * reaches the journal and the next runs' prompts. Returns the sentence for the
- * run's summary. A failed sweep is logged and never fails the dream.
+ * run's summary, with the review's reason for each checkout it kept. A failed sweep is logged and never fails the dream.
  */
 async function sweepIntoNotes(
   sweep: (appsDir: string) => Promise<SweepReport>,
@@ -132,6 +132,8 @@ async function sweepIntoNotes(
       removed: report.removed,
       freedBytes: report.freedBytes,
       kept: report.kept,
+      vetoed: report.vetoed,
+      reviewFailed: report.reviewFailed,
       cachesPruned: report.cachesPruned,
       freeBytes: report.disk?.freeBytes,
     });
@@ -139,7 +141,9 @@ async function sweepIntoNotes(
     if (!sentence) return null;
     const notes = (await readFile(notesPath, "utf8").catch(() => "")).trimEnd();
     await writeFile(notesPath, `${notes || "## Practice"}\n- Disk: ${sentence}\n`);
-    return sentence;
+    // The reviewer's reasons go to the run summary for the guardian, not the notes.
+    const reasons = report.vetoed.map(({ path, reason }) => `- ${path}: ${reason}`);
+    return [sentence, ...reasons].join("\n");
   } catch (err) {
     log.error("dream checkout sweep failed", { error: String(err), runId });
     return null;
@@ -148,12 +152,15 @@ async function sweepIntoNotes(
 
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<DreamDeps>): Action {
   const { agentRunner, appContext } = deps;
+  const carrierDir = deps.carrierDir ?? userSkillsCarrierDir();
+  const memoryDir = deps.memoryDir ?? profileMemoryDir();
   const sweep =
     deps.sweep ??
     ((appsDir: string) =>
-      sweepCheckouts({ root: projectsRoot(), appsDir }, { review: mainAgentReview(agentRunner) }));
-  const carrierDir = deps.carrierDir ?? userSkillsCarrierDir();
-  const memoryDir = deps.memoryDir ?? profileMemoryDir();
+      sweepCheckouts(
+        { root: projectsRoot(), appsDir },
+        { review: agentReview(agentRunner, memoryDir) },
+      ));
   /** Whether anyone sent Rome a message in the last `windowHours`, read
    *  through Chats. */
   const chatInWindow = async (windowHours: number) => {
