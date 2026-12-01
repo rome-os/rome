@@ -31,13 +31,13 @@ Example of a row: "Expires: A session expires when nobody used it for thirty day
 
 What must always hold about the things in Concepts. There are few, and each says one thing. A constraint is written from the Purpose and the Concepts, not from the code and not from an older doc. A rule for builders goes under Design decisions.
 
-Example: "**An ended session never works again.** Case: a request that carries the cookie of a signed-out session is refused, also when the cookie has not expired."
+Example: "**An ended session never works again.** Case: a request made with a session that was signed out is answered with nobody, also before the session would have expired."
 
 ## Behavior at the edges
 
 What code outside the component can rely on: what it offers, what it answers, and what happens when something fails. The lines are numbered. A number is the id of its line and is never given to another line.
 
-Example: "1. **It answers who is signed in for a request, or nobody.** Nobody is an answer and not an error. Partly checked."
+Example: "1. **It answers who is signed in for a request, or nobody.** Nobody is an answer and not an error. Partly checked: a test covers a signed-out session, and none covers an expired one."
 
 ## What it uses
 
