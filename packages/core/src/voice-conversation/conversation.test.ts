@@ -4,8 +4,9 @@ import type { StreamAgentEvent } from "@rome-os/app-runtime";
 import { SpeakerError, type SpeakerSession } from "../voice-output/speaker.js";
 import {
   createConversation,
-  LOOKING_AFTER_MS,
   SPOKEN_TURN_NOTE,
+  THINKING_TONE_AFTER_MS,
+  THINKING_TONE_EVERY_MS,
   type ReplyEvent,
   type ReplyTurn,
 } from "./conversation.js";
@@ -330,12 +331,13 @@ describe("voice conversation", () => {
     expect(t.messages.filter((m) => m.type === "clear")).toEqual([]);
   });
 
-  it("drops the looking line's echo that is heard only after its audio played", async () => {
+  it("drops a short first line's echo that is heard only after its audio played", async () => {
     const t = setup();
     t.conversation.heard("查一下天气", "");
     t.conversation.endpoint();
     await settled();
-    t.clock.advance(LOOKING_AFTER_MS);
+    t.turns[0]?.push({ type: "text_delta", content: "我查一下。\n" });
+    await settled();
     expect(t.said.map((s) => s.text)).toEqual(["我查一下。"]);
     t.speak(0, 800);
     // Recognition runs behind: the echo's first words come 300 ms after the audio ends.
@@ -366,12 +368,13 @@ describe("voice conversation", () => {
     expect(t.sent).toEqual(["查一下天气", "我查一下明天"]);
   });
 
-  it("drops an English looking line heard late, but sends part of a sentence as an answer", async () => {
+  it("drops an English short first line heard late, but sends part of a sentence as an answer", async () => {
     const t = setup();
     t.conversation.heard("check the build", "");
     t.conversation.endpoint();
     await settled();
-    t.clock.advance(LOOKING_AFTER_MS);
+    t.turns[0]?.push({ type: "text_delta", content: "Let me check.\n" });
+    await settled();
     t.speak(0, 700);
     t.clock.advance(700 + 300);
     t.conversation.heard("Let me check.", "");
@@ -382,13 +385,12 @@ describe("voice conversation", () => {
     expect(t.sent).toEqual(["check the build", "me check"]);
   });
 
-  it("drops the looking line's late echo while the next sentence waits for its audio", async () => {
+  it("drops a short first line's late echo while the next sentence waits for its audio", async () => {
     const t = setup();
     t.conversation.heard("查一下天气", "");
     t.conversation.endpoint();
     await settled();
-    t.clock.advance(LOOKING_AFTER_MS);
-    t.turns[0]?.push({ type: "text_delta", content: "今天晴。" });
+    t.turns[0]?.push({ type: "text_delta", content: "我查一下。\n今天晴。" });
     await settled();
     expect(t.said.map((s) => s.text)).toEqual(["我查一下。", "今天晴。"]);
     // The reply's sentence is next to play, but none of its audio has come yet.
@@ -406,8 +408,7 @@ describe("voice conversation", () => {
     t.conversation.heard("check the build", "");
     t.conversation.endpoint();
     await settled();
-    t.clock.advance(LOOKING_AFTER_MS);
-    t.turns[0]?.push({ type: "text_delta", content: "Check the logs.\n" });
+    t.turns[0]?.push({ type: "text_delta", content: "Let me check.\nCheck the logs.\n" });
     await settled();
     t.speak(0, 700);
     t.clock.advance(700 + 300);
@@ -422,7 +423,8 @@ describe("voice conversation", () => {
     t.conversation.heard("check the build", "");
     t.conversation.endpoint();
     await settled();
-    t.clock.advance(LOOKING_AFTER_MS);
+    t.turns[0]?.push({ type: "text_delta", content: "Let me check.\n" });
+    await settled();
     t.speak(0, 700);
     t.clock.advance(700 + 300);
     t.conversation.heard("", "me check");
@@ -440,14 +442,13 @@ describe("voice conversation", () => {
     t.conversation.heard("查一下天气", "");
     t.conversation.endpoint();
     await settled();
-    t.clock.advance(LOOKING_AFTER_MS);
-    t.turns[0]?.push({ type: "text_delta", content: "今天晴。" });
+    t.turns[0]?.push({ type: "text_delta", content: "我查一下。\n今天晴。" });
     await settled();
     t.speak(0, 800);
     // Recognition of the echo begins 1.9 s after its audio ends.
     t.clock.advance(800 + 1900);
     t.conversation.heard("", "我查");
-    // The next sentence plays once the looking line could no longer come back.
+    // The next sentence plays once the first line could no longer come back.
     t.clock.advance(200);
     t.speak(1, 1000);
     t.conversation.heard("我查一下。", "");
@@ -550,26 +551,64 @@ describe("voice conversation", () => {
     expect(t.signals.map((s) => s.aborted)).toEqual([true, true]);
   });
 
-  it("says once that it is looking when the agent works quietly for 2 s", async () => {
+  it("says no words of its own while the agent works, and plays a soft tone in a long quiet", async () => {
     const t = setup();
     t.conversation.heard("查一下天气", "");
     t.conversation.endpoint();
     await settled();
-    t.clock.advance(LOOKING_AFTER_MS - 1);
-    expect(t.said).toEqual([]);
+    t.clock.advance(THINKING_TONE_AFTER_MS - 1);
+    expect(t.played).toEqual([]);
     t.clock.advance(1);
-    expect(t.said.map((s) => s.text)).toEqual(["我查一下。"]);
-    t.speak(0, 500);
-    t.clock.advance(5000);
-    expect(t.said).toHaveLength(1);
+    expect(t.played).toHaveLength(1);
+    t.clock.advance(THINKING_TONE_EVERY_MS - 1);
+    expect(t.played).toHaveLength(1);
+    t.clock.advance(1);
+    expect(t.played).toHaveLength(2);
+    // The tone is not speech: nothing is said, and Rome stays thinking.
+    expect(t.said).toEqual([]);
+    expect(t.states()).toEqual(["thinking"]);
 
     t.turns[0]?.push({ type: "text_delta", content: "今天晴。" });
     t.turns[0]?.end();
     await settled();
-    expect(t.said.map((s) => s.text)).toEqual(["我查一下。", "今天晴。"]);
+    expect(t.said.map((s) => s.text)).toEqual(["今天晴。"]);
+    t.speak(0, 1000);
+    t.clock.advance(30_000);
+    expect(t.played).toHaveLength(3);
   });
 
-  it("says what came before a tool call before the call, and needs no looking line after it", async () => {
+  it("plays the tone only once the short line before a tool has played and the quiet goes on", async () => {
+    const t = setup();
+    t.conversation.heard("明天有什么安排", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push(
+      { type: "said", text: "我看看你明天的日程。" },
+      { type: "tool_use", id: "c1", tool: "calendar", input: {} },
+    );
+    await settled();
+    t.speak(0, 1000);
+    expect(t.played).toHaveLength(1);
+    t.clock.advance(1000 + THINKING_TONE_AFTER_MS - 1);
+    expect(t.played).toHaveLength(1);
+    t.clock.advance(1);
+    expect(t.played).toHaveLength(2);
+  });
+
+  it("drops a tone still playing when the guardian speaks again", async () => {
+    const t = setup();
+    t.conversation.heard("查一下天气", "");
+    t.conversation.endpoint();
+    await settled();
+    t.clock.advance(THINKING_TONE_AFTER_MS);
+    t.conversation.heard("算了", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.messages.filter((m) => m.type === "clear")).toHaveLength(1);
+    expect(t.sent).toEqual(["查一下天气", "算了"]);
+  });
+
+  it("says what came before a tool call before the call, and nothing more while the tool runs", async () => {
     const t = setup();
     t.conversation.heard("check the build", "");
     t.conversation.endpoint();
@@ -581,17 +620,8 @@ describe("voice conversation", () => {
     await settled();
     expect(t.said.map((s) => s.text)).toEqual(["Checking it now"]);
     t.speak(0, 500);
-    t.clock.advance(500 + LOOKING_AFTER_MS);
+    t.clock.advance(5000);
     expect(t.said.map((s) => s.text)).toEqual(["Checking it now"]);
-  });
-
-  it("looks in the language the guardian spoke", async () => {
-    const t = setup();
-    t.conversation.heard("check the build", "");
-    t.conversation.endpoint();
-    await settled();
-    t.clock.advance(LOOKING_AFTER_MS);
-    expect(t.said.map((s) => s.text)).toEqual(["Let me check."]);
   });
 
   it("says something went wrong when the turn fails before saying anything", async () => {
@@ -627,9 +657,12 @@ describe("voice conversation", () => {
 });
 
 describe("the spoken turn's note", () => {
-  it("asks for a secretary's answer on the phone, and no decision by voice on what needs its text", () => {
+  it("asks for a secretary's answer on the phone, a short line before a tool, and no decision by voice on what needs its text", () => {
     for (const rule of [
       "Lead with the conclusion, in one or two",
+      "When you can answer without a tool, answer at once",
+      "first say one short line that names what you are about to look at",
+      'Never a bare "let me check"',
       "Do not repeat back what they said",
       "do not ask follow-up questions",
       "no headings, lists or other formatting",

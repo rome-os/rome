@@ -1,8 +1,8 @@
 // One voice conversation: what Rome does with what it hears, and what it says
 // back. Each finished turn of the guardian's goes to the chat. The reply is
 // read as it streams, cut into sentences and spoken. Speaking over the reply
-// stops it at once. While the agent works with nothing to say for 2 s, Rome
-// says once that it is looking. The socket, listening and the chat are the
+// stops it at once. While the agent works for long with nothing playing, a
+// soft tone plays now and then. The socket, listening and the chat are the
 // caller's: this file holds no I/O of its own, so tests drive it by hand.
 
 import type {
@@ -22,6 +22,7 @@ import {
   type ReplyLanguage,
   type SpeakableFilter,
 } from "./speakable.js";
+import { THINKING_TONE_MS, thinkingTone } from "./thinking-tone.js";
 
 const log = createLogger("voice-conversation");
 
@@ -29,7 +30,9 @@ const log = createLogger("voice-conversation");
  * Opens the model's prompt for a turn the guardian spoke, for that turn only:
  * the reply is read aloud, as a secretary answers on the phone. It leads with
  * the conclusion in a sentence or two, without echoing the guardian or asking
- * back, names what the guardian must decide, and says what went wrong. Details
+ * back, names what the guardian must decide, and says what went wrong. Before
+ * a tool it must use first, it says in one short line what it looks at, so the
+ * call is not silent while the tool runs. Details
  * stay in the chat, and nothing that needs its original text is settled by
  * voice. The conversation does not read code or tables out.
  */
@@ -37,6 +40,7 @@ export const SPOKEN_TURN_NOTE = [
   "<voice_context>",
   "This was said aloud on a voice call, and whoever said it hears your reply read aloud. Answer as a secretary on the phone, in the language they spoke:",
   "- Lead with the conclusion, in one or two short spoken sentences.",
+  '- When you can answer without a tool, answer at once. When you must use a tool first, such as reading their calendar or starting a task, first say one short line that names what you are about to look at, such as "Let me look at tomorrow\'s calendar.", so they are not left in silence. Never a bare "let me check", and not the same words every time.',
   "- Do not repeat back what they said, and do not ask follow-up questions.",
   "- Use no headings, lists or other formatting.",
   "- If they must decide something, name it with at most two options.",
@@ -46,9 +50,10 @@ export const SPOKEN_TURN_NOTE = [
   "</voice_context>",
 ].join("\n");
 
-/** How long the agent may work with nothing said before Rome says it is looking. */
-export const LOOKING_AFTER_MS = 2_000;
-const LOOKING = { zh: "我查一下。", en: "Let me check." };
+/** How long the agent may work with nothing playing before the thinking tone plays. */
+export const THINKING_TONE_AFTER_MS = 5_000;
+/** How often the tone plays again, from its start, while the quiet goes on. */
+export const THINKING_TONE_EVERY_MS = 8_000;
 const FAILED = {
   zh: "出了点问题，详细内容在聊天里。",
   en: "Something went wrong. The details are in the chat.",
@@ -108,8 +113,8 @@ interface Reply {
   /** Sentences said, to name the next one. */
   said: number;
   ended: boolean;
-  /** Rome said it is looking, or something was said already. */
-  quietOver: boolean;
+  /** The thinking tone played for this reply. */
+  toned: boolean;
   /** Aborts once the conversation moves on from this reply. */
   left: AbortController;
 }
@@ -168,7 +173,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
   const echoAt = (at: number) =>
     spoken.filter((s) => at < (s.until ?? echoUntil)).map((s) => s.text);
   let stopPlayed = () => {};
-  let stopLooking: (() => void) | null = null;
+  let stopTone: (() => void) | null = null;
+  // When the last tone ends, as the client plays it. A tone is not speaking.
+  let toneUntil = 0;
 
   const setState = (next: VoiceConversationState) => {
     if (next === state || closed) return;
@@ -182,23 +189,22 @@ export function createConversation(deps: ConversationDeps): Conversation {
     const playing = now() < playsUntil;
     const working = reply !== null && (!reply.ended || queue.length > 0);
     setState(playing ? "speaking" : working ? "thinking" : "listening");
+    // The tone fills a long quiet while the agent works, and goes as soon as anything is said.
     const waitingFor = reply;
-    const quiet =
-      waitingFor !== null &&
-      !waitingFor.ended &&
-      !waitingFor.quietOver &&
-      !playing &&
-      queue.length === 0;
-    if (waitingFor && quiet && !stopLooking) {
-      stopLooking = schedule(LOOKING_AFTER_MS, () => {
-        stopLooking = null;
-        if (reply !== waitingFor || closed) return;
-        waitingFor.quietOver = true;
-        say(waitingFor, LOOKING[waitingFor.language]);
+    const quiet = waitingFor !== null && !waitingFor.ended && !playing && queue.length === 0;
+    if (waitingFor && quiet && !stopTone) {
+      const after = waitingFor.toned ? THINKING_TONE_EVERY_MS : THINKING_TONE_AFTER_MS;
+      stopTone = schedule(after, () => {
+        stopTone = null;
+        if (reply !== waitingFor || closed || !speaker) return;
+        waitingFor.toned = true;
+        deps.audio(thinkingTone(speaker.format.sampleRate));
+        toneUntil = Math.max(toneUntil, now()) + THINKING_TONE_MS;
+        update();
       });
-    } else if (!quiet && stopLooking) {
-      stopLooking();
-      stopLooking = null;
+    } else if (!quiet && stopTone) {
+      stopTone();
+      stopTone = null;
     }
   };
 
@@ -207,7 +213,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
     deps.audio(pcm);
     // PCM s16le mono: two bytes a sample.
     const ms = (pcm.byteLength / 2 / speaker.format.sampleRate) * 1000;
-    playsUntil = Math.max(playsUntil, now()) + ms;
+    // The client plays the reply after any tone it still holds.
+    playsUntil = Math.max(playsUntil, toneUntil, now()) + ms;
     echoUntil = playsUntil + ECHO_TAIL_MS;
     stopPlayed();
     stopPlayed = schedule(Math.ceil(playsUntil - now()), update);
@@ -248,7 +255,6 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   const say = (to: Reply, text: string) => {
     if (!speaker || reply !== to) return;
-    to.quietOver = true;
     const id = `${replies}-${to.said++}`;
     queue.push({ id, text, waiting: [], started: false, sounded: false, done: false });
     speaker.say(id, text);
@@ -277,9 +283,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
     if (reply || queue.length > 0) speaker?.stop();
     reply?.left.abort();
     reply = null;
-    const unplayed = now() < playsUntil || queue.some((q) => q.started);
+    const unplayed = now() < Math.max(playsUntil, toneUntil) || queue.some((q) => q.started);
     queue.length = 0;
     playsUntil = 0;
+    toneUntil = 0;
     // The client drops the audio not played, so only the recognition tail can come back.
     echoUntil = Math.min(echoUntil, now() + ECHO_TAIL_MS);
     for (const s of spoken) s.until ??= echoUntil;
@@ -421,7 +428,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
         splitter: createSentenceSplitter(),
         said: 0,
         ended: false,
-        quietOver: false,
+        toned: false,
         left: new AbortController(),
       };
       reply = to;
@@ -455,7 +462,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       reply = null;
       queue.length = 0;
       stopPlayed();
-      stopLooking?.();
+      stopTone?.();
       speaker?.close();
     },
   };
