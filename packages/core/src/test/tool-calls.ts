@@ -50,7 +50,7 @@ export function testRomeTools(options: TestRomeToolsOptions = {}): RomeTools {
       find: () => undefined,
       run: async () => ({ status: "ok", data: { ok: true } }),
     },
-    skills: { list: () => [] },
+    skills: { list: () => [], find: () => undefined },
     subagents: { list: () => subagents, run: executeSubagent ?? (async () => "delegated") },
     widgetsShow: false,
     log: { info: () => {}, warn: () => {}, error: () => {} },

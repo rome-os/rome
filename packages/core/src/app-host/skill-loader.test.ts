@@ -2,7 +2,42 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect } from "@rstest/core";
-import { listCompanionFiles } from "./skill-loader.js";
+import type { Skill } from "../agent/index.js";
+import { createEmptyLegacyArtifactBindings, type ArtifactId } from "../apps/artifact-id.js";
+import { findSkill, listCompanionFiles } from "./skill-loader.js";
+
+function skill(name: string): Skill {
+  const [ownerId, localName] = name.split(":");
+  return { name, localName, description: "", content: `# ${name}`, ownerType: "app", ownerId };
+}
+
+describe("findSkill", () => {
+  const review = skill("code-review:get-pr-diff");
+  const other = skill("other-app:get-pr-diff");
+  const skills = [review, other];
+  const bindings = createEmptyLegacyArtifactBindings();
+  bindings.skill["get-pr-diff"] = "code-review:get-pr-diff" as ArtifactId;
+
+  it("finds a skill by its full id", () => {
+    expect(findSkill(skills, "code-review:get-pr-diff", bindings)).toBe(review);
+    expect(findSkill(skills, "other-app:get-pr-diff", bindings)).toBe(other);
+  });
+
+  it("finds the skill a short name is bound to", () => {
+    expect(findSkill(skills, "get-pr-diff", bindings)).toBe(review);
+    expect(findSkill(skills, " get-pr-diff ", bindings)).toBe(review);
+  });
+
+  it("finds nothing for an unbound short name, an unknown full id or an empty name", () => {
+    expect(findSkill(skills, "code-review-expert", bindings)).toBeUndefined();
+    expect(findSkill(skills, "code-review:missing", bindings)).toBeUndefined();
+    expect(findSkill(skills, "", bindings)).toBeUndefined();
+  });
+
+  it("finds nothing for a short name bound to a skill that is no longer installed", () => {
+    expect(findSkill([other], "get-pr-diff", bindings)).toBeUndefined();
+  });
+});
 
 describe("listCompanionFiles", () => {
   it("lists every visible file beside SKILL.md, sorted, with nested paths", async () => {
