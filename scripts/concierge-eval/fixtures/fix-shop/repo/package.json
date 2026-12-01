@@ -1,0 +1,13 @@
+{
+  "name": "shop-core",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Pricing, discounts, tax and stock for a small online shop.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

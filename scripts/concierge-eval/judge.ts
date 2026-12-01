@@ -17,6 +17,8 @@ export interface JudgeOptions {
   /** The CLI's model alias or id. */
   model: string;
   effort: string;
+  /** The most turns the judge may take, web searches included (default 8). */
+  maxTurns?: number;
 }
 
 const INSTRUCTIONS = `You grade a personal assistant's chat replies to its owner.
@@ -54,11 +56,19 @@ export function parseVerdict(reply: string): Verdict | null {
   }
 }
 
-export function judge(
+export async function judge(
   rubric: string,
   transcript: string,
   options: JudgeOptions & { memory?: string },
 ): Promise<Verdict> {
+  const text = await askJudge(judgePrompt(rubric, transcript, options.memory), options);
+  const verdict = parseVerdict(text);
+  if (!verdict) throw new Error(`the judge gave no verdict: ${text.slice(0, 200)}`);
+  return verdict;
+}
+
+/** Sends `prompt` to the judge model and answers its reply's text. */
+export function askJudge(prompt: string, options: JudgeOptions): Promise<string> {
   const args = [
     "-p",
     "--model",
@@ -70,28 +80,25 @@ export function judge(
     "--allowedTools",
     "WebSearch",
     "--max-turns",
-    "8",
+    String(options.maxTurns ?? 8),
   ];
   // An empty folder, so no project's instructions or settings sway the score.
   const cwd = mkdtempSync(join(tmpdir(), "rome-concierge-judge-"));
-  return new Promise<Verdict>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     const child = execFile(
       "claude",
       args,
-      { cwd, maxBuffer: 16 * 1024 * 1024, timeout: 10 * 60_000 },
+      { cwd, maxBuffer: 16 * 1024 * 1024, timeout: 15 * 60_000 },
       (error, stdout) => {
         if (error) return reject(error);
-        let text = stdout;
         try {
-          text = String((JSON.parse(stdout) as { result?: unknown }).result ?? stdout);
+          resolve(String((JSON.parse(stdout) as { result?: unknown }).result ?? stdout));
         } catch {
           // Plain text output.
+          resolve(stdout);
         }
-        const verdict = parseVerdict(text);
-        if (verdict) resolve(verdict);
-        else reject(new Error(`the judge gave no verdict: ${text.slice(0, 200)}`));
       },
     );
-    child.stdin?.end(judgePrompt(rubric, transcript, options.memory));
+    child.stdin?.end(prompt);
   }).finally(() => rmSync(cwd, { recursive: true, force: true }));
 }

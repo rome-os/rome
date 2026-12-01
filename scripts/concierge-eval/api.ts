@@ -120,6 +120,34 @@ export class Api {
     return this.call("POST", "/api/concierge/chats", { name });
   }
 
+  /** Starts a plain dashboard chat on the main agent, as the dashboard's New chat does. */
+  createChat(
+    name: string,
+    largeModelSelection?: string,
+    projectPath?: string,
+  ): Promise<{ id: string }> {
+    return this.call("POST", "/api/chat/sessions", {
+      name,
+      ...(largeModelSelection ? { largeModelSelection } : {}),
+      ...(projectPath ? { projectPath } : {}),
+    });
+  }
+
+  /** Makes a project; answers its name and its folder inside the stack. */
+  createProject(name: string): Promise<{ name: string; path: string }> {
+    return this.call("POST", "/api/chat/projects", { name });
+  }
+
+  /** A chat's header: the model and effort its session last ran at, and the task it is. */
+  session(chatId: string): Promise<{
+    id: string;
+    model: string | null;
+    reasoningEffort: string | null;
+    taskOf?: { conciergeChatId: string };
+  }> {
+    return this.call("GET", `/api/chat/sessions/${encodeURIComponent(chatId)}`);
+  }
+
   /** Sends the owner's message and answers its id. */
   async send(
     chatId: string,
