@@ -2,10 +2,16 @@
 // the Concierge. Such an agent answers with the messages its tools add to the
 // chat, and its own text, such as a closing "done", is never shown. So the
 // conversation reads the messages the turn adds instead of the turn's text:
-// each text part is said, and anything else, such as a card, is shown.
+// each text part is said, and anything else, such as a card, is shown. Where
+// the provider streams a message call's input as it is written, its text is
+// said as it comes, and the stored message is not said again.
 
 import type { StreamAgentEvent } from "@rome-os/app-runtime";
+import { bareTool } from "../lib/tool-name.js";
 import type { ReplyEvent, ReplyTurn } from "./conversation.js";
+
+/** The tool whose call is a message the chat shows. */
+const MESSAGE_TOOL = "say";
 
 // How long a reply waits, after its turn ends, for the turn's messages to be stored.
 const STORED_WITHIN_MS = 5_000;
@@ -72,11 +78,66 @@ async function* readDelivered(
   const queue: ReplyEvent[] = [];
   let ended = false;
   let wake = () => {};
+  // The message calls said as they are written, by tool-use id.
+  const writing = new Map<string, WrittenCall>();
+  // Messages said whole that no such call has claimed yet: the chat may store
+  // a message before the last of its call's input reaches the reply.
+  const landed: string[] = [];
+
+  // A stored message's text: the rest of a call said as it was written, or the whole.
+  const store = (text: string) => {
+    for (const call of writing.values()) {
+      if (call.settled || !call.text) continue;
+      const written = call.text.trimEnd();
+      if (call.closed ? written !== text : !text.startsWith(written)) continue;
+      call.settled = true;
+      if (!call.closed) queue.push({ type: "said", text: text.slice(call.sent) });
+      return;
+    }
+    landed.push(text);
+    queue.push({ type: "said", text });
+  };
+
+  // More of a message call's input: says what more of its text is written.
+  const write = (toolUseId: string, input: string) => {
+    let call = writing.get(toolUseId);
+    if (!call) {
+      call = { input: "", text: "", sent: 0, closed: false, settled: false };
+      writing.set(toolUseId, call);
+    }
+    if (call.closed || call.settled) return;
+    call.input += input;
+    const field = writtenText(call.input);
+    if (!field) return;
+    call.text = field.text.trimStart();
+    call.closed = field.closed;
+    const written = call.text.trimEnd();
+    // Its message may be stored and said already.
+    const at = landed.findIndex((text) =>
+      call.closed ? text === written : written !== "" && text.startsWith(written),
+    );
+    if (at >= 0) {
+      if (call.closed) {
+        landed.splice(at, 1);
+        call.settled = true;
+      }
+      return;
+    }
+    const more = call.text.slice(call.sent);
+    call.sent = call.text.length;
+    if (more) queue.push({ type: "writing", text: more });
+    // The message ends its sentence.
+    if (call.closed) queue.push({ type: "said", text: "" });
+  };
+
   const add = (message: AddedMessage) => {
     // The turn may also send to other chats: only this chat's messages are the reply.
     if (message.sessionId !== chatId || message.turnId !== turn.id) return;
     if (message.role !== "assistant") return;
-    queue.push(...partsOf(message.content));
+    for (const part of partsOf(message.content)) {
+      if (part.type === "said") store(part.text);
+      else queue.push(part);
+    }
     wake();
   };
   for (const message of early.splice(0)) add(message);
@@ -87,6 +148,9 @@ async function* readDelivered(
       for await (const event of turn.events()) {
         if (event.type === "text" || event.type === "text_delta") continue;
         queue.push(event);
+        if (event.type === "tool_input_delta" && bareTool(event.tool) === MESSAGE_TOOL) {
+          write(event.toolUseId, event.content);
+        }
         wake();
       }
       // A message the turn's tools add is stored before the turn ends. A card
@@ -125,6 +189,54 @@ async function storedOrLate(stored: () => Promise<unknown>): Promise<void> {
     await Promise.race([stored().catch(() => {}), late]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** A message call said as its input is written. */
+interface WrittenCall {
+  /** Its input so far, as JSON text. */
+  input: string;
+  /** Its text so far, without leading space. */
+  text: string;
+  /** How much of `text` has been said. */
+  sent: number;
+  /** Its text is written to the end. */
+  closed: boolean;
+  /** Its stored message came: nothing more of it is said. */
+  settled: boolean;
+}
+
+const TEXT_FIELD = /"text"\s*:\s*"/u;
+
+/**
+ * The `text` of a message call's input as far as `input`, its JSON so far, has
+ * written it, and whether it is written to its end. Null until it starts.
+ */
+export function writtenText(input: string): { text: string; closed: boolean } | null {
+  const field = TEXT_FIELD.exec(input);
+  if (!field) return null;
+  const start = field.index + field[0].length;
+  let end = start;
+  let closed = false;
+  while (end < input.length) {
+    const char = input[end];
+    if (char === '"') {
+      closed = true;
+      break;
+    }
+    if (char !== "\\") {
+      end++;
+      continue;
+    }
+    // An escape is read only once it is whole.
+    const size = input[end + 1] === "u" ? 6 : 2;
+    if (end + size > input.length) break;
+    end += size;
+  }
+  try {
+    return { text: JSON.parse(`"${input.slice(start, end)}"`) as string, closed };
+  } catch {
+    return null;
   }
 }
 

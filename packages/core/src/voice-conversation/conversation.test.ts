@@ -540,6 +540,19 @@ describe("voice conversation", () => {
     ]);
   });
 
+  it("speaks a message's sentences as it is written, before the message ends", async () => {
+    const t = setup();
+    t.conversation.heard("明天有什么安排", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "writing", text: "明天上午十点开会。下午" });
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["明天上午十点开会。"]);
+    t.turns[0]?.push({ type: "writing", text: "没事" }, { type: "said", text: "" });
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["明天上午十点开会。", "下午没事"]);
+  });
+
   it("lets go of a turn it no longer waits for, when the guardian speaks again or hangs up", async () => {
     const t = setup();
     t.conversation.heard("第一句", "");
