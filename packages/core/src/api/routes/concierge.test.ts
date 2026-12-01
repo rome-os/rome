@@ -30,10 +30,11 @@ function mount(
   testDb: TestDb,
   concierge: ConciergeService | undefined,
   webchatRepo: ApiDeps["webchatRepo"],
+  appCatalog?: ApiDeps["appCatalog"],
 ): Hono {
   return new Hono()
     .use("*", sessionActorMiddleware(testDb.db), entryStep(["ann@example.com"]))
-    .route("/", conciergeRoutes({ concierge, webchatRepo }));
+    .route("/", conciergeRoutes({ concierge, webchatRepo, appCatalog }));
 }
 
 describe("GET /concierge/session", () => {
@@ -178,6 +179,14 @@ describe("/concierge/chats", () => {
   let testDb: TestDb;
   let webchatRepo: WebChatRepository;
   const started: Array<string | undefined> = [];
+  const startedApps: Array<string | undefined> = [];
+  // Weather is running and has a page; Notes has no page; Old is disabled.
+  const views: Record<string, object> = {
+    weather: { appId: "weather", state: "installed", enabled: true, manifest: {}, web: {} },
+    notes: { appId: "notes", state: "installed", enabled: true, manifest: {} },
+    old: { appId: "old", state: "installed", enabled: false, manifest: {}, web: {} },
+  };
+  const appCatalog = { get: (id: string) => views[id] ?? null } as unknown as ApiDeps["appCatalog"];
 
   const app = () => {
     const concierge = {
@@ -185,18 +194,25 @@ describe("/concierge/chats", () => {
         { id: "concierge", name: "Concierge", main: true },
         { id: "topic-1", name: "Calendar", main: false },
       ],
-      startTopicChat: async (_owner: string, name?: string) => {
+      startTopicChat: async (_owner: string, name?: string, appId?: string) => {
         started.push(name);
-        return { id: "topic-2", name: name?.trim() ?? "", main: false };
+        startedApps.push(appId);
+        return {
+          id: "topic-2",
+          name: name?.trim() ?? "",
+          main: false,
+          ...(appId ? { appId } : {}),
+        };
       },
     } as unknown as ConciergeService;
-    return mount(testDb, concierge, webchatRepo);
+    return mount(testDb, concierge, webchatRepo, appCatalog);
   };
 
   beforeEach(() => {
     testDb = createTestDb();
     webchatRepo = new ChatsWebChatRepository(testDb.db);
     started.length = 0;
+    startedApps.length = 0;
   });
   afterEach(() => testDb.close());
 
@@ -235,6 +251,28 @@ describe("/concierge/chats", () => {
     // No name: an untitled chat, which its first message names.
     expect((await post({})).status).toBe(201);
     expect(started).toEqual([" Trips ", undefined]);
+  });
+
+  it("starts an app chat with a running app that has a page, and refuses any other app", async () => {
+    const post = (body: unknown) =>
+      app().request("/concierge/chats", {
+        method: "POST",
+        headers: { ...guardian.headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const made = await post({ appId: "weather" });
+    expect(made.status).toBe(201);
+    await expect(made.json()).resolves.toEqual({
+      id: "topic-2",
+      name: "",
+      main: false,
+      appId: "weather",
+      unread: 0,
+    });
+    for (const appId of ["notes", "old", "gone", 7]) {
+      expect((await post({ appId })).status, String(appId)).toBe(400);
+    }
+    expect(startedApps).toEqual(["weather"]);
   });
 });
 

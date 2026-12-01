@@ -233,7 +233,7 @@ function LocationProbe() {
 }
 
 describe("AppsIndexPage reactivity", () => {
-  it("chats with an app in its source project, beside the app", async () => {
+  it("starts an app chat beside an app with a page, the app's first", async () => {
     const user = userEvent.setup();
     mockBackend({
       installed: [
@@ -256,20 +256,24 @@ describe("AppsIndexPage reactivity", () => {
     expect(screen.getByTestId("location").textContent).toBe(
       JSON.stringify({
         pathname: "/chat",
-        state: { widgets: [{ type: "app", appId: "weather" }], projectPath: "apps/weather" },
+        state: {
+          conciergeTopic: true,
+          appChat: "weather",
+          widgets: [{ type: "app", appId: "weather" }],
+        },
       }),
     );
   });
 
-  it("chats beside an app that has no source project", async () => {
+  it("offers no chat for an app with only a source project, which has nothing to open beside it", async () => {
     const user = userEvent.setup();
     mockBackend({
       installed: [
         installedCard({
           id: "weather",
           displayName: "Weather",
-          hasFrontend: true,
-          href: "/apps/weather",
+          source: { mode: "source", path: "/projects/apps/weather" },
+          projectPath: "apps/weather",
         }),
       ],
     });
@@ -277,14 +281,7 @@ describe("AppsIndexPage reactivity", () => {
     renderPage();
 
     await user.click(await screen.findByLabelText("More actions for Weather"));
-    await user.click(await screen.findByRole("menuitem", { name: "Chat with app" }));
-
-    expect(screen.getByTestId("location").textContent).toBe(
-      JSON.stringify({
-        pathname: "/chat",
-        state: { widgets: [{ type: "app", appId: "weather" }] },
-      }),
-    );
+    expect(screen.queryByRole("menuitem", { name: "Chat with app" })).toBeNull();
   });
 
   it("offers no chat for an app with neither a page nor a source project", async () => {

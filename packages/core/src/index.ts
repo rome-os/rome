@@ -106,6 +106,7 @@ import type {
 } from "@rome-os/app-runtime";
 import { isSendRefused } from "@rome-os/app-runtime";
 import { conciergeChatGuard } from "./concierge/automated-input.js";
+import { describeApp } from "./api/routes/apps.js";
 import { resolveAutomatedSender } from "./api/routes/chat-senders.js";
 import { actionExecutionContext } from "./apps/actions/context.js";
 import { CONCIERGE_AGENT_ID, isConciergeChat } from "./webchat/privacy.js";
@@ -1434,6 +1435,8 @@ async function main() {
   const concierge: ConciergeService = new ConciergeService({
     skillCatalog,
     settingsRepo,
+    // What an app chat tells the Concierge about its app.
+    describeApp: (appId) => describeApp(appCatalog, appId),
     reactInChat: async (chat, messageId, emoji) => {
       const added = connectionOfChannel(chat.channel)?.withTalker((talker) =>
         talker.reactions?.add(chat.threadId as ChatId, messageId, emoji),

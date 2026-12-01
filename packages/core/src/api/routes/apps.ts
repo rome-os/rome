@@ -40,6 +40,7 @@ import type { LiveEventEmit } from "../../lib/live-event.js";
 import { resolveVisitorSession } from "../../access/visitor-session.js";
 import { mayEnter } from "../../access/entry.js";
 import type { ApiDeps } from "../deps.js";
+import type { AppDescription } from "../../concierge/app-context.js";
 import { APP_MANAGER_ERROR_STATUS } from "@rome/api-types/app-manager-errors";
 import { getEmbeddedAppHref, getFullAppHref } from "../../apps/app-routes.js";
 import { appShareTargetRoute } from "../app-home-screen.js";
@@ -248,6 +249,47 @@ async function readArtifactSummary(ref: ArtifactRef): Promise<AppArtifactSummary
   return {
     name: ref.publicName,
     description: fallbackDescription(ref.kind, ref.publicName),
+  };
+}
+
+/**
+ * Whether app `appId` is installed, running and has a page: an app chat can
+ * be with it (docs/domains/chats.md#app-chat).
+ */
+export function appHasPage(catalog: Pick<AppCatalog, "get">, appId: string): boolean {
+  const view = catalog.get(appId);
+  return (
+    !!view && isResolvedApp(view) && !!view.web && deriveRuntimeStatusFromView(view) === "active"
+  );
+}
+
+/**
+ * What an app chat tells the Concierge about app `appId`: its name,
+ * description, agents, skills and actions, and its source folder. Null when
+ * the app is not installed and resolved now.
+ */
+export async function describeApp(
+  catalog: Pick<AppCatalog, "get">,
+  appId: string,
+): Promise<AppDescription | null> {
+  const view = catalog.get(appId);
+  if (!view || !isResolvedApp(view)) return null;
+  const lines = async (refs: readonly ArtifactRef[]) =>
+    (await Promise.all(refs.map(readArtifactSummary)))
+      .map(({ name, description }) => ({ name, description }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  const [agents, skills, actions] = await Promise.all([
+    lines(view.artifacts.agent),
+    lines(view.artifacts.skill),
+    lines(view.artifacts.action),
+  ]);
+  return {
+    name: view.displayName ?? appId,
+    description: view.manifest.description ?? "",
+    agents,
+    skills,
+    actions,
+    sourceFolder: deriveAppProjectPath(view.source),
   };
 }
 

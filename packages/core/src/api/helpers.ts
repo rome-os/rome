@@ -113,6 +113,7 @@ export function toWebchatSessionResponse(
     triggerKind?: string | null;
     archivedAt?: Date | null;
     pinnedAt?: Date | null;
+    appId?: string | null;
     createdAt: Date;
     activityAt: Date | number;
     lastSeenActivityAt?: Date | null;
@@ -144,6 +145,8 @@ export function toWebchatSessionResponse(
     triggerKind: session.triggerKind ?? null,
     archivedAt: session.archivedAt ? session.archivedAt.toISOString() : null,
     pinnedAt: session.pinnedAt ? session.pinnedAt.toISOString() : null,
+    // The app a Concierge topic chat is with; null for every other chat.
+    appId: session.appId ?? null,
     createdAt: session.createdAt.toISOString(),
     activityAt,
     lastSeenActivityAt,

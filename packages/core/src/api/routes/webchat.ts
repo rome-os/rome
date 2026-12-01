@@ -148,6 +148,7 @@ import { isTransientDelta } from "../../agent/index.js";
 import { MessageWriting, messageWritingModeOf } from "../../core/message-writing.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { EMPTY_WORKSPACE_CONTEXT } from "../../core/sticky-headers.js";
+import { appPagePath } from "../../concierge/app-context.js";
 import { type ReplyTurn, SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { gatherDelivered } from "../../voice-conversation/delivered-reply.js";
 import type {
@@ -4598,11 +4599,25 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : turnPrompt;
     const repliedPrompt =
       body.spoken === true ? `${SPOKEN_TURN_NOTE}\n\n${quotedPrompt}` : quotedPrompt;
+    // A Concierge turn opens with the chat it runs in and the person whose
+    // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
+    const conciergeChat = isConciergeChat(session)
+      ? await deps.concierge?.conciergeChat(sessionId)
+      : null;
+    // An app chat's workspace names only the page of its app open beside it,
+    // which its `<app_context>` links; it opens no `<workspace_context>`.
+    const appChatId = conciergeChat?.appId;
+    const appPage = appChatId
+      ? (body.workspace?.apps ?? [])
+          .filter((app) => app?.appId === appChatId && typeof app.url === "string")
+          .map((app) => appPagePath(appChatId, app.url))
+          .find((page) => page !== null)
+      : undefined;
     // Prepend `<workspace_context>` for this turn only. Lives on the
     // user message so the cached fixed part of the system prompt stays stable.
     // The session leaves out a block that did not change, so the input after
     // one with an open workspace says it closed with an empty block.
-    const openWorkspace = buildWorkspaceContextSection(body.workspace);
+    const openWorkspace = appChatId ? null : buildWorkspaceContextSection(body.workspace);
     const workspaceSection =
       openWorkspace ?? (workspaceOpenIn.has(sessionId) ? EMPTY_WORKSPACE_CONTEXT : null);
     if (openWorkspace) workspaceOpenIn.add(sessionId);
@@ -4613,13 +4628,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const noticedPrompt = automated
       ? `${automatedMessageNotice(automated)}\n\n${contextPrompt}`
       : contextPrompt;
-    // A Concierge turn opens with the chat it runs in and the person whose
-    // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
-    const conciergeChat = isConciergeChat(session)
-      ? await deps.concierge?.conciergeChat(sessionId)
-      : null;
     const conciergeHeader =
-      conciergeChat && deps.concierge ? await deps.concierge.turnHeader(conciergeChat) : null;
+      conciergeChat && deps.concierge
+        ? await deps.concierge.turnHeader(conciergeChat, appPage)
+        : null;
     let promptText = conciergeHeader ? `${conciergeHeader}\n\n${noticedPrompt}` : noticedPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);

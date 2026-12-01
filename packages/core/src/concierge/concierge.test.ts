@@ -2557,6 +2557,8 @@ describe("Concierge tools", () => {
       { ownerKey: "guardian" },
       null,
       "auto",
+      // Not an app chat.
+      null,
     );
   });
 
@@ -4992,6 +4994,49 @@ describe("Concierge chat", () => {
     } finally {
       rs.useRealTimers();
     }
+  });
+
+  it("opens an app chat's turns with its app, at the page its person's message names", async () => {
+    const service = new ConciergeService({
+      settingsRepo: { get: async () => null },
+      webchatRepo: {
+        getSession: async (id: string) => ({ id, agentName: CONCIERGE_AGENT_ID, ownerKey: null }),
+      },
+      describeApp: async (appId: string) =>
+        appId === "weather"
+          ? {
+              name: "Weather",
+              description: "Shows the forecast.",
+              agents: [],
+              skills: [],
+              actions: [],
+              sourceFolder: null,
+            }
+          : null,
+    } as unknown as ConciergeDeps);
+    const chat = { id: "topic-1", name: "Rain", main: false, appId: "weather" };
+    const appLines = async (page?: string) =>
+      (await service.turnHeader(chat, page)).split("\n").slice(2).join("\n");
+    // No page known yet: the app's home page.
+    expect(await appLines()).toContain("Page: /apps/weather\n</app_context>");
+    expect(await appLines("/apps/weather/week")).toBe(
+      [
+        "<app_context>",
+        "This chat is about the app Weather (id weather), open beside the chat.",
+        "Description: Shows the forecast.",
+        "Agents: none",
+        "Skills: none",
+        "Actions: none",
+        "Page: /apps/weather/week",
+        "</app_context>",
+      ].join("\n"),
+    );
+    // A turn with no page, such as a task's report, keeps the last one.
+    expect(await appLines()).toContain("Page: /apps/weather/week\n</app_context>");
+    // A topic chat with no app has no such block.
+    expect(await service.turnHeader({ id: "topic-2", name: "Trips", main: false })).not.toContain(
+      "app_context",
+    );
   });
 
   it("leaves an existing chat and its model alone", async () => {

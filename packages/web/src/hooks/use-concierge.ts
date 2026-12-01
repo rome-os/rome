@@ -220,11 +220,14 @@ export function useConciergeChatWork(chatId: string, enabled: boolean) {
   });
 }
 
-/** Starts an untitled topic chat, which its first message names, and answers it. */
-export async function startConciergeTopicChat(): Promise<ConciergeChatDto> {
+/**
+ * Starts an untitled topic chat, which its first message names, and answers
+ * it: an app chat with `appId` when given (docs/domains/chats.md#app-chat).
+ */
+export async function startConciergeTopicChat(appId?: string): Promise<ConciergeChatDto> {
   return fetchJson<ConciergeChatDto>("/api/concierge/chats", {
     method: "POST",
-    json: {},
+    json: appId ? { appId } : {},
     fallback: "",
   });
 }

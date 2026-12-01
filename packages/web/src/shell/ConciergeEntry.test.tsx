@@ -10,8 +10,16 @@ import type { ChatSession } from "@/lib/chat-types";
 import { ConciergeChats } from "./ConciergeEntry";
 
 const state = rs.hoisted(() => ({
-  chats: [] as Array<{ id: string; name: string; main: boolean; unread: number }>,
+  chats: [] as Array<{ id: string; name: string; main: boolean; unread: number; appId?: string }>,
   refresh: rs.fn(),
+}));
+rs.mock("@/hooks/use-apps", () => ({
+  useAppsList: () => ({
+    apps: [
+      { id: "weather", displayName: "Weather", iconUrl: null },
+      { id: "notes", displayName: "Notes", iconUrl: null },
+    ],
+  }),
 }));
 rs.mock("@/hooks/use-concierge", () => ({
   ...conciergeModule,
@@ -46,7 +54,13 @@ afterEach(() => {
 });
 
 function topic(id: string, days: number, extra: Partial<ChatSession> = {}): ChatSession {
-  state.chats.push({ id, name: id, main: false, unread: 0 });
+  state.chats.push({
+    id,
+    name: id,
+    main: false,
+    unread: 0,
+    ...(extra.appId ? { appId: extra.appId } : {}),
+  });
   return {
     id,
     name: id,
@@ -261,5 +275,35 @@ describe("Older topic chats", () => {
     expect(ids()).toEqual(["archived"]);
     await user.click(screen.getByRole("button", { name: "Actions for archived" }));
     expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Pin" })).toBeNull();
+  });
+});
+
+describe("App chats", () => {
+  const groups = () =>
+    [...document.querySelectorAll("[data-app-chat-group]")].map((group) => [
+      group.getAttribute("data-app-chat-group"),
+      ids(group),
+    ]);
+
+  it("sit under their app, whatever their age, the group with the latest message first", () => {
+    mount([
+      topic("plain", 1),
+      topic("rain", 2, { appId: "weather" }),
+      topic("todo", 1, { appId: "notes" }),
+      topic("snow", 30, { appId: "weather" }),
+      topic("old", 20),
+    ]);
+    expect(groups()).toEqual([
+      ["notes", ["todo"]],
+      ["weather", ["rain", "snow"]],
+    ]);
+    // Only plain topic chats fold into Older.
+    expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Weather" })).toBeTruthy();
+  });
+
+  it("start another chat with the app from the group's plus", () => {
+    mount([topic("rain", 2, { appId: "weather" })]);
+    expect(screen.getByRole("button", { name: "New chat with Weather" })).toBeTruthy();
   });
 });

@@ -648,6 +648,9 @@ export const romeSessions = sqliteTable(
     // the state nullable and leaves room for deterministic "most recently
     // pinned" ordering without a second column.
     pinnedAt: integer("pinned_at", { mode: "timestamp" }),
+    // The app a Concierge topic chat is with (docs/domains/chats.md#app-chat),
+    // set when the chat is started and never changed. NULL for every other chat.
+    appId: text("app_id"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     activityAt: integer("activity_at", { mode: "timestamp" }).notNull(),
     lastSeenActivityAt: integer("last_seen_activity_at", { mode: "timestamp" }),
