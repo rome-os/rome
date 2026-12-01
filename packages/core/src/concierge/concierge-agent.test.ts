@@ -281,6 +281,18 @@ describe("the Concierge agent", () => {
       expect(prompt).toContain(`\`${kept}\``);
   });
 
+  it("says a task started in one short line with its link, never as a plan", () => {
+    const start = line("- The message that says you started a task");
+    expect(start).toContain("is one short line with its link");
+    expect(start).toContain(
+      "Add one clause only for an assumption the guardian may want to correct",
+    );
+    expect(start).toContain(
+      "Never restate their request or constraints, list steps, or say what the task will do or check",
+    );
+    expect(prompt).not.toContain("Use it in the message that says you started the task");
+  });
+
   it("says a task waits once, and never calls a turned-down approval waiting", () => {
     const waiting = section("## Waiting on the guardian");
     expect(waiting).toContain(
