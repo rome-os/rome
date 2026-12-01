@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Chats keeps the record of every conversation: each message, the chat it was said in, and the account that said it.
+Chats keeps the record of what Rome heard and said: each message, the chat it was said in, and the account that said it. The platform holds the whole conversation, and Chats never claims to.
 
 ## Concepts
 
