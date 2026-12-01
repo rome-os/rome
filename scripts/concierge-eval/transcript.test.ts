@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ChatMessage } from "./api.js";
-import { transcriptOf } from "./transcript.js";
+import { answerAfterLastOwner, answerTextOf, transcriptOf } from "./transcript.js";
 
 const message = (role: string, text: string, reaction?: string): ChatMessage => ({
   id: text,
@@ -51,5 +51,47 @@ describe("transcriptOf", () => {
     expect(t.saidAfter).toEqual([["Enjoy!"]]);
     expect(t.cardsAfter).toEqual([["9:00 Belém, 13:00 lunch"]]);
     expect(t.lines[1]).toContain("showed a card");
+  });
+});
+
+describe("answerAfterLastOwner", () => {
+  const parts = (role: string, id: string, list: Record<string, unknown>[]): ChatMessage => ({
+    id,
+    role,
+    content: JSON.stringify(list),
+    createdAt: "",
+  });
+
+  it("leaves out mid-turn commentary, as the guardian's view does", () => {
+    const messages = [
+      message("user", "Plan my day"),
+      message("assistant", "an earlier answer"),
+      message("user", "And Sunday?"),
+      parts("assistant", "c1", [
+        { type: "text", content: "I'll check memory…", turnPhase: "commentary" },
+      ]),
+      parts("assistant", "f", [{ type: "text", content: "Sunday: the zoo.", turnPhase: "final" }]),
+    ];
+    const { owner, after } = answerAfterLastOwner(messages);
+    expect(owner?.id).toBe("And Sunday?");
+    expect(after.map((m) => m.id)).toEqual(["f"]);
+    expect(after.map(answerTextOf)).toEqual(["Sunday: the zoo."]);
+  });
+
+  it("drops a commentary part from a message that also holds the answer", () => {
+    const mixed = parts("assistant", "m", [
+      { type: "text", content: "Looking it up.", turnPhase: "commentary" },
+      { type: "text", content: "It is 4,546.45 a month." },
+    ]);
+    expect(answerTextOf(mixed)).toBe("It is 4,546.45 a month.");
+  });
+
+  it("keeps a card the assistant showed", () => {
+    const card = parts("assistant", "card", [
+      { type: "widget", appId: "core", ui: {}, text: "Trip plan" },
+    ]);
+    expect(answerAfterLastOwner([message("user", "hi"), card]).after.map((m) => m.id)).toEqual([
+      "card",
+    ]);
   });
 });

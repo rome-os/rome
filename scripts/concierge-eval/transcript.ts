@@ -13,6 +13,19 @@ export function textOf(message: ChatMessage): string {
     .trim();
 }
 
+/**
+ * A message's text as the guardian reads it as the answer: its text parts
+ * without the mid-turn narration the chat stores with `turnPhase:
+ * "commentary"`, which the answer leaves out.
+ */
+export function answerTextOf(message: ChatMessage): string {
+  return partsOf(message)
+    .filter((p) => p.type === "text" && p.turnPhase !== "commentary")
+    .map((p) => String(p.content ?? p.text ?? ""))
+    .join("\n")
+    .trim();
+}
+
 /** The plain-text line of an agent card the Concierge composed, or null for any other message. */
 export function cardTextOf(message: ChatMessage): string | null {
   const card = partsOf(message).find((p) => p.type === "widget" && p.appId === "core" && p.ui);
@@ -21,6 +34,23 @@ export function cardTextOf(message: ChatMessage): string | null {
 
 const isOwner = (m: ChatMessage) =>
   m.role === "user" && partsOf(m).some((p) => p.type === "text") && textOf(m) !== "";
+
+/**
+ * The owner's last message and the assistant messages after it that the
+ * guardian reads as the answer: those with answer text or a card.
+ */
+export function answerAfterLastOwner(messages: ChatMessage[]): {
+  owner: ChatMessage | undefined;
+  after: ChatMessage[];
+} {
+  const last = messages.findLastIndex(isOwner);
+  return {
+    owner: messages[last],
+    after: messages
+      .slice(last + 1)
+      .filter((m) => m.role === "assistant" && (answerTextOf(m) !== "" || cardTextOf(m) !== null)),
+  };
+}
 
 export interface Transcript {
   /** One line per owner message, Concierge text and reaction, in order. */

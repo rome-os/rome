@@ -28,7 +28,13 @@ import {
 import { drive } from "./drive.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { timedTurns } from "./timing.js";
-import { cardTextOf, textOf, transcriptOf } from "./transcript.js";
+import {
+  answerAfterLastOwner,
+  answerTextOf,
+  cardTextOf,
+  textOf,
+  transcriptOf,
+} from "./transcript.js";
 
 const USAGE = `pnpm concierge:compare --config <label> --chat <plain|concierge> --model <selection id> --effort <effort> [--runs N]
 pnpm concierge:compare --judge      score every unjudged Concierge run beside a plain run
@@ -105,23 +111,16 @@ async function belowMaxLoad(id: string): Promise<void> {
 }
 
 const isOwnerText = (m: ChatMessage) => m.role === "user" && textOf(m) !== "";
-const shows = (m: ChatMessage) =>
-  m.role === "assistant" && (textOf(m) !== "" || cardTextOf(m) !== null);
-
-/** The assistant's messages after the owner's last one. */
+/** The answer after the owner's last message, without mid-turn commentary. */
 function afterLastOwner(messages: ChatMessage[]): { sentAt: number | null; after: ChatMessage[] } {
-  const last = messages.findLastIndex(isOwnerText);
-  const owner = messages[last];
-  return {
-    sentAt: owner ? atMs(owner.createdAt) : null,
-    after: messages.slice(last + 1).filter(shows),
-  };
+  const { owner, after } = answerAfterLastOwner(messages);
+  return { sentAt: owner ? atMs(owner.createdAt) : null, after };
 }
 
 /** What a message shows the owner: its text, or a card's plain text. */
 const shownText = (m: ChatMessage) => {
   const card = cardTextOf(m);
-  return card !== null ? `[card] ${card}` : textOf(m);
+  return card !== null ? `[card] ${card}` : answerTextOf(m);
 };
 
 /** The conclusion markers a task chat's answer carries, which the dashboard hides. */
@@ -143,7 +142,7 @@ async function taskOf(
     effort: session.reasoningEffort,
     endReason: task.endReason,
     brief: firstOwner ? textOf(firstOwner) : "",
-    answer: after.map(textOf).filter(Boolean).join("\n\n").replace(MARKERS, "").trim(),
+    answer: after.map(answerTextOf).filter(Boolean).join("\n\n").replace(MARKERS, "").trim(),
   };
 }
 
