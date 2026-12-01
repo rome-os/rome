@@ -2,6 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
 import type { VoiceInputSource } from "../../voice-input/index.js";
 import type { SettingsRepository } from "../../db/repositories/settings.js";
+import { SpeakerError } from "../../voice-output/speaker.js";
 import type { SpeakerSource, SpeakingChoice } from "../../voice-output/speaker-source.js";
 import { voiceConversationRoutes } from "./voice-conversation.js";
 
@@ -150,6 +151,102 @@ describe("voice conversation settings", () => {
     // It sounds as a conversation would: the language picks only the sentence.
     expect(choices).toEqual([{ voice: "Grace", speed: 0.9 }]);
     expect(said).toEqual(["你好，我是 Rome。今天想聊点什么？"]);
+  });
+
+  /** A speaker whose one sentence speaks only as the test says. */
+  const heldSpeaker = () => {
+    let listener: Parameters<SpeakerSource["open"]>[0] | undefined;
+    const held = { closed: 0, said: false };
+    const source = {
+      async open(next) {
+        listener = next;
+        return {
+          ok: true,
+          provider: "soniox",
+          session: {
+            format: { encoding: "pcm_s16le", sampleRate: 24_000 },
+            say() {
+              held.said = true;
+            },
+            stop: () => [],
+            close() {
+              held.closed++;
+            },
+          },
+        };
+      },
+    } as SpeakerSource;
+    const speak = (bytes: number) =>
+      listener?.onAudio({ sentenceId: "sample", streamId: "s", pcm: new Uint8Array(bytes) });
+    return {
+      source,
+      held,
+      speak,
+      end: () => listener?.onSentenceEnd("sample"),
+      fail: () =>
+        listener?.onSentenceError("sample", new SpeakerError("provider-unavailable", "gone")),
+    };
+  };
+  const preview = (call: ReturnType<typeof routes>["call"]) =>
+    call(guardian, "/voice-conversation/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voice: "Iris", speed: 1, language: "en" }),
+    });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("answers with the first audio, while the rest is still spoken", async () => {
+    const voice = heldSpeaker();
+    const answered = preview(routes({ speaker: voice.source }).call);
+    await settle();
+    expect(voice.held.said).toBe(true);
+    voice.speak(480);
+    // In before the sentence ends: the whole sample is not waited for.
+    const response = await answered;
+    expect(response.status).toBe(200);
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    let got = 0;
+    while (got < 44 + 480) got += (await reader.read()).value?.byteLength ?? 0;
+    expect(got).toBe(44 + 480);
+    voice.speak(240);
+    voice.end();
+    let rest = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += value.byteLength;
+    }
+    expect(rest).toBe(240);
+    expect(voice.held.closed).toBe(1);
+  });
+
+  it("breaks off the sample when the voice stops partway", async () => {
+    const voice = heldSpeaker();
+    const answered = preview(routes({ speaker: voice.source }).call);
+    await settle();
+    voice.speak(480);
+    const response = await answered;
+    voice.fail();
+    await expect(response.arrayBuffer()).rejects.toThrow();
+    expect(voice.held.closed).toBe(1);
+  });
+
+  it("stops speaking when Settings no longer listens", async () => {
+    const voice = heldSpeaker();
+    const answered = preview(routes({ speaker: voice.source }).call);
+    await settle();
+    voice.speak(480);
+    await (await answered).body?.cancel();
+    expect(voice.held.closed).toBe(1);
+  });
+
+  it("says the voice could not be had when it fails before any audio", async () => {
+    const voice = heldSpeaker();
+    const answered = preview(routes({ speaker: voice.source }).call);
+    await settle();
+    voice.fail();
+    expect((await answered).status).toBe(502);
+    expect(voice.held.closed).toBe(1);
   });
 
   it("plays nothing where no conversation is offered, and says so when the voice cannot be had", async () => {
