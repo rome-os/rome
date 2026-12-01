@@ -863,6 +863,7 @@ export async function buildTestDeps(
       listDevices: async () => ({ devices: [] }),
       renameDevice: async () => ({ ok: true }),
       removeDevice: async () => ({ ok: true }),
+      runAction: async () => ({ ok: false, code: "target_unavailable", message: "offline" }),
       getStatus: async () => ({
         connection: "not_configured",
         checkedAt: new Date().toISOString(),

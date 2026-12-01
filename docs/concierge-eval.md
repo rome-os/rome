@@ -48,6 +48,7 @@ The scenarios live in [`scenarios.ts`](../scripts/concierge-eval/scenarios.ts). 
 | `no-response` | starts a task that asks a question, and never answers it. |
 | `several` | sends three requests in one message. |
 | `follow-ups` | starts a task, replies to its result with Reply, then sends a plain follow-up. |
+| `working-folder` | gives the topic chat two new projects as its [working folders](domains/chats.md#working-folder), then asks for a code change that points at one of them by what it is, not by its name. |
 | `daily` | starts a task, then replies to its result asking for it every day at 10:00. |
 
 ## Metrics
@@ -63,7 +64,7 @@ Every metric comes from the stack's database, read inside the container. The scr
 | Bursts | Runs of two or more Concierge messages, each within a minute of the one before, with no owner message or card answer between. |
 | Turns, Silent turns | Concierge turns in the chat, and those that sent no message. |
 | Prompt, Cached and Out tok/turn | The mean prompt size (input, cache read and cache write together), cache-read and output tokens of the chat's Concierge turns. The prompt sum fits Anthropic, which reports the cache apart from the input, so compare labels on one provider. |
-| Checks | The decision was asked: every task that asked the owner something had its card shown. The result reached the owner: each expected result matched a Concierge message that is not an acknowledgement or an announcement, and a comparison names at least two of the things it compares. Scheduled: recurring work became a Concierge scheduled task of the chat, and no task chat set up a routine of its own, apart from the checks it defers. Nothing was dropped: every owner message was answered or reacted to, every task ended as the scenario expects, and each file it names was or was not written. |
+| Checks | The decision was asked: every task that asked the owner something had its card shown. The result reached the owner: each expected result matched a Concierge message that is not an acknowledgement or an announcement, and a comparison names at least two of the things it compares. Scheduled: recurring work became a Concierge scheduled task of the chat, and no task chat set up a routine of its own, apart from the checks it defers. Nothing was dropped: every owner message was answered or reacted to, every task ended as the scenario expects, and each file it names was or was not written. Worked in: every task chat worked in the working folder the scenario names, and left its file there. |
 
 Echo and Ack are heuristics. Read the flagged messages in `round-N.md` before trusting a change in either.
 

@@ -99,14 +99,14 @@ function promptHash(): string {
   ).trim();
 }
 
-function fileExists(name: string): boolean {
+function fileExists(name: string, project = "default"): boolean {
   try {
     execFileSync("docker", [
       "exec",
       args.container,
       "test",
       "-e",
-      `/rome-home/.rome/default/projects/default/${name}`,
+      `/rome-home/.rome/default/projects/${project}/${name}`,
     ]);
     return true;
   } catch {
@@ -212,11 +212,27 @@ function schedulesOf(chatId: string): { scheduled: number; taskChatRoutines: str
   return { scheduled: (scheduled ?? []).length, taskChatRoutines: (own ?? []).map((r) => r.name) };
 }
 
+/** The project each task chat of the scenario's chat works in; null for `default`. */
+function taskProjects(sessionIds: string[]): (string | null)[] {
+  if (!sessionIds.length) return [];
+  const marks = sessionIds.map(() => "?").join(",");
+  const [rows] = stack.query<{ project_path: string | null }>([
+    {
+      sql: `SELECT project_path FROM rome_sessions WHERE id IN (${marks})`,
+      params: sessionIds,
+    },
+  ]);
+  return (rows ?? []).map((row) =>
+    row.project_path && row.project_path !== "default" ? row.project_path : null,
+  );
+}
+
 function checksFor(
   scenario: Scenario,
   rows: ChatRows,
   tasks: { status: string; endReason: string | null; chat?: { id: string } | null }[],
   timedOut: boolean,
+  projects: Record<string, string> = {},
 ): Checks {
   const notes: string[] = [];
   const concierge = rows.messages.filter((m) => m.sender_agent);
@@ -284,6 +300,17 @@ function checksFor(
       notes.push(`${file.name} ${file.exists ? "missing" : "written"}`);
     }
   }
+  if (scenario.expect.workedIn) {
+    const { key, file } = scenario.expect.workedIn;
+    const project = projects[key];
+    const where = taskProjects(rows.taskChats.map((t) => t.session_id));
+    const elsewhere = where.filter((path) => path !== project);
+    checks.workedIn =
+      !!project && where.length > 0 && elsewhere.length === 0 && fileExists(file, project);
+    if (where.length === 0) notes.push("no task chat started");
+    for (const path of elsewhere) notes.push(`a task chat worked in ${path ?? "default"}`);
+    if (project && !fileExists(file, project)) notes.push(`${file} missing in ${project}`);
+  }
   if (timedOut) {
     checks.nothingDropped = false;
     notes.push("timed out before the chat was quiet");
@@ -306,8 +333,25 @@ async function runScenario(
   const chat = await api.createTopicChat(`eval ${label} r${round} ${scenario.id}`);
   const log = (line: string) => console.log(`[r${round} ${scenario.id}] ${line}`);
   log(`chat ${chat.id}`);
+  // Fresh projects each round, so a task never finds an earlier round's work.
+  const projects: Record<string, string> = {};
+  // Named after its key, so a message can point at it by what it is.
+  for (const key of scenario.workingFolders ?? []) {
+    const made = await api.createProject(`eval-r${round}-${Date.now().toString(36)}-${key}`);
+    projects[key] = made.name;
+  }
+  if (scenario.workingFolders) {
+    await api.setWorkingFolders(
+      chat.id,
+      scenario.workingFolders.map((key) => ({ kind: "project" as const, path: projects[key]! })),
+    );
+    log(`working folders ${Object.values(projects).join(", ")}`);
+  }
+  const fill = (text: string) =>
+    Object.entries(projects).reduce((out, [key, name]) => out.replaceAll(`{${key}}`, name), text);
+  const played = { ...scenario, steps: scenario.steps.map((s) => ({ ...s, text: fill(s.text) })) };
   let failure: string | null = null;
-  const result = await drive(api, chat.id, scenario, {
+  const result = await drive(api, chat.id, played, {
     settleMs: Number(args.settle) * 1000,
     timeoutMs: Number(args.timeout) * 60_000,
     pollMs: 3000,
@@ -330,7 +374,10 @@ async function runScenario(
     id: scenario.id,
     chatId: chat.id,
     metrics,
-    checks: withFailure(checksFor(scenario, rows, result.tasks, result.timedOut), failure),
+    checks: withFailure(
+      checksFor(scenario, rows, result.tasks, result.timedOut, projects),
+      failure,
+    ),
     tasks: result.tasks.map((t) => ({ title: t.title, status: t.status, endReason: t.endReason })),
     seconds: Math.round((Date.now() - started) / 1000),
   };

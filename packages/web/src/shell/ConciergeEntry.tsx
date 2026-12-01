@@ -7,9 +7,9 @@ import {
   ChevronRight,
   Ellipsis,
   Hash,
-  Pencil,
   Pin,
   PinOff,
+  Settings2,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
+import { TopicChatSettingsDialog } from "@/components/concierge/TopicChatSettingsDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,9 +29,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { readStored, writeStored } from "@/lib/stored-preference";
 import { IconButton } from "@/components/ui/icon-button";
-import { archiveSession, deleteSession, pinSession, renameSession } from "@/lib/chat-api";
+import { archiveSession, deleteSession, pinSession } from "@/lib/chat-api";
 import { findScrollableYAncestor } from "@/lib/scroll-container";
-import { useRenameInPlace } from "@/hooks/use-rename-in-place";
 import { Badge } from "@/components/ui/badge";
 import { RomeLogo } from "@/components/logo";
 import {
@@ -318,13 +318,7 @@ function ConciergeTopicEntry({
     onChanged();
     emitSessionsChanged();
   };
-  const rename = useRenameInPlace({
-    onCommit: async (id, name) => {
-      await renameSession(id, name).catch(() => undefined);
-      onChanged();
-      emitSessionsChanged();
-    },
-  });
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // `choice` stops the follows and open tasks of a delete or an archive, and
   // moves an unarchived chat's follows back.
   const retire = async (how: "archive" | "unarchive" | "delete", choice = false) => {
@@ -348,15 +342,6 @@ function ConciergeTopicEntry({
     onArchive: (stopWork) => void retire("archive", stopWork),
     onUnarchive: (moveBack) => void retire("unarchive", moveBack),
   });
-  if (rename.editingId === chat.id) {
-    return (
-      <input
-        {...rename.inputProps}
-        aria-label={t("recentChats.renameLabel")}
-        className="my-1 ml-3 h-[var(--control-h-sm)] min-w-0 rounded-4 border border-foreground/20 bg-background px-1 py-1 text-ui text-foreground outline-none"
-      />
-    );
-  }
   return (
     <div
       className="group/topic relative mb-[var(--row-gap)] flex items-center"
@@ -395,17 +380,12 @@ function ConciergeTopicEntry({
             className="touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/topic:opacity-100"
           />
         </DropdownMenuTrigger>
-        <DropdownMenuContent
-          side="bottom"
-          align="end"
-          className="min-w-[180px]"
-          {...rename.menuContentProps}
-        >
-          {/* An archived topic chat is renamed once it is unarchived. */}
+        <DropdownMenuContent side="bottom" align="end" className="min-w-[180px]">
+          {/* An archived topic chat's settings change once it is unarchived. */}
           {chat.archived ? null : (
-            <DropdownMenuItem onSelect={() => rename.start(chat.id, chat.name)}>
-              <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {t("recentChats.rename")}
+            <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+              <Settings2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {t("recentChats.topicSettings")}
             </DropdownMenuItem>
           )}
           {chat.archived ? null : (
@@ -435,6 +415,14 @@ function ConciergeTopicEntry({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <TopicChatSettingsDialog
+        open={settingsOpen}
+        chatId={chat.id}
+        onClose={() => {
+          setSettingsOpen(false);
+          onChanged();
+        }}
+      />
       <TopicChatDeleteDialog
         open={confirmDelete}
         chatId={chat.id}

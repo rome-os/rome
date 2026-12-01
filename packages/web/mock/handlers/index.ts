@@ -25,6 +25,9 @@ import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatsResponse,
   type ConciergeChatWorkResponse,
+  type TopicChatSettings,
+  type TopicChatSettingsUpdate,
+  type WorkingFolder,
 } from "@rome/api-types/concierge";
 import type { Capability } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
@@ -1339,6 +1342,10 @@ const chatSessions: ChatSession[] = [
 
 /** Unread agent messages per topic chat, so the chat list's Concierge dot shows. */
 const topicChatUnread: Record<string, number> = { "mock-topic-travel": 2 };
+/** Each topic chat's working folders, as its Settings dialog edits them. */
+const topicWorkingFolders: Record<string, WorkingFolder[]> = {
+  "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
+};
 
 const messageText = (message: ChatMessage): string =>
   (JSON.parse(message.content) as TranscriptPart[])
@@ -1759,6 +1766,38 @@ export const handlers = [
   http.get("/api/concierge/chats/:chatId/follows-and-tasks", () =>
     HttpResponse.json({ follows: [], openTasks: [] } satisfies ConciergeChatWorkResponse),
   ),
+  // A topic chat's Settings: its name and working folders, kept in memory.
+  http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {
+    const chat = chatSessions.find((s) => s.id === params.chatId);
+    if (!chat || chat.id === CONCIERGE_CHAT_ID) return new HttpResponse(null, { status: 404 });
+    return HttpResponse.json({
+      name: chat.name,
+      workingFolders: topicWorkingFolders[chat.id] ?? [],
+    } satisfies TopicChatSettings);
+  }),
+  http.patch("/api/concierge/chats/:chatId/settings", async ({ params, request }) => {
+    const chat = chatSessions.find((s) => s.id === params.chatId);
+    if (!chat || chat.id === CONCIERGE_CHAT_ID) return new HttpResponse(null, { status: 404 });
+    const body = (await request.json()) as TopicChatSettingsUpdate;
+    if (body.name) chat.name = body.name;
+    if (body.workingFolders) {
+      topicWorkingFolders[chat.id] = body.workingFolders.map((folder) =>
+        folder.kind === "project"
+          ? folder
+          : {
+              ...folder,
+              deviceName:
+                pickerDevices.find((device) => device.id === folder.deviceId)?.name ??
+                folder.deviceId,
+              platform: null,
+            },
+      );
+    }
+    return HttpResponse.json({
+      name: chat.name,
+      workingFolders: topicWorkingFolders[chat.id] ?? [],
+    } satisfies TopicChatSettings);
+  }),
   // Held open without events: mock mode runs no turns, so no chat's activity changes.
   http.get("/api/concierge/activity/events", () => {
     const stream = new ReadableStream({ start() {} });

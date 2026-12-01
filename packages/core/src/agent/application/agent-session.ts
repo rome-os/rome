@@ -564,12 +564,19 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
   // Likewise the platform threads each closed session's thread was shown, so
   // a reopen that resumes it reads a thread only from the last message shown.
   const threadsRead = new Map<string, ThreadsRead>();
+  // The closed sessions whose thread still owes a device folder's rules file
+  // a compaction dropped, so a reopen that resumes it sends the file again.
+  const deviceRulesOwed = new Set<string>();
   const writtenHandoffs = new Map<string, string>();
   const onSessionClosed = (sess: AgentSessionImpl) => {
     const k = keyOf(sess.key);
     // A late close must not evict a newer live session under the same key.
     if (sessions.get(k) !== sess) return;
     sessions.delete(k);
+    if (sess.owesDeviceRules) {
+      if (deviceRulesOwed.size >= 1_000) deviceRulesOwed.clear();
+      deviceRulesOwed.add(sess.sessionId);
+    } else deviceRulesOwed.delete(sess.sessionId);
     if (sess.readThreads.size === 0) threadsRead.delete(sess.sessionId);
     else {
       if (threadsRead.size >= 1_000) threadsRead.clear();
@@ -799,6 +806,7 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
         onContextFull,
         sentHeaders,
         threadsRead,
+        deviceRulesOwed,
         writtenHandoffs,
         isSubagent,
         turns,
@@ -913,6 +921,8 @@ interface OpenOptions {
   sentHeaders?: ReadonlyMap<string, SentHeaders>;
   /** The platform threads each session's thread had been shown when it last closed, by session id. */
   threadsRead?: ReadonlyMap<string, ThreadsRead>;
+  /** The sessions whose thread owed a device folder's rules file when it last closed. */
+  deviceRulesOwed?: ReadonlySet<string>;
   /**
    * Handoffs written for a renewal whose fresh session has not opened yet, by
    * the retired session's id, so a retry after a failed open reuses one.
@@ -2103,6 +2113,7 @@ async function openSession(
     // A thread this open resumes already read what it read before the close.
     sentHeaders: threadResumed ? opts.sentHeaders?.get(sessionId) : undefined,
     threadsRead: threadResumed ? opts.threadsRead?.get(sessionId) : undefined,
+    deviceRulesOwed: threadResumed && (opts.deviceRulesOwed?.has(sessionId) ?? false),
   });
 
   impl.startModelSessionEvents();
@@ -2187,6 +2198,8 @@ interface ImplArgs {
   sentHeaders?: SentHeaders;
   /** The platform threads the resumed thread was already shown. */
   threadsRead?: ThreadsRead;
+  /** The resumed thread still owes a device folder's rules file a compaction dropped. */
+  deviceRulesOwed?: boolean;
 }
 
 interface TurnSink {
@@ -2200,6 +2213,8 @@ interface TurnSink {
   sentHeaders?: Map<string, string>;
   /** The provider compacted the thread while the turn ran. */
   contextCompacted?: boolean;
+  /** The turn carries a device folder's rules file that a compaction dropped. */
+  carriesDeviceRules?: boolean;
   /** Prompt that opened the turn; carried on the turn_start event. */
   userPrompt: string;
   /** Guards the one-turn_start-per-stream invariant across error paths. */
@@ -2440,6 +2455,9 @@ class AgentSessionImpl implements AgentSession {
   // turn of a fresh session only. Flipped the first time runOneTurn considers it
   // so it never reappears on later turns of the same session.
   private threadContextInjected = false;
+  /** A compaction may have dropped the device folder's rules file the thread
+   *  read, so the next turn carries it again. */
+  private deviceRulesDropped = false;
   /** The platform threads whose earlier messages the model thread has read,
    *  by the chat id a read of each takes, each with the id of the last
    *  message there the model was shown. */
@@ -2550,6 +2568,7 @@ class AgentSessionImpl implements AgentSession {
     this.onContextFull = args.onContextFull;
     if (args.sentHeaders) this.sentHeaders = args.sentHeaders;
     if (args.threadsRead) this.threadsRead = new Map(args.threadsRead);
+    if (args.deviceRulesOwed) this.deviceRulesDropped = true;
     // A resumed thread is where its row's last turn left it.
     if (args.threadResumed) this.lastContextTokens = args.session.contextTokens ?? undefined;
   }
@@ -2570,6 +2589,11 @@ class AgentSessionImpl implements AgentSession {
         return session.steerUserInput!(input);
       },
     };
+  }
+
+  /** Whether the thread owes a device folder's rules file a compaction dropped. */
+  get owesDeviceRules(): boolean {
+    return this.deviceRulesDropped;
   }
 
   get readHeaders(): SentHeaders {
@@ -2986,6 +3010,7 @@ class AgentSessionImpl implements AgentSession {
               outbound.accounting?.context?.usedTokens,
             );
             if (sink.carriesContinuation) this.continuationPending = false;
+            if (sink.carriesDeviceRules) this.deviceRulesDropped = false;
             if (sink.carriesHandoff) {
               this.handoff = undefined;
               this.carriesMessages = undefined;
@@ -2999,7 +3024,10 @@ class AgentSessionImpl implements AgentSession {
               used !== undefined &&
               this.lastContextTokens !== undefined &&
               used < this.lastContextTokens;
-            if (sink.contextCompacted || shrank) this.sentHeaders = new Map();
+            if (sink.contextCompacted || shrank) {
+              this.sentHeaders = new Map();
+              this.deviceRulesDropped = true;
+            }
             if (used !== undefined) this.lastContextTokens = used;
             if (this.contextLimitTokens && used !== undefined && used >= this.contextLimitTokens) {
               this.onContextFull?.();
@@ -4279,7 +4307,14 @@ class AgentSessionImpl implements AgentSession {
         });
       }
       // Every turn, subagents included: the folder is where the work happens.
-      const deviceFolderBlock = buildDeviceFolderBlock(tc);
+      // Its rules file rides the turn that opens a thread, with
+      // <thread_context>, as a local cwd's AGENTS.md loads once per session,
+      // and the first turn after a compaction that may have dropped it.
+      const withRules =
+        (this.threadFresh && !this.threadContextInjected) || this.deviceRulesDropped;
+      // Owed until a turn that carries them returns a result.
+      if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
+      const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;
       }

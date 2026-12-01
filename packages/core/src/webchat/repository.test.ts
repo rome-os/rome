@@ -65,6 +65,25 @@ describe("WebChatRepository", () => {
     expect((await repo.getSession("main"))?.agentName).toBeNull();
   });
 
+  it("writes a topic chat's working folders only while they are still the list read", async () => {
+    await repo.createSession("topic", "Topic");
+    const site = { kind: "project" as const, path: "site" };
+    const notes = { kind: "project" as const, path: "notes" };
+    // Read empty, still empty: written.
+    expect(await repo.setWorkingFolders("topic", [site], [])).toBe(true);
+    const read = (await repo.getSession("topic"))?.workingFolders ?? [];
+    expect(read).toEqual([site]);
+    // Someone else adds a folder after this read.
+    expect(await repo.setWorkingFolders("topic", [site, notes])).toBe(true);
+    // A save made against the earlier read writes nothing.
+    expect(await repo.setWorkingFolders("topic", [], read)).toBe(false);
+    expect((await repo.getSession("topic"))?.workingFolders).toEqual([site, notes]);
+    // Against the list as it is now, it goes through.
+    const now = (await repo.getSession("topic"))?.workingFolders ?? [];
+    expect(await repo.setWorkingFolders("topic", [], now)).toBe(true);
+    expect((await repo.getSession("topic"))?.workingFolders).toBeNull();
+  });
+
   it("lists a turn's messages in the order they were stored, even inside one second", async () => {
     await repo.createSession("chat-1", "Chat");
     // Ids that sort against the insertion order, so only the order of storing can win.

@@ -1434,6 +1434,8 @@ async function main() {
   const concierge: ConciergeService = new ConciergeService({
     skillCatalog,
     settingsRepo,
+    // Checks a device folder a topic chat's Settings add as a working folder.
+    devices: nodeDevices,
     reactInChat: async (chat, messageId, emoji) => {
       const added = connectionOfChannel(chat.channel)?.withTalker((talker) =>
         talker.reactions?.add(chat.threadId as ChatId, messageId, emoji),

@@ -133,6 +133,16 @@ export class Api {
     });
   }
 
+  /** Sets a topic chat's working folders, as its Settings dialog does. */
+  setWorkingFolders(
+    chatId: string,
+    workingFolders: { kind: "project"; path: string }[],
+  ): Promise<unknown> {
+    return this.call("PATCH", `/api/concierge/chats/${encodeURIComponent(chatId)}/settings`, {
+      workingFolders,
+    });
+  }
+
   /** Makes a project; answers its name and its folder inside the stack. */
   createProject(name: string): Promise<{ name: string; path: string }> {
     return this.call("POST", "/api/chat/projects", { name });

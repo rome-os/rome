@@ -36,6 +36,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Settings2,
   Share2,
   Trash2,
 } from "lucide-react";
@@ -165,6 +166,7 @@ import {
 } from "./outputs/chat-outputs";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
+import { TopicChatSettingsDialog } from "@/components/concierge/TopicChatSettingsDialog";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
 import { type TurnPollOutcome, useTurnPoll } from "@/components/chat/use-turn-poll";
@@ -576,6 +578,8 @@ export function Chat({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   // The header's Rename asks for the new name in a dialog.
   const [renameOpen, setRenameOpen] = useState(false);
+  // A topic chat's Settings edit its name and working folders.
+  const [topicSettingsOpen, setTopicSettingsOpen] = useState(false);
   // Reactions live events changed since the messages loaded. A
   // reconnect reloads the messages, which then say how each stands.
   const [liveReactions, setLiveReactions] = useState<LiveReactions>(new Map());
@@ -2740,17 +2744,27 @@ export function Chat({
       : []),
   ];
   const actions: HeaderMenuItem[] = [
-    // An archived topic chat is renamed once it is unarchived.
+    // A topic chat's name is one of its settings, which change once an
+    // archived one is unarchived.
     ...(isMainChat || (isTopicChat && isArchived)
       ? []
-      : [
-          {
-            key: "rename",
-            icon: <Pencil />,
-            label: t("recentChats.rename", { ns: "common" }),
-            run: () => setRenameOpen(true),
-          },
-        ]),
+      : isTopicChat
+        ? [
+            {
+              key: "settings",
+              icon: <Settings2 />,
+              label: t("recentChats.topicSettings", { ns: "common" }),
+              run: () => setTopicSettingsOpen(true),
+            },
+          ]
+        : [
+            {
+              key: "rename",
+              icon: <Pencil />,
+              label: t("recentChats.rename", { ns: "common" }),
+              run: () => setRenameOpen(true),
+            },
+          ]),
     // Only a topic chat is pinned, and an archived one shows no pin.
     ...(isTopicChat && mainSessionId && !isArchived
       ? [
@@ -3362,6 +3376,13 @@ export function Chat({
                   .catch(() => undefined)
                   .then(emitSessionsChanged);
               }}
+            />
+          ) : null}
+          {isTopicChat && mainSessionId ? (
+            <TopicChatSettingsDialog
+              open={topicSettingsOpen}
+              chatId={mainSessionId}
+              onClose={() => setTopicSettingsOpen(false)}
             />
           ) : null}
           {/* A topic chat asks, as the sidebar does, what becomes of its

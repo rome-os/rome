@@ -88,6 +88,7 @@
     "archive": "归档对话",
     "unarchive": "取消归档",
     "rename": "重命名",
+    "topicSettings": "设置",
     "pin": "置顶",
     "unpin": "取消置顶",
     "pinFailed": "没能修改置顶。",

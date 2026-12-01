@@ -929,5 +929,20 @@
       "bodyNoDefault": "这个聊天从下一次回复起改用你的默认。",
       "cancel": "取消"
     }
+  },
+  "topicSettings": {
+    "title": "话题设置",
+    "name": "名称",
+    "folders": "工作目录",
+    "noFolders": "还没有工作目录。",
+    "addFolder": "添加目录",
+    "remove": "移除 {{folder}}",
+    "onDevice": "{{folder}} · {{device}}",
+    "pathOnDevice": "{{device}} 上的 {{path}}",
+    "save": "保存",
+    "cancel": "取消",
+    "changedMeanwhile": "工作目录在你编辑时被改过了。请检查后再保存。",
+    "loadFailed": "无法加载设置。",
+    "nameRequired": "请输入名称。"
   }
 }
