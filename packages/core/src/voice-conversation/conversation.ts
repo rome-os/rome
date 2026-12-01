@@ -67,10 +67,15 @@ const ECHO_TAIL_MS = 2_000;
 
 /**
  * What a reply is made of: the turn's events, or, for an agent whose text is
- * private, the messages it delivers. `said` is a message's text. `shown` is
- * something in the chat that is not said, such as a card.
+ * private, the messages it delivers. `said` is a message's text, or the rest
+ * of it, and ends its sentence. `writing` is more of a message still being
+ * written. `shown` is something in the chat that is not said, such as a card.
  */
-export type ReplyEvent = StreamAgentEvent | { type: "said"; text: string } | { type: "shown" };
+export type ReplyEvent =
+  | StreamAgentEvent
+  | { type: "said"; text: string }
+  | { type: "writing"; text: string }
+  | { type: "shown" };
 
 /** A turn of the chat's agent, as far as the conversation reads it. */
 export interface ReplyTurn {
@@ -319,10 +324,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
     let saidAny = false;
     for await (const event of turn.events()) {
       if (reply !== to) return;
-      if (event.type === "said") {
+      if (event.type === "said" || event.type === "writing") {
         saidAny ||= event.text.trim() !== "";
         // A message ends its sentence.
-        feed(to, `${event.text}\n`);
+        feed(to, event.type === "said" ? `${event.text}\n` : event.text);
         continue;
       }
       if (event.type === "shown") {
