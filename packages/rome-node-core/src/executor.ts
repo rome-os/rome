@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "./actions.js";
 import { AUDIT_PUSH_BYTES, type AuditOutcome, type AuditStore } from "./audit.js";
 import { computerUseAuditFields } from "./computer-use/audit-fields.js";
@@ -108,6 +108,46 @@ async function listFolder(input: unknown): Promise<ActionResponse> {
       truncated: entries.length > FS_LIST_LIMIT,
     },
   };
+}
+
+/**
+ * Creates one folder, `name` inside `parent`. A relative parent starts at the
+ * home folder. The parent must exist: nothing else is created.
+ */
+async function makeFolder(input: unknown): Promise<ActionResponse> {
+  if (
+    !isRecord(input) ||
+    typeof input.parent !== "string" ||
+    !input.parent ||
+    input.parent.includes("\0") ||
+    typeof input.name !== "string" ||
+    !input.name ||
+    input.name === "." ||
+    input.name === ".." ||
+    /[\\/\0]/.test(input.name)
+  )
+    return actionError(
+      "invalid_args",
+      "fs.mkdir takes a non-empty string parent and a folder name without separators.",
+    );
+  let path: string;
+  try {
+    const parent = await realpath(resolve(homedir(), input.parent));
+    path = join(parent, input.name);
+    await mkdir(path);
+    path = await realpath(path);
+  } catch (error) {
+    if (isRecord(error) && error.code === "EEXIST")
+      return actionError("already_exists", "A file or folder with this name already exists.");
+    if (isRecord(error) && (error.code === "EACCES" || error.code === "EPERM"))
+      return actionError("permission_denied", "The computer's user cannot write in this folder.");
+    if (isRecord(error) && error.code === "ENOENT")
+      return actionError("not_found", "The folder does not exist.");
+    if (isRecord(error) && error.code === "ENOTDIR")
+      return actionError("not_a_directory", "The path is not a folder.");
+    return actionError("fs_failed", "Could not create the folder.");
+  }
+  return { type: "response", ok: true, result: { path } };
 }
 
 /** Overwrites each secret occurrence with as many `*` bytes, so byte offsets stay valid. */
@@ -315,6 +355,7 @@ export function createExecutor(
       };
     },
     "fs.list": async (args) => ({ response: await listFolder(args), body: empty }),
+    "fs.mkdir": async (args) => ({ response: await makeFolder(args), body: empty }),
   };
   // Requests still running, so a host can let them write their end records before it stops.
   let running = 0;

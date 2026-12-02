@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core/client";
 import {
   type DeviceFilesErrorCode,
+  type DeviceFolderCreateErrorCode,
   type DeviceManageErrorCode,
+  deviceFolderCreateSchema,
   deviceRenameSchema,
 } from "@rome/api-types/devices";
 import type { ApiDeps } from "../deps.js";
@@ -15,6 +17,17 @@ const filesErrorStatus = {
   permission_denied: 403,
   unavailable: 503,
 } as const satisfies Record<DeviceFilesErrorCode, number>;
+
+const createErrorStatus = {
+  ...filesErrorStatus,
+  already_exists: 409,
+  invalid_name: 400,
+} as const satisfies Record<DeviceFolderCreateErrorCode, number>;
+
+/** One path segment a folder can be named: no separator, not `.` or `..`. */
+function isFolderName(name: string): boolean {
+  return name.trim() === name && name !== "." && name !== ".." && !/[\\/\0]/.test(name);
+}
 
 const manageErrorStatus = {
   device_not_found: 404,
@@ -36,6 +49,9 @@ export function devicesRoutes(deps: Pick<ApiDeps, "nodeDevices">): Hono {
     return list ? c.json(list) : c.json({ error: "unavailable" }, 503);
   });
   // Backs the chat folder picker. Each call is one read-only fs.list on the device.
+  // Entries whose name starts with a dot are left out unless `includeHidden=1`
+  // asks for them, which marks each entry `hidden`: the picker hides them until
+  // a search matches one.
   app.get("/devices/:deviceId/files", async (c) => {
     c.header("Cache-Control", "no-store");
     const result = await deps.nodeDevices.listFiles(
@@ -43,7 +59,26 @@ export function devicesRoutes(deps: Pick<ApiDeps, "nodeDevices">): Hono {
       c.req.query("path") || undefined,
     );
     if (!result.ok) return c.json({ error: result.code }, filesErrorStatus[result.code]);
-    return c.json(result.folder);
+    const includeHidden = c.req.query("includeHidden") === "1";
+    const entries = includeHidden
+      ? result.folder.entries.map((entry) => ({ ...entry, hidden: entry.name.startsWith(".") }))
+      : result.folder.entries.filter((entry) => !entry.name.startsWith("."));
+    return c.json({ ...result.folder, entries });
+  });
+  // The folder picker's "New folder". One fs.mkdir on the device, in a folder
+  // the picker listed.
+  app.post("/devices/:deviceId/folders", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const body = deviceFolderCreateSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !isFolderName(body.data.name))
+      return c.json({ error: "invalid_name" }, 400);
+    const result = await deps.nodeDevices.createFolder(
+      c.req.param("deviceId"),
+      body.data.parent,
+      body.data.name,
+    );
+    if (!result.ok) return c.json({ error: result.code }, createErrorStatus[result.code]);
+    return c.json({ path: result.path }, 201);
   });
   // Rename and remove change the account's device list in Rome Cloud. The
   // device itself is not contacted, so it may be offline.

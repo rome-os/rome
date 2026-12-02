@@ -45,6 +45,7 @@ export function describe(item: AuditItem): string {
       })
       .join(" ");
   if (item.action === "fs.list") return `fs.list ${String(args.path ?? "~")}`;
+  if (item.action === "fs.mkdir") return `fs.mkdir ${String(args.parent)} ${String(args.name)}`;
   if (item.action === "transfer.open") return `${String(args.direction)} ${String(args.path)}`;
   return String(item.action);
 }

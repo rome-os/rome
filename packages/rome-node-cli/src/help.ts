@@ -177,7 +177,7 @@ The result includes name, platform, and actions. Platform-specific commands and
 paths must match the target computer, which may differ from the caller.
 
 Example result:
-  {"type":"response","ok":true,"result":{"name":"My computer","platform":"macos","actions":["system.info","exec","fs.list"]}}
+  {"type":"response","ok":true,"result":{"name":"My computer","platform":"macos","actions":["system.info","exec","fs.list","fs.mkdir"]}}
 
 Failures return {"type":"response","ok":false,"error":{"code":"...","message":"..."}}.
 The local exit status is 0 on success or 1 on failure.
@@ -218,6 +218,7 @@ Computer actions:
   system.info  No arguments. Returns name, platform, and actions.
   exec         Run a program on the target computer.
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
+  fs.mkdir     Create one folder. Older targets return unsupported_action.
 
 On a Mac with Window Control:
   computer.request_access  Request local approval or reopen the approved permission guide.
@@ -236,6 +237,12 @@ fs.list arguments:
   Result: {path, parent, entries: [{name, type}], truncated}. path is the real
   path; parent is null at the root; type is dir, file, symlink, or other.
   At most 1000 entries, folders first.
+
+fs.mkdir arguments:
+  parent       Required folder the new one goes in. Relative paths start at home.
+  name         Required folder name: one segment, no / or \\, not . or ..
+  Result: {path}, the new folder's real path. The parent must exist. A name
+  already taken returns already_exists.
 
 Programs receive no stdin unless --input is given. No shell is added automatically.
 Invoke a shell explicitly for pipelines, redirection, or shell builtins.

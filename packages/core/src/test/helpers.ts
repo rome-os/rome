@@ -860,6 +860,7 @@ export async function buildTestDeps(
     nodeDevices: {
       start: async () => {},
       listFiles: async () => ({ ok: false, code: "offline" }),
+      createFolder: async () => ({ ok: false, code: "offline" }),
       listDevices: async () => ({ devices: [] }),
       renameDevice: async () => ({ ok: true }),
       removeDevice: async () => ({ ok: true }),
