@@ -265,7 +265,9 @@ final class LiveBackend: RomeBackend {
     }
 
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing {
-        try await client.get("/devices/\(escape(deviceId))/files", query: path.map { [URLQueryItem(name: "path", value: $0)] } ?? [])
+        // Strictly encoded: a `+` in a folder name must not reach the server as a space.
+        let data = try await client.getData("/devices/\(escape(deviceId))/files", query: path.map { [URLQueryItem(name: "path", value: $0)] } ?? [])
+        do { return try JSONDecoder().decode(DeviceFolderListing.self, from: data) } catch { throw APIError.decoding }
     }
 
     func renameChat(_ id: String, to name: String) async throws {

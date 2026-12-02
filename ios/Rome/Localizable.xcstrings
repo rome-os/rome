@@ -4613,6 +4613,16 @@
         }
       }
     },
+    "Parent folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一级文件夹"
+          }
+        }
+      }
+    },
     "Paste the code the page shows." : {
       "localizations" : {
         "zh-Hans" : {

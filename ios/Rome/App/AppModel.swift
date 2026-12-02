@@ -238,7 +238,9 @@ final class Workspace {
 
     /// Something a chat opened covers it: its share sheet or a linked file.
     /// Replies behind it are not read, and its pushes show.
-    var sheetCoversChat: Bool { sharingCoversChat || linkedFileShown }
+    /// A topic chat's Settings sheet is up over it.
+    var topicSettingsShown = false
+    var sheetCoversChat: Bool { sharingCoversChat || linkedFileShown || topicSettingsShown }
 
     func topicStore(_ chatId: String) -> TranscriptStore {
         Self.used(chatId, in: &recentTopics)

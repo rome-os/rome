@@ -96,6 +96,8 @@ struct TopicChatScreen: View {
         .sheet(item: $settings) { asked in
             TopicSettingsSheet(workspace: workspace, chatId: asked.chatId)
         }
+        // The sheet covers the chat: what arrives meanwhile is not read.
+        .onChange(of: settings != nil) { _, shown in workspace.topicSettingsShown = shown }
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()

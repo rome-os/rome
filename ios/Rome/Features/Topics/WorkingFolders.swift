@@ -206,8 +206,9 @@ struct WorkingFolderPicker: View {
     }
 }
 
-/// One folder on a computer: its subfolders, each opening the next level,
-/// and Use This Folder for the folder itself.
+/// One folder on a computer: Use This Folder for the folder itself, its
+/// parent when it has one (a computer opens at its home folder), and its
+/// subfolders, each opening the next level.
 private struct DeviceFolderBrowser: View {
     let backend: RomeBackend
     let device: ChatLocations.Device
@@ -229,6 +230,14 @@ private struct DeviceFolderBrowser: View {
                     Text(verbatim: listing.path)
                 }
                 Section {
+                    if let parent = listing.parent {
+                        NavigationLink {
+                            DeviceFolderBrowser(backend: backend, device: device, path: parent, onPick: onPick)
+                        } label: {
+                            Label(Self.title(parent), systemImage: "arrow.turn.left.up")
+                        }
+                        .accessibilityHint(Text("Parent folder"))
+                    }
                     ForEach(listing.folders, id: \.self) { name in
                         NavigationLink {
                             DeviceFolderBrowser(backend: backend, device: device, path: Self.join(listing.path, name), onPick: onPick)
@@ -414,12 +423,17 @@ struct TopicSettingsSheet: View {
             do {
                 _ = try await workspace.saveTopicSettings(chatId, name: changes.name, workingFolders: changes.folders, expected: changes.folders == nil ? nil : loaded.workingFolders)
                 dismiss()
-            } catch APIError.server(409, _) {
-                // The folders changed elsewhere, as the Concierge may: read them again.
-                notice = String(localized: "The working folders changed meanwhile. Check them and save again.")
-                if let fresh = try? await workspace.topicSettings(chatId) {
+            } catch APIError.server(409, let message) {
+                // Either the folders changed elsewhere, as the Concierge may,
+                // or the chat cannot change now (archived): read them again
+                // to tell which.
+                let fresh = try? await workspace.topicSettings(chatId)
+                if let fresh, fresh.workingFolders.map(\.id) != loaded.workingFolders.map(\.id) {
+                    notice = String(localized: "The working folders changed meanwhile. Check them and save again.")
                     self.loaded = fresh
                     folders = fresh.workingFolders
+                } else {
+                    notice = message.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Couldn't save. Try again")
                 }
             } catch APIError.server(_, let message?) where !message.isEmpty {
                 notice = message
