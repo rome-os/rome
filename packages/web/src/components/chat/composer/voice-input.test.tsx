@@ -571,6 +571,8 @@ describe.each(["chat", "concierge"] as const)("voice input in the %s message fie
     expect(agentStop()).toBeNull();
     socket.say({ type: "ended" });
 
+    // Past the double-tap guard on the controls at the row's end.
+    rs.spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
     fireEvent.click(agentStop()!);
     expect(onStop).toHaveBeenCalledTimes(1);
   });

@@ -1161,7 +1161,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           {/* Stop sits just left of Send. */}
           <div className="flex items-center gap-2 self-end [grid-area:send]">
             {voice.available && (voice.active || !uploadInFlight) ? (
-              <VoiceInputButton state={voice.state} onToggle={voice.toggle} />
+              <VoiceInputButton
+                state={voice.state}
+                // Send's place empties as a send clears the field, which can
+                // bring voice input under the second tap of a double tap.
+                onToggle={() => tapSlot("listen", voice.toggle)}
+              />
             ) : null}
             {/* Hidden while voice input is on, so its square is never mistaken for voice input's. */}
             {isStreaming && onStop && !voice.active && (

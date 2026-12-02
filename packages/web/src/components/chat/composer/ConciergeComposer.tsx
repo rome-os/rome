@@ -740,7 +740,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               <div aria-hidden className="flex-1" />
             ) : null}
             {voice.available && !conversation.active && (voice.active || !uploadInFlight) ? (
-              <VoiceInputButton state={voice.state} onToggle={voice.toggle} />
+              <VoiceInputButton
+                state={voice.state}
+                // Send's place empties as a send clears the field, which can
+                // bring voice input under the second tap of a double tap.
+                onToggle={() => tapSlot("listen", voice.toggle)}
+              />
             ) : null}
             {conversation.active ? (
               <>
