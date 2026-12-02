@@ -690,7 +690,7 @@ final class VoiceInputTests: XCTestCase {
         let send = onScreen(app.buttons, "send")
         guard send.isEnabled else { return }
         send.tap()
-        let emptied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: send)
+        let emptied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: send)
         XCTAssertEqual(XCTWaiter().wait(for: [emptied], timeout: 10), .completed, "\(check): the earlier draft did not send")
     }
 
