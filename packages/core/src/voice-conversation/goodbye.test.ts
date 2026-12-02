@@ -10,6 +10,7 @@ describe("goodbye", () => {
       "好的，再见！",
       "嗯，那就先挂了吧。",
       "我先挂了",
+      "挂断吧",
       "谢谢，拜拜",
       "结束通话",
       "OK，拜拜",
@@ -53,5 +54,14 @@ describe("goodbye", () => {
     ]) {
       expect(isGoodbye(said), said).toBe(false);
     }
+  });
+
+  it("reads a long run of near misses in time", () => {
+    const started = performance.now();
+    expect(isGoodbye(`${"嗯".repeat(40)}啊`)).toBe(false);
+    expect(isGoodbye(`${"拜".repeat(45)}再查一下`)).toBe(false);
+    expect(isGoodbye(`${"嗯".repeat(30)}拜拜`)).toBe(true);
+    expect(isGoodbye("拜".repeat(5_000))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });

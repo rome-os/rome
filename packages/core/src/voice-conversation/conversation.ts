@@ -19,7 +19,7 @@ import { isWorkingTool, WORKING_GRACE_MS } from "../concierge/message-status.js"
 import { createLogger } from "../logger.js";
 import type { SpeakerListener, SpeakerSession } from "../voice-output/speaker.js";
 import { enoughWords, isEcho, isLateEcho } from "./barge-in.js";
-import { compact, isGoodbye } from "./goodbye.js";
+import { isGoodbye } from "./goodbye.js";
 import { createSentenceSplitter, type SentenceSplitter } from "./sentences.js";
 import {
   createSpeakableFilter,
@@ -206,6 +206,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
     stopLeave?.();
     stopLeave = schedule(ms, end);
   };
+  // Once all Rome says has gone to the client, the conversation ends as it finishes playing.
+  const maybeLeave = () => {
+    if (leaving && queue.length === 0 && (!reply || reply.ended)) {
+      leave(Math.max(0, playsUntil - now()) + FAREWELL_TAIL_MS);
+    }
+  };
   // Lines for slow work, each kind's taken in turn.
   const workingLines = createWorkingLines();
   const queue: Queued[] = [];
@@ -308,8 +314,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       queue.shift();
     }
     update();
-    // The farewell has all gone to the client: the conversation ends once it has played.
-    if (leaving && queue.length === 0) leave(Math.max(0, playsUntil - now()) + FAREWELL_TAIL_MS);
+    maybeLeave();
   };
 
   // A `line` names the agent's work: it is not part of the reply, so the tone
@@ -463,7 +468,16 @@ export function createConversation(deps: ConversationDeps): Conversation {
     say(to, FAREWELL[to.language]);
     to.ended = true;
     update();
-    if (queue.length === 0) leave(0);
+    maybeLeave();
+  };
+
+  // Ends the conversation once the reply playing has been said, with nothing more.
+  const leaveAfterReply = () => {
+    log.info("guardian said goodbye with Rome");
+    deps.message({ type: "heard", settled: "", pending: "" });
+    leaving = true;
+    stopLeaveLimit = schedule(FAREWELL_LIMIT_MS, end);
+    maybeLeave();
   };
 
   const conversation: Conversation = {
@@ -545,11 +559,15 @@ export function createConversation(deps: ConversationDeps): Conversation {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
         return;
       }
-      // A goodbye ends the conversation, and goes to no one. Rome's own
-      // farewell coming back, as "好的，再见。" is, ends nothing.
-      const back = late ? [...late, ...after] : echoAt(begunAt);
-      if (isGoodbye(text) && !(suspect && back.some((s) => compact(s).includes(compact(text))))) {
-        sayGoodbye(text);
+      // A goodbye ends the conversation, and goes to no one. Said back to
+      // Rome's own farewell, or that farewell heard coming back, it means both
+      // have said goodbye: Rome finishes, and says nothing more.
+      if (isGoodbye(text)) {
+        if (suspect && isEcho(text, late ? [...late, ...after] : echoAt(begunAt))) {
+          leaveAfterReply();
+        } else {
+          sayGoodbye(text);
+        }
         return;
       }
       drop();
