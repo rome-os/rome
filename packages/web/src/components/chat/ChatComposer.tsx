@@ -15,10 +15,10 @@ import { useTranslation } from "react-i18next";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProjectSelector } from "@/components/project-selector";
-import { SourceConnect } from "@/components/sync/SourceConnect";
 import { cn } from "@/lib/utils";
 import { extractFilesFromClipboard } from "@/lib/clipboard-files";
-import { ChatApiError, createProject as apiCreateProject, saveSetting } from "@/lib/chat-api";
+import { ChatApiError, saveSetting } from "@/lib/chat-api";
+import { useProjectCreator } from "@/hooks/use-project-creator";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
 import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { useChatLocations } from "@/hooks/use-chat-locations";
@@ -34,7 +34,6 @@ import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard
 import type {
   AgentMention,
   PendingUpload,
-  ProjectOption,
   ReasoningEffort,
   ChatErrorNotice,
 } from "@/lib/chat-types";
@@ -376,8 +375,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   );
   const locations = useChatLocations(showProjectSelector);
   const projectCatalog = locations.query.data?.projects ?? null;
-  // Errors from creating a project; a failed load shows from the query below.
-  const [projectsError, setProjectsError] = useState<string | null>(null);
   const locationsError = locations.query.error;
   const loadError =
     locationsError && !locations.query.data
@@ -391,13 +388,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const [composerError, setComposerError] = useState<string | null>(null);
   const [draftProjectMenuOpen, setDraftProjectMenuOpen] = useState(false);
   const [projectSearchQuery, setProjectSearchQuery] = useState("");
-  const [createProjectFormOpen, setCreateProjectFormOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState("");
-  const [creatingProject, setCreatingProject] = useState(false);
-  // When the optional source link is set, a
-  // freshly-created project opens the connect wizard in link mode.
-  const [connectOnCreate, setConnectOnCreate] = useState(false);
-  const [pendingConnectPath, setPendingConnectPath] = useState<string | null>(null);
 
   const newChatDraft = useCallback(
     (text: string): NewChatDraft => ({
@@ -570,34 +560,16 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     [t, invalidateSettings],
   );
 
-  const createProjectAndSelect = useCallback(async () => {
-    const name = newProjectName.trim();
-    if (!name) {
-      setProjectsError(t("project.errors.nameRequired"));
-      return;
-    }
-    setCreatingProject(true);
-    setProjectsError(null);
-    try {
-      const data: ProjectOption = await apiCreateProject(name);
-      locations.addProject(data);
-      setNewProjectName("");
-      setCreateProjectFormOpen(false);
+  const projectCreator = useProjectCreator({
+    menuOpen: draftProjectMenuOpen,
+    blocked: () => uploadInFlightRef.current,
+    onCreated: (project) => {
       setProjectSearchQuery("");
-      setDraftProjectName(data.name);
+      setDraftProjectName(project.name);
       setDraftDeviceFolder(null);
       setDraftProjectMenuOpen(false);
-      if (connectOnCreate) {
-        setPendingConnectPath(data.name);
-        setConnectOnCreate(false);
-      }
-    } catch (error) {
-      const fallback = t("project.errors.createFailed");
-      setProjectsError(error instanceof ChatApiError && error.message ? error.message : fallback);
-    } finally {
-      setCreatingProject(false);
-    }
-  }, [newProjectName, t, connectOnCreate, locations.addProject]);
+    },
+  });
 
   const invokeOnSend = useCallback(
     (snapshot: ChatComposerSnapshot, clearDraftOnAdoption = false) =>
@@ -1107,7 +1079,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 t={t}
                 projectCatalog={projectCatalog}
                 projectsLoading={locations.query.isPending}
-                projectsError={projectsError ?? loadError}
+                projectsError={projectCreator.error ?? loadError}
                 devices={locations.query.data?.devices ?? null}
                 draftProjectName={draftProjectName}
                 draftProjectLabel={draftProjectLabel}
@@ -1115,21 +1087,13 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 menuOpen={draftProjectMenuOpen}
                 searchQuery={projectSearchQuery}
                 setSearchQuery={setProjectSearchQuery}
-                createFormOpen={createProjectFormOpen}
-                setCreateFormOpen={setCreateProjectFormOpen}
-                newProjectName={newProjectName}
-                setNewProjectName={setNewProjectName}
-                creatingProject={creatingProject}
-                connectOnCreate={connectOnCreate}
-                setConnectOnCreate={setConnectOnCreate}
+                {...projectCreator.selectorProps}
                 onToggleMenu={async () => {
                   if (uploadInFlightRef.current) return;
                   const nextOpen = !draftProjectMenuOpen;
                   setDraftProjectMenuOpen(nextOpen);
-                  setProjectsError(null);
                   if (!nextOpen) {
                     setProjectSearchQuery("");
-                    setCreateProjectFormOpen(false);
                   } else {
                     // The menu shows the cached answer; this only refreshes it.
                     void locations.query.refetch();
@@ -1141,7 +1105,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   setDraftDeviceFolder(null);
                   setDraftProjectMenuOpen(false);
                   setProjectSearchQuery("");
-                  setCreateProjectFormOpen(false);
                 }}
                 deviceFolder={draftDeviceFolder}
                 onPickDeviceFolder={(folder) => {
@@ -1150,20 +1113,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   setDraftProjectName(DEFAULT_PROJECT_NAME);
                   setDraftProjectMenuOpen(false);
                   setProjectSearchQuery("");
-                  setCreateProjectFormOpen(false);
-                }}
-                onCreateProject={() => {
-                  if (!uploadInFlightRef.current) void createProjectAndSelect();
                 }}
               />
             )}
-            {pendingConnectPath ? (
-              <SourceConnect
-                projectPath={pendingConnectPath}
-                open={!!pendingConnectPath}
-                onClose={() => setPendingConnectPath(null)}
-              />
-            ) : null}
+            {projectCreator.connectDialog}
             {textOnly ? null : (
               <Button
                 type="button"

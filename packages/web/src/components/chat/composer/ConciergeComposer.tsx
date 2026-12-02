@@ -38,6 +38,7 @@ import type {
 } from "@/components/chat/ChatComposer";
 import { ProjectSelector } from "@/components/project-selector";
 import { useChatLocations } from "@/hooks/use-chat-locations";
+import { useProjectCreator } from "@/hooks/use-project-creator";
 import { useSettings } from "@/hooks/use-settings";
 import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
@@ -187,6 +188,14 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     // Set by the menu item, read once the menu has closed and returned focus.
     const openPickerAfterCloseRef = useRef(false);
     const locations = useChatLocations(folderPickerOpen);
+    const projectCreator = useProjectCreator({
+      menuOpen: folderPickerOpen,
+      onCreated: (project) => {
+        setFolder({ kind: "project", name: project.name, path: project.path });
+        setFolderPickerOpen(false);
+        setFolderSearch("");
+      },
+    });
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     // An open topic chat's own name, shortened to fit the box's one line.
     const namedPlaceholder = useFittedPlaceholder(textareaRef, chatName, (name) =>
@@ -651,10 +660,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 projectCatalog={locations.query.data?.projects ?? null}
                 projectsLoading={locations.query.isPending}
                 projectsError={
-                  locations.query.error && !locations.query.data
+                  projectCreator.error ??
+                  (locations.query.error && !locations.query.data
                     ? t("project.errors.loadFailed")
-                    : null
+                    : null)
                 }
+                {...projectCreator.selectorProps}
                 devices={locations.query.data?.devices ?? null}
                 draftProjectName={folder?.kind === "project" ? folder.name : DEFAULT_PROJECT_NAME}
                 draftProjectLabel={folder?.kind === "project" ? folder.name : DEFAULT_PROJECT_NAME}
@@ -687,6 +698,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   setFolderSearch("");
                 }}
               />
+              {projectCreator.connectDialog}
             </div>
             {/* At least as tall as the buttons beside it, with one line of text
                 centered, so the text sits on their center line until it wraps.

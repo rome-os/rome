@@ -30,6 +30,8 @@ struct Composer: View {
     /// voice conversation's turns go to the chat itself, where the thread
     /// would not show them, so none is offered then.
     var conversationHere = true
+    /// Comments wait for the send: a message of comments alone is one too.
+    var hasComments = false
     /// The chat that shows a voice conversation's words as they are heard.
     var voiceWords: VoiceConversationWords? = nil
     let onSend: () -> Void
@@ -62,7 +64,7 @@ struct Composer: View {
     /// Something to send, ready or not: Send shows from the first letter,
     /// pinyin still being composed included, and waits while photos are made small.
     private var hasDraft: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || (attachments?.isPreparing ?? false)
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments || (attachments?.isPreparing ?? false)
     }
     private var canSend: Bool {
         guard !(attachments?.isPreparing ?? false) else { return false }
@@ -70,7 +72,7 @@ struct Composer: View {
         guard !voice.active else { return false }
         // The voice conversation sends what is said; End shows in Send's place.
         guard !conversation.active else { return false }
-        return !committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos
+        return !committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments
     }
 
     private var usesRows: Bool {
@@ -282,7 +284,7 @@ struct Composer: View {
     private func sendWhenHeard() {
         voice.stopAndSend {
             guard !(attachments?.isPreparing ?? false),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments
             else { return }
             voice.edited(service: voiceInput, chat: voiceKey)
             conversation.edited()

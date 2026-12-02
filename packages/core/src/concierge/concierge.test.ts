@@ -1849,6 +1849,26 @@ describe("Concierge tools", () => {
     expect(s.send).toHaveBeenCalledWith(expect.anything(), { text: "Build it" }, CONCIERGE_ACCOUNT);
   });
 
+  it("chat_start refuses a title longer than a chat name may be, before starting anything", async () => {
+    const s = setup();
+    const title = "Folder picker: hide dotfiles, search, new folder/project";
+    const result = await s.tool("chat_start", { title, brief: "Build it" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("title is too long: 56 characters, at most 50");
+    expect(s.chats.startChat).not.toHaveBeenCalled();
+    expect(s.send).not.toHaveBeenCalled();
+    expect(await s.tasks.repo.listForAgent(false)).toEqual([]);
+  });
+
+  it("chat_start names the chat with a title of exactly 50 characters, counted in graphemes", async () => {
+    const s = setup();
+    // 49 letters and one emoji of several code points: 50 characters as a person counts them.
+    const title = `${"a".repeat(49)}👩‍💻`;
+    const result = await s.tool("chat_start", { title, brief: "Build it" });
+    expect(result.isError).not.toBe(true);
+    expect(s.deps.webchatRepo.updateSessionName).toHaveBeenCalledWith("task-1", title);
+  });
+
   it("chat_start answers the started chat when naming it fails", async () => {
     const s = setup();
     rs.mocked(s.deps.webchatRepo.updateSessionName).mockRejectedValueOnce(new Error("disk full"));
@@ -3631,6 +3651,17 @@ describe("Concierge task chats", () => {
       expect((await s.tool("chat_update", { chatId, archived: "yes" })).isError).toBe(true);
       expect((await s.tool("chat_update", { chatId, note: 7 })).isError).toBe(true);
       expect((await s.storedChats.getSession(chatId))?.name).toBe("Flights");
+    });
+
+    it("refuses a name longer than a chat name may be with the same rule as chat_start, changing nothing", async () => {
+      const { s, chatId } = await startFlights();
+      const refused = await s.tool("chat_update", { chatId, name: "a".repeat(51) });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain("name is too long: 51 characters, at most 50");
+      expect((await s.storedChats.getSession(chatId))?.name).toBe("Flights");
+      expect(text(await s.tool("chat_update", { chatId, name: "a".repeat(50) }))).toMatchObject({
+        title: "a".repeat(50),
+      });
     });
   });
 

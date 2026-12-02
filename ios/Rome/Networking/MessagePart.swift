@@ -41,6 +41,9 @@ enum MessagePart: Hashable, Sendable {
     case providerOutage(ProviderOutagePart)
     /// The message a reply quotes (`reply_to`), drawn inside the reply's bubble.
     case replyTo(ReplyQuote)
+    /// The guardian's comment on text selected in the chat (`comment`), drawn
+    /// at the top of their message's bubble.
+    case comment(CommentPart)
     /// Parts the web dashboard does not show in a transcript either (tool
     /// calls, thinking, usage, a reply's quote).
     case other(type: String)
@@ -92,6 +95,14 @@ enum MessagePart: Hashable, Sendable {
         "turn_start", "turn_end", "structured_output", "system_input", "plan_update",
         "subagent_start", "subagent_result", "reply_to", "handoff", "submission_card",
     ]
+
+    /// `comment`: the guardian's note on text they selected, one quote per
+    /// message the selection covered, as the server snapshotted them. The
+    /// note may be empty.
+    struct CommentPart: Hashable, Sendable {
+        let quotes: [ReplyQuote]
+        let note: String
+    }
 
     /// `reply_to`: what a reply quotes, as the server snapshotted it.
     struct ReplyQuote: Hashable, Sendable {
@@ -327,6 +338,13 @@ enum MessagePart: Hashable, Sendable {
         case "reply_to":
             guard let messageId = value["messageId"]?.string else { return .other(type: type) }
             return .replyTo(ReplyQuote(messageId: messageId, author: value["author"]?.string, name: value["name"]?.string, text: value["text"]?.string ?? ""))
+        case "comment":
+            let quotes = (value["quotes"]?.array ?? []).compactMap { quote -> ReplyQuote? in
+                guard let messageId = quote["messageId"]?.string else { return nil }
+                return ReplyQuote(messageId: messageId, author: quote["author"]?.string, name: quote["name"]?.string, text: quote["text"]?.string ?? "")
+            }
+            guard !quotes.isEmpty else { return .other(type: type) }
+            return .comment(CommentPart(quotes: quotes, note: value["note"]?.string ?? ""))
         default:
             return hiddenTypes.contains(type) ? .other(type: type) : .webOnly(.unknown)
         }
@@ -489,7 +507,7 @@ extension MessagePart {
     var isVisible: Bool {
         switch self {
         case .text(let text, _, _): return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .other, .interactionResult, .replyTo: return false
+        case .other, .interactionResult, .replyTo, .comment: return false
         case .providerFailure(let failure): return !failure.drawsNothing
         default: return true
         }
@@ -498,6 +516,12 @@ extension MessagePart {
     /// The quote of a reply part.
     var replyQuote: ReplyQuote? {
         if case .replyTo(let quote) = self { return quote }
+        return nil
+    }
+
+    /// The comment of a comment part.
+    var comment: CommentPart? {
+        if case .comment(let comment) = self { return comment }
         return nil
     }
 

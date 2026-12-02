@@ -30,6 +30,8 @@ enum DebugCommand: Equatable {
     case connectSheet(String?)
     /// An AI account's login sheet at its code step, in a stand-in frame; nil closes it.
     case aiLoginSheet(AIAccount?)
+    /// The working folder picker opened on these levels, in a stand-in frame; nil closes it.
+    case folderPicker([FolderPickerRoute]?)
 }
 
 /// Health sync's demo: a few syncs of today and yesterday.
@@ -634,6 +636,14 @@ enum SnapshotRunner {
             model.workspace?.topics.setFolded(false)
             try? await Task.sleep(for: .seconds(0.8))
             await capture("25-topic-blank", style: styleName, in: directory, wait: 1.2) { model.debugCommand = .section(.newTopic(UUID())) }
+            // The working folder picker at each level: Rome Cloud and the
+            // computers, Rome Cloud's projects, and a computer's home folder.
+            let demoMac = ChatLocations.Device(id: "demo-mac", name: "MacBook Pro", platform: "macos")
+            for (name, routes) in [("68-folder-picker", [FolderPickerRoute]()), ("68b-folder-picker-projects", [.rome]), ("68c-folder-picker-computer", [.device(demoMac, path: nil)])] {
+                await capture(name, style: styleName, in: directory, wait: 1.5) { model.debugCommand = .folderPicker(routes) }
+                model.debugCommand = .folderPicker(nil)
+                try? await Task.sleep(for: .seconds(0.4))
+            }
             await capture("29-topic-photo-long-reply", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-home")) }
             // The same reply unfolded, its chevron pointing up.
             AgentBubble.startsExpanded = true

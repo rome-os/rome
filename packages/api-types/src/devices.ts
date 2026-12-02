@@ -49,7 +49,15 @@ export const deviceFilesResponseSchema = z.object({
   /** Null at the filesystem root. */
   parent: z.string().nullable(),
   entries: z.array(
-    z.object({ name: z.string(), type: z.enum(["dir", "file", "symlink", "other"]) }),
+    z.object({
+      name: z.string(),
+      type: z.enum(["dir", "file", "symlink", "other"]),
+      /**
+       * The name starts with a dot. Set only when the request asked for hidden
+       * entries (`includeHidden=1`); without it they are left out.
+       */
+      hidden: z.boolean().optional(),
+    }),
   ),
   /** The folder holds more entries than the device sent. */
   truncated: z.boolean(),
@@ -67,6 +75,25 @@ export type DeviceFilesErrorCode =
   | "not_a_directory"
   | "permission_denied"
   | "unavailable";
+
+/** The body of a new device folder (`POST /api/devices/:deviceId/folders`). */
+export const deviceFolderCreateSchema = z.object({
+  /** The folder the new one goes in, as `fs.list` reported its path. */
+  parent: z.string().min(1),
+  /** One path segment: no separator, not `.` or `..`. */
+  name: z.string().min(1).max(255),
+});
+export type DeviceFolderCreate = z.infer<typeof deviceFolderCreateSchema>;
+
+/** The folder a device just created, its real path. */
+export const deviceFolderCreatedSchema = z.object({ path: z.string() });
+export type DeviceFolderCreated = z.infer<typeof deviceFolderCreatedSchema>;
+
+/**
+ * Why a device folder could not be created. `already_exists` and
+ * `invalid_name` describe the name; the rest are as for listing.
+ */
+export type DeviceFolderCreateErrorCode = DeviceFilesErrorCode | "already_exists" | "invalid_name";
 
 /** The body of a device rename (`PATCH /api/devices/:deviceId`). Rome Cloud
  * checks the name: 1 to 80 characters, with no control characters. */

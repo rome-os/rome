@@ -945,6 +945,26 @@
         }
       }
     },
+    "A folder name can't contain / or \\." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹名称不能包含 / 或 \\。"
+          }
+        }
+      }
+    },
+    "A message takes at most %lld comments. Send these first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一条消息最多带 %lld 条评论，请先发送这些。"
+          }
+        }
+      }
+    },
     "A newer release just came out." : {
       "localizations" : {
         "zh-Hans" : {
@@ -971,6 +991,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本轮小结"
+          }
+        }
+      }
+    },
+    "Add" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加"
           }
         }
       }
@@ -1341,6 +1371,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已归档"
+          }
+        }
+      }
+    },
+    "Ask Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "问 Rome"
+          }
+        }
+      }
+    },
+    "Ask Rome about this…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就这段问问 Rome…"
           }
         }
       }
@@ -1865,16 +1915,6 @@
         }
       }
     },
-    "Computers" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电脑"
-          }
-        }
-      }
-    },
     "Connection to Rome lost. The voice conversation ended" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1965,6 +2005,26 @@
         }
       }
     },
+    "Couldn't create the folder." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法新建文件夹。"
+          }
+        }
+      }
+    },
+    "Couldn't create the project." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法创建项目。"
+          }
+        }
+      }
+    },
     "Couldn't load the places to pick from." : {
       "localizations" : {
         "zh-Hans" : {
@@ -2001,6 +2061,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保存失败，请重试"
+          }
+        }
+      }
+    },
+    "Create" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建"
           }
         }
       }
@@ -2071,6 +2141,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更早"
+          }
+        }
+      }
+    },
+    "Edit comment" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑评论"
           }
         }
       }
@@ -3025,6 +3105,16 @@
         }
       }
     },
+    "Folder name" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹名称"
+          }
+        }
+      }
+    },
     "Following %@ · %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3201,6 +3291,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "历史数据"
+          }
+        }
+      }
+    },
+    "I turn bigger jobs into tasks and tell you when they're done." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复杂的事我会开成任务去做，做完告诉你。"
           }
         }
       }
@@ -4113,6 +4213,16 @@
         }
       }
     },
+    "New folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建文件夹"
+          }
+        }
+      }
+    },
     "New messages" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4133,6 +4243,16 @@
         }
       }
     },
+    "New project" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建项目"
+          }
+        }
+      }
+    },
     "New topic chat" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4149,6 +4269,56 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有可用的 AI 工具"
+          }
+        }
+      }
+    },
+    "No comment, just the quote" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有评论，只有引用"
+          }
+        }
+      }
+    },
+    "No folders here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里没有文件夹。"
+          }
+        }
+      }
+    },
+    "No folders match “%@”." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有文件夹匹配 “%@”。"
+          }
+        }
+      }
+    },
+    "No projects match “%@”." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有项目匹配 “%@”。"
+          }
+        }
+      }
+    },
+    "No projects yet." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有项目。"
           }
         }
       }
@@ -4509,6 +4679,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚未同步"
+          }
+        }
+      }
+    },
+    "Nothing matches “%@”." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有匹配 “%@” 的结果。"
           }
         }
       }
@@ -5073,12 +5253,12 @@
         }
       }
     },
-    "Projects" : {
+    "Project name" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "项目"
+            "value" : "项目名称"
           }
         }
       }
@@ -5263,6 +5443,16 @@
         }
       }
     },
+    "Remove comment" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除评论"
+          }
+        }
+      }
+    },
     "Remove photo" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5429,6 +5619,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rome"
+          }
+        }
+      }
+    },
+    "Rome Cloud" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome Cloud"
           }
         }
       }
@@ -5693,6 +5893,36 @@
         }
       }
     },
+    "Search projects" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索项目"
+          }
+        }
+      }
+    },
+    "Search Rome Cloud and computers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索 Rome Cloud 和电脑"
+          }
+        }
+      }
+    },
+    "Search this folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索当前文件夹"
+          }
+        }
+      }
+    },
     "Searching the web" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5779,6 +6009,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每天早上给我简报一下。"
+          }
+        }
+      }
+    },
+    "Sends this message" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送这条消息"
           }
         }
       }
@@ -6173,6 +6413,16 @@
         }
       }
     },
+    "Something with this name is already here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里已有同名的文件或文件夹。"
+          }
+        }
+      }
+    },
     "Speaking" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6349,6 +6599,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "提交"
+          }
+        }
+      }
+    },
+    "Summarize this week's AI news" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帮我总结本周的 AI 新闻"
           }
         }
       }
@@ -6773,16 +7033,6 @@
         }
       }
     },
-    "There are no projects or computers to pick from yet." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "还没有可选的项目或电脑。"
-          }
-        }
-      }
-    },
     "Thinking" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6849,6 +7099,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这台电脑离线了。"
+          }
+        }
+      }
+    },
+    "This computer's user can't create folders here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台电脑上的用户无权在这里新建文件夹。"
           }
         }
       }
@@ -7493,6 +7753,16 @@
         }
       }
     },
+    "Update rome-node on this computer to create folders." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在这台电脑上更新 rome-node，才能新建文件夹。"
+          }
+        }
+      }
+    },
     "Updating tasks" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7731,6 +8001,16 @@
         }
       }
     },
+    "Watch my Gmail inbox for me" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帮我订阅 Gmail 邮件"
+          }
+        }
+      }
+    },
     "Watches" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7771,12 +8051,32 @@
         }
       }
     },
+    "What can you watch for me?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你能帮我订阅哪些消息？"
+          }
+        }
+      }
+    },
     "What happens to them?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "如何处理它们？"
+          }
+        }
+      }
+    },
+    "What needs doing?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有什么要做的？"
           }
         }
       }

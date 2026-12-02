@@ -21,6 +21,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useChatLocations } from "@/hooks/use-chat-locations";
+import { useProjectCreator } from "@/hooks/use-project-creator";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
 import { ChatApiError, getTopicChatSettings, updateTopicChatSettings } from "@/lib/chat-api";
@@ -80,6 +81,10 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const locations = useChatLocations(open);
+  const creator = useProjectCreator({
+    menuOpen: pickerOpen,
+    onCreated: (project) => add({ kind: "project", path: project.name }),
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -273,14 +278,17 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
               </Button>
               <ProjectSelector
                 hideTrigger
+                modal
                 t={t}
                 projectCatalog={locations.query.data?.projects ?? null}
                 projectsLoading={locations.query.isPending}
                 projectsError={
-                  locations.query.error && !locations.query.data
+                  creator.error ??
+                  (locations.query.error && !locations.query.data
                     ? t("project.errors.loadFailed")
-                    : null
+                    : null)
                 }
+                {...creator.selectorProps}
                 devices={locations.query.data?.devices ?? null}
                 draftProjectName={DEFAULT_PROJECT_NAME}
                 draftProjectLabel={DEFAULT_PROJECT_NAME}
@@ -310,6 +318,7 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
                   })
                 }
               />
+              {creator.connectDialog}
             </div>
           </section>
           {error ? (

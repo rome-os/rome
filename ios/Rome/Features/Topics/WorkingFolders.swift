@@ -61,6 +61,8 @@ extension [WorkingFolder] {
 /// The words for working folders, kept apart from the views so tests read them.
 enum WorkingFolderCopy {
     static var add: String { String(localized: "Add working folder") }
+    /// Where Rome's own projects are, the picker's first place.
+    static var romeCloud: String { String(localized: "Rome Cloud") }
 
     /// What VoiceOver says for a folder's remove button.
     static func remove(_ folder: WorkingFolder) -> String {
@@ -166,48 +168,84 @@ struct WorkingFolderChip: View {
     }
 }
 
-/// Picks one working folder: a project, or a folder on a computer, browsed
-/// a level at a time. The default project is no folder, so it is not offered.
+/// A level of the working folder picker past its first one.
+enum FolderPickerRoute: Hashable {
+    /// Rome Cloud's projects.
+    case rome
+    /// A folder on a computer; a nil path is the computer's own start, its home folder.
+    case device(ChatLocations.Device, path: String?)
+}
+
+/// Picks one working folder, as the web's picker does: it starts at Rome
+/// Cloud and each computer, then lists Rome Cloud's projects or a computer's
+/// folders a level at a time. With no computer it lists the projects at
+/// once. The default project is no folder, so it is not offered.
 struct WorkingFolderPicker: View {
     let backend: RomeBackend
+    /// The levels it opens on; the snapshot pass shows each one.
+    var initialRoutes: [FolderPickerRoute] = []
     let onPick: (WorkingFolder) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var locations: ChatLocations?
     @State private var failed = false
+    @State private var routes: [FolderPickerRoute] = []
+    @State private var search = ""
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $routes) {
+            first
+                .navigationTitle(WorkingFolderCopy.add)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                }
+                .navigationDestination(for: FolderPickerRoute.self) { route in
+                    switch route {
+                    case .rome:
+                        ProjectPickerList(backend: backend, locations: $locations, onPick: pick)
+                            .navigationTitle("Rome Cloud")
+                            .navigationBarTitleDisplayMode(.inline)
+                    case .device(let device, let path):
+                        DeviceFolderBrowser(backend: backend, device: device, path: path, onOpen: { routes.append(.device(device, path: $0)) }) { picked in
+                            pick(.device(device.id, name: device.name, path: picked))
+                        }
+                    }
+                }
+        }
+        .task {
+            routes = initialRoutes
+            do { locations = try await backend.chatLocations() } catch { failed = true }
+        }
+    }
+
+    private func pick(_ folder: WorkingFolder) {
+        onPick(folder)
+        dismiss()
+    }
+
+    @ViewBuilder private var first: some View {
+        if let locations, (locations.devices ?? []).isEmpty {
+            // Nothing but Rome Cloud: its projects are the first level.
+            ProjectPickerList(backend: backend, locations: $locations, onPick: pick)
+        } else {
             List {
                 if let locations {
-                    if !locations.pickableProjects.isEmpty {
-                        Section("Projects") {
-                            ForEach(locations.pickableProjects, id: \.name) { project in
-                                Button {
-                                    onPick(.project(project.name))
-                                    dismiss()
-                                } label: {
-                                    Label(project.label, systemImage: "folder")
-                                        .foregroundStyle(Palette.fg)
-                                }
-                            }
+                    let devices = (locations.devices ?? []).filter { WorkingFolderSearch.matches($0.name, search) }
+                    let romeShown = WorkingFolderSearch.matches(WorkingFolderCopy.romeCloud, search)
+                    if romeShown {
+                        NavigationLink(value: FolderPickerRoute.rome) {
+                            Label("Rome Cloud", systemImage: "cloud")
+                                .foregroundStyle(Palette.fg)
                         }
                     }
-                    if let devices = locations.devices, !devices.isEmpty {
-                        Section("Computers") {
-                            ForEach(devices) { device in
-                                NavigationLink {
-                                    DeviceFolderBrowser(backend: backend, device: device, path: nil) { path in
-                                        onPick(.device(device.id, name: device.name, path: path))
-                                        dismiss()
-                                    }
-                                } label: {
-                                    Label(device.name, systemImage: "laptopcomputer")
-                                }
-                            }
+                    ForEach(devices) { device in
+                        NavigationLink(value: FolderPickerRoute.device(device, path: nil)) {
+                            Label(device.name, systemImage: "laptopcomputer")
+                                .foregroundStyle(Palette.fg)
                         }
                     }
-                    if !locations.hasPlaces {
-                        Text("There are no projects or computers to pick from yet.")
+                    if !romeShown && devices.isEmpty {
+                        Text("Nothing matches “\(search)”.")
                             .foregroundStyle(Palette.sub)
                     }
                 } else if failed {
@@ -218,57 +256,152 @@ struct WorkingFolderPicker: View {
                         .listRowBackground(Color.clear)
                 }
             }
-            .navigationTitle(WorkingFolderCopy.add)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-        }
-        .task {
-            do { locations = try await backend.chatLocations() } catch { failed = true }
+            .contentMargins(.top, 8, for: .scrollContent)
+            .listSectionSpacing(.compact)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search Rome Cloud and computers"))
         }
     }
 }
 
-/// One folder on a computer: Use This Folder for the folder itself, its
-/// parent when it has one (a computer opens at its home folder), and its
-/// subfolders, each opening the next level.
-private struct DeviceFolderBrowser: View {
+/// Matching a search against a name, the same way at every level.
+enum WorkingFolderSearch {
+    static func matches(_ name: String, _ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty || name.localizedCaseInsensitiveContains(query)
+    }
+}
+
+/// Rome Cloud's projects, searchable, with New Project, which creates one
+/// and picks it.
+private struct ProjectPickerList: View {
     let backend: RomeBackend
-    let device: ChatLocations.Device
-    let path: String?
-    let onPick: (String) -> Void
-    @State private var listing: DeviceFolderListing?
+    @Binding var locations: ChatLocations?
+    let onPick: (WorkingFolder) -> Void
+    @State private var search = ""
+    @State private var naming = false
+    @State private var name = ""
+    @State private var creating = false
     @State private var failure: String?
 
     var body: some View {
         List {
-            if let listing {
-                Section {
+            if let failure {
+                Text(verbatim: failure)
+                    .foregroundStyle(Palette.destructive)
+            }
+            if let locations {
+                let projects = locations.pickableProjects.filter { WorkingFolderSearch.matches($0.label, search) }
+                ForEach(projects, id: \.name) { project in
                     Button {
-                        onPick(listing.path)
+                        onPick(.project(project.name))
                     } label: {
-                        Label("Use this folder", systemImage: "checkmark.circle")
+                        Label(project.label, systemImage: "folder")
+                            .foregroundStyle(Palette.fg)
                     }
-                } footer: {
-                    Text(verbatim: listing.path)
+                }
+                if projects.isEmpty {
+                    Text(search.isEmpty ? String(localized: "No projects yet.") : String(localized: "No projects match “\(search)”."))
+                        .foregroundStyle(Palette.sub)
+                }
+            }
+        }
+        .contentMargins(.top, 8, for: .scrollContent)
+        .listSectionSpacing(.compact)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search projects"))
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    name = ""
+                    naming = true
+                } label: {
+                    if creating {
+                        Spinner(size: 16, color: Palette.sub)
+                    } else {
+                        Label("New project", systemImage: "plus")
+                    }
+                }
+                .disabled(creating)
+            }
+        }
+        .alert("New project", isPresented: $naming) {
+            TextField("Project name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") { create() }
+        }
+    }
+
+    private func create() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        creating = true
+        failure = nil
+        Task {
+            defer { creating = false }
+            do {
+                let project = try await backend.createProject(name: trimmed)
+                locations?.projects.projects.append(project)
+                onPick(.project(project.name))
+            } catch APIError.server(_, let message?) where !message.isEmpty {
+                failure = message
+            } catch {
+                failure = String(localized: "Couldn't create the project.")
+            }
+        }
+    }
+}
+
+/// One folder on a computer: its subfolders, each opening the next level,
+/// and its parent when it has one (a computer opens at its home folder).
+/// Hidden folders show only when a search matches them. Use This Folder
+/// stays at the bottom; New Folder creates one here and opens it.
+private struct DeviceFolderBrowser: View {
+    let backend: RomeBackend
+    let device: ChatLocations.Device
+    let path: String?
+    /// Pushes another folder of this computer.
+    let onOpen: (String) -> Void
+    let onPick: (String) -> Void
+    @State private var listing: DeviceFolderListing?
+    @State private var failure: String?
+    @State private var search = ""
+    @State private var naming = false
+    @State private var name = ""
+    @State private var creating = false
+    @State private var createFailure: String?
+
+    var body: some View {
+        List {
+            if let listing {
+                if let createFailure {
+                    Text(verbatim: createFailure)
+                        .foregroundStyle(Palette.destructive)
                 }
                 Section {
-                    if let parent = listing.parent {
-                        NavigationLink {
-                            DeviceFolderBrowser(backend: backend, device: device, path: parent, onPick: onPick)
+                    if let parent = listing.parent, search.isEmpty {
+                        Button {
+                            onOpen(parent)
                         } label: {
                             Label(Self.title(parent), systemImage: "arrow.turn.left.up")
+                                .foregroundStyle(Palette.fg)
                         }
                         .accessibilityHint(Text("Parent folder"))
                     }
-                    ForEach(listing.folders, id: \.self) { name in
-                        NavigationLink {
-                            DeviceFolderBrowser(backend: backend, device: device, path: Self.join(listing.path, name), onPick: onPick)
-                        } label: {
+                    let folders = listing.folders(matching: search)
+                    ForEach(folders, id: \.self) { name in
+                        NavigationLink(value: FolderPickerRoute.device(device, path: Self.join(listing.path, name))) {
                             Label(name, systemImage: "folder")
+                                .foregroundStyle(Palette.fg)
                         }
                     }
+                    if folders.isEmpty {
+                        Text(search.isEmpty ? String(localized: "No folders here.") : String(localized: "No folders match “\(search)”."))
+                            .foregroundStyle(Palette.sub)
+                    }
+                } header: {
+                    Text(verbatim: listing.path)
+                        .textCase(nil)
+                        .lineLimit(1)
+                        .truncationMode(.head)
                 }
             } else if let failure {
                 Text(verbatim: failure)
@@ -278,13 +411,65 @@ private struct DeviceFolderBrowser: View {
                     .listRowBackground(Color.clear)
             }
         }
+        .contentMargins(.top, 4, for: .scrollContent)
+        .listSectionSpacing(.compact)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search this folder"))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let listing {
+                PrimaryButton(title: "Use this folder") { onPick(listing.path) }
+                    .frame(maxWidth: Metrics.buttonWidth)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+                    .background(.bar)
+            }
+        }
         .navigationTitle(listing.map { Self.title($0.path) } ?? device.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    name = ""
+                    naming = true
+                } label: {
+                    if creating {
+                        Spinner(size: 16, color: Palette.sub)
+                    } else {
+                        Label("New folder", systemImage: "folder.badge.plus")
+                    }
+                }
+                .disabled(listing == nil || creating)
+            }
+        }
+        .alert("New folder", isPresented: $naming) {
+            TextField("Folder name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") { create() }
+        }
         .task {
             do {
                 listing = try await backend.deviceFolder(deviceId: device.id, path: path)
             } catch {
                 failure = Self.failureText(error)
+            }
+        }
+    }
+
+    private func create() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let listing, !trimmed.isEmpty else { return }
+        creating = true
+        createFailure = nil
+        Task {
+            defer { creating = false }
+            do {
+                let created = try await backend.createDeviceFolder(deviceId: device.id, parent: listing.path, name: trimmed)
+                onOpen(created)
+                // Back here, the new folder is in the list.
+                if let fresh = try? await backend.deviceFolder(deviceId: device.id, path: listing.path) { self.listing = fresh }
+            } catch {
+                createFailure = Self.createFailureText(error)
             }
         }
     }
@@ -305,6 +490,20 @@ private struct DeviceFolderBrowser: View {
             return String(localized: "This computer is offline.")
         }
         return String(localized: "Couldn't open this folder.")
+    }
+
+    static func createFailureText(_ error: Error) -> String {
+        guard case APIError.server(_, let code?) = error else {
+            return String(localized: "Couldn't create the folder.")
+        }
+        switch code {
+        case "already_exists": return String(localized: "Something with this name is already here.")
+        case "invalid_name": return String(localized: "A folder name can't contain / or \\.")
+        case "upgrade_required": return String(localized: "Update rome-node on this computer to create folders.")
+        case "offline": return String(localized: "This computer is offline.")
+        case "permission_denied": return String(localized: "This computer's user can't create folders here.")
+        default: return String(localized: "Couldn't create the folder.")
+        }
     }
 }
 

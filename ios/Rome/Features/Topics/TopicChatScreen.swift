@@ -96,6 +96,7 @@ struct TopicChatScreen: View {
         .sheet(item: $settings) { asked in
             TopicSettingsSheet(workspace: workspace, chatId: asked.chatId)
         }
+        .askRomeCard(store)
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()
@@ -120,6 +121,7 @@ struct TopicChatScreen: View {
                     QuoteBar(message: store.quotedMessage) { store.dismissQuote() }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if !archived, let store { CommentChips(store: store) }
                 if startFailed && store == nil {
                     Text(startFailure.reason.map { String(localized: "Couldn't start the chat · \($0)") } ?? String(localized: "Couldn't start the chat"))
                         .romeFont(13, .medium)
@@ -127,7 +129,7 @@ struct TopicChatScreen: View {
                         .transition(.opacity)
                 }
                 if !archived {
-                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false) { send() }
+                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, hasComments: !(store?.comments.isEmpty ?? true)) { send() }
                 }
             }
             .shareModeComposer(store?.share)
@@ -242,10 +244,11 @@ struct TopicChatScreen: View {
         guard !attachments.isPreparing else { return }
         let images = attachments.images
         if let store {
-            if store.send(draft, images: images, fromComposer: true, reply: store.composerReply) {
+            if store.send(draft, images: images, fromComposer: true, reply: store.composerReply, comments: store.comments) {
                 draft = ""
                 _ = attachments.take()
                 store.cancelQuote()
+                store.setComments([])
             }
             return
         }
@@ -297,6 +300,8 @@ private struct TopicComposer: View {
     let replying: Bool
     /// Share selection hides the field while it lasts.
     let sharing: Bool
+    /// Comments wait for the send, so it may go with no text.
+    var hasComments = false
     let onSend: () -> Void
     @Environment(\.visibleChat) private var visibleChat
     @Environment(\.offScreen) private var offScreen
@@ -309,7 +314,7 @@ private struct TopicComposer: View {
         let chat = chatId.flatMap(workspace.topics.chat)
         // Only "Message in <name>" is fitted.
         let name = inThread ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, voiceWords: store, onSend: onSend, onStop: { store?.stopTurn() })
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, hasComments: hasComments, voiceWords: store, onSend: onSend, onStop: { store?.stopTurn() })
     }
 }
 

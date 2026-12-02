@@ -152,6 +152,41 @@ struct ReplyTarget: Codable, Hashable, Sendable {
     var body: [String: JSONValue] { ["replyToMessageId": .string(messageId)] }
 }
 
+/// A comment the guardian is writing on text they selected in the chat
+/// (docs/domains/chats.md#comment), waiting in the composer for the next send.
+struct CommentDraft: Codable, Hashable, Identifiable, Sendable {
+    /// One message's selected text.
+    struct Quote: Codable, Hashable, Sendable {
+        let messageId: String
+        let text: String
+        /// `guardian`, `agent` or `automated`, for how the quote reads.
+        var author: String? = nil
+        /// An automated sender's name.
+        var name: String? = nil
+    }
+
+    var id = UUID()
+    var quotes: [Quote]
+    var note: String
+
+    /// Most comments one message carries, and most quotes one comment carries.
+    static let maxComments = 10
+    static let maxQuotes = 10
+
+    /// As `POST /chat/sessions/:id/turns` takes it (`CommentRequest`).
+    var request: JSONValue {
+        .object([
+            "note": .string(note),
+            "quotes": .array(quotes.map { .object(["messageId": .string($0.messageId), "quote": .string($0.text)]) }),
+        ])
+    }
+
+    /// As the sent message will show it, before the server has stored it.
+    var part: MessagePart.CommentPart {
+        MessagePart.CommentPart(quotes: quotes.map { MessagePart.ReplyQuote(messageId: $0.messageId, author: $0.author, name: $0.name, text: $0.text) }, note: note)
+    }
+}
+
 struct TraceSummary: Codable, Hashable, Sendable {
     var totalSteps: Int?
     var turnStatus: String?
@@ -1098,7 +1133,7 @@ struct TopicChatSettings: Codable, Equatable, Sendable {
 /// `devices` is nil when Rome could not read the device list in time; it
 /// already leaves out devices with no folders, such as phones.
 struct ChatLocations: Decodable, Equatable, Sendable {
-    struct Project: Decodable, Equatable, Sendable {
+    struct Project: Decodable, Equatable, Hashable, Sendable {
         var name: String
         var displayName: String?
         var label: String { displayName ?? name }
@@ -1108,7 +1143,7 @@ struct ChatLocations: Decodable, Equatable, Sendable {
         var projects: [Project]
     }
 
-    struct Device: Decodable, Equatable, Identifiable, Sendable {
+    struct Device: Decodable, Equatable, Hashable, Identifiable, Sendable {
         var id: String
         var name: String
         var platform: String?
@@ -1132,6 +1167,11 @@ struct DeviceFolderListing: Decodable, Equatable, Sendable {
     struct Entry: Decodable, Equatable, Sendable {
         var name: String
         var type: String
+        /// Set when the request asked for hidden entries. An older instance
+        /// sends none and keeps them, so a dot name counts as hidden then.
+        var hidden: Bool?
+
+        var isHidden: Bool { hidden ?? name.hasPrefix(".") }
     }
 
     /// Real path, symlinks resolved.
@@ -1144,5 +1184,15 @@ struct DeviceFolderListing: Decodable, Equatable, Sendable {
     /// The folders in it, in name order.
     var folders: [String] {
         entries.filter { $0.type == "dir" }.map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// The folders a search shows, in name order: with no search, the ones
+    /// not hidden; with one, every folder whose name matches, hidden or not.
+    func folders(matching query: String) -> [String] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return entries
+            .filter { $0.type == "dir" && (query.isEmpty ? !$0.isHidden : $0.name.localizedCaseInsensitiveContains(query)) }
+            .map(\.name)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }

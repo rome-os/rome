@@ -41,7 +41,12 @@ protocol RomeBackend: AnyObject, Sendable {
     /// The projects and computers a working folder can be picked from.
     func chatLocations() async throws -> ChatLocations
     /// One folder on a computer; nil `path` is the device's own start.
+    /// Hidden entries come marked, for a search to find.
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing
+    /// Creates a Rome Cloud project, as the web's "Create project" does.
+    func createProject(name: String) async throws -> ChatLocations.Project
+    /// Creates one folder, `name` inside `parent`, on a computer. Returns its real path.
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String
     func renameChat(_ id: String, to name: String) async throws
     /// Pins or unpins a topic chat, which keeps it atop the drawer's list.
     func pinChat(_ id: String, pinned: Bool) async throws
@@ -70,6 +75,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn
     /// A send that replies to a message (`replyToMessageId`).
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn
+    /// Sends with the guardian's comments on text selected in the chat; a
+    /// message of comments alone needs no text.
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn
     /// A file in the chats' project folder, by its `/projects/…` path without the slash.
     func asset(path: String) async throws -> Data
     /// The same file shrunk to `width` (600 or 900) by an instance that can, and
@@ -277,8 +285,20 @@ final class LiveBackend: RomeBackend {
 
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing {
         // Strictly encoded: a `+` in a folder name must not reach the server as a space.
-        let data = try await client.getData("/devices/\(escape(deviceId))/files", query: path.map { [URLQueryItem(name: "path", value: $0)] } ?? [])
+        let query = (path.map { [URLQueryItem(name: "path", value: $0)] } ?? []) + [URLQueryItem(name: "includeHidden", value: "1")]
+        let data = try await client.getData("/devices/\(escape(deviceId))/files", query: query)
         do { return try JSONDecoder().decode(DeviceFolderListing.self, from: data) } catch { throw APIError.decoding }
+    }
+
+    func createProject(name: String) async throws -> ChatLocations.Project {
+        let data = try await client.post("/chat/projects", json: .object(["name": .string(name)]))
+        do { return try JSONDecoder().decode(ChatLocations.Project.self, from: data) } catch { throw APIError.decoding }
+    }
+
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String {
+        struct Created: Decodable { var path: String }
+        let data = try await client.post("/devices/\(escape(deviceId))/folders", json: .object(["parent": .string(parent), "name": .string(name)]))
+        do { return try JSONDecoder().decode(Created.self, from: data).path } catch { throw APIError.decoding }
     }
 
     func renameChat(_ id: String, to name: String) async throws {
@@ -352,8 +372,13 @@ final class LiveBackend: RomeBackend {
     }
 
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
+        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: reply, comments: [])
+    }
+
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn {
         var body: [String: JSONValue] = ["text": .string(text), "inputId": .string(inputId), "priority": .string(priority.rawValue)]
         if let reply { body.merge(reply.body) { _, new in new } }
+        if !comments.isEmpty { body["comments"] = .array(comments.map(\.request)) }
         if !files.isEmpty {
             body["files"] = .array(files.map { .object(["name": .string($0.name), "mimeType": .string($0.mimeType), "dataBase64": .string($0.dataBase64)]) })
         }
@@ -788,8 +813,14 @@ extension RomeBackend {
     func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings { throw APIError.notFound }
     func chatLocations() async throws -> ChatLocations { throw APIError.notFound }
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing { throw APIError.notFound }
+    func createProject(name: String) async throws -> ChatLocations.Project { throw APIError.notFound }
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String { throw APIError.notFound }
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)
+    }
+    /// Stand-ins take the comments with the reply's send.
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn {
+        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: reply)
     }
     func routines() async throws -> [RoutineRef] { throw APIError.notFound }
     func createRoutine(_ body: JSONValue) async throws -> RoutineRef { throw APIError.notFound }

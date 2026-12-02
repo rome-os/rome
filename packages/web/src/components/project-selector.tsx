@@ -20,7 +20,8 @@ import {
   tildePath,
   type DraftDeviceFolder,
 } from "@/lib/device-folder";
-import type { DeviceFilesErrorCode } from "@rome/api-types/devices";
+import type { DeviceFilesErrorCode, DeviceFolderCreateErrorCode } from "@rome/api-types/devices";
+import { ChatApiError, createDeviceFolder } from "@/lib/chat-api";
 import { useDeviceFolderBrowser, type PickerDevice } from "./use-device-folder-browser";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { desktopFolderPicker } from "@/lib/electron-shell";
@@ -71,6 +72,13 @@ interface ProjectSelectorProps {
    * only through `menuOpen`, next to whatever the anchor is placed beside.
    */
   hideTrigger?: boolean;
+  /**
+   * Set it when the selector sits in a dialog. The dialog's scroll lock cancels
+   * every wheel and touch scroll outside the dialog's own DOM, and the popover
+   * is portalled out of it, so its lists cannot scroll. A modal popover takes
+   * the lock over while it is open.
+   */
+  modal?: boolean;
   /** Cloud's devices, or null when Rome could not read them. Empty keeps one level. */
   devices?: PickerDevice[] | null;
   /** The draft's device folder. It excludes a project: the draft holds one or the other. */
@@ -105,6 +113,7 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
     connectOnCreate = false,
     setConnectOnCreate = noop,
     hideTrigger = false,
+    modal = false,
     onToggleMenu,
     onPickProject,
     onCreateProject,
@@ -140,11 +149,58 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
       : t("project.searchPlaceholder");
   const folderLabel = deviceFolder ? deviceFolderLabel(deviceFolder) : null;
   const query = searchQuery.trim().toLowerCase();
+  // Hidden folders (a dot name) show only when a search matches them.
   const folderEntries = (browse?.folder?.entries ?? []).filter(
     (entry) =>
       (entry.type === "dir" || entry.type === "symlink") &&
-      (!query || entry.name.toLowerCase().includes(query)),
+      (query ? entry.name.toLowerCase().includes(query) : !entry.hidden),
   );
+  // The "New folder" form in browse mode, for the folder the menu shows.
+  const [newFolder, setNewFolder] = useState<{
+    name: string;
+    saving: boolean;
+    error: string | null;
+  } | null>(null);
+  // The folder on screen, null while another one loads: the browser keeps
+  // showing the old folder until the next one answers.
+  const browsedFolder =
+    menuOpen && browse?.folder && !browse.loading
+      ? `${browse.device.id}:${browse.folder.path}`
+      : null;
+  // For a create that answers after the guardian moved on.
+  const browsedFolderRef = useRef(browsedFolder);
+  browsedFolderRef.current = browsedFolder;
+  // Moving anywhere, or closing the menu, drops a half-typed name.
+  useEffect(() => {
+    setNewFolder(null);
+  }, [browsedFolder]);
+  const createFolder = async () => {
+    const name = newFolder?.name.trim();
+    if (!browse?.folder || !newFolder || !name || newFolder.saving) return;
+    const from = browsedFolderRef.current;
+    setNewFolder({ ...newFolder, saving: true, error: null });
+    try {
+      const path = await createDeviceFolder(browse.device.id, browse.folder.path, name);
+      // Gone elsewhere meanwhile: the folder exists, but the menu stays where it is.
+      if (browsedFolderRef.current !== from) return;
+      // Opening the new folder replaces the form: it is the one to use next.
+      setNewFolder(null);
+      setSearchQuery("");
+      void browser.open(browse.device, path);
+    } catch (error) {
+      if (browsedFolderRef.current !== from) return;
+      const code = error instanceof ChatApiError ? error.message : "";
+      setNewFolder((current) =>
+        current
+          ? {
+              ...current,
+              saving: false,
+              error: t(`project.devices.newFolderErrors.${newFolderError(code)}`),
+            }
+          : current,
+      );
+    }
+  };
   const browseHome = browse ? browser.homeOf(browse.device.id) : null;
   const browseStatus = !browse
     ? null
@@ -222,6 +278,7 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
     <div ref={ref} className="shrink-0">
       <Popover
         open={menuOpen && !disabled}
+        modal={modal}
         onOpenChange={(next) => {
           if (disabled) return;
           if (next !== menuOpen) onToggleMenu();
@@ -469,8 +526,56 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
               the new-project field needs for editing and submit. */}
           {atRoot || (!browse && !onCreateProject) ? null : (
             <div className="border-t border-border-subtle p-1">
-              {browse ? (
-                <div className="flex px-1 py-1">
+              {browse && newFolder ? (
+                <div className="px-1 py-1">
+                  <div className="flex gap-2">
+                    <Input
+                      autoFocus
+                      value={newFolder.name}
+                      aria-label={t("project.devices.newFolderPlaceholder")}
+                      onChange={(event) =>
+                        setNewFolder({ ...newFolder, name: event.target.value, error: null })
+                      }
+                      onKeyDown={(event) => {
+                        if (isImeCompositionEvent(event)) return;
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          setNewFolder(null);
+                          return;
+                        }
+                        if (shouldSubmitOnEnter(event)) {
+                          event.preventDefault();
+                          void createFolder();
+                        }
+                      }}
+                      placeholder={t("project.devices.newFolderPlaceholder")}
+                      className="min-w-0 flex-1"
+                    />
+                    <Button
+                      type="button"
+                      disabled={newFolder.saving || !newFolder.name.trim()}
+                      onClick={() => void createFolder()}
+                    >
+                      {t("project.devices.createFolder")}
+                    </Button>
+                  </div>
+                  {newFolder.error ? (
+                    <p role="alert" className="mt-2 px-1 text-aux text-destructive-fg">
+                      {newFolder.error}
+                    </p>
+                  ) : null}
+                </div>
+              ) : browse ? (
+                <div className="flex gap-2 px-1 py-1">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!browse.folder || Boolean(browse.error) || browse.loading}
+                    onClick={() => setNewFolder({ name: "", saving: false, error: null })}
+                  >
+                    <FolderPlus data-icon="inline-start" aria-hidden />
+                    {t("project.devices.newFolder")}
+                  </Button>
                   <Button
                     type="button"
                     className="min-w-0 flex-1"
@@ -554,6 +659,21 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
     </div>
   );
 });
+
+const newFolderErrors = new Set<string>([
+  "already_exists",
+  "invalid_name",
+  "upgrade_required",
+  "offline",
+  "not_found",
+  "not_a_directory",
+  "permission_denied",
+] satisfies DeviceFolderCreateErrorCode[]);
+
+/** The error code a failed new folder names, or `unavailable`. */
+function newFolderError(code: string): DeviceFolderCreateErrorCode {
+  return newFolderErrors.has(code) ? (code as DeviceFolderCreateErrorCode) : "unavailable";
+}
 
 interface DeviceFolderListProps {
   t: TFunction;

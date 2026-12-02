@@ -130,13 +130,15 @@ struct UserBubble: View {
     var quote: MessagePart.ReplyQuote? = nil
     /// The quote's tap: it goes to the original; nil leaves it plain.
     var onQuote: (() -> Void)? = nil
+    /// The comments on selected text the message carries, at the top of its bubble.
+    var comments: [MessagePart.CommentPart] = []
     @Environment(\.rowTinted) private var tinted
     @Environment(\.textSelection) private var selection
     @Environment(\.transcriptRowID) private var rowID
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The message has a bubble under its photos: text, or a quote drawn in it.
-    private var hasBubble: Bool { !Self.badgeOnPhotos(text: text, quoteInBubble: quote != nil) }
+    private var hasBubble: Bool { !Self.badgeOnPhotos(text: text, quoteInBubble: quote != nil || !comments.isEmpty) }
 
     /// Where the mark sits: on the text bubble when there is one, and on the
     /// photos' corner only for photos sent alone.
@@ -169,25 +171,16 @@ struct UserBubble: View {
                     }
                     if hasBubble {
                         Group {
-                            if !text.isEmpty {
-                                Text(text)
-                                    .romeFont(16)
-                                    .lineSpacing(5)
-                                    .foregroundStyle(.white)
-                                    // Select mode lays a text view over it that
-                                    // selects it but draws none of it, so the
-                                    // text never moves as select mode starts or ends.
-                                    .overlay(alignment: .topLeading) {
-                                        if selection?.isSelecting(row: rowID, text: text) == true {
-                                            SelectableTextView(
-                                                text: SelectableText.invisible(SelectableText.plain(text, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
-                                                start: SelectionStart(point: selection?.target?.point, first: true), tint: .white)
-                                        }
-                                    }
-                                    .fillsWidthWhenWrapped()
+                            if !comments.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    SentComments(comments: comments)
+                                    if !text.isEmpty { textBody }
+                                }
+                            } else if !text.isEmpty {
+                                textBody
                             }
                         }
-                            .quotedAbove(quote, tone: .sent, hasContent: !text.isEmpty, onTap: onQuote)
+                            .quotedAbove(quote, tone: .sent, hasContent: !text.isEmpty || !comments.isEmpty, onTap: onQuote)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .background(Palette.primary, in: RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous))
@@ -206,6 +199,25 @@ struct UserBubble: View {
         .padding(.leading, 56)
         .animation(.easeOut(duration: 0.2), value: pending)
         .animation(.easeOut(duration: 0.15), value: mark)
+    }
+
+    /// The message's text, white on the bubble.
+    private var textBody: some View {
+        Text(text)
+            .romeFont(16)
+            .lineSpacing(5)
+            .foregroundStyle(.white)
+            // Select mode lays a text view over it that
+            // selects it but draws none of it, so the
+            // text never moves as select mode starts or ends.
+            .overlay(alignment: .topLeading) {
+                if selection?.isSelecting(row: rowID, text: text) == true {
+                    SelectableTextView(
+                        text: SelectableText.invisible(SelectableText.plain(text, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
+                        start: SelectionStart(point: selection?.target?.point, first: true), tint: .white)
+                }
+            }
+            .fillsWidthWhenWrapped()
     }
 }
 

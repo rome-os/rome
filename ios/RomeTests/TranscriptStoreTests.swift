@@ -354,6 +354,14 @@ final class FakeBackend: RomeBackend {
 
     /// The reply each send named, in order.
     var sentReplies: [ReplyTarget?] = []
+    /// The comments each send carried, in order.
+    var sentComments: [[CommentDraft]] = []
+
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn {
+        sentComments.append(comments)
+        return try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: reply)
+    }
+
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         sentReplies.append(reply)
         return try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)
