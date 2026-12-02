@@ -63,7 +63,9 @@ struct NewTopicFolderRow: View {
 
     var body: some View {
         let folders = workspace.newTopicFolders
-        Group {
+        // A stack, not a Group: a Group with nothing in it runs no `.task`,
+        // so the places would never be read.
+        VStack(alignment: .leading, spacing: 0) {
             if locations?.hasPlaces == true || !folders.isEmpty {
                 LeadingFlow(spacing: 8) {
                     ForEach(folders) { folder in
