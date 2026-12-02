@@ -315,6 +315,29 @@ describe("writes that fail or come late", () => {
     expect(loadChatDraft("chat-a")).toMatchObject({ text: "the words", uploads: [] });
   });
 
+  it("keeps the stored parts a composer mounting during a slow first read leaves empty", async () => {
+    const file = new File(["x"], "plan.txt");
+    save("chat-a", {
+      text: "stored words",
+      reply,
+      comments: [comment],
+      uploads: [{ id: "u1", file }],
+    });
+
+    await reloadChatDraftsForTests(() => {
+      // What a composer saves as it mounts with nothing loaded yet, then a keystroke.
+      save("chat-a", { uploads: [], comments: [], reply: null, skill: null });
+      save("chat-a", { text: "typed while it read" });
+    });
+
+    expect(loadChatDraft("chat-a")).toMatchObject({
+      text: "typed while it read",
+      reply,
+      comments: [comment],
+      uploads: [{ id: "u1" }],
+    });
+  });
+
   it("lays edits made during a slow first read over what it finds", async () => {
     save("chat-a", { text: "stored words", reply });
 

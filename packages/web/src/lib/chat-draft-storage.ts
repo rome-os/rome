@@ -216,8 +216,17 @@ let writes: Promise<unknown> = Promise.resolve();
 const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(DB_NAME);
 channel?.addEventListener("message", (event: MessageEvent<{ keys?: string[] | "all" }>) => {
   const keys = event.data?.keys;
-  if (keys) writes = writes.then(() => refresh(keys)).catch(() => {});
+  if (!keys) return;
+  // This tab's edits counted as the news arrives: any later one is newer.
+  const seen = new Map(
+    (keys === "all" ? [...drafts.keys()] : keys).map((key) => [key, edits.get(key) ?? 0]),
+  );
+  writes = writes.then(() => refresh(keys, seen)).catch(() => {});
 });
+
+function same(a: unknown, b: unknown): boolean {
+  return a === b || (Array.isArray(a) && Array.isArray(b) && a.length === 0 && b.length === 0);
+}
 
 function isEmpty(draft: ChatDraft): boolean {
   return (
@@ -441,12 +450,18 @@ export function saveChatDraft(key: string, patch: Partial<ChatDraft>, authEpoch:
   checkEpoch();
   if (authEpoch === null || authEpoch !== memoryEpoch) return;
   const current = drafts.get(key)?.draft ?? EMPTY;
-  const changed = (Object.keys(patch) as (keyof ChatDraft)[]).some(
-    (field) => patch[field] !== undefined && patch[field] !== current[field],
+  // A field set to what it holds, such as an empty list a composer saves as it
+  // mounts, is no edit.
+  const changed = (Object.keys(patch) as (keyof ChatDraft)[]).filter(
+    (field) => patch[field] !== undefined && !same(patch[field], current[field]),
   );
-  if (!changed) return;
+  if (changed.length === 0) return;
   edits.set(key, (edits.get(key) ?? 0) + 1);
-  if (!loaded) editedBeforeLoad.set(key, { ...editedBeforeLoad.get(key), ...patch });
+  if (!loaded)
+    editedBeforeLoad.set(key, {
+      ...editedBeforeLoad.get(key),
+      ...Object.fromEntries(changed.map((field) => [field, patch[field]])),
+    });
   const next = { ...current };
   for (const field of Object.keys(patch) as (keyof ChatDraft)[]) {
     if (patch[field] !== undefined) Object.assign(next, { [field]: patch[field] });
@@ -683,11 +698,10 @@ async function readStored(opened: IDBDatabase, epoch: string): Promise<Map<strin
 }
 
 /** Reads the drafts another tab changed, so this tab neither shows nor writes back a stale one. */
-async function refresh(keys: string[] | "all") {
+async function refresh(keys: string[] | "all", editsBefore: Map<string, number>) {
   if (!loaded || !checkEpoch() || memoryEpoch === null) return;
   const epoch = memoryEpoch;
   const changed = keys === "all" ? [...drafts.keys()] : keys;
-  const editsBefore = new Map(changed.map((key) => [key, edits.get(key) ?? 0]));
   const opened = await openDb();
   if (!opened) return;
   const tx = opened.transaction([DRAFTS, FILES], "readonly");
