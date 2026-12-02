@@ -113,6 +113,21 @@ function requireString(args: Record<string, unknown>, field: string): string {
   return value.trim();
 }
 
+/**
+ * A chat name from `field`, refused when longer than a chat name may be, so
+ * chat_start and chat_update hold the same rule as every other rename.
+ */
+function requireChatName(args: Record<string, unknown>, field: string): string {
+  const name = requireString(args, field);
+  const length = conversationTitleLength(name);
+  if (length > CONVERSATION_TITLE_MAX_LENGTH) {
+    throw new Error(
+      `${field} is too long: ${length} characters, at most ${CONVERSATION_TITLE_MAX_LENGTH}. Use a shorter ${field}.`,
+    );
+  }
+  return name;
+}
+
 function optionalString(args: Record<string, unknown>, field: string): string | undefined {
   const value = args[field];
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -1241,7 +1256,7 @@ export async function buildConciergeTools(
         properties: {
           title: {
             type: "string",
-            description: "A short name for the chat, which is the task's name.",
+            description: `A short name for the chat, which is the task's name: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters. A longer one is refused before anything starts.`,
           },
           brief: {
             type: "string",
@@ -1301,7 +1316,8 @@ export async function buildConciergeTools(
           // who it acts for.
           const actor = context.getTurnActor?.();
           currentTurn();
-          const title = requireString(args, "title");
+          // Checked before anything starts, so a refusal leaves nothing behind.
+          const title = requireChatName(args, "title");
           const brief = requireString(args, "brief");
           const requestedSkill = optionalString(args, "skill");
           const skill = requestedSkill ? service.deps.skillCatalog.find(requestedSkill) : undefined;
@@ -1376,10 +1392,6 @@ export async function buildConciergeTools(
           // that is sent. The task already runs, so a failure here must not read
           // as a failed start that the agent retries.
           const nameChat = async () => {
-            if (conversationTitleLength(title) > CONVERSATION_TITLE_MAX_LENGTH) {
-              log.warn("task chat title too long to name the chat", { chatId });
-              return;
-            }
             await webchatRepo.updateSessionName(chatId, title).catch((error: unknown) =>
               log.warn("failed to name a task chat", {
                 chatId,
@@ -1594,7 +1606,10 @@ export async function buildConciergeTools(
         required: ["chatId"],
         properties: {
           chatId: { type: "string" },
-          name: { type: "string", description: "A few words naming the task." },
+          name: {
+            type: "string",
+            description: `A few words naming the task: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters. A longer one is refused and changes nothing.`,
+          },
           note: {
             type: ["string", "null"],
             description:
@@ -1612,12 +1627,7 @@ export async function buildConciergeTools(
         runTool("chat_update", input, async (args) => {
           const chatId = requireString(args, "chatId");
           await requireOwnTaskChat(chatId);
-          const name = args.name === undefined ? undefined : requireString(args, "name");
-          if (name !== undefined && conversationTitleLength(name) > CONVERSATION_TITLE_MAX_LENGTH) {
-            throw new Error(
-              `name is too long: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters`,
-            );
-          }
+          const name = args.name === undefined ? undefined : requireChatName(args, "name");
           let note: string | null | undefined;
           if (args.note !== undefined) {
             if (args.note !== null && typeof args.note !== "string") {
