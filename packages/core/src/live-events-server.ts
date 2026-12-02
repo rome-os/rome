@@ -13,8 +13,8 @@
 // counts as watched for the person signed in on it (`PhoneWatching`), which
 // holds back the Concierge's push there. Its data subscriptions never count.
 // A dashboard's `activity` frames count its person as active or away
-// (`DashboardActivity`): while one is active, none of that person's
-// Concierge pushes goes out.
+// (`DashboardActivity`): while one counts, none of that person's Concierge
+// pushes goes out. One that says `away` counts for a short grace more.
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
@@ -34,7 +34,7 @@ import type { DrizzleDb } from "./db/index.js";
 import type { DashboardAllowList, TeamActor } from "./access/team.js";
 import type { LiveEventEmit } from "./lib/live-event.js";
 import type { PhoneWatching } from "./lib/phone-watching.js";
-import type { DashboardActivity } from "./lib/dashboard-activity.js";
+import type { DashboardActivity, DashboardClient } from "./lib/dashboard-activity.js";
 import { gateUpgrade } from "./access/ws-guardian-gate.js";
 import { rejectUpgrade } from "./lib/ws-upgrade.js";
 import { createLogger } from "./logger.js";
@@ -101,6 +101,14 @@ function isPhone(req: IncomingMessage): boolean {
   return req.headers[LIVE_EVENTS_CLIENT_HEADER] === PHONE_CLIENT;
 }
 
+/**
+ * Which kind of client a dashboard socket comes from, for push logs only: the
+ * Rome desktop app is Electron, whose user agent names it.
+ */
+function dashboardClient(req: IncomingMessage): DashboardClient {
+  return /\bElectron\//.test(req.headers["user-agent"] ?? "") ? "desktop app" : "browser";
+}
+
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -124,7 +132,9 @@ export function attachLiveEventsServer(
     void gateUpgrade(req, socket, db, dashboardAccess)
       .then((actor) => {
         if (!actor || socket.destroyed) return;
-        wss.handleUpgrade(req, socket, head, (ws) => serve(ws, actor, isPhone(req)));
+        wss.handleUpgrade(req, socket, head, (ws) =>
+          serve(ws, actor, isPhone(req), dashboardClient(req)),
+        );
       })
       .catch((err) => {
         log.error("live events upgrade failed", { error: errorMessage(err) });
@@ -133,7 +143,7 @@ export function attachLiveEventsServer(
   };
   httpServer.on("upgrade", onUpgrade);
 
-  function serve(ws: WebSocket, actor: TeamActor, phone: boolean): void {
+  function serve(ws: WebSocket, actor: TeamActor, phone: boolean, client: DashboardClient): void {
     // An entry exists from the subscribe message on. `unsubscribe` stays null
     // while the topic check is pending, and the identity check after it drops
     // a result whose topic was unsubscribed (or resubscribed) meanwhile.
@@ -155,7 +165,7 @@ export function attachLiveEventsServer(
     const owner = actor.kind === "guardian" ? "guardian" : `visitor:${actor.accountId}`;
     // A dashboard holds back only its own person's pushes; a phone's
     // activity frames count for nothing.
-    const activity = phone ? undefined : dashboardActivity?.open(owner);
+    const activity = phone ? undefined : dashboardActivity?.open(owner, client);
     // How to subscribe to `topic`, or null when it names a chat that is not there.
     const found = async (topic: Topic): Promise<((emit: LiveEventEmit) => Unsubscribe) | null> => {
       if (topic.kind === "chat.tasks") return sources.chatTasks(topic.sessionId);

@@ -435,16 +435,37 @@ describe("live events WebSocket", () => {
     expect(phoneWatching.isWatching("guardian", "sess-a")).toBe(false);
   });
 
-  it("counts the guardian's dashboard as active from its signal until it says away", async () => {
+  it("counts the guardian's dashboard as active from its signal, and notes when it says away", async () => {
     const web = await connect();
+    expect(dashboardActivity.isActive("guardian")).toBe(false);
     web.send({ type: "activity", state: "active" });
     // Frames run in order, so this ack means the signal before it is counted.
     await web.subscribe("chat.status");
     expect(dashboardActivity.isActive("guardian")).toBe(true);
     web.send({ type: "activity", state: "away" });
     await web.subscribe("apps.catalog");
-    expect(dashboardActivity.isActive("guardian")).toBe(false);
+    // Away starts the grace; DashboardActivity's own tests cover its end.
+    const [seen] = dashboardActivity.seen().get("guardian") ?? [];
+    expect(seen).toMatchObject({ client: "browser", counts: true });
+    expect(seen?.awayAgoS).not.toBeNull();
     expect(web.messages.some((m) => m.type === "error")).toBe(false);
+  });
+
+  it("tells the desktop app's dashboard from a browser's by its user agent", async () => {
+    await connect({
+      "user-agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Rome/1.2.1 Chrome/142.0.0.0 Electron/39.0.0 Safari/537.36",
+    });
+    await connect({
+      "user-agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+    });
+    await rs.waitFor(() => expect(dashboardActivity.seen().get("guardian")).toHaveLength(2));
+    const clients = dashboardActivity
+      .seen()
+      .get("guardian")
+      ?.map((seen) => seen.client);
+    expect(clients?.sort()).toEqual(["browser", "desktop app"]);
   });
 
   it("stops counting the guardian's dashboard once its socket closes", async () => {

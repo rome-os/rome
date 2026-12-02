@@ -1,5 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { SendOutcome, SystemNotifyContent } from "../instance/notify-client.js";
+import type { DashboardSeen } from "../lib/dashboard-activity.js";
 
 const logged = rs.fn();
 rs.mock("../logger.js", () => ({
@@ -22,6 +23,8 @@ function pushWith(
     language?: string | null;
     watching?: (owner: string, chatId: string) => boolean;
     dashboardActive?: (owner: string) => boolean;
+    /** The owner's dashboards outright, in place of the one `dashboardActive` makes. */
+    dashboards?: (owner: string) => DashboardSeen[];
     ownerOf?: (chatId: string) => Promise<string | null>;
   } = {},
 ) {
@@ -42,8 +45,21 @@ function pushWith(
     language: async () => options.language ?? null,
     watchersOf: (chatId) =>
       new Set([GUARDIAN, VISITOR].filter((owner) => options.watching?.(owner, chatId))),
-    activeOwners: () =>
-      new Set([GUARDIAN, VISITOR].filter((owner) => options.dashboardActive?.(owner))),
+    dashboards: () =>
+      new Map(
+        [GUARDIAN, VISITOR].map((owner) => [
+          owner,
+          options.dashboards?.(owner) ?? [
+            {
+              client: "browser" as const,
+              activeAgoS: 5,
+              awayAgoS: null,
+              counts: options.dashboardActive?.(owner) ?? false,
+              countsForS: options.dashboardActive?.(owner) ? 55 : 0,
+            },
+          ],
+        ]),
+      ),
     now: () => now,
     setTimer: (fn, ms) => timers.push({ at: now + ms, fn }),
   });
@@ -124,6 +140,7 @@ describe("ConciergePush", () => {
 
   it("merges messages within 15 s of the chat's last push into one push showing the latest", async () => {
     const { push, sent, advance } = pushWith();
+    logged.mockClear();
     push.said({ turnId: "t1", chatId: "c", ownWords: "On it", level: "active" });
     await settle();
     await advance(5_000);
@@ -137,6 +154,12 @@ describe("ConciergePush", () => {
     expect(sent).toHaveLength(2);
     await advance(1);
     expect(sent.map((content) => content.body)).toEqual(["On it", "Elsewhere", "Here they are"]);
+    // The message that gave way says so in the log.
+    expect(logged).toHaveBeenCalledWith("concierge push merged into a later one", {
+      turnId: "t1",
+      chatId: "c",
+      reason: "merged",
+    });
   });
 
   it("rings only when the chat's last push is more than 2 minutes old, and keeps a passive level passive", async () => {
@@ -252,6 +275,10 @@ describe("ConciergePush", () => {
     expect(logged).toHaveBeenCalledWith("concierge push held back: a dashboard is active", {
       turnId: "t1",
       chatId: "a",
+      reason: "dashboard active",
+      dashboards: [
+        { client: "browser", activeAgoS: 5, awayAgoS: null, counts: true, countsForS: 55 },
+      ],
     });
     expect(JSON.stringify(logged.mock.calls)).not.toContain("reply");
     // Nothing held back pushes once the dashboard goes idle; the next message does.
@@ -261,6 +288,108 @@ describe("ConciergePush", () => {
     push.said({ turnId: "t4", chatId: "a", ownWords: "later", level: "active" });
     await settle();
     expect(sent.at(-1)).toEqual({ body: "later", level: "active", chatId: "a" });
+    // A push that goes out logs why, with the person's dashboards as they stood.
+    expect(logged).toHaveBeenCalledWith("concierge push", {
+      turnId: "t4",
+      chatId: "a",
+      level: "active",
+      recipient: "guardian",
+      outcome: "ok",
+      reason: "no hold",
+      dashboards: [
+        { client: "browser", activeAgoS: 5, awayAgoS: null, counts: false, countsForS: 0 },
+      ],
+    });
+  });
+
+  describe("while the person's dashboard is only in its away grace", () => {
+    /** A dashboard left `awayS` ago, still counting `forS` more, or back when `back` says so. */
+    function graceWith(state: { back: boolean; ended: boolean }) {
+      return (owner: string): DashboardSeen[] =>
+        owner !== GUARDIAN
+          ? []
+          : [
+              state.back
+                ? {
+                    client: "desktop app",
+                    activeAgoS: 0,
+                    awayAgoS: null,
+                    counts: true,
+                    countsForS: 60,
+                  }
+                : state.ended
+                  ? {
+                      client: "desktop app",
+                      activeAgoS: 40,
+                      awayAgoS: 30,
+                      counts: false,
+                      countsForS: 0,
+                    }
+                  : {
+                      client: "desktop app",
+                      activeAgoS: 12,
+                      awayAgoS: 2,
+                      counts: true,
+                      countsForS: 28,
+                    },
+            ];
+    }
+
+    it("waits the grace out and pushes when the person has not come back", async () => {
+      const state = { back: false, ended: false };
+      const { push, sent, advance } = pushWith({ dashboards: graceWith(state) });
+      logged.mockClear();
+      push.said({ turnId: "t1", chatId: "a", ownWords: "reply", level: "active" });
+      await settle();
+      expect(sent).toHaveLength(0);
+      expect(logged).toHaveBeenCalledWith(
+        "concierge push waiting out a dashboard's away grace",
+        expect.objectContaining({ turnId: "t1", reason: "away grace" }),
+      );
+      state.ended = true;
+      await advance(28_000 + 99);
+      expect(sent).toHaveLength(0);
+      await advance(1);
+      expect(sent).toEqual([{ body: "reply", level: "active", chatId: "a" }]);
+    });
+
+    it("drops a message said in quiet hours even when they end within the grace", async () => {
+      const state = { back: false, ended: false };
+      let quiet = true;
+      const { push, sent, advance } = pushWith({
+        dashboards: graceWith(state),
+        quietUntil: () => (quiet ? 1 : null),
+      });
+      push.said({ turnId: "t1", chatId: "a", ownWords: "reply", level: "active" });
+      await settle();
+      quiet = false;
+      state.ended = true;
+      await advance(28_100);
+      expect(sent).toHaveLength(0);
+    });
+
+    it("drops the message once the grace ends when the person came back", async () => {
+      const state = { back: false, ended: false };
+      const { push, sent, advance } = pushWith({ dashboards: graceWith(state) });
+      push.said({ turnId: "t1", chatId: "a", ownWords: "reply", level: "active" });
+      await settle();
+      state.back = true;
+      await advance(28_100);
+      expect(sent).toHaveLength(0);
+    });
+
+    it("lets a newer message replace one still waiting", async () => {
+      const state = { back: false, ended: false };
+      const { push, sent, advance } = pushWith({ dashboards: graceWith(state) });
+      push.said({ turnId: "t1", chatId: "a", ownWords: "first", level: "active" });
+      await advance(10_000);
+      push.said({ turnId: "t2", chatId: "a", ownWords: "second", level: "active" });
+      state.ended = true;
+      await advance(18_100);
+      expect(sent).toHaveLength(0);
+      await advance(10_000);
+      expect(sent.map((content) => content.body)).toEqual(["second"]);
+    });
   });
 
   it("drops a message held when said, even when the hold clears before its window ends", async () => {
