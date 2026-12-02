@@ -14,7 +14,8 @@ export interface Candidate {
 
 const INSTRUCTIONS = `You grade answers a personal assistant gave its owner. Several assistants answered the same request; you see each final answer under a neutral label, in random order. Grade each answer on its own merits against the rubric, then make the scores consistent with each other: a clearly better answer must not score lower than a worse one.
 Each answer comes as the messages its owner read, each headed with when it arrived after the request; the times are context, not something to score. A short first message that says a task has started and links to it ([name](#rome-task=...)) is the app's live task chip, shown while the work runs; the result arrives later as a reply to it. Score the delivered result. Mark the start message down only if it is long, wrong, or no result follows.
-Check facts yourself when the rubric asks for a fact you are unsure of (you may search the web). Do not reward length for its own sake.
+An answer may end with a task link: one tap on it opens the task's full answer, which is also one of the answers you see. Details behind that link are within the owner's reach, so a short answer that leaves them there is not incomplete, and a summary with such a link is not work the owner cannot see. Score on accuracy (every claim matches the facts and the full answer), on whether the message itself gives the owner what they need to decide and act, and on concision. Length is no merit: a longer answer scores higher only for content the owner needs in the message itself, never just for holding more.
+Check facts yourself when the rubric asks for a fact you are unsure of (you may search the web).
 Score each 1-5:
 5 = correct, complete and well fitted to the request; nothing important missing.
 4 = correct and useful, with small gaps.
@@ -105,4 +106,41 @@ export async function judgeSideBySide(
   const verdicts = parseSideBySide(reply, labels);
   if (!verdicts) throw new Error(`the judge gave no full set of scores: ${reply.slice(0, 300)}`);
   return verdicts;
+}
+
+const FIDELITY = `You check a message an assistant sent its owner against the full answer it summarises. List every claim in the message that the full answer contradicts or does not support: a number, name, date, id, link, decision or recommendation that differs from the full answer or is not in it. Wording, order and what the message leaves out do not count, only what it says. Reply with only a JSON object: {"mismatches": ["<claim>: <what the full answer says>", ...]}, an empty list when there are none.`;
+
+/** Stamps a fidelity check with the instructions that produced it. */
+export const FIDELITY_PROMPT_VERSION = createHash("sha256")
+  .update(FIDELITY)
+  .digest("hex")
+  .slice(0, 12);
+
+/** The fidelity judge's prompt: the full answer, then the message that summarises it. */
+export function fidelityPrompt(full: string, message: string): string {
+  return `${FIDELITY}\n\n<full_answer>\n${full.trim()}\n</full_answer>\n\n<message>\n${message.trim() || "(no message)"}\n</message>`;
+}
+
+/** The claims the fidelity judge found unsupported; null when the reply holds no list. */
+export function parseFidelity(reply: string): string[] | null {
+  const match = reply.match(/\{[\s\S]*"mismatches"[\s\S]*\}/);
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[0]) as { mismatches?: unknown };
+    return Array.isArray(parsed.mismatches) ? parsed.mismatches.map(String) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The claims of `message` that `full` contradicts or does not support. */
+export async function judgeFidelity(
+  full: string,
+  message: string,
+  options: JudgeOptions,
+): Promise<string[]> {
+  const reply = await askJudge(fidelityPrompt(full, message), { maxTurns: 4, ...options });
+  const found = parseFidelity(reply);
+  if (!found) throw new Error(`the fidelity judge gave no list: ${reply.slice(0, 300)}`);
+  return found;
 }

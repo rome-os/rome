@@ -2,7 +2,9 @@ import { describe, expect, it } from "@rstest/core";
 import { fillProject, hiddenTotal, neutralProject, parseTap } from "./compare-code.js";
 import {
   JUDGE_PROMPT_VERSION,
+  fidelityPrompt,
   messagesText,
+  parseFidelity,
   parseSideBySide,
   shuffled,
   sideBySidePrompt,
@@ -102,6 +104,23 @@ describe("compare judge", () => {
     expect(
       parseSideBySide('{"scores":[{"answer":"A","score":7},{"answer":"B","score":5}]}', labels),
     ).toBeNull();
+  });
+});
+
+describe("compare fidelity", () => {
+  it("tells the judge a task link opens the full answer, and that length is no merit", () => {
+    const { prompt } = sideBySidePrompt("rubric", "request", [{ key: "a", text: "x" }], "s");
+    expect(prompt).toContain("one tap on it opens the task's full answer");
+    expect(prompt).toContain("Length is no merit");
+  });
+
+  it("reads the claims the full answer does not support", () => {
+    expect(fidelityPrompt("full", "msg")).toContain("<full_answer>\nfull\n</full_answer>");
+    expect(parseFidelity('{"mismatches": ["3 days: the answer says 7"]}')).toEqual([
+      "3 days: the answer says 7",
+    ]);
+    expect(parseFidelity('{"mismatches": []}')).toEqual([]);
+    expect(parseFidelity("no json")).toBeNull();
   });
 });
 
@@ -264,6 +283,12 @@ describe("compare coding prompts", () => {
       "in `p` (`/x/p`), p",
     );
     expect(fillProject("{project}", null)).toBe("{project}");
+  });
+
+  it("runs no tests for a design over a fixture's code", () => {
+    const design = COMPARE_PROMPTS.find((p) => p.id === "design-repo-zh");
+    expect(design?.project).toEqual({ fixture: "feature-agenda", measure: false });
+    expect(design?.steps.filter((s) => s.replyToResult)).toHaveLength(2);
   });
 
   it("name a fixture for each coding prompt", () => {

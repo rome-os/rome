@@ -43,6 +43,8 @@ export interface CompareJudged {
   final: Verdict;
   /** The first task chat's full answer, when the Concierge started a task. */
   task: Verdict | null;
+  /** The claims of what the owner saw that the task's full answer contradicts or does not support, when there was a task. */
+  fidelity?: { version: string; mismatches: string[] } | null;
 }
 
 /** One message the owner saw, and when, from the last message's send. */
@@ -173,8 +175,13 @@ function scoresOf(runs: CompareRun[]) {
 }
 
 const PROMPT_HEAD =
-  "| Config | Runs | Judge: owner saw | Judge: plain beside it | Judge: task chat full | Route | Task model / effort | Brief kept | Facts: task → owner | Models (chat; tasks) | Hidden tests | Own tests | First sign p50 s | First reply p50 s | Turn end p50 s | Final p50 s | Owner saw, chars | Read, chars (all steps) | Asked | 3rd person | Internal |";
-const PROMPT_RULE = `|${"---|".repeat(21)}`;
+  "| Config | Runs | Judge: owner saw | Judge: plain beside it | Judge: task chat full | Route | Task model / effort | Brief kept | Facts: task → owner | Models (chat; tasks) | Hidden tests | Own tests | First sign p50 s | First reply p50 s | Turn end p50 s | Final p50 s | Owner saw, chars | Read, chars (all steps) | Asked | 3rd person | Internal | Mismatches |";
+const PROMPT_RULE = `|${"---|".repeat(22)}`;
+
+/** The mean count of claims the owner saw that the task's full answer does not support, over the runs checked. */
+function mismatchMean(runs: CompareRun[]): string {
+  return fmt(mean(present(runs.map((r) => r.judged?.fidelity?.mismatches.length))), 1);
+}
 
 /** The mean of one relay count over the runs that have it. */
 function relayMean(runs: CompareRun[], key: keyof RelayCounts, digits = 1): string {
@@ -228,6 +235,7 @@ function promptRow(config: string, runs: CompareRun[]): string {
     relayMean(runs, "asked"),
     relayMean(runs, "thirdPerson"),
     relayMean(runs, "internal"),
+    plain ? "–" : mismatchMean(runs),
   ].join(" | ");
 }
 
@@ -306,16 +314,16 @@ export function compareMarkdown(all: CompareRun[]): string {
       "",
       "## What the owner read and was asked",
       "",
-      "Means per prompt run, over every step of the chat: characters of every message the owner read, cards that asked them something, places a message spoke of them in the third person (by name or as the guardian), and places it named the Concierge or a task chat.",
+      "Means per prompt run, over every step of the chat: characters of every message the owner read, cards that asked them something, places a message spoke of them in the third person (by name or as the guardian), places it named the Concierge or a task chat, and claims in what the owner saw that the task's full answer contradicts or does not support.",
       "",
-      "| Config | Prompt runs | Read, chars | Asked | 3rd person | Internal |",
-      `|${"---|".repeat(6)}`,
+      "| Config | Prompt runs | Read, chars | Asked | 3rd person | Internal | Mismatches |",
+      `|${"---|".repeat(7)}`,
     );
     for (const config of configs) {
       const of = counted.filter((r) => r.config === config);
       if (!of.length) continue;
       lines.push(
-        `| ${config} | ${of.length} | ${relayMean(of, "readChars", 0)} | ${relayMean(of, "asked")} | ${relayMean(of, "thirdPerson")} | ${relayMean(of, "internal")} |`,
+        `| ${config} | ${of.length} | ${relayMean(of, "readChars", 0)} | ${relayMean(of, "asked")} | ${relayMean(of, "thirdPerson")} | ${relayMean(of, "internal")} | ${of[0]?.chat === "plain" ? "–" : mismatchMean(of)} |`,
       );
     }
   }

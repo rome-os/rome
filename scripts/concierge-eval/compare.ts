@@ -17,7 +17,13 @@ import {
   neutralProject,
   seedProject,
 } from "./compare-code.js";
-import { JUDGE_PROMPT_VERSION, judgeSideBySide, messagesText } from "./compare-judge.js";
+import {
+  FIDELITY_PROMPT_VERSION,
+  JUDGE_PROMPT_VERSION,
+  judgeFidelity,
+  judgeSideBySide,
+  messagesText,
+} from "./compare-judge.js";
 import {
   COMPARE_PROMPTS,
   COMPARE_VERSION,
@@ -337,7 +343,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     notes.push("a brief fact is not in the owner's messages: fix the prompt's patterns");
   }
   let code: CodeResult | null = null;
-  if (project && prompt.project) {
+  if (project && prompt.project && prompt.project.measure !== false) {
     code = checkProject(
       args.container,
       prompt.project.fixture,
@@ -467,7 +473,8 @@ async function judgeRuns(): Promise<void> {
       const current =
         run.judged?.judgePrompt === JUDGE_PROMPT_VERSION &&
         run.judged.plainConfig === plainConfig &&
-        plainRuns.some((p) => p.id === run.id && p.run === run.judged?.plainRun);
+        plainRuns.some((p) => p.id === run.id && p.run === run.judged?.plainRun) &&
+        (!run.tasks[0] || run.judged.fidelity?.version === FIDELITY_PROMPT_VERSION);
       if (current && !args.rejudge) continue;
       if (offModel(run)) continue;
       const prompt = COMPARE_PROMPTS.find((p) => p.id === run.id);
@@ -520,9 +527,19 @@ async function judgeRuns(): Promise<void> {
           plain: verdicts.plain as NonNullable<typeof verdicts.plain>,
           final: verdicts.final as NonNullable<typeof verdicts.final>,
           task: verdicts.task ?? null,
+          // What the owner saw, checked against the task's full answer it came from.
+          fidelity: task
+            ? {
+                version: FIDELITY_PROMPT_VERSION,
+                mismatches: await judgeFidelity(task.answer, asMessages(run), {
+                  model: args["judge-model"] as string,
+                  effort: args["judge-effort"] as string,
+                }),
+              }
+            : null,
         };
         console.log(
-          `${saved.config} r${run.run} ${run.id}: owner saw ${run.judged.final.score}, task ${run.judged.task?.score ?? "-"}, plain ${run.judged.plain.score}`,
+          `${saved.config} r${run.run} ${run.id}: owner saw ${run.judged.final.score}, task ${run.judged.task?.score ?? "-"}, plain ${run.judged.plain.score}, mismatches ${run.judged.fidelity?.mismatches.length ?? "-"}`,
         );
         writeFileSync(path, JSON.stringify(saved, null, 2));
       } catch (error) {

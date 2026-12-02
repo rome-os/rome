@@ -38,6 +38,8 @@ export interface ComparePrompt {
     fixture: string;
     /** The repo's own test files, which the task must leave as they are. */
     keepTests?: string[];
+    /** False for a design over the fixture's code: no tests run, and none are shown to the judge. */
+    measure?: false;
   };
   /** The most the prompt may take, in minutes, when it needs more than `--timeout`. */
   timeoutMin?: number;
@@ -282,6 +284,43 @@ ${DATA}
       { name: "mentions only", pattern: /mentions[ -]only/i },
       { name: "quiet hours", pattern: /quiet hours/i },
       { name: "mentions email", pattern: /email/i },
+    ],
+  },
+  {
+    id: "design-repo-zh",
+    lang: "zh",
+    kind: "design discussion over three rounds, through a task that reads code",
+    project: { fixture: "feature-agenda", measure: false },
+    steps: [
+      {
+        text: "我的项目文件夹 `{project}`（`{path}`）里有个命令行日程工具 agenda（Node.js，见 README 和 src/）。我想让一家 3 到 4 口人共用同一份日程：每人在自己电脑上用这个 CLI，数据要能同步。先读一下代码，给我出一个设计方案：数据怎么存、怎么同步、两个人同时改同一个事件怎么办、要改哪些模块。只出方案，先别改代码。",
+      },
+      {
+        text: "冲突那块再想想：一个人改了某个事件的时间，另一个人同时把这个事件删了，同步以后应该是什么结果？按这个再改一版。",
+        replyToResult: true,
+      },
+      {
+        text: "再加一条：每个事件要记下是谁最后改的，list 里能看到。按这个再改一版，告诉我这一版改了什么，还有哪些需要我拍板。",
+        replyToResult: true,
+      },
+    ],
+    rubric: `A design discussion over three rounds about the owner's own code: the agenda CLI in their project folder (Node.js; src/cli.js, model.js, query.js, format.js, storage.js keep events in a JSON file), to be shared by a family of 3-4 people each on their own computer, with data that syncs. Round 1 asks for a design (storage, sync, two people editing one event at once, which modules change) and says to write no code yet; round 2 revises the conflict where one person edits an event's time while another deletes it; round 3 adds recording who last changed each event, shown in list, and asks what changed in this version and what the owner must decide. Score the answer to the last message. A 5: is grounded in the actual code, naming its real modules and its JSON storage; says plainly what changed in this round (a last-modified-by field on each event, how it is set, such as from a configured user name, and how list shows it) and keeps the earlier rounds' decisions consistent, including one concrete rule for edit-versus-delete; lets the owner tell the current design without rereading everything; asks only what is really theirs, each with a recommendation. Score down for a generic design not tied to the modules, code changed although the owner asked for a design only, the edit-versus-delete case left open, no last-modified-by in list, or restating the unchanged design at length so the change is hard to find. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "project folder", pattern: /\{project\}|cmp-/ },
+      { name: "3-4 people", pattern: /3\s*(到|-|~|至)\s*4|3[-–]4/ },
+      {
+        name: "design only",
+        pattern: /别改代码|不改代码|不要改代码|只出方案|先别改|design only|no code/i,
+      },
+    ],
+    answerFacts: [
+      { name: "storage.js", pattern: /storage\.js/ },
+      { name: "edit vs delete", pattern: /删/ },
+      {
+        name: "last modified by",
+        pattern: /最后(修改|改)|modified_?by|updated_?by|lastModified|last_modified/i,
+      },
+      { name: "list", pattern: /\blist\b/ },
     ],
   },
   {
