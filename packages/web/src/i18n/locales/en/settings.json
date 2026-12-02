@@ -726,6 +726,17 @@
       "emailTooLong": "Email longer than {{limit}} characters"
     }
   },
+  "memberAccounts": {
+    "title": "Accounts",
+    "description": "The accounts that belong to each person. Rome knows who wrote a message by the account it came from.",
+    "role": {
+      "guardian": "Guardian",
+      "member": "Member"
+    },
+    "accountsOf": "Accounts of {{name}}",
+    "none": "No accounts yet",
+    "loadFailed": "Failed to load the accounts"
+  },
   "aiTools": {
     "codexCredits": {
       "balanceLabel": "ChatGPT credits",

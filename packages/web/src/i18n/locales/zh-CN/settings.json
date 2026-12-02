@@ -726,6 +726,17 @@
       "emailTooLong": "邮箱超过 {{limit}} 个字符"
     }
   },
+  "memberAccounts": {
+    "title": "账号",
+    "description": "每个人名下的账号。Rome 根据消息来自哪个账号来识别是谁发的。",
+    "role": {
+      "guardian": "守护者",
+      "member": "成员"
+    },
+    "accountsOf": "{{name}} 的账号",
+    "none": "还没有账号",
+    "loadFailed": "账号加载失败"
+  },
   "aiTools": {
     "codexCredits": {
       "balanceLabel": "ChatGPT 额度",

@@ -34,6 +34,7 @@ import {
   DASHBOARD_ACCESS_MAX_EMAILS,
   checkDashboardAccessLimits,
 } from "@rome/api-types/dashboard-access";
+import type { MembersResponse } from "@rome/api-types/members";
 
 // Settings-page fixtures: the AI Tools tab and the access-control sections of
 // Advanced. Both are read-modify-write surfaces, so the stores below are mutable
@@ -156,6 +157,49 @@ export const publicAccess: { config: PublicAccessConfig } = {
 /** Who may reach the dashboard itself over Rome Cloud, independent of any app. */
 const dashboardAccess: { cloudEmailAccess: string[] } = {
   cloudEmailAccess: ["partner@example.com", "sitter@example.com"],
+};
+
+/** Each person with a role and the accounts that belong to them. The two
+ *  members match the invited emails above. */
+const members: MembersResponse = {
+  members: [
+    {
+      personId: "person-guardian",
+      name: "Ouou",
+      avatarUrl: null,
+      role: "guardian",
+      accounts: [
+        { platform: "rome-cloud-email", accountId: "ouou@example.com" },
+        { platform: "email", accountId: "ouou@example.com" },
+        { platform: "slack", accountId: "U04AB1CDE" },
+        { platform: "discord", accountId: "412398765432109876" },
+        { platform: "telegram", accountId: "583920147" },
+        { platform: "whatsapp", accountId: "+14155550142" },
+      ],
+    },
+    {
+      personId: "person-partner",
+      name: "Mei",
+      avatarUrl: null,
+      role: "member",
+      accounts: [
+        { platform: "rome-cloud-email", accountId: "partner@example.com" },
+        { platform: "email", accountId: "partner@example.com" },
+        { platform: "slack", accountId: "U07XY9ZQW" },
+        { platform: "whatsapp", accountId: "+14155550199" },
+      ],
+    },
+    {
+      personId: "person-sitter",
+      name: null,
+      avatarUrl: null,
+      role: "member",
+      accounts: [
+        { platform: "rome-cloud-email", accountId: "sitter@example.com" },
+        { platform: "email", accountId: "sitter@example.com" },
+      ],
+    },
+  ],
 };
 
 // ── Favors ─────────────────────────────────────────────
@@ -510,6 +554,7 @@ export const settingsHandlers = [
     return HttpResponse.json(publicAccess.config);
   }),
   http.get("/api/dashboard-access", () => HttpResponse.json(dashboardAccess)),
+  http.get("/api/members", () => HttpResponse.json(members)),
   http.put("/api/dashboard-access", async ({ request }) => {
     const body = (await request.json()) as { cloudEmailAccess: string[] };
     const limitError = checkDashboardAccessLimits(body.cloudEmailAccess);

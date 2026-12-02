@@ -89,6 +89,7 @@ import {
 } from "@/lib/advanced-easter-egg";
 import { AppKeysRow, VaultRow } from "@/components/app-keys-section";
 import { ConnectionsSection } from "@/components/ConnectionsSection";
+import { MemberAccountsSection } from "@/components/member-accounts";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
@@ -313,7 +314,10 @@ export default function SettingsPage() {
           {activeTab === "Appearance" && <AppearanceSection />}
           {activeTab === "Team" && (
             <Measure>
-              <TeamSection />
+              <div className="flex flex-col gap-8">
+                <TeamSection />
+                <MemberAccountsSection />
+              </div>
             </Measure>
           )}
           {activeTab === "Connections" && (

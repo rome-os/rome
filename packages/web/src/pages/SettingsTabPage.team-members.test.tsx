@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
 import { toast } from "sonner";
+import type { MemberView } from "@rome/api-types/members";
 import SettingsPage from "./SettingsTabPage";
 
 beforeAll(async () => {
@@ -27,6 +28,7 @@ function mockSettingsBackend(options?: {
   putError?: { error: string; limit: number };
   /** How many loads of the list fail before one succeeds. */
   failedLoads?: number;
+  members?: MemberView[];
 }) {
   const putBodies: unknown[] = [];
   let failedLoads = options?.failedLoads ?? 0;
@@ -57,6 +59,7 @@ function mockSettingsBackend(options?: {
       }
       return ok({ cloudEmailAccess: options?.cloudEmailAccess ?? ["ada@example.com"] });
     }
+    if (url === "/api/members") return ok({ members: options?.members ?? [] });
     if (url === "/api/uptime") return ok({ uptime: 120 });
     if (url === "/api/build-info") return ok({ sha: null, builtAt: null });
     if (url === "/api/diagnosis") {
@@ -233,5 +236,41 @@ describe("SettingsPage Team tab", () => {
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(message));
     await waitFor(() => expect(screen.queryByText("lin@example.com")).toBeNull());
+  });
+
+  it("lists each member's accounts by platform, the guardian first", async () => {
+    mockSettingsBackend({
+      members: [
+        {
+          personId: "p1",
+          name: "Ouou",
+          avatarUrl: null,
+          role: "guardian",
+          accounts: [
+            { platform: "slack", accountId: "U04AB1CDE" },
+            { platform: "rome-cloud-email", accountId: "ouou@example.com" },
+          ],
+        },
+        {
+          personId: "p2",
+          name: null,
+          avatarUrl: null,
+          role: "member",
+          accounts: [{ platform: "rome-cloud-email", accountId: "mei@example.com" }],
+        },
+      ],
+    });
+    renderSettings("/settings/team");
+
+    const ouou = await screen.findByRole("list", { name: "Accounts of Ouou" });
+    const rows = ouou.querySelectorAll("li");
+    expect([...rows].map((row) => row.textContent)).toEqual([
+      "Rome sign-inouou@example.com",
+      "SlackU04AB1CDE",
+    ]);
+    expect(screen.getByText("Guardian")).toBeTruthy();
+    // A member with no name is named by the address they sign in with.
+    expect(screen.getByRole("list", { name: "Accounts of mei@example.com" })).toBeTruthy();
+    expect(screen.getByText("Member")).toBeTruthy();
   });
 });
