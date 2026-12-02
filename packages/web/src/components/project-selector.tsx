@@ -153,15 +153,19 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
     saving: boolean;
     error: string | null;
   } | null>(null);
+  // The folder on screen, null while another one loads: the browser keeps
+  // showing the old folder until the next one answers.
   const browsedFolder =
-    menuOpen && browse?.folder ? `${browse.device.id}:${browse.folder.path}` : null;
-  // The folder on screen, for a create that answers after the guardian moved on.
+    menuOpen && browse?.folder && !browse.loading
+      ? `${browse.device.id}:${browse.folder.path}`
+      : null;
+  // For a create that answers after the guardian moved on.
   const browsedFolderRef = useRef(browsedFolder);
   browsedFolderRef.current = browsedFolder;
-  // Another folder, or the menu closing, drops a half-typed name.
+  // Moving anywhere, or closing the menu, drops a half-typed name.
   useEffect(() => {
-    if (!menuOpen || browsedFolder) setNewFolder(null);
-  }, [menuOpen, browsedFolder]);
+    setNewFolder(null);
+  }, [browsedFolder]);
   const createFolder = async () => {
     const name = newFolder?.name.trim();
     if (!browse?.folder || !newFolder || !name || newFolder.saving) return;
@@ -557,7 +561,7 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
                   <Button
                     type="button"
                     variant="secondary"
-                    disabled={!browse.folder || Boolean(browse.error)}
+                    disabled={!browse.folder || Boolean(browse.error) || browse.loading}
                     onClick={() => setNewFolder({ name: "", saving: false, error: null })}
                   >
                     <FolderPlus data-icon="inline-start" aria-hidden />

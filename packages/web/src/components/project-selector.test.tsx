@@ -241,8 +241,11 @@ describe("project selector devices", () => {
   ];
 
   function stubDevices(
-    files: (deviceId: string, path: string | null) => Response,
-    create?: (deviceId: string, body: { parent: string; name: string }) => Response,
+    files: (deviceId: string, path: string | null) => Response | Promise<Response>,
+    create?: (
+      deviceId: string,
+      body: { parent: string; name: string },
+    ) => Response | Promise<Response>,
   ) {
     return rs.spyOn(globalThis, "fetch").mockImplementation((async (
       input: RequestInfo | URL,
@@ -447,6 +450,43 @@ describe("project selector devices", () => {
     expect(onPickDeviceFolder).toHaveBeenCalledWith(
       expect.objectContaining({ path: "/Users/ray/code/notes" }),
     );
+  });
+
+  it("stays where the guardian went when a new folder answers after they moved", async () => {
+    let answer: (response: Response) => void = () => {};
+    let listParent: () => void = () => {};
+    let holdParent = false;
+    const fetchSpy = stubDevices(
+      (deviceId, path) => {
+        if (!holdParent || path !== "/Users/ray") return macFiles(deviceId, path);
+        return new Promise<Response>((resolve) => {
+          listParent = () => resolve(macFiles(deviceId, path));
+        });
+      },
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    render(<Harness onPickDeviceFolder={rs.fn()} />);
+
+    await user.click(await screen.findByRole("option", { name: /macbook/ }));
+    await user.click(await screen.findByRole("option", { name: "code" }));
+    await screen.findByRole("option", { name: "rome" });
+    await user.click(screen.getByRole("button", { name: "New folder" }));
+    await user.type(screen.getByPlaceholderText("Folder name"), "notes{Enter}");
+    // Up while the create is out; the create answers before the parent does.
+    holdParent = true;
+    await user.click(screen.getByRole("option", { name: /^~\/code/ }));
+    answer(Response.json({ path: "/Users/ray/code/notes" }, { status: 201 }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    listParent();
+    expect(await screen.findByRole("option", { name: "link" })).toBeTruthy();
+    expect(fetchSpy.mock.calls.some(([input]) => String(input).includes("code%2Fnotes"))).toBe(
+      false,
+    );
+    expect(screen.queryByPlaceholderText("Folder name")).toBeNull();
   });
 
   it("says why a new folder failed and keeps the name", async () => {
