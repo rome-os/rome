@@ -316,7 +316,7 @@ const RowView = memo(function RowView({
       }
     >
       {!live && row.trace?.traceArchived ? <ArchivedTraceNote /> : null}
-      <QuoteScope source={reply}>
+      <QuoteScope source={reply} answerOnly>
         {row.messages.map((m) => {
           const blocks = parseMessageEntries(m);
           if (m.id !== recapMessageId) {

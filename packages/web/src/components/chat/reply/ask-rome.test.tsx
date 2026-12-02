@@ -91,6 +91,45 @@ describe("the quotes of a selection", () => {
     ]);
   });
 
+  it("quotes only an agent turn's answer, not its narration or cards", () => {
+    const { container } = render(
+      <QuoteScope source={agent("a1", "Fly to Lisbon.")} answerOnly>
+        <div>Let me check flights.</div>
+        <div data-quote-text>
+          <p>Fly to Lisbon.</p>
+        </div>
+        <div>Card: book it</div>
+      </QuoteScope>,
+    );
+    select(textOf("Let me check flights."), textOf("Card: book it"));
+
+    expect(selectionQuotes(container, "s1")?.quotes).toEqual([
+      { messageId: "a1", author: "agent", quote: "Fly to Lisbon." },
+    ]);
+  });
+
+  it("keeps a space between table cells", () => {
+    const { container } = render(
+      <QuoteScope source={agent("a1", "| Name | Age |\n|---|---|\n| Ada | 36 |")}>
+        <table>
+          <tbody>
+            <tr>
+              <td>Name</td>
+              <td>Age</td>
+            </tr>
+            <tr>
+              <td>Ada</td>
+              <td>36</td>
+            </tr>
+          </tbody>
+        </table>
+      </QuoteScope>,
+    );
+    select(textOf("Name"), textOf("36"));
+
+    expect(selectionQuotes(container, "s1")?.quotes[0].quote).toBe("Name Age\nAda 36");
+  });
+
   it("quotes nothing of another session, or a collapsed selection", () => {
     const { container } = render(
       <QuoteScope source={agent("a1", "Fly to Lisbon.", "other")}>
@@ -106,7 +145,7 @@ describe("the quotes of a selection", () => {
 });
 
 describe("Ask Rome", () => {
-  function renderChat(draft: Partial<ReplyDraft> = {}) {
+  function renderChat(draft: Partial<ReplyDraft> = {}, extra = 0) {
     const addComment = rs.fn();
     const value: ReplyDraft = {
       sessionId: "s1",
@@ -125,6 +164,11 @@ describe("Ask Rome", () => {
         <QuoteScope source={agent("a1", "Camp runs nine to noon.")}>
           <p>Camp runs nine to noon.</p>
         </QuoteScope>
+        {Array.from({ length: extra }, (_, index) => (
+          <QuoteScope key={index} source={agent(`x${index}`, `Note ${index}.`)}>
+            <p>{`Note ${index}.`}</p>
+          </QuoteScope>
+        ))}
         <QuoteScope source={agent("a2", "Lunch is at one.")}>
           <p>Lunch is at one.</p>
         </QuoteScope>
@@ -173,6 +217,55 @@ describe("Ask Rome", () => {
     window.getSelection()?.removeAllRanges();
     fireEvent.pointerUp(document);
     await waitFor(() => expect(screen.queryByRole("button", askRome)).toBeNull());
+  });
+
+  // jsdom lays nothing out, so the popover reads as detached from the selection.
+  const card = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Ask Rome", hidden: true }));
+    return document.querySelector("[data-ask-rome]") as HTMLElement;
+  };
+
+  it.each([
+    [8, true],
+    [9, false],
+  ])("takes a selection of up to 10 messages: %i between two", async (extra, allowed) => {
+    renderChat({}, extra);
+    select(textOf("Camp runs nine to noon."), textOf("Lunch is at one."));
+    fireEvent.pointerUp(document);
+
+    const shown = await card();
+
+    const add = shown.querySelector("button[type=submit]") as HTMLButtonElement;
+    expect(add.disabled).toBe(!allowed);
+    expect(shown.textContent?.includes("at most 10 messages")).toBe(!allowed);
+  });
+
+  it("takes no 11th comment", async () => {
+    const quote = { messageId: "a1", author: "agent" as const, quote: "Camp" };
+    renderChat({
+      comments: Array.from({ length: 10 }, (_, index) => ({
+        id: `${index}`,
+        note: "",
+        quotes: [quote],
+      })),
+    });
+    select(textOf("Lunch is at one."), textOf("Lunch is at one."));
+    fireEvent.pointerUp(document);
+
+    const shown = await card();
+
+    expect((shown.querySelector("button[type=submit]") as HTMLButtonElement).disabled).toBe(true);
+    expect(shown.textContent).toContain("at most 10 comments");
+  });
+
+  it("reads a touch selection whose press ends in a cancel", async () => {
+    renderChat();
+    select(textOf("Lunch is at one."), textOf("Lunch is at one."));
+    fireEvent.pointerDown(document);
+    fireEvent(document, new Event("pointercancel"));
+    fireEvent(document, new Event("selectionchange"));
+
+    expect(await screen.findByRole("button", { name: "Ask Rome", hidden: true })).toBeTruthy();
   });
 
   it("is not offered where the chat takes no comments", async () => {
