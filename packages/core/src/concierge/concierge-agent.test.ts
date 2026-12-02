@@ -289,6 +289,10 @@ describe("the Concierge agent", () => {
       "A revised deliverable, such as a cheaper plan or one more day, is still a deliverable.",
     );
     expect(material).not.toContain("a new version of something already delivered");
+    // A final version they asked for is used as written.
+    expect(material).toContain(
+      "When the guardian asked for the final or whole version, or the discussion has settled, it is a deliverable.",
+    );
   });
 
   it("leaves a turn the guardian drove alone, and delivers before it sends a task on", () => {
@@ -447,7 +451,7 @@ describe("the Concierge agent", () => {
     expect(results).toContain(
       "Every turn a task chat ends arrives in `<task_events>`, whoever started it",
     );
-    expect(results).toContain("Judge each by what it says, not by `by`");
+    expect(results).toContain("Judge each by what it says; `by` only tells you whose conversation it was");
     expect(line("- A new `conclusion:` you have not told")).toContain(
       "when the turn only carried out the guardian's pick on that task's card or approval, and the conclusion repeats it or has nothing to report, send nothing",
     );
