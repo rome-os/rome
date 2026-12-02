@@ -801,11 +801,13 @@ export function loadChatDrafts(): Promise<void> {
     for (const [key, entry] of stored) {
       if (removed?.has(key)) continue;
       const edited = editedBeforeLoad.get(key);
-      // Fields edited while the read ran win; the rest come from the read.
-      if (!drafts.has(key)) drafts.set(key, entry);
-      else if (edited)
-        drafts.set(key, { draft: { ...entry.draft, ...edited }, updatedAt: Date.now() });
+      // Fields edited while the read ran win, even ones emptied; the rest
+      // come from the read.
+      const draft = edited ? { ...entry.draft, ...edited } : entry.draft;
+      if (isEmpty(draft)) drafts.delete(key);
+      else drafts.set(key, edited ? { draft, updatedAt: Date.now() } : entry);
     }
+    const editedKeys = [...editedBeforeLoad.keys()];
     editedBeforeLoad.clear();
     for (const [key, draft] of legacy) {
       if (!drafts.has(key) && !removed?.has(key)) drafts.set(key, { draft, updatedAt: Date.now() });
@@ -814,7 +816,8 @@ export function loadChatDrafts(): Promise<void> {
     removedBeforeLoad = new Set();
     // Each old record goes once IndexedDB holds its draft. Without IndexedDB
     // they stay, and still last a reload.
-    for (const key of new Set([...early, ...legacy.keys(), ...(removed ?? [])])) persist(key);
+    for (const key of new Set([...early, ...editedKeys, ...legacy.keys(), ...(removed ?? [])]))
+      persist(key);
   })();
   return Promise.race([
     loading,

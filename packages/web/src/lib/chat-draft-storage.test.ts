@@ -368,6 +368,19 @@ describe("writes that fail or come late", () => {
     });
   });
 
+  it("keeps a draft emptied during a slow first read empty", async () => {
+    save("chat-a", { text: "stored words" });
+
+    await reloadChatDraftsForTests(() => {
+      save("chat-a", { text: "typed" });
+      save("chat-a", { text: "" });
+    });
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+    await reloadChatDraftsForTests();
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
   it("lays edits made during a slow first read over what it finds", async () => {
     save("chat-a", { text: "stored words", reply });
 
