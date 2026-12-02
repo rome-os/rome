@@ -42,15 +42,17 @@ struct RoutineDraftCardView: View {
                         .foregroundStyle(Palette.sub)
                 }
             }
+            // Before it is on, the card also says exactly what will run.
+            let details = canTurnOn && RoutineCardText.offersTurnOn(part, status: status)
             VStack(spacing: 0) {
-                ForEach(Array(RoutineCardText.rows(part).enumerated()), id: \.offset) { index, row in
+                ForEach(Array(RoutineCardText.rows(part, details: details).enumerated()), id: \.offset) { index, row in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(verbatim: row.label)
                             .romeFont(CardScale.caption)
                             .foregroundStyle(Palette.sub)
                             .frame(width: 64, alignment: .leading)
                         Text(verbatim: row.value)
-                            .romeFont(CardScale.body)
+                            .romeFont(CardScale.body, design: row.code ? .monospaced : .default)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -121,6 +123,8 @@ enum RoutineCardText {
     struct Row: Hashable {
         let label: String
         let value: String
+        /// An id, such as the action's, drawn in a code face.
+        var code = false
     }
 
     static func kind(_ trigger: MessagePart.RoutineDraftPart.Trigger) -> String {
@@ -139,8 +143,11 @@ enum RoutineCardText {
         }
     }
 
-    /// When it runs, what narrows it, and what it does, as the dashboard's card lists them.
-    static func rows(_ part: MessagePart.RoutineDraftPart) -> [Row] {
+    /// When it runs, what narrows it, and what it does, as the dashboard's
+    /// card lists them. `details`: also the message or summary the action's
+    /// preview gives, its channel or fields, and the action itself, as the
+    /// web's Details shows them before the routine is turned on.
+    static func rows(_ part: MessagePart.RoutineDraftPart, details: Bool = false) -> [Row] {
         var rows: [Row] = []
         let when = part.trigger == .manual && part.watchLabel.isEmpty ? String(localized: "When you run it") : part.watchLabel
         if !when.isEmpty {
@@ -151,6 +158,14 @@ enum RoutineCardText {
         }
         if !part.thenSummary.isEmpty {
             rows.append(Row(label: String(localized: "Then"), value: part.thenSummary))
+        }
+        guard details else { return rows }
+        if let body = part.previewBody {
+            rows.append(Row(label: String(localized: "Details"), value: body))
+        }
+        rows += part.previewFields.map { Row(label: $0.label, value: $0.value) }
+        if let action = part.spec?.actionName {
+            rows.append(Row(label: String(localized: "Action"), value: action, code: true))
         }
         return rows
     }
@@ -171,7 +186,8 @@ enum RoutineCardText {
 
     /// What `POST /routines` makes the routine from, as the dashboard's card
     /// sends it: the card's key, so a second press finds the first routine,
-    /// and the chat it is in. Nil when the card cannot be turned on.
+    /// and the chat it is in, which the routine then works for. Nil when the
+    /// card cannot be turned on.
     static func createBody(_ part: MessagePart.RoutineDraftPart, chatId: String?) -> JSONValue? {
         guard let spec = part.spec else { return nil }
         var body: [String: JSONValue] = [
@@ -182,7 +198,8 @@ enum RoutineCardText {
             "enabled": .bool(true),
         ]
         if let key = part.routineKey { body["key"] = .string(key) }
-        if let chatId, !chatId.isEmpty, chatId != conciergeChatID { body["chatId"] = .string(chatId) }
+        // The guardian's main chat is `concierge` on the server too.
+        if let chatId, !chatId.isEmpty { body["chatId"] = .string(chatId) }
         return .object(body)
     }
 

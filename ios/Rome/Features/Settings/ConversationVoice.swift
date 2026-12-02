@@ -134,6 +134,9 @@ final class ConversationVoiceModel {
 final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var done: (@MainActor (Bool) -> Void)?
+    /// The sample made the audio session active, so it lets it go after,
+    /// and other audio the sample stopped resumes.
+    private var activated = false
 
     func play(_ wav: Data, done: @escaping @MainActor (Bool) -> Void) -> Bool {
         stop()
@@ -142,9 +145,12 @@ final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate
         // sample plays within it rather than taking it over.
         if session.category != .playAndRecord {
             try? session.setCategory(.playback, mode: .spokenAudio)
-            try? session.setActive(true)
+            activated = (try? session.setActive(true)) != nil
         }
-        guard let player = try? AVAudioPlayer(data: Self.sized(wav)) else { return false }
+        guard let player = try? AVAudioPlayer(data: Self.sized(wav)) else {
+            release()
+            return false
+        }
         player.delegate = self
         self.player = player
         self.done = done
@@ -155,6 +161,15 @@ final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate
         player?.stop()
         player = nil
         done = nil
+        release()
+    }
+
+    private func release() {
+        guard activated else { return }
+        activated = false
+        // Not while a voice conversation holds the session for the microphone.
+        guard AVAudioSession.sharedInstance().category != .playAndRecord else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -169,6 +184,7 @@ final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate
         let done = done
         self.done = nil
         player = nil
+        release()
         done?(played)
     }
 

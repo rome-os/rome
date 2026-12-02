@@ -392,27 +392,51 @@ struct ApprovalCardView: View {
     }
 
     /// A vault request's foot: why it is approved on the dashboard, and the
-    /// way there, to this chat, where the card takes the PIN.
+    /// way there, to this chat, where the card takes the PIN. Reject needs
+    /// no PIN, so it stays here.
     private var pinOnTheWeb: some View {
-        HStack(alignment: .center, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("This needs your vault PIN. Approve it on the web.")
                 .romeFont(14)
                 .foregroundStyle(Palette.sub)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Open") {
-                if let origin = model.webURL {
-                    openInstancePage(InstancePages.chat(origin: origin, sessionId: chatId, mainChatServerID: model.workspace?.mainChatServerID))
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Button { onResolve(false) } label: {
+                    Group {
+                        if submitting == false {
+                            Spinner(size: 16, lineWidth: 2.2, color: Palette.sub, trackOpacity: 0.2)
+                        } else {
+                            Text("Reject")
+                        }
+                    }
+                    .romeFont(CardScale.actionFont, .medium)
+                    .foregroundStyle(Palette.sub)
+                    .padding(.horizontal, 14)
+                    .frame(minWidth: 72, minHeight: CardScale.actionHeight)
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(PressScaleStyle(scale: 0.97))
+                .disabled(submitting != nil)
+                openOnTheWeb
             }
-            .romeFont(CardScale.actionFont, .medium)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .frame(minHeight: CardScale.actionHeight)
-            .background(Palette.primary, in: Capsule())
-            .buttonStyle(PressScaleStyle(scale: 0.97))
-            .accessibilityIdentifier("approval-open-on-web")
         }
+    }
+
+    private var openOnTheWeb: some View {
+        Button("Approve on the web") {
+            if let origin = model.webURL {
+                openInstancePage(InstancePages.chat(origin: origin, sessionId: chatId, mainChatServerID: model.workspace?.mainChatServerID))
+            }
+        }
+        .romeFont(CardScale.actionFont, .medium)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .frame(minHeight: CardScale.actionHeight)
+        .background(Palette.primary, in: Capsule())
+        .buttonStyle(PressScaleStyle(scale: 0.97))
+        .accessibilityIdentifier("approval-open-on-web")
     }
 
     private func resolvedLine(success: Bool, label: LocalizedStringKey) -> some View {

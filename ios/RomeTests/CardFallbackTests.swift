@@ -130,12 +130,36 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
             "actionName": .string("digest"), "args": .object([:]), "enabled": .bool(true),
             "key": .string("chat-routine:1"), "chatId": .string("topic-1"),
         ]))
-        #expect(RoutineCardText.createBody(card, chatId: conciergeChatID)?["chatId"] == nil)
+        // The guardian's main chat is `concierge` on the server too: named, so
+        // the routine works for it and lists there.
+        #expect(RoutineCardText.createBody(card, chatId: conciergeChatID)?["chatId"] == .string(conciergeChatID))
         #expect(RoutineCardText.createBody(draft("schedule", key: nil), chatId: "c")?["key"] == nil)
         // Offered only once the routines were read and none is the card's.
         #expect(RoutineCardText.offersTurnOn(card, status: .notOn))
         #expect(!RoutineCardText.offersTurnOn(card, status: nil))
         #expect(!RoutineCardText.offersTurnOn(card, status: .on(routineId: "r")))
+    }
+
+    /// Before it is turned on, the card says exactly what will run, as the
+    /// web's Details does: the message and channel, or the summary and
+    /// fields, and the action.
+    @Test func aDraftSaysWhatWillRun() {
+        let message = draft("schedule", preview: ["kind": "sensitive_message", "text": "Rent is due Friday", "channel": "telegram"])
+        #expect(RoutineCardText.rows(message, details: true) == [
+            .init(label: "Runs", value: "Every Friday at 9:00 AM"),
+            .init(label: "Then", value: "Send a message"),
+            .init(label: "Details", value: "Rent is due Friday"),
+            .init(label: "Channel", value: "telegram"),
+            .init(label: "Action", value: "digest", code: true),
+        ])
+        let generic = draft("schedule", preview: ["kind": "generic", "title": "Post to Slack", "summary": "Weekly digest", "fields": [["label": "Channel", "value": "#team"]]])
+        #expect(RoutineCardText.rows(generic, details: true).suffix(3) == [
+            .init(label: "Details", value: "Weekly digest"),
+            .init(label: "Channel", value: "#team"),
+            .init(label: "Action", value: "digest", code: true),
+        ])
+        // Once on, the card is its summary again.
+        #expect(RoutineCardText.rows(message) == Array(RoutineCardText.rows(message, details: true).prefix(2)))
     }
 
     /// A card written without the action it fires cannot be made here.

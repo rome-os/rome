@@ -136,6 +136,11 @@ enum MessagePart: Hashable, Sendable {
         /// trigger as written, the action it fires and its arguments. Nil
         /// when the card lacks them, so it cannot be turned on here.
         var spec: Spec? = nil
+        /// What the action's own preview says it will do, beyond its title:
+        /// the message it sends or its summary, then its channel or fields.
+        /// Shown before the routine is turned on, as the web's Details shows it.
+        var previewBody: String? = nil
+        var previewFields: [ApprovalPart.Field] = []
 
         struct Spec: Hashable, Sendable {
             let trigger: JSONValue
@@ -346,11 +351,22 @@ enum MessagePart: Hashable, Sendable {
         // The action's own preview says what really fires; Chat's prose is the fallback.
         let preview = draft["preview"]
         var then = draft["thenSummary"]?.string ?? ""
+        var body: String?
+        var fields: [ApprovalPart.Field] = []
         switch preview?["kind"]?.string {
         case "generic":
             if let title = preview?["title"]?.string, !title.isEmpty { then = title }
+            body = preview?["summary"]?.string
+            fields = (preview?["fields"]?.array ?? []).compactMap { field in
+                guard let label = field["label"]?.string, let value = field["value"]?.string else { return nil }
+                return ApprovalPart.Field(label: label, value: value)
+            }
         case "sensitive_message":
             then = String(localized: "Send a message")
+            body = preview?["text"]?.string
+            if let channel = preview?["channel"]?.string, !channel.isEmpty {
+                fields = [.init(label: String(localized: "Channel"), value: channel)]
+            }
         default:
             break
         }
@@ -369,7 +385,9 @@ enum MessagePart: Hashable, Sendable {
             thenSummary: then,
             trigger: trigger,
             routineKey: key,
-            spec: spec
+            spec: spec,
+            previewBody: body?.isEmpty == false ? body : nil,
+            previewFields: fields
         )
     }
 

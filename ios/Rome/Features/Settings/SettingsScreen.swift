@@ -208,8 +208,9 @@ struct SettingsScreen: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                // How Rome speaks in a voice conversation, where one is offered.
-                if workspace.voiceInput.conversationAvailable {
+                // How Rome speaks in a voice conversation, where one is offered:
+                // one setting for the whole Rome, so the guardian's alone.
+                if !workspace.isVisitor, workspace.voiceInput.conversationAvailable {
                     ConversationVoiceRows(backend: workspace.backend)
                         .padding(.horizontal, 16)
                 }
