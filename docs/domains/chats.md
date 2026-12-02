@@ -70,7 +70,7 @@ What the owner says about text they selected in earlier messages of the chat, se
 - Where only a message's text is read, such as a chat's history or the recent messages a renewed session is handed, a comment reads as one line ahead of the text: `On "<quote>" and "<quote>": <note>`.
 - On the dashboard, a selection that rests on messages of the chat shows **Ask Rome** above it. Pressing it opens a card with the quotes, a note field and Add. Add, or Enter, puts the comment into the composer. A selection across several messages quotes each message's part, and a part that is not its message's text, such as a card, a control or a quote the bubble carries, is left out. A selection of more than 10 messages, or an 11th comment, shows why instead of Add. An agent turn quotes only its answer: its narration, tools and cards are left out. The reply chain layer takes no comments.
 - The composer shows the reply and the comments in one row of chips above the field. The reply's chip reads "Reply:" and the first line of what it quotes. A comment's chip is a speech bubble and its note, or the first line of its first quote when the note is empty. The chips are muted like the composer's folder chips. Each chip's × drops it, and Escape drops the reply alone. Pressing a comment's chip previews its quotes and note, with Edit, Delete and Close; pressing a quote goes to the original message. Editing a note offers Save and Cancel, and Escape cancels it.
-- The composer holds the comments until the message sends. Opening another chat or reloading drops them, as it drops the reply. A send that fails puts them back.
+- The composer holds the comments until the message sends. They are part of the chat's [draft](#draft), like the reply, so opening another chat or reloading keeps them. A send that fails puts them back.
 - The owner's message shows each comment at the top of its bubble, under the reply's quote: the quotes, one muted block per message, and the note after a speech bubble. A message of comments alone shows a bubble without text. The phone shows the message without its comments.
 
 ## Place
@@ -336,7 +336,7 @@ One thing a participant said or did in a chat.
 
 ## Draft
 
-What the dashboard's message box holds for one chat before Send: the text, the attachments, the [reply](#chat-thread), the picked skill and folder, and, for a chat not made yet, its picks.
+What the dashboard's message box holds for one chat before Send: the text, the attachments, the [reply](#chat-thread), the [comments](#comment), the picked skill and folder, and, for a chat not made yet, its picks.
 
 - Each chat keeps one draft. Opening another chat and reloading the page keep it, and the chat shows it again when it opens. Unlike a [message](#message), a draft stays in the browser: Rome's server never sees it, and other devices and browsers do not share it.
 - A chat not made yet keeps a draft too. The New chat page keeps one, with its project or device folder and its agent. A [topic chat](#topic-chat) opened from the Concierge's plus keeps one, with the [working folders](#working-folder) picked on its blank page. The first send makes the chat, and the draft then belongs to that chat.
