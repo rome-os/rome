@@ -220,6 +220,7 @@
     "chipPrefix": "Reply:"
   },
   "comment": {
+    "askRome": "Ask Rome",
     "placeholder": "Ask Rome about this…",
     "note": "Comment",
     "add": "Add",

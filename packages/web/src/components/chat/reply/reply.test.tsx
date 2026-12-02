@@ -246,7 +246,7 @@ describe("ReplyButton", () => {
     expect(draft.set.mock.calls[0][0]).not.toHaveProperty("quote");
   });
 
-  it("replies to the whole message when the selection is not in the message's source text", () => {
+  it("quotes a selection across rendered Markdown, which reads differently from its source", () => {
     const draft = draftOf();
     render(
       withDraft(
@@ -259,8 +259,25 @@ describe("ReplyButton", () => {
         </>,
       ),
     );
-    // The rendered "Lisbon." has no counterpart in the source, which has the markers between.
     window.getSelection()?.selectAllChildren(screen.getByText("Lisbon").parentElement!);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+    expect(draft.set.mock.calls[0][0]).toMatchObject({ quote: "Lisbon." });
+  });
+
+  it("replies to the whole message when the selection is not in the message", () => {
+    const draft = draftOf();
+    render(
+      withDraft(
+        draft,
+        <>
+          <div data-timeline-anchor="m1">Porto</div>
+          <ReplyButton source={{ ...source, text: "Fly to **Lisbon**." }} />
+        </>,
+      ),
+    );
+    window.getSelection()?.selectAllChildren(screen.getByText("Porto"));
 
     fireEvent.click(screen.getByRole("button", { name: "Reply" }));
 

@@ -109,6 +109,7 @@ import {
   useReplyDraftState,
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
+import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
 import { LANDING_MS, playLanding } from "@/components/chat/reply/thread-anchor";
@@ -3154,6 +3155,7 @@ export function Chat({
                         style={{ height: floorHeight }}
                       />
                     </div>
+                    <AskRomeSelection root={scrollerEl} />
                     {chain.focus ? (
                       <ChainFocusLayer
                         focus={chain.focus}

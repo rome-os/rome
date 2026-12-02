@@ -23,7 +23,12 @@ import { LiveTail } from "@/components/chat/LiveTail";
 import { TurnSummaryGroup } from "@/components/chat/TurnSummaryGroup";
 import { TraceTrigger } from "@/components/chat/TraceTrigger";
 import { UserMessage } from "@/components/chat/UserMessage";
-import { lastTextMessage, turnAnswerText } from "@/components/chat/reply/reply-source";
+import { QuoteScope } from "@/components/chat/reply/QuoteScope";
+import {
+  lastTextMessage,
+  turnAnswerText,
+  type ReplySource,
+} from "@/components/chat/reply/reply-source";
 import type { AgentIdentity, ChatRow } from "@/components/chat/chat-view";
 import { EMPTY_LIVE_TEXT, type LiveTextStore } from "@/hooks/live-text";
 import type { ChatMessage } from "@/lib/chat-types";
@@ -261,6 +266,14 @@ const RowView = memo(function RowView({
   const createdAt = live ? undefined : row.messages.at(-1)?.createdAt;
   // Replying to a settled turn quotes its answer, named by the turn's last row with text.
   const replyRow = live ? undefined : lastTextMessage(row.messages);
+  const reply: ReplySource | null = replyRow
+    ? {
+        messageId: replyRow.id,
+        sessionId: replyRow.sessionId,
+        author: "agent",
+        text: turnAnswerText(row.messages),
+      }
+    : null;
   // Feedback rides the same settled action row; it needs the turn identity.
   const feedbackTurn = feedback && !live ? rowTurnRef(row) : null;
   const showFeedback = !!feedbackTurn?.turnId && !!feedbackTurn.sessionId;
@@ -298,26 +311,54 @@ const RowView = memo(function RowView({
           }
           showBranch={showBranch}
           createdAt={createdAt}
-          reply={
-            replyRow
-              ? {
-                  messageId: replyRow.id,
-                  sessionId: replyRow.sessionId,
-                  author: "agent",
-                  text: turnAnswerText(row.messages),
-                }
-              : null
-          }
+          reply={reply}
         />
       }
     >
       {!live && row.trace?.traceArchived ? <ArchivedTraceNote /> : null}
-      {row.messages.map((m) => {
-        const blocks = parseMessageEntries(m);
-        if (m.id !== recapMessageId) {
+      <QuoteScope source={reply}>
+        {row.messages.map((m) => {
+          const blocks = parseMessageEntries(m);
+          if (m.id !== recapMessageId) {
+            return (
+              <div key={m.id} data-chat-card-message={m.id} className="flex flex-col gap-1">
+                {renderFlatEntries(blocks, {
+                  ...actions,
+                  sessionId: m.sessionId,
+                  messageId: m.id,
+                  turnId: m.turnId ?? undefined,
+                  transcript: { live: !!live },
+                })}
+              </div>
+            );
+          }
+
+          const recapIndex = blocks.findIndex((block) => block.type === "turn_recap");
+          const recap = blocks[recapIndex];
           return (
             <div key={m.id} data-chat-card-message={m.id} className="flex flex-col gap-1">
-              {renderFlatEntries(blocks, {
+              {renderFlatEntries(blocks.slice(0, recapIndex), {
+                ...actions,
+                sessionId: m.sessionId,
+                messageId: m.id,
+                turnId: m.turnId ?? undefined,
+                transcript: { live: !!live },
+              })}
+              <TurnSummaryGroup
+                plan={summary?.plan}
+                live={!!live}
+                recap={
+                  recap?.type === "turn_recap"
+                    ? {
+                        content: recap.content,
+                        audioUrl: recap.audioUrl,
+                        audioMimeType: recap.audioMimeType,
+                        audioDurationMs: recap.audioDurationMs,
+                      }
+                    : undefined
+                }
+              />
+              {renderFlatEntries(blocks.slice(recapIndex + 1), {
                 ...actions,
                 sessionId: m.sessionId,
                 messageId: m.id,
@@ -326,43 +367,8 @@ const RowView = memo(function RowView({
               })}
             </div>
           );
-        }
-
-        const recapIndex = blocks.findIndex((block) => block.type === "turn_recap");
-        const recap = blocks[recapIndex];
-        return (
-          <div key={m.id} data-chat-card-message={m.id} className="flex flex-col gap-1">
-            {renderFlatEntries(blocks.slice(0, recapIndex), {
-              ...actions,
-              sessionId: m.sessionId,
-              messageId: m.id,
-              turnId: m.turnId ?? undefined,
-              transcript: { live: !!live },
-            })}
-            <TurnSummaryGroup
-              plan={summary?.plan}
-              live={!!live}
-              recap={
-                recap?.type === "turn_recap"
-                  ? {
-                      content: recap.content,
-                      audioUrl: recap.audioUrl,
-                      audioMimeType: recap.audioMimeType,
-                      audioDurationMs: recap.audioDurationMs,
-                    }
-                  : undefined
-              }
-            />
-            {renderFlatEntries(blocks.slice(recapIndex + 1), {
-              ...actions,
-              sessionId: m.sessionId,
-              messageId: m.id,
-              turnId: m.turnId ?? undefined,
-              transcript: { live: !!live },
-            })}
-          </div>
-        );
-      })}
+        })}
+      </QuoteScope>
       {live ? <LiveTail live={live} actions={actions} /> : null}
       {live || showsError || carded ? null : (
         <TraceErrorGuidance summary={row.trace?.traceSummary} />
