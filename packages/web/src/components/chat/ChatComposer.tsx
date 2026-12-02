@@ -890,6 +890,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     ? t("composer.sendWhileRunningTitle")
     : t("composer.sendTitle");
   const showCancelUpload = uploadInFlight;
+  const hasContent = Boolean(inputText.trim()) || pendingUploads.length > 0 || Boolean(draftSkill);
   const cancelUploadLabel = t("composer.cancelUpload");
 
   return (
@@ -1185,13 +1186,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
               >
                 <X aria-hidden />
               </Button>
-            ) : (
+            ) : hasContent ? (
+              // Send shows once there is something to send, as in ChatGPT and
+              // Claude: an empty field leaves the row to the text.
               <Button
-                variant={
-                  !inputText.trim() && pendingUploads.length === 0 && !draftSkill
-                    ? "secondary"
-                    : "default"
-                }
                 size="icon-sm"
                 // A press on Send must not take focus from the textarea: on a
                 // phone that blur closes the soft keyboard after every turn.
@@ -1216,18 +1214,14 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   textareaFocusedAtPressRef.current = false;
                   void runSend();
                 }}
-                disabled={
-                  uploadInFlight ||
-                  voice.active ||
-                  (!inputText.trim() && pendingUploads.length === 0 && !draftSkill)
-                }
+                disabled={uploadInFlight || voice.active}
                 title={sendActionLabel}
                 aria-label={sendActionLabel}
                 className="touch-target"
               >
                 <ArrowUp aria-hidden />
               </Button>
-            )}
+            ) : null}
           </div>
         </div>
       </form>
