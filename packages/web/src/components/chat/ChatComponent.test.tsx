@@ -381,13 +381,10 @@ describe("ChatComponent topic chat draft", () => {
       }
       return original(input, init);
     }) as typeof fetch);
-    // The Concierge's empty state, not the home greeting: the header's status
-    // capsule says the welcome until the first message.
-    expect(await screen.findByText("What's on your mind?")).toBeTruthy();
-    // Only the main chat offers suggestions.
-    expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
-    // New chat's greeting, centered with the composer, until the first send.
-    expect(screen.getByRole("heading", { name: "What's this topic about?" })).toBeTruthy();
+    // The Concierge's empty state, not the home greeting: New chat's greeting,
+    // centered with the composer, until the first send.
+    expect(await screen.findByRole("heading", { name: "What's this topic about?" })).toBeTruthy();
+    expect(screen.queryByText("What's on your mind?")).toBeNull();
     expect(document.querySelector("[data-draft-center-spacer]")).toBeTruthy();
     const badge = document.querySelector("[data-concierge-header-badge]");
     expect(badge).not.toBeNull();
@@ -581,14 +578,17 @@ describe("ChatComponent Concierge", () => {
     expect(screen.getByTestId("chat-location").textContent).toBe("/chat/concierge POP");
   });
 
-  it("shows the main chat the welcome and the suggestions, which a topic chat does not offer", async () => {
+  it("opens a blank main chat on a new topic chat's page, with its own greeting and no folders or suggestions", async () => {
     renderChatComponent(
       { sessionId: "concierge" },
       { sessions: [], projects: [] },
       "/chat/concierge",
     );
-    expect(await screen.findByRole("region", { name: "Suggestions" })).toBeTruthy();
-    expect(screen.getByText("What's on your mind?")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "What should we get done?" })).toBeTruthy();
+    expect(document.querySelector("[data-draft-center-spacer]")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
+    expect(screen.queryByText("What's on your mind?")).toBeNull();
+    expect(screen.queryByRole("button", { name: /working folder/i })).toBeNull();
   });
 });
 
