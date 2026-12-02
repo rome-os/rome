@@ -7,6 +7,7 @@ import Darwin
 import Darwin.libproc
 import Darwin.sys.proc_info
 import Foundation
+import os
 import Security
 
 final class SelfTest {
@@ -22,6 +23,12 @@ final class SelfTest {
         try test.windowFocus()
         try test.bindings()
         try test.dockIdentity()
+        try test.pointerMotion()
+        try test.pointerFeedback()
+        try test.pointerDragBurst()
+        try test.pointerPulseBursts()
+        try test.pointerTarget()
+        try MainActor.assumeIsolated { try test.pointerTimerLifetime() }
         try test.input()
         try test.dockInput()
         try test.consent()
@@ -291,6 +298,16 @@ final class SelfTest {
         }
     }
 
+    private final class PointerRecorder: PointerOverlayControlling {
+        private let calls = OSAllocatedUnfairLock(initialState: [String]())
+        var hides: [String] { calls.withLock { $0 } }
+
+        func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t) {}
+        func activeOverlayWindowIDs() -> Set<CGWindowID> { [] }
+        func hide(binding: String) { calls.withLock { $0.append(binding) } }
+        func hideAll() { calls.withLock { $0.append("all") } }
+    }
+
     private func bindings() throws {
         let config = try ScreenControlCapture.configuration(rect: CGRect(x: 0, y: 0, width: 1600, height: 1200), pixelScale: 2)
         try expect(CMTimeCompare(config.minimumFrameInterval, CMTime(value: 1, timescale: 1)) == 0, "control stream is one fps")
@@ -310,7 +327,8 @@ final class SelfTest {
         try rejects("binding_unavailable") { try early.whileActive { throw Failure("unexpected dispatch") } }
         try expect(ended.drain() == ["early"], "a stream notifies revocation once")
 
-        var registry = WindowBindings<Int>()
+        let pointer = PointerRecorder()
+        var registry = WindowBindings<Int>(pointer: pointer)
         var captures: [TestCapture] = []
         func bind(_ window: CGWindowID, starts: Bool = true, check: () throws -> Void = {}) throws -> String {
             try registry.bind(window: window, context: Int(window), makeCapture: { onEnd in
@@ -340,6 +358,7 @@ final class SelfTest {
         try expect(try registry.current(first).context == 10 && registry.current(second).context == 2, "bindings own independent state")
         try registry.unbind(first)
         try expect(captures[1].stopCount == 1 && captures[2].isActive && registry.count == 1, "unbind stops only the named stream")
+        try expect(pointer.hides == [first], "unbind hides only its binding's pointer")
         try rejects("binding_not_found") { try registry.unbind(first) }
         try expect(ended.drain().isEmpty, "intentional stop does not signal system revocation")
 
@@ -351,15 +370,18 @@ final class SelfTest {
         let revoked = ended.drain()
         try expect(revoked == [second], "system stop posts revocation for only its binding")
         revoked.forEach { registry.remove($0) }
+        try expect(pointer.hides == [first, second], "an ended binding hides its pointer only once")
         try expect(try registry.current(rebound).capture.isActive, "system stop leaves other streams active")
         let other = try bind(2)
         captures[4].systemStop()
         for id in ended.drain() { registry.remove(id) }
+        try expect(pointer.hides == [first, second, other], "a capture-end callback hides its pointer without an RPC")
         try rejects("binding_not_found") { try registry.unbind(other) }
         try expect(registry.count == 1, "callback removes binding without an RPC")
 
         _ = try bind(2)
         registry.stopAll()
+        try expect(pointer.hides == [first, second, other, "all"], "stop hides every pointer")
         try expect(registry.count == 0, "stop clears all binding state")
         try expect(captures[3].stopCount == 1 && captures[5].stopCount == 1, "stop ends every active stream once")
         try rejects("binding_unavailable") { _ = try registry.current(rebound) }
@@ -370,6 +392,7 @@ final class SelfTest {
         try registry.requireAvailable(1, stillMatches: { $0 == 2 })
         try rejects("binding_unavailable") { _ = try registry.current(fresh) }
         try expect(!active.isActive, "a replacement AX root releases an active capture")
+        try expect(pointer.hides == [first, second, other, "all", fresh], "replacement hides the stale binding's pointer")
         let replacement = try bind(1)
         try expect(replacement != fresh && (try registry.current(replacement).capture.isActive),
                    "a reused CG window ID can bind without an action on the stale binding")
@@ -461,11 +484,48 @@ final class SelfTest {
                     below: [[String: Any]] = [], displays: [CGRect]? = [display],
                     refresh: ([[String: Any]]) -> [[String: Any]]? = { $0 },
                     trustedDock: ([String: Any]) -> (() -> Bool)? = verifyDock,
+                    ownOverlayIDs: () -> Set<CGWindowID> = { [] }, ownPID: pid_t = getpid(),
                     hit: (CGPoint) -> CGWindowID?) throws {
             let stack = above + [stackRow(target.id, target.pid, target.bounds)] + below
             try WindowInput.verifyStack(stack, target: target, point: point, refreshRows: { refresh(stack) },
                                         isWindowServer: { _ in false }, windowHit: hit,
-                                        trustedDock: trustedDock, displayBounds: { displays })
+                                        trustedDock: trustedDock, displayBounds: { displays },
+                                        ownOverlayIDs: ownOverlayIDs, ownPID: ownPID)
+        }
+
+        let overlayID: CGWindowID = 30
+        let overlayPID: pid_t = 102
+        let ownOverlay = stackRow(overlayID, overlayPID, bounds, layer: 3)
+        let foreignOverlay = stackRow(overlayID, 103, bounds, layer: 3)
+        let unregisteredOverlay = stackRow(31, overlayPID, bounds, layer: 3)
+        for location in [point, nil] as [CGPoint?] {
+            try verify([stackRow(overlayID, overlayPID, bounds)], at: location) { _ in target.id }
+            try verify([ownOverlay], at: location, ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
+            try verify([ownOverlay, dock], at: location, ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
+            try verify([dock], at: location, refresh: { [ownOverlay] + $0 },
+                       ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
+            let refreshedID: CGWindowID = 32
+            let refreshedOverlay = stackRow(refreshedID, overlayPID, bounds, layer: 3)
+            var registered: Set<CGWindowID> = [overlayID]
+            var registrations: [Set<CGWindowID>] = []
+            try verify([dock, ownOverlay], at: location, refresh: { stack in
+                registered = [refreshedID]
+                return [dock, refreshedOverlay] + stack.dropFirst(2)
+            }, ownOverlayIDs: {
+                registrations.append(registered)
+                return registered
+            }, ownPID: overlayPID) { _ in target.id }
+            try expect(registrations == [[overlayID], [refreshedID]],
+                       "each Dock scan reads the registered overlay between the Dock and the target")
+            for blocker in [foreignOverlay, unregisteredOverlay] {
+                try rejects("window_occluded") {
+                    try verify([blocker], at: location, ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
+                }
+                try rejects("window_occluded") {
+                    try verify([ownOverlay, dock], at: location, refresh: { [blocker] + $0.dropFirst() },
+                               ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
+                }
+            }
         }
 
         for location in [point, nil] as [CGPoint?] {
@@ -642,6 +702,207 @@ final class SelfTest {
         }
     }
 
+    private func pointerMotion() throws {
+        let origin = CGPoint(x: -100, y: 80)
+        func motion(_ dx: CGFloat, reduceMotion: Bool = false) -> PointerMotion {
+            PointerMotion(from: origin, to: CGPoint(x: origin.x + dx, y: origin.y), at: 10, reduceMotion: reduceMotion)
+        }
+        try expect(motion(0).duration == 0 && motion(20).duration == 0.08, "pointer duration handles stationary and short moves")
+        try expect(motion(240).duration == 0.15 && motion(400).duration == 0.25 && motion(900).duration == 0.32,
+                   "pointer duration scales with distance up to its cap")
+        let diagonal = PointerMotion(from: .zero, to: CGPoint(x: 180, y: 240), at: 0, reduceMotion: false)
+        try expect(diagonal.duration == 300 / 1_600, "pointer duration uses Euclidean distance")
+        let glide = motion(400)
+        let xs = (0...20).map { glide.position(at: 10 + Double($0) * glide.duration / 20).x }
+        try expect(xs.first == origin.x && xs.last == glide.to.x && xs[10] == 100 &&
+                   zip(xs, xs.dropFirst()).allSatisfy { $0 < $1 }, "pointer easing is monotonic with exact endpoints")
+        try expect(xs[5] < 0 && xs[15] > 200, "pointer accelerates into the midpoint and decelerates out of it")
+        try expect(glide.position(at: 9) == origin && glide.position(at: 11) == glide.to, "pointer positions clamp to the journey")
+        let now = 10.0625
+        let destination = CGPoint(x: -180, y: -200)
+        let retargeted = glide.retarget(to: destination, at: now, reduceMotion: false)
+        try expect(retargeted.position(at: now) == glide.position(at: now) && retargeted.position(at: retargeted.endsAt) == destination,
+                   "mid-flight retarget begins at the visible position")
+        let reduced = glide.retarget(to: destination, at: now, reduceMotion: true)
+        try expect(reduced.duration == 0 && reduced.position(at: now) == destination, "reduce motion snaps to the new destination")
+        try expect(glide.retarget(to: destination, at: now, reduceMotion: false, followingDrag: true).duration == 0.04,
+                   "drag follow settles ahead of an ordinary glide")
+        let nearby = CGPoint(x: glide.to.x + 0.25, y: glide.to.y)
+        let reused = glide.retarget(to: nearby, at: now, reduceMotion: false)
+        try expect(reused.endsAt == glide.endsAt && reused.position(at: now) == glide.position(at: now),
+                   "nearby destinations preserve glide progress")
+
+        let size = CGSize(width: 72, height: 72), hotspot = CGPoint(x: 34, y: 34)
+        for (point, expected) in [
+            (CGPoint(x: 100, y: 60), CGPoint(x: 66, y: 802)),
+            (CGPoint(x: -300, y: -540), CGPoint(x: -334, y: 1402)),
+            (CGPoint(x: 1800, y: 1050), CGPoint(x: 1766, y: -188)),
+        ] {
+            try expect(PointerMotion.windowOrigin(for: point, mainDisplayHeight: 900, size: size, hotspot: hotspot) == expected,
+                       "AppKit panel origin aligns its hotspot on the main and offset displays")
+        }
+        for (progress, duration) in [(PointerMotion.pressProgress, 0.32), (PointerMotion.scrollProgress, 0.40)] {
+            try expect(progress(-1) == 0 && progress(0) == 0 && progress(duration / 2) == 0.5 &&
+                       progress(duration) == 1 && progress(2) == 1, "pointer cues clamp progress before and after their active duration")
+        }
+        let scroll = PointerMotion.scrollDirection(x: -3, y: 4)
+        try expect(scroll == CGVector(dx: -0.6, dy: 0.8) &&
+                   PointerMotion.scrollDirection(x: 0, y: -20) == CGVector(dx: 0, dy: -1) &&
+                   PointerMotion.scrollDirection(x: 0, y: 0) == .zero, "scroll cues preserve normalized direction and handle zero")
+    }
+
+    private func pointerFeedback() throws {
+        let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0)
+        var drag = PointerAnimation(point: .zero, now: 0)
+        drag.receive(.dragStart(a, .right), at: 0, reduceMotion: false)
+        drag.receive(.dragMove(b), at: 0.008, reduceMotion: false)
+        drag.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
+        let frames = (1...30).map { index in
+            let time = Double(index) / 60
+            drag.advance(to: time, reduceMotion: false)
+            return (point: drag.position(at: time), pressed: drag.pressed)
+        }
+        try expect(frames.contains { $0.point.x > 0 && $0.point.x < a.x && $0.pressed == nil },
+                   "one-step drag glides from the current cursor to the drag start")
+        try expect(frames.contains { $0.point == a && $0.pressed == .right } &&
+                   frames.contains { $0.point.x > a.x && $0.point.x < b.x && $0.pressed == .right },
+                   "one-step drag shows the pressed phase at the start and along the drag path")
+        try expect(frames.filter { $0.pressed == .right }.count >= 7 &&
+                   frames.contains { $0.point == b && $0.pressed == .right } &&
+                   frames.last?.point == b && frames.last?.pressed == nil,
+                   "one-step drag holds the press through the endpoint before releasing")
+
+        drag.receive(.dragStart(b, .left), at: 1, reduceMotion: false)
+        drag.advance(to: 1, reduceMotion: false)
+        try expect(drag.pressed == .left, "drag is visibly pressed before aborting")
+        drag.receive(.dragCancel(b), at: 1.01, reduceMotion: false)
+        drag.advance(to: 1.01, reduceMotion: false)
+        try expect(drag.pressed == nil && !drag.isAnimating(at: 1.01), "drag cancellation clears the press immediately")
+        drag.receive(.dragStart(a, .left), at: 2, reduceMotion: true)
+        drag.receive(.dragMove(b), at: 2.008, reduceMotion: true)
+        drag.receive(.dragEnd(b), at: 2.009, reduceMotion: true)
+        drag.advance(to: 2.02, reduceMotion: true)
+        try expect(drag.position(at: 2.02) == b && drag.pressed == .left,
+                   "reduced motion removes drag travel while retaining the pressed phase")
+
+        var scroll = PointerAnimation(point: .zero, now: 0)
+        let scrollFrames = (0..<30).map { index in
+            let time = Double(index) / 60
+            scroll.receive(.scroll(a, 0, -12), at: time, reduceMotion: false)
+            scroll.advance(to: time, reduceMotion: false)
+            return (point: scroll.position(at: time), cue: scroll.scroll?.visibleCue(at: time))
+        }
+        try expect(scrollFrames[0].cue == nil && scrollFrames[1...].allSatisfy {
+            $0.cue?.kind == .scroll(CGVector(dx: 0, dy: -1))
+        } && scrollFrames[5...].allSatisfy { $0.point == a },
+                   "same-point scrolling shows the cue from the second event while the cursor glides to the anchor")
+        scroll.receive(.move(b), at: 0.5, reduceMotion: false)
+        scroll.advance(to: 0.53, reduceMotion: false)
+        try expect(scroll.position(at: 0.53) != a && scroll.scroll?.point == a &&
+                   scroll.scroll?.visibleCue(at: 0.53) != nil, "scroll stays visible at its anchor during a move")
+        scroll.advance(to: 1, reduceMotion: false)
+        try expect(scroll.scroll == nil, "scroll expires after the last event")
+        scroll.receive(.scroll(b, 0, 12), at: 1, reduceMotion: false)
+        try expect(scroll.scroll?.visibleCue(at: 1) != nil, "scroll at the current position is visible immediately")
+
+        var click = PointerAnimation(point: .zero, now: 0)
+        click.receive(.click(a, .middle, 2), at: 0, reduceMotion: false)
+        click.receive(.move(b), at: 0.001, reduceMotion: false)
+        click.advance(to: 0.09, reduceMotion: false)
+        try expect(click.position(at: 0.09).x > a.x && click.position(at: 0.09).x < b.x &&
+                   click.click?.point == a && click.click?.visibleCue(at: 0.09)?.kind == .press(.middle, 2),
+                   "click ripple appears at its anchor while the cursor glides to a different point")
+        click.receive(.scroll(b, 0, 12), at: 0.17, reduceMotion: false)
+        click.advance(to: 0.20, reduceMotion: false)
+        try expect(click.click?.visibleCue(at: 0.20) != nil && click.scroll?.visibleCue(at: 0.20) != nil,
+                   "click and scroll remain visible on independent timelines")
+        click.advance(to: 0.41, reduceMotion: false)
+        try expect(click.click == nil && click.scroll?.visibleCue(at: 0.41) != nil,
+                   "click expires independently of later movement and scrolling")
+    }
+
+    private func pointerDragBurst() throws {
+        let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0), c = CGPoint(x: 410, y: 0)
+        var drag = PointerAnimation(point: .zero, now: 0)
+        drag.receive(.dragStart(a, .right), at: 0, reduceMotion: false)
+        drag.receive(.dragMove(b), at: 0.008, reduceMotion: false)
+        drag.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
+        drag.advance(to: 1.0 / 60, reduceMotion: false)
+        drag.receive(.dragStart(b, .left), at: 0.025, reduceMotion: false)
+        drag.receive(.dragMove(c), at: 0.032, reduceMotion: false)
+        drag.advance(to: 2.0 / 60, reduceMotion: false)
+        drag.receive(.dragEnd(c), at: 0.034, reduceMotion: false)
+
+        var cancelled = drag
+        cancelled.receive(.dragCancel(c), at: 0.035, reduceMotion: false)
+        let frames = (3...40).map { index in
+            let time = Double(index) / 60
+            drag.advance(to: time, reduceMotion: false)
+            cancelled.advance(to: time, reduceMotion: false)
+            return (point: drag.position(at: time), pressed: drag.pressed, cancelled: cancelled.pressed)
+        }
+        let presses = frames.compactMap(\.pressed)
+        try expect(presses.first == .right && presses.last == .left &&
+                   presses.filter { $0 == .right }.count >= 7 && presses.filter { $0 == .left }.count >= 7 &&
+                   frames.contains { $0.point == b && $0.pressed == .right } &&
+                   frames.contains { $0.point == c && $0.pressed == .left },
+                   "fast drags 25 ms apart show both pressed phases in order and reach both endpoints")
+        try expect(frames.allSatisfy { $0.cancelled == nil }, "cancelling a drag clears the active and queued presses")
+    }
+
+    private func pointerPulseBursts() throws {
+        let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0)
+        var clicks = PointerAnimation(point: .zero, now: 0)
+        var scrolls = PointerAnimation(point: .zero, now: 0)
+        clicks.advance(to: 0, reduceMotion: false)
+        scrolls.advance(to: 0, reduceMotion: false)
+        for index in 0..<30 {
+            let time = 1 + Double(index) / 60
+            let point = index.isMultiple(of: 2) ? a : b
+            clicks.receive(.click(point, .right, 1), at: time, reduceMotion: false)
+            scrolls.receive(.scroll(point, 0, 12), at: time, reduceMotion: false)
+            clicks.advance(to: time, reduceMotion: false)
+            scrolls.advance(to: time, reduceMotion: false)
+            let click = clicks.click?.visibleCue(at: time)?.kind
+            let scroll = scrolls.scroll?.visibleCue(at: time)?.kind
+            if index == 0 {
+                try expect(click == nil && scroll == nil, "isolated pulses wait for the cursor to arrive")
+            } else {
+                try expect(click == .press(.right, 1) && clicks.click?.point == point,
+                           "alternating clicks at 60 Hz show a pulse at each new anchor after the first click")
+                try expect(scroll == .scroll(CGVector(dx: 0, dy: 1)) && scrolls.scroll?.point == point,
+                           "alternating scrolls at 60 Hz show a pulse at each new anchor after the first scroll")
+            }
+        }
+    }
+
+    private func pointerTarget() throws {
+        let target = VirtualPointer.Target(window: 42, pid: 123)
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        try expect(target.isVisible(in: [stackRow(42, 123, bounds)]), "overlay target requires a visible matching identity")
+        try expect(!target.isVisible(in: [stackRow(42, 124, bounds), stackRow(43, 123, bounds)]),
+                   "overlay does not attach to a recycled window ID owned by a different PID")
+    }
+
+    @MainActor
+    private func pointerTimerLifetime() throws {
+        let owner = OSAllocatedUnfairLock(initialState: VirtualPointer() as VirtualPointer?)
+        let timer = try require(owner.withLock { $0 }?.startTimerForSelfTest(), "active pointer timer")
+        try expect(timer.isValid && timer.timeInterval > 0, "the pointer owns a live repeating timer")
+
+        let released = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            owner.withLock { $0 = nil }
+            released.signal()
+        }
+        try expect(released.wait(timeout: .now() + 2) == .success, "the worker releases the pointer")
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while timer.isValid, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        try expect(!timer.isValid, "releasing the pointer invalidates its repeating timer before the next tick")
+    }
+
     private func input() throws {
         let bounds = CGRect(x: -200, y: 50, width: 120, height: 100)
         let point = CGPoint(x: -190, y: 70)
@@ -720,6 +981,8 @@ final class SelfTest {
 
         var events: [CGEvent] = []
         var checks: [CGPoint?] = []
+        var feedback: [WindowInput.PointerFeedback] = []
+        var eventsAtFeedback: [Int] = []
         var releases = 0
         var lookup: (String, CGEventFlags) -> (CGKeyCode, CGEventFlags)? = { _, _ in nil }
         let identity = try ProcessIdentity.read(getpid())
@@ -729,6 +992,8 @@ final class SelfTest {
         func run(_ action: WindowInput, limit: Int = .max, releaseIdentity: ProcessIdentity = identity) throws {
             events.removeAll()
             checks.removeAll()
+            feedback.removeAll()
+            eventsAtFeedback.removeAll()
             releases = 0
             try action.execute(window: target, locate: { try WindowInput.global($0, in: bounds) },
                                lookupKey: lookup, send: { point, batch in
@@ -738,6 +1003,9 @@ final class SelfTest {
             }, release: { event in
                 releases += 1
                 try WindowInput.releaseDrag(event, identity: releaseIdentity) { events.append($0) }
+            }, onPointer: {
+                feedback.append($0)
+                eventsAtFeedback.append(events.count)
             })
         }
         try run(action("click", ["x": 10, "y": 20, "button": "middle", "clickCount": 3, "modifiers": ["command", "shift"]]))
@@ -752,8 +1020,19 @@ final class SelfTest {
         let clickNumbers = events.map { $0.getIntegerValueField(.mouseEventNumber) }
         try expect(clickNumbers[0] == clickNumbers[1] && clickNumbers[2] == clickNumbers[3] &&
                    clickNumbers[4] == clickNumbers[5] && Set(clickNumbers).count == 3, "each click has a paired event number")
+        try expect(feedback == [.click(point, .middle, 1), .click(point, .middle, 2), .click(point, .middle, 3)] &&
+                   eventsAtFeedback == [2, 4, 6], "multi-click reports each dispatched pair")
+        try run(action("click", ["x": 10, "y": 20]))
+        try expect(feedback == [.click(point, .left, 1)] && eventsAtFeedback == [2], "single click reports its button")
+        try rejects("session_stopped") {
+            try run(action("click", ["x": 10, "y": 20, "button": "right", "clickCount": 2]), limit: 1)
+        }
+        try expect(feedback == [.click(point, .right, 1)], "a rejected second click leaves only the first pair's feedback")
         try run(action("move", ["x": 10, "y": 20]))
         try expect(events.map(\.type) == [.mouseMoved] && checks == [point], "move validates and posts one event")
+        try expect(feedback == [.move(point)] && eventsAtFeedback == [1], "move reports the dispatched global point")
+        try rejects("session_stopped") { try run(action("move", ["x": 10, "y": 20]), limit: 0) }
+        try expect(feedback.isEmpty, "rejected move gives no feedback")
         let drag = try action("drag", ["x": 10, "y": 20, "toX": 20, "toY": 40, "steps": 2, "button": "right"])
         try run(drag)
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseDragged, .rightMouseUp],
@@ -762,14 +1041,23 @@ final class SelfTest {
         try expect(checks[2] == CGPoint(x: -185, y: 80) && events[1].location == midpoint &&
                    events[3].location == CGPoint(x: 20, y: 40) && releases == 0,
                    "drag hits midpoint and exact endpoint")
+        let middleGlobal = CGPoint(x: -185, y: 80), endGlobal = CGPoint(x: -180, y: 90)
+        let partialDrag: [WindowInput.PointerFeedback] = [.dragStart(point, .right), .dragMove(middleGlobal)]
+        try expect(feedback == partialDrag + [.dragMove(endGlobal), .dragEnd(endGlobal)] && eventsAtFeedback == [1, 2, 3, 4],
+                   "drag feedback tracks the dispatched coordinates and release")
         try rejects("session_stopped") { try run(drag, limit: 3) }
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseUp] && releases == 1 &&
                    events.last?.location == midpoint, "interrupted drag releases once at the last point and skips further moves")
+        try expect(feedback == partialDrag + [.dragCancel(middleGlobal)] && eventsAtFeedback == [1, 2, 3],
+                   "interrupted drag clears the indicator after cleanup at the last dispatched point")
         try rejects("session_stopped") { try run(drag, limit: 3, releaseIdentity: staleIdentity) }
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged] && releases == 1,
                    "a changed process identity blocks the cleanup mouse-up")
+        try expect(feedback == partialDrag + [.dragCancel(middleGlobal)] && eventsAtFeedback == [1, 2, 2],
+                   "failed cleanup mouse-up still clears the pressed indicator")
         try rejects("session_stopped") { try run(drag, limit: 1) }
         try expect(events.isEmpty && releases == 0, "a rejected mouse-down needs no cleanup")
+        try expect(feedback.isEmpty, "drag precheck alone gives no feedback")
         try rejects("window_coordinate_out_of_bounds") {
             try run(action("drag", ["x": 10, "y": 20, "toX": 120, "toY": 40]))
         }
@@ -779,11 +1067,15 @@ final class SelfTest {
                    NSEvent(cgEvent: events[0])?.windowNumber == Int(target.id) &&
                    events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -12 &&
                    events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == 5, "scroll direction uses pixel units")
+        try expect(feedback == [.scroll(point, -5, 12)] && eventsAtFeedback == [1], "scroll feedback uses the request's direction")
+        try rejects("session_stopped") { try run(action("scroll", ["x": 10, "y": 20, "deltaX": 0, "deltaY": 12]), limit: 0) }
+        try expect(feedback.isEmpty, "rejected scroll gives no feedback")
 
         try run(action("key_press", ["key": "f12", "modifiers": ["control", "option"]]))
         try expect(events.map(\.type) == [.keyDown, .keyUp] && checks == [nil] && events.allSatisfy {
             $0.getIntegerValueField(.keyboardEventKeycode) == 111 && $0.flags.contains([.maskControl, .maskAlternate])
         }, "named key emits a pair with modifiers")
+        try expect(feedback.isEmpty, "keyboard input gives no pointer feedback")
         lookup = { name, flags in name == "q" ? (12, flags) : nil }
         try run(action("key_press", ["key": "q", "modifiers": ["command"]]))
         try expect(events.first?.getIntegerValueField(.keyboardEventKeycode) == 12, "character shortcut uses layout key code")
@@ -807,6 +1099,7 @@ final class SelfTest {
         let payloads = text.flatMap { character in Array(repeating: Array(character.utf16), count: 2) }
         try expect(events.map(unicode) == payloads && checks == [nil],
                    "each text grapheme gets its own Unicode down/up payload")
+        try expect(feedback.isEmpty, "text input gives no pointer feedback")
         let largeCluster = "e" + String(repeating: "\u{301}", count: 30)
         try run(action("type_text", ["text": largeCluster]))
         let down = events.filter { $0.type == .keyDown }

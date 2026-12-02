@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 
 struct WindowInput {
-    enum Button: String {
+    enum Button: String, Sendable {
         case left, right, middle
 
         var button: CGMouseButton {
@@ -31,6 +31,24 @@ struct WindowInput {
         case scroll(CGPoint, Int32, Int32)
         case key(String)
         case text(String)
+    }
+
+    enum PointerFeedback: Equatable, Sendable {
+        case move(CGPoint)
+        case click(CGPoint, Button, Int)
+        case dragStart(CGPoint, Button)
+        case dragMove(CGPoint)
+        case dragEnd(CGPoint)
+        case dragCancel(CGPoint)
+        case scroll(CGPoint, Int32, Int32)
+
+        var point: CGPoint {
+            switch self {
+            case .move(let point), .click(let point, _, _), .dragStart(let point, _),
+                 .dragMove(let point), .dragEnd(let point), .dragCancel(let point), .scroll(let point, _, _):
+                return point
+            }
+        }
     }
 
     let operation: Operation
@@ -188,7 +206,8 @@ struct WindowInput {
                             trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches,
                             windowHit: (CGPoint) -> CGWindowID? = { _ in nil },
                             trustedDock: ([String: Any]) -> (() -> Bool)? = TrustedDockOverlay.verified,
-                            displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds) throws {
+                            displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds,
+                            ownOverlayIDs: () -> Set<CGWindowID> = { [] }, ownPID: pid_t = getpid()) throws {
         guard target.pid > 0, target.pid != getpid(), target.id != 0, target.visible else {
             throw Failure("window_unavailable")
         }
@@ -239,9 +258,10 @@ struct WindowInput {
             guard !bounds.isEmpty, point.map({ bounds.contains($0) }) ?? target.bounds.intersects(bounds) else { return nil }
             return bounds
         }
-        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?) -> Bool {
+        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?, overlayIDs: Set<CGWindowID>) -> Bool {
             // Normal windows can overlap without intercepting PID-directed events.
             if let pid, pid > 0, layer == 0 { return true }
+            if pid == ownPID, let id = windowID(row), overlayIDs.contains(id) { return true }
             if pid == target.pid, point == nil, let layer, layer < CGWindowLevelForKey(.screenSaverWindow) { return true }
             return layer == CGWindowLevelForKey(.cursorWindow) &&
                 row[kCGWindowOwnerName as String] as? String == "Window Server" && pid.map(isWindowServer) == true
@@ -251,10 +271,11 @@ struct WindowInput {
         var exemptedDocks: [CGWindowID: (pid: pid_t, bounds: CGRect, hits: [DockHit], recheck: () -> Bool)] = [:]
         var verifiedDockPIDs: [pid_t: () -> Bool] = [:]
         var acceptedOverlays: [CGWindowID: (pid: pid_t?, layer: Int32?, bounds: CGRect)] = [:]
+        let overlayIDs = ownOverlayIDs()
         for (rowIndex, row) in rows[..<index].enumerated() {
             guard let bounds = try intersectingBounds(row) else { continue }
             let pid = ownerPID(row), layer = windowLayer(row)
-            if allowsOverlap(row, pid: pid, layer: layer) { continue }
+            if allowsOverlap(row, pid: pid, layer: layer, overlayIDs: overlayIDs) { continue }
             if trustedOverlay(row) {
                 let overlap = target.bounds.intersection(bounds)
                 // Keyboard ownership is checked separately against the focused AX root.
@@ -299,6 +320,7 @@ struct WindowInput {
         guard !exemptedDocks.isEmpty else { return }
         guard let freshRows = refreshRows(), let freshTargetIndex = targetIndex(in: freshRows)
         else { throw Failure("window_occluded") }
+        let freshOverlayIDs = ownOverlayIDs()
         for (dockID, dock) in exemptedDocks {
             let matches = matchingIndices(dockID, in: freshRows)
             let dockIndex = matches.first
@@ -319,7 +341,7 @@ struct WindowInput {
             guard let bounds = try intersectingBounds(row) else { continue }
             let id = windowID(row), pid = ownerPID(row), layer = windowLayer(row)
             if let id, exemptedDocks[id] != nil { continue }
-            if allowsOverlap(row, pid: pid, layer: layer) { continue }
+            if allowsOverlap(row, pid: pid, layer: layer, overlayIDs: freshOverlayIDs) { continue }
             if let id, let accepted = acceptedOverlays[id], accepted.pid == pid, accepted.layer == layer,
                accepted.bounds == bounds, matchingIndices(id, in: freshRows).count == 1, trustedOverlay(row) {
                 continue
@@ -343,7 +365,8 @@ struct WindowInput {
     // send validates before dispatching a batch. release can run after send rejects the drag.
     func execute(window: WindowRow, locate: (CGPoint) throws -> CGPoint,
                  lookupKey: (String, CGEventFlags) -> (CGKeyCode, CGEventFlags)?,
-                 send: (CGPoint?, [CGEvent]) throws -> Void, release: (CGEvent) throws -> Void) throws {
+                 send: (CGPoint?, [CGEvent]) throws -> Void, release: (CGEvent) throws -> Void,
+                 onPointer: (PointerFeedback) -> Void = { _ in }) throws {
         guard let source = CGEventSource(stateID: .privateState) else { throw Failure("action_rejected") }
         var eventNumber = Int.random(in: 1...1_000_000_000)
         func mouse(_ type: CGEventType, at point: CGPoint, button: Button = .left, count: Int = 0) throws -> CGEvent {
@@ -383,16 +406,20 @@ struct WindowInput {
             for index in 1...count {
                 try send(point, [mouse(button.events.down, at: point, button: button, count: index),
                                  mouse(button.events.up, at: point, button: button, count: index)])
+                onPointer(.click(point, button, index))
                 eventNumber += 1
             }
         case .move(let local):
             let point = try locate(local)
             try send(point, [mouse(.mouseMoved, at: point)])
+            onPointer(.move(point))
         case .drag(let from, let to, let button, let steps):
             let start = try locate(from), end = try locate(to)
             try send(end, [])
             var up = try mouse(button.events.up, at: start, button: button, count: 1)
             try send(start, [mouse(button.events.down, at: start, button: button, count: 1)])
+            onPointer(.dragStart(start, button))
+            var lastPoint = start
             do {
                 for step in 1...steps {
                     let fraction = CGFloat(step) / CGFloat(steps)
@@ -402,12 +429,16 @@ struct WindowInput {
                     let nextUp = try mouse(button.events.up, at: point, button: button, count: 1)
                     try send(point, [mouse(button.events.drag, at: point, button: button, count: 1)])
                     up = nextUp
+                    lastPoint = point
+                    onPointer(.dragMove(point))
                 }
                 try send(end, [up])
             } catch {
                 try? release(up)
+                onPointer(.dragCancel(lastPoint))
                 throw error
             }
+            onPointer(.dragEnd(end))
         case .scroll(let local, let x, let y):
             let point = try locate(local)
             guard let wheel = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
@@ -423,6 +454,7 @@ struct WindowInput {
                 event.setIntegerValueField(field, value: wheel.getIntegerValueField(field))
             }
             try send(point, [event])
+            onPointer(.scroll(point, x, y))
         case .key(let name):
             if let code = Self.keys[name.lowercased()] {
                 try send(nil, key(code, flags: flags))
