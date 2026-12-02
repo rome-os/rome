@@ -591,13 +591,13 @@ describe("voice conversation", () => {
     expect(t.played).toHaveLength(3);
   });
 
-  it("plays the tone as soon as the agent starts work, such as a task, then every 8 s", async () => {
+  it("plays the tone as soon as the agent starts work, such as reading its tasks, then every 8 s", async () => {
     const t = setup();
     t.conversation.heard("帮我查一下这个 PR", "");
     t.conversation.endpoint();
     await settled();
     t.clock.advance(1000);
-    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_start", input: {} });
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_list", input: {} });
     await settled();
     t.clock.advance(THINKING_TONE_ON_WORK_MS - 1);
     expect(t.played).toEqual([]);
@@ -606,6 +606,85 @@ describe("voice conversation", () => {
     t.clock.advance(THINKING_TONE_EVERY_MS);
     expect(t.played).toHaveLength(2);
     expect(t.said).toEqual([]);
+  });
+
+  it("names slow work in one line as the agent starts writing the call, then plays the tone in the quiet", async () => {
+    const t = setup();
+    t.conversation.heard("帮我查一下这个 PR", "");
+    t.conversation.endpoint();
+    await settled();
+    const delta = (id: string, tool: string, content: string) =>
+      t.turns[0]?.push({ type: "tool_input_delta", toolUseId: id, tool, content });
+    // Quick work gets no line.
+    delta("c1", "mcp__concierge__chat_list", "{}");
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_list", input: {} });
+    await settled();
+    expect(t.said).toEqual([]);
+    // A task's line comes with the first of its call, long before the call is whole.
+    delta("c2", "mcp__concierge__chat_start", '{"brief": "查');
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好，我交给人去办。"]);
+    delta("c2", "mcp__concierge__chat_start", '一下"}');
+    t.turns[0]?.push({ type: "tool_use", id: "c2", tool: "mcp__concierge__chat_start", input: {} });
+    t.turns[0]?.push({ type: "tool_use", id: "c3", tool: "WebSearch", input: {} });
+    await settled();
+    // One line a reply.
+    expect(t.said.map((s) => s.text)).toEqual(["好，我交给人去办。"]);
+    t.speak(0, 1000);
+    expect(t.states().at(-1)).toBe("speaking");
+    // After the line, the tone waits a full quiet.
+    t.clock.advance(1000 + THINKING_TONE_EVERY_MS - 1);
+    expect(t.played).toHaveLength(1);
+    t.clock.advance(1);
+    expect(t.played).toHaveLength(2);
+    t.turns[0]?.push({ type: "said", text: "好，我让人去查了。" });
+    t.turns[0]?.end();
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好，我交给人去办。", "好，我让人去查了。"]);
+  });
+
+  it("names an action call's work once its input names the action, in the reply's language", async () => {
+    const t = setup();
+    t.conversation.heard("what's on my calendar", "");
+    t.conversation.endpoint();
+    await settled();
+    const delta = (content: string) =>
+      t.turns[0]?.push({
+        type: "tool_input_delta",
+        toolUseId: "c1",
+        tool: "mcp__rome__execute_action",
+        content,
+      });
+    delta('{"action_');
+    await settled();
+    expect(t.said).toEqual([]);
+    delta('name": "core:personal_data_query", "json_args": {}}');
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["Let me check your data."]);
+  });
+
+  it("says no line once the reply has begun, and takes a kind's lines in turn", async () => {
+    const t = setup();
+    t.conversation.heard("帮我查个东西", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "said", text: "好的。" });
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_start", input: {} });
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好的。"]);
+
+    t.conversation.heard("再查一个", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[1]?.push({ type: "tool_use", id: "c1", tool: "WebSearch", input: {} });
+    t.turns[1]?.end();
+    await settled();
+    t.conversation.heard("还有一个", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[2]?.push({ type: "tool_use", id: "c1", tool: "WebSearch", input: {} });
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好的。", "我上网查一下。", "我搜一下。"]);
   });
 
   it("plays no sooner tone for a call that is no work, such as a reaction", async () => {

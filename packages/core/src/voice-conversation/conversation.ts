@@ -2,8 +2,10 @@
 // back. Each finished turn of the guardian's goes to the chat. The reply is
 // read as it streams, cut into sentences and spoken. Speaking over the reply
 // stops it at once. Until anything is said, a soft tone plays once the agent
-// starts work such as a data read or a task, or after a long quiet. The socket, listening and the chat are the
-// caller's: this file holds no I/O of its own, so tests drive it by hand.
+// starts work such as a data read or a task, or after a long quiet, and slow
+// work, such as handing off a task, gets one short line that names it. The
+// socket, listening and the chat are the caller's: this file holds no I/O of
+// its own, so tests drive it by hand.
 
 import type {
   VoiceConversationServerMessage,
@@ -24,6 +26,7 @@ import {
   type SpeakableFilter,
 } from "./speakable.js";
 import { THINKING_TONE_MS, thinkingTone } from "./thinking-tone.js";
+import { createWorkingLines, workOf } from "./working-lines.js";
 
 const log = createLogger("voice-conversation");
 
@@ -125,6 +128,8 @@ interface Reply {
   toned: boolean;
   /** The agent started a working tool call, such as a data read or a task. */
   working: boolean;
+  /** Rome said a line that names the agent's slow work. */
+  lined: boolean;
   /** Aborts once the conversation moves on from this reply. */
   left: AbortController;
 }
@@ -171,6 +176,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   let reply: Reply | null = null;
   let replies = 0;
+  // Lines for slow work, each kind's taken in turn.
+  const workingLines = createWorkingLines();
   const queue: Queued[] = [];
   // When the audio sent so far ends, as the client plays it.
   let playsUntil = 0;
@@ -273,9 +280,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
     update();
   };
 
-  const say = (to: Reply, text: string) => {
+  // A `line` names the agent's work: it is not part of the reply, so the tone
+  // still plays in the quiet after it.
+  const say = (to: Reply, text: string, line = false) => {
     if (!speaker || reply !== to) return;
-    const id = `${replies}-${to.said++}`;
+    const id = line ? `${replies}-line` : `${replies}-${to.said++}`;
     queue.push({ id, text, waiting: [], started: false, sounded: false, done: false });
     speaker.say(id, text);
     pump();
@@ -315,6 +324,17 @@ export function createConversation(deps: ConversationDeps): Conversation {
     update();
   };
 
+  // Slow work starts while nothing is said: one line names it.
+  const startWork = (to: Reply, work: string | null) => {
+    if (!work || to.lined || to.said > 0 || queue.length > 0) return;
+    const line = workingLines.next(work, to.language);
+    if (!line) return;
+    to.lined = true;
+    // The tone plays only after a full quiet, as after an earlier tone.
+    to.toned = true;
+    say(to, line, true);
+  };
+
   const read = async (to: Reply, turn: ReplyTurn) => {
     // Text from another agent, such as a subagent the turn called, is not the reply.
     let agent: string | undefined;
@@ -322,6 +342,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     const streamed = new Set<string>();
     let streamedLoose = false;
     let saidAny = false;
+    // The input written so far of each tool call whose work is not yet known.
+    const inputs = new Map<string, string>();
+    const known = new Set<string>();
     for await (const event of turn.events()) {
       if (reply !== to) return;
       if (event.type === "said" || event.type === "writing") {
@@ -350,9 +373,22 @@ export function createConversation(deps: ConversationDeps): Conversation {
         }
         // A block ends its sentence.
         feed(to, "\n");
+      } else if (event.type === "tool_input_delta" && own) {
+        // A call's work is known from its first input, long before the call is whole.
+        if (known.has(event.toolUseId)) continue;
+        const input = (inputs.get(event.toolUseId) ?? "") + event.content;
+        const work = workOf(event.tool, input);
+        if (!work) {
+          inputs.set(event.toolUseId, input);
+          continue;
+        }
+        known.add(event.toolUseId);
+        inputs.delete(event.toolUseId);
+        startWork(to, work);
       } else if (event.type === "tool_use" && own) {
         // What came before a tool call is said before the call, not after it.
         feed(to, "\n");
+        startWork(to, workOf(event.tool, JSON.stringify(event.input ?? {})));
         // Work starts: the tone comes sooner than for a quiet with no work.
         if (!to.working && isWorkingTool(event.tool)) {
           to.working = true;
@@ -457,6 +493,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
         ended: false,
         toned: false,
         working: false,
+        lined: false,
         left: new AbortController(),
       };
       reply = to;
