@@ -46,6 +46,7 @@ jobs:
       RELEASE_TAG: ${{ needs.release.outputs.tag }}
     permissions:
       contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +71,17 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # The layer cache lives in GHCR, not the Actions cache: the repo's
+      # Actions caches pass GitHub's 10 GB limit, and an evicted cache rebuilt
+      # every heavy layer, so a release shipped about 1.5 GB of new layers
+      # instead of the app layer alone.
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Prepare platform metadata
         id: platform
@@ -141,8 +153,11 @@ jobs:
             ROME_BUILD_SHA=${{ steps.build_meta.outputs.sha }}
             ROME_BUILD_TIME=${{ steps.build_meta.outputs.time }}
             ROME_GA_MEASUREMENT_ID=${{ secrets.ROME_GA_MEASUREMENT_ID }}
-          cache-from: type=gha,scope=rome-runtime-${{ steps.platform.outputs.pair }}
-          cache-to: type=gha,mode=min,scope=rome-runtime-${{ steps.platform.outputs.pair }}
+          # Both Docker workflows build this Dockerfile, so each reads the other's cache too.
+          cache-from: |
+            type=registry,ref=ghcr.io/rome-os/rome-buildcache:publish-${{ steps.platform.outputs.pair }}
+            type=registry,ref=ghcr.io/rome-os/rome-buildcache:test-${{ steps.platform.outputs.pair }}
+          cache-to: type=registry,ref=ghcr.io/rome-os/rome-buildcache:publish-${{ steps.platform.outputs.pair }},mode=min,compression=zstd,compression-level=9,force-compression=true,oci-mediatypes=true,ignore-error=true
 
       # Runs on failure too, though an ENOSPC kill takes the whole job log with
       # it — see the header of probe-build-disk.sh. The signal this earns is
