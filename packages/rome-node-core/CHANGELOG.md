@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.13](https://github.com/rome-os/rome/compare/node-core-v0.1.12...node-core-v0.1.13) (2026-12-02)
+
+
+### Features
+
+* let the folder picker create folders and projects ([#2981](https://github.com/rome-os/rome/issues/2981)) ([3bf7894](https://github.com/rome-os/rome/commit/3bf7894f5ed155299926e4d15997bb2880170fd7))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.13
+
 ## [0.1.12](https://github.com/rome-os/rome/compare/node-core-v0.1.11...node-core-v0.1.12) (2026-12-02)
 
 

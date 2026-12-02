@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.13](https://github.com/rome-os/rome/compare/node-core-darwin-arm64-v0.1.12...node-core-darwin-arm64-v0.1.13) (2026-12-02)
+
+
+### Miscellaneous Chores
+
+* **node-core-darwin-arm64:** Synchronize node-core versions
+
 ## [0.1.12](https://github.com/rome-os/rome/compare/node-core-darwin-arm64-v0.1.11...node-core-darwin-arm64-v0.1.12) (2026-12-02)
 
 
