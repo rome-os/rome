@@ -280,9 +280,11 @@ function renderChatComponent(
 }
 
 describe("ChatComponent draft file drops", () => {
-  it("renders the send button as an icon-only control", () => {
+  it("shows no Send until there is something to send, then an icon-only one", () => {
     renderChatComponent();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
     const sendButton = screen.getByRole("button", { name: "Send" });
 
     expect(sendButton.textContent).toBe("");

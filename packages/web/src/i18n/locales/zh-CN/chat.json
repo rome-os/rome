@@ -763,7 +763,7 @@
     "start": "语音对话",
     "mute": "静音",
     "unmute": "取消静音",
-    "end": "结束",
+    "end": "结束语音对话",
     "state": {
       "listening": "在听",
       "thinking": "在想",

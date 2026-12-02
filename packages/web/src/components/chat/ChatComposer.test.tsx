@@ -141,6 +141,30 @@ describe("text-only composer", () => {
   });
 });
 
+describe("Send's place", () => {
+  afterEach(() => {
+    cleanup();
+    rs.restoreAllMocks();
+  });
+
+  it("does not stop the turn a send just started on a double tap", async () => {
+    const onStop = rs.fn();
+    const { rerenderWith } = renderComposer({ onStop });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // The send starts a turn, and Stop moves into Send's place.
+    rerenderWith({ onStop, isStreaming: true });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Send" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onStop).not.toHaveBeenCalled();
+
+    // A later tap is the guardian's.
+    rs.spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("placeholder hints", () => {
   it("restores its original placeholder without replacing the input or changing its draft", () => {
     const { rerenderWith } = renderComposer({});

@@ -763,7 +763,7 @@
     "start": "Voice conversation",
     "mute": "Mute",
     "unmute": "Unmute",
-    "end": "End",
+    "end": "End voice conversation",
     "state": {
       "listening": "Listening",
       "thinking": "Thinking",

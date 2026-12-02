@@ -66,6 +66,8 @@ function renderComposer(
     onVoiceStart?: () => void;
     onVoiceHeard?: (text: string) => void;
     onVoiceTurn?: (text: string, inputId: string) => void;
+    isStreaming?: boolean;
+    onStop?: () => void;
   } = { chatId: "concierge" },
 ) {
   rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
@@ -87,6 +89,13 @@ function renderComposer(
   );
   const view = render(tree(chat));
   return { ...view, rerender: (props: typeof chat) => view.rerender(tree(props)) };
+}
+
+// A tap on Send's place right after another, on what replaced it, is the
+// second tap of a double tap and is dropped. A later tap is the guardian's.
+function later() {
+  const at = Date.now() + 1_000;
+  rs.spyOn(Date, "now").mockReturnValue(at);
 }
 
 describe("voice conversation in the Concierge's message field", () => {
@@ -148,7 +157,8 @@ describe("voice conversation in the Concierge's message field", () => {
     expect(icon("Unmute")).toContain("lucide-mic-off");
     expect(screen.getByRole("status").textContent).toBe("Muted");
 
-    fireEvent.click(screen.getByRole("button", { name: "End" }));
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
     expect(conversation.ended).toBe(1);
     expect(document.querySelector("[data-voice-conversation-capsule]")).toBeNull();
     expect(screen.getByRole("button", { name: "Voice conversation" })).toBeTruthy();
@@ -196,12 +206,14 @@ describe("voice conversation in the Concierge's message field", () => {
 
   it("puts the words a conversation ended before sending in the field", async () => {
     renderComposer(true);
-    const field = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    // The field still takes typing during the conversation.
+    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: "Also" } });
-    fireEvent.click(screen.getByRole("button", { name: "Voice conversation" }));
 
     conversation.unsent = "remind me at seven";
-    fireEvent.click(screen.getByRole("button", { name: "End" }));
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
     expect(field.value).toBe("Also remind me at seven");
     // Nothing is sent: the guardian decides.
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
@@ -209,9 +221,9 @@ describe("voice conversation in the Concierge's message field", () => {
 
   it("saves the words as the chat's draft when leaving the chat ends the conversation", async () => {
     const { unmount } = renderComposer(true);
-    const field = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: "Also" } });
-    fireEvent.click(screen.getByRole("button", { name: "Voice conversation" }));
 
     conversation.unsent = "remind me at seven";
     unmount();
@@ -220,6 +232,55 @@ describe("voice conversation in the Concierge's message field", () => {
     renderComposer(true);
     const reopened = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
     expect(reopened.value).toBe("Also remind me at seven");
+  });
+
+  it("holds the voice conversation in Send's place while the field is empty, and Send once it is not", async () => {
+    renderComposer(true);
+    expect(await screen.findByRole("button", { name: "Voice conversation" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Voice conversation" })).toBeTruthy();
+  });
+
+  it("holds Stop there instead while a turn runs", async () => {
+    renderComposer(true, undefined, { chatId: "concierge", isStreaming: true, onStop: () => {} });
+    await screen.findByRole("button", { name: "Start voice input" });
+    expect(screen.getByRole("button", { name: "Stop generating" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  });
+
+  it("drops the second tap of a double tap on what took the first one's place", async () => {
+    renderComposer(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    // At once on the end that took its place: the same double tap.
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
+    expect(conversation.ended).toBe(0);
+    expect(document.querySelector("[data-voice-conversation-capsule]")).toBeTruthy();
+
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
+    expect(conversation.ended).toBe(1);
+  });
+
+  it("does not stop the turn a send just started on a double tap", async () => {
+    const onStop = rs.fn();
+    const { rerender } = renderComposer(true, undefined, { chatId: "concierge", onStop });
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // The send starts a turn, and Stop takes Send's place.
+    rerender({ chatId: "concierge", onStop, isStreaming: true });
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onStop).not.toHaveBeenCalled();
+
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 
   it("tells the chat a conversation starts, as the click starts it", async () => {

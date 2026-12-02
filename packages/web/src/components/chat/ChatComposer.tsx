@@ -49,6 +49,7 @@ import { ReasoningEffortMenu } from "./composer/ReasoningEffortMenu";
 import { SkillCommandChip, type SkillSelection } from "./composer/SkillCommandChip";
 import { SlashSkillMenu } from "./composer/SlashSkillMenu";
 import { useSlashSkill } from "./composer/use-slash-skill";
+import { useSlotTap } from "./composer/use-slot-tap";
 import { findMentionToken, useTokenPicker } from "./composer/use-token-picker";
 import { useVoiceInput } from "./composer/use-voice-input";
 import {
@@ -910,6 +911,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     ? t("composer.sendWhileRunningTitle")
     : t("composer.sendTitle");
   const showCancelUpload = uploadInFlight;
+  const hasContent =
+    Boolean(inputText.trim()) ||
+    pendingUploads.length > 0 ||
+    Boolean(draftSkill) ||
+    Boolean(replyDraft?.comments?.length);
+  const tapSlot = useSlotTap();
   const cancelUploadLabel = t("composer.cancelUpload");
 
   return (
@@ -1178,7 +1185,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           {/* Stop sits just left of Send. */}
           <div className="flex items-center gap-2 self-end [grid-area:send]">
             {voice.available && (voice.active || !uploadInFlight) ? (
-              <VoiceInputButton state={voice.state} onToggle={voice.toggle} />
+              <VoiceInputButton
+                state={voice.state}
+                // Send's place empties as a send clears the field, which can
+                // bring voice input under the second tap of a double tap.
+                onToggle={() => tapSlot("listen", voice.toggle)}
+              />
             ) : null}
             {/* Hidden while voice input is on, so its square is never mistaken for voice input's. */}
             {isStreaming && onStop && !voice.active && (
@@ -1186,7 +1198,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                onClick={onStop}
+                onClick={() => tapSlot("stop", onStop)}
                 className="touch-target"
                 title={t("composer.stopGenerating")}
                 aria-label={t("composer.stopGenerating")}
@@ -1205,13 +1217,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
               >
                 <X aria-hidden />
               </Button>
-            ) : (
+            ) : hasContent ? (
+              // Send shows once there is something to send, as in ChatGPT and
+              // Claude: an empty field leaves the row to the text.
               <Button
-                variant={
-                  !inputText.trim() && pendingUploads.length === 0 && !draftSkill
-                    ? "secondary"
-                    : "default"
-                }
                 size="icon-sm"
                 // A press on Send must not take focus from the textarea: on a
                 // phone that blur closes the soft keyboard after every turn.
@@ -1234,23 +1243,16 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                     textarea.focus({ preventScroll: true });
                   }
                   textareaFocusedAtPressRef.current = false;
-                  void runSend();
+                  tapSlot("send", () => void runSend());
                 }}
-                disabled={
-                  uploadInFlight ||
-                  voice.active ||
-                  (!inputText.trim() &&
-                    pendingUploads.length === 0 &&
-                    !draftSkill &&
-                    !replyDraft?.comments?.length)
-                }
+                disabled={uploadInFlight || voice.active}
                 title={sendActionLabel}
                 aria-label={sendActionLabel}
                 className="touch-target"
               >
                 <ArrowUp aria-hidden />
               </Button>
-            )}
+            ) : null}
           </div>
         </div>
       </form>

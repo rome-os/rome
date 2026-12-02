@@ -225,17 +225,21 @@ describe("ConciergeComposer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("is one text line between + and Send, and sends on Enter", async () => {
+  it("is one text line between + and Send, which shows once there is text, and sends on Enter", async () => {
     const { onSend } = renderComposer();
     const box = screen.getByPlaceholderText("Message");
     expect(box.getAttribute("rows")).toBe("1");
-    // Only the + and Send sit around the text: no toolbar row.
+    // Only the + sits by the empty text: no toolbar row, and no Send yet.
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
       "Add files or change the model",
-      expect.any(String),
     ]);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    await userEvent.type(box, "hi{Enter}");
+    await userEvent.type(box, "hi");
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Add files or change the model",
+      "Send",
+    ]);
+    await userEvent.type(box, "{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0][0]).toMatchObject({ text: "hi", uploads: [] });
     expect((box as HTMLTextAreaElement).value).toBe("");

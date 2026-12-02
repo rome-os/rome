@@ -68,6 +68,7 @@ import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
 import { SlashSkillMenu } from "./SlashSkillMenu";
 import { useChatDraft } from "./use-chat-draft";
+import { useSlotTap } from "./use-slot-tap";
 import { useVoiceConversation } from "./use-voice-conversation";
 import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
 import { spokenInsertion, useVoiceInput } from "./use-voice-input";
@@ -122,7 +123,9 @@ export interface ConciergeComposerProps {
 }
 
 /**
- * The Concierge chat's composer: one line of text between a `+` and Send.
+ * The Concierge chat's composer: one line of text between a `+` and Send,
+ * which shows once there is something to send. While the field is empty its
+ * place starts a voice conversation.
  * The `+` menu holds file upload and a model submenu, the only two things a
  * texting conversation changes. It sends what `ChatComposer` sends, so the
  * chat posts its turns the same way.
@@ -420,6 +423,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       !folder &&
       !draftSkill &&
       !replyDraft?.comments?.length;
+    // Send's place, at the row's end, holds one control at a time, as in
+    // ChatGPT and Claude: Send once there is something to send; otherwise Stop
+    // while a turn runs, or else the voice conversation; during a
+    // conversation, its end. The field is wider for having no Send while empty.
+    const offersConversation = conversation.available && !voice.active && !(isStreaming && onStop);
+    const tapSlot = useSlotTap();
     const sendLabel = isStreaming ? t("composer.sendWhileRunningTitle") : t("composer.sendTitle");
     const showModel = !!modelSelection;
     const [showAllModels, setShowAllModels] = useState(false);
@@ -526,7 +535,14 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           {/* While voice input is on, the field takes the whole first row and the
               controls wrap below it, beside the waveform. The field keeps its
               place in the tree, so focus and the words heard so far stay. */}
-          <div className={cn("flex items-end gap-2", voice.active && "flex-wrap")}>
+          <div
+            className={cn(
+              // A phone's controls each fill a 44px touch box, so their
+              // gaps shrink to leave the text more of the row.
+              "flex items-end gap-2 [@media(hover:none)]:gap-1",
+              voice.active && "flex-wrap",
+            )}
+          >
             {/* The selector anchors to this box: the popover opens above the +. */}
             <div className="relative flex">
               <DropdownMenu
@@ -746,14 +762,11 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               <div aria-hidden className="flex-1" />
             ) : null}
             {voice.available && !conversation.active && (voice.active || !uploadInFlight) ? (
-              <VoiceInputButton state={voice.state} onToggle={voice.toggle} />
-            ) : null}
-            {conversation.available && !conversation.active && !voice.active && !uploadInFlight ? (
-              <VoiceConversationButton
-                onStart={() => {
-                  onVoiceStart?.();
-                  conversation.start();
-                }}
+              <VoiceInputButton
+                state={voice.state}
+                // Send's place empties as a send clears the field, which can
+                // bring voice input under the second tap of a double tap.
+                onToggle={() => tapSlot("listen", voice.toggle)}
               />
             ) : null}
             {conversation.active ? (
@@ -762,7 +775,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   muted={conversation.muted}
                   onToggle={conversation.toggleMute}
                 />
-                <VoiceConversationEnd onEnd={conversation.end} />
+                <VoiceConversationEnd onEnd={() => tapSlot("end", conversation.end)} />
               </>
             ) : null}
             {/* Hidden while voice input is on, so its square is never mistaken for voice input's. */}
@@ -771,7 +784,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                onClick={onStop}
+                onClick={() => tapSlot("stop", onStop)}
                 title={t("composer.stopGenerating")}
                 aria-label={t("composer.stopGenerating")}
                 className="touch-target"
@@ -790,9 +803,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               >
                 <X aria-hidden />
               </Button>
-            ) : (
+            ) : !empty ? (
               <Button
-                variant={empty ? "secondary" : "default"}
                 size="icon-sm"
                 // Keep focus in the textarea, so a phone keeps its keyboard up
                 // (see ChatComposer's Send for the full story).
@@ -811,16 +823,25 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                     textarea.focus({ preventScroll: true });
                   }
                   textareaFocusedAtPressRef.current = false;
-                  void runSend();
+                  tapSlot("send", () => void runSend());
                 }}
-                disabled={empty || voice.active}
+                disabled={voice.active}
                 title={sendLabel}
                 aria-label={sendLabel}
                 className="touch-target"
               >
                 <ArrowUp aria-hidden />
               </Button>
-            )}
+            ) : offersConversation ? (
+              <VoiceConversationButton
+                onStart={() =>
+                  tapSlot("voice", () => {
+                    onVoiceStart?.();
+                    conversation.start();
+                  })
+                }
+              />
+            ) : null}
           </div>
         </form>
       </>

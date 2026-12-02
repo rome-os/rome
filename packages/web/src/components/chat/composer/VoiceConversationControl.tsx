@@ -1,19 +1,22 @@
 import type { VoiceConversationState } from "@rome/api-types/voice-conversation";
-import { AudioLines, Mic, MicOff } from "lucide-react";
+import { AudioLines, Mic, MicOff, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { RomeLogo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-/** Starts a voice conversation in this chat. Sits beside the voice input microphone. */
+/**
+ * Starts a voice conversation in this chat. It takes Send's place while the
+ * field is empty, filled as Send is, so it never reads as voice input's
+ * outlined microphone beside it.
+ */
 export function VoiceConversationButton({ onStart }: { onStart: () => void }) {
   const { t } = useTranslation("chat");
   const label = t("voiceConversation.start");
   return (
     <Button
       type="button"
-      variant="ghost"
       size="icon-sm"
       aria-label={label}
       title={label}
@@ -53,18 +56,21 @@ export function VoiceConversationMute({
   );
 }
 
-/** Ends the voice conversation. */
+/** Ends the voice conversation: an ×, in Send's place. */
 export function VoiceConversationEnd({ onEnd }: { onEnd: () => void }) {
   const { t } = useTranslation("chat");
+  const label = t("voiceConversation.end");
   return (
     <Button
       type="button"
-      size="sm"
+      size="icon-sm"
+      aria-label={label}
+      title={label}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onEnd}
-      className="touch-target rounded-full px-4"
+      className="touch-target"
     >
-      {t("voiceConversation.end")}
+      <X aria-hidden />
     </Button>
   );
 }
