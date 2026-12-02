@@ -41,7 +41,12 @@ protocol RomeBackend: AnyObject, Sendable {
     /// The projects and computers a working folder can be picked from.
     func chatLocations() async throws -> ChatLocations
     /// One folder on a computer; nil `path` is the device's own start.
+    /// Hidden entries come marked, for a search to find.
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing
+    /// Creates a Rome Cloud project, as the web's "Create project" does.
+    func createProject(name: String) async throws -> ChatLocations.Project
+    /// Creates one folder, `name` inside `parent`, on a computer. Returns its real path.
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String
     func renameChat(_ id: String, to name: String) async throws
     /// Pins or unpins a topic chat, which keeps it atop the drawer's list.
     func pinChat(_ id: String, pinned: Bool) async throws
@@ -269,8 +274,20 @@ final class LiveBackend: RomeBackend {
 
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing {
         // Strictly encoded: a `+` in a folder name must not reach the server as a space.
-        let data = try await client.getData("/devices/\(escape(deviceId))/files", query: path.map { [URLQueryItem(name: "path", value: $0)] } ?? [])
+        let query = (path.map { [URLQueryItem(name: "path", value: $0)] } ?? []) + [URLQueryItem(name: "includeHidden", value: "1")]
+        let data = try await client.getData("/devices/\(escape(deviceId))/files", query: query)
         do { return try JSONDecoder().decode(DeviceFolderListing.self, from: data) } catch { throw APIError.decoding }
+    }
+
+    func createProject(name: String) async throws -> ChatLocations.Project {
+        let data = try await client.post("/chat/projects", json: .object(["name": .string(name)]))
+        do { return try JSONDecoder().decode(ChatLocations.Project.self, from: data) } catch { throw APIError.decoding }
+    }
+
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String {
+        struct Created: Decodable { var path: String }
+        let data = try await client.post("/devices/\(escape(deviceId))/folders", json: .object(["parent": .string(parent), "name": .string(name)]))
+        do { return try JSONDecoder().decode(Created.self, from: data).path } catch { throw APIError.decoding }
     }
 
     func renameChat(_ id: String, to name: String) async throws {
@@ -763,6 +780,8 @@ extension RomeBackend {
     func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings { throw APIError.notFound }
     func chatLocations() async throws -> ChatLocations { throw APIError.notFound }
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing { throw APIError.notFound }
+    func createProject(name: String) async throws -> ChatLocations.Project { throw APIError.notFound }
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String { throw APIError.notFound }
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)
     }

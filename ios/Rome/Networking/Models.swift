@@ -1133,7 +1133,7 @@ struct TopicChatSettings: Codable, Equatable, Sendable {
 /// `devices` is nil when Rome could not read the device list in time; it
 /// already leaves out devices with no folders, such as phones.
 struct ChatLocations: Decodable, Equatable, Sendable {
-    struct Project: Decodable, Equatable, Sendable {
+    struct Project: Decodable, Equatable, Hashable, Sendable {
         var name: String
         var displayName: String?
         var label: String { displayName ?? name }
@@ -1143,7 +1143,7 @@ struct ChatLocations: Decodable, Equatable, Sendable {
         var projects: [Project]
     }
 
-    struct Device: Decodable, Equatable, Identifiable, Sendable {
+    struct Device: Decodable, Equatable, Hashable, Identifiable, Sendable {
         var id: String
         var name: String
         var platform: String?
@@ -1167,6 +1167,11 @@ struct DeviceFolderListing: Decodable, Equatable, Sendable {
     struct Entry: Decodable, Equatable, Sendable {
         var name: String
         var type: String
+        /// Set when the request asked for hidden entries. An older instance
+        /// sends none and keeps them, so a dot name counts as hidden then.
+        var hidden: Bool?
+
+        var isHidden: Bool { hidden ?? name.hasPrefix(".") }
     }
 
     /// Real path, symlinks resolved.
@@ -1179,5 +1184,15 @@ struct DeviceFolderListing: Decodable, Equatable, Sendable {
     /// The folders in it, in name order.
     var folders: [String] {
         entries.filter { $0.type == "dir" }.map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// The folders a search shows, in name order: with no search, the ones
+    /// not hidden; with one, every folder whose name matches, hidden or not.
+    func folders(matching query: String) -> [String] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return entries
+            .filter { $0.type == "dir" && (query.isEmpty ? !$0.isHidden : $0.name.localizedCaseInsensitiveContains(query)) }
+            .map(\.name)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }

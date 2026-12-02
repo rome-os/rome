@@ -269,10 +269,22 @@ final class DemoBackend: RomeBackend {
         try JSONDecoder().decode(ChatLocations.self, from: Data(#"{"projects":{"projects":[{"name":"default"},{"name":"website","displayName":"website"},{"name":"trip-notes","displayName":"trip-notes"}]},"devices":[{"id":"demo-mac","name":"MacBook Pro","platform":"macos"}]}"#.utf8))
     }
 
+    /// Folders made with New folder, by their parent.
+    private var demoNewFolders: [String: [String]] = [:]
+
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing {
         let here = path ?? "/Users/demo"
-        let names = here == "/Users/demo" ? ["code", "Documents", "Downloads"] : ["rome", "website"]
-        return DeviceFolderListing(path: here, parent: here == "/" ? nil : "/", entries: names.map { .init(name: $0, type: "dir") }, truncated: false)
+        let names = (here == "/Users/demo" ? [".cache", ".config", ".ssh", "code", "Documents", "Downloads"] : ["rome", "website"]) + (demoNewFolders[here] ?? [])
+        return DeviceFolderListing(path: here, parent: here == "/" ? nil : "/", entries: names.map { .init(name: $0, type: "dir", hidden: $0.hasPrefix(".")) }, truncated: false)
+    }
+
+    func createProject(name: String) async throws -> ChatLocations.Project {
+        ChatLocations.Project(name: name, displayName: name)
+    }
+
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String {
+        demoNewFolders[parent, default: []].append(name)
+        return parent.hasSuffix("/") ? parent + name : parent + "/" + name
     }
 
     /// Each topic chat's settings, as Settings changed them.
