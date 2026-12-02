@@ -372,6 +372,14 @@ describe("TaskList", () => {
     expect(within(rowOf("Old work")).queryAllByRole("button")).toEqual([]);
   });
 
+  it("shows a later task's next check when the task chat scheduled it itself", async () => {
+    // A check the task chat scheduled for itself is not this chat's: the row has none.
+    parts.tasks = [taskItem(task("Watch PR", "later", { laterAt: NOW + 2 * HOUR + 30_000 }))];
+    renderList();
+    await screen.findByText("Watch PR");
+    expect(within(rowOf("Watch PR")).getByText(/^Checks in 2 hr$/)).toBeTruthy();
+  });
+
   it("offers each kind only its own actions", async () => {
     parts.checks = [
       {

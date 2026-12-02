@@ -1,9 +1,10 @@
-// The checks the Concierge scheduled with `defer`: wake-ups of its chats,
-// some for a task. A task's repeating schedule counts too: its next run is a
-// check. A task with a pending check is "later" until it is due, stopping or
-// archiving the task cancels its checks and its schedule, and a chat shows the
-// checks pending in it, each of which its owner can cancel. Cancelling a
-// schedule's check skips that one run.
+// The checks scheduled with `defer`: wake-ups of the Concierge's chats, some
+// for a task, and the ones a task chat scheduled for itself. A task's
+// repeating schedule counts too: its next run is a check. A task with a
+// pending check is "later" until it is due, stopping or archiving the task
+// cancels its checks and its schedule, and a chat shows the checks pending in
+// it, each of which its owner can cancel. Cancelling a schedule's check skips
+// that one run.
 
 import { RESUME_SESSION_ACTION } from "../routines/defer.js";
 import type { RoutineEngine } from "../routines/engine.js";
@@ -30,6 +31,17 @@ export interface PendingCheck {
   recurring?: true;
   /** When it was scheduled, epoch milliseconds. */
   createdAt?: number;
+}
+
+/**
+ * The task a `defer` wake-up is for: the one the Concierge named, else the
+ * chat it wakes. A task chat's own wake-up names no task, and the task's id
+ * is its chat's. Any other chat's id is no task's, and a task is only ever
+ * looked up by its id.
+ */
+function taskOfWakeUp(args: Record<string, unknown> | null | undefined): string | null {
+  if (typeof args?.chatId === "string") return args.chatId;
+  return typeof args?.threadId === "string" ? args.threadId : null;
 }
 
 /**
@@ -62,7 +74,7 @@ function pendingCheckOf(
     name: routine.name,
     at,
     waitingFor: typeof args.waitingFor === "string" ? args.waitingFor : null,
-    taskId: typeof args.chatId === "string" ? args.chatId : null,
+    taskId: taskOfWakeUp(args),
     createdAt: routine.createdAt.getTime(),
     chatId: args.threadId,
     // Whose chat scheduled it, as `defer` recorded it.
@@ -160,8 +172,8 @@ export class TaskChecks {
   guardFires(ended: (taskId: string) => Promise<boolean>): () => void {
     this.deps.routineEngine.setFireGate(async (routine) => {
       if (routine.actionName !== RESUME_SESSION_ACTION) return true;
-      const taskId = (routine.args as Record<string, unknown> | null)?.chatId;
-      if (typeof taskId !== "string" || !(await ended(taskId))) return true;
+      const taskId = taskOfWakeUp(routine.args as Record<string, unknown> | null);
+      if (taskId === null || !(await ended(taskId))) return true;
       await this.remove(routine.id);
       return false;
     });
@@ -191,7 +203,11 @@ export class TaskChecks {
     return recurring;
   }
 
-  /** How many checks were scheduled for each task, fired ones included. */
+  /**
+   * How many checks the Concierge scheduled for each task, fired ones
+   * included. A task chat polling its own work is not the Concierge putting
+   * it off.
+   */
   async timesScheduled(taskIds: readonly string[]): Promise<Map<string, number>> {
     const wanted = new Set(taskIds);
     const counts = new Map<string, number>();

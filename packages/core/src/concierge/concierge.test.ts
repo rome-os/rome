@@ -2278,12 +2278,18 @@ describe("Concierge tools", () => {
     const pending = () =>
       (s.service as unknown as { taskEvents: { pending: string[] } }).taskEvents.pending;
     s.deps.checks = {
-      inChat: async () => [{ id: "r-1", name: "CI", at: 5, waitingFor: null, taskId: row!.id }],
-      cancel: async (_chat: string, id: string) => id === "r-1",
+      inChat: async () => [
+        { id: "r-1", name: "CI", at: 5, waitingFor: null, taskId: row!.id },
+        // One that names no task reads its own chat as its task.
+        { id: "r-2", name: "Later", at: 6, waitingFor: null, taskId: CONCIERGE_CHAT },
+      ],
+      cancel: async (_chat: string, id: string) => id === "r-1" || id === "r-2",
       laterOf: async () => new Map(),
     } as never;
     expect(await s.service.cancelCheckByOwner(CONCIERGE_CHAT, "r-9")).toBe(false);
     expect(pending()).not.toContain(row!.id);
+    expect(await s.service.cancelCheckByOwner(CONCIERGE_CHAT, "r-2")).toBe(true);
+    expect(pending()).toEqual([]);
     expect(await s.service.cancelCheckByOwner(CONCIERGE_CHAT, "r-1")).toBe(true);
     expect(pending()).toContain(row!.id);
   });
