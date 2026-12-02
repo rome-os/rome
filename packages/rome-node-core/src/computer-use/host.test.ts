@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
-import { randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,13 @@ import { discoverHelper } from "./discovery.js";
 import * as discovery from "./discovery.js" with { rstest: "importActual" };
 import { ComputerUseHost, type EnsureComputerUseHelper } from "./host.js";
 import { createHelperPermissionCache } from "./launch.js";
-import { ComputerUseError, PNG_LIMIT, type Results } from "./protocol.js";
+import {
+  authorizationPayload,
+  type AuthorizationChallenge,
+  ComputerUseError,
+  PNG_LIMIT,
+  type Results,
+} from "./protocol.js";
 
 const mock = rs.hoisted(() => ({ launch: rs.fn(), discover: rs.fn() }));
 rs.mock("./bridge.js", () => ({ ComputerUseBridge: { launch: mock.launch } }));
@@ -745,6 +751,7 @@ it("routes JSON and PNG by peer and writes only metadata to the host audit", asy
           title: "Window Control",
           state: "needs_permission",
           personal: true,
+          controllerAuthVersions: [1, 2],
           actions: expect.arrayContaining(["computer.windows", "computer.observe"]),
         },
       ],
@@ -1507,4 +1514,210 @@ it("bounds terminal records without evicting another watcher's unexpired result"
   expect(await runHost(host, "computer.request_access", {}, other)).toMatchObject({
     result: { status: "pending_consent", revision: 1 },
   });
+});
+
+it("completes a peer-bound remote challenge once, before starting consent", async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const key = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+  const certificateChain = [Buffer.from("leaf").toString("base64")];
+  const digest = createHash("sha256").update("leaf").digest("hex");
+  const hello: AuthorizationChallenge = {
+    instance: randomUUID(),
+    helperPid: 456,
+    challenge: Buffer.alloc(32, 3).toString("base64"),
+    authVersion: 2,
+    verifiedOrigin: "rome_cloud",
+    certificateDigest: digest,
+  };
+  let holdConsent: (() => void) | undefined;
+  let now = 0;
+  let launches = 0;
+  const host = new ComputerUseHost({ now: () => now });
+  mock.launch.mockImplementation(
+    async (options: Parameters<typeof ComputerUseBridge.launch>[0]) => {
+      launches++;
+      hello.challenge = Buffer.alloc(32, launches).toString("base64");
+      if (!options.controller) throw new Error("expected a controller");
+      const claim = options.controller;
+      expect(options.consentMode).toBe("session_only");
+      expect(claim).toMatchObject({ publicKey: key, scope: "remote", certificateChain });
+      await claim.sign(authorizationPayload(hello, process.pid, claim), options.signal!, hello);
+      if (holdConsent)
+        await new Promise<void>((resolve) => {
+          holdConsent = resolve;
+        });
+      return { ...fakeHelper(), verifiedOrigin: "rome_cloud" as const };
+    },
+  );
+  cleanups.push(() => host.disconnect());
+  const request = "computer.request_access";
+  const begin = async () => {
+    const reply = await runHost(host, request, {
+      controller: { publicKey: key, certificateChain },
+    });
+    expect(reply).toMatchObject({
+      ok: true,
+      result: { status: "challenge_required", hostPid: process.pid, ...hello },
+    });
+    if (!reply.ok) throw new Error("missing challenge");
+    return reply.result as AuthorizationChallenge & { challengeId: string; hostPid: number };
+  };
+  const response = (challenge: Awaited<ReturnType<typeof begin>>) => ({
+    challengeId: challenge.challengeId,
+    signature: sign(
+      null,
+      authorizationPayload(challenge, challenge.hostPid, {
+        publicKey: key,
+        scope: "remote",
+        certificateChain,
+      }),
+      privateKey,
+    ).toString("base64"),
+  });
+  const first = await begin();
+  now += 1_000;
+  expect(await runHost(host, request, {})).toMatchObject({
+    ok: true,
+    result: { ...first, expiresInMs: 59_000 },
+  });
+  let finish = response(first);
+  expect(await runHost(host, request, finish, other)).toMatchObject(error("auth_failed"));
+  expect(await runHost(host, request, { ...finish, challengeId: randomUUID() })).toMatchObject(
+    error("auth_failed"),
+  );
+  expect(await runHost(host, "computer.windows")).toMatchObject(error("challenge_required"));
+  expect(await runHost(host, "computer.status", {}, other)).toMatchObject({
+    result: { status: "idle" },
+  });
+  expect(await runHost(host, request, { controller: { publicKey: key } })).toMatchObject(
+    error("busy"),
+  );
+  expect(launches).toBe(1);
+  const awaitingAudit = host.prepare(request, peer, finish)!;
+  try {
+    expect(
+      await runHost(host, request, { ...finish, signature: Buffer.alloc(64).toString("base64") }),
+    ).toMatchObject(error("auth_failed"));
+    expect((await awaitingAudit.run()).response).toMatchObject(error("auth_failed"));
+  } finally {
+    awaitingAudit.release();
+  }
+  expect(await runHost(host, request, finish)).toMatchObject(error("auth_failed"));
+
+  const expired = await begin();
+  const afterAudit = host.prepare(request, peer, response(expired))!;
+  const afterRemoval = host.prepare(request, peer, response(expired))!;
+  now += 60_000;
+  try {
+    expect((await afterAudit.run()).response).toMatchObject(error("auth_failed"));
+    expect((await afterRemoval.run()).response).toMatchObject(error("auth_failed"));
+  } finally {
+    afterAudit.release();
+    afterRemoval.release();
+  }
+  expect(
+    await runHost(host, request, { ...finish, challengeId: expired.challengeId }),
+  ).toMatchObject(error("auth_failed"));
+  expect(await runHost(host, "computer.status")).toMatchObject({ result: { status: "idle" } });
+
+  const fresh = await begin();
+  expect(await runHost(host, request, { ...finish, challengeId: fresh.challengeId })).toMatchObject(
+    error("auth_failed"),
+  );
+  holdConsent = () => {};
+  finish = response(await begin());
+  const cancelledAfterConsent = host.prepare(request, peer, finish)!;
+  try {
+    expect(await runHost(host, request, finish)).toMatchObject({
+      result: { status: "pending_consent" },
+    });
+    expect(await runHost(host, "computer.cancel")).toMatchObject({
+      result: { stop: "stop_confirmed" },
+    });
+    expect((await cancelledAfterConsent.run()).response).toMatchObject(error("auth_failed"));
+  } finally {
+    holdConsent();
+    holdConsent = undefined;
+    cancelledAfterConsent.release();
+  }
+
+  finish = response(await begin());
+  const results = await Promise.all([
+    runHost(host, request, finish),
+    runHost(host, request, finish),
+  ]);
+  expect(results).toMatchObject([{ result: { status: "pending_consent" } }, error("auth_failed")]);
+  await expect
+    .poll(() => runHost(host, "computer.status"))
+    .toMatchObject({ result: { status: "authorized", verifiedOrigin: "rome_cloud" } });
+  expect(launches).toBe(5);
+});
+
+it("returns the helper's certificate rejection to the first request and releases the peer", async () => {
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  mock.launch
+    .mockRejectedValueOnce(new ComputerUseError("invalid_certificate"))
+    .mockResolvedValueOnce(fakeHelper());
+  const controller = {
+    publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+    label: "Test",
+    certificateChain: ["AAAA"],
+  };
+  expect(await runHost(host, "computer.request_access", { controller })).toMatchObject(
+    error("invalid_certificate"),
+  );
+  expect(await runHost(host, "computer.status")).toMatchObject({ result: { status: "idle" } });
+  expect(
+    await runHost(host, "computer.request_access", {
+      controller: { ...controller, scope: "local" },
+    }),
+  ).toMatchObject(error("invalid_request"));
+  expect(
+    await runHost(host, "computer.request_access", {
+      controller: { ...controller, certificateChain: null },
+    }),
+  ).toMatchObject(error("invalid_request"));
+  await authorizeHost(host);
+  expect(mock.launch.mock.calls[1][0]).not.toHaveProperty("controller");
+});
+
+it("limits helper launches per peer across pre-challenge failures without holding active slots", async () => {
+  rs.useFakeTimers();
+  cleanups.push(() => rs.useRealTimers());
+  const host = new ComputerUseHost({ now: Date.now });
+  cleanups.push(() => host.disconnect());
+  const request = "computer.request_access";
+  const controller = {
+    publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+    certificateChain: ["AAAA"],
+  };
+  mock.launch.mockRejectedValue(new ComputerUseError("invalid_certificate"));
+  for (let index = 0; index < 64; index++) {
+    if (index === 1) await rs.advanceTimersByTimeAsync(1);
+    expect(await runHost(host, request, { controller })).toMatchObject(
+      error("invalid_certificate"),
+    );
+    expect(mock.launch.mock.lastCall![0].signal.aborted).toBe(true);
+  }
+  await rs.advanceTimersByTimeAsync(600_000 - 2);
+  for (const args of [{ controller }, {}]) {
+    expect(await runHost(host, request, args)).toMatchObject(error("busy"));
+  }
+  expect(mock.launch).toHaveBeenCalledTimes(64);
+  expect(await runHost(host, "computer.status")).toMatchObject({ result: { status: "idle" } });
+
+  mock.launch.mockImplementation(() => new Promise(() => {}));
+  const others = Array.from({ length: 8 }, () => randomUUID());
+  for (const id of others) {
+    expect(await runHost(host, request, {}, id)).toMatchObject({
+      result: { status: "pending_consent" },
+    });
+  }
+  await runHost(host, "computer.cancel", {}, others[0]);
+  await rs.advanceTimersByTimeAsync(1);
+  mock.launch.mockRejectedValue(new ComputerUseError("invalid_certificate"));
+  expect(await runHost(host, request, { controller })).toMatchObject(error("invalid_certificate"));
+  expect(await runHost(host, request, { controller })).toMatchObject(error("busy"));
+  expect(mock.launch).toHaveBeenCalledTimes(64 + others.length + 1);
 });

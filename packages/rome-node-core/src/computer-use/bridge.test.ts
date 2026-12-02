@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
@@ -20,8 +20,11 @@ import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ComputerUseBridge } from "./bridge.js";
+import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
 import {
+  authorizationPayload,
+  type AuthorizationChallenge,
   controllerFingerprint,
   createProof,
   type JsonObject,
@@ -276,6 +279,16 @@ describe("Computer Use Unix socket bridge", () => {
       expect(signed).toBe(false);
       expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
     }
+  });
+
+  it("refuses a legacy helper challenge when the controller presented a certificate", async () => {
+    const helper = mockHelper();
+    const controller = { ...testController(), certificateChain: ["AAAA"] };
+    await expect(helper.start({ controller })).rejects.toMatchObject({
+      code: "invalid_certificate",
+    });
+    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
+    expect(existsSync(helper.stateDir)).toBe(false);
   });
 
   it("rejects a controller grant whose scope differs from the signed challenge", async () => {
@@ -647,11 +660,34 @@ it.skipIf(!canBuildNative)(
       code: "invalid_helper_bundle",
     });
 
-    for (const controller of [undefined, testController()]) {
-      let stateDir = "";
-      let helperExit: Promise<unknown[]> | undefined;
-      const bridge = await ComputerUseBridge.launch({
+    const certificates: Record<string, string> = JSON.parse(
+      readFileSync(
+        new URL("../../native/fixtures/cloud-certificates.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    // RFC 8032 test vector 1 is the controller key named in the fixture certificates.
+    const privateKey = createPrivateKey({
+      key: Buffer.from(
+        "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+        "hex",
+      ),
+      format: "der",
+      type: "pkcs8",
+    });
+    const cloud = {
+      scope: "remote" as const,
+      label: "Requester claim",
+      publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      certificateChain: [certificates.chained, certificates.intermediate],
+      sign: (payload: Buffer) => sign(null, payload, privateKey),
+    };
+    let stateDir = "";
+    let helperExit: Promise<unknown[]> | undefined;
+    const launch = (controller?: LaunchOptions["controller"], options?: LaunchOptions) =>
+      ComputerUseBridge.launch({
         appPath,
+        ...options,
         controller,
         includeAccess: true,
         locale: "ja-JP",
@@ -675,6 +711,9 @@ it.skipIf(!canBuildNative)(
           child.stderr?.on("data", (data) => process.stderr.write(data));
         },
       });
+    for (const controller of [undefined, testController(), cloud]) {
+      const bridge = await launch(controller);
+      expect(bridge.verifiedOrigin).toBe(controller === cloud ? "rome_cloud" : undefined);
       cleanups.push(() => bridge.close());
       expect(bridge.helperPid).toBeGreaterThan(0);
       expect(bridge.initialAccess).toEqual({ status: "authorized", revision: 1 });
@@ -690,6 +729,76 @@ it.skipIf(!canBuildNative)(
       bridge.close();
       expect(existsSync(stateDir)).toBe(false);
       expect(await helperExit).toEqual([0, null]);
+    }
+    for (const certificateChain of [
+      ["AAAA"],
+      [certificates.expired],
+      [certificates.foreignLeaf, certificates.foreignRoot],
+    ]) {
+      await expect(launch({ ...cloud, certificateChain })).rejects.toMatchObject({
+        code: "invalid_certificate",
+      });
+      expect(existsSync(stateDir)).toBe(false);
+      await helperExit;
+    }
+    await expect(
+      launch({ ...testController(), certificateChain: cloud.certificateChain }),
+    ).rejects.toMatchObject({ code: "invalid_certificate" });
+    await helperExit;
+    await expect(
+      launch({
+        ...cloud,
+        sign: (payload) =>
+          cloud.sign(
+            Buffer.from(
+              payload.toString().split("\n").slice(0, 8).join("\n").replace("-v2", "-v1"),
+            ),
+          ),
+      }),
+    ).rejects.toMatchObject({ code: "auth_failed" });
+    await helperExit;
+
+    const host = new ComputerUseHost({
+      discover: async () => appPath,
+      launch: (options) => launch(options.controller, options),
+    });
+    cleanups.push(() => host.disconnect());
+    async function call(action: string, args: unknown) {
+      const operation = host.prepare(action, instance, args)!;
+      try {
+        return (await operation.run()).response;
+      } finally {
+        operation.release();
+      }
+    }
+    for (const certificateChain of [undefined, cloud.certificateChain]) {
+      const controller = { publicKey: cloud.publicKey, certificateChain };
+      const first = await call("computer.request_access", { controller });
+      if (!first.ok) throw new Error(first.error.code);
+      const challenge = first.result as AuthorizationChallenge & {
+        challengeId: string;
+        hostPid: number;
+      };
+      expect(challenge.authVersion).toBe(certificateChain ? 2 : 1);
+      const payload = authorizationPayload(challenge, challenge.hostPid, {
+        ...controller,
+        scope: "remote",
+      });
+      const second = await call("computer.request_access", {
+        challengeId: challenge.challengeId,
+        signature: cloud.sign(payload).toString("base64"),
+      });
+      expect(second).toMatchObject({ result: { status: "pending_consent" } });
+      await expect
+        .poll(() => call("computer.status", {}))
+        .toMatchObject({
+          result: {
+            status: "authorized",
+            ...(certificateChain && { verifiedOrigin: "rome_cloud" }),
+          },
+        });
+      host.disconnect();
+      await helperExit;
     }
   },
   270_000,

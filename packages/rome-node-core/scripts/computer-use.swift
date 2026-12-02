@@ -266,7 +266,11 @@ func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, i
         let sources = try files.contentsOfDirectory(at: native, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
         var args = ["swiftc", "-O", "-swift-version", "5", "-target", "arm64-apple-macosx14.0"]
-        if selfTest { args += ["-D", "SELF_TEST_BUILD"] }
+        if selfTest {
+            args += ["-D", "SELF_TEST_BUILD", "-D", "SELF_TEST"]
+            let fixtures = native.appendingPathComponent("fixtures/cloud-certificates.json")
+            try files.copyItem(at: fixtures, to: bundleIcon(app).deletingLastPathComponent().appendingPathComponent(fixtures.lastPathComponent))
+        }
         try run("/usr/bin/xcrun", args + sources + ["-o", executable(app).path])
         if let identity {
             var signing = ["--force", "--options", "runtime", "--timestamp", "--sign", identity]

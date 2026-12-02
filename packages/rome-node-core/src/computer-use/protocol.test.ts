@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { encodeFrame } from "./frames.js";
 import { RELEASE_SIGNING_REQUIREMENT } from "./launch.js";
@@ -343,6 +343,79 @@ it("serializes hello and constructs the exact controller authorization transcrip
   expect(authorizationPayload(hello, 12, controller).toString()).toBe(
     `rome-computer-use-auth-v1\n${instance}\n34\n12\n${mac}\n${controller.publicKey}\nremote\nsession_only`,
   );
+});
+
+it("bounds certificate chains and binds the v2 transcript to the exact leaf", () => {
+  const der = Buffer.alloc(16_384, 123);
+  const certificateChain = [der.toString("base64")];
+  const claim = { ...controller, certificateChain };
+  const hello = {
+    instance,
+    helperPid: 34,
+    challenge: mac,
+    authVersion: 2,
+    verifiedOrigin: "rome_cloud",
+    certificateDigest: createHash("sha256").update(der).digest("hex"),
+  } as const;
+  const frame = (chain: string[]) =>
+    makeRequest("1", "hello", {
+      ...params.hello,
+      controller: { ...claim, certificateChain: chain },
+    });
+  expect(
+    frame(Array(4).fill(certificateChain[0])).params?.controller?.certificateChain,
+  ).toHaveLength(4);
+  for (const chain of [
+    [],
+    [""],
+    ["Yf=="],
+    ["YQ"],
+    ["-w=="],
+    Array(5).fill("AA=="),
+    [Buffer.alloc(16_385).toString("base64")],
+  ]) {
+    expect(() => frame(chain)).toThrow("invalid_request");
+  }
+  const result = {
+    ...hello,
+    helperProof: mac,
+    status: "challenge_required",
+    fingerprint,
+    locale: "ja",
+  };
+  const reply = { v: 1, id: "1", ok: true, result };
+  expect(parseResponse(reply, "hello")).toEqual(reply);
+  for (const invalid of [
+    { authVersion: 1 },
+    { verifiedOrigin: "other" },
+    { certificateDigest: undefined },
+    { certificateDigest: "A".repeat(64) },
+  ]) {
+    expect(() => parseResponse({ ...reply, result: { ...result, ...invalid } }, "hello")).toThrow(
+      "invalid_frame",
+    );
+  }
+  expect(authorizationPayload(hello, 12, claim).toString()).toBe(
+    [
+      "rome-computer-use-auth-v2",
+      instance,
+      "34",
+      "12",
+      mac,
+      claim.publicKey,
+      "remote",
+      "session_only",
+      "rome_cloud",
+      hello.certificateDigest,
+    ].join("\n"),
+  );
+  expect(() =>
+    authorizationPayload({ instance, helperPid: 34, challenge: mac }, 12, claim),
+  ).toThrow("invalid_certificate");
+  expect(() =>
+    authorizationPayload({ ...hello, certificateDigest: "0".repeat(64) }, 12, claim),
+  ).toThrow("invalid_certificate");
+  expect(() => authorizationPayload(hello, 12, controller)).toThrow("invalid_certificate");
 });
 
 it("serializes every input action and rejects invalid fields before dispatch", () => {

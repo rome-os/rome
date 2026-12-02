@@ -5,6 +5,7 @@ import { encodeFrame, FrameDecoder } from "./frames.js";
 import { type LaunchOptions, launchHelper, untilAbort } from "./launch.js";
 import {
   type ActParams,
+  type AuthorizationChallenge,
   authorizationPayload,
   ComputerUseError,
   type ConsentMode,
@@ -13,12 +14,14 @@ import {
   createProof,
   type JsonObject,
   type HelperAccess,
+  isCertificateChain,
   makeRequest,
   type Method,
   parseResponse,
   type RequestParams,
   type Results,
   type ScreenshotDescriptor,
+  type VerifiedOrigin,
   verifyProof,
 } from "./protocol.js";
 
@@ -47,7 +50,11 @@ interface BridgeOptions extends LaunchOptions {
   locale?: string;
   consentMode?: ConsentMode;
   controller?: ControllerClaim & {
-    sign(payload: Buffer, signal: AbortSignal): Uint8Array | Promise<Uint8Array>;
+    sign(
+      payload: Buffer,
+      signal: AbortSignal,
+      challenge: AuthorizationChallenge,
+    ): Uint8Array | Promise<Uint8Array>;
   };
 }
 
@@ -86,6 +93,7 @@ function closesConnection(error: ComputerUseError): boolean {
 export class ComputerUseBridge {
   #instanceId = "";
   #initialAccess?: HelperAccess;
+  #verifiedOrigin?: VerifiedOrigin;
   #helperPid = 0;
   #failure?: ComputerUseError;
   #lastId = 0n;
@@ -143,10 +151,16 @@ export class ComputerUseBridge {
       throw new ComputerUseError("invalid_request");
     }
 
+    if (
+      controller?.certificateChain !== undefined &&
+      !isCertificateChain(controller.certificateChain)
+    )
+      throw new ComputerUseError("invalid_certificate");
     const claim = controller && {
       publicKey: controller.publicKey,
       label: controller.label,
       scope: controller.scope,
+      certificateChain: controller.certificateChain?.slice(),
     };
     const { socket, secret, cleanup } = await launchHelper(options);
     const bridge = new ComputerUseBridge(socket, cleanup, requestTimeout);
@@ -195,7 +209,19 @@ export class ComputerUseBridge {
         let signature: Uint8Array;
         try {
           const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(60_000)]);
-          signature = await untilAbort(() => controller.sign(payload, signal), signal);
+          const challenge: AuthorizationChallenge = {
+            instance: result.instance,
+            helperPid: result.helperPid,
+            challenge: result.challenge,
+            ...(result.authVersion === 2
+              ? {
+                  authVersion: 2,
+                  verifiedOrigin: result.verifiedOrigin,
+                  certificateDigest: result.certificateDigest,
+                }
+              : { authVersion: 1 }),
+          };
+          signature = await untilAbort(() => controller.sign(payload, signal, challenge), signal);
           if (!(signature instanceof Uint8Array) || signature.byteLength !== 64) {
             throw new ComputerUseError("auth_failed");
           }
@@ -208,7 +234,9 @@ export class ComputerUseBridge {
           { timeoutMs: consentTimeout },
           (grant) => {
             bridge.#initialAccess = grant.access;
+            bridge.#verifiedOrigin = grant.verifiedOrigin;
             if (
+              grant.verifiedOrigin !== result.verifiedOrigin ||
               grant.fingerprint !== result.fingerprint ||
               grant.scope !== claim.scope ||
               grant.locale !== result.locale ||
@@ -237,6 +265,10 @@ export class ComputerUseBridge {
       abort?.[Symbol.dispose]();
       secret.fill(0);
     }
+  }
+
+  get verifiedOrigin(): VerifiedOrigin | undefined {
+    return this.#verifiedOrigin;
   }
 
   get initialAccess(): HelperAccess | undefined {

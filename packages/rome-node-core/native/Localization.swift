@@ -6,8 +6,9 @@ enum HelperLocale: String, CaseIterable, Sendable {
     enum Text: Int, CaseIterable {
         case title, access, persistentAccess, source, fingerprint, remoteRisk, localRisk
         case deny, allowSession, allowPersistent
-        case menuTitle, noWindows, oneWindow, multipleWindows, stop, revokeCurrent, revokeAll, keyStoreError
-        case claimedSource, process, executable, signingIdentifier, teamID, signingUnavailable, noTeamID, adHoc
+        case menuTitle, menuVerifiedSource, menuUnverifiedSource, noWindows, oneWindow, multipleWindows
+        case stop, revokeCurrent, revokeAll, keyStoreError
+        case verifiedSource, claimedSource, process, executable, signingIdentifier, teamID, signingUnavailable, noTeamID, adHoc
         case setupTitle, setupAccessibility, setupDeviceControl, setupSystemProtectionOverride
         case setupScreenRecording, setupScreenAndAudioRecording
         case setupGranted, setupPending
@@ -31,9 +32,10 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "Verify the remote fingerprint.",
             "Apps running as you can use the private key to connect without asking.",
             "Deny", "Allow This Session", "Always Allow This Source",
-            "Rome Computer Use", "No window bound", "1 active window", "%d active windows", "Stop Computer Use",
-            "Revoke “%@” (%@) & Stop", "Revoke All Authorized Keys", "Could not revoke authorized keys",
-            "Claimed by requester", "Process", "Executable", "Signing ID", "Team ID", "Unverified", "None", "Ad hoc signed",
+            "Rome Computer Use", "Verified Source “%@”", "Unverified Source “%@”",
+            "No window bound", "1 active window", "%d active windows", "Stop Computer Use",
+            "Revoke %@ (%@) & Stop", "Revoke All Authorized Keys", "Could not revoke authorized keys",
+            "Verified source", "Claimed by requester", "Process", "Executable", "Signing ID", "Team ID", "Unverified", "None", "Ad hoc signed",
             "Set Up Computer Use", "Accessibility", "Device Control and Data Access", "System & App Protection Override",
             "Screen Recording", "Screen & System Audio Recording", "Allowed", "Needs permission",
             "Turn on Rome Computer Use in System Settings. If it is missing, drag the app below into the list.",
@@ -51,9 +53,10 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "核对远端指纹。",
             "本机同用户进程可凭私钥免确认。",
             "拒绝", "允许本次会话", "总是允许该来源",
-            "Rome 电脑控制", "未绑定窗口", "1 个活动窗口", "%d 个活动窗口", "停止电脑控制",
-            "撤销「%@」（%@）并停止", "撤销全部已授权来源", "无法撤销已授权公钥",
-            "请求方声称", "进程", "可执行文件", "签名标识", "团队 ID", "未验证", "无", "临时签名",
+            "Rome 电脑控制", "已验证来源「%@」", "未验证来源「%@」",
+            "未绑定窗口", "1 个活动窗口", "%d 个活动窗口", "停止电脑控制",
+            "撤销%@（%@）并停止", "撤销全部已授权来源", "无法撤销已授权公钥",
+            "已验证来源", "请求方声称", "进程", "可执行文件", "签名标识", "团队 ID", "未验证", "无", "临时签名",
             "设置电脑控制权限", "辅助功能", "设备控制和数据访问", "系统与 App 保护覆盖",
             "屏幕录制", "录屏与系统录音", "已允许", "待授权",
             "在「系统设置」中打开 Rome Computer Use 的开关。如果列表中没有此项，请将下方的应用拖入列表。",
@@ -71,9 +74,10 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "請核對遠端指紋。",
             "同一使用者的程序可憑私密金鑰直接連線。",
             "拒絕", "允許本次工作階段", "一律允許此來源",
-            "Rome 電腦控制", "未綁定視窗", "1 個使用中的視窗", "%d 個使用中的視窗", "停止電腦控制",
-            "撤銷「%@」（%@）並停止", "撤銷所有已授權來源", "無法撤銷已授權的公開金鑰",
-            "請求方聲稱", "程序", "可執行檔", "簽章識別碼", "團隊 ID", "未驗證", "無", "臨時簽章",
+            "Rome 電腦控制", "已驗證來源「%@」", "未驗證來源「%@」",
+            "未綁定視窗", "1 個使用中的視窗", "%d 個使用中的視窗", "停止電腦控制",
+            "撤銷%@（%@）並停止", "撤銷所有已授權來源", "無法撤銷已授權的公開金鑰",
+            "已驗證來源", "請求方聲稱", "程序", "可執行檔", "簽章識別碼", "團隊 ID", "未驗證", "無", "臨時簽章",
             "設定電腦控制權限", "輔助使用", "裝置控制和資料取用", "系統與 App 保護覆寫",
             "螢幕錄製", "螢幕與系統錄音", "已允許", "待授權",
             "在「系統設定」中開啟 Rome Computer Use 的開關。如果列表中沒有這個項目，請將下方的 App 拖入列表。",
@@ -91,10 +95,11 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "リモート側の指紋と照合してください。",
             "同じユーザーのアプリが秘密鍵を読めると確認なしで再接続できます。",
             "拒否", "今回のセッションを許可", "この接続元を常に許可",
-            "Rome コンピュータ操作", "接続中のウインドウなし", "1 個のウインドウが接続中", "%d 個のウインドウが接続中",
-            "コンピュータの操作を停止", "「%@」（%@）の許可を取り消して停止", "すべての接続元の許可を取り消す",
+            "Rome コンピュータ操作", "確認済みの接続元「%@」", "未確認の接続元「%@」",
+            "接続中のウインドウなし", "1 個のウインドウが接続中", "%d 個のウインドウが接続中",
+            "コンピュータの操作を停止", "%@（%@）の許可を取り消して停止", "すべての接続元の許可を取り消す",
             "許可済みの鍵を取り消せませんでした",
-            "要求元の申告", "プロセス", "実行ファイル", "署名識別子", "チーム ID", "未検証", "なし", "アドホック署名",
+            "確認済みの送信元", "要求元の申告", "プロセス", "実行ファイル", "署名識別子", "チーム ID", "未検証", "なし", "アドホック署名",
             "コンピュータ操作の権限設定", "アクセシビリティ", "デバイスの制御とデータへのアクセス", "システムとアプリ保護の上書き",
             "画面収録", "画面収録とシステムオーディオ録音", "許可済み", "許可が必要",
             "「システム設定」で Rome Computer Use をオンにしてください。一覧にない場合は、下のアプリを一覧へドラッグしてください。",

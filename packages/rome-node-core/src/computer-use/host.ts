@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
 import { isUuid } from "../frame.js";
@@ -10,7 +10,10 @@ import {
   probeHelperPermissions,
 } from "./launch.js";
 import {
+  type AuthorizationChallenge,
+  type ControllerClaim,
   ComputerUseError,
+  isController,
   JSON_LIMIT,
   PNG_LIMIT,
   requestParams,
@@ -24,7 +27,7 @@ const CONSENT_TTL_MS = 180_000;
 const CONSENT_REPLY_GRACE_MS = 10_000;
 const SYSTEM_PERMISSION_TTL_MS = 300_000;
 const TERMINAL_TTL_MS = 600_000;
-const MAX_TERMINALS_PER_PEER = 64;
+const MAX_REQUESTS_PER_PEER = 64;
 const SESSION_TTL_MS = 5 * 60_000;
 const MAX_PEERS = 8;
 const MAX_BINDINGS = 8;
@@ -40,8 +43,29 @@ function failure(code: string, detail = code): BinaryActionResult {
   return { response: actionError(code, detail), body: empty };
 }
 
-function validAccessArgs(args: unknown): boolean {
-  return args === undefined || (isRecord(args) && !Object.keys(args).length);
+interface AccessRequest {
+  controller?: ControllerClaim;
+  challengeId?: string;
+  signature?: unknown;
+}
+
+function accessRequest(args: unknown): AccessRequest | undefined {
+  if (args === undefined) return {};
+  if (!isRecord(args)) return;
+  const keys = Object.keys(args);
+  if (!keys.length) return {};
+  if (keys.length === 2 && isUuid(args.challengeId) && Object.hasOwn(args, "signature"))
+    return { challengeId: args.challengeId, signature: args.signature };
+  if (
+    keys.length !== 1 ||
+    !isRecord(args.controller) ||
+    Object.keys(args.controller).some(
+      (key) => !["publicKey", "label", "certificateChain"].includes(key),
+    )
+  )
+    return;
+  const claim = { label: "Remote controller", ...args.controller, scope: "remote" };
+  if (isController(claim)) return { controller: claim };
 }
 
 function errorCode(cause: unknown): ComputerUseError["code"] {
@@ -59,6 +83,7 @@ const errorMessages: Partial<Record<ComputerUseError["code"], string>> = {
 
 type Bridge = Pick<
   ComputerUseBridge,
+  | "verifiedOrigin"
   | "initialAccess"
   | "accessStatus"
   | "openPermissionGuide"
@@ -112,7 +137,12 @@ const stopRequested: StopResult = { stop: "cancel_requested", reason: "session_s
 const stopConfirmed: StopResult = { stop: "stop_confirmed", reason: "session_stopped" };
 
 type TerminalStatus = "consent_denied" | "consent_expired" | "permissions_expired" | "cancelled";
-type Phase = { status: "pending_consent" } | HelperAccess;
+type ChallengePhase = AuthorizationChallenge & {
+  status: "challenge_required";
+  challengeId: string;
+  hostPid: number;
+};
+type Phase = ChallengePhase | { status: "pending_consent" } | HelperAccess;
 
 interface TerminalRecord {
   status: TerminalStatus;
@@ -127,6 +157,10 @@ interface Session {
   replaces?: string;
   revision: number;
   phase?: Phase;
+  handshake?: {
+    fail: (error: ComputerUseError) => void;
+    answer?: (signature: unknown) => void;
+  };
   refocusing?: Promise<void>;
   peer: string;
   launch: AbortController;
@@ -161,6 +195,7 @@ interface PreparedOperation {
 export class ComputerUseHost {
   private readonly sessions = new Map<string, Session>();
   private readonly history = new Map<string, Map<string, TerminalRecord>>();
+  private readonly recentLaunches = new Map<string, number>();
   private readonly windows = new Map<number, Session>();
   private readonly deps: HostDeps;
   private readonly permissionCache: HelperPermissionCache;
@@ -196,21 +231,51 @@ export class ComputerUseHost {
 
   private readonly operations = {
     "computer.request_access": {
-      usage: "No arguments. Request local approval and return the request ID and current state.",
-      run: async (session) => {
+      usage:
+        "{} requests local approval. With {controller: {publicKey, label?, certificateChain?}}, sign the returned challenge for remote scope and session_only, then send {challengeId, signature}.",
+      run: async (session, input) => {
+        // prepare validates the request before reserving or replacing a session.
+        const args = input as AccessRequest;
+        if (args.challengeId !== undefined) {
+          if (
+            !session?.handshake?.answer ||
+            session.phase?.status !== "challenge_required" ||
+            args.challengeId !== session.phase.challengeId
+          )
+            throw new ComputerUseError("auth_failed");
+          const { answer } = session.handshake;
+          session.handshake = undefined;
+          try {
+            answer(args.signature);
+          } catch {
+            this.remove(session, "cancelled", "auth_failed");
+            throw new ComputerUseError("auth_failed");
+          }
+          session.phase = { status: "pending_consent" };
+          session.revision++;
+          this.deadline(session, this.deps.consentTtlMs + CONSENT_REPLY_GRACE_MS);
+          return success(this.snapshot(session));
+        }
         if (!session) throw new ComputerUseError("busy");
-        if (!session.phase) {
-          if ((this.history.get(session.peer)?.size ?? 0) >= MAX_TERMINALS_PER_PEER)
+        if (!session.phase && !session.handshake) {
+          if (
+            (this.history.get(session.peer)?.size ?? 0) >= MAX_REQUESTS_PER_PEER ||
+            (this.recentLaunches.get(session.peer) ?? 0) >= MAX_REQUESTS_PER_PEER
+          )
             throw new ComputerUseError("busy");
           const appPath = await this.findHelper();
           this.check(session);
           // Concurrent requests share discovery. Only the first continuation launches.
-          if (!session.phase) {
+          if (!session.phase && !session.handshake) {
+            this.recordLaunch(session.peer);
+            if (args.controller) return this.challenge(session, appPath, args.controller);
             session.phase = { status: "pending_consent" };
             this.deadline(session, this.deps.consentTtlMs + CONSENT_REPLY_GRACE_MS);
             void this.start(session, appPath);
           }
-        } else if (session.phase.status === "needs_system_permission" && !session.refocusing) {
+        }
+        if (args.controller || !session.phase) throw new ComputerUseError("busy");
+        if (session.phase.status === "needs_system_permission" && !session.refocusing) {
           session.refocusing = session
             .bridge!.openPermissionGuide()
             .then(
@@ -371,6 +436,7 @@ export class ComputerUseHost {
         title: "Window Control",
         state,
         personal: true,
+        controllerAuthVersions: [1, 2],
         actions: Object.keys(this.operations),
       },
       actions: advertised.map(([action]) => action),
@@ -393,13 +459,12 @@ export class ComputerUseHost {
       session = undefined;
     }
     const requesting = action === "computer.request_access";
-    const restarting = requesting && session?.stop ? session : undefined;
+    const access = requesting ? accessRequest(args) : undefined;
+    const starting = access !== undefined && access.challengeId === undefined;
+    const restarting = starting && session?.stop ? session : undefined;
     const cancelRevision = restarting?.cancelRevision;
     if (restarting) session = undefined;
-    else if (
-      !session &&
-      ((requesting && !body?.byteLength && validAccessArgs(args)) || operation.urgent)
-    )
+    else if (!session && ((starting && !body?.byteLength) || operation.urgent))
       session = this.reserve(peer, !!operation.urgent);
     const gate =
       action === "computer.windows" || action === "computer.bind"
@@ -415,12 +480,12 @@ export class ComputerUseHost {
         if (stopping) return await stopping;
         if (session?.bridge && this.deps.ensureHelper) {
           await this.ensureReady(this.deps.ensureHelper);
-          this.check(session);
+          this.check(session, access?.challengeId);
         }
         if (refusal) return { response: refusal, body: empty };
         if (body?.byteLength)
           return failure("invalid_request", "Computer Use takes no binary input.");
-        if (requesting && !validAccessArgs(args)) return failure("invalid_request");
+        if (requesting && !access) return failure("invalid_request");
         if (gate) return gate;
         if (restarting) {
           // A later cancel wins even if it confirmed the same stop during audit.
@@ -436,8 +501,8 @@ export class ComputerUseHost {
           } else throw new ComputerUseError("connection_closed");
           if (session) session.pending++;
         }
-        if (session) this.check(session);
-        const result = await operation.run(session, args, body !== undefined, peer);
+        if (session) this.check(session, access?.challengeId);
+        const result = await operation.run(session, access ?? args, body !== undefined, peer);
         if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
           return failure("output_too_large");
         return result;
@@ -547,7 +612,22 @@ export class ComputerUseHost {
     return session;
   }
 
-  private check(session: Session): void {
+  private check(session: Session, challengeId?: string): void {
+    if (challengeId) {
+      if (
+        !session.handshake?.answer ||
+        session.phase?.status !== "challenge_required" ||
+        session.phase.challengeId !== challengeId ||
+        session.stop ||
+        this.sessions.get(session.peer) !== session
+      )
+        throw new ComputerUseError("auth_failed");
+      if (this.deps.now() >= session.expiresAt) {
+        this.expire(session);
+        throw new ComputerUseError("auth_failed");
+      }
+      return;
+    }
     if (session.stop) throw new ComputerUseError("session_stopped");
     if (this.sessions.get(session.peer) !== session)
       throw new ComputerUseError("connection_closed");
@@ -579,6 +659,7 @@ export class ComputerUseHost {
         : session.expiresAt;
     return {
       ...phase,
+      ...(session.bridge?.verifiedOrigin && { verifiedOrigin: session.bridge.verifiedOrigin }),
       requestId: session.requestId,
       revision: session.revision,
       expiresInMs: Math.max(0, Math.ceil(displayExpiresAt - this.deps.now())),
@@ -613,12 +694,60 @@ export class ComputerUseHost {
     this.remove(session, this.expiry(session));
   }
 
-  private async start(session: Session, appPath: string) {
+  private challenge(
+    session: Session,
+    appPath: string,
+    claim: ControllerClaim,
+  ): Promise<BinaryActionResult> {
+    return new Promise((resolve, reject) => {
+      const handshake: NonNullable<Session["handshake"]> = { fail: reject };
+      session.handshake = handshake;
+      void this.start(session, appPath, {
+        ...claim,
+        sign: (payload, signal, challenge) => {
+          this.check(session);
+          signal.throwIfAborted();
+          session.phase = {
+            ...challenge,
+            status: "challenge_required",
+            challengeId: randomUUID(),
+            hostPid: process.pid,
+          };
+          this.deadline(session, 60_000);
+          return new Promise<Uint8Array>((send) => {
+            handshake.answer = (value) => {
+              const { signature } = requestParams("authorize", { signature: value });
+              const bytes = Buffer.from(signature, "base64");
+              const key = createPublicKey({
+                format: "jwk",
+                key: {
+                  kty: "OKP",
+                  crv: "Ed25519",
+                  x: Buffer.from(claim.publicKey, "base64").toString("base64url"),
+                },
+              });
+              // Report a bad signature before telling the peer that consent is pending.
+              if (!verify(null, payload, key, bytes)) throw new ComputerUseError("auth_failed");
+              send(bytes);
+            };
+            resolve(success(this.snapshot(session)));
+          });
+        },
+      });
+    });
+  }
+
+  private async start(
+    session: Session,
+    appPath: string,
+    controller?: Parameters<typeof ComputerUseBridge.launch>[0]["controller"],
+  ) {
     try {
       session.appPath = appPath;
       this.permissionCache.invalidate(appPath);
       const bridge = await this.deps.launch({
         appPath,
+        ...(controller && { controller }),
         signal: session.launch.signal,
         startupTimeoutMs: 8000,
         locale: this.deps.computerUseLocale?.(),
@@ -666,7 +795,11 @@ export class ComputerUseHost {
   }
 
   private current(session: Session) {
-    return this.sessions.get(session.peer) === session && !session.stop && !!session.phase;
+    return (
+      this.sessions.get(session.peer) === session &&
+      !session.stop &&
+      (!!session.phase || !!session.handshake)
+    );
   }
 
   private updateAccess(session: Session, access: HelperAccess) {
@@ -676,7 +809,7 @@ export class ComputerUseHost {
       return;
     }
     const previous = session.phase!;
-    if (previous.status !== "pending_consent" && access.revision <= previous.revision) return;
+    if ("revision" in previous && access.revision <= previous.revision) return;
     session.phase = access;
     session.revision++;
     if (session.appPath) this.permissionCache.invalidate(session.appPath);
@@ -690,7 +823,12 @@ export class ComputerUseHost {
   private failed(session: Session, cause: unknown) {
     if (!this.current(session)) return;
     const code = errorCode(cause);
+    if (!session.phase) {
+      this.remove(session, "cancelled", code);
+      return;
+    }
     if (code === "session_stopped") {
+      session.handshake = undefined;
       this.record(session, "cancelled");
       session.stop = Promise.resolve(stopConfirmed);
       session.stopped = stopConfirmed;
@@ -780,6 +918,8 @@ export class ComputerUseHost {
 
   private seal(session: Session): void {
     if (session.appPath) this.permissionCache.invalidate(session.appPath);
+    session.handshake?.fail(new ComputerUseError("session_stopped"));
+    session.handshake = undefined;
     this.record(session, "cancelled");
     session.bindings.clear();
     clearTimeout(session.timer);
@@ -868,6 +1008,15 @@ export class ComputerUseHost {
     };
   }
 
+  private recordLaunch(peer: string): void {
+    this.recentLaunches.set(peer, (this.recentLaunches.get(peer) ?? 0) + 1);
+    setTimeout(() => {
+      const remaining = this.recentLaunches.get(peer)! - 1;
+      if (remaining) this.recentLaunches.set(peer, remaining);
+      else this.recentLaunches.delete(peer);
+    }, this.deps.terminalTtlMs).unref();
+  }
+
   private record(session: Session, status: TerminalStatus, reason?: TerminalRecord["reason"]) {
     if (!session.phase) return;
     const record = this.outcome(
@@ -893,6 +1042,8 @@ export class ComputerUseHost {
     reason?: TerminalRecord["reason"],
   ): void {
     if (this.sessions.get(session.peer) !== session) return;
+    session.handshake?.fail(new ComputerUseError(reason ?? "auth_failed"));
+    session.handshake = undefined;
     this.record(session, outcome, reason);
     this.sessions.delete(session.peer);
     clearTimeout(session.timer);

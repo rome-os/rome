@@ -26,15 +26,15 @@ the bundle structure without requiring a signature. `verify --release`
 requires a Developer ID Application signature and a stapled notarization ticket.
 
 Build a production bundle with `build --identity 'Apple signing identity'`.
-For controller keys, also pass `--provisioning-profile PATH` with a macOS
+For persistent controller grants, also pass `--provisioning-profile PATH` with a macOS
 provisioning profile for the explicit App ID of `com.rome.computer-use`.
 For local development, a macOS wildcard profile that covers the bundle ID
 also works. The script embeds the profile and signs the helper with a
 concrete application identifier. The macOS data protection Keychain uses it
 to restrict access to the key store. Sign with the same App ID across releases
-to retain the keys. A build without the profile supports session approval
-without a controller. Controller authorization and key management commands
-fail with `key_store_unavailable` when the Keychain cannot grant access.
+to retain the keys. A build without the profile supports `session_only` approval
+with or without a controller. Persistent consent modes and key management
+commands return `key_store_unavailable` when the Keychain cannot grant access.
 
 The default output is under `.scratch/rome-node-native/`. Use `--app PATH` to
 select an output named `Rome Computer Use.app`. Use
@@ -145,13 +145,14 @@ label such as `Rome Node CLI` or `Rome App`, set `controller.label` and
 complete the controller's signed challenge. The label is a claim by the
 requester and carries no verified identity.
 
-A controller object has three fields.
+The helper accepts these fields on a controller.
 
 | Field | Value |
 | --- | --- |
 | `publicKey` | Canonical standard Base64 of the raw 32-byte Ed25519 public key |
 | `label` | A display name for the source. The helper removes control and direction markers, collapses whitespace, and keeps up to 64 characters. |
 | `scope` | `remote` or `local`, according to where the caller keeps the private key |
+| `certificateChain` | Optional array of 1 to 4 X.509 certificates, leaf first, followed by its issuers in order. Use canonical standard Base64 of DER, up to 16 KiB per decoded certificate. |
 
 The helper rejects an invalid controller, an empty sanitized label, an
 unknown mode, or a mode that requires a missing controller with
@@ -169,7 +170,7 @@ With a controller, the successful `hello` reply contains
 `status: "challenge_required"`, `instance`, `helperPid`, `helperProof`,
 `challenge`, `fingerprint`, and `locale`. The challenge is 32 random bytes in
 standard Base64. Send `authorize` with a `signature` field containing a
-64-byte Ed25519 signature in standard Base64. Sign these fields in UTF-8,
+64-byte Ed25519 signature in standard Base64. Without a certificate chain, sign these fields in UTF-8,
 joined by one LF byte with no final newline.
 
 ```text
@@ -194,14 +195,73 @@ sending the next request.
 
 After a valid signature, a key already authorized for the same scope starts
 a persistent session without a dialog. This applies to all three modes.
-The helper uses the stored label. A new key or a scope change requires a
+For an uncertified controller, the grant reply includes the stored label.
+A new key or a scope change requires a
 dialog with the choices for the requested mode. Session approval leaves
 the Keychain untouched. Persistent approval saves the key and scope before
-granting access. A Keychain write failure ends the session.
+granting access. It stores the source name shown at consent. A Keychain
+write failure ends the session.
 
 The `authorize` reply includes `auth` (`session` or `persistent`),
 `fingerprint`, `enrolled`, `label`, `scope`, and `locale`. The
 `enrolled` field is true when the helper saves a new or changed grant.
+
+### Rome Cloud certificates
+
+The helper verifies `certificateChain` with Apple's basic X.509 policy against
+the dedicated public roots in [RomeCloudTrust.swift](RomeCloudTrust.swift).
+It checks the supplied path offline, including signatures and validity dates.
+The leaf must be an end-entity certificate. Its Subject Alternative Name must
+include a URI with this exact prefix followed by the raw 32-byte controller
+public key in unpadded Base64url.
+
+```text
+urn:rome:computer-use:origin:rome-cloud:ed25519:<controller public key>
+```
+
+The production `productionRoots` array is empty. A helper with no pins rejects
+every presented chain. To enable issuance, the maintainers of
+`amantru/rome-cloud` supply the public root certificate. Add its DER as one
+canonical Base64 string in that array. For a PEM certificate, use the Base64
+body with the line breaks removed. The signed helper carries the pins.
+Only the self-test build includes the fixture certificates.
+
+Rome Cloud can renew leaves and intermediates under the same root. To rotate a
+root, first release helpers with both pins. Continue issuing chains under the old
+root until the targeted helpers have the new pin. Then switch issuers. Remove
+the retired pin in a later helper release after its chains have expired.
+
+For a valid chain, the challenge carries `authVersion: 2`,
+`verifiedOrigin: "rome_cloud"` and `certificateDigest`, the lowercase hex
+SHA-256 digest of the leaf DER. Sign the same eight fields as v1 with
+`rome-computer-use-auth-v2` on the first line, then append two more lines,
+`rome_cloud` and the digest. Use one LF between fields and no final newline.
+After the signature arrives, the helper checks the chain again before consent.
+The successful grant includes `verifiedOrigin: "rome_cloud"`.
+The helper rejects a bad chain with `invalid_certificate` and a bad signature
+with `auth_failed` before opening the dialog.
+
+### Remote controller handshake
+
+In `system.info`, the `computer_use` capability advertises `controllerAuthVersions: [1, 2]`.
+On that host, call `computer.request_access` with
+`{controller: {publicKey, label?, certificateChain?}}`. The host sets
+`scope` to `remote` and `consentMode` to `session_only`. A
+`challenge_required` response contains `challengeId`, `instance`, `helperPid`,
+`hostPid`, `challenge` and `authVersion`. For v2 it also contains the
+verified origin and leaf digest. Use `authorizationPayload` from
+`@rome-os/node-core` to build the bytes to sign. From the same peer, send
+`{challengeId, signature}` to the same action within 60 seconds. A challenge
+accepts one signature attempt. A wrong peer, unknown challenge ID, or invalid
+signature returns `auth_failed`. Malformed action arguments return `invalid_request`. Poll `computer.status` with the returned
+`requestId` for the consent outcome. Calling `computer.request_access` with
+`{}` returns the current snapshot, including a pending challenge. With no
+active request, it starts session consent. A second controller request
+returns `busy` while the peer has an active request.
+
+Each peer can launch the helper up to 64 times in ten minutes. A certificate
+rejection counts toward that limit and releases the active slot. Further
+launch requests return `busy` until a launch falls outside the window.
 
 ### System permission after approval
 
@@ -249,8 +309,8 @@ computes the fingerprint.
 The alert shows the verified host process and PID, the full canonical
 executable path, and available code-signing information. If a controller
 proved possession of its key, the alert shows its fingerprint alongside
-those fields. **Claimed by requester** labels the controller's display
-name separately from the verified identity. All fields appear directly in
+those fields. A certified controller shows a seal and **Verified source: Rome Cloud**.
+An uncertified controller shows its display name under **Claimed by requester**. All fields appear directly in
 the alert without scrolling or expanding a section.
 
 The fingerprint is the first 16 bytes of SHA-256 of the raw public key.
@@ -342,8 +402,11 @@ An authorized host can list eligible open windows and their titles.
 The authenticated host can hold bindings to several distinct windows at once.
 Each binding limits observation and actions to its own window. The helper
 checks the Accessibility root and element membership before dispatch.
-The **Rome Computer Use** menu bar item shows the source label, its key
-fingerprint when present, and the number of bound windows.
+The **Rome Computer Use** menu shows the number of bound windows.
+For a controller, the menu and its revoke action show the key fingerprint.
+Both identify Rome Cloud as verified only when this connection proves its
+origin. Otherwise, both mark the controller’s enrolled or claimed name as
+unverified.
 **Stop Computer Use** clears every binding and ends the session.
 
 ## Frames
@@ -515,6 +578,7 @@ batch that crossed the final check can still reach its destination.
 | `invalid_frame`, `frame_limit` | The transport cannot use the frame. The helper closes the connection. |
 | `invalid_request`, `unsupported_version`, `method_unavailable` | Invalid request shape, version or method |
 | `authentication_failed`, `connection_closed` | Failed handshake or a connection that lost its authority |
+| `invalid_certificate` | The helper could not verify the controller certificate chain or its key binding. |
 | `auth_required`, `auth_failed` | Controller authorization is pending, or proof failed and the connection closes |
 | `consent_denied`, `consent_expired`, `cancelled` | Local rejection, consent timeout, or interruption, respectively |
 | `needs_system_permission`, `permissions_expired` | System grants are missing, or the permission deadline expired |

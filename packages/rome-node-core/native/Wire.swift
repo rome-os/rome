@@ -91,6 +91,7 @@ struct ControllerClaim: Sendable {
     let key: ControllerKey
     let label: String
     let scope: ControllerScope
+    var certificate: OriginCertificate? = nil
 }
 
 struct Hello {
@@ -99,6 +100,7 @@ struct Hello {
     let consentTimeoutMs: Int
     let includeAccess: Bool
     let controller: ControllerClaim?
+    let certificateChain: [String]?
 
     private struct Envelope: Decodable {
         let params: Options
@@ -109,6 +111,22 @@ struct Hello {
             let publicKey: String
             let label: String
             let scope: ControllerScope
+            let certificateChain: [String]?
+
+            enum CodingKeys: CodingKey { case publicKey, label, scope, certificateChain }
+
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                publicKey = try fields.decode(String.self, forKey: .publicKey)
+                label = try fields.decode(String.self, forKey: .label)
+                scope = try fields.decode(ControllerScope.self, forKey: .scope)
+                if fields.contains(.certificateChain) {
+                    guard let chain = try? fields.decode([String].self, forKey: .certificateChain) else {
+                        throw Failure("invalid_certificate")
+                    }
+                    certificateChain = chain
+                } else { certificateChain = nil }
+            }
         }
 
         let locale: String?
@@ -133,15 +151,19 @@ struct Hello {
     }
 
     init(_ data: Data, preferred: [String]) throws {
-        guard let options = (try? JSONDecoder().decode(Envelope.self, from: data))?.params else {
-            throw Failure("invalid_request")
-        }
+        let options: Options
+        do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
+        catch let failure as Failure { throw failure }
+        catch { throw Failure("invalid_request") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess
         consentTimeoutMs = options.consentTimeoutMs
         mode = options.mode
+        certificateChain = options.controller?.certificateChain
         if let claim = options.controller, let label = sanitizeLabel(claim.label) {
-            controller = try ControllerClaim(key: ControllerKey(claim.publicKey), label: label, scope: claim.scope)
+            let key = try ControllerKey(claim.publicKey)
+            let certificate = try claim.certificateChain.map { try RomeCloudTrust.verify($0, key: key) }
+            controller = ControllerClaim(key: key, label: label, scope: claim.scope, certificate: certificate)
         } else {
             guard options.controller == nil, mode == .sessionOnly else { throw Failure("invalid_request") }
             controller = nil
@@ -160,10 +182,12 @@ struct ControllerChallenge: Sendable {
         base64 = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
         expires = now + .seconds(60)
         key = controller.key
-        payload = Data([
-            "rome-computer-use-auth-v1", instance, String(helper), String(host),
+        var fields = [
+            controller.certificate == nil ? "rome-computer-use-auth-v1" : "rome-computer-use-auth-v2", instance, String(helper), String(host),
             base64, controller.key.base64, controller.scope.rawValue, mode.rawValue,
-        ].joined(separator: "\n").utf8)
+        ]
+        if let certificate = controller.certificate { fields += [certificate.origin.rawValue, certificate.digest] }
+        payload = Data(fields.joined(separator: "\n").utf8)
     }
 
     func verifies(_ signature: String?, now: DispatchTime = .now()) -> Bool {

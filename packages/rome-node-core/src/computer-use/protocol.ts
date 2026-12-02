@@ -17,6 +17,7 @@ const wireErrorCodes = [
   "authentication_failed",
   "auth_required",
   "auth_failed",
+  "invalid_certificate",
   "consent_denied",
   "consent_expired",
   "cancelled",
@@ -119,6 +120,7 @@ export interface ControllerClaim {
   publicKey: string;
   label: string;
   scope: "remote" | "local";
+  certificateChain?: string[];
 }
 
 interface HelperIdentity {
@@ -127,12 +129,22 @@ interface HelperIdentity {
   helperProof: string;
 }
 
-interface ConsentChallenge {
+export type VerifiedOrigin = "rome_cloud";
+
+type AuthVersion =
+  | { authVersion?: 1; verifiedOrigin?: never; certificateDigest?: never }
+  | { authVersion: 2; verifiedOrigin: VerifiedOrigin; certificateDigest: string };
+
+export type AuthorizationChallenge = Pick<HelperIdentity, "instance" | "helperPid"> & {
+  challenge: string;
+} & AuthVersion;
+
+type ConsentChallenge = AuthVersion & {
   status: "challenge_required";
   challenge: string;
   fingerprint: string;
   locale: Locale;
-}
+};
 
 interface SessionGrant {
   access?: HelperAccess;
@@ -141,6 +153,7 @@ interface SessionGrant {
 }
 
 interface ControllerGrant {
+  verifiedOrigin?: VerifiedOrigin;
   access?: HelperAccess;
   auth: "session" | "persistent";
   locale: Locale;
@@ -318,10 +331,21 @@ function isControllerKey(value: unknown): boolean {
   return !smallOrderY.has(y.toString("base64")) && y.reverse().compare(fieldModulusMinusOne) < 0;
 }
 
-function isController(value: unknown): boolean {
+export function isCertificateChain(value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 4) return false;
+  for (const cert of value) {
+    if (typeof cert !== "string" || !cert.length || cert.length > 21_848) return false;
+    const bytes = Buffer.from(cert, "base64");
+    if (bytes.length > 16_384 || bytes.toString("base64") !== cert) return false;
+  }
+  return true;
+}
+
+export function isController(value: unknown): value is ControllerClaim {
   return (
     isObject(value) &&
-    hasOnlyKeys(value, "publicKey", "label", "scope") &&
+    hasOnlyKeys(value, "publicKey", "label", "scope", "certificateChain") &&
+    (value.certificateChain === undefined || isCertificateChain(value.certificateChain)) &&
     isControllerKey(value.publicKey) &&
     isLabel(value.label) &&
     isScope(value.scope)
@@ -498,7 +522,23 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
       return false;
     const keys = ["instance", "helperPid", "helperProof", "locale"];
     return status === "challenge_required"
-      ? hasOnlyKeys(result, ...keys, "status", "challenge", "fingerprint") &&
+      ? hasOnlyKeys(
+          result,
+          ...keys,
+          "status",
+          "challenge",
+          "fingerprint",
+          "authVersion",
+          "verifiedOrigin",
+          "certificateDigest",
+        ) &&
+          ((result.authVersion === 2 &&
+            result.verifiedOrigin === "rome_cloud" &&
+            typeof result.certificateDigest === "string" &&
+            /^[0-9a-f]{64}$/.test(result.certificateDigest)) ||
+            ((result.authVersion === undefined || result.authVersion === 1) &&
+              result.verifiedOrigin === undefined &&
+              result.certificateDigest === undefined)) &&
           !!decodeBase64(challenge) &&
           isFingerprint(fingerprint)
       : hasOnlyKeys(result, ...keys, "auth", "access") &&
@@ -514,11 +554,13 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
         "locale",
         "fingerprint",
         "enrolled",
+        "verifiedOrigin",
         "label",
         "scope",
         "access",
       ) &&
       (result.access === undefined || isHelperAccess(result.access)) &&
+      (result.verifiedOrigin === undefined || result.verifiedOrigin === "rome_cloud") &&
       (auth === "session" || auth === "persistent") &&
       locales.has(locale) &&
       isFingerprint(fingerprint) &&
@@ -717,14 +759,42 @@ export function controllerFingerprint(publicKey: string): string {
 }
 
 export function authorizationPayload(
-  hello: HelperIdentity & ConsentChallenge,
+  hello: AuthorizationChallenge,
   hostPid: number,
-  controller: ControllerClaim,
+  controller: Pick<ControllerClaim, "publicKey" | "scope" | "certificateChain">,
   mode: ConsentMode = "session_only",
 ): Buffer {
+  if (hello.authVersion !== undefined && hello.authVersion !== 1 && hello.authVersion !== 2)
+    throw new ComputerUseError("unsupported_version");
+  if (
+    !isUuid(hello.instance) ||
+    !isPid(hello.helperPid) ||
+    !isPid(hostPid) ||
+    !decodeBase64(hello.challenge) ||
+    !isControllerKey(controller.publicKey) ||
+    !isScope(controller.scope) ||
+    !consentModes.has(mode)
+  )
+    throw new ComputerUseError("invalid_request");
+  const leaf = controller.certificateChain?.[0];
+  if (hello.authVersion === 2) {
+    if (
+      !leaf ||
+      hello.verifiedOrigin !== "rome_cloud" ||
+      createHash("sha256").update(Buffer.from(leaf, "base64")).digest("hex") !==
+        hello.certificateDigest
+    )
+      throw new ComputerUseError("invalid_certificate");
+  } else if (
+    controller.certificateChain !== undefined ||
+    hello.verifiedOrigin !== undefined ||
+    hello.certificateDigest !== undefined
+  ) {
+    throw new ComputerUseError("invalid_certificate");
+  }
   return Buffer.from(
     [
-      "rome-computer-use-auth-v1",
+      hello.authVersion === 2 ? "rome-computer-use-auth-v2" : "rome-computer-use-auth-v1",
       hello.instance,
       hello.helperPid,
       hostPid,
@@ -732,6 +802,7 @@ export function authorizationPayload(
       controller.publicKey,
       controller.scope,
       mode,
+      ...(hello.authVersion === 2 ? [hello.verifiedOrigin, hello.certificateDigest] : []),
     ].join("\n"),
   );
 }
