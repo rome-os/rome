@@ -104,6 +104,37 @@ services:
       default:
         aliases: [slack.com, api.slack.com, wss-primary.slack.com]
 
+  # The fake GitHub (fake-github/server.mjs), answering as github.com,
+  # api.github.com and uploads.github.com inside the network with the
+  # environment's certificate. It runs in the rome image, which has git for the
+  # clone path. Its control API is on the host at +93. The instances trust the
+  # certificate through NODE_EXTRA_CA_CERTS (Node) and through their system
+  # bundle (gh, git), which up.sh writes as the image's bundle plus it.
+  fake-github:
+    image: ${ROME_IMAGE}
+    entrypoint: ["node", "/env/fake-github/server.mjs"]
+    user: "${HOST_UID}:${HOST_GID}"
+    restart: unless-stopped
+    init: true
+    environment:
+      HOME: /state/home
+      FAKE_GITHUB_PORT: "8080"
+      FAKE_GITHUB_TLS_PORT: "443"
+      FAKE_GITHUB_TLS_CERT: /state/tls/tls.crt
+      FAKE_GITHUB_TLS_KEY: /state/tls/tls.key
+      FAKE_GITHUB_DATA: /state/fake-github
+      FAKE_GITHUB_SEED: /state/fake-github-seed.json
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    volumes:
+      - ${STATE_DIR}:/state
+      - ${ENV_DIR}:/env:ro
+    ports:
+      - 127.0.0.1:${FAKE_GITHUB_PORT}:8080
+    networks:
+      default:
+        aliases: [github.com, api.github.com, uploads.github.com, codeload.github.com, raw.githubusercontent.com]
+
   relay:
     <<: *node
     working_dir: /state/rome-cloud-src/webhook-relay
@@ -272,6 +303,9 @@ services:
       - rome-a-user:/home/user
       - rome-a-signer-sock:/run/rome-signer:ro
       - ${STATE_DIR}/trust.pem:/slackenv/trust.pem:ro
+      # The image's own CA bundle plus the environment's certificate, so gh
+      # and git (which read only the system bundle) trust the fake GitHub.
+      - ${STATE_DIR}/system-trust.pem:/etc/ssl/certs/ca-certificates.crt:ro
     depends_on:
       - rome-a-net
       - rome-a-signer
@@ -317,6 +351,9 @@ services:
       - rome-b-user:/home/user
       - rome-b-signer-sock:/run/rome-signer:ro
       - ${STATE_DIR}/trust.pem:/slackenv/trust.pem:ro
+      # The image's own CA bundle plus the environment's certificate, so gh
+      # and git (which read only the system bundle) trust the fake GitHub.
+      - ${STATE_DIR}/system-trust.pem:/etc/ssl/certs/ca-certificates.crt:ro
     depends_on:
       - rome-b-net
       - rome-b-signer

@@ -1,5 +1,6 @@
 // Stands between the instances and Anthropic's API. It pins every request to
-// one model (Opus 5.5 by default) whatever model Rome picked, keeps the effort
+// one model (Opus 5.5 by default) whatever model Rome picked, or with
+// MODEL_PROXY_MODEL=passthrough sends the model Rome picked, keeps the effort
 // Rome asked for, and adds the environment's credential, so the instances hold
 // only a placeholder key and the real one never enters an instance, env.json
 // or the repo.
@@ -22,6 +23,8 @@ import { createUsage } from "./usage.mjs";
 
 const port = Number(process.env.MODEL_PROXY_PORT ?? 8080);
 const pinned = process.env.MODEL_PROXY_MODEL || "claude-opus-5-5";
+// "passthrough": every request keeps the model Rome asked for.
+const passthrough = pinned === "passthrough";
 const upstream = (process.env.MODEL_PROXY_UPSTREAM ?? "https://api.anthropic.com").replace(
   /\/$/,
   "",
@@ -87,13 +90,25 @@ createServer(async (req, res) => {
       if (typeof json.model === "string") {
         stats.asked[json.model] = (stats.asked[json.model] ?? 0) + 1;
         const effort = json.output_config?.effort ?? "unset";
-        const sent = `${pinned} ${effort}`;
+        const model = passthrough ? json.model : pinned;
+        const sent = `${model} ${effort}`;
         stats.sent[sent] = (stats.sent[sent] ?? 0) + 1;
         if (req.url.split("?")[0] === "/v1/messages") {
-          turn = { asked: json.model, model: pinned, effort };
+          turn = {
+            asked: json.model,
+            model,
+            effort,
+            started: Date.now(),
+            // Which prompt asked: the start of the system prompt, so a reader
+            // tells the Concierge, the main agent and a title request apart.
+            system: systemHead(json.system),
+            messages: Array.isArray(json.messages) ? json.messages.length : null,
+          };
         }
-        json.model = pinned;
-        body = Buffer.from(JSON.stringify(json));
+        if (!passthrough) {
+          json.model = pinned;
+          body = Buffer.from(JSON.stringify(json));
+        }
       }
     } catch {
       // Not JSON after all: forward untouched.
@@ -101,7 +116,7 @@ createServer(async (req, res) => {
   }
   // The 1M-token context beta is not offered on every model; the pinned one
   // answers without it.
-  if (typeof headers["anthropic-beta"] === "string") {
+  if (!passthrough && typeof headers["anthropic-beta"] === "string") {
     const kept = headers["anthropic-beta"]
       .split(",")
       .map((s) => s.trim())
@@ -141,12 +156,20 @@ createServer(async (req, res) => {
     const reading = turn ? usage.reader(response.headers.get("content-type")) : null;
     if (response.body) {
       for await (const chunk of response.body) {
+        if (turn && turn.first_byte_ms === undefined) turn.first_byte_ms = Date.now() - turn.started;
         reading?.push(chunk);
         res.write(chunk);
       }
     }
     res.end();
-    if (reading) usage.record({ ...turn, status: response.status, ...reading.tokens() });
+    if (reading) {
+      usage.record({
+        ...turn,
+        duration_ms: Date.now() - turn.started,
+        status: response.status,
+        ...reading.tokens(),
+      });
+    }
   } catch (error) {
     stats.statuses.error = (stats.statuses.error ?? 0) + 1;
     console.error(JSON.stringify({ msg: "upstream request failed", error: String(error) }));
@@ -165,9 +188,21 @@ createServer(async (req, res) => {
   console.log(JSON.stringify({ msg: "model proxy listening", port, pinned, upstream })),
 );
 
+function systemHead(system) {
+  const text = Array.isArray(system)
+    ? system.map((b) => (typeof b?.text === "string" ? b.text : "")).join(" ")
+    : typeof system === "string"
+      ? system
+      : "";
+  return text.replace(/\s+/g, " ").trim().slice(0, 160);
+}
+
 function answerUsage(req, res) {
   const q = new URL(req.url, "http://proxy").searchParams;
-  const out = usage.report(q.get("since"), q.get("until"));
+  const out =
+    q.get("turns") === "1"
+      ? usage.list(q.get("since"), q.get("until"))
+      : usage.report(q.get("since"), q.get("until"));
   res.writeHead(out.error ? 400 : 200, { "content-type": "application/json" });
   res.end(JSON.stringify(out));
 }

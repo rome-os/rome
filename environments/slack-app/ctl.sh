@@ -11,7 +11,7 @@
 #   environments/slack-app/ctl.sh record rome-a|rome-b '{"chat":"<conversation id>[:<thread ts>]"}'
 #   environments/slack-app/ctl.sh cloud-query        (SQL on stdin, JSON rows out)
 #   environments/slack-app/ctl.sh distribution on|off   (the app's public distribution)
-#   environments/slack-app/ctl.sh usage [--since <time>] [--until <time>]   (model tokens and cost)
+#   environments/slack-app/ctl.sh usage [--since <time>] [--until <time>] [--turns]  (model tokens and cost; --turns: each request)
 #   environments/slack-app/ctl.sh token-file rome-a|rome-b  (the connector's Slack token file)
 #   environments/slack-app/ctl.sh old-connections rome-a|rome-b  (R10's slack_bot and slack)
 #   environments/slack-app/ctl.sh product-tests [--add <host file>=<repo-relative path>]... [<repo-relative test file>]...
@@ -21,6 +21,17 @@
 #   environments/slack-app/ctl.sh as-instance rome-a|rome-b <file.mjs> [args]...  (a test script as that instance)
 #   environments/slack-app/ctl.sh mailbox rome-a|rome-b  (the instance's relay mailbox: {depositUrl})
 #   environments/slack-app/ctl.sh find-secret rome-a|rome-b '["<string>", ...]'  (counts per place, never content)
+#   environments/slack-app/ctl.sh github-seed <seed.json>   (the fake GitHub's repositories)
+#   environments/slack-app/ctl.sh github-calls [<since seq>]  (what reached the fake GitHub)
+#   environments/slack-app/ctl.sh github-connect rome-a|rome-b  (a GitHub connection to the fake)
+#   environments/slack-app/ctl.sh add-member rome-a|rome-b <Slack user id>  (a member, tied to that Slack account)
+#
+# github-seed loads repositories into the fake GitHub (fake-github/server.mjs)
+# and keeps the seed for its restarts; github-calls lists what reached it.
+# github-connect stops the instance, writes the rows a finished GitHub connect
+# leaves (tools/github-connect.mjs) and starts it again, then reports whether
+# boot wrote the token file and signed gh in. add-member makes a Slack member a
+# member of the instance through product surfaces (tools/add-member.mjs).
 #
 # connect walks Connect for the slack_app bot grant as the instance's guardian
 # in its own workspace (Acme for rome-a, Bayside for rome-b) through Rome Cloud
@@ -75,12 +86,12 @@ compose() { docker compose --env-file "$STATE_DIR/compose.env" -f "$ENV_DIR/comp
 action="${1:-}"
 svc="${2:-}"
 case "$action" in
-  stop | start | status | connect | wipe-chat | record | port | token-file | old-connections | old-rows | gateway-probe | as-instance | mailbox | find-secret) case "$svc" in rome-a | rome-b) ;; *)
+  stop | start | status | connect | wipe-chat | record | port | token-file | old-connections | old-rows | gateway-probe | as-instance | mailbox | find-secret | github-connect | add-member) case "$svc" in rome-a | rome-b) ;; *)
     echo "instance must be rome-a or rome-b" >&2
     exit 2
     ;;
   esac ;;
-  cloud-query | product-tests | usage) ;;
+  cloud-query | product-tests | usage | github-seed | github-calls) ;;
   distribution) case "$svc" in on | off) ;; *)
     echo "usage: ctl.sh distribution on|off" >&2
     exit 2
@@ -209,6 +220,69 @@ token_file() {
 }
 
 case "$action" in
+  github-seed)
+    [ -f "$svc" ] || {
+      echo "usage: ctl.sh github-seed <seed.json>" >&2
+      exit 2
+    }
+    cp "$svc" "$STATE_DIR/fake-github-seed.json"
+    curl -fsS -X POST -H 'content-type: application/json' --data-binary "@$svc" \
+      "http://127.0.0.1:$(sed -n 's/^FAKE_GITHUB_PORT=//p' "$STATE_DIR/compose.env")/_control/seed"
+    echo
+    ;;
+  github-calls)
+    curl -fsS "http://127.0.0.1:$(sed -n 's/^FAKE_GITHUB_PORT=//p' "$STATE_DIR/compose.env")/_control/calls?since=${svc:-0}"
+    echo
+    ;;
+  github-connect)
+    viewer="$(node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const u=s.users.find(x=>x.login===s.viewer)??s.users[0];console.log(u.login, u.id??1000, u.email??"")' "$STATE_DIR/fake-github-seed.json")"
+    read -r login uid email <<<"$viewer"
+    compose stop -t 30 "$svc" >/dev/null
+    set +e
+    written="$(compose run --rm --no-deps -T --entrypoint node \
+      -v "$ENV_DIR/tools/github-connect.mjs:/slackenv/github-connect.mjs:ro" \
+      "$svc" /slackenv/github-connect.mjs --login "$login" --user-id "$uid" --email "$email" 2>/dev/null | tail -n 1)"
+    code=$?
+    set -e
+    compose start "$svc" >/dev/null
+    wait_healthy || {
+      echo "{\"instance\":\"$svc\",\"state\":\"unhealthy\"}"
+      exit 1
+    }
+    [ "$code" -eq 0 ] || {
+      echo "$written"
+      exit "$code"
+    }
+    token=false gh=false
+    for _ in $(seq 1 30); do
+      compose exec -T "$svc" test -s /run/rome/github-oauth-token && token=true && break
+      sleep 1
+    done
+    compose exec -T -u rome -e HOME=/home/rome "$svc" gh auth status --hostname github.com >/dev/null 2>&1 && gh=true
+    node -e 'const w=JSON.parse(process.argv[1]);console.log(JSON.stringify({...w, token_file: process.argv[2]==="true", gh_signed_in: process.argv[3]==="true"}))' "$written" "$token" "$gh"
+    ;;
+  add-member)
+    user="${3:-}"
+    [ -n "$user" ] || {
+      echo "usage: ctl.sh add-member rome-a|rome-b <Slack user id>" >&2
+      exit 2
+    }
+    read -r team email < <(INDEX="$([ "$svc" = rome-a ] && echo 0 || echo 1)" node -e '
+      const w = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).workspaces[+process.env.INDEX];
+      const m = w.members.find((m) => m.id === process.argv[2]);
+      if (!m) { console.error("no member " + process.argv[2]); process.exit(2); }
+      console.log(w.id, m.email);' "$ENV_DIR/config/workspaces.json" "$user")
+    # A Rome Cloud account for the person, as for the guardians (up.sh).
+    slug="$(echo "$email" | tr -c 'a-z0-9\n' '-')"
+    compose exec -T postgres psql -q -U pantheon -d pantheon -c \
+      "INSERT INTO users (email, slug) VALUES ('$email','$slug') ON CONFLICT DO NOTHING;" >/dev/null
+    fake="http://127.0.0.1:$(sed -n 's/^FAKE_SLACK_PORT=//p' "$STATE_DIR/compose.env")"
+    port_var="ROME_$(echo "${svc#rome-}" | tr a-z A-Z)_PORT"
+    cloud="$(sed -n 's/^CLOUD_ORIGIN=//p' "$STATE_DIR/compose.env")"
+    NODE_EXTRA_CA_CERTS="$STATE_DIR/trust.pem" exec node "$ENV_DIR/tools/add-member.mjs" "$cloud" \
+      "http://127.0.0.1:$(sed -n "s/^$port_var=//p" "$STATE_DIR/compose.env")" "$STATE_DIR/$svc-cookies.json" \
+      "$fake" "$team" "$user" "$email" "$STATE_DIR/$svc-visitor-$user.json"
+    ;;
   stop)
     compose stop -t 30 "$svc" >/dev/null
     echo "{\"instance\":\"$svc\",\"state\":\"stopped\",\"at\":\"$(date -u +%FT%TZ)\"}"
@@ -447,8 +521,9 @@ case "$action" in
     while [ $# -gt 0 ]; do
       case "$1" in
         --since | --until) query="$query&${1#--}=$(node -p 'encodeURIComponent(process.argv[1])' "${2:-}")" && shift 2 ;;
+        --turns) query="$query&turns=1" && shift ;;
         *)
-          echo "usage: ctl.sh usage [--since <time>] [--until <time>]" >&2
+          echo "usage: ctl.sh usage [--since <time>] [--until <time>] [--turns]" >&2
           exit 2
           ;;
       esac

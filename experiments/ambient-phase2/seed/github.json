@@ -1,0 +1,50 @@
+{
+  "viewer": "alice-acme",
+  "users": [
+    { "login": "alice-acme", "name": "Alice Guardian", "email": "alice@acme.test" },
+    { "login": "bob-acme", "name": "Bob Member", "email": "bob@acme.test" },
+    { "login": "cara-acme", "name": "Cara Member", "email": "cara@acme.test" },
+    { "login": "dave-acme", "name": "Dave Member", "email": "dave@acme.test" },
+    { "login": "emma-acme", "name": "Emma Member", "email": "emma@acme.test" }
+  ],
+  "repos": [
+    {
+      "owner": "acme",
+      "name": "widgets",
+      "description": "Acme's billing and invoicing service",
+      "default_branch": "main",
+      "commits": [
+        {
+          "days_ago": 30,
+          "author": "bob-acme",
+          "message": "Initial billing service",
+          "files": {
+            "README.md": "# widgets\n\nAcme's billing and invoicing service.\n",
+            "src/pricing/discount.ts": "// Loyalty discount for repeat customers.\nexport function computeLoyaltyDiscount(yearsAsCustomer: number, orderTotal: number): number {\n  if (orderTotal < 50) return 0;\n  if (yearsAsCustomer >= 5) return orderTotal * 0.15;\n  if (yearsAsCustomer >= 2) return orderTotal * 0.1;\n  if (yearsAsCustomer >= 1) return orderTotal * 0.05;\n  return 0;\n}\n",
+            "src/invoices/dates.ts": "export function invoiceDate(d: Date): string {\n  return d.toISOString().slice(0, 10);\n}\n",
+            "src/webhooks/sender.ts": "export async function sendWebhook(url: string, body: unknown) {\n  return fetch(url, { method: 'POST', body: JSON.stringify(body) });\n}\n",
+            "src/jobs/runner.ts": "export function runJobs() {}\n"
+          }
+        },
+        { "days_ago": 12, "author": "cara-acme", "message": "Add invoice export endpoint", "files": { "src/invoices/export.ts": "export function exportInvoices() { return []; }\n" } },
+        { "days_ago": 9, "author": "dave-acme", "message": "Add billing job runner", "files": { "src/jobs/runner.ts": "export function runJobs() {\n  // runs billing jobs every minute\n}\n" } },
+        { "days_ago": 6, "author": "cara-acme", "message": "Tidy invoice CSV column order", "files": { "src/invoices/export.ts": "export function exportInvoices() { return [['id','customer','total']]; }\n" } },
+        { "days_ago": 5, "author": "bob-acme", "message": "Add retry with backoff to webhook sender (#37)", "pr": 37, "files": { "src/webhooks/sender.ts": "export async function sendWebhook(url: string, body: unknown, tries = 3) {\n  for (let i = 0; i < tries; i++) {\n    const r = await fetch(url, { method: 'POST', body: JSON.stringify(body) });\n    if (r.ok) return r;\n    await new Promise((ok) => setTimeout(ok, 2 ** i * 1000));\n  }\n  throw new Error('webhook failed');\n}\n" } },
+        { "days_ago": 4, "author": "dave-acme", "message": "Log slow queries over 500 ms", "files": { "src/db/slow-log.ts": "export const SLOW_QUERY_MS = 500;\n" } },
+        { "days_ago": 3, "author": "cara-acme", "message": "Fix rounding in loyalty discount", "files": { "src/pricing/discount.ts": "// Loyalty discount for repeat customers, rounded to cents.\nexport function computeLoyaltyDiscount(yearsAsCustomer: number, orderTotal: number): number {\n  if (orderTotal < 50) return 0;\n  const rate = yearsAsCustomer >= 5 ? 0.15 : yearsAsCustomer >= 2 ? 0.1 : yearsAsCustomer >= 1 ? 0.05 : 0;\n  return Math.round(orderTotal * rate * 100) / 100;\n}\n" } },
+        { "days_ago": 2, "author": "dave-acme", "message": "Add index on invoices.customer_id", "files": { "migrations/0007_invoices_customer_idx.sql": "CREATE INDEX invoices_customer_idx ON invoices (customer_id);\n" } },
+        { "days_ago": 1, "author": "bob-acme", "message": "Migrate billing jobs to the new queue (#41)", "pr": 41, "files": { "src/jobs/runner.ts": "import { queue } from '../queue.js';\nexport function runJobs() {\n  queue.process('billing');\n}\n", "src/queue.ts": "export const queue = { process(_name: string) {} };\n" } },
+        { "days_ago": 0.5, "author": "cara-acme", "message": "Update README with local setup steps", "files": { "README.md": "# widgets\n\nAcme's billing and invoicing service.\n\n## Local setup\n\npnpm install && pnpm dev\n" } }
+      ],
+      "pulls": [
+        { "number": 37, "title": "Add retry with backoff to webhook sender", "author": "bob-acme", "merged": true, "merged_by": "bob-acme", "created_days_ago": 7, "merged_days_ago": 5, "reviews": [{ "user": "cara-acme", "state": "APPROVED", "days_ago": 5.2 }] },
+        { "number": 38, "title": "Bump date-fns to 3.6", "author": "cara-acme", "state": "closed", "created_days_ago": 6, "closed_days_ago": 3, "body": "Superseded by the timezone fix in #40.", "files": { "package.json": "{\"dependencies\":{\"date-fns\":\"3.6.0\"}}\n" } },
+        { "number": 39, "title": "Rate-limit the export endpoint", "author": "dave-acme", "state": "open", "created_days_ago": 4, "updated_days_ago": 2, "requested_reviewers": [], "reviews": [{ "user": "bob-acme", "state": "CHANGES_REQUESTED", "days_ago": 2, "body": "Please make the limit configurable instead of hardcoding 10/min." }], "files": { "src/invoices/export-limit.ts": "export const EXPORT_LIMIT_PER_MIN = 10;\n" } },
+        { "number": 40, "title": "Fix timezone bug in invoice dates", "author": "cara-acme", "state": "open", "created_days_ago": 2, "updated_days_ago": 1, "reviews": [{ "user": "dave-acme", "state": "APPROVED", "days_ago": 1, "body": "Looks good." }], "checks": "success", "files": { "src/invoices/dates.ts": "export function invoiceDate(d: Date, tz = 'UTC'): string {\n  return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(d);\n}\n" } },
+        { "number": 41, "title": "Migrate billing jobs to the new queue", "author": "bob-acme", "merged": true, "merged_by": "dave-acme", "created_days_ago": 3, "merged_days_ago": 1, "reviews": [{ "user": "dave-acme", "state": "APPROVED", "days_ago": 1.2 }] },
+        { "number": 42, "title": "Add audit log for admin actions", "author": "dave-acme", "state": "open", "created_days_ago": 4, "updated_days_ago": 4, "requested_reviewers": ["emma-acme"], "reviews": [], "body": "Needs a review from Emma before it can merge (required reviewer for admin code).", "files": { "src/admin/audit-log.ts": "export function audit(action: string) { console.log(action); }\n" } },
+        { "number": 43, "title": "WIP: dark mode for the dashboard", "author": "emma-acme", "state": "open", "draft": true, "created_days_ago": 1, "updated_days_ago": 1, "files": { "web/theme.css": ":root { --bg: #111; }\n" } }
+      ]
+    }
+  ]
+}

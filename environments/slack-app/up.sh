@@ -101,6 +101,7 @@ ROME_CLOUD_SHA="$(resolve "$ROME_CLOUD_DIR" "$ROME_CLOUD_REF")"
 log "environment $ENV_SHA, rome $ROME_SHA ($ROME_REF), rome-cloud $ROME_CLOUD_SHA ($ROME_CLOUD_REF)"
 
 # --------------------------------------------------------------- the model
+# "passthrough" sends each request with the model Rome picked (model-proxy.mjs).
 AGENT_MODEL="${SLACKENV_AGENT_MODEL:-claude-opus-5-5}"
 read_secret() {
   [ -n "${!1:-}" ] && {
@@ -177,7 +178,7 @@ set +a
 # made for fewer names is made again.
 # slack.romeos.io, 127.0.0.1 and relay.slackenv.test are the slack-gateway
 # Worker, Rome Cloud and the relay over https (gateway-tls).
-TLS_NAMES="slack.com api.slack.com wss-primary.slack.com slack.romeos.io 127.0.0.1 relay.slackenv.test"
+TLS_NAMES="slack.com api.slack.com wss-primary.slack.com slack.romeos.io 127.0.0.1 relay.slackenv.test github.com api.github.com uploads.github.com codeload.github.com raw.githubusercontent.com"
 if [ ! -f "$STATE_DIR/tls/tls.crt" ] || [ "$(cat "$STATE_DIR/tls/names" 2>/dev/null)" != "$TLS_NAMES" ]; then
   # shellcheck disable=SC2086 # one argument per name
   node "$ENV_DIR/tools/make-cert.mjs" "$STATE_DIR/tls" $TLS_NAMES
@@ -199,7 +200,8 @@ export SLACKENV_PLAYWRIGHT_IMAGE="${SLACKENV_PLAYWRIGHT_IMAGE:-mcr.microsoft.com
 # namespace the same numbers name the same services, so each copy keeps the
 # one-address-everywhere rule with its own numbers.
 export PANTHEON_PORT=$PORT_BASE FAKE_SLACK_PORT=$((PORT_BASE + 100)) ROME_A_PORT=$((PORT_BASE + 81)) ROME_B_PORT=$((PORT_BASE + 82)) \
-  BROWSER_PORT=$((PORT_BASE + 90)) MODEL_PROXY_HOST_PORT=$((PORT_BASE + 91)) SLACK_GATEWAY_PORT=$((PORT_BASE + 92)) SLACKENV_PORT_BASE=$PORT_BASE
+  BROWSER_PORT=$((PORT_BASE + 90)) MODEL_PROXY_HOST_PORT=$((PORT_BASE + 91)) SLACK_GATEWAY_PORT=$((PORT_BASE + 92)) \
+  FAKE_GITHUB_PORT=$((PORT_BASE + 93)) SLACKENV_PORT_BASE=$PORT_BASE
 export HOST_UID HOST_GID
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
@@ -233,7 +235,7 @@ CLOUD="$CLOUD_ORIGIN"
 # is left out: only `up` passes it, through this script's environment.
 for v in SLACKENV_PROJECT SLACKENV_PORT_BASE IMAGE_PREFIX SLACKENV_NODE_IMAGE SLACKENV_POSTGRES_IMAGE SLACKENV_PLAYWRIGHT_IMAGE \
   SLACKENV_PLAYWRIGHT_VERSION HOST_UID HOST_GID ENV_DIR STATE_DIR \
-  PANTHEON_PORT FAKE_SLACK_PORT ROME_A_PORT ROME_B_PORT BROWSER_PORT MODEL_PROXY_HOST_PORT SLACK_GATEWAY_PORT SLACK_GATEWAY \
+  PANTHEON_PORT FAKE_SLACK_PORT FAKE_GITHUB_PORT ROME_A_PORT ROME_B_PORT BROWSER_PORT MODEL_PROXY_HOST_PORT SLACK_GATEWAY_PORT SLACK_GATEWAY \
   CLOUD_ORIGIN CLOUD_TARGET CLOUD_SELF PANTHEON_PLAIN_PORT ROME_IMAGE AGENT_MODEL FAKE_SLACK_EVENTS_URL \
   FAKE_SLACK_RETRY_DELAYS_MS SLACK_APP_ID SLACK_CLIENT_ID SLACK_CLIENT_SECRET SLACK_SIGNING_SECRET \
   ROME_A_JWT_SECRET ROME_B_JWT_SECRET; do
@@ -293,7 +295,7 @@ compose() { docker compose --env-file "$STATE_DIR/compose.env" -f "$ENV_DIR/comp
 # a copy never half-starts on another's ports: a published port, or the
 # --port of a container on the host's network (another copy's browser).
 taken="$(docker ps --no-trunc --format '{{.Label "com.docker.compose.project"}}	{{.Ports}}	{{.Command}}' |
-  OURS="$PANTHEON_PORT $PANTHEON_PLAIN_PORT $FAKE_SLACK_PORT $ROME_A_PORT $ROME_B_PORT $BROWSER_PORT $MODEL_PROXY_HOST_PORT $SLACK_GATEWAY_PORT" \
+  OURS="$PANTHEON_PORT $PANTHEON_PLAIN_PORT $FAKE_SLACK_PORT $FAKE_GITHUB_PORT $ROME_A_PORT $ROME_B_PORT $BROWSER_PORT $MODEL_PROXY_HOST_PORT $SLACK_GATEWAY_PORT" \
     node -e '
     const ours = new Set(process.env.OURS.split(" "));
     const taken = [];
@@ -315,12 +317,22 @@ if [ "$CLOUD_ONLY" = 0 ] && ! docker image inspect "$ROME_IMAGE" >/dev/null 2>&1
   docker build -q -t "$ROME_IMAGE" --label "slackenv.project=$SLACKENV_PROJECT" --build-arg ROME_BUILD_SHA="$ROME_SHA" "$STATE_DIR/rome-src" >/dev/null
 fi
 
+# gh and git in the instances read only the system CA bundle: the image's own
+# bundle plus the environment's certificate, mounted over it (compose.yml).
+if [ "$CLOUD_ONLY" = 0 ]; then
+  docker run --rm --entrypoint cat "$ROME_IMAGE" /etc/ssl/certs/ca-certificates.crt >"$STATE_DIR/system-trust.pem"
+  cat "$STATE_DIR/trust.pem" >>"$STATE_DIR/system-trust.pem"
+  chmod 644 "$STATE_DIR/system-trust.pem"
+  mkdir -p "$STATE_DIR/fake-github"
+fi
+
 # ------------------------------------------------------------ Rome Cloud
-log "starting Rome Cloud, the relay, the fake Slack and the model proxy"
+log "starting Rome Cloud, the relay, the fake Slack, the fake GitHub and the model proxy"
 compose up -d postgres pantheon-net
 # Recreated on every start: their code lives in the scratch worktree, which a
 # new rome-cloud commit replaces under them.
 compose up -d --force-recreate fake-slack relay pantheon model-proxy
+[ "$CLOUD_ONLY" = 1 ] || compose up -d --force-recreate fake-github
 if [ "$SLACK_GATEWAY" = on ]; then
   log "starting the slack-gateway Worker"
   compose --profile slack-gateway up -d --force-recreate slack-gateway gateway-tls
@@ -345,6 +357,7 @@ if [ ! -f "$STATE_DIR/browser-client/node_modules/playwright-core/package.json" 
     npm install --prefix /client --no-audit --no-fund --silent "playwright-core@$SLACKENV_PLAYWRIGHT_VERSION" >/dev/null
 fi
 wait_for "the fake Slack" 60 curl -fsS "http://127.0.0.1:$FAKE_SLACK_PORT/_control/health"
+[ "$CLOUD_ONLY" = 1 ] || wait_for "the fake GitHub" 60 curl -fsS "http://127.0.0.1:$FAKE_GITHUB_PORT/_control/health"
 wait_for "Rome Cloud" 600 curl -fsS --cacert "$STATE_DIR/trust.pem" -o /dev/null "$CLOUD/api/health"
 # run-server answers plain HTTP once it listens.
 wait_for "the browser" 300 curl -s -o /dev/null "http://127.0.0.1:$BROWSER_PORT/"

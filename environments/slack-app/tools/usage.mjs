@@ -97,6 +97,21 @@ export function createUsage({ now = Date.now } = {}) {
     record(turn) {
       turns.push({ at: now(), ...turn });
     },
+    /** Each turn that ended in [since, until), as recorded. */
+    list(since, until) {
+      const from = parseTime(since);
+      const to = parseTime(until);
+      if (Number.isNaN(from) || Number.isNaN(to)) {
+        return { error: "since and until take an RFC 3339 time or epoch milliseconds" };
+      }
+      const inSpan = turns.filter(
+        (t) => (from === null || t.at >= from) && (to === null || t.at < to),
+      );
+      return {
+        counted_since: new Date(started).toISOString(),
+        turns: inSpan.map((t) => ({ ...t, cost_usd: costOf(t.model, t) })),
+      };
+    },
     /** Totals for the turns that ended in [since, until), by model sent. */
     report(since, until) {
       const from = parseTime(since);
