@@ -8,6 +8,11 @@ struct Draft: Equatable, Sendable {
     /// A reply that did not get through: the message it was for. Nil for
     /// anything typed with no reply picked.
     var reply: ReplyTarget? = nil
+    /// Comments on selected text that were waiting for the send.
+    var comments: [CommentDraft] = []
+
+    /// Nothing worth keeping: no text, photo or comment.
+    var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty && comments.isEmpty }
 }
 
 /// A message the guardian has in a chat's transcript, to tell whether an
@@ -81,8 +86,8 @@ final class DraftStore {
     /// Keeps the composer as it is, with the message it replies to;
     /// written a moment later, and an empty one clears the live slot. Only
     /// the newest content of a chat is written.
-    func save(chat: String, text: String, photos: [ComposerImage], reply: ReplyTarget? = nil) {
-        pending[chat] = Draft(text: text, photos: photos, reply: reply)
+    func save(chat: String, text: String, photos: [ComposerImage], reply: ReplyTarget? = nil, comments: [CommentDraft] = []) {
+        pending[chat] = Draft(text: text, photos: photos, reply: reply, comments: comments)
         debounce[chat]?.cancel()
         debounce[chat] = Task { [weak self] in
             try? await Task.sleep(for: Self.saveDelay)
@@ -100,7 +105,7 @@ final class DraftStore {
     /// A message is going out: kept until `delivered`. `fromComposer`: it
     /// came out of the composer just now, so the live slot is gone at once,
     /// with no debounce in between that a kill could cut off.
-    func sending(chat: String, inputId: String, text: String, photos: [ComposerImage], fromComposer: Bool = false, reply: ReplyTarget? = nil) {
+    func sending(chat: String, inputId: String, text: String, photos: [ComposerImage], fromComposer: Bool = false, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) {
         unsettled.insert(inputId)
         let folder = folder(chat)
         let slot = folder.appending(path: "sending-\(Self.safe(inputId))", directoryHint: .isDirectory)
@@ -114,7 +119,7 @@ final class DraftStore {
         disk.run {
             if fromComposer { try? FileManager.default.removeItem(at: live) }
             // With the reply it was for, so a relaunch takes it back there.
-            Self.write(slot, text: text, photos: photos, root: root, reply: reply)
+            Self.write(slot, text: text, photos: photos, root: root, reply: reply, comments: comments)
         }
     }
 
@@ -130,7 +135,7 @@ final class DraftStore {
             guard let message = Self.read(slot) else { return }
             let live = folder.appending(path: "live", directoryHint: .isDirectory)
             let draft = Self.merged([Self.read(live), message].compactMap { $0 })
-            Self.write(live, text: draft.text, photos: Array(draft.photos.prefix(Self.photoLimit)), root: root)
+            Self.write(live, text: draft.text, photos: Array(draft.photos.prefix(Self.photoLimit)), root: root, comments: draft.comments)
             FileManager.default.createFile(atPath: folder.appending(path: Self.adoptMarker).path(percentEncoded: false), contents: nil)
             try? FileManager.default.removeItem(at: slot)
         }
@@ -266,11 +271,11 @@ final class DraftStore {
         let live = folder.appending(path: "live", directoryHint: .isDirectory)
         let root = root
         disk.run {
-            if draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.photos.isEmpty {
+            if draft.isEmpty {
                 try? FileManager.default.removeItem(at: live)
                 Self.removeIfEmpty(folder)
             } else {
-                Self.write(live, text: draft.text, photos: draft.photos, root: root, reply: draft.reply)
+                Self.write(live, text: draft.text, photos: draft.photos, root: root, reply: draft.reply, comments: draft.comments)
             }
         }
     }
@@ -295,6 +300,8 @@ final class DraftStore {
         var photos: [UUID]
         /// Absent for a message that replies to none.
         var reply: ReplyTarget?
+        /// Absent for a draft with no comments, and in drafts from before them.
+        var comments: [CommentDraft]?
     }
 
     /// A blank chat's folder holding a failed start's message for the next one.
@@ -304,16 +311,16 @@ final class DraftStore {
         FileManager.default.fileExists(atPath: folder.appending(path: adoptMarker).path(percentEncoded: false))
     }
 
-    /// Texts joined by a blank line, photos in order.
+    /// Texts joined by a blank line, photos and comments in order.
     nonisolated private static func merged(_ drafts: [Draft]) -> Draft {
         let texts = drafts.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        return Draft(text: texts.joined(separator: "\n\n"), photos: drafts.flatMap(\.photos))
+        return Draft(text: texts.joined(separator: "\n\n"), photos: drafts.flatMap(\.photos), comments: drafts.flatMap(\.comments))
     }
 
     /// The reply a merged draft goes back to: only when everything in it
     /// replied to that one message.
     nonisolated static func reply(of drafts: [Draft]) -> ReplyTarget? {
-        let parts = drafts.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.photos.isEmpty }
+        let parts = drafts.filter { !$0.isEmpty }
         guard let first = parts.first?.reply, parts.allSatisfy({ $0.reply == first }) else { return nil }
         return first
     }
@@ -329,7 +336,9 @@ final class DraftStore {
             .filter { $0.lastPathComponent.hasPrefix("sending-") }
             .filter { !skip.contains(String($0.lastPathComponent.dropFirst(8))) } + adopted)
             .sorted { modified($0) < modified($1) }
-        guard !slots.isEmpty else { return own }
+        // Comments past the most a message takes go to a slot of their own
+        // even with nothing to merge, so the composer never drops them.
+        guard !slots.isEmpty || (own?.comments.count ?? 0) > CommentDraft.maxComments else { return own }
         var drafts = own.map { [$0] } ?? []
         for slot in slots {
             defer { try? FileManager.default.removeItem(at: slot) }
@@ -342,17 +351,19 @@ final class DraftStore {
         }
         let all = merged(drafts)
         let photos = all.photos
-        guard !all.text.isEmpty || !photos.isEmpty else {
+        guard !all.isEmpty else {
             try? FileManager.default.removeItem(at: live)
             removeIfEmpty(folder)
             return nil
         }
-        let draft = Draft(text: all.text, photos: Array(photos.prefix(photoLimit)), reply: reply(of: drafts))
-        write(live, text: draft.text, photos: draft.photos, root: root, reply: draft.reply)
-        // Photos past four wait in their own slot for the next draft.
-        if photos.count > photoLimit {
+        let comments = all.comments
+        let draft = Draft(text: all.text, photos: Array(photos.prefix(photoLimit)), reply: reply(of: drafts), comments: Array(comments.prefix(CommentDraft.maxComments)))
+        write(live, text: draft.text, photos: draft.photos, root: root, reply: draft.reply, comments: draft.comments)
+        // Photos past four, and comments past the most a message takes, wait
+        // in their own slot for the next draft.
+        if photos.count > photoLimit || comments.count > CommentDraft.maxComments {
             let kept = folder.appending(path: "sending-kept-\(UUID().uuidString)", directoryHint: .isDirectory)
-            write(kept, text: "", photos: Array(photos.dropFirst(photoLimit)), root: root)
+            write(kept, text: "", photos: Array(photos.dropFirst(photoLimit)), root: root, comments: Array(comments.dropFirst(CommentDraft.maxComments)))
         }
         return draft
     }
@@ -365,7 +376,7 @@ final class DraftStore {
         return transcript.contains { $0.id == id }
     }
 
-    nonisolated private static func write(_ slot: URL, text: String, photos: [ComposerImage], root: URL, reply: ReplyTarget? = nil) {
+    nonisolated private static func write(_ slot: URL, text: String, photos: [ComposerImage], root: URL, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) {
         let manager = FileManager.default
         do {
             try manager.createDirectory(at: slot, withIntermediateDirectories: true)
@@ -379,7 +390,7 @@ final class DraftStore {
                 let file = slot.appending(path: "\(photo.id.uuidString).jpg")
                 if !manager.fileExists(atPath: file.path(percentEncoded: false)) { try photo.jpeg.write(to: file, options: .atomic) }
             }
-            let manifest = Manifest(text: text, photos: photos.map(\.id), reply: reply)
+            let manifest = Manifest(text: text, photos: photos.map(\.id), reply: reply, comments: comments.isEmpty ? nil : comments)
             try JSONEncoder().encode(manifest).write(to: slot.appending(path: "draft.json"), options: .atomic)
         } catch {
             // A draft that cannot be written is lost, as it was before drafts.
@@ -407,7 +418,7 @@ final class DraftStore {
             guard let jpeg = try? Data(contentsOf: slot.appending(path: "\(id.uuidString).jpg")) else { return nil }
             return ComposerImage(id: id, jpeg: jpeg)
         }
-        return Draft(text: manifest.text, photos: photos, reply: manifest.reply)
+        return Draft(text: manifest.text, photos: photos, reply: manifest.reply, comments: manifest.comments ?? [])
     }
 
     nonisolated private static func modified(_ url: URL) -> Date {
@@ -503,6 +514,7 @@ private struct ComposerDraft: ViewModifier {
                         text = draft.text
                         attachments.restore(draft.photos)
                         if let reply = draft.reply { onReply?(reply) }
+                        if !draft.comments.isEmpty, transcript?.comments.isEmpty == true { transcript?.setComments(draft.comments) }
                     }
                 }
                 restored = true
@@ -514,6 +526,7 @@ private struct ComposerDraft: ViewModifier {
             .onChange(of: attachments.images.map(\.id)) { save() }
             // Picking or dropping a reply changes what the draft is for.
             .onChange(of: transcript?.quote) { save() }
+            .onChange(of: transcript?.comments) { save() }
             .onDisappear {
                 save()
                 Task { await store.flush() }
@@ -529,7 +542,7 @@ private struct ComposerDraft: ViewModifier {
 
     private func save() {
         guard restored else { return }
-        store.save(chat: chat, text: text, photos: attachments.images, reply: transcript?.quote)
+        store.save(chat: chat, text: text, photos: attachments.images, reply: transcript?.quote, comments: transcript?.comments ?? [])
     }
 }
 
