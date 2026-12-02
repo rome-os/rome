@@ -206,8 +206,6 @@ let removedBeforeLoad: Set<string> | "all" = new Set();
 let db: Promise<IDBDatabase | null> | null = null;
 // Writes go one after another, after the first read.
 let writes: Promise<unknown> = Promise.resolve();
-// Writes that failed so far, so the move from the old stores waits for its own to land.
-let failedWrites = 0;
 // Tells the other tabs which drafts changed, so none keeps a stale copy.
 const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(DB_NAME);
 channel?.addEventListener("message", (event: MessageEvent<{ keys?: string[] | "all" }>) => {
@@ -263,20 +261,28 @@ function openDb(): Promise<IDBDatabase | null> {
 }
 
 /**
- * Runs `write` against IndexedDB after the writes before it, then tells the
- * other tabs about `keys`. A failed write costs only itself.
+ * Runs `write` against IndexedDB after the writes before it. Once it lands,
+ * the old records of `keys` go and the other tabs hear about `keys`. A
+ * failed write costs only itself, after `onFail`.
  */
-function enqueue(write: (db: IDBDatabase) => Promise<void>, keys: string[] | "all") {
+function enqueue(
+  write: (db: IDBDatabase) => Promise<void>,
+  keys: string[] | "all",
+  onFail?: () => void,
+) {
   writes = writes.then(async () => {
     const opened = await openDb();
     if (!opened) return;
     try {
       await write(opened);
-      channel?.postMessage({ keys });
     } catch {
       // A full or broken store must not break typing.
-      failedWrites += 1;
+      onFail?.();
+      return;
     }
+    if (keys === "all") clearLegacy();
+    else for (const key of keys) clearLegacyRecord(key);
+    channel?.postMessage({ keys });
   });
 }
 
@@ -398,6 +404,10 @@ function persist(key: string) {
       await done(tx);
     },
     [...changed],
+    // Files that did not land are written again by the next save.
+    () => {
+      for (const { id } of add) if (storedFiles.get(id)?.draft === key) storedFiles.delete(id);
+    },
   );
 }
 
@@ -514,6 +524,16 @@ export function clearChatDraft(key: string) {
   );
 }
 
+/** Removes the record the old stores kept for one draft, now that IndexedDB has it. */
+function clearLegacyRecord(key: string) {
+  try {
+    localStorage.removeItem(LEGACY_CHAT_PREFIX + key);
+    if (key === NEW_CHAT_DRAFT) sessionStorage.removeItem(LEGACY_NEW_CHAT_KEY);
+  } catch {
+    // Disabled storage holds nothing to remove.
+  }
+}
+
 function clearLegacy() {
   try {
     for (const key of Object.keys(localStorage)) {
@@ -590,15 +610,27 @@ function parseFiles(raws: unknown[]): Map<string, FileRow> {
 }
 
 /**
- * The draft a stored row holds, with the files of `files` it names, which it
- * takes out of `files`. Null when the row is unreadable, from before a
- * logout, or empty once its files gave way to newer drafts'.
+ * The draft a stored row holds, with the files it names that IndexedDB has:
+ * one of `reuse`, already in memory, or else one of `files`, which it takes
+ * out of `files`. Null when the row is unreadable, from before a logout, or
+ * empty once its files gave way to newer drafts'.
  */
-function rowEntry(raw: unknown, files: Map<string, FileRow>, epoch: string): Entry | null {
+function rowEntry(
+  raw: unknown,
+  files: Map<string, FileRow>,
+  epoch: string,
+  reuse = new Map<string, PendingUpload>(),
+): Entry | null {
   const row = draftRowSchema.safeParse(raw);
   if (!row.success || row.data.authEpoch !== epoch) return null;
   const uploads: PendingUpload[] = [];
   for (const { id } of row.data.uploads) {
+    const known = reuse.get(id);
+    if (known) {
+      uploads.push(known);
+      storedFiles.set(id, { draft: row.data.key, size: known.file.size });
+      continue;
+    }
     const file = files.get(id);
     if (!file || file.draft !== row.data.key) continue;
     uploads.push({
@@ -643,16 +675,28 @@ async function refresh(keys: string[] | "all") {
   const tx = opened.transaction([DRAFTS, FILES], "readonly");
   const read = await Promise.all(
     changed.map(async (key) => {
-      const [row, fileRows] = await Promise.all([
+      const [row, ids] = await Promise.all([
         request(tx.objectStore(DRAFTS).get(key)),
-        request(tx.objectStore(FILES).index("draft").getAll(key)),
+        request(tx.objectStore(FILES).index("draft").getAllKeys(key)),
       ]);
-      return { key, row, fileRows };
+      // Only the bytes of files this tab does not hold yet are read.
+      const held = new Map(drafts.get(key)?.draft.uploads.map((upload) => [upload.id, upload]));
+      const reuse = new Map<string, PendingUpload>();
+      const missing: IDBValidKey[] = [];
+      for (const id of ids) {
+        const upload = held.get(String(id));
+        if (upload) reuse.set(upload.id, upload);
+        else missing.push(id);
+      }
+      const fileRows = await Promise.all(
+        missing.map((id) => request(tx.objectStore(FILES).get(id))),
+      );
+      return { key, row, reuse, fileRows };
     }),
   );
-  for (const { key, row, fileRows } of read) {
+  for (const { key, row, reuse, fileRows } of read) {
     for (const [id, file] of storedFiles) if (file.draft === key) storedFiles.delete(id);
-    const entry = row ? rowEntry(row, parseFiles(fileRows), epoch) : null;
+    const entry = row ? rowEntry(row, parseFiles(fileRows), epoch, reuse) : null;
     if (entry) drafts.set(key, entry);
     else drafts.delete(key);
   }
@@ -681,6 +725,12 @@ export function loadChatDrafts(): Promise<void> {
         // An unreadable store starts empty.
       }
     }
+    // A logout while the store was read: what it read is the old account's.
+    if (currentAuthEpoch() !== epoch) {
+      stored = new Map();
+      removedBeforeLoad = "all";
+      checkEpoch();
+    }
     // A draft written while the store was read is newer than the stored one.
     const early = [...drafts.keys()];
     const removed = removedBeforeLoad === "all" ? null : removedBeforeLoad;
@@ -693,18 +743,19 @@ export function loadChatDrafts(): Promise<void> {
     }
     loaded = true;
     removedBeforeLoad = new Set();
-    const failedBefore = failedWrites;
+    // Each old record goes once IndexedDB holds its draft. Without IndexedDB
+    // they stay, and still last a reload.
     for (const key of new Set([...early, ...legacy.keys(), ...(removed ?? [])])) persist(key);
-    // Only once IndexedDB holds them: without it, the old records still last a reload.
-    if (opened && legacy.size > 0)
-      writes = writes.then(() => {
-        if (failedWrites === failedBefore) clearLegacy();
-      });
   })();
   return Promise.race([
     loading,
     new Promise<void>((resolve) => setTimeout(resolve, LOAD_TIMEOUT_MS)),
   ]);
+}
+
+/** Waits for the writes started so far. */
+export async function settleChatDraftWritesForTests() {
+  await writes;
 }
 
 /** Forgets the drafts in memory and the open database, as a new page would start. */

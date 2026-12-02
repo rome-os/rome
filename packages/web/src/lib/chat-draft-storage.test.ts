@@ -15,6 +15,7 @@ import {
   MAX_STORED_ATTACHMENTS,
   NEW_CHAT_DRAFT,
   reloadChatDraftsForTests,
+  settleChatDraftWritesForTests,
   restoreUnsentChatDraft,
   saveChatDraft,
 } from "./chat-draft-storage";
@@ -29,6 +30,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  rs.restoreAllMocks();
   rs.unstubAllGlobals();
 });
 
@@ -283,7 +285,85 @@ describe("the store's limits", () => {
   });
 });
 
+describe("writes that fail or come late", () => {
+  it("writes a file again with the next save when its first write failed", async () => {
+    rs.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
+      throw new Error("quota");
+    });
+    save("chat-a", { uploads: [{ id: "u1", file: new File(["x"], "plan.txt") }] });
+    await settleChatDraftWritesForTests();
+    save("chat-a", { text: "and some words" });
+    await settleChatDraftWritesForTests();
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")?.uploads.map((upload) => upload.file.name)).toEqual([
+      "plan.txt",
+    ]);
+  });
+
+  it("forgets an old record once its draft is sent, even when moving it failed", async () => {
+    localStorage.setItem(
+      "rome:chat-draft:chat-a",
+      JSON.stringify({ version: 1, text: "already sent", authEpoch: "" }),
+    );
+    rs.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
+      throw new Error("quota");
+    });
+    await reloadChatDraftsForTests();
+    clearSentChatDraft("chat-a", { text: "already sent" });
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+    expect(localStorage.getItem("rome:chat-draft:chat-a")).toBeNull();
+  });
+
+  it("drops what the first read found when a logout came during it", async () => {
+    save("chat-a", { text: "the old account's" });
+    const getAll = IDBObjectStore.prototype.getAll;
+    rs.spyOn(IDBObjectStore.prototype, "getAll").mockImplementationOnce(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["getAll"]>
+    ) {
+      invalidateChatDrafts();
+      clearAllChatDrafts();
+      return getAll.apply(this, args);
+    });
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+});
+
 describe("drafts in another tab", () => {
+  it("take the other tab's change and keep the files this tab holds", async () => {
+    save("chat-a", { text: "first", uploads: [{ id: "u1", file: new File(["x"], "plan.txt") }] });
+    await reloadChatDraftsForTests();
+    const held = loadChatDraft("chat-a")?.uploads[0].file;
+    // The other tab changes the text and says so.
+    const opened = await new Promise<IDBDatabase>((resolve) => {
+      const req = indexedDB.open("rome-chat-drafts");
+      req.onsuccess = () => resolve(req.result);
+    });
+    await new Promise<void>((resolve) => {
+      const store = opened.transaction("drafts", "readwrite").objectStore("drafts");
+      const get = store.get("chat-a");
+      get.onsuccess = () => {
+        store.put({ ...get.result, text: "edited in the other tab" });
+        store.transaction.oncomplete = () => resolve();
+      };
+    });
+    opened.close();
+    const other = new BroadcastChannel("rome-chat-drafts");
+    other.postMessage({ keys: ["chat-a"] });
+    other.close();
+
+    await waitFor(() => expect(loadChatDraft("chat-a")?.text).toBe("edited in the other tab"));
+    expect(loadChatDraft("chat-a")?.uploads[0].file).toBe(held);
+  });
+
   it("follow a draft another tab sent or deleted", async () => {
     save("chat-a", { text: "sent in the other tab" });
     await reloadChatDraftsForTests();
