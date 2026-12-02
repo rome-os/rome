@@ -276,7 +276,7 @@ describe("SettingsPage Team tab", () => {
       "Rome sign-inouou@example.com",
       "SlackU04AB1CDE",
     ]);
-    expect(screen.queryByText("People")).toBeNull();
+    expect(screen.getByText("People").closest("[hidden]")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Members" }));
     expect(await screen.findByRole("list", { name: "Members" })).toBeTruthy();

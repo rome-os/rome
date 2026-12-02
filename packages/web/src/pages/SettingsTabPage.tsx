@@ -89,7 +89,7 @@ import {
 } from "@/lib/advanced-easter-egg";
 import { AppKeysRow, VaultRow } from "@/components/app-keys-section";
 import { ConnectionsSection } from "@/components/ConnectionsSection";
-import { MembersTab } from "@/components/member-accounts";
+import { MembersTab } from "@/components/members-prototype";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
