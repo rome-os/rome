@@ -1,3 +1,5 @@
+import type { CommentPart } from "@rome/api-types/chat";
+import { randomUUID } from "@/lib/random-uuid";
 import {
   createContext,
   useCallback,
@@ -20,8 +22,28 @@ export interface ReplyTarget {
   preview: string;
 }
 
+/** One quote of a comment the draft holds: the part of one message selected. */
+export interface DraftQuote {
+  messageId: string;
+  author: ReplyTarget["author"];
+  name?: string;
+  /** The selected text, sent as the quote. */
+  quote: string;
+}
+
 /**
- * The reply a chat's composer holds, and the transcript's hooks for it. A
+ * A comment the composer holds until the message sends
+ * (docs/domains/chats.md#comment): what the guardian selected, one quote per
+ * message, and their note about it.
+ */
+export interface DraftComment {
+  id: string;
+  quotes: DraftQuote[];
+  note: string;
+}
+
+/**
+ * The reply and the comments a chat's composer holds, and the transcript's hooks for them. A
  * surface without a provider (a shared chat, a read-only viewer) offers no
  * Reply.
  */
@@ -32,16 +54,27 @@ export interface ReplyDraft {
   target: ReplyTarget | null;
   /** Picks the reply and opens the reply bar with its quote. With `quiet` the composer does not take focus. */
   set: (target: ReplyTarget, options?: { quiet?: boolean }) => void;
-  /** Drops the reply. Answers the draft's change count after it, for `restore`. */
+  /** Drops the reply and the comments, as a send does. Answers the draft's change count after it, for `restore`. */
   clear: () => number;
+  /** Drops the reply alone, as Escape does. */
+  dropReply: () => void;
   /**
-   * Puts a reply back after a failed send. With `since`, the count `clear`
-   * answered when the send cleared the draft, it does so only when nothing
-   * changed the draft since: a reply picked, or picked and dropped again,
-   * meanwhile stays as the guardian left it. Without it, only when nothing is
-   * picked.
+   * Puts a reply and comments back after a failed send. With `since`, the
+   * count `clear` answered when the send cleared the draft, it does so only
+   * when nothing changed the draft since: a reply picked, or picked and
+   * dropped again, meanwhile stays as the guardian left it. Without it, the
+   * reply comes back only when nothing is picked, and the comments go before
+   * any added since.
    */
-  restore: (target: ReplyTarget, since?: number) => void;
+  restore: (target: ReplyTarget | undefined, since?: number, comments?: DraftComment[]) => void;
+  /** The comments the next message sends, in the order they were added. */
+  comments?: DraftComment[];
+  /** Adds a comment after the others. */
+  addComment?: (comment: Omit<DraftComment, "id">) => void;
+  /** Changes a comment's note. */
+  editComment?: (id: string, note: string) => void;
+  /** Drops one comment. */
+  removeComment?: (id: string) => void;
   /**
    * What pressing a quote does. `messageId` is the message quoted and `from`
    * the one that carries the quote. Absent, as in a chain in focus, the quote
@@ -50,6 +83,8 @@ export interface ReplyDraft {
   jump?: (messageId: string, from: string) => void;
   /** What the reply bar's × does. Defaults to `clear`. */
   dismiss?: () => void;
+  /** Scrolls the chat to a message, as a comment's preview goes to what it quotes. */
+  show?: (messageId: string) => void;
 }
 
 /** The form fields that carry a reply to the server. */
@@ -59,6 +94,27 @@ export function replyFormFields(target: ReplyTarget): Record<string, string> {
     ...(target.quote ? { replyQuote: target.quote } : {}),
   };
 }
+
+/** The form field that carries comments to the server, as `CommentRequest`s. */
+export function commentFormField(comments: DraftComment[]): string {
+  return JSON.stringify(
+    comments.map((comment) => ({
+      note: comment.note,
+      quotes: comment.quotes.map(({ messageId, quote }) => ({ messageId, quote })),
+    })),
+  );
+}
+
+/** The `comment` parts a sending message shows until the server's snapshot replaces them. */
+export function commentParts(comments: DraftComment[]): CommentPart[] {
+  return comments.map((comment) => ({
+    type: "comment",
+    note: comment.note,
+    quotes: comment.quotes.map(({ quote, ...rest }) => ({ ...rest, text: quote })),
+  }));
+}
+
+const NO_COMMENTS: DraftComment[] = [];
 
 const ReplyDraftContext = createContext<ReplyDraft | null>(null);
 
@@ -70,23 +126,42 @@ export function useReplyDraft(): ReplyDraft | null {
 
 /**
  * The draft state for one composer. The reply is dropped when `chatId`
- * changes. Picking a reply focuses the composer through `focusComposer`.
+ * changes; each chat keeps its own comments while the page is open. Picking a
+ * reply focuses the composer through `focusComposer`.
  */
 export function useReplyDraftState({
   chatId,
   sessionId,
   jump,
+  show,
   onDismiss,
   focusComposer,
 }: {
   chatId: string | undefined;
   sessionId: string | null;
   jump: (messageId: string, from: string) => void;
+  show?: (messageId: string) => void;
   /** Runs after the reply bar's × drops the reply. */
   onDismiss?: () => void;
   focusComposer: () => void;
 }): ReplyDraft {
   const [target, setTarget] = useState<ReplyTarget | null>(null);
+  const [commentsByChat, setCommentsByChat] = useState<ReadonlyMap<string, DraftComment[]>>(
+    () => new Map(),
+  );
+  const chatKey = chatId ?? "";
+  const comments = commentsByChat.get(chatKey) ?? NO_COMMENTS;
+  const changeComments = useCallback(
+    (change: (current: DraftComment[]) => DraftComment[]) =>
+      setCommentsByChat((current) => {
+        const next = new Map(current);
+        const changed = change(current.get(chatKey) ?? NO_COMMENTS);
+        if (changed.length > 0) next.set(chatKey, changed);
+        else next.delete(chatKey);
+        return next;
+      }),
+    [chatKey],
+  );
   const focusRef = useRef(focusComposer);
   focusRef.current = focusComposer;
   // Counts every change to the draft, so a late restore can tell whether the
@@ -107,22 +182,58 @@ export function useReplyDraftState({
     },
     [focus],
   );
-  const clear = useCallback(() => {
+  const dropReply = useCallback(() => {
     changes.current += 1;
     setTarget(null);
-    return changes.current;
   }, []);
+  const clear = useCallback(() => {
+    dropReply();
+    changeComments(() => NO_COMMENTS);
+    return changes.current;
+  }, [dropReply, changeComments]);
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
   const dismiss = useCallback(() => {
-    clear();
+    dropReply();
     dismissRef.current?.();
-  }, [clear]);
-  const restore = useCallback((next: ReplyTarget, since?: number) => {
-    if (since !== undefined && since !== changes.current) return;
-    changes.current += 1;
-    setTarget((current) => current ?? next);
-  }, []);
+  }, [dropReply]);
+  const restore = useCallback(
+    (next: ReplyTarget | undefined, since?: number, sent?: DraftComment[]) => {
+      if (since !== undefined && since !== changes.current) return;
+      changes.current += 1;
+      if (next) setTarget((current) => current ?? next);
+      if (sent?.length) {
+        changeComments((current) => [
+          ...sent,
+          ...current.filter((comment) => !sent.some((back) => back.id === comment.id)),
+        ]);
+      }
+    },
+    [changeComments],
+  );
+  const addComment = useCallback(
+    (comment: Omit<DraftComment, "id">) => {
+      changes.current += 1;
+      changeComments((current) => [...current, { ...comment, id: randomUUID() }]);
+    },
+    [changeComments],
+  );
+  const editComment = useCallback(
+    (id: string, note: string) => {
+      changes.current += 1;
+      changeComments((current) =>
+        current.map((comment) => (comment.id === id ? { ...comment, note } : comment)),
+      );
+    },
+    [changeComments],
+  );
+  const removeComment = useCallback(
+    (id: string) => {
+      changes.current += 1;
+      changeComments((current) => current.filter((comment) => comment.id !== id));
+    },
+    [changeComments],
+  );
 
   return useMemo(
     () => ({
@@ -130,10 +241,30 @@ export function useReplyDraftState({
       target,
       set,
       clear,
+      dropReply,
       restore,
       jump,
       dismiss,
+      show,
+      comments,
+      addComment,
+      editComment,
+      removeComment,
     }),
-    [sessionId, target, set, clear, restore, jump, dismiss],
+    [
+      sessionId,
+      target,
+      set,
+      clear,
+      dropReply,
+      restore,
+      jump,
+      dismiss,
+      show,
+      comments,
+      addComment,
+      editComment,
+      removeComment,
+    ],
   );
 }

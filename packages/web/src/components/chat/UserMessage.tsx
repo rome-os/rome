@@ -4,7 +4,7 @@ import { CopyMessageButton } from "@/components/chat/CopyMessageButton";
 import { ShareMessageButton } from "@/components/chat/ShareMessageButton";
 import { UserMessageBubble } from "@/components/chat/UserMessageBubble";
 import type { ChatMessage } from "@/lib/chat-types";
-import { userMessageText } from "@/components/chat/chat-view";
+import { hasComments, userMessageText } from "@/components/chat/chat-view";
 import { formatMessageTimestamp } from "@/lib/message-timestamp";
 import { cn } from "@/lib/utils";
 import { useMessageActions } from "@/components/chat/message-actions";
@@ -29,10 +29,11 @@ export const UserMessage = memo(
     const timestamp = useMemo(() => formatMessageTimestamp(msg.createdAt), [msg.createdAt]);
     const concierge = useSaidByConcierge(msg.sender);
     const showActions = useMessageActions();
+    const commented = useMemo(() => hasComments(msg.content), [msg.content]);
     // Some user turns carry only a structured part with no text (e.g. an
     // interaction_result, whose inline component re-renders its own read-only
-    // state), so suppress the empty bubble.
-    if (!text) return null;
+    // state), so suppress the empty bubble. Comments draw one without text.
+    if (!text && !commented) return null;
     // The Concierge speaks for its owner in a task chat, so its messages sit
     // on the owner's side, under its own name and mascot.
     const own = concierge || sentByViewer(msg.sender, viewer);

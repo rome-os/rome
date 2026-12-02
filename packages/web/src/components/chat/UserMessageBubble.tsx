@@ -5,6 +5,7 @@ import { ChatBubble } from "@/components/chat/ChatBubble";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 import { QuotedReply } from "@/components/chat/reply/QuotedReply";
+import { SentComment } from "@/components/chat/reply/SentComment";
 import { UploadFiles } from "@/components/chat/UploadFiles";
 import { splitUploadLines } from "@/lib/asset-links";
 import type { ChatMessage } from "@/lib/chat-types";
@@ -36,7 +37,9 @@ export function UserMessageBubble({
   const pending =
     msg.inputState === "queued" || msg.inputState === "submitted" || msg.inputState === "accepted";
   const { text: body, uploads } = splitUploadLines(text);
-  const quote = parseMessageEntries(msg).find((part) => part.type === "reply_to");
+  const parts = parseMessageEntries(msg);
+  const quote = parts.find((part) => part.type === "reply_to");
+  const comments = parts.filter((part) => part.type === "comment");
   const statusLabel =
     msg.inputState && msg.inputState !== "consumed" ? t(`inputState.${msg.inputState}`) : undefined;
   return (
@@ -71,6 +74,9 @@ export function UserMessageBubble({
         ) : null}
         <div className="min-w-0">
           {quote ? <QuotedReply part={quote} from={msg.id} /> : null}
+          {comments.map((comment, index) => (
+            <SentComment key={index} part={comment} />
+          ))}
           {body ? (
             <Markdown className="min-w-0 text-foreground" compact={false} preserveSoftBreaks>
               {body}

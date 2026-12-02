@@ -1905,7 +1905,8 @@ export const handlers = [
   // model behind it, so a session always reads as idle.
   http.get("/api/chat/sessions/:sessionId/turns", () => HttpResponse.json([] as TurnInfo[])),
   // A sent message is only recorded: no turn starts, so nothing answers it. It
-  // replies to the message the owner picked, else to nothing.
+  // replies to the message the owner picked, else to nothing, and carries the
+  // comments the owner added.
   http.post("/api/chat/sessions/:sessionId/turns", async ({ params, request }) => {
     const sessionId = String(params.sessionId);
     const messages = transcripts[sessionId];
@@ -1928,6 +1929,24 @@ export const handlers = [
             },
           ]
         : []),
+      // Comments keep what the client sent, as core's snapshot of them does.
+      ...(
+        JSON.parse(String(form.get("comments") ?? "[]")) as {
+          note: string;
+          quotes: { messageId: string; quote: string }[];
+        }[]
+      ).map((comment) => ({
+        type: "comment",
+        note: comment.note,
+        quotes: comment.quotes.map(({ messageId, quote }) => {
+          const quoted = messages.find((message) => message.id === messageId);
+          return {
+            messageId,
+            author: quoted?.role === "user" ? "guardian" : "agent",
+            text: quote,
+          };
+        }),
+      })),
       text(String(form.get("text") ?? "")),
     ]);
     messages.push({

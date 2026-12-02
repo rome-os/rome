@@ -383,6 +383,7 @@ describe("UserMessage reply", () => {
     target: null,
     set: rs.fn(),
     clear: rs.fn(),
+    dropReply: rs.fn(),
     restore: rs.fn(),
     jump: rs.fn(),
     ...overrides,
