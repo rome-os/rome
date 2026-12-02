@@ -452,7 +452,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       // A turn begun after the audio keeps the sentences that could come back
       // then, even once their time has passed, and adds what Rome played since.
       const back = lateEcho ? [...lateEcho, ...lateAfter.map((q) => q.text)] : echoAt(begunAt);
-      if (state === "speaking" && enoughWords(words) && !isEcho(words, back.join(" "))) {
+      if (state === "speaking" && enoughWords(words) && !isEcho(words, back)) {
         log.info("guardian spoke over the reply");
         maybeEcho = false;
         drop();
@@ -478,7 +478,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       const romes =
         suspect &&
         enoughWords(text) &&
-        (late ? isLateEcho(text, late, after) : isEcho(text, echoAt(begunAt).join(" ")));
+        (late ? isLateEcho(text, late, after) : isEcho(text, echoAt(begunAt)));
       if (!text || romes) {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
         return;

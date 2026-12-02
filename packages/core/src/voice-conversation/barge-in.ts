@@ -19,10 +19,36 @@ export function enoughWords(heard: string): boolean {
 
 const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
-/** Whether every word of `heard` is in what Rome said: its own voice, not the guardian's. */
-export function isEcho(heard: string, said: string): boolean {
+// Particles recognition adds after Rome's words coming back, as in
+// "我查一下啊": they are not words Rome said, nor words of the guardian's.
+const PARTICLES = /[啊嗯呀吧呢哦噢哈嘛呃哎唉欸诶]+$/u;
+// The same, with the spaces and punctuation around them, on text not yet normalized.
+const TRAILING = /[\s\p{P}啊嗯呀吧呢哦噢哈嘛呃哎唉欸诶]+$/u;
+const unwrapped = (words: string) => words.replace(PARTICLES, "");
+
+/**
+ * What was heard without the particles after it, or null when there were
+ * none, or when what is left is too few words, counted before spaces go, to
+ * be anything but the guardian's, as "张三吧" is.
+ */
+function bareOf(heard: string): string | null {
+  const trimmed = heard.replace(TRAILING, "");
+  const bare = normalize(trimmed);
+  return bare !== normalize(heard) && enoughWords(trimmed) ? bare : null;
+}
+
+/**
+ * Whether every word of `heard` is in what Rome said, its sentences `said`:
+ * its own voice, not the guardian's. With particles after it, the rest must
+ * be one of those sentences whole: "我查一下啊" is Rome's line coming back,
+ * and "下午三点的吧" picks from Rome's options.
+ */
+export function isEcho(heard: string, said: readonly string[]): boolean {
   const words = normalize(heard);
-  return words !== "" && normalize(said).includes(words);
+  if (words === "") return false;
+  if (normalize(said.join(" ")).includes(words)) return true;
+  const bare = bareOf(heard);
+  return bare !== null && said.some((sentence) => unwrapped(normalize(sentence)) === bare);
 }
 
 /**
@@ -30,7 +56,8 @@ export function isEcho(heard: string, said: string): boolean {
  * echo of audio that has already played. Part of a sentence is the guardian
  * picking from what Rome said, as in "下午的航班". `after` is what Rome
  * played since the turn began: any of its words may come back too, following
- * the whole sentences or on their own.
+ * the whole sentences or on their own. With particles after it, the rest must
+ * be Rome's last sentences whole, or one sentence it played since, whole.
  */
 export function isLateEcho(
   heard: string,
@@ -46,6 +73,14 @@ export function isLateEcho(
     tail = normalize(sentences[i] as string) + tail;
     if (tail.length > words.length) break;
     if (words.startsWith(tail) && next.startsWith(words.slice(tail.length))) return true;
+  }
+  const bare = bareOf(heard);
+  if (bare === null) return false;
+  if (after.some((sentence) => unwrapped(normalize(sentence)) === bare)) return true;
+  tail = "";
+  for (let i = sentences.length - 1; i >= 0; i--) {
+    tail = normalize(sentences[i] as string) + tail;
+    if (unwrapped(tail) === bare) return true;
   }
   return false;
 }
