@@ -6,6 +6,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { TeamInvite, TeamInviteEmailOutcome } from "@rome/api-types/dashboard-access";
 import type { DashboardAccessState } from "./dashboard-access-state.js";
 import type { DashboardAccessStore, VisitorAllowList } from "./dashboard-access-store.js";
+import type { TeamActor } from "./team.js";
 import { normalizeVisitorEmail } from "./visitor-email.js";
 import { createLogger } from "../logger.js";
 
@@ -42,6 +43,19 @@ export function newInviteToken(): string {
 /** Whether `raw` has the shape of a link's secret. */
 export function isInviteToken(raw: unknown): raw is string {
   return typeof raw === "string" && TOKEN_RE.test(raw);
+}
+
+/**
+ * How the person who makes a link is named in its email: the guardian by the
+ * name of their person, a member by their email. Null when Rome knows neither.
+ */
+export async function inviterName(
+  actor: TeamActor,
+  guardianPerson: () => Promise<{ name: string | null } | null>,
+): Promise<string | null> {
+  if (actor.kind === "visitor") return actor.email;
+  const guardian = await guardianPerson().catch(() => null);
+  return guardian?.name?.trim() || actor.email || null;
 }
 
 /** The link's path on this Rome. */

@@ -1,7 +1,8 @@
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { enteredPerson } from "../../access/require-entry.js";
 import {
   inviteEmail,
+  inviterName,
   type InviteMailOutcome,
   inviteView,
   invitePath,
@@ -44,14 +45,6 @@ function readEmail(body: unknown): string | null | undefined {
 export function teamInvitesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
-  // How the person making the link is named in the email.
-  async function inviterName(c: Context): Promise<string | null> {
-    const actor = enteredPerson(c);
-    if (actor.kind === "visitor") return actor.email;
-    const guardian = await deps.guardianPerson().catch(() => null);
-    return guardian?.name?.trim() || actor.email || null;
-  }
-
   // Emails the link to `to` from this Rome's own mailbox and records it.
   async function emailInvite(invite: StoredInvite, to: string): Promise<InviteMailOutcome> {
     const url = inviteUrl(invite);
@@ -82,7 +75,10 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
     const email = readEmail(body);
     if (email === undefined) return c.json({ error: "invalid_email" }, 400);
     const now = Date.now();
-    const invite = { ...newInvite(await inviterName(c), now), sentAt: email ? now : null };
+    const invite = {
+      ...newInvite(await inviterName(enteredPerson(c), deps.guardianPerson), now),
+      sentAt: email ? now : null,
+    };
     if (!(await deps.dashboardAccessStore.addInvite(invite, now))) {
       return c.json({ error: "too_many_invites" }, 409);
     }
