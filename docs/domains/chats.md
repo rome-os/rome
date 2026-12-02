@@ -58,14 +58,14 @@ A reply chain in a [Concierge chat](#concierge-chat). Unlike a [thread](#thread)
 - A client reads one chat thread with `GET /api/chat/sessions/:id/messages/:messageId/thread`, which answers `{ messages, hasOlder, hasNewer }`. A message id is the cursor, and the order is the paging order, so messages said in the same second are neither repeated nor skipped. With no `before` or `after`, it answers up to `limit` messages of the chain before `:messageId`, the message itself, and up to `limit` after it. `before=<id>` answers up to `limit` messages of the chain older than that message, and `after=<id>` the newer ones. `limit` is 1 to 100 and defaults to 20. The traces of the turns of the messages come with it as in the paging above, and `hasOlder` and `hasNewer` count within the chain. A page of `before` always has newer messages, and a page of `after` always has older ones. It answers 404 with the code `message_not_found` when `:messageId` or a cursor is no message of the chat, 400 with the code `not_in_thread` when a cursor is in another chain, and 400 when `before` and `after` are both given or `limit` is out of range. The paging above does not change.
 - The Needs you button points to a waiting card.
 - Reply on a message opens the reply bar alone, quoting it, and the message sends with `replyToMessageId`. Only a message with text takes a Reply: a card takes none.
-- A selection quoted by a reply or a [comment](#comment) is checked against the message by its letters and digits alone, so a selection across bold text, a link or list items matches the Markdown it was rendered from.
+- A selection quoted by a reply or a [comment](#comment) must be part of the message once whitespace is collapsed, or once whitespace and Markdown's syntax (emphasis and code marks, heading, quote and table marks, list markers, link targets) are gone. A selection across bold text, a link or list items matches the Markdown it was rendered from, and its words, numbers and punctuation must match what was said.
 
 ## Comment
 
 What the owner says about text they selected in earlier messages of the chat, sent with their next message. Unlike a [reply](#chat-thread), a comment does not place the message in a chat thread, and one message carries up to 10 comments beside its one reply.
 
 - A comment quotes each message its selection touched, up to 10, with the part of that message selected, and holds one note about all of them. The note may be empty.
-- The message sends its comments as `comments`, a list of `{ note, quotes: [{ messageId, quote }] }`. Rome checks each quote as it checks a reply's selection, refuses the whole message when one fails, and stores each comment as a `comment` part after the reply's quote. A message of comments alone needs no text.
+- The message sends its comments as `comments`, a list of `{ note, quotes: [{ messageId, quote }] }`. Rome checks each quote as it checks a reply's selection, refuses the whole message when one fails, and stores each comment as a `comment` part after the reply's quote. A message of comments alone needs no text, stores no text part, and skips an open card as a typed message does.
 - The agent reads the comments in a `<comments>` block between the reply's `<reply_context>` and the `<current_message>`: each comment's quotes, one line per message as a reply's line, and its note.
 
 ## Place

@@ -4609,7 +4609,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // dismissed): record the dismissal with this message so the card closes
     // here too, and tell the agent the guardian answered in chat instead.
     const skippedCardIds =
-      !resolution && displayText.trim()
+      !resolution && (displayText.trim() || comments)
         ? [...openSuspensions].filter(([, card]) => card.dismissedByReply).map(([id]) => id)
         : [];
     const turnPrompt =
@@ -4769,7 +4769,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments?.parts ?? []),
       ...(Array.isArray(body.parts) && body.parts.length > 0
         ? body.parts.filter((part) => !isQuotingPart(part))
-        : [{ type: "text", content: displayText }]),
+        : // A message of comments alone says nothing of its own.
+          comments && !displayText.trim()
+          ? []
+          : [{ type: "text", content: displayText }]),
       ...skippedCardIds.map((toolUseId) => ({
         type: "interaction_result",
         toolUseId,

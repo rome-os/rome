@@ -4,7 +4,6 @@ import {
   currentMessageSection,
   replyContextLine,
   replyContextSection,
-  withReplyContext,
 } from "./reply-context.js";
 
 describe("reply context", () => {
@@ -29,9 +28,6 @@ describe("reply context", () => {
       "</reply_context>",
     ]);
     expect(currentMessageSection("ok")).toEqual(["<current_message>", "ok", "</current_message>"]);
-    expect(withReplyContext("ok", "Ray: hi")).toBe(
-      "<reply_context>\nRay: hi\n</reply_context>\n<current_message>\nok\n</current_message>",
-    );
   });
 
   it("keeps the prompt from closing its block and opening another", () => {

@@ -39,15 +39,6 @@ function sealed(prompt: string): string {
   return prompt.replace(/<(\/?\s*current_message)/gi, "&lt;$1");
 }
 
-/** Puts a replied-to line ahead of the prompt it answers, naming its `sender` when given. */
-export function withReplyContext(
-  prompt: string,
-  line: string,
-  sender?: Parameters<typeof currentMessageSection>[1],
-): string {
-  return [...replyContextSection(line), ...currentMessageSection(prompt, sender)].join("\n");
-}
-
 /** `text` with any tag of the comment blocks in it escaped, so a quote or a
  *  note cannot close its block and open another. */
 function sealedComment(text: string): string {
