@@ -72,6 +72,13 @@ interface ProjectSelectorProps {
    * only through `menuOpen`, next to whatever the anchor is placed beside.
    */
   hideTrigger?: boolean;
+  /**
+   * Set it when the selector sits in a dialog. The dialog's scroll lock cancels
+   * every wheel and touch scroll outside the dialog's own DOM, and the popover
+   * is portalled out of it, so its lists cannot scroll. A modal popover takes
+   * the lock over while it is open.
+   */
+  modal?: boolean;
   /** Cloud's devices, or null when Rome could not read them. Empty keeps one level. */
   devices?: PickerDevice[] | null;
   /** The draft's device folder. It excludes a project: the draft holds one or the other. */
@@ -106,6 +113,7 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
     connectOnCreate = false,
     setConnectOnCreate = noop,
     hideTrigger = false,
+    modal = false,
     onToggleMenu,
     onPickProject,
     onCreateProject,
@@ -270,6 +278,7 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
     <div ref={ref} className="shrink-0">
       <Popover
         open={menuOpen && !disabled}
+        modal={modal}
         onOpenChange={(next) => {
           if (disabled) return;
           if (next !== menuOpen) onToggleMenu();
