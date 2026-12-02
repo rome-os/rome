@@ -110,6 +110,36 @@ final class FakeBackend: RomeBackend {
         return chat
     }
 
+    func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat {
+        guard !workingFolders.isEmpty else { return try await startTopicChat() }
+        calls.append("start in \(workingFolders.map(\.id).joined(separator: ","))")
+        if startFails { throw APIError.network }
+        let chat = ConciergeChat(id: "topic-\(topicChats.count + 1)", name: "", main: false, unread: 0)
+        topicChats.append(chat)
+        return chat
+    }
+
+    /// Each topic chat's settings, as the server has them.
+    var topicSettingsById: [String: TopicChatSettings] = [:]
+    /// The next settings save answers this, as a refusal.
+    var settingsError: APIError?
+
+    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+        calls.append("settings \(chatId)")
+        guard let settings = topicSettingsById[chatId] else { throw APIError.notFound }
+        return settings
+    }
+
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
+        calls.append("save \(chatId) name=\(name ?? "-") folders=\(workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(expected.map { $0.map(\.id).joined(separator: ",") } ?? "-")")
+        if let settingsError { self.settingsError = nil; throw settingsError }
+        var settings = topicSettingsById[chatId] ?? TopicChatSettings(name: "", workingFolders: [])
+        if let name { settings.name = name }
+        if let workingFolders { settings.workingFolders = workingFolders }
+        topicSettingsById[chatId] = settings
+        return settings
+    }
+
     func renameChat(_ id: String, to name: String) async throws {
         calls.append("rename \(id) \(name)")
         if let index = topicChats.firstIndex(where: { $0.id == id }) { topicChats[index].name = name }

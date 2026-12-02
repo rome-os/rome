@@ -715,6 +715,16 @@
         }
       }
     },
+    "Add working folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加工作目录"
+          }
+        }
+      }
+    },
     "AI Tools" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1595,6 +1605,16 @@
         }
       }
     },
+    "Computers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑"
+          }
+        }
+      }
+    },
     "Connection to Rome lost. The voice conversation ended" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1681,6 +1701,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未能切换"
+          }
+        }
+      }
+    },
+    "Couldn't load the places to pick from." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法载入可选的位置。"
+          }
+        }
+      }
+    },
+    "Couldn't load this chat's settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法载入这个聊天的设置。"
+          }
+        }
+      }
+    },
+    "Couldn't open this folder." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开这个文件夹。"
+          }
+        }
+      }
+    },
+    "Couldn't save. Try again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存失败，请重试"
           }
         }
       }
@@ -2855,6 +2915,16 @@
         }
       }
     },
+    "Hi %@," : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你好 %@，"
+          }
+        }
+      }
+    },
     "High" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2871,16 +2941,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "历史数据"
-          }
-        }
-      }
-    },
-    "I turn bigger jobs into tasks and tell you when they're done." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "复杂的事我会开成任务去做，做完告诉你。"
           }
         }
       }
@@ -4553,6 +4613,16 @@
         }
       }
     },
+    "Parent folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一级文件夹"
+          }
+        }
+      }
+    },
     "Paste the code the page shows." : {
       "localizations" : {
         "zh-Hans" : {
@@ -4743,6 +4813,16 @@
         }
       }
     },
+    "Projects" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "项目"
+          }
+        }
+      }
+    },
     "Put lunch with Sam on Friday at 12:30." : {
       "localizations" : {
         "zh-Hans" : {
@@ -4899,6 +4979,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "出门前提醒我充电。"
+          }
+        }
+      }
+    },
+    "Remove %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@"
+          }
+        }
+      }
+    },
+    "Remove %@ on %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@（%@）"
           }
         }
       }
@@ -5193,6 +5293,16 @@
         }
       }
     },
+    "Rome starts this chat's tasks in one of these folders." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 会在其中一个目录里开始这个聊天的任务。"
+          }
+        }
+      }
+    },
     "Rome wasn't built in a day." : {
       "localizations" : {
         "zh-Hans" : {
@@ -5249,6 +5359,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行"
+          }
+        }
+      }
+    },
+    "Save" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存"
           }
         }
       }
@@ -5399,16 +5519,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每天早上给我简报一下。"
-          }
-        }
-      }
-    },
-    "Sends this message" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发送这条消息"
           }
         }
       }
@@ -5983,16 +6093,6 @@
         }
       }
     },
-    "Summarize this week's AI news" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我总结本周的 AI 新闻"
-          }
-        }
-      }
-    },
     "Switch" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6393,12 +6493,32 @@
         }
       }
     },
+    "The working folders changed meanwhile. Check them and save again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作目录刚被改过，请检查后再保存。"
+          }
+        }
+      }
+    },
     "Then" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "然后"
+          }
+        }
+      }
+    },
+    "There are no projects or computers to pick from yet." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有可选的项目或电脑。"
           }
         }
       }
@@ -6459,6 +6579,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这个聊天从下一次回复起不再用 %@，改用你的默认 %@。"
+          }
+        }
+      }
+    },
+    "This computer is offline." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台电脑离线了。"
           }
         }
       }
@@ -7153,6 +7283,16 @@
         }
       }
     },
+    "Use this folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用这个文件夹"
+          }
+        }
+      }
+    },
     "Used %lld tools" : {
       "localizations" : {
         "en" : {
@@ -7341,16 +7481,6 @@
         }
       }
     },
-    "Watch my Gmail inbox for me" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我订阅 Gmail 邮件"
-          }
-        }
-      }
-    },
     "Watches" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7381,12 +7511,12 @@
         }
       }
     },
-    "What can you watch for me?" : {
+    "Welcome," : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你能帮我订阅哪些消息？"
+            "value" : "欢迎，"
           }
         }
       }
@@ -7401,12 +7531,12 @@
         }
       }
     },
-    "What needs doing?" : {
+    "What should we get done?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "有什么要做的？"
+            "value" : "今天要做点什么？"
           }
         }
       }
@@ -7437,6 +7567,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Rome 能做什么"
+          }
+        }
+      }
+    },
+    "What's this topic about?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个话题聊什么？"
           }
         }
       }
@@ -7497,6 +7637,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "进行中"
+          }
+        }
+      }
+    },
+    "Working folders" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作目录"
           }
         }
       }

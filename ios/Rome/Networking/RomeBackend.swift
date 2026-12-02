@@ -30,6 +30,18 @@ protocol RomeBackend: AnyObject, Sendable {
     func conciergeChats() async throws -> [ConciergeChat]
     /// Starts an untitled topic chat, which its first message names.
     func startTopicChat() async throws -> ConciergeChat
+    /// Starts a topic chat with the working folders its blank page picked.
+    /// A folder that fails its check starts no chat (400, with the reason).
+    func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat
+    /// A topic chat's name and working folders.
+    func topicSettings(chatId: String) async throws -> TopicChatSettings
+    /// Changes a topic chat's settings: a nil field stays. `expected` is the
+    /// list as last read; when the stored one differs the server answers 409.
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings
+    /// The projects and computers a working folder can be picked from.
+    func chatLocations() async throws -> ChatLocations
+    /// One folder on a computer; nil `path` is the device's own start.
+    func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing
     func renameChat(_ id: String, to name: String) async throws
     /// Pins or unpins a topic chat, which keeps it atop the drawer's list.
     func pinChat(_ id: String, pinned: Bool) async throws
@@ -228,6 +240,34 @@ final class LiveBackend: RomeBackend {
 
     func startTopicChat() async throws -> ConciergeChat {
         try await client.post("/concierge/chats", json: .object([:]), as: ConciergeChat.self)
+    }
+
+    func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat {
+        guard !workingFolders.isEmpty else { return try await startTopicChat() }
+        return try await client.post("/concierge/chats", json: .object(["workingFolders": .array(workingFolders.map(\.input))]), as: ConciergeChat.self)
+    }
+
+    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+        try await client.get("/concierge/chats/\(escape(chatId))/settings")
+    }
+
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
+        var body: [String: JSONValue] = [:]
+        if let name { body["name"] = .string(name) }
+        if let workingFolders { body["workingFolders"] = .array(workingFolders.map(\.input)) }
+        if let expected { body["expectedWorkingFolders"] = .array(expected.map(\.input)) }
+        let data = try await client.patch("/concierge/chats/\(escape(chatId))/settings", json: .object(body))
+        do { return try JSONDecoder().decode(TopicChatSettings.self, from: data) } catch { throw APIError.decoding }
+    }
+
+    func chatLocations() async throws -> ChatLocations {
+        try await client.get("/chat/locations")
+    }
+
+    func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing {
+        // Strictly encoded: a `+` in a folder name must not reach the server as a space.
+        let data = try await client.getData("/devices/\(escape(deviceId))/files", query: path.map { [URLQueryItem(name: "path", value: $0)] } ?? [])
+        do { return try JSONDecoder().decode(DeviceFolderListing.self, from: data) } catch { throw APIError.decoding }
     }
 
     func renameChat(_ id: String, to name: String) async throws {
@@ -710,6 +750,11 @@ extension RomeBackend {
     func connectors() async throws -> [ConnectorState] { [] }
     func agentName() async -> String? { nil }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
+    func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }
+    func topicSettings(chatId: String) async throws -> TopicChatSettings { throw APIError.notFound }
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings { throw APIError.notFound }
+    func chatLocations() async throws -> ChatLocations { throw APIError.notFound }
+    func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing { throw APIError.notFound }
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)
     }

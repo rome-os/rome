@@ -1046,3 +1046,103 @@ struct PersonalDataCatalog: Codable, Equatable, Sendable {
 struct PersonalDataDeleteReply: Codable, Equatable, Sendable {
     var deletedPoints: Int?
 }
+
+/// A topic chat's working folder (`WorkingFolder` in the API types): a
+/// project in the instance's projects folder, or a folder on a computer.
+/// The Concierge starts the chat's tasks in one of them.
+struct WorkingFolder: Codable, Hashable, Identifiable, Sendable {
+    enum Kind: String, Codable, Sendable { case project, device }
+
+    var kind: Kind
+    /// A project's name in the projects folder, or a real path on the device.
+    var path: String
+    var deviceId: String? = nil
+    var deviceName: String? = nil
+    var platform: String? = nil
+
+    static func project(_ name: String) -> WorkingFolder { WorkingFolder(kind: .project, path: name) }
+
+    static func device(_ id: String, name: String, path: String) -> WorkingFolder {
+        WorkingFolder(kind: .device, path: path, deviceId: id, deviceName: name)
+    }
+
+    var id: String { kind == .project ? "p:\(path)" : "d:\(deviceId ?? ""):\(path)" }
+
+    /// The folder's own name: the path's last part.
+    var name: String {
+        let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        return parts.last.map(String.init) ?? path
+    }
+
+    /// As a client sends it (`WorkingFolderInput`): a project path, or a
+    /// device and a path.
+    var input: JSONValue {
+        switch kind {
+        case .project: .object(["kind": .string("project"), "path": .string(path)])
+        case .device: .object(["kind": .string("device"), "deviceId": .string(deviceId ?? ""), "path": .string(path)])
+        }
+    }
+
+    /// The same folder, whatever the server named its device.
+    func same(_ other: WorkingFolder) -> Bool { id == other.id }
+}
+
+/// `GET` and `PATCH /concierge/chats/:chatId/settings`: a topic chat's
+/// name and working folders.
+struct TopicChatSettings: Codable, Equatable, Sendable {
+    var name: String
+    var workingFolders: [WorkingFolder]
+}
+
+/// `GET /chat/locations`: the places a working folder can be picked from.
+/// `devices` is nil when Rome could not read the device list in time; it
+/// already leaves out devices with no folders, such as phones.
+struct ChatLocations: Decodable, Equatable, Sendable {
+    struct Project: Decodable, Equatable, Sendable {
+        var name: String
+        var displayName: String?
+        var label: String { displayName ?? name }
+    }
+
+    struct Catalog: Decodable, Equatable, Sendable {
+        var projects: [Project]
+    }
+
+    struct Device: Decodable, Equatable, Identifiable, Sendable {
+        var id: String
+        var name: String
+        var platform: String?
+    }
+
+    var projects: Catalog
+    var devices: [Device]?
+
+    /// The project every chat runs in when none is picked: no folder to add.
+    static let defaultProject = "default"
+
+    /// The projects a folder can be picked from, the default one left out.
+    var pickableProjects: [Project] { projects.projects.filter { $0.name != Self.defaultProject } }
+
+    /// Whether there is anything to pick at all.
+    var hasPlaces: Bool { !pickableProjects.isEmpty || !(devices ?? []).isEmpty }
+}
+
+/// `GET /devices/:deviceId/files`: one folder on a computer.
+struct DeviceFolderListing: Decodable, Equatable, Sendable {
+    struct Entry: Decodable, Equatable, Sendable {
+        var name: String
+        var type: String
+    }
+
+    /// Real path, symlinks resolved.
+    var path: String
+    /// Nil at the filesystem root.
+    var parent: String?
+    var entries: [Entry]
+    var truncated: Bool?
+
+    /// The folders in it, in name order.
+    var folders: [String] {
+        entries.filter { $0.type == "dir" }.map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+}
