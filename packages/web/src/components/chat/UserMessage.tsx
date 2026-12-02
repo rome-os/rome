@@ -79,8 +79,9 @@ export const UserMessage = memo(
             {timestamp}
           </span>
         ) : null}
-        <CopyMessageButton text={text} />
-        {isSettledUserMessage(msg) ? (
+        {/* A message of comments alone has no text to copy or to quote. */}
+        {text ? <CopyMessageButton text={text} /> : null}
+        {text && isSettledUserMessage(msg) ? (
           <ReplyButton
             source={{
               messageId: msg.id,
