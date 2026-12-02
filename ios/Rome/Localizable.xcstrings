@@ -11,16 +11,6 @@
         }
       }
     },
-    "Voice" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "语音"
-          }
-        }
-      }
-    },
     "Action" : {
       "localizations" : {
         "zh-Hans" : {
@@ -217,16 +207,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这个声音没能播放，请再试一次。"
-          }
-        }
-      }
-    },
-    "Rome speaks in this voice in a voice conversation, on the web and on iPhone. Picking one plays a sample." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "语音对话时 Rome 用这个声音说话，网页和 iPhone 都一样。选中就会试听。"
           }
         }
       }

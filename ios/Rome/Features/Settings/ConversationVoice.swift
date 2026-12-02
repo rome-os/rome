@@ -119,11 +119,11 @@ final class ConversationVoiceModel {
         if !samplePlaying { sampleFailed = true }
     }
 
-    /// The line under the rows: what they do, or what went wrong.
-    var status: String {
+    /// The line under the rows when something went wrong; nil otherwise.
+    var status: String? {
         if failed { return String(localized: "Failed to load voice conversation settings") }
         if sampleFailed { return String(localized: "This voice couldn't play. Try again.") }
-        return String(localized: "Rome speaks in this voice in a voice conversation, on the web and on iPhone. Picking one plays a sample.")
+        return nil
     }
 }
 
@@ -207,7 +207,7 @@ final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate
     }
 }
 
-/// Settings' Voice group, as the web keeps voice input and voice
+/// Settings' voice group, untitled, as the web keeps voice input and voice
 /// conversations together: the voice input rows first, then, where a voice
 /// conversation is offered to the guardian, its voice with a sample button,
 /// and its speed.
@@ -225,14 +225,14 @@ struct VoiceSettingsGroup<Input: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SettingsGroup(header: "Voice") {
+            SettingsGroup {
                 input()
                 if speaks { conversationRows }
             }
-            if speaks {
-                Text(verbatim: model.status)
+            if speaks, let status = model.status {
+                Text(verbatim: status)
                     .romeFont(13)
-                    .foregroundStyle(model.failed || model.sampleFailed ? Palette.destructive : Palette.sub)
+                    .foregroundStyle(Palette.destructive)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
                     .accessibilityAddTraits(.updatesFrequently)
