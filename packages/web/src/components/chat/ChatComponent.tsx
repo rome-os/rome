@@ -108,6 +108,8 @@ export function ChatComponent({
     // The guardian's main chat, opened by its fixed id before it is loaded.
     (concierge.chatId === null && sessionId === CONCIERGE_CHAT_ID) ||
     conciergeChats.some((chat) => chat.id === sessionId);
+  const isMainConcierge =
+    sessionId != null && sessionId === (concierge.chatId ?? CONCIERGE_CHAT_ID);
   const coarsePointer = useCoarsePointer();
   const guardianName = (settings?.guardianName as string | undefined) ?? "";
   const mainAgentDisplayName =
@@ -385,12 +387,17 @@ export function ChatComponent({
             />
           ) : undefined
         }
-        draftGreeting={
-          topicDraft ? (
-            <DraftGreeting guardianName={guardianName} headline={t("empty.topicHeadline")} />
+        // The main chat and a topic chat open on the same blank page; only
+        // the headline, and a new topic chat's folders, tell them apart.
+        blankGreeting={
+          isConcierge ? (
+            <DraftGreeting
+              guardianName={guardianName}
+              headline={t(isMainConcierge ? "empty.mainHeadline" : "empty.topicHeadline")}
+            />
           ) : undefined
         }
-        centerDraftComposer={topicDraft || greetingOnlyHome}
+        centerDraftComposer={isConcierge || greetingOnlyHome}
         emptyState={
           <ChatEmptyState
             guardianName={guardianName}

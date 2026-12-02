@@ -7,6 +7,7 @@ import Darwin
 import Darwin.libproc
 import Darwin.sys.proc_info
 import Foundation
+import os
 import Security
 
 final class SelfTest {
@@ -22,6 +23,17 @@ final class SelfTest {
         try test.windowFocus()
         try test.bindings()
         try test.dockIdentity()
+        try test.pointerMotion()
+        try test.pointerCurves()
+        try test.pointerKinematics()
+        try test.pointerFeedback()
+        try test.pointerDragBurst()
+        try test.pointerPulseBursts()
+        try test.pointerTarget()
+        try MainActor.assumeIsolated {
+            try test.pointerAppearance()
+            try test.pointerTimerLifetime()
+        }
         try test.input()
         try test.dockInput()
         try test.consent()
@@ -291,6 +303,15 @@ final class SelfTest {
         }
     }
 
+    private final class PointerRecorder: PointerOverlayControlling {
+        private let calls = OSAllocatedUnfairLock(initialState: [String]())
+        var hides: [String] { calls.withLock { $0 } }
+
+        func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {}
+        func hide(binding: String) { calls.withLock { $0.append(binding) } }
+        func hideAll() { calls.withLock { $0.append("all") } }
+    }
+
     private func bindings() throws {
         let config = try ScreenControlCapture.configuration(rect: CGRect(x: 0, y: 0, width: 1600, height: 1200), pixelScale: 2)
         try expect(CMTimeCompare(config.minimumFrameInterval, CMTime(value: 1, timescale: 1)) == 0, "control stream is one fps")
@@ -310,7 +331,8 @@ final class SelfTest {
         try rejects("binding_unavailable") { try early.whileActive { throw Failure("unexpected dispatch") } }
         try expect(ended.drain() == ["early"], "a stream notifies revocation once")
 
-        var registry = WindowBindings<Int>()
+        let pointer = PointerRecorder()
+        var registry = WindowBindings<Int>(pointer: pointer)
         var captures: [TestCapture] = []
         func bind(_ window: CGWindowID, starts: Bool = true, check: () throws -> Void = {}) throws -> String {
             try registry.bind(window: window, context: Int(window), makeCapture: { onEnd in
@@ -340,6 +362,7 @@ final class SelfTest {
         try expect(try registry.current(first).context == 10 && registry.current(second).context == 2, "bindings own independent state")
         try registry.unbind(first)
         try expect(captures[1].stopCount == 1 && captures[2].isActive && registry.count == 1, "unbind stops only the named stream")
+        try expect(pointer.hides == [first], "unbind hides only its binding's pointer")
         try rejects("binding_not_found") { try registry.unbind(first) }
         try expect(ended.drain().isEmpty, "intentional stop does not signal system revocation")
 
@@ -351,15 +374,18 @@ final class SelfTest {
         let revoked = ended.drain()
         try expect(revoked == [second], "system stop posts revocation for only its binding")
         revoked.forEach { registry.remove($0) }
+        try expect(pointer.hides == [first, second], "an ended binding hides its pointer only once")
         try expect(try registry.current(rebound).capture.isActive, "system stop leaves other streams active")
         let other = try bind(2)
         captures[4].systemStop()
         for id in ended.drain() { registry.remove(id) }
+        try expect(pointer.hides == [first, second, other], "a capture-end callback hides its pointer without an RPC")
         try rejects("binding_not_found") { try registry.unbind(other) }
         try expect(registry.count == 1, "callback removes binding without an RPC")
 
         _ = try bind(2)
         registry.stopAll()
+        try expect(pointer.hides == [first, second, other, "all"], "stop hides every pointer")
         try expect(registry.count == 0, "stop clears all binding state")
         try expect(captures[3].stopCount == 1 && captures[5].stopCount == 1, "stop ends every active stream once")
         try rejects("binding_unavailable") { _ = try registry.current(rebound) }
@@ -370,6 +396,7 @@ final class SelfTest {
         try registry.requireAvailable(1, stillMatches: { $0 == 2 })
         try rejects("binding_unavailable") { _ = try registry.current(fresh) }
         try expect(!active.isActive, "a replacement AX root releases an active capture")
+        try expect(pointer.hides == [first, second, other, "all", fresh], "replacement hides the stale binding's pointer")
         let replacement = try bind(1)
         try expect(replacement != fresh && (try registry.current(replacement).capture.isActive),
                    "a reused CG window ID can bind without an action on the stale binding")
@@ -466,6 +493,13 @@ final class SelfTest {
             try WindowInput.verifyStack(stack, target: target, point: point, refreshRows: { refresh(stack) },
                                         isWindowServer: { _ in false }, windowHit: hit,
                                         trustedDock: trustedDock, displayBounds: { displays })
+        }
+
+        let overlayRow = stackRow(30, 102, bounds)
+        for location in [point, nil] as [CGPoint?] {
+            try verify([overlayRow], at: location) { _ in target.id }
+            try verify([overlayRow, dock], at: location) { _ in target.id }
+            try verify([dock, overlayRow], at: location) { _ in target.id }
         }
 
         for location in [point, nil] as [CGPoint?] {
@@ -642,6 +676,646 @@ final class SelfTest {
         }
     }
 
+    private func pointerMotion() throws {
+        let origin = CGPoint(x: -100, y: 80)
+        func motion(_ dx: CGFloat, reduceMotion: Bool = false) -> PointerMotion {
+            PointerMotion(from: origin, to: CGPoint(x: origin.x + dx, y: origin.y), at: 10, bounds: .zero, reduceMotion: reduceMotion)
+        }
+        try expect(motion(0).duration == 0 && motion(1).duration == 0.28, "pointer duration handles stationary and short moves")
+        try expect(abs(motion(100).duration - 0.44) < 1e-12 && abs(motion(400).duration - 0.68) < 1e-12 &&
+                   motion(900).duration == 0.88,
+                   "pointer duration scales with distance up to its cap")
+        let diagonal = PointerMotion(from: .zero, to: CGPoint(x: 180, y: 240), at: 0, bounds: .zero, reduceMotion: false)
+        try expect(diagonal.duration == 0.20 + 0.024 * sqrt(300.0), "pointer duration uses Euclidean distance")
+        let glide = motion(400)
+        let xs = (0...20).map { glide.position(at: 10 + Double($0) * glide.duration / 20).x }
+        try expect(xs.first == origin.x && xs.last == glide.to.x && abs(xs[10] - 100) < 1e-9 &&
+                   zip(xs, xs.dropFirst()).allSatisfy { $0 < $1 }, "pointer easing is monotonic with exact endpoints")
+        try expect(xs[5] < 0 && xs[15] > 200, "pointer accelerates into the midpoint and decelerates out of it")
+        try expect(glide.position(at: 9) == origin && glide.position(at: 11) == glide.to, "pointer positions clamp to the journey")
+        let now = 10.0625
+        let destination = CGPoint(x: -180, y: -200)
+        let retargeted = glide.retarget(to: destination, at: now, reduceMotion: false)
+        try expect(retargeted.position(at: now) == glide.position(at: now) && retargeted.position(at: retargeted.endsAt) == destination,
+                   "mid-flight retarget begins at the visible position")
+        let reduced = glide.retarget(to: destination, at: now, reduceMotion: true)
+        try expect(reduced.duration == 0 && reduced.position(at: now) == destination, "reduce motion snaps to the new destination")
+        let shortStep = CGPoint(x: glide.position(at: now).x + 3, y: glide.position(at: now).y)
+        let shortDrag = glide.retarget(to: shortStep, at: now, reduceMotion: false, followingDrag: true)
+        let longDrag = glide.retarget(to: destination, at: now, reduceMotion: false, followingDrag: true)
+        let farDrag = PointerMotion(from: .zero, to: CGPoint(x: 800, y: 0), at: 0,
+                                    bounds: CGRect(x: 0, y: 0, width: 1000, height: 200),
+                                    reduceMotion: false, followingDrag: true)
+        try expect(shortDrag.duration == 0.04 &&
+                   longDrag.duration > 0.15 && longDrag.duration < retargeted.duration &&
+                   farDrag.duration == 0.45,
+                   "drag follow stays snappy on short live steps and scales with distance up to 0.45s")
+        let nearby = CGPoint(x: glide.to.x + 0.25, y: glide.to.y)
+        let reused = glide.retarget(to: nearby, at: now, reduceMotion: false)
+        try expect(reused.endsAt == glide.endsAt && reused.position(at: now) == glide.position(at: now),
+                   "nearby destinations preserve glide progress")
+
+        let size = CGSize(width: 72, height: 72), hotspot = CGPoint(x: 34, y: 34)
+        for (point, expected) in [
+            (CGPoint(x: 100, y: 60), CGPoint(x: 66, y: 802)),
+            (CGPoint(x: -300, y: -540), CGPoint(x: -334, y: 1402)),
+            (CGPoint(x: 1800, y: 1050), CGPoint(x: 1766, y: -188)),
+        ] {
+            try expect(PointerMotion.windowOrigin(for: point, mainDisplayHeight: 900, size: size, hotspot: hotspot) == expected,
+                       "AppKit panel origin aligns its hotspot on the main and offset displays")
+        }
+        for (progress, duration) in [(PointerMotion.pressProgress, 0.32), (PointerMotion.scrollProgress, 0.40)] {
+            try expect(progress(-1) == 0 && progress(0) == 0 && progress(duration / 2) == 0.5 &&
+                       progress(duration) == 1 && progress(2) == 1, "pointer cues clamp progress before and after their active duration")
+        }
+        let scroll = PointerMotion.scrollDirection(x: -3, y: 4)
+        try expect(scroll == CGVector(dx: -0.6, dy: 0.8) &&
+                   PointerMotion.scrollDirection(x: 0, y: -20) == CGVector(dx: 0, dy: -1) &&
+                   PointerMotion.scrollDirection(x: 0, y: 0) == .zero, "scroll cues preserve normalized direction and handle zero")
+    }
+
+    private func pointerCurves() throws {
+        let frames = 1_000
+        let times = (0...frames).map { CGFloat($0) / CGFloat(frames) }
+        let rest = times.map { PointerMotion.progress($0, initialSpeed: 0) }
+        let carry = times.map { PointerMotion.progress($0, initialSpeed: 1) }
+        for progress in [rest, carry] {
+            try expect(progress.first?.position == 0 && progress.last?.position == 1 &&
+                       zip(progress, progress.dropFirst()).allSatisfy { $0.position < $1.position },
+                       "quintic progress increases between exact endpoints")
+        }
+        let restPeak = rest.indices.max { rest[$0].velocity < rest[$1].velocity }
+        let carryPeak = try require(carry.indices.max { carry[$0].velocity < carry[$1].velocity }, "retarget velocity peak")
+        try expect(rest.first?.velocity == 0 && rest.last?.velocity == 0 && restPeak == 500 &&
+                   zip(rest.prefix(500), rest.dropFirst().prefix(500)).allSatisfy { $0.velocity < $1.velocity } &&
+                   zip(rest[500...], rest[501...]).allSatisfy { $0.velocity > $1.velocity },
+                   "the minimum-jerk clock accelerates from rest and decelerates back to rest")
+        try expect(carry.first?.velocity == 1 && carry.last?.velocity == 0 && (398...402).contains(carryPeak),
+                   "the retarget clock carries initial velocity and peaks earlier")
+
+        let bounds = CGRect(x: -1_100, y: -700, width: 1_800, height: 1_400)
+        let from = CGPoint(x: -650, y: 0), to = CGPoint(x: 0, y: 0)
+        let arc = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: 0)
+        let elbow = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: 1)
+        let arcPoints = times.map { arc.position(at: $0 * arc.duration) }
+        let elbowPoints = times.map { elbow.position(at: $0 * elbow.duration) }
+        try expect(arcPoints.allSatisfy { bounds.contains($0) } && elbowPoints.allSatisfy { bounds.contains($0) },
+                   "both path families stay in the verified Quartz bounds with a negative display origin")
+        let arcHeight = try require(arcPoints.map { abs($0.y) }.max(), "arc height")
+        try expect((0.22...0.36).contains(arcHeight / 650) && arcPoints.contains { $0.x < from.x - 1 } &&
+                   arcPoints.contains { $0.x > to.x + 1 }, "the arc bows laterally, counter-swings, and settles from overshoot")
+        let beforeTurn = try require(rest.firstIndex { $0.position >= 0.25 }, "elbow approach")
+        let afterTurn = try require(rest.firstIndex { $0.position >= 0.45 }, "elbow exit")
+        let first = elbow.sample(at: times[beforeTurn] * elbow.duration).velocity
+        let second = elbow.sample(at: times[afterTurn] * elbow.duration).velocity
+        let turn = abs(atan2(first.dx * second.dy - first.dy * second.dx, first.dx * second.dx + first.dy * second.dy))
+        try expect((75 * .pi / 180...100 * .pi / 180).contains(turn) &&
+                   zip(elbowPoints, elbowPoints.dropFirst()).allSatisfy { $0.x <= $1.x + 1e-8 },
+                   "the seeded elbow concentrates a near-right-angle turn without backing up")
+
+        var animation = PointerAnimation(point: from, now: 0, bounds: bounds, seed: 0)
+        animation.receive(.move(to), at: 0, reduceMotion: false)
+        try expect(times.map { animation.position(at: $0 * elbow.duration) } == elbowPoints,
+                   "each binding advances its deterministic motion seed on the next glide")
+        let clock = arc.duration * 0.35, newPoint = CGPoint(x: 350, y: 200)
+        let changed = arc.retarget(to: newPoint, at: clock, reduceMotion: false)
+        let before = arc.sample(at: clock), after = changed.sample(at: clock)
+        try expect(before.position == after.position &&
+                   hypot(before.velocity.dx - after.velocity.dx, before.velocity.dy - after.velocity.dy) < 1e-6 &&
+                   abs(before.velocity.dy) > 1, "a feasible retarget preserves the in-flight position and both velocity components")
+        let step = 1e-6
+        let next = changed.position(at: clock + step)
+        try expect(hypot((next.x - after.position.x) / step - before.velocity.dx,
+                         (next.y - after.position.y) / step - before.velocity.dy) < 0.02,
+                   "the new curve leaves the retarget along the incoming velocity")
+
+        let retargetTime = elbow.duration / 2
+        let incoming = elbow.sample(at: retargetTime)
+        let shortTarget = CGPoint(x: incoming.position.x + 2, y: incoming.position.y)
+        let short = elbow.retarget(to: shortTarget, at: retargetTime, reduceMotion: false)
+        let shortStart = short.sample(at: retargetTime)
+        try expect(shortStart.position == incoming.position &&
+                   hypot(shortStart.velocity.dx - incoming.velocity.dx, shortStart.velocity.dy - incoming.velocity.dy) < 1e-6,
+                   "a two-point retarget carries the full incoming velocity vector")
+        let shortStep = 1e-9
+        let shortNext = short.position(at: retargetTime + shortStep)
+        try expect(hypot((shortNext.x - shortStart.position.x) / shortStep - incoming.velocity.dx,
+                         (shortNext.y - shortStart.position.y) / shortStep - incoming.velocity.dy) < 0.01,
+                   "the short retarget leaves along the incoming velocity")
+        let shortPoints = times.map { short.position(at: retargetTime + $0 * short.duration) }
+        try expect(shortPoints.first == incoming.position && shortPoints.last == shortTarget &&
+                   shortPoints.allSatisfy { bounds.contains($0) && $0.x <= shortTarget.x } &&
+                   zip(shortPoints, shortPoints.dropFirst()).allSatisfy { $0.x <= $1.x + 1e-10 } &&
+                   short.sample(at: short.endsAt).velocity == .zero,
+                   "a short forward retarget advances within bounds and arrives at rest")
+
+        let narrow = CGRect(x: -700, y: -2, width: 800, height: 4)
+        let fitted = PointerMotion(from: from, to: to, at: 0, bounds: narrow, reduceMotion: false, seed: 1)
+        try expect(times.allSatisfy { narrow.contains(fitted.position(at: $0 * fitted.duration)) },
+                   "a tight window fits the sampled path inside its edges")
+        let movedBounds = CGRect(x: -100, y: -100, width: 800, height: 400)
+        let fallback = arc.retarget(to: to, at: 0, bounds: movedBounds, reduceMotion: false)
+        try expect(fallback.position(at: 0) == from && times.allSatisfy { fallback.position(at: $0 * fallback.duration).y == 0 } &&
+                   fallback.position(at: fallback.endsAt) == to, "an old hotspot outside a newly verified window travels directly")
+        let shiftedBounds = bounds.offsetBy(dx: 1_300, dy: 0)
+        let shifted = arc.retarget(to: newPoint, at: clock, bounds: shiftedBounds, reduceMotion: false)
+        try expect(!shiftedBounds.contains(before.position) && shiftedBounds.contains(newPoint) &&
+                   shifted.position(at: clock) == before.position && shifted.position(at: shifted.endsAt) == newPoint,
+                   "moving the window mid-glide preserves the visible hotspot and reaches the updated destination")
+        let dx = newPoint.x - before.position.x, dy = newPoint.y - before.position.y
+        try expect(zip(times, rest).allSatisfy { time, progress in
+            let sample = shifted.sample(at: clock + time * shifted.duration)
+            let expected = CGPoint(x: before.position.x + dx * progress.position, y: before.position.y + dy * progress.position)
+            return hypot(sample.position.x - expected.x, sample.position.y - expected.y) < 1e-8 &&
+                sample.velocity.dx.isFinite && sample.velocity.dy.isFinite
+        }, "the out-of-bounds hotspot follows a finite straight segment into the moved window")
+        animation.advance(to: 0.1, reduceMotion: true)
+        try expect(animation.position(at: 0.1) == to && !animation.isAnimating(at: 0.1),
+                   "enabling reduced motion mid-elbow snaps directly to its destination")
+    }
+
+    private func pointerKinematics() throws {
+        let bounds = CGRect(x: -1_100, y: -700, width: 1_800, height: 1_400)
+        let from = CGPoint(x: -650, y: 0), to = CGPoint.zero
+        let rate = 120.0
+        func speed(_ sample: PointerMotion.Sample) -> CGFloat { hypot(sample.velocity.dx, sample.velocity.dy) }
+        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+        func curvature(_ samples: [PointerMotion.Sample], at i: Int) -> CGFloat {
+            let a = samples[i - 1], b = samples[i], c = samples[i + 1]
+            let turn = abs(atan2(a.velocity.dx * c.velocity.dy - a.velocity.dy * c.velocity.dx,
+                                 a.velocity.dx * c.velocity.dx + a.velocity.dy * c.velocity.dy))
+            return turn / (distance(a.position, b.position) + distance(b.position, c.position))
+        }
+
+        let arc = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: 0)
+        let tiny = PointerMotion(from: .zero, to: CGPoint(x: 1e-7, y: 0), at: 0, bounds: bounds, reduceMotion: false)
+        for motion in [arc, tiny] {
+            let averageSpeed = distance(motion.from, motion.to) / motion.duration
+            let interior = (1..<1_000).map { Double($0) * motion.duration / 1_000 } + [0.69450437]
+            let step = 1e-6
+            for time in interior where time < motion.endsAt - step {
+                let sample = motion.sample(at: time)
+                let before = motion.position(at: time - step), after = motion.position(at: time + step)
+                let error = hypot((after.x - before.x) / (2 * step) - sample.velocity.dx,
+                                  (after.y - before.y) / (2 * step) - sample.velocity.dy)
+                try expect(error < 2e-5 * max(speed(sample), 1e-3 * averageSpeed),
+                           "velocity matches the position derivative for \(motion.from) to \(motion.to) at \(time) s")
+            }
+        }
+
+        // Ultra-short and subnormal high-speed retargets stay numerically stable with finite velocity.
+        let nanoRetarget = PointerMotion(from: .zero, to: CGPoint(x: 1e-16, y: 0), at: 0, bounds: bounds,
+                                         reduceMotion: false, seed: 1, initialVelocity: CGVector(dx: 2_024, dy: 0))
+        let nanoTime = 1e-18 * nanoRetarget.duration
+        let nanoSample = nanoRetarget.sample(at: nanoTime)
+        let nanoDt = 1e-21 * nanoRetarget.duration
+        let nanoBefore = nanoRetarget.position(at: nanoTime - nanoDt)
+        let nanoAfter = nanoRetarget.position(at: nanoTime + nanoDt)
+        let nanoError = hypot((nanoAfter.x - nanoBefore.x) / (2 * nanoDt) - nanoSample.velocity.dx,
+                              (nanoAfter.y - nanoBefore.y) / (2 * nanoDt) - nanoSample.velocity.dy)
+        try expect(nanoSample.velocity.dx.isFinite && nanoSample.velocity.dy.isFinite &&
+                   nanoError < 1e-3 * max(1, speed(nanoSample)),
+                   "high-speed retarget keeps accurate derivative even when 1 - t rounds to 1")
+        let subnormalRetarget = PointerMotion(from: .zero, to: CGPoint(x: 1e-309, y: 0), at: 0, bounds: bounds,
+                                              reduceMotion: false, seed: 1, initialVelocity: CGVector(dx: 2_024, dy: 0))
+        let subnormalStart = subnormalRetarget.sample(at: 0)
+        try expect(subnormalStart.position.x.isFinite && subnormalStart.position.y.isFinite &&
+                   subnormalStart.velocity.dx.isFinite && subnormalStart.velocity.dy.isFinite,
+                   "subnormal retarget never overflows initialProgressSpeed into NaN")
+
+        let elbowSeed: UInt64 = 1
+        let arcSeed: UInt64 = 7
+        for seed in [elbowSeed, arcSeed] {
+            let motion = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: seed)
+            let frames = Int(motion.duration * rate)
+            let samples = (0...frames).map { motion.sample(at: Double($0) / rate) } + [motion.sample(at: motion.endsAt)]
+            let speeds = samples.map(speed)
+            let arcLength = zip(samples, samples.dropFirst()).reduce(0.0) { $0 + distance($1.0.position, $1.1.position) }
+            let expectedDuration = 0.20 + 0.024 * sqrt(max(650, arcLength * 0.85))
+            try expect(abs(motion.duration - expectedDuration) < 0.001, "curved motion paces its sampled arc length")
+            try expect(samples.first?.position == from && samples.last?.position == to && speeds.first == 0 && speeds.last == 0,
+                       "curved motion starts and ends at rest at the exact points")
+            try expect(speeds.allSatisfy(\.isFinite) && samples.allSatisfy { bounds.insetBy(dx: 1, dy: 1).contains($0.position) },
+                       "curved motion stays strictly inside the window with finite velocity")
+
+            let apex = try require((2..<frames).max { curvature(samples, at: $0) < curvature(samples, at: $1) }, "curvature apex")
+            if seed == elbowSeed {
+                let first = try require((0..<apex).max { speeds[$0] < speeds[$1] }, "first leg speed peak")
+                let second = try require(((apex + 1)...frames).max { speeds[$0] < speeds[$1] }, "second leg speed peak")
+                try expect(first > 0 && second < frames && [first, second].allSatisfy {
+                    speeds[$0 - 1] < speeds[$0] && speeds[$0 + 1] < speeds[$0]
+                } && speeds[apex] < 0.65 * min(speeds[first], speeds[second]),
+                           "a sharp elbow brakes at its curvature apex between two interior speed peaks")
+                try expect(zip(samples, samples.dropFirst()).allSatisfy { $0.position.x < $1.position.x },
+                           "the rounded elbow advances through both legs without backtracking")
+            } else {
+                let approach = apex - 12, exit = apex + 8
+                let apexCurvature = curvature(samples, at: apex)
+                try expect([approach, exit].allSatisfy {
+                    curvature(samples, at: $0) < 0.25 * apexCurvature && speeds[apex] < 0.9 * speeds[$0]
+                }, "the arc moves faster on its flatter approach and exit than at the curvature apex")
+                let uniform = (0...1_000).map { motion.uniformParameterSample(at: CGFloat($0) / 1_000) }
+                let reference = try require(uniform.min {
+                    distance($0.position, samples[apex].position) < distance($1.position, samples[apex].position)
+                }, "uniform motion at the same arc apex")
+                try expect(speeds[apex] < 0.9 * speed(reference), "curvature braking reduces speed relative to uniform parameter motion at the same point")
+                let peak = speeds.max() ?? 0
+                try expect(zip(speeds, speeds.dropFirst()).allSatisfy { abs($0 - $1) < 0.12 * peak },
+                           "arc speed changes smoothly across adjacent frames")
+            }
+
+            let time = seed == elbowSeed ? Double(apex) / rate : motion.duration * 0.35
+            let before = motion.sample(at: time)
+            let redirected = motion.retarget(to: CGPoint(x: 350, y: 200), at: time, reduceMotion: false)
+            let after = redirected.sample(at: time)
+            try expect(after.position == before.position && speed(before) > 1 &&
+                       hypot(after.velocity.dx - before.velocity.dx, after.velocity.dy - before.velocity.dy) < 1e-6,
+                       "retargeting from either path family carries the incoming velocity vector")
+            let step = 1e-6
+            let next = redirected.position(at: time + step)
+            try expect(hypot((next.x - after.position.x) / step - before.velocity.dx,
+                             (next.y - after.position.y) / step - before.velocity.dy) < 0.02,
+                       "the outgoing trajectory agrees with the inherited physical velocity")
+        }
+    }
+
+    @MainActor
+    private func pointerAppearance() throws {
+        let size = PointerView.cursorSize, hotspot = PointerView.hotspot
+        let panel = CGRect(origin: .zero, size: size)
+        let view = PointerView(frame: panel, showsCursor: true)
+        let arrow = PointerView.arrow
+        let cubicCount = (0..<arrow.elementCount).filter { arrow.element(at: $0) == .cubicCurveTo }.count
+        let ink = arrow.bounds.offsetBy(dx: hotspot.x, dy: hotspot.y)
+            .insetBy(dx: -arrow.lineWidth / 2, dy: -arrow.lineWidth / 2)
+        let shadow = PointerView.arrowShadow
+        let blur = 3 * shadow.shadowBlurRadius
+        let spread = ink.offsetBy(dx: shadow.shadowOffset.width, dy: -shadow.shadowOffset.height)
+            .insetBy(dx: -blur, dy: -blur)
+        try expect(view.isFlipped && cubicCount == 4 && ink.contains(hotspot) &&
+                   panel.insetBy(dx: 4, dy: 4).contains(spread),
+                   "the rounded tip lands at the flipped view hotspot with room for the downwards shadow")
+        try expect(PointerView.effectSize == CGSize(width: 72, height: 72), "cue panels keep their own dimensions")
+
+        for scale in [1, 2] {
+            let width = Int(size.width) * scale, height = Int(size.height) * scale
+            let context = try require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                                  bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                      CGBitmapInfo.byteOrder32Big.rawValue), "cursor raster")
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            view.draw(panel)
+            NSGraphicsContext.restoreGraphicsState()
+            let pixels = try require(context.data, "cursor pixels").assumingMemoryBound(to: UInt8.self)
+            var painted = CGRect.null
+            for y in 0..<height {
+                for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 0 {
+                    painted = painted.union(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+            let paintedPoints = painted.applying(CGAffineTransform(scaleX: 1 / CGFloat(scale), y: 1 / CGFloat(scale)))
+            try expect(!painted.isNull && panel.insetBy(dx: 4, dy: 4).contains(paintedPoints) &&
+                       paintedPoints.maxY - ink.maxY > ink.minY - paintedPoints.minY,
+                       "the rendered shadow extends downwards and clears the panel edge at \(scale)x")
+        }
+    }
+
+    private func pointerFeedback() throws {
+        let bounds = CGRect(x: -100, y: -100, width: 650, height: 200)
+        let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0)
+        var drag = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        drag.receive(.dragStart(a, .right), at: 0, reduceMotion: false)
+        drag.receive(.dragMove(b), at: 0.008, reduceMotion: false)
+        drag.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
+        let frames = (1...65).map { index in
+            let time = Double(index) / 60
+            drag.advance(to: time, reduceMotion: false)
+            return (point: drag.position(at: time), pressed: drag.pressed)
+        }
+        try expect(frames.contains { $0.point.x > 0 && $0.point.x < a.x && $0.pressed == nil },
+                   "one-step drag glides from the current cursor to the drag start")
+        let intermediateDragFrames = frames.filter { $0.point.x > a.x && $0.point.x < b.x && $0.pressed == .right }
+        try expect(frames.contains { $0.point == a && $0.pressed == .right } &&
+                   intermediateDragFrames.count >= 10,
+                   "one-step drag shows the pressed phase at the start and visibly travels across intermediate frames")
+        try expect(frames.filter { $0.pressed == .right }.count >= 12 &&
+                   frames.contains { $0.point == b && $0.pressed == .right } &&
+                   frames.last?.point == b && frames.last?.pressed == nil,
+                   "one-step drag holds the press through the endpoint before releasing")
+
+        drag.receive(.dragStart(b, .left), at: 1, reduceMotion: false)
+        drag.advance(to: 1, reduceMotion: false)
+        try expect(drag.pressed == .left, "drag is visibly pressed before aborting")
+        drag.receive(.dragCancel(b), at: 1.01, reduceMotion: false)
+        drag.advance(to: 1.01, reduceMotion: false)
+        try expect(drag.pressed == nil && !drag.isAnimating(at: 1.01), "drag cancellation clears the press immediately")
+        drag.receive(.dragStart(a, .left), at: 2, reduceMotion: true)
+        drag.receive(.dragMove(b), at: 2.008, reduceMotion: true)
+        drag.receive(.dragEnd(b), at: 2.009, reduceMotion: true)
+        drag.advance(to: 2.02, reduceMotion: true)
+        try expect(drag.position(at: 2.02) == b && drag.pressed == .left,
+                   "reduced motion removes drag travel while retaining the pressed phase")
+
+        var scroll = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        let arrival = PointerMotion(from: .zero, to: a, at: 0, bounds: bounds, reduceMotion: false).endsAt
+        let firstArrivedFrame = Int(ceil(arrival * 60))
+        let scrollFrames = (0..<30).map { index in
+            let time = Double(index) / 60
+            scroll.receive(.scroll(a, 0, -12), at: time, reduceMotion: false)
+            scroll.advance(to: time, reduceMotion: false)
+            return (point: scroll.position(at: time), cue: scroll.scroll?.visibleCue(at: time))
+        }
+        try expect(scrollFrames[0].cue == nil && scrollFrames[1...].allSatisfy {
+            $0.cue?.kind == .scroll(CGVector(dx: 0, dy: -1))
+        } && scrollFrames[firstArrivedFrame...].allSatisfy { $0.point == a },
+                   "same-point scrolling shows the cue from the second event while the cursor glides to the anchor")
+        scroll.receive(.move(b), at: 0.5, reduceMotion: false)
+        scroll.advance(to: 0.53, reduceMotion: false)
+        try expect(scroll.position(at: 0.53) != a && scroll.scroll?.point == a &&
+                   scroll.scroll?.visibleCue(at: 0.53) != nil, "scroll stays visible at its anchor during a move")
+        let settled = PointerMotion(from: a, to: b, at: 0.5, bounds: bounds, reduceMotion: false).endsAt
+        scroll.advance(to: settled, reduceMotion: false)
+        try expect(scroll.scroll == nil, "scroll expires after the last event")
+        try expect(scroll.position(at: settled) == b, "cursor reaches the next scroll anchor")
+        scroll.receive(.scroll(b, 0, 12), at: settled, reduceMotion: false)
+        try expect(scroll.scroll?.visibleCue(at: settled) != nil, "scroll at the current position is visible immediately")
+
+        var click = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        let clickArrival = PointerMotion(from: .zero, to: a, at: 0, bounds: bounds, reduceMotion: false, seed: 1).endsAt
+        click.receive(.click(a, .middle, 2), at: 0, reduceMotion: false)
+        click.receive(.move(b), at: 0.10, reduceMotion: false)
+        let whileGliding = clickArrival + 1.0 / 120
+        click.advance(to: whileGliding, reduceMotion: false)
+        try expect(click.position(at: whileGliding).x > a.x && click.position(at: whileGliding).x < b.x &&
+                   click.click?.point == a && click.click?.visibleCue(at: whileGliding)?.kind == .press(.middle, 2),
+                   "click ripple appears at its anchor while the cursor glides to a different point")
+        click.receive(.scroll(b, 0, 12), at: 0.60, reduceMotion: false)
+        click.advance(to: 0.75, reduceMotion: false)
+        try expect(click.click?.visibleCue(at: 0.75) != nil && click.scroll?.visibleCue(at: 0.75) != nil,
+                   "click and scroll remain visible on independent timelines")
+        let beforeClickExpiry = clickArrival + 0.32 - 1.0 / 120
+        click.advance(to: beforeClickExpiry, reduceMotion: false)
+        try expect(click.click?.visibleCue(at: beforeClickExpiry)?.kind == .press(.middle, 2),
+                   "click remains visible one frame before expiry")
+        let afterClick = clickArrival + 0.32 + 1.0 / 120
+        click.advance(to: afterClick, reduceMotion: false)
+        try expect(click.click == nil && click.scroll?.visibleCue(at: afterClick) != nil,
+                   "click expires independently of later movement and scrolling")
+
+        var multiClick = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        let multiArrival = PointerMotion(from: .zero, to: a, at: 0, bounds: bounds, reduceMotion: false, seed: 1).endsAt
+        multiClick.receive(.click(a, .left, 1), at: 0, reduceMotion: false)
+        multiClick.receive(.click(a, .left, 2), at: 0.001, reduceMotion: false)
+        multiClick.receive(.click(a, .left, 3), at: 0.002, reduceMotion: false)
+        for mid in [0.02, multiArrival / 2, multiArrival - 1.0 / 120] {
+            multiClick.advance(to: mid, reduceMotion: false)
+            try expect(multiClick.click?.visibleCue(at: mid) == nil,
+                       "multi-click ripple waits until the cursor finishes gliding to the anchor")
+        }
+        multiClick.advance(to: multiArrival, reduceMotion: false)
+        try expect(multiClick.position(at: multiArrival) == a &&
+                   multiClick.click?.visibleCue(at: multiArrival)?.kind == .press(.left, 3),
+                   "multi-click ripple plays at arrival with the final click count")
+
+        var dragThenClick = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        let clickTarget = CGPoint(x: 420, y: 20)
+        dragThenClick.receive(.dragStart(a, .left), at: 0, reduceMotion: false)
+        dragThenClick.receive(.dragMove(b), at: 0.008, reduceMotion: false)
+        dragThenClick.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
+        dragThenClick.receive(.click(clickTarget, .left, 1), at: 0.02, reduceMotion: false)
+        var sawDragPress = false
+        var clickDuringDrag = false
+        var clickBeforeArrival = false
+        var clickAtArrival = false
+        for step in 1...150 {
+            let time = Double(step) / 60
+            dragThenClick.advance(to: time, reduceMotion: false)
+            let pos = dragThenClick.position(at: time)
+            let cue = dragThenClick.click?.visibleCue(at: time)
+            if dragThenClick.pressed == .left {
+                sawDragPress = true
+                if cue != nil { clickDuringDrag = true }
+            }
+            if cue != nil {
+                if hypot(pos.x - clickTarget.x, pos.y - clickTarget.y) > 1 {
+                    clickBeforeArrival = true
+                } else {
+                    clickAtArrival = true
+                }
+            }
+        }
+        try expect(sawDragPress && !clickDuringDrag && !clickBeforeArrival && clickAtArrival,
+                   "a click arriving during a drag waits until the drag ends and the cursor glides to the click point")
+    }
+
+    private func pointerDragBurst() throws {
+        let bounds = CGRect(x: -100, y: -100, width: 650, height: 200)
+        let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0), c = CGPoint(x: 410, y: 0)
+        var drag = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        drag.receive(.dragStart(a, .right), at: 0, reduceMotion: false)
+        drag.receive(.dragMove(b), at: 0.008, reduceMotion: false)
+        drag.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
+        drag.advance(to: 1.0 / 60, reduceMotion: false)
+        drag.receive(.dragStart(b, .left), at: 0.025, reduceMotion: false)
+        drag.receive(.dragMove(c), at: 0.032, reduceMotion: false)
+        drag.advance(to: 2.0 / 60, reduceMotion: false)
+        drag.receive(.dragEnd(c), at: 0.034, reduceMotion: false)
+
+        var cancelled = drag
+        cancelled.receive(.dragCancel(c), at: 0.035, reduceMotion: false)
+        let frames = (3...90).map { index in
+            let time = Double(index) / 60
+            drag.advance(to: time, reduceMotion: false)
+            cancelled.advance(to: time, reduceMotion: false)
+            return (point: drag.position(at: time), pressed: drag.pressed, cancelled: cancelled.pressed)
+        }
+        let presses = frames.compactMap(\.pressed)
+        try expect(presses.first == .right && presses.last == .left &&
+                   presses.filter { $0 == .right }.count >= 7 && presses.filter { $0 == .left }.count >= 7 &&
+                   frames.contains { $0.point == b && $0.pressed == .right } &&
+                   frames.contains { $0.point == c && $0.pressed == .left },
+                   "fast drags 25 ms apart show both pressed phases in order and reach both endpoints")
+        try expect(frames.allSatisfy { $0.cancelled == nil }, "cancelling a drag clears the active and queued presses")
+
+        let wideBounds = CGRect(x: -100, y: -100, width: 1_300, height: 300)
+        let burst: [(frame: Int, button: WindowInput.Button, start: CGPoint, end: CGPoint)] = [
+            (0, .left, CGPoint(x: 900, y: 0), CGPoint(x: 990, y: 30)),
+            (30, .right, CGPoint(x: 640, y: 0), CGPoint(x: 480, y: 30)),
+            (45, .middle, CGPoint(x: 330, y: 0), CGPoint(x: 250, y: 30)),
+        ]
+        var queued = PointerAnimation(point: .zero, now: 0, bounds: wideBounds)
+        let burstFrames = (0...220).map { index in
+            let time = Double(index) / 60
+            if let event = burst.first(where: { $0.frame == index }) {
+                queued.receive(.dragStart(event.start, event.button), at: time, reduceMotion: false)
+            }
+            if let event = burst.first(where: { $0.frame + 1 == index }) {
+                queued.receive(.dragMove(event.end), at: time - 0.002, reduceMotion: false)
+                queued.receive(.dragEnd(event.end), at: time - 0.001, reduceMotion: false)
+            }
+            queued.advance(to: time, reduceMotion: false)
+            return (point: queued.position(at: time), pressed: queued.pressed)
+        }
+        let burstPresses = burstFrames.compactMap(\.pressed)
+        let pressOrder = [burstPresses.first].compactMap { $0 } +
+            zip(burstPresses, burstPresses.dropFirst()).compactMap { $0 == $1 ? nil : $1 }
+        try expect(pressOrder == burst.map(\.button) && burst.allSatisfy { event in
+            let pressed = burstFrames.filter { $0.pressed == event.button }
+            return pressed.count >= 7 && pressed.first?.point == event.start && pressed.last?.point == event.end
+        }, "drags starting at 0.00, 0.50, and 0.75 seconds each show at least seven pressed frames in order")
+
+        let idleBounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        var longQueue = PointerAnimation(point: CGPoint(x: 50, y: 100), now: 0, bounds: idleBounds, seed: 7)
+        longQueue.advance(to: 0, reduceMotion: false)
+        let longDrags: [(at: TimeInterval, button: WindowInput.Button, start: CGPoint, end: CGPoint)] = [
+            (0.00, .left, CGPoint(x: 1050, y: 100), CGPoint(x: 1100, y: 100)),
+            (0.10, .right, CGPoint(x: 100, y: 300), CGPoint(x: 150, y: 300)),
+            (0.20, .middle, CGPoint(x: 1100, y: 500), CGPoint(x: 1150, y: 500)),
+            (0.30, .left, CGPoint(x: 100, y: 700), CGPoint(x: 150, y: 700)),
+        ]
+        var nextLong = 0
+        var longRuns: [(button: WindowInput.Button, count: Int, first: CGPoint, last: CGPoint)] = []
+        var firstIdle: TimeInterval?
+        var firstFade: TimeInterval?
+        var firstDismiss: TimeInterval?
+        for step in 0...540 {
+            let time = Double(step) / 60
+            while nextLong < longDrags.count, longDrags[nextLong].at <= time + 1e-9 {
+                let d = longDrags[nextLong]
+                longQueue.receive(.dragStart(d.start, d.button), at: d.at, reduceMotion: false)
+                longQueue.receive(.dragMove(d.end), at: d.at + 0.002, reduceMotion: false)
+                longQueue.receive(.dragEnd(d.end), at: d.at + 0.004, reduceMotion: false)
+                nextLong += 1
+            }
+            longQueue.advance(to: time, reduceMotion: false)
+            let point = longQueue.position(at: time)
+            if let button = longQueue.pressed {
+                if let last = longRuns.indices.last, longRuns[last].button == button {
+                    longRuns[last].count += 1
+                    longRuns[last].last = point
+                } else {
+                    longRuns.append((button, 1, point, point))
+                }
+            }
+            if nextLong == longDrags.count, firstIdle == nil, !longQueue.isAnimating(at: time) {
+                firstIdle = time
+            }
+            if firstFade == nil, longQueue.idleOpacity(at: time, reduceMotion: false) < 1 {
+                firstFade = time
+            }
+            if firstDismiss == nil, longQueue.shouldDismiss(at: time) {
+                firstDismiss = time
+            }
+        }
+        let idleStart = try require(firstIdle, "idle timing begins after all queued drags finish")
+        let fadeStart = try require(firstFade, "idle fade begins after the idle hold")
+        let dismissAt = try require(firstDismiss, "overlay dismisses after the fade completes")
+        let expectedFade = idleStart + PointerAnimation.idleDuration - PointerAnimation.fadeDuration
+        let expectedDismiss = idleStart + PointerAnimation.idleDuration
+        try expect(longRuns.count == longDrags.count && zip(longRuns, longDrags).allSatisfy { run, drag in
+            run.button == drag.button && run.count >= 7 && run.first == drag.start && run.last == drag.end
+        }, "four queued long drags each play in order with at least seven pressed frames and matching endpoints")
+        try expect(idleStart > 3.5 &&
+                   fadeStart > expectedFade - 1e-9 && fadeStart <= expectedFade + 1.0 / 60 + 1e-9 &&
+                   dismissAt >= expectedDismiss - 1e-9 && dismissAt <= expectedDismiss + 1.0 / 60 + 1e-9,
+                   "idle fade starts at 2.6s and dismissal triggers at 2.8s after the last queued drag finishes")
+    }
+
+    private func pointerPulseBursts() throws {
+        let bounds = CGRect(x: -100, y: -100, width: 650, height: 200)
+        let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0)
+        var clicks = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        var scrolls = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        clicks.advance(to: 0, reduceMotion: false)
+        scrolls.advance(to: 0, reduceMotion: false)
+        for index in 0..<30 {
+            let time = 1 + Double(index) / 60
+            let point = index.isMultiple(of: 2) ? a : b
+            clicks.receive(.click(point, .right, 1), at: time, reduceMotion: false)
+            scrolls.receive(.scroll(point, 0, 12), at: time, reduceMotion: false)
+            clicks.advance(to: time, reduceMotion: false)
+            scrolls.advance(to: time, reduceMotion: false)
+            let click = clicks.click?.visibleCue(at: time)?.kind
+            let scroll = scrolls.scroll?.visibleCue(at: time)?.kind
+            if index == 0 {
+                try expect(click == nil && scroll == nil, "isolated pulses wait for the cursor to arrive")
+            } else {
+                try expect(click == .press(.right, 1) && clicks.click?.point == point,
+                           "alternating clicks at 60 Hz show a pulse at each new anchor after the first click")
+                try expect(scroll == .scroll(CGVector(dx: 0, dy: 1)) && scrolls.scroll?.point == point,
+                           "alternating scrolls at 60 Hz show a pulse at each new anchor after the first scroll")
+            }
+        }
+    }
+
+    private func pointerTarget() throws {
+        let target = VirtualPointer.Target(window: 42, pid: 123)
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        try expect(target.isVisible(in: [stackRow(42, 123, bounds)]), "overlay target requires a visible matching identity")
+        try expect(!target.isVisible(in: [stackRow(42, 124, bounds), stackRow(43, 123, bounds)]),
+                   "overlay does not attach to a recycled window ID owned by a different PID")
+
+        var history = VirtualPointer.IdleHistory()
+        let first = CGPoint(x: 20, y: 25), second = CGPoint(x: 90, y: 80)
+        var anim = PointerAnimation(point: first, now: 0, bounds: bounds, seed: 3)
+        anim.receive(.move(first), at: 0, reduceMotion: false)
+        anim.advance(to: 0, reduceMotion: false)
+        let afterIdle = PointerAnimation.idleDuration + 0.2
+        anim.advance(to: afterIdle, reduceMotion: false)
+        try expect(anim.shouldDismiss(at: afterIdle), "idle animation dismisses after the hold duration")
+        history.record(binding: "b1", target: target, point: anim.position(at: afterIdle), seed: anim.nextSeed)
+
+        let resumed = history.takeStart(for: "b1", target: target, bounds: bounds, fallback: second)
+        var resumedAnim = PointerAnimation(point: resumed.point, now: afterIdle + 1, bounds: bounds, seed: resumed.seed)
+        resumedAnim.receive(.move(second), at: afterIdle + 1, reduceMotion: false)
+        let midTime = afterIdle + 1.15
+        resumedAnim.advance(to: midTime, reduceMotion: false)
+        let midPoint = resumedAnim.position(at: midTime)
+        try expect(resumed.point == first && resumed.seed != 3 &&
+                   midPoint != first && midPoint != second &&
+                   resumedAnim.position(at: afterIdle + 2.5) == second,
+                   "next action after idle dismissal glides from the remembered cursor position to the new target")
+
+        history.record(binding: "b1", target: target, point: second, seed: 9)
+        let shiftedBounds = CGRect(x: 500, y: 500, width: 100, height: 100)
+        try expect(history.takeStart(for: "b1", target: target, bounds: shiftedBounds, fallback: CGPoint(x: 520, y: 520)).point == CGPoint(x: 520, y: 520),
+                   "remembered idle anchor falls back when the window moved away from it")
+        history.record(binding: "b1", target: target, point: first, seed: 9)
+        try expect(history.takeStart(for: "b1", target: VirtualPointer.Target(window: 42, pid: 124), bounds: bounds, fallback: second).point == second,
+                   "remembered idle anchor does not transfer across target identities")
+        history.record(binding: "b1", target: target, point: first, seed: 9)
+        history.clear(binding: "b1")
+        try expect(history.takeStart(for: "b1", target: target, bounds: bounds, fallback: second).point == second,
+                   "explicit hide/unbind clears the remembered idle anchor")
+    }
+
+    @MainActor
+    private func pointerTimerLifetime() throws {
+        for showsCursor in [true, false] {
+            let panel = VirtualPointer.panelConfigForSelfTest(showsCursor: showsCursor)
+            try expect(panel.level == .normal && panel.ignoresMouseEvents && !panel.canBecomeKey && !panel.canBecomeMain,
+                       "pointer overlay panels stay at normal window level and never steal input or focus")
+        }
+        let owner = OSAllocatedUnfairLock(initialState: VirtualPointer() as VirtualPointer?)
+        let timer = try require(owner.withLock { $0 }?.startTimerForSelfTest(), "active pointer timer")
+        try expect(timer.isValid && timer.timeInterval > 0, "the pointer owns a live repeating timer")
+
+        let released = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            owner.withLock { $0 = nil }
+            released.signal()
+        }
+        try expect(released.wait(timeout: .now() + 2) == .success, "the worker releases the pointer")
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while timer.isValid, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        try expect(!timer.isValid, "releasing the pointer invalidates its repeating timer before the next tick")
+    }
+
     private func input() throws {
         let bounds = CGRect(x: -200, y: 50, width: 120, height: 100)
         let point = CGPoint(x: -190, y: 70)
@@ -720,6 +1394,8 @@ final class SelfTest {
 
         var events: [CGEvent] = []
         var checks: [CGPoint?] = []
+        var feedback: [WindowInput.PointerFeedback] = []
+        var eventsAtFeedback: [Int] = []
         var releases = 0
         var lookup: (String, CGEventFlags) -> (CGKeyCode, CGEventFlags)? = { _, _ in nil }
         let identity = try ProcessIdentity.read(getpid())
@@ -729,6 +1405,8 @@ final class SelfTest {
         func run(_ action: WindowInput, limit: Int = .max, releaseIdentity: ProcessIdentity = identity) throws {
             events.removeAll()
             checks.removeAll()
+            feedback.removeAll()
+            eventsAtFeedback.removeAll()
             releases = 0
             try action.execute(window: target, locate: { try WindowInput.global($0, in: bounds) },
                                lookupKey: lookup, send: { point, batch in
@@ -738,6 +1416,9 @@ final class SelfTest {
             }, release: { event in
                 releases += 1
                 try WindowInput.releaseDrag(event, identity: releaseIdentity) { events.append($0) }
+            }, onPointer: {
+                feedback.append($0)
+                eventsAtFeedback.append(events.count)
             })
         }
         try run(action("click", ["x": 10, "y": 20, "button": "middle", "clickCount": 3, "modifiers": ["command", "shift"]]))
@@ -752,8 +1433,19 @@ final class SelfTest {
         let clickNumbers = events.map { $0.getIntegerValueField(.mouseEventNumber) }
         try expect(clickNumbers[0] == clickNumbers[1] && clickNumbers[2] == clickNumbers[3] &&
                    clickNumbers[4] == clickNumbers[5] && Set(clickNumbers).count == 3, "each click has a paired event number")
+        try expect(feedback == [.click(point, .middle, 1), .click(point, .middle, 2), .click(point, .middle, 3)] &&
+                   eventsAtFeedback == [2, 4, 6], "multi-click reports each dispatched pair")
+        try run(action("click", ["x": 10, "y": 20]))
+        try expect(feedback == [.click(point, .left, 1)] && eventsAtFeedback == [2], "single click reports its button")
+        try rejects("session_stopped") {
+            try run(action("click", ["x": 10, "y": 20, "button": "right", "clickCount": 2]), limit: 1)
+        }
+        try expect(feedback == [.click(point, .right, 1)], "a rejected second click leaves only the first pair's feedback")
         try run(action("move", ["x": 10, "y": 20]))
         try expect(events.map(\.type) == [.mouseMoved] && checks == [point], "move validates and posts one event")
+        try expect(feedback == [.move(point)] && eventsAtFeedback == [1], "move reports the dispatched global point")
+        try rejects("session_stopped") { try run(action("move", ["x": 10, "y": 20]), limit: 0) }
+        try expect(feedback.isEmpty, "rejected move gives no feedback")
         let drag = try action("drag", ["x": 10, "y": 20, "toX": 20, "toY": 40, "steps": 2, "button": "right"])
         try run(drag)
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseDragged, .rightMouseUp],
@@ -762,14 +1454,23 @@ final class SelfTest {
         try expect(checks[2] == CGPoint(x: -185, y: 80) && events[1].location == midpoint &&
                    events[3].location == CGPoint(x: 20, y: 40) && releases == 0,
                    "drag hits midpoint and exact endpoint")
+        let middleGlobal = CGPoint(x: -185, y: 80), endGlobal = CGPoint(x: -180, y: 90)
+        let partialDrag: [WindowInput.PointerFeedback] = [.dragStart(point, .right), .dragMove(middleGlobal)]
+        try expect(feedback == partialDrag + [.dragMove(endGlobal), .dragEnd(endGlobal)] && eventsAtFeedback == [1, 2, 3, 4],
+                   "drag feedback tracks the dispatched coordinates and release")
         try rejects("session_stopped") { try run(drag, limit: 3) }
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseUp] && releases == 1 &&
                    events.last?.location == midpoint, "interrupted drag releases once at the last point and skips further moves")
+        try expect(feedback == partialDrag + [.dragCancel(middleGlobal)] && eventsAtFeedback == [1, 2, 3],
+                   "interrupted drag clears the indicator after cleanup at the last dispatched point")
         try rejects("session_stopped") { try run(drag, limit: 3, releaseIdentity: staleIdentity) }
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged] && releases == 1,
                    "a changed process identity blocks the cleanup mouse-up")
+        try expect(feedback == partialDrag + [.dragCancel(middleGlobal)] && eventsAtFeedback == [1, 2, 2],
+                   "failed cleanup mouse-up still clears the pressed indicator")
         try rejects("session_stopped") { try run(drag, limit: 1) }
         try expect(events.isEmpty && releases == 0, "a rejected mouse-down needs no cleanup")
+        try expect(feedback.isEmpty, "drag precheck alone gives no feedback")
         try rejects("window_coordinate_out_of_bounds") {
             try run(action("drag", ["x": 10, "y": 20, "toX": 120, "toY": 40]))
         }
@@ -779,11 +1480,15 @@ final class SelfTest {
                    NSEvent(cgEvent: events[0])?.windowNumber == Int(target.id) &&
                    events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -12 &&
                    events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == 5, "scroll direction uses pixel units")
+        try expect(feedback == [.scroll(point, -5, 12)] && eventsAtFeedback == [1], "scroll feedback uses the request's direction")
+        try rejects("session_stopped") { try run(action("scroll", ["x": 10, "y": 20, "deltaX": 0, "deltaY": 12]), limit: 0) }
+        try expect(feedback.isEmpty, "rejected scroll gives no feedback")
 
         try run(action("key_press", ["key": "f12", "modifiers": ["control", "option"]]))
         try expect(events.map(\.type) == [.keyDown, .keyUp] && checks == [nil] && events.allSatisfy {
             $0.getIntegerValueField(.keyboardEventKeycode) == 111 && $0.flags.contains([.maskControl, .maskAlternate])
         }, "named key emits a pair with modifiers")
+        try expect(feedback.isEmpty, "keyboard input gives no pointer feedback")
         lookup = { name, flags in name == "q" ? (12, flags) : nil }
         try run(action("key_press", ["key": "q", "modifiers": ["command"]]))
         try expect(events.first?.getIntegerValueField(.keyboardEventKeycode) == 12, "character shortcut uses layout key code")
@@ -807,6 +1512,7 @@ final class SelfTest {
         let payloads = text.flatMap { character in Array(repeating: Array(character.utf16), count: 2) }
         try expect(events.map(unicode) == payloads && checks == [nil],
                    "each text grapheme gets its own Unicode down/up payload")
+        try expect(feedback.isEmpty, "text input gives no pointer feedback")
         let largeCluster = "e" + String(repeating: "\u{301}", count: 30)
         try run(action("type_text", ["text": largeCluster]))
         let down = events.filter { $0.type == .keyDown }

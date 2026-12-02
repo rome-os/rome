@@ -219,7 +219,7 @@ import Testing
     /// Agent's status stay as in any topic chat.
     @Test func anArchivedChatsMenuOffersUnarchiveAndDelete() {
         #expect(TopicHeaderMenu(blank: false, archived: true).items == [.unarchive, .delete])
-        #expect(TopicHeaderMenu(blank: false, archived: false).items == [.rename, .pin, .archive, .delete])
+        #expect(TopicHeaderMenu(blank: false, archived: false).items == [.settings, .pin, .archive, .delete])
         #expect(TopicHeaderMenu(blank: true, archived: false).items.isEmpty)
     }
 

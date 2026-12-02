@@ -13,16 +13,10 @@ enum LocationCard {
 
     /// Whether a card is the share-location card: core's own, holding the
     /// Share event. An app's card that names the same event is not, so it
-    /// gets no position and never shares by itself.
+    /// gets no position.
     nonisolated static func isLocationCard(_ part: WidgetUIPart) -> Bool {
         part.appId == "core"
             && part.components.contains { $0["action"]?["event"]?["name"]?.string == shareEvent }
-    }
-
-    /// Whether core marked the card as one the app may answer by itself where
-    /// it already may read the position (`autoShare` in the card's data).
-    nonisolated static func mayAutoShare(_ part: WidgetUIPart) -> Bool {
-        part.data["autoShare"]?.bool == true
     }
 
     /// How an answered card ended: shared, with how precise the position
@@ -75,19 +69,9 @@ enum LocationFailure: Error, Equatable, Sendable {
     case unavailable
 }
 
-/// Whether the app may read the phone's position now.
-enum LocationPermission: Equatable, Sendable {
-    /// While Using, or an Allow Once still in force.
-    case granted
-    case denied
-    /// iOS has not asked yet, or an Allow Once has lapsed.
-    case undetermined
-}
-
 /// Reads the phone's position once.
 @MainActor
 protocol DeviceLocating: AnyObject {
-    var permission: LocationPermission { get }
     func currentPosition() async -> Result<SharedPosition, LocationFailure>
 }
 
@@ -105,14 +89,6 @@ final class CoreLocationLocator: NSObject, DeviceLocating, CLLocationManagerDele
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-    }
-
-    var permission: LocationPermission {
-        switch manager.authorizationStatus {
-        case .authorizedWhenInUse, .authorizedAlways: .granted
-        case .notDetermined: .undetermined
-        default: .denied
-        }
     }
 
     func currentPosition() async -> Result<SharedPosition, LocationFailure> {

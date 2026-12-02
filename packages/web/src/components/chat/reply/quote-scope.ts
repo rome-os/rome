@@ -54,8 +54,9 @@ function mark(element: Element, scope: Scope | null) {
 // What a quote leaves out: controls, icons, and what a bubble shows that is
 // not its message's text, such as the quote it carries (`data-quote-skip`),
 // its toolbar with the time, and its reaction.
+// A code block's hidden header repeats its language, which shows only in its toggle.
 const SKIPPED =
-  'button, svg, .sr-only, [aria-hidden="true"], [data-quote-skip], [data-bubble-toolbar], [data-reaction]';
+  'button, svg, .sr-only, [aria-hidden="true"], [data-quote-skip], [data-bubble-toolbar], [data-reaction], [data-streamdown="code-block-header"]';
 const BLOCK = /^(?:P|DIV|LI|H[1-6]|PRE|BLOCKQUOTE|TR|UL|OL|TABLE|SECTION|BR|HR)$/;
 const CELL = /^(?:TD|TH)$/;
 const ANSWER = "data-quote-text";
@@ -74,21 +75,26 @@ export function rangeText(range: Range, answerOnly = false): string {
       ? range.commonAncestorContainer
       : range.commonAncestorContainer.parentElement;
   let text = "";
-  const walk = (node: Node, inAnswer: boolean) => {
+  // The element a node sits in, as the page has it: a selection inside one
+  // `code` clones its lines without it.
+  const walk = (node: Node, inAnswer: boolean, parentTag: string | undefined) => {
     if (node.nodeType === Node.TEXT_NODE) {
       if (inAnswer || !answerOnly) text += node.nodeValue ?? "";
       return;
     }
     const element = node instanceof Element ? node : null;
-    const block = element !== null && BLOCK.test(element.tagName);
+    // A highlighted code block draws each line as a span of its `code`.
+    const block = element !== null && (BLOCK.test(element.tagName) || parentTag === "CODE");
     const cell = element !== null && CELL.test(element.tagName);
     if (block) text += "\n";
     if (cell) text += " ";
-    for (const child of node.childNodes) walk(child, inAnswer || !!element?.hasAttribute(ANSWER));
+    for (const child of node.childNodes) {
+      walk(child, inAnswer || !!element?.hasAttribute(ANSWER), element?.tagName ?? parentTag);
+    }
     if (cell) text += " ";
     if (block) text += "\n";
   };
-  walk(fragment, !!start?.closest(`[${ANSWER}]`));
+  walk(fragment, !!start?.closest(`[${ANSWER}]`), start?.tagName);
   return text
     .replace(/[ \t]*\n\s*/g, "\n")
     .replace(/[ \t]+/g, " ")

@@ -1,6 +1,6 @@
 {
   "name": "@rome-os/node-core-darwin-arm64",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "macOS Apple Silicon native computer-use helper for @rome-os/node-core",
   "license": "MIT",
   "type": "module",

@@ -71,24 +71,6 @@
     "composerMenu": "Add files or change the model",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
-    "empty": {
-      "welcome": "What's on your mind?",
-      "label": "Suggestions",
-      "starters": {
-        "life": {
-          "label": "Keep my bills and errands here",
-          "text": "Keep my bills, deliveries and other errands here, and remind me before anything is due"
-        },
-        "work": {
-          "label": "Track my work and meetings",
-          "text": "Track my work here: project progress, PRs and meetings"
-        },
-        "trip": {
-          "label": "Plan next month's trip",
-          "text": "Help me plan next month's trip, and keep everything about it here"
-        }
-      }
-    },
     "activity": {
       "idle": "Idle",
       "needsYou": "Waiting for your answer",
@@ -705,6 +687,7 @@
     "greeting": "Hi {{name}},",
     "greetingFallback": "Welcome,",
     "headline": "What should we create?",
+    "mainHeadline": "What should we get done?",
     "topicHeadline": "What's this topic about?",
     "pinnedChats": "Pinned chats",
     "romeNews": "Rome News",

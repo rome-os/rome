@@ -28,6 +28,9 @@ enum UpdateGate {
     /// minimums: the app runs below the background one while it updates.
     /// Share links (#1976).
     static let shareLinksInstanceVersion = "1.1.191"
+    /// Topic chat settings and working folders (#2931), and starting a
+    /// topic chat in them (#2935, 1.1.236).
+    static let workingFoldersInstanceVersion = "1.1.236"
 
     /// The two minimums an updater goes by; tests and snapshot runs pass others.
     struct Minimums: Equatable {
@@ -238,16 +241,14 @@ struct PendingUpgrade: Codable, Equatable {
     }
 }
 
-/// Per instance, the releases the guardian already answered an update
-/// prompt for: the latest release whose banner they closed (a newer release
-/// shows the banner again), and the release the background page handed to
-/// the drawer (the page does not ask for it again, after a relaunch or a
-/// switch to another instance and back too).
+/// Per instance, the release the background page handed to the drawer: the
+/// page does not ask for it again, after a relaunch or a switch to another
+/// instance and back too.
 struct UpdateBannerStore {
     var defaults: UserDefaults = .standard
 
-    func dismissed(_ instanceID: String) -> String? { defaults.string(forKey: Self.prefix + instanceID) }
-    func dismiss(_ version: String, for instanceID: String) { defaults.set(version, forKey: Self.prefix + instanceID) }
+    /// Where builds with the update banner kept the release it was closed
+    /// for; still cleared on sign-out.
     static let prefix = "updateBannerDismissed."
 
     func handedOver(_ instanceID: String) -> String? { defaults.string(forKey: Self.handedOverPrefix + instanceID) }
@@ -341,10 +342,8 @@ final class InstanceUpdater {
     /// While updating: what the last look at the instance found.
     private(set) var progress: UpdateGate.Progress = .downloading
 
-    /// The guardian opened the update page from the banner or the drawer.
+    /// The update page is open for an upgrade started from it.
     private(set) var presented = false
-    /// The release the guardian closed the banner for, on this instance.
-    private(set) var dismissedVersion: String?
     /// The release an upgrade from this device just reached. A background
     /// upgrade's is said once above the composer.
     private(set) var justUpdated: (instanceID: String, version: String, background: Bool)?
@@ -411,12 +410,6 @@ final class InstanceUpdater {
         case .failed(let failure): return .failed(failure)
         default: return nil
         }
-    }
-
-    /// The banner: offered, not open, and not closed for this release.
-    var showsBanner: Bool {
-        guard let offered, !presented else { return false }
-        return dismissedVersion != offered
     }
 
     /// The page can be closed: it was only offered, and nothing is running.
@@ -497,11 +490,6 @@ final class InstanceUpdater {
 
     // MARK: Offering
 
-    func openPage() {
-        guard offered != nil || canClose else { return }
-        presented = true
-    }
-
     /// Back to the app; a failed start goes back to being offered.
     func closePage() {
         guard canClose else { return }
@@ -523,13 +511,6 @@ final class InstanceUpdater {
     /// The "updated" line was shown.
     func clearUpdated() { justUpdated = nil }
 
-    /// Closes the banner for this release; a newer one shows it again.
-    func dismissBanner() {
-        guard let offered, let instanceID else { return }
-        banners.dismiss(offered, for: instanceID)
-        dismissedVersion = offered
-    }
-
     // MARK: Attaching
 
     /// A new instance opened: start over for it.
@@ -537,7 +518,6 @@ final class InstanceUpdater {
         reset()
         self.backend = backend
         self.instanceID = instanceID
-        dismissedVersion = banners.dismissed(instanceID)
         handedOver = banners.handedOver(instanceID)
         if justUpdated?.instanceID != instanceID { justUpdated = nil }
         await check()
@@ -574,7 +554,6 @@ final class InstanceUpdater {
         state = .idle
         presented = false
         runsInBackground = false
-        dismissedVersion = nil
         behindOn = nil
         handedOver = nil
         runningVersion = nil

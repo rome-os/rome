@@ -764,8 +764,6 @@ enum SnapshotRunner {
             await capture("49-update-drawer", style: styleName, in: directory) { model.debugCommand = .drawer(true) }
             model.debugCommand = .drawer(false)
             try? await Task.sleep(for: .seconds(0.8))
-            await capture("50-update-offered-page", style: styleName, in: directory, wait: 1.2) { model.update.openPage() }
-            model.update.closePage()
             // A background upgrade from the drawer: its row while it runs and
             // when it fails, then the line above the composer once it lands.
             let target = DemoBackend.releasedVersion

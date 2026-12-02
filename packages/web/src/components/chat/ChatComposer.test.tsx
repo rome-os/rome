@@ -1098,6 +1098,38 @@ describe("New chat draft", () => {
   });
 
   it.each([
+    [false, "puts the failed message back"],
+    [true, "keeps a newer draft"],
+  ])("after the page is left mid-upload and the send fails, New chat %s", async (newer) => {
+    saveNewChatDraft(draft);
+    const composerRef = createRef<ChatComposerHandle>();
+    let rejectSend!: (error: Error) => void;
+    const first = renderComposer(
+      {
+        persistNewChatDraft: true,
+        onSend: () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectSend = reject;
+          }),
+      },
+      { composerRef },
+    );
+    act(() => composerRef.current?.addFiles([new File(["fixture"], "notes.txt")]));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(loadNewChatDraft()).toBeNull();
+    first.unmount();
+    if (newer) saveNewChatDraft({ ...draft, text: "newer draft" });
+
+    await act(async () => rejectSend(new Error("create failed")));
+
+    expect(loadNewChatDraft()).toEqual(
+      newer
+        ? { ...draft, text: "newer draft" }
+        : { ...draft, uploads: [{ id: expect.any(String), file: expect.any(File) }] },
+    );
+  });
+
+  it.each([
     false,
     true,
   ])("clears in-flight edits on adoption only while the original composer is mounted (unmounted %s)", async (unmounted) => {

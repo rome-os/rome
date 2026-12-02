@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "Topic chat Settings and working folders read and write a topic chat's settings and start a new topic chat in its picked folders.",
+      "pr": 2976,
+      "server": "#2931"
+    }
+  ]
 }

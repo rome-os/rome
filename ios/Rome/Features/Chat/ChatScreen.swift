@@ -74,10 +74,7 @@ struct ChatScreen: View {
                         QuoteBar(message: store.quotedMessage) { store.dismissQuote() }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    if ConciergeStarters.visible(loaded: store.readOnce, empty: store.rowsEmpty) {
-                        ConciergeStarters { store.send($0.text) }
-                    }
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, voiceWords: store) {
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, voiceWords: store) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
                         if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply) {
@@ -85,6 +82,8 @@ struct ChatScreen: View {
                             _ = attachments.take()
                             store.cancelQuote()
                         }
+                    } onStop: {
+                        store.stopTurn()
                     }
                 }
                 .shareModeComposer(store.share)
@@ -138,26 +137,17 @@ struct ChatScreen: View {
                 actionTitle: "Try again"
             ) { Task { await workspace.openConcierge() } }
         case .ready:
-            if store.readOnce && store.rowsEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Spacer()
-                    Text("What needs doing?")
-                        .romeFont(30, .bold)
-                        .tracking(-0.8)
-                    Text("I turn bigger jobs into tasks and tell you when they're done.")
-                        .romeFont(16)
-                        .lineSpacing(5)
-                        .foregroundStyle(Palette.sub)
-                    Spacer()
-                    Spacer()
+            if BlankChatPage.shows(loaded: store.readOnce, empty: store.rowsEmpty) {
+                // The blank page a new topic chat has, with the main chat's headline.
+                VStack(alignment: .leading, spacing: 0) {
+                    BlankChatGreeting(headline: BlankChatCopy.mainHeadline, name: workspace.accountLabel)
                     // A pinned chat always says so, an empty one too: its
                     // last row, as the transcript would have it.
                     if let hint = PinnedHintLine.footer(store) {
                         hint
                     }
                 }
-                .padding(.horizontal, 32)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .readableColumn()
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
             } else {
@@ -209,7 +199,7 @@ private struct ChatHeaderBar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        // The main Chat is only shared: no Rename, Archive or Delete.
+        // The main Chat is only shared: no Settings, Archive or Delete.
         ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), tasks: workspace.taskList(forChat: conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() })
             .shareModeHeader(store.share)
     }
@@ -432,7 +422,8 @@ struct ChatHeader: View {
     var tasks: TaskListStore? = nil
     var onCloseThread: (() -> Void)? = nil
     /// A topic chat's options in the "…" menu; the main Chat has none.
-    var onRename: (() -> Void)? = nil
+    /// Settings: its name and working folders.
+    var onSettings: (() -> Void)? = nil
     /// Whether the topic chat is pinned, for Pin or Unpin.
     var pinned = false
     /// Pin (true) or unpin (false) a topic chat.
@@ -460,7 +451,7 @@ struct ChatHeader: View {
                 .accessibilityIdentifier("close-reply-chain")
                 .frame(width: ChatHeaderButtons.width, alignment: .trailing)
             } else {
-            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onRename: onRename, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
+            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
         }
         .padding(.horizontal, 12)
@@ -701,7 +692,7 @@ enum MenuTitle {
 /// Tasks opens the Agent page on its Tasks tab, with a dot while a task needs
 /// the guardian; a chat with no task list yet (a blank topic chat) has "…"
 /// alone, as the web does. "…" holds what else the Agent page shows (Outputs),
-/// then what is done to the chat: a topic chat's Rename and Pin
+/// then what is done to the chat: a topic chat's Settings and Pin
 /// or Unpin, then Share, then Archive and Delete. An archived topic chat has
 /// Share, Unarchive and Delete. The main Chat is only shared. Every link is
 /// listed in Settings, never here. Each button keeps a 44 pt target; the targets overlap so the
@@ -713,7 +704,8 @@ struct ChatHeaderButtons: View {
     let title: String
     let tasks: TaskListStore?
     let onAgent: (AgentTab?) -> Void
-    var onRename: (() -> Void)? = nil
+    /// A topic chat's Settings: its name and working folders.
+    var onSettings: (() -> Void)? = nil
     var pinned = false
     var onPin: ((Bool) -> Void)? = nil
     var onArchive: (() -> Void)? = nil
@@ -747,8 +739,8 @@ struct ChatHeaderButtons: View {
                     if !title.isEmpty { Text(verbatim: MenuTitle.oneLine(title)) }
                 }
                 Section {
-                    if let onRename {
-                        Button(action: onRename) { Label("Rename", systemImage: "pencil") }
+                    if let onSettings {
+                        Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }
                     }
                     if let onPin {
                         TopicPinButton(pinned: pinned) { onPin(!pinned) }

@@ -28,18 +28,11 @@ func requireAccessoryPolicy(current: () -> NSApplication.ActivationPolicy,
     guard current() == .accessory else { throw Failure("console_unavailable") }
 }
 
-@MainActor
-func launch(path: String, desktop: Bool, store: any TrustedKeyStore, testConsent: ConsentProvider? = nil) throws -> Never {
-    let state = try StateDirectory(path)
-    // Serialize bootstrap consumption and socket ownership on the pinned directory inode.
-    guard flock(state.fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("state_directory_busy") }
-    let (host, key) = try state.consumeBootstrap()
-    let handshake = Handshake(key: key, host: host.pid)
-    let admission = Admission()
+func stopSignals(for admission: Admission) -> [any DispatchSourceSignal] {
     signal(SIGUSR1, SIG_IGN)
     signal(SIGTERM, SIG_IGN)
     signal(SIGINT, SIG_IGN)
-    let signals = [SIGUSR1, SIGTERM, SIGINT].map { name in
+    return [SIGUSR1, SIGTERM, SIGINT].map { name in
         let source = DispatchSource.makeSignalSource(signal: name, queue: DispatchQueue.global(qos: .userInitiated))
         source.setEventHandler { @Sendable in
             if name == SIGUSR1 { admission.terminate("local_stop") }
@@ -48,6 +41,17 @@ func launch(path: String, desktop: Bool, store: any TrustedKeyStore, testConsent
         source.resume()
         return source
     }
+}
+
+@MainActor
+func launch(path: String, desktop: Bool, store: any TrustedKeyStore, testConsent: ConsentProvider? = nil) throws -> Never {
+    let state = try StateDirectory(path)
+    // Serialize bootstrap consumption and socket ownership on the pinned directory inode.
+    guard flock(state.fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("state_directory_busy") }
+    let (host, key) = try state.consumeBootstrap()
+    let handshake = Handshake(key: key, host: host.pid)
+    let admission = Admission()
+    let signals = stopSignals(for: admission)
 
     let app = desktop ? NSApplication.shared : nil
     let session: DesktopSession?

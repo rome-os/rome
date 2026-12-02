@@ -282,15 +282,7 @@ final class Counter: @unchecked Sendable {
         await updater.attach(backend: backend, instanceID: "i1")
         #expect(!updater.blocking)
         #expect(updater.offered == "1.1.198")
-        #expect(updater.showsBanner)
-
-        updater.openPage()
-        #expect(updater.blocking)
-        #expect(updater.canClose)
-        #expect(!updater.showsBanner)
-        updater.closePage()
-        #expect(!updater.blocking)
-        #expect(updater.showsBanner)
+        #expect(updater.pageVariant == nil)
     }
 
     /// Settings shows the domain and the release the instance runs, once
@@ -318,35 +310,8 @@ final class Counter: @unchecked Sendable {
         #expect(updater.belowMinimum)
         #expect(!updater.canClose)
         #expect(updater.offered == nil)
-        #expect(!updater.showsBanner)
         updater.closePage()
         #expect(updater.blocking)
-    }
-
-    @Test func aClosedBannerStaysClosedForThatRelease() async {
-        let store = defaults()
-        let backend = FakeBackend()
-        backend.check = .success(UpgradeCheck(current: .init(version: "1.1.196"), latest: .init(version: "1.1.197"), upgradeAvailable: true))
-        let first = updater(store)
-        await first.attach(backend: backend, instanceID: "i1")
-        first.dismissBanner()
-        #expect(!first.showsBanner)
-        // The drawer's line stays while the instance is behind.
-        #expect(first.offered == "1.1.197")
-
-        // Next launch: still closed for this release, not for another instance.
-        let again = updater(store)
-        await again.attach(backend: backend, instanceID: "i1")
-        #expect(!again.showsBanner)
-        let other = updater(store)
-        await other.attach(backend: backend, instanceID: "i2")
-        #expect(other.showsBanner)
-
-        // A newer release shows it once more.
-        backend.check = .success(UpgradeCheck(current: .init(version: "1.1.196"), latest: .init(version: "1.1.198"), upgradeAvailable: true))
-        let newer = updater(store)
-        await newer.attach(backend: backend, instanceID: "i1")
-        #expect(newer.showsBanner)
     }
 
     @Test func aFailedOfferedUpdateCanBeClosed() async {
@@ -355,7 +320,6 @@ final class Counter: @unchecked Sendable {
         backend.startResults = [.failure(APIError.server(status: 503, message: "pantheon_unreachable"))]
         let updater = updater(defaults())
         await updater.attach(backend: backend, instanceID: "i1")
-        updater.openPage()
         await updater.updateNow()
         guard case .failed = updater.state else { Issue.record("not failed"); return }
         #expect(updater.blocking)
@@ -377,9 +341,7 @@ final class Counter: @unchecked Sendable {
         #expect(visitorSpace.isVisitor)
         let updater = updater(defaults())
         await updater.attach(backend: visitorSpace.backend, instanceID: "i1")
-        #expect(updater.offered == "1.1.197" && updater.showsBanner)
-        updater.openPage()
-        #expect(updater.blocking && updater.canClose)
+        #expect(updater.offered == "1.1.197")
         await updater.updateNow()
         if case .updating(let target, _) = updater.state {
             #expect(target == "1.1.197")
