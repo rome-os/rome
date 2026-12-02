@@ -548,30 +548,26 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
       <nav
         className={`flex shrink-0 flex-col gap-[var(--row-gap)] pb-2 ${labelled ? "items-stretch px-2 pt-2" : "items-center px-3"}`}
       >
+        {/* No tooltip: a magnifier needs no gloss. */}
         {onSearch ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={onSearch}
-                aria-label={t("recentChats.search")}
-                className={`${labelled ? "rome-sidebar-link relative flex h-[var(--row-h)] w-full min-w-0 items-center gap-[var(--row-icon-gap)] rounded-full bg-surface-muted px-[var(--row-px)] text-left text-ui font-normal transition outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:outline-ring/50 hover:bg-surface-hover" : `${tileClass} ${IDLE_CLASS}`} mb-[var(--row-py-md)] text-muted-foreground hover:text-foreground`}
-              >
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden>
-                  <Search className="h-4 w-4 shrink-0" />
+          <button
+            type="button"
+            onClick={onSearch}
+            aria-label={t("recentChats.search")}
+            className={`${labelled ? "rome-sidebar-link relative flex h-[var(--row-h)] w-full min-w-0 items-center gap-[var(--row-icon-gap)] rounded-full bg-surface-muted px-[var(--row-px)] text-left text-ui font-normal transition outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:outline-ring/50 hover:bg-surface-hover" : `${tileClass} ${IDLE_CLASS}`} mb-[var(--row-py-md)] text-muted-foreground hover:text-foreground`}
+          >
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden>
+              <Search className="h-4 w-4 shrink-0" />
+            </span>
+            {labelled ? (
+              <>
+                <RailLabel>{t("sidebar.search")}</RailLabel>
+                <span className="flex shrink-0 border-l border-border pl-3 max-md:hidden">
+                  <Kbd variant="ghost">{chatSearchShortcutForPlatform()}</Kbd>
                 </span>
-                {labelled ? (
-                  <>
-                    <RailLabel>{t("sidebar.search")}</RailLabel>
-                    <span className="flex shrink-0 border-l border-border pl-3 max-md:hidden">
-                      <Kbd variant="ghost">{chatSearchShortcutForPlatform()}</Kbd>
-                    </span>
-                  </>
-                ) : null}
-              </button>
-            </TooltipTrigger>
-            {tip(t("recentChats.searchShortcut", { shortcut: chatSearchShortcutForPlatform() }))}
-          </Tooltip>
+              </>
+            ) : null}
+          </button>
         ) : null}
         {sections.map((section, index) => (
           <Fragment key={section.id}>

@@ -88,12 +88,13 @@ export function DraftWorkingFolders({
             }
           >
             {folder.kind === "device" ? (
-              // One flex line, so the tag centers on the name instead of riding its baseline.
-              <span className="inline-flex items-center gap-2 align-top">
-                {name}
+              // One flex line: the tag centers on the name, and a long name
+              // truncates before the tag does.
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate">{name}</span>
                 <span
                   data-device-tag
-                  className="inline-flex items-center gap-1 rounded-4 bg-muted px-1 leading-4 text-subtle-foreground"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-4 bg-muted px-1 leading-4 text-subtle-foreground"
                 >
                   <Laptop className="size-3" aria-hidden />
                   {folder.deviceName}
