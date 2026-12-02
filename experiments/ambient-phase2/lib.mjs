@@ -42,9 +42,11 @@ export const EXPECTED = JSON.parse(readFileSync(join(HERE, "expected.json"), "ut
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function call(base, path, body) {
-  const r = await fetch(`${base}${path}`, body === undefined ? {} : {
+  // No keep-alive: a reused socket the server closed while the runner waited
+  // fails the call.
+  const r = await fetch(`${base}${path}`, body === undefined ? { headers: { connection: "close" } } : {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", connection: "close" },
     body: JSON.stringify(body),
   });
   const text = await r.text();

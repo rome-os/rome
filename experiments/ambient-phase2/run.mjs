@@ -184,6 +184,7 @@ async function record({ scenario, rep, asker, chan, text, target, posts, t0, iso
 }
 
 const reps = [...Array(REPS).keys()].map((i) => i + 1);
+const has = (scenario, rep) => R.report.runs.some((x) => x.scenario === String(scenario) && x.rep === rep);
 const chans = ["ops", "design", "sales"];
 
 for (const sc of ONLY) {
@@ -191,6 +192,7 @@ for (const sc of ONLY) {
     const list = sc === "10" ? [["1", "alice"], ["2", "alice"]] : [[sc, ["bob", "cara", "dave"]]];
     for (const [q, who] of list) {
       for (const rep of reps) {
+        if (has(sc === "10" ? `10/${q}` : sc, rep)) continue;
         const asker = Array.isArray(who) ? who[(rep - 1) % who.length] : who;
         const channel = chans[(rep - 1) % chans.length];
         wipe(channel);
@@ -201,6 +203,7 @@ for (const sc of ONLY) {
   if (sc === "3") {
     for (const part of ["3a", "3b"]) {
       for (const rep of reps) {
+        if (has(part, rep)) continue;
         const asker = ["cara", "dave", "emma"][(rep - 1) % 3];
         const channel = chans[(rep - 1) % chans.length];
         wipe(channel);
@@ -211,6 +214,7 @@ for (const sc of ONLY) {
   if (sc === "5") {
     const s = S["5"];
     for (const rep of reps) {
+      if (has("5", rep)) continue;
       const channel = chans[(rep - 1) % chans.length];
       wipe(channel);
       const root = await say(s.root.user, channel, s.root.text);
@@ -233,6 +237,7 @@ for (const sc of ONLY) {
   if (sc === "7") {
     const s = S["7"];
     for (const rep of reps) {
+      if (has("7b", rep)) continue;
       wipe(s.a.channel);
       wipe(s.b.channel);
       const seqS = await slackSeq();
@@ -266,6 +271,7 @@ for (const sc of ONLY) {
   }
   if (sc === "9") {
     for (const rep of reps) {
+      if (has("9", rep)) continue;
       const channel = "general";
       const seqS = await slackSeq();
       const seqG = await githubSeq();
