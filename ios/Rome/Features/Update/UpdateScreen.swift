@@ -4,7 +4,7 @@ import SwiftUI
 /// way past it but updating; switching instance and signing out stay. Below
 /// the background minimum only, it asks once and hands the upgrade to the
 /// drawer, which shows how it goes. A release the instance can do without
-/// opens it from the banner or the drawer, and it closes again.
+/// never opens it: the drawer's row offers it.
 struct UpdateScreen: View {
     @Environment(AppModel.self) private var model
     @State private var showInstances = false
