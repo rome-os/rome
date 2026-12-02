@@ -153,7 +153,11 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
     saving: boolean;
     error: string | null;
   } | null>(null);
-  const browsedFolder = browse?.folder ? `${browse.device.id}:${browse.folder.path}` : null;
+  const browsedFolder =
+    menuOpen && browse?.folder ? `${browse.device.id}:${browse.folder.path}` : null;
+  // The folder on screen, for a create that answers after the guardian moved on.
+  const browsedFolderRef = useRef(browsedFolder);
+  browsedFolderRef.current = browsedFolder;
   // Another folder, or the menu closing, drops a half-typed name.
   useEffect(() => {
     if (!menuOpen || browsedFolder) setNewFolder(null);
@@ -161,13 +165,18 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
   const createFolder = async () => {
     const name = newFolder?.name.trim();
     if (!browse?.folder || !newFolder || !name || newFolder.saving) return;
+    const from = browsedFolderRef.current;
     setNewFolder({ ...newFolder, saving: true, error: null });
     try {
       const path = await createDeviceFolder(browse.device.id, browse.folder.path, name);
+      // Gone elsewhere meanwhile: the folder exists, but the menu stays where it is.
+      if (browsedFolderRef.current !== from) return;
       // Opening the new folder replaces the form: it is the one to use next.
+      setNewFolder(null);
       setSearchQuery("");
       void browser.open(browse.device, path);
     } catch (error) {
+      if (browsedFolderRef.current !== from) return;
       const code = error instanceof ChatApiError ? error.message : "";
       setNewFolder((current) =>
         current

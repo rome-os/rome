@@ -43,12 +43,7 @@ export function DraftWorkingFolders({
   const [search, setSearch] = useState("");
   const creator = useProjectCreator({
     menuOpen: pickerOpen,
-    onCreated: (project) => {
-      const folder: WorkingFolder = { kind: "project", path: project.name };
-      if (!folders.some((other) => sameFolder(other, folder))) onChange([...folders, folder]);
-      setPickerOpen(false);
-      setSearch("");
-    },
+    onCreated: (project) => add({ kind: "project", path: project.name }),
   });
   const data = locations.query.data;
   const projects = data?.projects.projects ?? [];

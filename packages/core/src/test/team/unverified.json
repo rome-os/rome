@@ -167,6 +167,7 @@
     "POST /api/connections/discord-app/install-link",
     "POST /api/conversation-settings/reset",
     "POST /api/desktop/navigate-chatgpt",
+    "POST /api/devices/:deviceId/folders",
     "POST /api/favors/action-requests/:id/decline",
     "POST /api/favors/action-requests/:id/pay",
     "POST /api/feedback",
