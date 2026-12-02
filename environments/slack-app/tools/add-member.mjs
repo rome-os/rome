@@ -89,7 +89,7 @@ const { authorizeUrl } = await start.json();
 let landed = await follow(authorizeUrl);
 if (new URL(landed.url).origin !== new URL(instance).origin) {
   const html = await landed.response.text();
-  const form = html.match(/<form[^>]*action="\/api\/oauth2\/authorize"[^>]*>([\s\S]*?)<\/form>/);
+  const form = html.match(/<form[^>]*action="(\/api\/(?:oauth2|instance)\/authorize)"[^>]*>([\s\S]*?)<\/form>/);
   if (!form) {
     fail("consent form", {
       status: landed.response.status,
@@ -98,12 +98,12 @@ if (new URL(landed.url).origin !== new URL(instance).origin) {
     });
   }
   const fields = new URLSearchParams();
-  for (const input of form[1].matchAll(/<input[^>]*>/g)) {
+  for (const input of form[2].matchAll(/<input[^>]*>/g)) {
     const name = input[0].match(/name="([^"]*)"/)?.[1];
     const value = input[0].match(/value="([^"]*)"/)?.[1] ?? "";
     if (name && /type="hidden"/.test(input[0])) fields.append(name, decode(value));
   }
-  const approve = await request(`${cloud}/api/oauth2/authorize`, {
+  const approve = await request(`${cloud}${form[1]}`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", origin: cloud },
     body: fields,

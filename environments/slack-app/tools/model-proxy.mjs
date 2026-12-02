@@ -103,6 +103,8 @@ createServer(async (req, res) => {
             // tells the Concierge, the main agent and a title request apart.
             system: systemHead(json.system),
             messages: Array.isArray(json.messages) ? json.messages.length : null,
+            tools_offered: Array.isArray(json.tools) ? json.tools.length : 0,
+            bash: Array.isArray(json.tools) && json.tools.some((t) => t?.name === "Bash"),
             // What the request ended with (the user's words or the tool
             // results), so a reader sees what the agent was answering.
             last_input: lastInput(json.messages),
@@ -207,7 +209,10 @@ function lastInput(messages) {
 
 function systemHead(system) {
   const text = Array.isArray(system)
-    ? system.map((b) => (typeof b?.text === "string" ? b.text : "")).join(" ")
+    ? system
+        .map((b) => (typeof b?.text === "string" ? b.text : ""))
+        .filter((t) => !t.startsWith("x-anthropic-billing-header"))
+        .join(" ")
     : typeof system === "string"
       ? system
       : "";
