@@ -305,6 +305,24 @@ describe("the store's limits", () => {
 });
 
 describe("writes that fail or come late", () => {
+  it("saves the rest of a draft when one of its files cannot be read", async () => {
+    const unreadable = new File(["x"], "gone.txt");
+    unreadable.arrayBuffer = () => Promise.reject(new Error("changed on disk"));
+    save("chat-a", { text: "the words", uploads: [{ id: "u1", file: unreadable }] });
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toMatchObject({ text: "the words", uploads: [] });
+  });
+
+  it("lays edits made during a slow first read over what it finds", async () => {
+    save("chat-a", { text: "stored words", reply });
+
+    await reloadChatDraftsForTests(() => save("chat-a", { text: "typed while it read" }));
+
+    expect(loadChatDraft("chat-a")).toMatchObject({ text: "typed while it read", reply });
+  });
+
   it("writes a file again with the next save when its first write failed", async () => {
     rs.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
       throw new Error("quota");
@@ -357,6 +375,64 @@ describe("writes that fail or come late", () => {
 });
 
 describe("drafts in another tab", () => {
+  async function otherTabSets(text: string) {
+    const opened = await new Promise<IDBDatabase>((resolve) => {
+      const req = indexedDB.open("rome-chat-drafts");
+      req.onsuccess = () => resolve(req.result);
+    });
+    await new Promise<void>((resolve) => {
+      const store = opened.transaction("drafts", "readwrite").objectStore("drafts");
+      const get = store.get("chat-a");
+      get.onsuccess = () => {
+        store.put({ ...get.result, text });
+        store.transaction.oncomplete = () => resolve();
+      };
+    });
+    opened.close();
+    const other = new BroadcastChannel("rome-chat-drafts");
+    other.postMessage({ keys: ["chat-a"] });
+    other.close();
+  }
+
+  /** Runs `during` once, as this tab reads the other tab's change. */
+  function whileRefreshReads(during: () => void) {
+    const get = IDBObjectStore.prototype.get;
+    rs.spyOn(IDBObjectStore.prototype, "get").mockImplementationOnce(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["get"]>
+    ) {
+      during();
+      return get.apply(this, args);
+    });
+  }
+
+  it("does not bring a draft back when a logout lands while reading the other tab's change", async () => {
+    save("chat-a", { text: "first" });
+    await reloadChatDraftsForTests();
+    whileRefreshReads(() => {
+      invalidateChatDrafts();
+      clearAllChatDrafts();
+    });
+
+    await otherTabSets("the old account's");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await settleChatDraftWritesForTests();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("keeps an edit made here while reading the other tab's change", async () => {
+    save("chat-a", { text: "first" });
+    await reloadChatDraftsForTests();
+    whileRefreshReads(() => save("chat-a", { text: "newer here" }));
+
+    await otherTabSets("older there");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await settleChatDraftWritesForTests();
+
+    expect(loadChatDraft("chat-a")?.text).toBe("newer here");
+  });
+
   it("take the other tab's change and keep the files this tab holds", async () => {
     save("chat-a", { text: "first", uploads: [{ id: "u1", file: new File(["x"], "plan.txt") }] });
     await reloadChatDraftsForTests();

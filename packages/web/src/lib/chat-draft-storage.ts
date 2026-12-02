@@ -201,6 +201,12 @@ let memoryEpoch = currentAuthEpoch();
 const storedFiles = new Map<string, { draft: string; size: number }>();
 let loading: Promise<void> | null = null;
 let loaded = false;
+// Counts this tab's edits to each draft, so another tab's change read
+// meanwhile never replaces a newer one made here.
+const edits = new Map<string, number>();
+// The fields each draft was given before the first read finished, laid over
+// what the read finds.
+const editedBeforeLoad = new Map<string, Partial<ChatDraft>>();
 // Drafts removed before the first read, which it must not bring back.
 let removedBeforeLoad: Set<string> | "all" = new Set();
 let db: Promise<IDBDatabase | null> | null = null;
@@ -384,18 +390,27 @@ function persist(key: string) {
   for (const upload of add) storedFiles.set(upload.id, { draft: key, size: upload.file.size });
   enqueue(
     async (opened) => {
-      const files = await Promise.all(
-        add.map(
-          async ({ id, file }): Promise<FileRow> => ({
-            id,
-            draft: key,
-            name: file.name,
-            type: file.type,
-            lastModified: file.lastModified,
-            data: await file.arrayBuffer(),
-          }),
-        ),
+      const read = await Promise.all(
+        add.map(async ({ id, file }): Promise<FileRow | null> => {
+          try {
+            const data = await file.arrayBuffer();
+            return {
+              id,
+              draft: key,
+              name: file.name,
+              type: file.type,
+              lastModified: file.lastModified,
+              data,
+            };
+          } catch {
+            // Unreadable, as when it changed on disk: this file stays for the
+            // page only, and the rest of the draft still saves.
+            if (storedFiles.get(id)?.draft === key) storedFiles.delete(id);
+            return null;
+          }
+        }),
       );
+      const files = read.filter((file): file is FileRow => file !== null);
       const tx = opened.transaction([DRAFTS, FILES], "readwrite");
       tx.objectStore(DRAFTS).put(row);
       for (const id of drop) tx.objectStore(FILES).delete(id);
@@ -430,6 +445,8 @@ export function saveChatDraft(key: string, patch: Partial<ChatDraft>, authEpoch:
     (field) => patch[field] !== undefined && patch[field] !== current[field],
   );
   if (!changed) return;
+  edits.set(key, (edits.get(key) ?? 0) + 1);
+  if (!loaded) editedBeforeLoad.set(key, { ...editedBeforeLoad.get(key), ...patch });
   const next = { ...current };
   for (const field of Object.keys(patch) as (keyof ChatDraft)[]) {
     if (patch[field] !== undefined) Object.assign(next, { [field]: patch[field] });
@@ -670,6 +687,7 @@ async function refresh(keys: string[] | "all") {
   if (!loaded || !checkEpoch() || memoryEpoch === null) return;
   const epoch = memoryEpoch;
   const changed = keys === "all" ? [...drafts.keys()] : keys;
+  const editsBefore = new Map(changed.map((key) => [key, edits.get(key) ?? 0]));
   const opened = await openDb();
   if (!opened) return;
   const tx = opened.transaction([DRAFTS, FILES], "readonly");
@@ -694,7 +712,11 @@ async function refresh(keys: string[] | "all") {
       return { key, row, reuse, fileRows };
     }),
   );
+  // A logout while it read: what it read is the old account's.
+  if (!checkEpoch() || memoryEpoch !== epoch) return;
   for (const { key, row, reuse, fileRows } of read) {
+    // Edited here meanwhile: this tab's write is newer and still to land.
+    if ((edits.get(key) ?? 0) !== editsBefore.get(key)) continue;
     for (const [id, file] of storedFiles) if (file.draft === key) storedFiles.delete(id);
     const entry = row ? rowEntry(row, parseFiles(fileRows), epoch, reuse) : null;
     if (entry) drafts.set(key, entry);
@@ -736,8 +758,14 @@ export function loadChatDrafts(): Promise<void> {
     const removed = removedBeforeLoad === "all" ? null : removedBeforeLoad;
     const legacy = removed ? readLegacy(epoch) : new Map<string, ChatDraft>();
     for (const [key, entry] of stored) {
-      if (!drafts.has(key) && !removed?.has(key)) drafts.set(key, entry);
+      if (removed?.has(key)) continue;
+      const edited = editedBeforeLoad.get(key);
+      // Fields edited while the read ran win; the rest come from the read.
+      if (!drafts.has(key)) drafts.set(key, entry);
+      else if (edited)
+        drafts.set(key, { draft: { ...entry.draft, ...edited }, updatedAt: Date.now() });
     }
+    editedBeforeLoad.clear();
     for (const [key, draft] of legacy) {
       if (!drafts.has(key) && !removed?.has(key)) drafts.set(key, { draft, updatedAt: Date.now() });
     }
@@ -769,10 +797,11 @@ export function forgetChatDraftsForTests() {
 }
 
 /** Reads the drafts again, waiting for the whole read, as a reload would. */
-export async function reloadChatDraftsForTests() {
+export async function reloadChatDraftsForTests(whileReading?: () => void) {
   await writes;
   forgetChatDraftsForTests();
   void loadChatDrafts();
+  whileReading?.();
   await loading;
   await writes;
 }
