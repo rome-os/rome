@@ -1,7 +1,7 @@
 // Concierge's session tools: `say` is its only way to speak, the `chat_*`
 // tools run its task chats (a task is its task chat) and read its other
 // Concierge chats, `topic_start` starts a topic chat and `topic_update`
-// changes its settings, `react` puts an emoji on a guardian message,
+// changes a chat's settings, `react` puts an emoji on a guardian message,
 // `connect_card` shows a card that connects a service,
 // `show_card` shows a card the Concierge composes itself, and `card_forward`
 // and `answer_forward` pass on a task chat's card and answer as they are.
@@ -1788,15 +1788,15 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a topic chat's settings, the same ones its Settings dialog shows: name renames it; addWorkingFolders and removeWorkingFolders change its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices. " +
-        "Only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the topic's <working_folders> header lists it. " +
+        "Change a chat's settings: addWorkingFolders and removeWorkingFolders change its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices; name renames a topic chat, and the main chat keeps its name. " +
+        "Only when the guardian asks, such as 'add ~/code/rome on my Mac to this chat'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the chat's <working_folders> header lists it. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
         type: "object",
         properties: {
           chatId: {
             type: "string",
-            description: "The topic chat. Defaults to the chat you are in.",
+            description: "The chat. Defaults to the chat you are in.",
           },
           name: { type: "string", description: "A short name for the chat, shown in the sidebar." },
           addWorkingFolders: {
@@ -1817,10 +1817,8 @@ export async function buildConciergeTools(
           const { chatId: here } = currentTurn();
           const chatId = optionalString(args, "chatId") ?? here;
           const owner = await ownerHere();
-          if (!(await service.topicChatSettings(chatId, owner))) {
-            throw new Error(
-              `No topic chat ${chatId} of yours. The main chat has no settings here; chat_list lists your topic chats.`,
-            );
+          if (!(await service.conciergeChatSettings(chatId, owner))) {
+            throw new Error(`No chat ${chatId} of yours. chat_list lists your topic chats.`);
           }
           if (
             args.name === undefined &&
@@ -1829,7 +1827,7 @@ export async function buildConciergeTools(
           ) {
             throw new Error("Pass name, addWorkingFolders or removeWorkingFolders.");
           }
-          const settings = await service.updateTopicChatSettings(chatId, owner, {
+          const settings = await service.updateConciergeChatSettings(chatId, owner, {
             name: args.name,
             addWorkingFolders: args.addWorkingFolders,
             removeWorkingFolders: args.removeWorkingFolders,

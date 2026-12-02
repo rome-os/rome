@@ -12,7 +12,6 @@ import type {
 } from "@rome-os/rome-web-components/news-item/schema";
 import type { ChatComposerHandle } from "@/components/chat/ChatComposer";
 import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState";
-import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
 import { getSession } from "@/lib/chat-api";
 import {
   clearUnchangedChatDraft,
@@ -37,6 +36,7 @@ import {
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import type { AgentMention } from "@/lib/chat-types";
 import type { WorkingFolder } from "@rome/api-types/concierge";
+import { folderInput, folderKey, type ChatFoldersControl } from "@/hooks/use-chat-folders";
 import { readStored, writeStored } from "@/lib/stored-preference";
 
 /** A draft that picked no working folders, one array so callbacks built on it stay stable. */
@@ -163,6 +163,20 @@ export function ChatComponent({
   );
   // While the first send starts the chat, the folders it sends are fixed.
   const [startingTopic, setStartingTopic] = useState(false);
+  const draftFolderControl = useMemo<ChatFoldersControl>(
+    () => ({
+      folders: draftFolders,
+      add: (folder) => {
+        if (!draftFolders.some((other) => folderKey(other) === folderKey(folder))) {
+          pickFolders([...draftFolders, folder]);
+        }
+      },
+      remove: (folder) =>
+        pickFolders(draftFolders.filter((other) => folderKey(other) !== folderKey(folder))),
+      disabled: startingTopic,
+    }),
+    [draftFolders, pickFolders, startingTopic],
+  );
   const surfaceKey = !sessionId || sessionId === createdSessionId ? `draft-${draftKey}` : sessionId;
   // Queued before the host's own update, so the render that receives the new
   // sessionId already knows this surface created it and keeps the key.
@@ -326,13 +340,7 @@ export function ChatComponent({
     setStartingTopic(true);
     const handed = loadChatDraft(NEW_TOPIC_DRAFT);
     try {
-      const chat = await startConciergeTopicChat(
-        draftFolders.map((folder) =>
-          folder.kind === "project"
-            ? { kind: "project", path: folder.path }
-            : { kind: "device", deviceId: folder.deviceId, path: folder.path },
-        ),
-      );
+      const chat = await startConciergeTopicChat(draftFolders.map(folderInput));
       // The chat holds what the draft held. A part changed while the chat was
       // made, as by a newer topic draft, stays.
       if (handed) clearUnchangedChatDraft(NEW_TOPIC_DRAFT, handed);
@@ -376,15 +384,7 @@ export function ChatComponent({
         conciergeMainChatId={concierge.chatId ?? CONCIERGE_CHAT_ID}
         conciergeName={conciergeName}
         startSession={topicDraft ? startTopicChat : undefined}
-        draftFolders={
-          topicDraft ? (
-            <DraftWorkingFolders
-              folders={draftFolders}
-              disabled={startingTopic}
-              onChange={pickFolders}
-            />
-          ) : undefined
-        }
+        draftFolders={topicDraft ? draftFolderControl : undefined}
         draftGreeting={
           topicDraft ? (
             <DraftGreeting guardianName={guardianName} headline={t("empty.topicHeadline")} />

@@ -166,7 +166,7 @@ function pageOf(rows: Row[], place: Place, end: number, limit: number): MessageP
 const LOCAL_NOW = "Fri 20/11/2026 09:30 (Europe/Berlin)";
 
 /** The lines that open every Concierge turn's input in the main chat. */
-const MAIN_LINE = `<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian"/>\n<now>${LOCAL_NOW}</now>\n\n`;
+const MAIN_LINE = `<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian"/>\n<working_folders chat="concierge"/>\n<now>${LOCAL_NOW}</now>\n\n`;
 
 /** What the Concierge has already said in its running turn, unless a test says it has not. */
 const ACKNOWLEDGEMENT: Row = {
@@ -2596,14 +2596,33 @@ describe("Concierge tools", () => {
       );
     });
 
-    it("a topic chat with no working folders says so, and the main chat has no list", async () => {
+    it("a chat with no working folders says so, the main chat as a topic chat", async () => {
       const s = setup();
       expect(
         await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false }),
       ).toContain('<working_folders chat="topic-1"/>');
       expect(
         await s.service.turnHeader({ id: CONCIERGE_CHAT, name: "Concierge", main: true }),
-      ).not.toContain("working_folders");
+      ).toContain(`<working_folders chat="${CONCIERGE_CHAT}"/>`);
+    });
+
+    it("topic_update changes the main chat's working folders, and its next turn lists them, but not its name", async () => {
+      const s = setup();
+      const added = await s.tool("topic_update", {
+        addWorkingFolders: [{ kind: "project", path: "rome-oss" }],
+      });
+      expect(added.isError).toBeFalsy();
+      expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(
+        CONCIERGE_CHAT,
+        [{ kind: "project", path: "rome-oss" }],
+        [],
+      );
+      expect(
+        await s.service.turnHeader({ id: CONCIERGE_CHAT, name: "Concierge", main: true }),
+      ).toContain('- Rome project "rome-oss": chat_start project="rome-oss"');
+      const renamed = await s.tool("topic_update", { name: "Other" });
+      expect(renamed.isError).toBe(true);
+      expect(renamed.content[0].text).toContain("The main chat keeps its name");
     });
 
     it("topic_update adds and removes folders and keeps the rest, even ones it never saw", async () => {
@@ -2677,7 +2696,7 @@ describe("Concierge tools", () => {
         path: "/Users/ray/code/rome",
       };
       s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), workingFolders: [kept] });
-      await s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+      await s.service.updateConciergeChatSettings(TOPIC_CHAT, "guardian", {
         workingFolders: [
           { kind: "project", path: "rome-oss" },
           { kind: "device", deviceId: "mac-1", path: kept.path },
@@ -2698,14 +2717,14 @@ describe("Concierge tools", () => {
         workingFolders: [{ kind: "project", path: "rome-oss" }],
       });
       await expect(
-        s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+        s.service.updateConciergeChatSettings(TOPIC_CHAT, "guardian", {
           workingFolders: [],
           expectedWorkingFolders: [],
         }),
       ).rejects.toMatchObject({ code: "conflict" });
       expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
       await expect(
-        s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+        s.service.updateConciergeChatSettings(TOPIC_CHAT, "guardian", {
           workingFolders: [],
           expectedWorkingFolders: [{ kind: "project", path: "rome-oss" }],
         }),
@@ -2731,7 +2750,7 @@ describe("Concierge tools", () => {
         listDevices: async () => ({ devices: [mac] }),
       };
       await expect(
-        s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+        s.service.updateConciergeChatSettings(TOPIC_CHAT, "guardian", {
           name: "Renamed",
           workingFolders: [site, { kind: "device", deviceId: "mac-1", path: "/code/x" }],
           expectedWorkingFolders: [site],
@@ -2744,11 +2763,11 @@ describe("Concierge tools", () => {
       expect(s.sessions.get(TOPIC_CHAT)?.name).toBe("Calendar");
     });
 
-    it("topic_update refuses the main chat, an unknown project and an archived topic chat", async () => {
+    it("topic_update refuses another's chat, an unknown project and an archived topic chat", async () => {
       const s = setup();
-      const main = await s.tool("topic_update", { name: "Other" });
-      expect(main.isError).toBe(true);
-      expect(main.content[0].text).toContain("The main chat has no settings here");
+      const other = await s.tool("topic_update", { chatId: "nope", name: "Other" });
+      expect(other.isError).toBe(true);
+      expect(other.content[0].text).toContain("No chat nope of yours");
       s.turnIn(TOPIC_CHAT);
       const unknown = await s.tool("topic_update", {
         addWorkingFolders: [{ kind: "project", path: "nowhere" }],
@@ -5254,10 +5273,10 @@ describe("Concierge chat", () => {
       owners,
     } as unknown as ConciergeDeps);
     expect(await service.turnHeader({ id: annMain, name: "Concierge", main: true })).toBe(
-      `<concierge_chat id="${annMain}" name="Concierge" main="true"/>\n<concierge_owner role="visitor" email="ann@example.com"/>`,
+      `<concierge_chat id="${annMain}" name="Concierge" main="true"/>\n<concierge_owner role="visitor" email="ann@example.com"/>\n<working_folders chat="${annMain}"/>`,
     );
     expect(await service.turnHeader({ id: "concierge", name: "Concierge", main: true })).toBe(
-      '<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian" name="Eric"/>',
+      '<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian" name="Eric"/>\n<working_folders chat="concierge"/>',
     );
     // The weekday and date are the chat owner's own, not the container's UTC
     // day: the guardian's zone, or a dashboard admin's own once reported.

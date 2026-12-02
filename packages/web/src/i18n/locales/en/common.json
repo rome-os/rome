@@ -88,7 +88,6 @@
     "archive": "Archive",
     "unarchive": "Unarchive chat",
     "rename": "Rename",
-    "topicSettings": "Settings",
     "pin": "Pin",
     "unpin": "Unpin",
     "pinFailed": "Couldn't change the pin.",

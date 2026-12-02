@@ -14,9 +14,6 @@ export interface ComposerChipProps extends Omit<ComponentPropsWithoutRef<"span">
   mono?: boolean;
   onRemove?: () => void;
   removeLabel?: string;
-  // Show the remove button only while the pointer is over the chip or the
-  // button has keyboard focus. Touch screens, which have no hover, always show it.
-  removeOnHover?: boolean;
 }
 
 // Geometry shared by the chip's remove button and the upload ring: one 20px
@@ -78,7 +75,7 @@ export function UploadRing({
 }
 
 export const ComposerChip = forwardRef<HTMLSpanElement, ComposerChipProps>(function ComposerChip(
-  { icon, prefix, children, mono, onRemove, removeLabel, removeOnHover, className, ...rest },
+  { icon, prefix, children, mono, onRemove, removeLabel, className, ...rest },
   ref,
 ) {
   return (
@@ -108,8 +105,6 @@ export const ComposerChip = forwardRef<HTMLSpanElement, ComposerChipProps>(funct
           className={cn(
             TRAILING_SLOT,
             "opacity-60 transition after:absolute after:-inset-1.5 hover:bg-foreground/10 hover:opacity-100",
-            removeOnHover &&
-              "touch-show opacity-0 group-hover/chip:opacity-60 hover:opacity-100 focus-visible:opacity-100",
           )}
         >
           <X className="size-3" strokeWidth={2.5} />

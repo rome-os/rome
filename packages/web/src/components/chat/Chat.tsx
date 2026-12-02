@@ -36,7 +36,6 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Settings2,
   Share2,
   Trash2,
 } from "lucide-react";
@@ -54,6 +53,7 @@ import { allowsVerticalScroll } from "@/lib/scroll-container";
 import { usePresentationMode } from "@/lib/presentation-mode";
 import { extractFilesFromDataTransfer } from "@/lib/clipboard-files";
 import { useFileDropArea } from "@/hooks/use-file-drop-area";
+import { useChatFolders, type ChatFoldersControl } from "@/hooks/use-chat-folders";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TraceDrawer, type TraceDrawerTarget } from "@/components/agent-trace/TraceDrawer";
 import { modelDisplayName } from "@/lib/model-display";
@@ -170,7 +170,6 @@ import {
 } from "./outputs/chat-outputs";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
-import { TopicChatSettingsDialog } from "@/components/concierge/TopicChatSettingsDialog";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
 import { type TurnPollOutcome, useTurnPoll } from "@/components/chat/use-turn-poll";
@@ -215,6 +214,7 @@ import {
   type PostTurnResult,
   pinSession,
   renameSession,
+  updateConciergeChatSettings,
   updateSessionModel,
 } from "@/lib/chat-api";
 import { emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
@@ -447,9 +447,9 @@ export interface ChatProps {
    * dashboard chat, as a Concierge topic chat does. Answers its id.
    */
   startSession?: () => Promise<string>;
-  /** A topic chat draft's working folders, shown with its suggestions until its first send. */
-  draftFolders?: ReactNode;
-  /** A topic chat draft's greeting, shown above its working folders until its first send. */
+  /** A topic chat draft's working folders, which its first send starts the chat with. */
+  draftFolders?: ChatFoldersControl;
+  /** A topic chat draft's greeting, shown until its first send. */
   draftGreeting?: ReactNode;
   /** Rendered in place of the transcript while the chat has no session. */
   emptyState?: ReactNode;
@@ -588,8 +588,6 @@ export function Chat({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   // The header's Rename asks for the new name in a dialog.
   const [renameOpen, setRenameOpen] = useState(false);
-  // A topic chat's Settings edit its name and working folders.
-  const [topicSettingsOpen, setTopicSettingsOpen] = useState(false);
   // Reactions live events changed since the messages loaded. A
   // reconnect reloads the messages, which then say how each stands.
   const [liveReactions, setLiveReactions] = useState<LiveReactions>(new Map());
@@ -2459,6 +2457,11 @@ export function Chat({
   }, [streamingSessionsRef, endSessionStream, loadMessages, t]);
 
   const displayedStreaming = isActiveSessionStreaming;
+  // An open Concierge chat's working folders; a topic chat draft holds its own.
+  const liveFolders = useChatFolders(
+    concierge && mainSessionId ? mainSessionId : null,
+    displayedStreaming,
+  );
 
   // The grouped speaker rows. Memoized so a streaming turn never rebuilds the
   // transcript. runningTurnId and isStreaming change only at turn boundaries,
@@ -2764,27 +2767,18 @@ export function Chat({
       : []),
   ];
   const actions: HeaderMenuItem[] = [
-    // A topic chat's name is one of its settings, which change once an
-    // archived one is unarchived.
+    // The main chat keeps its name, and an archived topic chat is renamed
+    // once it is unarchived.
     ...(isMainChat || (isTopicChat && isArchived)
       ? []
-      : isTopicChat
-        ? [
-            {
-              key: "settings",
-              icon: <Settings2 />,
-              label: t("recentChats.topicSettings", { ns: "common" }),
-              run: () => setTopicSettingsOpen(true),
-            },
-          ]
-        : [
-            {
-              key: "rename",
-              icon: <Pencil />,
-              label: t("recentChats.rename", { ns: "common" }),
-              run: () => setRenameOpen(true),
-            },
-          ]),
+      : [
+          {
+            key: "rename",
+            icon: <Pencil />,
+            label: t("recentChats.rename", { ns: "common" }),
+            run: () => setRenameOpen(true),
+          },
+        ]),
     // Only a topic chat is pinned, and an archived one shows no pin.
     ...(isTopicChat && mainSessionId && !isArchived
       ? [
@@ -2999,9 +2993,8 @@ export function Chat({
     <>
       <ConciergeEmptyState
         onStart={(prompt) => composerRef.current?.insertText(prompt)}
-        // Only the main chat offers suggestions; a topic chat's draft holds its folders there.
+        // Only the main chat offers suggestions.
         suggestions={isMainChat}
-        folders={mainSessionId ? undefined : draftFolders}
         greeting={mainSessionId ? undefined : draftGreeting}
       />
       {pinnedHint ? <div className="px-3 md:px-6">{pinnedHint}</div> : null}
@@ -3301,6 +3294,7 @@ export function Chat({
                             ? { value: chatModelValue, onChange: pickChatModel }
                             : undefined
                         }
+                        folders={mainSessionId ? liveFolders : draftFolders}
                       />
                     ) : (
                       <ChatComposer
@@ -3399,18 +3393,16 @@ export function Chat({
                 setRenameOpen(false);
                 const name = value.trim();
                 if (!name || name === sessionName?.trim()) return;
-                // The chat list and this header read the name again.
-                void renameSession(mainSessionId, name)
+                // The chat list and this header read the name again. A topic
+                // chat's name is one of its settings.
+                void (
+                  isTopicChat
+                    ? updateConciergeChatSettings(mainSessionId, { name })
+                    : renameSession(mainSessionId, name)
+                )
                   .catch(() => undefined)
                   .then(emitSessionsChanged);
               }}
-            />
-          ) : null}
-          {isTopicChat && mainSessionId ? (
-            <TopicChatSettingsDialog
-              open={topicSettingsOpen}
-              chatId={mainSessionId}
-              onClose={() => setTopicSettingsOpen(false)}
             />
           ) : null}
           {/* A topic chat asks, as the sidebar does, what becomes of its

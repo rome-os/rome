@@ -64,11 +64,7 @@
     },
     "messageDetails": "Message details",
     "chooseFolder": "Choose folder…",
-    "removeFolder": "Remove folder",
-    "folderThisMessage": "This message only",
-    "draftFolders": "Topic working folders",
-    "addWorkingFolder": "Add working folder",
-    "composerMenu": "Add files or change the model",
+    "composerMenu": "Add files, choose folders or change the model",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
     "empty": {
@@ -207,7 +203,9 @@
       "tasks": "Tasks",
       "outputs": "Outputs",
       "needsYouDot": "A task needs you"
-    }
+    },
+    "folderOnDevice": "{{folder}} · {{device}}",
+    "chatFolders": "Working folders: {{folders}}"
   },
   "reply": {
     "action": "Reply",
@@ -949,20 +947,5 @@
       "bodyNoDefault": "This chat follows your default from its next reply.",
       "cancel": "Cancel"
     }
-  },
-  "topicSettings": {
-    "title": "Topic settings",
-    "name": "Name",
-    "folders": "Working folders",
-    "noFolders": "No working folders yet.",
-    "addFolder": "Add folder",
-    "remove": "Remove {{folder}}",
-    "onDevice": "{{folder}} · {{device}}",
-    "pathOnDevice": "{{path}} on {{device}}",
-    "save": "Save",
-    "cancel": "Cancel",
-    "changedMeanwhile": "The working folders changed while this was open. Check them and save again.",
-    "loadFailed": "Couldn't load the settings.",
-    "nameRequired": "Enter a name."
   }
 }

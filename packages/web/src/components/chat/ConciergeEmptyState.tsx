@@ -10,20 +10,17 @@ const STARTERS = ["life", "work", "trip"] as const;
  * What a blank Concierge chat shows before its first message on the
  * composer's edge, right above it. The main chat offers three suggestions:
  * picking one puts its full message in the composer, unsent. A topic chat
- * offers none, and a new one's draft shows `folders`, its working folders,
- * there instead, under `greeting`. With a greeting, from `md` up it takes only
+ * offers none, and a new one's draft shows `greeting`. With a greeting, from `md` up it takes only
  * its own height, so Chat can center it with the composer
  * (`centerDraftComposer`). The welcome is the header's status capsule (see `Chat`).
  */
 export function ConciergeEmptyState({
   onStart,
   suggestions = true,
-  folders,
   greeting,
 }: {
   onStart: (prompt: string) => void;
   suggestions?: boolean;
-  folders?: ReactNode;
   greeting?: ReactNode;
 }) {
   const { t } = useTranslation("chat");
@@ -38,8 +35,6 @@ export function ConciergeEmptyState({
       {greeting != null ? (
         <div className="mx-auto w-full max-w-5xl px-3 pt-12 pb-10 md:pt-0">{greeting}</div>
       ) : null}
-      {/* The composer floor's geometry, so the row shares its left edge. */}
-      {folders ? <div className="mx-auto w-full max-w-5xl px-1 pb-4">{folders}</div> : null}
       {suggestions ? (
         <section
           role="region"

@@ -12,7 +12,7 @@ import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatRef,
   type MessageStatusEvent,
-  type TopicChatSettings,
+  type ConciergeChatSettings,
   type WorkingFolder,
 } from "@rome/api-types/concierge";
 import type { Account, AgentTurnFailure, BackendTurnParams } from "@rome-os/app-runtime";
@@ -138,14 +138,14 @@ export {
  *  task chat. */
 export const CONCIERGE_ACCOUNT: Account = { platform: DASHBOARD_PLATFORM, id: CONCIERGE_AGENT_ID };
 
-/** Why a topic chat's settings were not changed: `invalid` for a value the caller can fix. */
-export class TopicChatSettingsError extends Error {
+/** Why a Concierge chat's settings were not changed: `invalid` for a value the caller can fix. */
+export class ConciergeChatSettingsError extends Error {
   constructor(
     message: string,
     readonly code: "not_found" | "archived" | "invalid" | "conflict",
   ) {
     super(message);
-    this.name = "TopicChatSettingsError";
+    this.name = "ConciergeChatSettingsError";
   }
 }
 
@@ -588,46 +588,41 @@ export class ConciergeService {
     if (ownerKey === null) throw new Error(`No Concierge chat ${chat.id}`);
     const owner = await this.owners.profileOf(ownerKey);
     const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
-    // A topic chat's working folders, where its tasks can work: the main chat
-    // has none.
-    if (!chat.main) {
-      const stored = await this.deps.webchatRepo.getSession(chat.id);
-      lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
-    }
+    // The chat's working folders, where its tasks can work.
+    const stored = await this.deps.webchatRepo.getSession(chat.id);
+    lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
     return lines.join("\n");
   }
 
   /**
-   * Topic chat `chatId`'s settings, as its Settings dialog shows them, when
-   * it is `owner`'s; null for any other chat, the main chat included.
+   * Concierge chat `chatId`'s settings, its name and working folders, when
+   * it is `owner`'s; null for any other chat.
    */
-  async topicChatSettings(
+  async conciergeChatSettings(
     chatId: string,
     owner: ConciergeOwner,
-  ): Promise<(TopicChatSettings & { archived: boolean }) | null> {
+  ): Promise<(ConciergeChatSettings & { archived: boolean; main: boolean }) | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    if (!chat || !isConciergeChat(chat) || this.isMainChat(chat) || ownerOf(chat) !== owner) {
-      return null;
-    }
+    if (!chat || !isConciergeChat(chat) || ownerOf(chat) !== owner) return null;
     return {
       name: chat.name,
       workingFolders: chat.workingFolders ?? [],
       archived: !!chat.archivedAt,
+      main: this.isMainChat(chat),
     };
   }
 
   /**
-   * Changes topic chat `chatId`'s settings, as its Settings dialog and the
+   * Changes Concierge chat `chatId`'s settings, as the dashboard and the
    * Concierge's `topic_update` both do: fields left out stay, and
-   * `workingFolders` replaces the whole list, as the Settings dialog sends
-   * it. `addWorkingFolders` and `removeWorkingFolders` change the list as it
-   * is stored when they are written, as the Concierge's topic_update sends
-   * them, so a folder added meanwhile elsewhere stays. Everything is checked
-   * before anything is written, so a refusal changes nothing. An archived
-   * topic chat is changed once it is unarchived. Answers the settings as they
-   * now are.
+   * `workingFolders` replaces the whole list. `addWorkingFolders` and
+   * `removeWorkingFolders` change the list as it is stored when they are
+   * written, so a folder added meanwhile elsewhere stays. Everything is
+   * checked before anything is written, so a refusal changes nothing. The
+   * main chat keeps its name, and an archived topic chat is changed once it
+   * is unarchived. Answers the settings as they now are.
    */
-  async updateTopicChatSettings(
+  async updateConciergeChatSettings(
     chatId: string,
     owner: ConciergeOwner,
     update: {
@@ -637,11 +632,11 @@ export class ConciergeService {
       addWorkingFolders?: unknown;
       removeWorkingFolders?: unknown;
     },
-  ): Promise<TopicChatSettings> {
-    const settings = await this.topicChatSettings(chatId, owner);
-    if (!settings) throw new TopicChatSettingsError(`No topic chat ${chatId}`, "not_found");
+  ): Promise<ConciergeChatSettings> {
+    const settings = await this.conciergeChatSettings(chatId, owner);
+    if (!settings) throw new ConciergeChatSettingsError(`No Concierge chat ${chatId}`, "not_found");
     if (settings.archived) {
-      throw new TopicChatSettingsError(
+      throw new ConciergeChatSettingsError(
         "This topic chat is archived. Unarchive it to change its settings.",
         "archived",
       );
@@ -652,19 +647,22 @@ export class ConciergeService {
       update.expectedWorkingFolders !== undefined &&
       !sameLocations(update.expectedWorkingFolders, settings.workingFolders)
     ) {
-      throw new TopicChatSettingsError(
+      throw new ConciergeChatSettingsError(
         "The working folders changed since they were read. Read them again.",
         "conflict",
       );
     }
     let name: string | undefined;
+    if (update.name !== undefined && settings.main) {
+      throw new ConciergeChatSettingsError("The main chat keeps its name", "invalid");
+    }
     if (update.name !== undefined) {
       if (typeof update.name !== "string" || !update.name.trim()) {
-        throw new TopicChatSettingsError("name must not be empty", "invalid");
+        throw new ConciergeChatSettingsError("name must not be empty", "invalid");
       }
       name = update.name.trim();
       if (conversationTitleLength(name) > CONVERSATION_TITLE_MAX_LENGTH) {
-        throw new TopicChatSettingsError(
+        throw new ConciergeChatSettingsError(
           `name is too long: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters`,
           "invalid",
         );
@@ -673,7 +671,7 @@ export class ConciergeService {
     const changes =
       update.addWorkingFolders !== undefined || update.removeWorkingFolders !== undefined;
     if (changes && update.workingFolders !== undefined) {
-      throw new TopicChatSettingsError(
+      throw new ConciergeChatSettingsError(
         "Pass workingFolders or the folders to add and remove, not both",
         "invalid",
       );
@@ -693,7 +691,7 @@ export class ConciergeService {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new TopicChatSettingsError(
+      throw new ConciergeChatSettingsError(
         changes ? message.replace(/^workingFolders\[/, "addWorkingFolders[") : message,
         "invalid",
       );
@@ -701,7 +699,7 @@ export class ConciergeService {
     if (changes) {
       const missing = applyFolderChanges(settings.workingFolders, added, removed).missing;
       if (missing.length > 0) {
-        throw new TopicChatSettingsError(
+        throw new ConciergeChatSettingsError(
           `Not in the list, so nothing to remove: ${missing.join(", ")}`,
           "invalid",
         );
@@ -717,7 +715,7 @@ export class ConciergeService {
           break;
         }
         if (attempt >= 4) {
-          throw new TopicChatSettingsError(
+          throw new ConciergeChatSettingsError(
             "The working folders kept changing. Try again.",
             "conflict",
           );
@@ -733,7 +731,7 @@ export class ConciergeService {
         update.expectedWorkingFolders === undefined ? undefined : settings.workingFolders,
       );
       if (wrote === false) {
-        throw new TopicChatSettingsError(
+        throw new ConciergeChatSettingsError(
           "The working folders changed since they were read. Read them again.",
           "conflict",
         );
@@ -869,7 +867,7 @@ export class ConciergeService {
    * Starts a topic chat of `owner` on the model their main chat uses, and
    * answers it. With no name it is untitled (an empty name), and its first
    * message names it. `workingFolders`, as a new chat's blank page picks them,
-   * are checked as its Settings dialog checks them before the chat is made,
+   * are checked as adding them later checks them before the chat is made,
    * so a refused folder starts no chat.
    */
   async startTopicChat(
@@ -885,7 +883,7 @@ export class ConciergeService {
         folders = await checkWorkingFolders(workingFolders, [], this.workingFolderChecks());
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new TopicChatSettingsError(message, "invalid");
+        throw new ConciergeChatSettingsError(message, "invalid");
       }
     }
     const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));

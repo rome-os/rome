@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useMemo, useRef, useState, type Ref } from "react";
+import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import type { TFunction } from "i18next";
 import {
   ArrowUp,
@@ -31,6 +31,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
 } from "@/components/ui/command";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -42,6 +43,15 @@ import { cn } from "@/lib/utils";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@rome-os/ui/spinner";
+
+/** A folder already chosen, which the menu lists checked at the top. */
+export interface ChosenFolder {
+  key: string;
+  label: string;
+  /** The whole path, shown on hover. */
+  title: string;
+  onDevice: boolean;
+}
 
 interface ProjectSelectorProps {
   disabled?: boolean;
@@ -80,6 +90,12 @@ interface ProjectSelectorProps {
    * Rome Cloud and each device first, then projects or that device's folders.
    */
   onPickDeviceFolder?: (folder: DraftDeviceFolder) => void;
+  /**
+   * Folders already chosen, listed checked above the first level's rows.
+   * Picking one calls `onUnchoose` with its key.
+   */
+  chosen?: ChosenFolder[];
+  onUnchoose?: (key: string) => void;
 }
 
 const noop = () => {};
@@ -111,6 +127,8 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
     devices = null,
     deviceFolder = null,
     onPickDeviceFolder,
+    chosen,
+    onUnchoose = noop,
   }: ProjectSelectorProps,
   ref: Ref<HTMLDivElement>,
 ) {
@@ -146,6 +164,35 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
       (!query || entry.name.toLowerCase().includes(query)),
   );
   const browseHome = browse ? browser.homeOf(browse.device.id) : null;
+  const chosenRows = (chosen ?? []).filter(
+    (folder) => !query || folder.label.toLowerCase().includes(query),
+  );
+  const chosenGroup =
+    chosenRows.length > 0 ? (
+      <>
+        <CommandGroup>
+          {chosenRows.map((folder) => (
+            <CommandItem
+              key={folder.key}
+              value={`chosen:${folder.key}`}
+              onSelect={() => onUnchoose(folder.key)}
+              className="text-foreground"
+            >
+              {folder.onDevice ? (
+                <Laptop className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              ) : (
+                <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              )}
+              <span className="min-w-0 flex-1 truncate" title={folder.title}>
+                {folder.label}
+              </span>
+              <Check className="size-3.5 shrink-0" aria-hidden />
+            </CommandItem>
+          ))}
+        </CommandGroup>
+        <CommandSeparator />
+      </>
+    ) : null;
   const browseStatus = !browse
     ? null
     : browse.loading
@@ -356,8 +403,9 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
                 query={query}
                 romeLabel={romeLabel}
                 romeSelection={
-                  deviceFolder ? null : isDefault ? defaultProjectName : draftProjectLabel
+                  chosen || deviceFolder ? null : isDefault ? defaultProjectName : draftProjectLabel
                 }
+                chosenGroup={chosenGroup}
                 devices={devices ?? []}
                 loading={locationsPending}
                 deviceErrorById={browser.deviceErrorById}
@@ -397,6 +445,7 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
                 label={t("project.listLabel")}
                 className={`max-h-[260px] ${resetRowVisible ? "scroll-pb-12" : ""}`}
               >
+                {twoLevel ? null : chosenGroup}
                 {status ? null : (
                   <CommandGroup>
                     {namedProjects.map((project, index) => {
@@ -641,6 +690,8 @@ interface LocationListProps {
   thisDeviceId: string | null;
   /** The devices are not known yet; placeholders stand in for them. */
   loading: boolean;
+  /** The chosen folders' rows, above the locations. */
+  chosenGroup?: ReactNode;
   onRome: () => void;
   onDevice: (device: PickerDevice) => void;
 }
@@ -656,6 +707,7 @@ function LocationList({
   deviceFolder,
   thisDeviceId,
   loading,
+  chosenGroup,
   onRome,
   onDevice,
 }: LocationListProps) {
@@ -672,6 +724,7 @@ function LocationList({
         </EmptyState>
       )}
       <CommandList label={t("project.locations.listLabel")} className="max-h-[260px]">
+        {chosenGroup}
         <CommandGroup>
           {romeVisible ? (
             <CommandItem value="location:rome" onSelect={onRome} className="text-foreground">

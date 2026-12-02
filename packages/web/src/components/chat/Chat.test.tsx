@@ -54,7 +54,7 @@ import {
   pinSession,
   postSessionTurn,
   renameSession,
-  updateTopicChatSettings,
+  updateConciergeChatSettings,
 } from "@/lib/chat-api";
 
 let agentRoleLabel = enChat.roles.agent;
@@ -551,8 +551,10 @@ rs.mock("@/lib/chat-api", () => {
     createSession: rs.fn(),
     deleteSession: rs.fn(),
     renameSession: rs.fn().mockResolvedValue(undefined),
-    getTopicChatSettings: rs.fn().mockResolvedValue({ name: "Calendar", workingFolders: [] }),
-    updateTopicChatSettings: rs.fn().mockResolvedValue({ name: "Trip plans", workingFolders: [] }),
+    getConciergeChatSettings: rs.fn().mockResolvedValue({ name: "Calendar", workingFolders: [] }),
+    updateConciergeChatSettings: rs
+      .fn()
+      .mockResolvedValue({ name: "Trip plans", workingFolders: [] }),
     listChatLocations: rs.fn().mockResolvedValue({
       projects: { rootPath: "/projects", defaultPath: "/projects/default", projects: [] },
       devices: [],
@@ -3287,7 +3289,7 @@ describe("Chat Concierge empty state", () => {
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
-      "recentChats.topicSettings",
+      "recentChats.rename",
       "recentChats.pin",
       "share.title",
       "navbar.archive",
@@ -3345,7 +3347,7 @@ describe("Chat Concierge empty state", () => {
     );
   });
 
-  it("edits a topic chat's name in its Settings from the header's ⋯ menu", async () => {
+  it("renames a topic chat from the header's ⋯ menu through its settings", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Calendar",
@@ -3354,17 +3356,13 @@ describe("Chat Concierge empty state", () => {
     });
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    await user.click(screen.getByRole("menuitem", { name: "recentChats.topicSettings" }));
-    const field = await screen.findByRole("textbox", { name: "topicSettings.name" });
-    await waitFor(() => expect((field as HTMLInputElement).value).toBe("Calendar"));
-    // The name takes the focus once the settings arrive.
-    await waitFor(() => expect(document.activeElement).toBe(field));
-    expect(screen.getByText("topicSettings.noFolders")).toBeTruthy();
+    await user.click(screen.getByRole("menuitem", { name: "recentChats.rename" }));
+    const field = await screen.findByRole("textbox", { name: "recentChats.renameLabel" });
+    expect((field as HTMLInputElement).value).toBe("Calendar");
     await user.clear(field);
     await user.type(field, "Trip plans{Enter}");
     await waitFor(() =>
-      // Only the name changed, so only the name goes.
-      expect(rs.mocked(updateTopicChatSettings)).toHaveBeenCalledWith("topic-1", {
+      expect(rs.mocked(updateConciergeChatSettings)).toHaveBeenCalledWith("topic-1", {
         name: "Trip plans",
       }),
     );

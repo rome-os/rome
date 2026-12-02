@@ -3,9 +3,9 @@ import {
   type ConciergeChatWorkResponse,
   type ConciergeChatStartRequest,
   type ConciergeConnectorsResponse,
-  type TopicChatSettings,
+  type ConciergeChatSettings,
 } from "@rome/api-types/concierge";
-import { TopicChatSettingsError } from "../../concierge/service.js";
+import { ConciergeChatSettingsError } from "../../concierge/service.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -117,37 +117,39 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       return c.json({ error: "name must not be empty" }, 400);
     }
-    // Working folders a new chat's blank page picked: each is checked as its
-    // Settings dialog checks it, and a refused one starts no chat.
+    // Working folders a new chat's blank page picked: each is checked as
+    // adding it later checks it, and a refused one starts no chat.
     try {
       const chat = await concierge.startTopicChat(owner, body.name, body.workingFolders);
       return c.json({ ...chat, unread: 0 }, 201);
     } catch (error) {
-      if (!(error instanceof TopicChatSettingsError)) throw error;
+      if (!(error instanceof ConciergeChatSettingsError)) throw error;
       return c.json({ error: error.message, code: error.code }, 400);
     }
   });
 
-  // A topic chat's settings: its name and working folders. Every member
-  // reads and changes them, as for the chat's follows and tasks. 404 for the
-  // main chat and without the Concierge service.
+  // A Concierge chat's settings: its name and working folders. Every member
+  // reads and changes them, as for the chat's follows and tasks. 404 without
+  // the Concierge service.
   app.get("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
     const chatId = c.req.param("chatId");
-    const owner = await concierge.ownerOfTopicChat(chatId);
-    const settings = owner === null ? null : await concierge.topicChatSettings(chatId, owner);
-    if (!settings) return c.json({ error: "No such topic chat" }, 404);
+    const owner = await concierge.ownerOfChat(chatId);
+    const settings = owner === null ? null : await concierge.conciergeChatSettings(chatId, owner);
+    if (!settings) return c.json({ error: "No such Concierge chat" }, 404);
     return c.json({
       name: settings.name,
       workingFolders: settings.workingFolders,
-    } satisfies TopicChatSettings);
+    } satisfies ConciergeChatSettings);
   });
 
-  // Changes a topic chat's settings, as the Concierge's topic_update does:
-  // fields left out stay, and workingFolders replaces the whole list. 409 while
-  // it is archived, or when expectedWorkingFolders is no longer the stored
-  // list (code "conflict"); 400 with the reason for a value that fails its check.
+  // Changes a Concierge chat's settings, as the Concierge's topic_update does:
+  // fields left out stay, workingFolders replaces the whole list, and
+  // addWorkingFolders and removeWorkingFolders change it as it is stored. 409
+  // while it is archived, or when expectedWorkingFolders is no longer the
+  // stored list (code "conflict"); 400 with the reason for a value that fails
+  // its check, or for a name given to the main chat.
   app.patch("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -157,17 +159,19 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     }
     const update = body as Record<string, unknown>;
     const chatId = c.req.param("chatId");
-    const owner = await concierge.ownerOfTopicChat(chatId);
-    if (owner === null) return c.json({ error: "No such topic chat" }, 404);
+    const owner = await concierge.ownerOfChat(chatId);
+    if (owner === null) return c.json({ error: "No such Concierge chat" }, 404);
     try {
-      const settings = await concierge.updateTopicChatSettings(chatId, owner, {
+      const settings = await concierge.updateConciergeChatSettings(chatId, owner, {
         name: update.name,
         workingFolders: update.workingFolders,
         expectedWorkingFolders: update.expectedWorkingFolders,
+        addWorkingFolders: update.addWorkingFolders,
+        removeWorkingFolders: update.removeWorkingFolders,
       });
-      return c.json(settings satisfies TopicChatSettings);
+      return c.json(settings satisfies ConciergeChatSettings);
     } catch (error) {
-      if (!(error instanceof TopicChatSettingsError)) throw error;
+      if (!(error instanceof ConciergeChatSettingsError)) throw error;
       const status = error.code === "not_found" ? 404 : error.code === "invalid" ? 400 : 409;
       return c.json({ error: error.message, code: error.code }, status);
     }

@@ -1,7 +1,7 @@
-// A topic chat's working folders: the places its tasks can work in, a Rome
-// project or a folder on a device. The Settings
-// dialog and the Concierge's `topic_update` write the same list, and each
-// Concierge turn in the chat reads it in its `<working_folders>` header.
+// A Concierge chat's working folders: the places its tasks can work in, a Rome
+// project or a folder on a device. The composer's folder picker and the
+// Concierge's `topic_update` write the same list, and each Concierge turn in
+// the chat reads it in its `<working_folders>` header.
 // docs/domains/chats.md#working-folder
 
 import { WORKING_FOLDERS_MAX, type WorkingFolder } from "@rome/api-types/concierge";
@@ -47,7 +47,7 @@ export async function checkWorkingFolders(
 ): Promise<WorkingFolder[]> {
   if (!Array.isArray(input)) throw new Error("workingFolders must be a list");
   if (input.length > WORKING_FOLDERS_MAX) {
-    throw new Error(`A topic chat holds at most ${WORKING_FOLDERS_MAX} working folders`);
+    throw new Error(`A chat holds at most ${WORKING_FOLDERS_MAX} working folders`);
   }
   let projectPaths: readonly string[] | undefined;
   const folders: WorkingFolder[] = [];
@@ -173,7 +173,7 @@ export function workingFolderLine(folder: WorkingFolder): string {
 }
 
 /**
- * The header a topic chat's Concierge turns open with after
+ * The header a Concierge chat's turns open with after
  * `<concierge_chat>`: its working folders, or an empty tag when it has none,
  * so a list emptied since the last turn reads as empty. Each line says how
  * `chat_start` picks the folder.

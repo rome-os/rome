@@ -103,7 +103,7 @@ export interface ConciergeChatsResponse {
 }
 
 /**
- * A topic chat's working folder: a place its tasks can work in. A Rome
+ * A Concierge chat's working folder: a place its tasks can work in. A Rome
  * project is named by its path relative to the projects root; a device folder
  * by its device and absolute path, with the device's name and platform as
  * they were when the folder was added.
@@ -124,20 +124,26 @@ export type WorkingFolderInput =
   | { kind: "project"; path: string }
   | { kind: "device"; deviceId: string; path: string };
 
-/** The most working folders a topic chat holds. */
+/** The most working folders a Concierge chat holds. */
 export const WORKING_FOLDERS_MAX = 20;
 
-/** `GET` and `PATCH /api/concierge/chats/:chatId/settings`: a topic chat's settings. */
-export interface TopicChatSettings {
+/**
+ * `GET` and `PATCH /api/concierge/chats/:chatId/settings`: a Concierge chat's
+ * settings. The main chat's name never changes.
+ */
+export interface ConciergeChatSettings {
   name: string;
   workingFolders: WorkingFolder[];
 }
 
 /**
  * `PATCH /api/concierge/chats/:chatId/settings`. Fields left out stay;
- * `workingFolders` replaces the whole list.
+ * `workingFolders` replaces the whole list, and `addWorkingFolders` and
+ * `removeWorkingFolders` change the list as it is stored, so a folder added
+ * meanwhile elsewhere stays. Pass the whole list or the changes, not both.
  */
-export interface TopicChatSettingsUpdate {
+export interface ConciergeChatSettingsUpdate {
+  /** A topic chat's new name. Refused for the main chat. */
   name?: string;
   workingFolders?: WorkingFolderInput[];
   /**
@@ -146,6 +152,10 @@ export interface TopicChatSettingsUpdate {
    * and the server answers 409 with `code: "conflict"`.
    */
   expectedWorkingFolders?: WorkingFolderInput[];
+  /** Folders to add at the end of the list. One already there stays once. */
+  addWorkingFolders?: WorkingFolderInput[];
+  /** Folders to take out of the list. */
+  removeWorkingFolders?: WorkingFolderInput[];
 }
 
 /** `POST /api/concierge/chats`. Without a name the chat is untitled until its first message names it. */

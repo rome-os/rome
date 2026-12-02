@@ -39,29 +39,13 @@ describe("ConciergeEmptyState", () => {
     expect(onStart).toHaveBeenCalledWith("Track my work here: project progress, PRs and meetings");
   });
 
-  it("offers none without suggestions, and shows the working folders it is given", () => {
+  it("offers none without suggestions, and shows a topic draft's greeting", () => {
     render(
-      <ConciergeEmptyState onStart={() => {}} suggestions={false} folders={<p>Folders row</p>} />,
+      <ConciergeEmptyState onStart={() => {}} suggestions={false} greeting={<h1>Greeting</h1>} />,
     );
     expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByText("Folders row")).toBeTruthy();
-  });
-
-  it("shows a topic draft's greeting above its working folders", () => {
-    render(
-      <ConciergeEmptyState
-        onStart={() => {}}
-        suggestions={false}
-        greeting={<h1>Greeting</h1>}
-        folders={<p>Folders row</p>}
-      />,
-    );
-    const greeting = screen.getByRole("heading", { name: "Greeting" });
-    const folders = screen.getByText("Folders row");
-    expect(
-      greeting.compareDocumentPosition(folders) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Greeting" })).toBeTruthy();
   });
 
   it("offers them in the guardian's language", async () => {

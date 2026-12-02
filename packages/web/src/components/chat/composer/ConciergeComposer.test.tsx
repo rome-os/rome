@@ -231,12 +231,12 @@ describe("ConciergeComposer", () => {
     expect(box.getAttribute("rows")).toBe("1");
     // Only the + sits by the empty text: no toolbar row, and no Send yet.
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add files or change the model",
+      "Add files, choose folders or change the model",
     ]);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     await userEvent.type(box, "hi");
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add files or change the model",
+      "Add files, choose folders or change the model",
       "Send",
     ]);
     await userEvent.type(box, "{Enter}");
@@ -253,7 +253,7 @@ describe("ConciergeComposer", () => {
       selector,
     );
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    screen.getByRole("button", { name: "Add files or change the model" }).focus();
+    screen.getByRole("button", { name: "Add files, choose folders or change the model" }).focus();
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("menuitem", { name: /Upload files/ })).toBeTruthy();
     const model = await screen.findByRole("menuitem", { name: /Model/ });
@@ -281,7 +281,7 @@ describe("ConciergeComposer", () => {
   it("leaves the model out when the chat cannot change its model", async () => {
     renderComposer();
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    screen.getByRole("button", { name: "Add files or change the model" }).focus();
+    screen.getByRole("button", { name: "Add files, choose folders or change the model" }).focus();
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("menuitem", { name: /Upload files/ })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: /Model/ })).toBeNull();
@@ -418,95 +418,66 @@ describe("ConciergeComposer reply", () => {
     expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
   });
 
-  describe("choosing a folder", () => {
+  describe("the chat's working folders", () => {
+    const rome = { kind: "project" as const, path: "rome" };
+    const mac = {
+      kind: "device" as const,
+      deviceId: "0f3c",
+      deviceName: "workstation",
+      platform: null,
+      path: "/home/alex/code",
+    };
+    const control = (folders: (typeof rome | typeof mac)[] = []) => ({
+      folders,
+      add: rs.fn(),
+      remove: rs.fn(),
+    });
     const openPicker = async () => {
-      await userEvent.click(screen.getByRole("button", { name: "Add files or change the model" }));
+      await userEvent.click(
+        screen.getByRole("button", { name: "Add files, choose folders or change the model" }),
+      );
       await userEvent.click(await screen.findByRole("menuitem", { name: /Choose folder/ }));
       return screen.findByRole("combobox");
     };
-    const pickDeviceFolder = async () => {
-      await openPicker();
-      await userEvent.click(await screen.findByRole("option", { name: /workstation/ }));
-      await userEvent.click(await screen.findByRole("button", { name: "Use this folder" }));
-    };
-    const deviceLine = '- Folder: "/home/alex" on Rome node device "workstation" (id 0f3c)';
-    // The placeholder changes once a file is attached, so find it by role.
-    const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 
-    it("opens the selector from the + menu with focus in its search field, and keeps it open", async () => {
+    it("offers no folders without the chat's folders", async () => {
       renderComposer();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Add files, choose folders or change the model" }),
+      );
+      expect(await screen.findByRole("menuitem", { name: "Upload files" })).toBeTruthy();
+      expect(screen.queryByRole("menuitem", { name: /Choose folder/ })).toBeNull();
+    });
+
+    it("opens the picker from the + menu with focus in its search field, and adds a folder to the chat", async () => {
+      const folders = control();
+      const { onSend } = renderComposer({ folders });
+      // With none, nothing names them above the box.
+      expect(document.querySelector("[data-chat-folders]")).toBeNull();
       const search = await openPicker();
       await waitFor(() => expect(document.activeElement).toBe(search));
-      expect(await screen.findByRole("option", { name: /Rome Cloud/ })).toBeTruthy();
-      expect(screen.getByRole("option", { name: /workstation/ })).toBeTruthy();
-      // No new-project row in this selector.
+      // No new-project row in this picker.
       expect(screen.queryByText("Create project")).toBeNull();
-      expect(screen.queryByRole("menuitem")).toBeNull();
-    });
-
-    it("sends a device folder as a line of text and clears the chip", async () => {
-      const { onSend } = renderComposer();
-      await pickDeviceFolder();
-      const remove = await screen.findByRole("button", { name: "Remove folder" });
-      // The chip says the folder holds for this message only, unlike a topic's working folders.
-      expect(remove.parentElement?.textContent).toContain("This message only");
-
-      await userEvent.type(box(), "run the tests{Enter}");
-
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect(onSend.mock.calls[0][0].text).toBe(`run the tests\n\n${deviceLine}`);
-      expect(screen.queryByRole("button", { name: "Remove folder" })).toBeNull();
-    });
-
-    it("sends a Rome project by its path, and nothing once the chip is removed", async () => {
-      const { onSend } = renderComposer();
-      await openPicker();
       await userEvent.click(await screen.findByRole("option", { name: /Rome Cloud/ }));
       await userEvent.click(await screen.findByRole("option", { name: /app/ }));
-      await userEvent.type(box(), "hi{Enter}");
+      expect(folders.add).toHaveBeenCalledWith({ kind: "project", path: "app" });
+      // The message carries no folder of its own.
+      await userEvent.type(screen.getByRole("textbox"), "hi{Enter}");
       await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect(onSend.mock.calls[0][0].text).toBe(
-        'hi\n\n- Folder: "/home/alex/.rome/default/projects/app" (Rome project "app")',
-      );
-
-      await pickDeviceFolder();
-      await userEvent.click(await screen.findByRole("button", { name: "Remove folder" }));
-      await userEvent.type(box(), "again{Enter}");
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-      expect(onSend.mock.calls[1][0].text).toBe("again");
+      expect(onSend.mock.calls[0][0].text).toBe("hi");
     });
 
-    it("sends a folder alone, and puts the folder back when the send fails", async () => {
-      const { onSend } = renderComposer();
-      onSend.mockRejectedValueOnce(new Error("offline"));
-      await pickDeviceFolder();
-
-      await userEvent.click(screen.getByRole("button", { name: "Send" }));
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect(onSend.mock.calls[0][0].text).toBe(deviceLine);
-      expect(await screen.findByRole("button", { name: "Remove folder" })).toBeTruthy();
-
-      await userEvent.type(box(), "retry{Enter}");
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-      expect(onSend.mock.calls[1][0].text).toBe(`retry\n\n${deviceLine}`);
-    });
-
-    it("keeps the text, the attachments and the folder when a send with files fails", async () => {
-      const { onSend } = renderComposer();
-      onSend.mockRejectedValueOnce(new Error("offline"));
-      await pickDeviceFolder();
-      const file = new File(["x"], "notes.txt", { type: "text/plain" });
-      await userEvent.upload(
-        document.querySelector('input[type="file"]') as HTMLInputElement,
-        file,
-      );
-      await userEvent.type(box(), "see notes{Enter}");
-
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect(onSend.mock.calls[0][0].uploads).toHaveLength(1);
-      expect(box().value).toBe("see notes");
-      expect(await screen.findByRole("button", { name: "Remove folder" })).toBeTruthy();
-      expect(screen.getByText("notes.txt")).toBeTruthy();
+    it("names the chat's folders above the box, and removes one checked in the picker", async () => {
+      const folders = control([rome, mac, { ...rome, path: "website" }]);
+      renderComposer({ folders });
+      const line = await screen.findByRole("button", {
+        name: "Working folders: rome, code · workstation, website",
+      });
+      expect(line.textContent).toBe("rome, code · workstation+1");
+      await userEvent.click(line);
+      await userEvent.click(await screen.findByRole("option", { name: "code · workstation" }));
+      expect(folders.remove).toHaveBeenCalledWith(mac);
+      expect(folders.add).not.toHaveBeenCalled();
     });
   });
 });

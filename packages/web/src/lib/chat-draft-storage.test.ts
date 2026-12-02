@@ -44,7 +44,7 @@ function save(key: string, patch: Parameters<typeof saveChatDraft>[1]) {
 }
 
 describe("a chat draft in IndexedDB", () => {
-  it("comes back after a reload with its text, files, reply, skill and folder", async () => {
+  it("comes back after a reload with its text, files, reply and skill", async () => {
     const file = new File(["fixture"], "plan.txt", { type: "text/plain", lastModified: 1 });
     save("chat-a", {
       text: "half a thought",
@@ -52,7 +52,6 @@ describe("a chat draft in IndexedDB", () => {
       reply,
       comments: [comment],
       skill: { name: "pdf" },
-      folder: { kind: "project", name: "Rome", path: "Rome" },
     });
 
     await reloadChatDraftsForTests();
@@ -63,7 +62,6 @@ describe("a chat draft in IndexedDB", () => {
       reply,
       comments: [comment],
       skill: { name: "pdf" },
-      folder: { kind: "project", name: "Rome", path: "Rome" },
     });
     expect(draft?.uploads.map(({ id, file }) => [id, file.name, file.type])).toEqual([
       ["u1", "plan.txt", "text/plain"],

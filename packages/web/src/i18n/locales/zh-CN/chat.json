@@ -64,11 +64,7 @@
     },
     "messageDetails": "消息详情",
     "chooseFolder": "选择文件夹…",
-    "removeFolder": "移除文件夹",
-    "folderThisMessage": "仅本条",
-    "draftFolders": "话题工作目录",
-    "addWorkingFolder": "添加工作目录",
-    "composerMenu": "添加文件或切换模型",
+    "composerMenu": "添加文件、选择文件夹或切换模型",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
     "empty": {
@@ -207,7 +203,9 @@
       "tasks": "任务",
       "outputs": "产出",
       "needsYouDot": "有任务需要你"
-    }
+    },
+    "folderOnDevice": "{{folder}} · {{device}}",
+    "chatFolders": "工作目录：{{folders}}"
   },
   "reply": {
     "action": "回复",
@@ -949,20 +947,5 @@
       "bodyNoDefault": "这个聊天从下一次回复起改用你的默认。",
       "cancel": "取消"
     }
-  },
-  "topicSettings": {
-    "title": "话题设置",
-    "name": "名称",
-    "folders": "工作目录",
-    "noFolders": "还没有工作目录。",
-    "addFolder": "添加目录",
-    "remove": "移除 {{folder}}",
-    "onDevice": "{{folder}} · {{device}}",
-    "pathOnDevice": "{{device}} 上的 {{path}}",
-    "save": "保存",
-    "cancel": "取消",
-    "changedMeanwhile": "工作目录在你编辑时被改过了。请检查后再保存。",
-    "loadFailed": "无法加载设置。",
-    "nameRequired": "请输入名称。"
   }
 }
