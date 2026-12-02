@@ -242,9 +242,14 @@ function readingText(text: string): string {
       // URL, autolinks, and reference links with their definitions.
       .replace(/!?\[([^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:[ \t]+"[^"\n]*")?\)/g, "$1")
       .replace(/<((?:https?|mailto):[^<>\s]*)>/g, "$1")
-      // A footnote's definition shows as text, so it stays.
-      .replace(/^[ \t]*\[(?!\^)[^[\]\n]+\]:[ \t]*\S.*$/gm, " ")
-      .replace(/\[([^[\]]*)\]\[[^[\]]*\]/g, "$1")
+      // A definition is a label, one destination and maybe a title; any other
+      // `[label]:` line, a footnote's included, shows as text and stays.
+      .replace(
+        /^[ \t]*\[(?!\^)[^[\]\n]+\]:[ \t]*\S+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/gm,
+        " ",
+      )
+      // A reference never follows a word, so `grid[r][c]` stays as written.
+      .replace(/(?<![\w\]])\[([^[\]]*)\]\[[^[\]]*\]/g, "$1")
       .replace(/^(?=[ \t|:]*-)[ \t|:-]+$/gm, " ")
       .replace(/^[ \t]*(?:#{1,6}|>+|[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
       .replace(/(?<=[^\s*_~])[*_~]+|(?<![*_~])[*_~]+(?=[^\s*_~])/g, "")

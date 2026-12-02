@@ -28,6 +28,9 @@ describe("a quote of a message", () => {
       true,
     );
     expect(quoteIsPartOf("Text[^1].\n\n[^1]: see **this** note", "see this note")).toBe(true);
+    expect(quoteIsPartOf('See [Lisbon][1]\n\n[1]: https://x.y "Lisbon"', "See Lisbon")).toBe(true);
+    expect(quoteIsPartOf("Sources:\n[1]: Smith, **2020** study", "Smith, 2020 study")).toBe(true);
+    expect(quoteIsPartOf("Set **all** of `grid[r][c]` to 0", "all of grid[r]")).toBe(true);
     expect(quoteIsPartOf("See [Lisbon][1] today\n\n[1]: https://x.y", "See Lisbon today")).toBe(
       true,
     );
@@ -58,6 +61,7 @@ describe("a quote of a long message", () => {
     const started = performance.now();
     quoteIsPartOf(source, "not there");
     for (const mark of ["*", "_", "~"]) quoteIsPartOf("hello", mark.repeat(50_000));
+    quoteIsPartOf(`[a]: ${"x".repeat(50_000)} "${"t ".repeat(50_000)}`, "not there");
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
