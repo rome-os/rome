@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.11](https://github.com/rome-os/rome/compare/node-core-v0.1.10...node-core-v0.1.11) (2026-12-02)
+
+
+### Bug Fixes
+
+* **computer-use:** allow dragging undocked permission guide ([#2961](https://github.com/rome-os/rome/issues/2961)) ([3eb7347](https://github.com/rome-os/rome/commit/3eb73474dc7b12e3e1aabcebc6912db3cb6afba6)), closes [#2864](https://github.com/rome-os/rome/issues/2864)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.11
+
 ## [0.1.10](https://github.com/rome-os/rome/compare/node-core-v0.1.9...node-core-v0.1.10) (2026-11-29)
 
 
