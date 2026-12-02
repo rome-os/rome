@@ -33,7 +33,7 @@ export async function readSpeakingSettings(
 
 /**
  * Tells conversations in progress that the picked voice and speed changed.
- * A call speaks at the new speed from its next sentence, and keeps its voice.
+ * A call speaks in the new voice and at the new speed from its next sentence.
  * In-process: every write of the setting runs in main, where the
  * conversations are.
  */
