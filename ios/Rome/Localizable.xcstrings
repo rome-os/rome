@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Already on. Open Routines to see it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已经开启了，可在「例程」中查看。"
+          }
+        }
+      }
+    },
     "Voice" : {
       "localizations" : {
         "zh-Hans" : {

@@ -201,6 +201,20 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
         #expect(store.turnOnErrors.isEmpty)
     }
 
+    /// Made already, but the list cannot be read back: the card says so
+    /// rather than offer a press that is refused again.
+    @MainActor
+    @Test func aRoutineMadeAlreadyButUnreadSaysSo() async {
+        let backend = FakeBackend()
+        backend.routineList = []
+        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
+        await store.loadRoutines()
+        backend.routineList = nil
+        backend.createReply = .failure(.server(status: 409, message: "A routine with this key already exists"))
+        await store.turnOn(draft("schedule"))
+        #expect(store.turnOnErrors["t1"] == "Already on. Open Routines to see it.")
+    }
+
     @MainActor
     @Test func aRefusedRoutineSaysWhy() async {
         let backend = FakeBackend()

@@ -141,9 +141,10 @@ final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate
     func play(_ wav: Data, done: @escaping @MainActor (Bool) -> Void) -> Bool {
         stop()
         let session = AVAudioSession.sharedInstance()
-        // A voice conversation holds the session for the microphone: the
-        // sample plays within it rather than taking it over.
-        if session.category != .playAndRecord {
+        // A running voice conversation holds the session for the microphone:
+        // the sample plays within it rather than taking it over. Otherwise the
+        // sample takes the session, whatever category a past conversation left.
+        if !conversationRuns {
             try? session.setCategory(.playback, mode: .spokenAudio)
             activated = (try? session.setActive(true)) != nil
         }
@@ -168,9 +169,12 @@ final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate
         guard activated else { return }
         activated = false
         // Not while a voice conversation holds the session for the microphone.
-        guard AVAudioSession.sharedInstance().category != .playAndRecord else { return }
+        guard !conversationRuns else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
+
+    /// A voice conversation runs: its controller answers the Lock Screen's buttons while it does.
+    private var conversationRuns: Bool { VoiceConversationRemote.shared.current != nil }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         MainActor.assumeIsolated { finish(flag) }

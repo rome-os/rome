@@ -1320,6 +1320,10 @@ final class TranscriptStore {
             // perhaps paused: its own state is read rather than taken as on.
             routinesRead = nil
             await loadRoutines()
+            // Not read back: say so rather than offer a press that 409s again.
+            if routineStatus(part)?.routineId == nil {
+                turnOnErrors[part.toolUseId] = String(localized: "Already on. Open Routines to see it.")
+            }
         } catch {
             turnOnErrors[part.toolUseId] = RoutineCardText.failure(error)
         }
@@ -1684,7 +1688,17 @@ extension TranscriptStore: VoiceConversationWords {
         }
         if next != pending { pending = next }
         if kind == .concierge { markRunning() }
+        // Rome stores the turn just after it says so, and never announces it:
+        // read now, then again, as a typed send does, so the reply never
+        // draws above the words it answers.
         resync()
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if await !self.refreshLatest() {
+                try? await Task.sleep(for: .seconds(3))
+                await self.refreshLatest()
+            }
+        }
     }
 
     func voiceTurnsRefused() {
