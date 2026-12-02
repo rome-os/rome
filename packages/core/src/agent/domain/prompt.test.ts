@@ -141,7 +141,7 @@ describe("buildThreadContextBlock", () => {
     const tc: ThreadContext = { channel: "slack_app", threadId: "C1", threadType: "group" };
     const block = buildThreadContextBlock(tc, project, null, { services: ["GitHub", "Gmail"] });
     expect(block).toContain(
-      "Rome reaches its own files, its memory, its apps' data and its connected services. A task chat reads all of it",
+      "Rome reaches its own files, of which memory is one folder, its apps' data and its connected services. A task chat reads all of it",
     );
     expect(block).toContain("Services connected and working, and no others: GitHub, Gmail.");
     expect(buildThreadContextBlock(tc, project, null, { services: [] })).toContain(

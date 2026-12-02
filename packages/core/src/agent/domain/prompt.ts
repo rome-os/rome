@@ -182,7 +182,7 @@ export function buildThreadContextBlock(
 
 function reachLines(services: readonly string[] | null): string[] {
   const lines = [
-    "Rome reaches its own files, its memory, its apps' data and its connected services. A task chat reads all of it and acts through those services, so what you cannot read yourself, a task can.",
+    "Rome reaches its own files, of which memory is one folder, its apps' data and its connected services. A task chat reads all of it and acts through those services, so what you cannot read yourself, a task can.",
   ];
   if (services === null) return lines;
   lines.push(
