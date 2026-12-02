@@ -68,6 +68,7 @@ import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
 import { SlashSkillMenu } from "./SlashSkillMenu";
 import { useChatDraft } from "./use-chat-draft";
+import { useSlotTap } from "./use-slot-tap";
 import { useVoiceConversation } from "./use-voice-conversation";
 import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
 import { spokenInsertion, useVoiceInput } from "./use-voice-input";
@@ -83,10 +84,6 @@ import {
 import type { ReplyTarget } from "../reply/reply-draft";
 
 const TEXTAREA_MAX_HEIGHT = 240;
-/** What Send's place holds; see `tapSlot`. */
-type SlotControl = "send" | "stop" | "voice" | "end";
-/** How soon after a tap on Send's place a tap on what replaced it is dropped. */
-const SLOT_DOUBLE_TAP_MS = 600;
 
 function clampTextareaHeight(el: HTMLTextAreaElement) {
   el.style.height = "auto";
@@ -409,18 +406,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     // while a turn runs, or else the voice conversation; during a
     // conversation, its end. The field is wider for having no Send while empty.
     const offersConversation = conversation.available && !voice.active && !(isStreaming && onStop);
-    // A tap there changes what the place holds, so the second tap of a double
-    // tap lands on the next control: a send would stop the turn it started,
-    // or a start end the conversation. A tap on a different control this soon
-    // after the last is that second tap, and is dropped.
-    const lastSlotTapRef = useRef<{ control: SlotControl; at: number } | null>(null);
-    const tapSlot = (control: SlotControl, act: () => void) => {
-      const now = Date.now();
-      const last = lastSlotTapRef.current;
-      if (last && last.control !== control && now - last.at < SLOT_DOUBLE_TAP_MS) return;
-      lastSlotTapRef.current = { control, at: now };
-      act();
-    };
+    const tapSlot = useSlotTap();
     const sendLabel = isStreaming ? t("composer.sendWhileRunningTitle") : t("composer.sendTitle");
     const showModel = !!modelSelection;
     const [showAllModels, setShowAllModels] = useState(false);

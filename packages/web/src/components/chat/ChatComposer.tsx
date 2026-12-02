@@ -49,6 +49,7 @@ import { ReasoningEffortMenu } from "./composer/ReasoningEffortMenu";
 import { SkillCommandChip, type SkillSelection } from "./composer/SkillCommandChip";
 import { SlashSkillMenu } from "./composer/SlashSkillMenu";
 import { useSlashSkill } from "./composer/use-slash-skill";
+import { useSlotTap } from "./composer/use-slot-tap";
 import { findMentionToken, useTokenPicker } from "./composer/use-token-picker";
 import { useVoiceInput } from "./composer/use-voice-input";
 import {
@@ -891,6 +892,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     : t("composer.sendTitle");
   const showCancelUpload = uploadInFlight;
   const hasContent = Boolean(inputText.trim()) || pendingUploads.length > 0 || Boolean(draftSkill);
+  const tapSlot = useSlotTap();
   const cancelUploadLabel = t("composer.cancelUpload");
 
   return (
@@ -1167,7 +1169,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                onClick={onStop}
+                onClick={() => tapSlot("stop", onStop)}
                 className="touch-target"
                 title={t("composer.stopGenerating")}
                 aria-label={t("composer.stopGenerating")}
@@ -1212,7 +1214,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                     textarea.focus({ preventScroll: true });
                   }
                   textareaFocusedAtPressRef.current = false;
-                  void runSend();
+                  tapSlot("send", () => void runSend());
                 }}
                 disabled={uploadInFlight || voice.active}
                 title={sendActionLabel}
