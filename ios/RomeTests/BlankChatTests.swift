@@ -46,6 +46,7 @@ import Testing
 
     @Test func aBlankTopicChatStartsInItsPickedFoldersThenForgetsThem() async {
         let backend = FakeBackend()
+        backend.buildVersion = UpdateGate.workingFoldersInstanceVersion
         let space = workspace(backend)
         space.newTopicFolders = [.project("website"), .device("mac-1", name: "MacBook", path: "/Users/ada/rome")]
         // Picked twice, kept once.
@@ -55,6 +56,24 @@ import Testing
         await settle()
         #expect(backend.calls == ["start in p:website,d:mac-1:/Users/ada/rome", "send topic-1 Fix the build"])
         #expect(space.newTopicFolders.isEmpty)
+    }
+
+    @Test func anInstanceBeforeWorkingFoldersStartsWithoutThemAndKeepsThePick() async {
+        let backend = FakeBackend()
+        backend.buildVersion = "1.1.234"
+        let space = workspace(backend)
+        space.newTopicFolders = [.project("website")]
+        _ = await space.startTopicChat(firstMessage: "Fix the build")
+        await settle()
+        #expect(backend.calls == ["start", "send topic-1 Fix the build"])
+        #expect(space.newTopicFolders == [.project("website")])
+    }
+
+    @Test func workingFoldersNeedTheirRelease() {
+        #expect(!WorkingFolderSupport.at(nil))
+        #expect(!WorkingFolderSupport.at("1.1.234"))
+        #expect(WorkingFolderSupport.at("1.1.235"))
+        #expect(WorkingFolderSupport.at("1.2.0"))
     }
 
     @Test func aFailedStartKeepsThePickedFolders() async {

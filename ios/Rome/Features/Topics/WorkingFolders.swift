@@ -32,6 +32,25 @@ struct NewTopicFolders {
     }
 }
 
+/// Whether an instance takes working folders: a version known to be at or
+/// above the release that brought them, whatever the app's minimums are
+/// (the app runs below the background minimum while it updates). The demo
+/// data always does.
+enum WorkingFolderSupport {
+    static func at(_ version: String?) -> Bool {
+        guard let version, UpdateGate.isVersion(version) else { return false }
+        return UpdateGate.isSupported(version, minimum: UpdateGate.workingFoldersInstanceVersion)
+    }
+
+    @MainActor
+    static func of(_ backend: RomeBackend) async -> Bool {
+        #if DEBUG
+        if backend is DemoBackend { return true }
+        #endif
+        return at(try? await backend.buildInfo().version)
+    }
+}
+
 extension [WorkingFolder] {
     /// The list with `folder` added once, at the end.
     func adding(_ folder: WorkingFolder) -> [WorkingFolder] {
@@ -54,11 +73,13 @@ enum WorkingFolderCopy {
 
 /// A new topic chat's working folders on its blank page: quiet chips, each
 /// with its remove button, and a dashed Add. With no project but the default
-/// one and no computer, there is nothing to pick, so it shows nothing.
+/// one and no computer, there is nothing to pick, so it shows nothing; on an
+/// instance before working folders, neither.
 struct NewTopicFolderRow: View {
     let workspace: Workspace
     var disabled = false
     @State private var locations: ChatLocations?
+    @State private var supported = false
     @State private var picking = false
 
     var body: some View {
@@ -66,7 +87,7 @@ struct NewTopicFolderRow: View {
         // A stack, not a Group: a Group with nothing in it runs no `.task`,
         // so the places would never be read.
         VStack(alignment: .leading, spacing: 0) {
-            if locations?.hasPlaces == true || !folders.isEmpty {
+            if supported, locations?.hasPlaces == true || !folders.isEmpty {
                 LeadingFlow(spacing: 8) {
                     ForEach(folders) { folder in
                         WorkingFolderChip(folder: folder, disabled: disabled) {
@@ -89,7 +110,10 @@ struct NewTopicFolderRow: View {
                 .transition(.opacity)
             }
         }
-        .task { locations = try? await workspace.backend.chatLocations() }
+        .task {
+            supported = await WorkingFolderSupport.of(workspace.backend)
+            if supported { locations = try? await workspace.backend.chatLocations() }
+        }
         .sheet(isPresented: $picking) {
             WorkingFolderPicker(backend: workspace.backend) { picked in
                 workspace.newTopicFolders = workspace.newTopicFolders.adding(picked)
@@ -377,6 +401,10 @@ struct TopicSettingsSheet: View {
             }
         }
         .task { await load() }
+        // Tied to the sheet's own life: it covers the chat while it is up,
+        // however it goes away.
+        .onAppear { workspace.topicSettingsShown = true }
+        .onDisappear { workspace.topicSettingsShown = false }
     }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -391,19 +419,28 @@ struct TopicSettingsSheet: View {
     }
 
     private func load() async {
+        guard await WorkingFolderSupport.of(workspace.backend) else {
+            useNameOnly()
+            return
+        }
         do {
             let settings = try await workspace.topicSettings(chatId)
             loaded = settings
             name = settings.name
             folders = settings.workingFolders
         } catch APIError.notFound {
-            nameOnly = true
-            let current = TopicChatSettings(name: TopicChatsStore.title(workspace.topicChat(chatId)), workingFolders: [])
-            loaded = current
-            name = current.name
+            useNameOnly()
         } catch {
             loadFailed = true
         }
+    }
+
+    /// An instance before working folders: Settings renames the chat only.
+    private func useNameOnly() {
+        nameOnly = true
+        let current = TopicChatSettings(name: TopicChatsStore.title(workspace.topicChat(chatId)), workingFolders: [])
+        loaded = current
+        name = current.name
     }
 
     private func save() {

@@ -96,8 +96,6 @@ struct TopicChatScreen: View {
         .sheet(item: $settings) { asked in
             TopicSettingsSheet(workspace: workspace, chatId: asked.chatId)
         }
-        // The sheet covers the chat: what arrives meanwhile is not read.
-        .onChange(of: settings != nil) { _, shown in workspace.topicSettingsShown = shown }
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()
@@ -176,8 +174,11 @@ struct TopicChatScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        if loadedBlank {
-            BlankChatGreeting(headline: BlankChatCopy.topicHeadline, name: workspace.accountLabel)
+        if loadedBlank, let store {
+            BlankChatGreeting(headline: BlankChatCopy.topicHeadline, name: workspace.accountLabel) {
+                // A pinned chat always says so, an empty one too.
+                if let hint = PinnedHintLine.footer(store, visitor: workspace.isVisitor) { hint }
+            }
                 .readableColumn()
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
