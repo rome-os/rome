@@ -52,14 +52,11 @@ export function DraftWorkingFolders({
     setPickerOpen(false);
     setSearch("");
   };
-  const labelOf = (folder: WorkingFolder) =>
+  const nameOf = (folder: WorkingFolder) =>
     folder.kind === "project"
       ? (projects.find((project) => project.name === folder.path)?.displayName ??
         getProjectDisplayName(folder.path))
-      : t("topicSettings.onDevice", {
-          folder: deviceFolderName(folder.path),
-          device: folder.deviceName,
-        });
+      : deviceFolderName(folder.path);
 
   return (
     <div
@@ -68,28 +65,44 @@ export function DraftWorkingFolders({
       data-draft-working-folders
       className="flex flex-wrap items-center gap-2"
     >
-      <span className="text-ui text-subtle-foreground">{t("concierge.draftFolders")}</span>
       {folders.map((folder, index) => {
-        const label = labelOf(folder);
+        const name = nameOf(folder);
         return (
           <ComposerChip
             key={
               folder.kind === "project" ? `p:${folder.path}` : `d:${folder.deviceId}:${folder.path}`
             }
-            icon={
-              folder.kind === "device" ? (
-                <Laptop className="size-3.5" aria-hidden />
-              ) : (
-                <Folder className="size-3.5" aria-hidden />
-              )
-            }
+            // The device rides along as a tag, so the row has room for the whole name.
+            className="max-w-full text-muted-foreground transition-colors hover:text-foreground"
+            icon={<Folder className="size-3.5 shrink-0" aria-hidden />}
             title={folder.path}
-            removeLabel={t("topicSettings.remove", { folder: label })}
+            removeLabel={t("topicSettings.remove", {
+              folder:
+                folder.kind === "device"
+                  ? t("topicSettings.onDevice", { folder: name, device: folder.deviceName })
+                  : name,
+            })}
+            removeOnHover
             onRemove={
               disabled ? undefined : () => onChange(folders.filter((_, at) => at !== index))
             }
           >
-            {label}
+            {folder.kind === "device" ? (
+              // One flex line: the tag centers on the name, and a long name
+              // truncates before the tag does.
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate">{name}</span>
+                <span
+                  data-device-tag
+                  className="inline-flex shrink-0 items-center gap-1 rounded-4 bg-muted px-1 leading-4 text-subtle-foreground"
+                >
+                  <Laptop className="size-3" aria-hidden />
+                  {folder.deviceName}
+                </span>
+              </span>
+            ) : (
+              name
+            )}
           </ComposerChip>
         );
       })}
@@ -97,8 +110,10 @@ export function DraftWorkingFolders({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
-          shape="pill"
+          size="xs"
+          // The chip's height and radius, and a dashed edge so it still reads
+          // as a button when no folder sits beside it.
+          className="rounded-8 border border-dashed border-border px-2 text-badge text-subtle-foreground hover:text-muted-foreground"
           disabled={disabled}
           onClick={() => {
             setPickerOpen((open) => !open);
@@ -106,7 +121,7 @@ export function DraftWorkingFolders({
           }}
         >
           <Plus aria-hidden />
-          {t("topicSettings.addFolder")}
+          {t("concierge.addWorkingFolder")}
         </Button>
         <ProjectSelector
           hideTrigger

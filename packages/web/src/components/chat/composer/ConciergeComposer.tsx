@@ -59,7 +59,7 @@ import { appendFolderLine, deviceFolderLabel, type FolderSelection } from "@/lib
 import { cn } from "@/lib/utils";
 import { ErrorEventView } from "../entries/ErrorEventView";
 import { ReplyBar } from "../reply/ReplyBar";
-import { useReplyDraft } from "../reply/reply-draft";
+import { commentFormField, useReplyDraft } from "../reply/reply-draft";
 import { ComposerChip } from "./ComposerChip";
 import { PendingUploadsList } from "./PendingUploadsList";
 import { usePendingAttachments } from "./use-pending-attachments";
@@ -81,7 +81,7 @@ import {
   VoiceConversationMute,
   VoiceConversationText,
 } from "./VoiceConversationControl";
-import type { ReplyTarget } from "../reply/reply-draft";
+import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
 const TEXTAREA_MAX_HEIGHT = 240;
 
@@ -202,6 +202,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       uploads: PendingUpload[];
       folder: FolderSelection | null;
       skill: SkillSelection | null;
+      /** The comments it carried, as they are sent. */
+      comments: string;
     } | null>(null);
 
     const voice = useVoiceInput({
@@ -260,6 +262,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         replyTo?: ReplyTarget,
         pickedFolder: FolderSelection | null = null,
         skillName?: string,
+        comments?: DraftComment[],
       ): ChatComposerSnapshot => ({
         text: appendFolderLine(text, pickedFolder),
         uploads,
@@ -269,6 +272,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         inputId,
         replyTo,
         skillName,
+        comments,
       }),
       [reasoningEffort],
     );
@@ -280,14 +284,18 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       const uploads = pendingUploads;
       const pickedFolder = folder;
       const skill = draftSkill;
-      if (!text && uploads.length === 0 && !pickedFolder && !skill) return;
+      const comments = replyDraft?.comments ?? [];
+      if (!text && uploads.length === 0 && !pickedFolder && !skill && comments.length === 0) return;
       const failed = failedSendRef.current;
+      // An edited comment is a new message, so it takes a new input id.
+      const sentComments = commentFormField(comments);
       const inputId =
         failed &&
         failed.text === text &&
         failed.uploads === uploads &&
         failed.folder === pickedFolder &&
-        failed.skill === skill
+        failed.skill === skill &&
+        failed.comments === sentComments
           ? failed.inputId
           : randomUUID();
       // Text alone clears at once and comes back on failure. Attachments keep
@@ -307,7 +315,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         clearedAt = replyDraft?.clear();
       }
       try {
-        await invokeOnSend(snapshotOf(text, uploads, inputId, replyTo, pickedFolder, skill?.name));
+        await invokeOnSend(
+          snapshotOf(text, uploads, inputId, replyTo, pickedFolder, skill?.name, comments),
+        );
         failedSendRef.current = null;
         if (!clearsOptimistically) {
           replyDraft?.clear();
@@ -318,7 +328,14 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           setDraftSkill((current) => (current === skill ? null : current));
         }
       } catch {
-        failedSendRef.current = { inputId, text, uploads, folder: pickedFolder, skill };
+        failedSendRef.current = {
+          inputId,
+          text,
+          uploads,
+          folder: pickedFolder,
+          skill,
+          comments: sentComments,
+        };
         if (clearsOptimistically) {
           // Text typed or dictated while the send was pending is newer than
           // what failed. Dictated words are not in the field until listening ends.
@@ -327,7 +344,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           setPendingUploads(uploads);
           setFolder(pickedFolder);
           setDraftSkill(skill);
-          if (replyTo) replyDraft?.restore(replyTo, clearedAt);
+          if (replyTo || comments.length > 0) replyDraft?.restore(replyTo, clearedAt, comments);
         }
       }
     }, [
@@ -400,7 +417,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       ],
     );
 
-    const empty = !inputText.trim() && pendingUploads.length === 0 && !folder && !draftSkill;
+    const empty =
+      !inputText.trim() &&
+      pendingUploads.length === 0 &&
+      !folder &&
+      !draftSkill &&
+      !replyDraft?.comments?.length;
     // Send's place, at the row's end, holds one control at a time, as in
     // ChatGPT and Claude: Send once there is something to send; otherwise Stop
     // while a turn runs, or else the voice conversation; during a
@@ -699,7 +721,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       if (skillPicker.handleKeyDown(event)) return;
                       if (event.key === "Escape" && replyDraft?.target) {
                         event.preventDefault();
-                        replyDraft.clear();
+                        replyDraft.dropReply();
                         return;
                       }
                       if (shouldSubmitOnEnter(event, { enterSends: !coarsePointer })) {

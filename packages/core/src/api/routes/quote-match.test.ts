@@ -1,0 +1,46 @@
+import { describe, expect, it } from "@rstest/core";
+import { quoteIsPartOf } from "@rome/api-types/chat";
+
+// What a quote of a reply or a comment must be (docs/domains/chats.md#chat-thread).
+describe("a quote of a message", () => {
+  it("matches a selection across rendered Markdown", () => {
+    expect(quoteIsPartOf("Camp runs **nine to noon**.", "Camp runs nine to noon.")).toBe(true);
+    expect(quoteIsPartOf("See [the map](https://x.test/m) first", "See the map first")).toBe(true);
+    expect(quoteIsPartOf("1. Fly to Lisbon\n2. Stay in Alfama", "Fly to Lisbon\nStay in")).toBe(
+      true,
+    );
+    expect(quoteIsPartOf("| A | 2 Mar |\n|---|---|", "A\t2 Mar")).toBe(true);
+    expect(quoteIsPartOf("| A | B |\n|:--|--:|\n| 1 | 2 |", "A\tB\n1\t2")).toBe(true);
+    expect(quoteIsPartOf("one\n\n---\n\ntwo", "one\ntwo")).toBe(true);
+    expect(quoteIsPartOf("## Plan\n> keep it short", "Plan\nkeep it short")).toBe(true);
+    expect(quoteIsPartOf("run `pnpm dev:all` first", "run pnpm dev:all first")).toBe(true);
+  });
+
+  it("matches a selection of symbols alone", () => {
+    expect(quoteIsPartOf("Looks good 👍", "👍")).toBe(true);
+    expect(quoteIsPartOf("use `===` here", "===")).toBe(true);
+  });
+
+  it("refuses a quote that changes the numbers, signs or punctuation said", () => {
+    expect(quoteIsPartOf("The fee is $10.00", "The fee is $1000")).toBe(false);
+    expect(quoteIsPartOf("-5 to 5", "5 to -5")).toBe(false);
+    expect(quoteIsPartOf("costs $1.50", "costs €150")).toBe(false);
+    expect(quoteIsPartOf("a < b", "a > b")).toBe(false);
+    expect(quoteIsPartOf("Take >5 mg", "Take 5 mg")).toBe(false);
+    expect(quoteIsPartOf("`2 ** 3 = 8`", "2 3 = 8")).toBe(false);
+    expect(quoteIsPartOf("Take 1 5mg tablet", "Take 15mg tablet")).toBe(false);
+    expect(quoteIsPartOf("Keep them apart", "Keep them a part")).toBe(false);
+    expect(quoteIsPartOf("Fly to Lisbon.", "Paris")).toBe(false);
+    expect(quoteIsPartOf("Fly to Lisbon.", "  ")).toBe(false);
+  });
+});
+
+describe("a quote of a long message", () => {
+  it("is checked in linear time, however many brackets it holds", () => {
+    const source = `${"[".repeat(50_000)}\\${"[](".repeat(50_000)}${" -".repeat(50_000)}`;
+    const started = performance.now();
+    quoteIsPartOf(source, "not there");
+    for (const mark of ["*", "_", "~"]) quoteIsPartOf("hello", mark.repeat(50_000));
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});

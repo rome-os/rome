@@ -67,6 +67,7 @@
     "removeFolder": "移除文件夹",
     "folderThisMessage": "仅本条",
     "draftFolders": "话题工作目录",
+    "addWorkingFolder": "添加工作目录",
     "composerMenu": "添加文件或切换模型",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
@@ -215,7 +216,23 @@
     "closeChain": "关闭回复串",
     "loadingChain": "正在加载回复串",
     "loadFailed": "无法加载回复串",
-    "retry": "重试"
+    "retry": "重试",
+    "chipPrefix": "回复："
+  },
+  "comment": {
+    "askRome": "Ask Rome",
+    "placeholder": "问问 Rome…",
+    "note": "评论",
+    "add": "添加",
+    "save": "保存",
+    "edit": "编辑评论",
+    "remove": "删除评论",
+    "preview": "评论：{{note}}",
+    "noNote": "没写评论，只有引用",
+    "tooManyQuotes": "一条评论最多引用 {{max}} 条消息。",
+    "tooManyComments": "一条消息最多带 {{max}} 条评论，先发送这些吧。",
+    "close": "关闭",
+    "cancel": "取消"
   },
   "senderGuardian": "守护者",
   "inputState": {
@@ -688,6 +705,7 @@
     "greeting": "你好 {{name}},",
     "greetingFallback": "欢迎,",
     "headline": "我们从哪里开始?",
+    "topicHeadline": "这个话题聊什么?",
     "pinnedChats": "置顶对话",
     "romeNews": "Rome 动态",
     "startWithPrompt": "试试这些提示"

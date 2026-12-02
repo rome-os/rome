@@ -12,6 +12,7 @@ import type { Account, ChatId } from "@rome-os/app-runtime";
 import { CHAT_MESSAGES, CHATS } from "../storage/messages-sql.js";
 import { addressOf, chatAt } from "../../connections/chat-adapter.js";
 import { chatKey } from "../../connections/chat-ids.js";
+import { commentText } from "../comment-text.js";
 import { widgetText } from "../widget-text.js";
 
 /**
@@ -169,8 +170,8 @@ function chatsTranscriptDetail(raw: Record<string, unknown>, entry: Message): Me
   return detail;
 }
 
-/** The line a stored agent message renders as: its text parts and each
- *  widget's plain-text line, joined, as a text-only platform showed it. Other
+/** The line a stored message renders as: each comment's line, its text parts
+ *  and each widget's plain-text line, joined, as a text-only platform showed it. Other
  *  parts (recaps, errors) carry no conversation, nor does a dashboard turn's
  *  narration on its way to the answer (a commentary part). Content that does
  *  not parse is a row with nothing to show rather than a failed read. */
@@ -192,7 +193,7 @@ export function messageContentText(raw: string | null): string | null {
           ? [candidate.content]
           : [];
       }
-      const line = widgetText(part as MessagePart);
+      const line = commentText(part) ?? widgetText(part as MessagePart);
       return line === undefined ? [] : [line];
     })
     .join("\n");

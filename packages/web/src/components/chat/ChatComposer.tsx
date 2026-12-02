@@ -60,7 +60,12 @@ import {
 import { VoiceInputSpokenText } from "./composer/VoiceInputSpokenText";
 import { WorkspaceContextChips } from "./composer/WorkspaceContextChips";
 import { ReplyBar } from "./reply/ReplyBar";
-import { useReplyDraft, type ReplyTarget } from "./reply/reply-draft";
+import {
+  commentFormField,
+  useReplyDraft,
+  type DraftComment,
+  type ReplyTarget,
+} from "./reply/reply-draft";
 import {
   COMPOSER_HINT_KEYS,
   composerHints,
@@ -99,6 +104,8 @@ export interface ChatComposerSnapshot {
   // Resending an unchanged draft after a failure reuses it, so a turn the server
   // accepted before the failure is returned rather than recorded twice.
   inputId?: string;
+  // The comments this turn carries, sent as `comments` (docs/domains/chats.md#comment).
+  comments?: DraftComment[];
   // The message this turn replies to, sent as `replyToMessageId` (and
   // `replyQuote` for a selection).
   replyTo?: ReplyTarget;
@@ -455,6 +462,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     text: string;
     uploads: PendingUpload[];
     skill: SkillSelection | null;
+    /** The comments it carried, as they are sent. */
+    comments: string;
   } | null>(null);
 
   // Resize the textarea to fit its content. The `onInput` handler below also
@@ -685,9 +694,13 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     if (locked || uploadInFlight || uploadInFlightRef.current || voice.active) return;
     // A skill chip alone is a sendable turn — the server-expanded prompt asks
     // the agent to read the skill and ask what to do with it.
-    if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill) return;
+    const comments = replyDraft?.comments ?? [];
+    if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill && comments.length === 0)
+      return;
 
     const text = inputText.trim();
+    // An edited comment is a new message, so it takes a new input id.
+    const sentComments = commentFormField(comments);
     // The textarea holds the untrimmed value; compare against that when
     // deciding whether the user edited the box during an upload.
     const rawText = inputText;
@@ -695,7 +708,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const skill = draftSkill;
     const failed = failedSendRef.current;
     const inputId =
-      failed && failed.text === text && failed.uploads === uploads && failed.skill === skill
+      failed &&
+      failed.text === text &&
+      failed.uploads === uploads &&
+      failed.skill === skill &&
+      failed.comments === sentComments
         ? failed.inputId
         : randomUUID();
     const snapshot: ChatComposerSnapshot = {
@@ -711,6 +728,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       skillName: skill?.name,
       inputId,
       replyTo: replyDraft?.target ?? undefined,
+      comments,
     };
 
     // A text-only turn clears optimistically — it is accepted or rejected in
@@ -745,7 +763,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         sendEnded(rawText, true);
       }
     } catch {
-      failedSendRef.current = { inputId, text, uploads, skill };
+      failedSendRef.current = { inputId, text, uploads, skill, comments: sentComments };
       // Before the returns below: the field may be gone, but the chat keeps it.
       if (clearsOptimistically) sendEnded(persistNewChatDraft ? rawText : text, false);
       // Words dictated while the send was pending are newer than what failed,
@@ -778,7 +796,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         );
         setPendingUploads(uploads);
         setDraftSkill(skill);
-        if (snapshot.replyTo) replyDraft?.restore(snapshot.replyTo);
+        if (snapshot.replyTo || comments.length > 0) {
+          replyDraft?.restore(snapshot.replyTo, undefined, comments);
+        }
       }
       // Nothing to restore otherwise — a cancelled or failed upload never
       // cleared the text or the attachment tray in the first place.
@@ -869,7 +889,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     if (mentionPicker.handleKeyDown(e)) return;
     if (e.key === "Escape" && replyDraft?.target) {
       e.preventDefault();
-      replyDraft.clear();
+      replyDraft.dropReply();
       return;
     }
     if (shouldSubmitOnEnter(e, { enterSends: !coarsePointer })) {
@@ -891,7 +911,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     ? t("composer.sendWhileRunningTitle")
     : t("composer.sendTitle");
   const showCancelUpload = uploadInFlight;
-  const hasContent = Boolean(inputText.trim()) || pendingUploads.length > 0 || Boolean(draftSkill);
+  const hasContent =
+    Boolean(inputText.trim()) ||
+    pendingUploads.length > 0 ||
+    Boolean(draftSkill) ||
+    Boolean(replyDraft?.comments?.length);
   const tapSlot = useSlotTap();
   const cancelUploadLabel = t("composer.cancelUpload");
 

@@ -4,13 +4,14 @@ import { CopyMessageButton } from "@/components/chat/CopyMessageButton";
 import { ShareMessageButton } from "@/components/chat/ShareMessageButton";
 import { UserMessageBubble } from "@/components/chat/UserMessageBubble";
 import type { ChatMessage } from "@/lib/chat-types";
-import { userMessageText } from "@/components/chat/chat-view";
+import { hasComments, userMessageText } from "@/components/chat/chat-view";
 import { formatMessageTimestamp } from "@/lib/message-timestamp";
 import { cn } from "@/lib/utils";
 import { useMessageActions } from "@/components/chat/message-actions";
 import { MessageRow } from "@/components/chat/MessageRow";
 import { ReplyButton } from "@/components/chat/reply/ReplyButton";
 import { isSettledUserMessage } from "@/components/chat/reply/reply-source";
+import { useQuoteScope } from "@/components/chat/reply/quote-scope";
 import { SenderAvatar, sentByViewer } from "@/components/chat/SenderAvatar";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { AgentAvatar } from "@/components/chat/AgentAvatar";
@@ -29,10 +30,27 @@ export const UserMessage = memo(
     const timestamp = useMemo(() => formatMessageTimestamp(msg.createdAt), [msg.createdAt]);
     const concierge = useSaidByConcierge(msg.sender);
     const showActions = useMessageActions();
+    const commented = useMemo(() => hasComments(msg.content), [msg.content]);
+    const scope = useQuoteScope(
+      useMemo(
+        () =>
+          isSettledUserMessage(msg) && text
+            ? {
+                messageId: msg.id,
+                sessionId: msg.sessionId,
+                author:
+                  msg.sender?.kind === "automated" ? ("automated" as const) : ("guardian" as const),
+                name: msg.sender?.name ?? undefined,
+                text,
+              }
+            : null,
+        [msg, text],
+      ),
+    );
     // Some user turns carry only a structured part with no text (e.g. an
     // interaction_result, whose inline component re-renders its own read-only
-    // state), so suppress the empty bubble.
-    if (!text) return null;
+    // state), so suppress the empty bubble. Comments draw one without text.
+    if (!text && !commented) return null;
     // The Concierge speaks for its owner in a task chat, so its messages sit
     // on the owner's side, under its own name and mascot.
     const own = concierge || sentByViewer(msg.sender, viewer);
@@ -55,6 +73,7 @@ export const UserMessage = memo(
         msg={msg}
         text={text}
         own={own && !concierge}
+        bubbleRef={scope}
         // The bubble's cap follows the message row, not a wider attribution footer.
         className={cn(own && sourceBadge ? "max-w-[70cqw]" : "max-w-[70%]", !own && "self-start")}
       />
@@ -78,8 +97,9 @@ export const UserMessage = memo(
             {timestamp}
           </span>
         ) : null}
-        <CopyMessageButton text={text} />
-        {isSettledUserMessage(msg) ? (
+        {/* A message of comments alone has no text to copy or to quote. */}
+        {text ? <CopyMessageButton text={text} /> : null}
+        {text && isSettledUserMessage(msg) ? (
           <ReplyButton
             source={{
               messageId: msg.id,
