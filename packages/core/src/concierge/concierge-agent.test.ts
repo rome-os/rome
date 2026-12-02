@@ -301,6 +301,16 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("initiator=");
   });
 
+  it("follows up an open question once, at the end of a reply about something else", () => {
+    const waiting = section("## Waiting on the guardian");
+    expect(waiting).toContain("or a question you asked them yourself, on a card or in words");
+    expect(waiting).toContain("A passing question is not one");
+    expect(waiting).toContain("end that reply with one short line about it");
+    expect(waiting).toContain("One per reply, and each open question once");
+    expect(waiting).toContain("lists each open question under Still open");
+    expect(section("## Progress")).toContain("Open questions come first");
+  });
+
   it("fetches history after a renewal only when the continuation carries no recent messages", () => {
     const rule = line("- `<continuation>`");
     expect(rule).toContain("With `<recent_messages>`, fetch older ones");
@@ -311,7 +321,7 @@ describe("the Concierge agent", () => {
     const progress = section("## Progress");
     expect(progress).toContain("call `chat_list` with `recentlyEnded: true`");
     expect(progress).toContain("ONE `say` that is a Markdown bullet list, one task per line");
-    expect(progress).toContain("only its own tasks (`here: true`)");
+    expect(progress).toContain("only its own open questions and tasks (`here: true`)");
     expect(progress).toContain(
       "In the main chat, every task, grouped under a bold heading per source chat",
     );
