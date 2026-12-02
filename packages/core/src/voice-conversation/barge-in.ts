@@ -22,9 +22,13 @@ const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu
 // Particles recognition adds after Rome's words coming back, as in
 // "我查一下啊": they are not words Rome said, nor words of the guardian's.
 const PARTICLES = /[啊嗯呀吧呢哦噢哈嘛呃哎唉欸诶]+$/u;
-// The same, with the spaces and punctuation around them, on text not yet normalized.
-const TRAILING = /[\s\p{P}啊嗯呀吧呢哦噢哈嘛呃哎唉欸诶]+$/u;
+// The same, with anything else that is not a letter or number around them,
+// such as spaces, punctuation or a ～, on text not yet normalized.
+const TRAILING = /(?:[^\p{L}\p{N}]|[啊嗯呀吧呢哦噢哈嘛呃哎唉欸诶])+$/u;
 const unwrapped = (words: string) => words.replace(PARTICLES, "");
+// A question of Rome's: repeating it with a particle, "明天上午吧" after
+// "明天上午？", answers it, so it is never matched without the particle.
+const asks = (sentence: string) => /[?？]\s*$/u.test(sentence);
 
 /**
  * What was heard without the particles after it, or null when there were
@@ -37,18 +41,32 @@ function bareOf(heard: string): string | null {
   return bare !== normalize(heard) && enoughWords(trimmed) ? bare : null;
 }
 
+/** Whether `bare` is a run of whole sentences of `said`, in order, that does not end in a question. */
+function wholeSentences(bare: string, said: readonly string[]): boolean {
+  for (let start = 0; start < said.length; start++) {
+    let run = "";
+    for (let end = start; end < said.length; end++) {
+      const sentence = said[end] as string;
+      run += normalize(sentence);
+      if (unwrapped(run).length > bare.length) break;
+      if (!asks(sentence) && unwrapped(run) === bare) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Whether every word of `heard` is in what Rome said, its sentences `said`:
  * its own voice, not the guardian's. With particles after it, the rest must
- * be one of those sentences whole: "我查一下啊" is Rome's line coming back,
- * and "下午三点的吧" picks from Rome's options.
+ * be one or more of those sentences whole, and not a question: "我查一下啊"
+ * is Rome's line coming back, and "下午三点的吧" picks from Rome's options.
  */
 export function isEcho(heard: string, said: readonly string[]): boolean {
   const words = normalize(heard);
   if (words === "") return false;
   if (normalize(said.join(" ")).includes(words)) return true;
   const bare = bareOf(heard);
-  return bare !== null && said.some((sentence) => unwrapped(normalize(sentence)) === bare);
+  return bare !== null && wholeSentences(bare, said);
 }
 
 /**
@@ -76,7 +94,12 @@ export function isLateEcho(
   }
   const bare = bareOf(heard);
   if (bare === null) return false;
-  if (after.some((sentence) => unwrapped(normalize(sentence)) === bare)) return true;
+  if (after.some((sentence) => !asks(sentence) && unwrapped(normalize(sentence)) === bare)) {
+    return true;
+  }
+  // Rome's last sentences end with its last one: never with a question.
+  const last = sentences.at(-1);
+  if (last === undefined || asks(last)) return false;
   tail = "";
   for (let i = sentences.length - 1; i >= 0; i--) {
     tail = normalize(sentences[i] as string) + tail;

@@ -57,5 +57,13 @@ describe("echo with particles", () => {
     // A confirmation that repeats Rome's suggestion.
     expect(isEcho("嗯，明天上午", ["明天上午吧？"])).toBe(false);
     expect(isLateEcho("嗯，明天上午", ["明天上午吧？"])).toBe(false);
+    // Rome's question repeated with a particle answers it.
+    expect(isEcho("明天上午吧", ["明天上午？"])).toBe(false);
+    expect(isLateEcho("明天上午啊", ["明天上午？"])).toBe(false);
+  });
+
+  it("is several of Rome's sentences whole with a particle after them, or with a symbol", () => {
+    expect(isEcho("好的我查一下啊", ["好的。", "我查一下。"])).toBe(true);
+    expect(isEcho("我查一下啊～", ["我查一下。"])).toBe(true);
   });
 });
