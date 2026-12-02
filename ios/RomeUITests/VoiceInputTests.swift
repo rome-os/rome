@@ -682,11 +682,15 @@ final class VoiceInputTests: XCTestCase {
     /// words go in at the cursor, so a check of them starts from an empty field.
     @MainActor
     private func emptyTheField(_ app: XCUIApplication, _ check: String) {
-        // Send shows only while there is something to send.
-        let send = app.buttons.matching(identifier: "send").firstMatch
-        guard send.waitForExistence(timeout: 5), send.isEnabled else { return }
+        // Send shows only while there is something to send, and a draft shows with the field.
+        let field = onScreen(app.textViews, "message-field")
+        guard fieldText(field).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
+              app.buttons.matching(identifier: "send").firstMatch.waitForExistence(timeout: 2)
+        else { return }
+        let send = onScreen(app.buttons, "send")
+        guard send.isEnabled else { return }
         send.tap()
-        let emptied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: send)
+        let emptied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: send)
         XCTAssertEqual(XCTWaiter().wait(for: [emptied], timeout: 10), .completed, "\(check): the earlier draft did not send")
     }
 

@@ -340,7 +340,11 @@ struct Composer: View {
                 .transition(.scale.combined(with: .opacity))
             }
         case .end, nil:
-            EmptyView()
+            // The place stays, so voice input beside it does not move as Send
+            // comes and goes.
+            Color.clear
+                .frame(width: 36, height: 36)
+                .accessibilityHidden(true)
         }
     }
 
