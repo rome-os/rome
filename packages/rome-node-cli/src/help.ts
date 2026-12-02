@@ -177,7 +177,7 @@ The result includes name, platform, and actions. Platform-specific commands and
 paths must match the target computer, which may differ from the caller.
 
 Example result:
-  {"type":"response","ok":true,"result":{"name":"My computer","platform":"macos","actions":["system.info","exec","fs.list"]}}
+  {"type":"response","ok":true,"result":{"name":"My computer","platform":"macos","actions":["system.info","exec","fs.list","fs.mkdir"]}}
 
 Failures return {"type":"response","ok":false,"error":{"code":"...","message":"..."}}.
 The local exit status is 0 on success or 1 on failure.

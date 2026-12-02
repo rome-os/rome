@@ -458,7 +458,7 @@ it.each([
   const info = await f.json("system.info");
   expect(info).toMatchObject({
     result: {
-      actions: ["system.info", "exec", "fs.list"],
+      actions: ["system.info", "exec", "fs.list", "fs.mkdir"],
       capabilities: [
         {
           id: "computer_use",
@@ -941,6 +941,7 @@ it("aborts consent before confirming that no input was admitted", async () => {
         "system.info",
         "exec",
         "fs.list",
+        "fs.mkdir",
         "computer.request_access",
         "computer.status",
         "computer.cancel",
