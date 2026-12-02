@@ -34,7 +34,7 @@ import {
   DASHBOARD_ACCESS_MAX_EMAILS,
   checkDashboardAccessLimits,
 } from "@rome/api-types/dashboard-access";
-import type { MembersResponse } from "@rome/api-types/members";
+import type { MemberView, MembersResponse } from "@rome/api-types/members";
 
 // Settings-page fixtures: the AI Tools tab and the access-control sections of
 // Advanced. Both are read-modify-write surfaces, so the stores below are mutable
@@ -159,9 +159,10 @@ const dashboardAccess: { cloudEmailAccess: string[] } = {
   cloudEmailAccess: ["partner@example.com", "sitter@example.com"],
 };
 
-/** Each person with a role and the accounts that belong to them. The two
- *  members match the invited emails above. */
-const members: MembersResponse = {
+/** The people Rome knows, with the accounts that belong to them. Each invited
+ *  email above is a member: the person whose sign-in it is, or a new person
+ *  with only that sign-in, as inviting makes one in core. */
+const knownPeople: MembersResponse = {
   members: [
     {
       personId: "person-guardian",
@@ -554,7 +555,22 @@ export const settingsHandlers = [
     return HttpResponse.json(publicAccess.config);
   }),
   http.get("/api/dashboard-access", () => HttpResponse.json(dashboardAccess)),
-  http.get("/api/members", () => HttpResponse.json(members)),
+  http.get("/api/members", () => {
+    const [guardian, ...others] = knownPeople.members;
+    const signInOf = (person: MemberView) =>
+      person.accounts.find((account) => account.platform === "rome-cloud-email")?.accountId;
+    const invited = dashboardAccess.cloudEmailAccess.map(
+      (email): MemberView =>
+        others.find((person) => signInOf(person) === email) ?? {
+          personId: `person-${email}`,
+          name: null,
+          avatarUrl: null,
+          role: "member",
+          accounts: [{ platform: "rome-cloud-email", accountId: email }],
+        },
+    );
+    return HttpResponse.json({ members: [...(guardian ? [guardian] : []), ...invited] });
+  }),
   http.put("/api/dashboard-access", async ({ request }) => {
     const body = (await request.json()) as { cloudEmailAccess: string[] };
     const limitError = checkDashboardAccessLimits(body.cloudEmailAccess);

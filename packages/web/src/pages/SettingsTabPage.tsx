@@ -314,9 +314,9 @@ export default function SettingsPage() {
           {activeTab === "Appearance" && <AppearanceSection />}
           {activeTab === "Team" && (
             <Measure>
-              <MembersTab>
-                <TeamSection />
-              </MembersTab>
+              <MembersTab
+                invites={(people, onSaved) => <TeamSection people={people} onSaved={onSaved} />}
+              />
             </Measure>
           )}
           {activeTab === "Connections" && (
@@ -1443,7 +1443,15 @@ interface DashboardAccessConfig {
 
 /** The team as one surface: a heading row with the count, the add field, then
  * one row per address. */
-function TeamSection() {
+function TeamSection({
+  people,
+  onSaved,
+}: {
+  /** PROTOTYPE: draws the list of people in place of the invited emails. */
+  people?: (list: { remove: (email: string) => void; saving: boolean }) => React.ReactNode;
+  /** Called after each save the server accepts. */
+  onSaved?: () => void;
+} = {}) {
   const { t } = useTranslation("settings");
   const [emails, setEmails] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
@@ -1500,6 +1508,7 @@ function TeamSection() {
       });
       if (!response.ok) throw new Error(await saveErrorMessage(response));
       toast.success(t("team.members.savedFlash"));
+      onSaved?.();
     } catch (error) {
       setEmails(previous);
       toast.error(error instanceof Error ? error.message : t("team.members.saveFailedFallback"));
@@ -1611,7 +1620,9 @@ function TeamSection() {
         </div>
         {draftError && <p className="mt-2 text-aux text-destructive-fg">{draftError}</p>}
       </div>
-      {emails.length > 0 ? (
+      {people ? (
+        people({ remove: removeEmail, saving })
+      ) : emails.length > 0 ? (
         <ul aria-label={t("team.members.title")} className="divide-y divide-border">
           {emails.map((email) => (
             <li key={email} className="flex items-center gap-3 px-4 py-3">

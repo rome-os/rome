@@ -739,7 +739,8 @@
     "back": "成员",
     "accountCount_one": "{{count}} 个账号",
     "accountCount_other": "{{count}} 个账号",
-    "detailTitle": "账号"
+    "detailTitle": "账号",
+    "removeMember": "从这个 Rome 移除"
   },
   "aiTools": {
     "codexCredits": {

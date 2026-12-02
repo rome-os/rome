@@ -31,6 +31,7 @@ function mockSettingsBackend(options?: {
   members?: MemberView[];
 }) {
   const putBodies: unknown[] = [];
+  let saved = options?.cloudEmailAccess ?? ["ada@example.com"];
   let failedLoads = options?.failedLoads ?? 0;
   rs.spyOn(globalThis, "fetch").mockImplementation((async (
     input: RequestInfo | URL,
@@ -51,15 +52,28 @@ function mockSettingsBackend(options?: {
         if (options?.failPut) {
           return { ok: false, status: 500, json: async () => ({ error: "boom" }) } as Response;
         }
+        saved = (JSON.parse(String(init.body)) as { cloudEmailAccess: string[] }).cloudEmailAccess;
         return ok({});
       }
       if (failedLoads > 0) {
         failedLoads--;
         return { ok: false, status: 502, json: async () => ({ error: "bad gateway" }) } as Response;
       }
-      return ok({ cloudEmailAccess: options?.cloudEmailAccess ?? ["ada@example.com"] });
+      return ok({ cloudEmailAccess: saved });
     }
-    if (url === "/api/members") return ok({ members: options?.members ?? [] });
+    if (url === "/api/members") {
+      return ok({
+        members:
+          options?.members ??
+          saved.map((email) => ({
+            personId: email,
+            name: null,
+            avatarUrl: null,
+            role: "member",
+            accounts: [{ platform: "rome-cloud-email", accountId: email }],
+          })),
+      });
+    }
     if (url === "/api/uptime") return ok({ uptime: 120 });
     if (url === "/api/build-info") return ok({ sha: null, builtAt: null });
     if (url === "/api/diagnosis") {
@@ -267,7 +281,7 @@ describe("SettingsPage Team tab", () => {
     expect([...list.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
       "OOuou2 accountsGuardian",
       // A member with no name is named by the address they sign in with.
-      "Mmei@example.com1 accountMember",
+      "Mmei@example.com1 account",
     ]);
 
     await user.click(screen.getByRole("button", { name: /Ouou/ }));

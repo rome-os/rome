@@ -739,7 +739,8 @@
     "back": "Members",
     "accountCount_one": "{{count}} account",
     "accountCount_other": "{{count}} accounts",
-    "detailTitle": "Accounts"
+    "detailTitle": "Accounts",
+    "removeMember": "Remove from this Rome"
   },
   "aiTools": {
     "codexCredits": {
