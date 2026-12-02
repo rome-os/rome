@@ -449,8 +449,12 @@ export interface ChatProps {
   startSession?: () => Promise<string>;
   /** A topic chat draft's working folders, shown with its suggestions until its first send. */
   draftFolders?: ReactNode;
-  /** A topic chat draft's greeting, shown above its working folders until its first send. */
-  draftGreeting?: ReactNode;
+  /**
+   * A Concierge chat's greeting, shown above its working folders until its
+   * first message. With it, a blank chat that has a session lays out as a
+   * draft does, so the main chat and a new topic chat open alike.
+   */
+  blankGreeting?: ReactNode;
   /** Rendered in place of the transcript while the chat has no session. */
   emptyState?: ReactNode;
   /**
@@ -506,7 +510,7 @@ export function Chat({
   onSessionCreated,
   startSession,
   draftFolders,
-  draftGreeting,
+  blankGreeting,
   emptyState,
   centerDraftComposer = false,
   initialProjectName,
@@ -2480,6 +2484,11 @@ export function Chat({
     (!mainSessionId || (messages.has(mainSessionId) && rows.length === 0)) &&
     !displayedStreaming &&
     !voiceHeard;
+  // A draft, or a blank Concierge chat with a greeting: the greeting and the
+  // composer lay out as one page instead of a transcript, so the main chat
+  // and a new topic chat open alike. A draft's first send leaves the page at
+  // once, as before, rather than once its message is back.
+  const blankPage = !mainSessionId || (conciergeEmpty && blankGreeting != null && !startSession);
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
     mainSessionId && pinnedModel && !isArchived ? (
@@ -2849,9 +2858,6 @@ export function Chat({
       // here; a topic chat's own name is in the chat list.
       name={conciergeDisplayName}
       activity={conciergeActivity}
-      // Until its first message, a chat's capsule asks what's on the
-      // guardian's mind; any activity, and then idle, take over from there.
-      idleText={conciergeEmpty ? t("concierge.empty.welcome") : undefined}
     />
   ) : (
     <ConciergeHeaderStatus
@@ -2998,11 +3004,9 @@ export function Chat({
   const blankTranscript = conciergeEmpty ? (
     <>
       <ConciergeEmptyState
-        onStart={(prompt) => composerRef.current?.insertText(prompt)}
-        // Only the main chat offers suggestions; a topic chat's draft holds its folders there.
-        suggestions={isMainChat}
+        // Only a topic chat's draft picks working folders; the main chat has none.
         folders={mainSessionId ? undefined : draftFolders}
-        greeting={mainSessionId ? undefined : draftGreeting}
+        greeting={blankPage ? blankGreeting : undefined}
       />
       {pinnedHint ? <div className="px-3 md:px-6">{pinnedHint}</div> : null}
     </>
@@ -3058,7 +3062,7 @@ export function Chat({
             <div
               className={cn(
                 "@container/transcript relative flex min-h-0 flex-1 flex-col",
-                !mainSessionId && "concierge-header-clear overflow-y-auto",
+                blankPage && "concierge-header-clear overflow-y-auto",
               )}
             >
               <div
@@ -3066,7 +3070,7 @@ export function Chat({
                 data-message-list
                 className={cn(
                   "relative z-0 flex min-h-0 flex-1 flex-col overflow-clip",
-                  !mainSessionId && "hidden",
+                  blankPage && "hidden",
                 )}
               >
                 {/* Around the chat and the reply chain over it alike, so a task
@@ -3094,7 +3098,10 @@ export function Chat({
                     >
                       {mainSessionId ? (
                         conciergeEmpty ? (
-                          blankTranscript
+                          // A blank page draws it below, outside the hidden transcript.
+                          blankPage ? null : (
+                            blankTranscript
+                          )
                         ) : (
                           // The chat under a reply chain in focus stays as it is, out of sight.
                           <div
@@ -3173,7 +3180,7 @@ export function Chat({
                   </TaskChatContext.Provider>
                 </TaskLinksScope>
               </div>
-              {!mainSessionId ? blankTranscript : null}
+              {blankPage ? blankTranscript : null}
               {/* Outside the message-list scope: the same composer stays live
                   through focus and messages still scroll behind its blur. A
                   measured spacer inside the list keeps its last row clear. */}
@@ -3182,12 +3189,12 @@ export function Chat({
                 data-chat-floor
                 className={cn(
                   "pointer-events-none bottom-0 px-3 md:px-6",
-                  mainSessionId ? "absolute inset-x-0" : "sticky",
+                  blankPage ? "sticky" : "absolute inset-x-0",
                   "z-10 max-md:pointer-events-auto max-md:bg-chat-canvas",
                   // Presentation mode gives the draft's bottom gap 5x its normal
                   // size so a recording framed on the empty state keeps the
                   // composer clear of the capture's lower edge.
-                  presentationMode && !mainSessionId
+                  presentationMode && blankPage
                     ? "pb-[calc(var(--rome-safe-area-bottom)+5rem)] md:pb-[calc(var(--rome-safe-area-bottom)+7.5rem)]"
                     : "pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]",
                 )}
@@ -3225,7 +3232,7 @@ export function Chat({
                     // rail, has no width gate: it is reachable on a phone, where
                     // the 36px step is under the 44px floor.
                     "touch-target pointer-events-auto absolute bottom-full left-1/2 mb-3 -translate-x-1/2 rounded-full border border-border bg-surface/95 text-muted-foreground shadow-10 backdrop-blur-md transition-[opacity,visibility] duration-150 ease-out supports-[backdrop-filter]:bg-surface/80 hover:text-foreground motion-reduce:transition-none",
-                    !mainSessionId || isAtBottom || chain.focus
+                    blankPage || isAtBottom || chain.focus
                       ? "invisible opacity-0"
                       : "visible opacity-100",
                   )}
@@ -3341,7 +3348,7 @@ export function Chat({
                   composer; a 0 basis (`flex-1`) on either side puts them off-center.
                   Phones keep the docked composer, where the keyboard owns the
                   bottom of the screen. */}
-              {centerDraftComposer && !mainSessionId ? (
+              {centerDraftComposer && blankPage ? (
                 <div aria-hidden data-draft-center-spacer className="hidden flex-auto md:block" />
               ) : null}
               {concierge && unread && mainSessionId && !chain.focus ? (

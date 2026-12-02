@@ -71,24 +71,6 @@
     "composerMenu": "添加文件或切换模型",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
-    "empty": {
-      "welcome": "有什么想法？",
-      "label": "建议",
-      "starters": {
-        "life": {
-          "label": "账单和杂事放这里",
-          "text": "把我的账单、快递和其他杂事放在这里，到期前提醒我"
-        },
-        "work": {
-          "label": "跟进工作和会议",
-          "text": "在这里跟进我的工作：项目进度、PR 和会议"
-        },
-        "trip": {
-          "label": "规划下个月的旅行",
-          "text": "帮我规划下个月的旅行，相关的事都放在这里"
-        }
-      }
-    },
     "activity": {
       "idle": "空闲",
       "needsYou": "等你回复",
@@ -705,6 +687,7 @@
     "greeting": "你好 {{name}},",
     "greetingFallback": "欢迎,",
     "headline": "我们从哪里开始?",
+    "mainHeadline": "今天要做点什么?",
     "topicHeadline": "这个话题聊什么?",
     "pinnedChats": "置顶对话",
     "romeNews": "Rome 动态",

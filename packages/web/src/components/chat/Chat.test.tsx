@@ -2915,7 +2915,8 @@ describe("Chat topic draft with a voice conversation", () => {
 });
 
 describe("Chat Concierge empty state", () => {
-  const guidance = () => screen.queryByRole("region", { name: "concierge.empty.label" });
+  const greeting = <p>What should we get done?</p>;
+  const guidance = () => screen.queryByText("What should we get done?");
   // The file's default listing reports a running turn, which would reattach
   // and stream; these chats start idle.
   beforeEach(() => {
@@ -2925,16 +2926,23 @@ describe("Chat Concierge empty state", () => {
     rs.mocked(listSessionTurns).mockResolvedValue([{ turnId: "turn-1", status: "running" }]);
   });
 
-  it("guides a chat with no messages, and an example fills the composer", async () => {
-    renderChat(<Chat sessionId="concierge" variant="concierge" />);
-
-    expect(await screen.findByRole("region", { name: "concierge.empty.label" })).toBeTruthy();
-    expect(screen.queryByTestId("message-list")).toBeNull();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "concierge.empty.starters.work.label" }),
+  it("opens a blank main chat on the page a new topic chat has: its greeting and a centred composer, with no suggestions", async () => {
+    renderChat(
+      <Chat
+        sessionId="concierge"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        blankGreeting={greeting}
+        centerDraftComposer
+      />,
     );
-    expect(conciergeInsertText).toHaveBeenCalledWith("concierge.empty.starters.work.text");
+
+    expect(await screen.findByText("What should we get done?")).toBeTruthy();
+    expect(screen.queryByTestId("message-list")).toBeNull();
+    expect(screen.queryAllByRole("button", { name: /starters/ })).toHaveLength(0);
+    // Laid out as a draft is: the floor in the flow, with the spacer that centres it.
+    expect(document.querySelector("[data-chat-floor]")!.className).toContain("sticky");
+    expect(document.querySelector("[data-draft-center-spacer]")).not.toBeNull();
   });
 
   it("waits for the history, so a chat with messages never shows it", async () => {
@@ -2942,7 +2950,7 @@ describe("Chat Concierge empty state", () => {
     rs.mocked(listSessionMessages).mockImplementationOnce(
       () => new Promise((resolve) => (resolveMessages = resolve)),
     );
-    renderChat(<Chat sessionId="concierge" variant="concierge" />);
+    renderChat(<Chat sessionId="concierge" variant="concierge" blankGreeting={greeting} />);
     expect(guidance()).toBeNull();
 
     await act(async () => {
@@ -2962,8 +2970,8 @@ describe("Chat Concierge empty state", () => {
 
   it("goes away as soon as the first message is sent", async () => {
     rs.mocked(postSessionTurn).mockImplementationOnce(() => new Promise(() => {}));
-    renderChat(<Chat sessionId="concierge" variant="concierge" />);
-    await screen.findByRole("region", { name: "concierge.empty.label" });
+    renderChat(<Chat sessionId="concierge" variant="concierge" blankGreeting={greeting} />);
+    await screen.findByText("What should we get done?");
 
     fireEvent.click(screen.getByTestId("concierge-send-button"));
 
@@ -3026,19 +3034,27 @@ describe("Chat Concierge empty state", () => {
       pinnedAgentMention: null,
       archivedAt: null,
     });
-    renderChat(<Chat sessionId="concierge" variant="concierge" conciergeMainChatId="concierge" />);
-    await screen.findByRole("region", { name: "concierge.empty.label" });
+    renderChat(
+      <Chat
+        sessionId="concierge"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        blankGreeting={greeting}
+      />,
+    );
+    await screen.findByText("What should we get done?");
     const header = document.querySelector<HTMLElement>("[data-concierge-header]")!;
     expect(header.querySelector("[data-concierge-header-badge]")).not.toBeNull();
     const name = header.querySelector<HTMLElement>("[data-concierge-header-name]")!;
     expect(name.className).toContain("row-start-2");
     expect(within(name).getByText("Rome")).toBeTruthy();
+    // The greeting says it already: the idle capsule is read, not drawn.
     const capsule = header.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
-    expect(capsule.textContent).toBe("concierge.empty.welcome");
+    expect(capsule.className).toContain("sr-only");
     expect(within(header).getByRole("button", { name: "navbar.more" })).toBeTruthy();
   });
 
-  it("shows the mascot, the name and a welcome in a blank topic chat's capsule, which leaves it for the status once it has a message", async () => {
+  it("shows the mascot and the name in a blank topic chat's header, and no welcome in its capsule", async () => {
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "",
       pinnedAgentMention: null,
@@ -3060,10 +3076,9 @@ describe("Chat Concierge empty state", () => {
     const name = header.querySelector<HTMLElement>("[data-concierge-header-name]")!;
     expect(name.className).toContain("row-start-2");
     expect(within(name).getByText("Rome")).toBeTruthy();
-    // Idle, the capsule is drawn anyway, with the welcome.
+    // Idle, the capsule is read but not drawn: the greeting is the welcome.
     const capsule = header.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
-    expect(capsule.className).not.toContain("sr-only");
-    expect(capsule.textContent).toBe("concierge.empty.welcome");
+    expect(capsule.className).toContain("sr-only");
     // No task list yet: no Tasks button.
     expect(screen.queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
     view.unmount();
