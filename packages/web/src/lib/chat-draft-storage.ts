@@ -446,6 +446,11 @@ function persist(key: string) {
   );
 }
 
+/** How many times this tab has changed the draft for `key`, to tell whether it changed since. */
+export function chatDraftVersion(key: string): number {
+  return edits.get(key) ?? 0;
+}
+
 /** The draft kept for `key`, or null. */
 export function loadChatDraft(key: string): ChatDraft | null {
   checkEpoch();

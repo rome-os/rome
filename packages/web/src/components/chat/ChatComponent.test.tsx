@@ -8,6 +8,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rst
 import { romeNewsConfig } from "@/config/quick-entries";
 import { LAST_CONCIERGE_KEY, seedChatListMode } from "@/test/chat-list-mode";
 import { loadNewChatDraft, saveNewChatDraft } from "@/lib/new-chat-draft-storage";
+import {
+  currentAuthEpoch,
+  loadChatDraft,
+  NEW_TOPIC_DRAFT,
+  saveChatDraft,
+} from "@/lib/chat-draft-storage";
 import i18n from "@/i18n";
 import { ChatComponent, type ChatComponentProps, GREETING_ONLY_HOME_KEY } from "./ChatComponent";
 import * as chatModule from "./Chat" with { rstest: "importActual" };
@@ -402,6 +408,45 @@ describe("ChatComponent topic chat draft", () => {
         String(url) === "/api/chat/sessions/topic-9/turns" && init?.method === "POST",
     );
     expect((turnPost?.[1]?.body as FormData | undefined)?.get("text")).toBe("Plan my week");
+  });
+});
+
+describe("ChatComponent new topic draft hand-off", () => {
+  beforeEach(() => {
+    chatStub.enabled = false;
+  });
+
+  it("leaves a newer topic draft alone when the first send's chat is made late", async () => {
+    const onSessionCreated = rs.fn();
+    const { fetchSpy } = renderChatComponent(
+      { onSessionCreated },
+      { sessions: [], projects: [] },
+      { pathname: "/chat", state: { conciergeTopic: true } },
+    );
+    let made: () => void = () => {};
+    const original = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST" && String(input) === "/api/concierge/chats") {
+        await new Promise<void>((resolve) => {
+          made = resolve;
+        });
+        return Response.json({ id: "topic-9", name: "New Chat", main: false, unread: 0 });
+      }
+      return original(input, init);
+    }) as typeof fetch);
+    await screen.findByRole("textbox");
+    await userEvent.setup().keyboard("Plan my week{Enter}");
+    await waitFor(() =>
+      expect(fetchSpy.mock.calls.some(([url]) => String(url) === "/api/concierge/chats")).toBe(
+        true,
+      ),
+    );
+    // Another new topic draft, started while the chat is made.
+    saveChatDraft(NEW_TOPIC_DRAFT, { text: "another idea" }, currentAuthEpoch());
+    await act(async () => made());
+
+    await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith("topic-9"));
+    expect(loadChatDraft(NEW_TOPIC_DRAFT)?.text).toBe("another idea");
   });
 });
 
