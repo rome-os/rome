@@ -53,11 +53,40 @@ function save() {
   writeFileSync(join(OUT, "report.md"), render(report));
 }
 
-function wipe(channel) {
+const ctl = (...a) => execFileSync(join(ENV_DIR, "ctl.sh"), ["--project", PROJECT, ...a], { encoding: "utf8", maxBuffer: 64 << 20 });
+
+// The wipe restarts the instance. After a restart the relay can refuse the
+// drain's connect (429), and the ask then waits in the mailbox past the run.
+// So a run starts only once the drain's last word since the restart is
+// "ready"; failing that within 90 s, the instance is restarted again.
+function drainReady(sinceIso) {
+  const lines = L.romeLogs(sinceIso).filter((l) => /relay drain (ready|connect refused)/.test(l));
+  return lines.length > 0 && /relay drain ready/.test(lines.at(-1));
+}
+async function wipe(channel, { drain = true } = {}) {
+  const since = new Date(Date.now() - 1000).toISOString();
   try {
-    execFileSync(join(ENV_DIR, "ctl.sh"), ["--project", PROJECT, "wipe-chat", "rome-a", CHANNELS[channel]], { encoding: "utf8", maxBuffer: 64 << 20 });
+    ctl("wipe-chat", "rome-a", CHANNELS[channel]);
   } catch (e) {
     report.notes.push(`wipe of ${channel} failed: ${String(e.stdout ?? e.message).slice(0, 300)}`);
+  }
+  if (!drain) return;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const from = attempt === 0 ? since : new Date(Date.now() - 1000).toISOString();
+    if (attempt > 0) {
+      report.notes.push(`${new Date().toISOString()}: the relay drain was not ready 90 s after a restart; restarted rome-a again`);
+      ctl("stop", "rome-a");
+      ctl("start", "rome-a");
+    }
+    const end = Date.now() + 90_000;
+    while (Date.now() < end) {
+      await sleep(5000);
+      if (drainReady(from)) {
+        // Let a second connect, which follows the first, settle too.
+        await sleep(10_000);
+        if (drainReady(from)) return;
+      }
+    }
   }
 }
 
@@ -113,8 +142,8 @@ async function runCase(id, n) {
   const c = CASES[id];
   const asker = c.asker ?? ASKERS[(n - 1) % ASKERS.length];
   if (id === "P3") {
-    wipe(c.a.channel);
-    wipe(c.b.channel);
+    await wipe(c.a.channel, { drain: false });
+    await wipe(c.b.channel);
     const seq = await slackSeq();
     const t0 = Date.now();
     const batch = await slack("/batch", {
@@ -142,7 +171,7 @@ async function runCase(id, n) {
   }
   const channel = CHATS[(n - 1) % CHATS.length];
   const chan = CHANNELS[channel];
-  wipe(channel);
+  await wipe(channel);
   const before = [];
   let thread = null;
   if (c.root) {
