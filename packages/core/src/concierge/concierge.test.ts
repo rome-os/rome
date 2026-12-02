@@ -1242,6 +1242,42 @@ describe("Concierge tools", () => {
       expect(said.at(-1)?.replyTo).toBeUndefined();
     });
 
+    it("delivers a result asked inside a thread to that thread, whatever form the reply names it by", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const said: Array<string | undefined> = [];
+      s.deps.sayInChat = async (_chat, message) => {
+        said.push(message.replyTo);
+        return `80000000000000009${said.length}`;
+      };
+      // The ask sits in a thread, so its key holds the thread's root.
+      const ask = "1700000000.000100:1700000000.000200";
+      const root = "1700000000.000100";
+      s.messages.set(chatId, [
+        { id: root, role: "user", content: textContent("Our plan") },
+        { id: ask, role: "user", content: textContent("Find the doc") },
+      ]);
+      let reporting = false;
+      s.deps.webchatRepo.getTurnChatMessages = (async () =>
+        reporting ? [] : [{ id: ask, role: "user" }]) as never;
+      const task = (
+        JSON.parse(
+          (await run(there(s, chatId), s, "chat_start", { title: "Doc", brief: "Find the doc" }))
+            .content[0]!.text,
+        ) as { chatId: string }
+      ).chatId;
+      reporting = true;
+      const report = { ...there(s, chatId), getTurnReportedTask: () => task };
+      // The ask's own ts, its full key, and no reply at all each land in its thread.
+      await run(report, s, "say", { text: "Found it.", replyTo: "1700000000.000200" });
+      await run(report, s, "say", { text: "Here.", replyTo: ask });
+      await run(report, s, "say", { text: "Link below." });
+      expect(said).toEqual([ask, ask, ask]);
+      // A reply that names another message of the chat goes where it names.
+      await run(report, s, "say", { text: "About the plan.", replyTo: root });
+      expect(said.at(-1)).toBe(root);
+    });
+
     it("forwards a task's card as its text through the chat's account", async () => {
       const s = setup();
       const chatId = await connectionChat(s);

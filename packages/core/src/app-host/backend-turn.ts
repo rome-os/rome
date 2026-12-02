@@ -349,6 +349,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       ...(inputLabel ? { inputLabel } : {}),
       ...(inputSource ? { inputSource } : {}),
       ...(options?.actor ? { actor: options.actor } : {}),
+      ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
     };
     for await (const msg of runTurn(params, workingDir, trace, deviceFolder)) {
       if (msg.type === "turn_start") turnId = msg.turnId;
