@@ -65,6 +65,8 @@
     "messageDetails": "消息详情",
     "chooseFolder": "选择文件夹…",
     "removeFolder": "移除文件夹",
+    "folderThisMessage": "仅本条",
+    "draftFolders": "话题工作目录",
     "composerMenu": "添加文件或切换模型",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",

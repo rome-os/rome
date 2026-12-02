@@ -373,10 +373,11 @@ describe("ChatComponent topic chat draft", () => {
       }
       return original(input, init);
     }) as typeof fetch);
-    // The Concierge's empty state, not the home greeting.
-    expect(await screen.findByRole("region", { name: "Suggestions" })).toBeTruthy();
-    // The header's status capsule says the welcome until the first message.
-    expect(screen.getByText("What's on your mind?")).toBeTruthy();
+    // The Concierge's empty state, not the home greeting: the header's status
+    // capsule says the welcome until the first message.
+    expect(await screen.findByText("What's on your mind?")).toBeTruthy();
+    // Only the main chat offers suggestions.
+    expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
     const badge = document.querySelector("[data-concierge-header-badge]");
     expect(badge).not.toBeNull();
     const composer = await screen.findByRole("textbox");
@@ -503,7 +504,7 @@ describe("ChatComponent Concierge", () => {
     expect(screen.getByTestId("chat-location").textContent).toBe("/chat/concierge POP");
   });
 
-  it("shows the main chat the same empty state as a topic chat", async () => {
+  it("shows the main chat the welcome and the suggestions, which a topic chat does not offer", async () => {
     renderChatComponent(
       { sessionId: "concierge" },
       { sessions: [], projects: [] },

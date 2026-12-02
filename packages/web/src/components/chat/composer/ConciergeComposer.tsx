@@ -491,6 +491,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                     )
                   }
                   title={folder.kind === "device" ? folder.folder.path : folder.path}
+                  // Unlike a topic chat's working folders, it holds for the next message only.
+                  prefix={t("concierge.folderThisMessage")}
                   removeLabel={t("concierge.removeFolder")}
                   onRemove={uploadInFlight ? undefined : () => setFolder(null)}
                 >

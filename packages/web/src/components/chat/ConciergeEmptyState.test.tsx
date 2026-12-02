@@ -39,6 +39,15 @@ describe("ConciergeEmptyState", () => {
     expect(onStart).toHaveBeenCalledWith("Track my work here: project progress, PRs and meetings");
   });
 
+  it("offers none without suggestions, and shows the working folders it is given", () => {
+    render(
+      <ConciergeEmptyState onStart={() => {}} suggestions={false} folders={<p>Folders row</p>} />,
+    );
+    expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText("Folders row")).toBeTruthy();
+  });
+
   it("offers them in the guardian's language", async () => {
     await i18n.changeLanguage("zh-CN");
     const onStart = rs.fn();
