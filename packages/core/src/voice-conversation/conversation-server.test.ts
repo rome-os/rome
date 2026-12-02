@@ -223,6 +223,38 @@ describe("voice conversation socket", () => {
     ]);
   });
 
+  it("says a farewell and ends as the guardian's own end once they say goodbye", async () => {
+    const ear = standInTranscriber();
+    const mouth = standInSpeaker();
+    const sent: string[] = [];
+    const { client, messages, audio, closed } = await connect({
+      listening: {
+        open: async () => ({
+          ok: true,
+          source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+        }),
+      },
+      speaker: mouth.source,
+      canTalkIn: async () => true,
+      send: async (_chatId, text) => {
+        sent.push(text);
+        return replyOf("好的。");
+      },
+      voiceTerms: async () => [],
+    });
+
+    client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
+    await until(() => messages.some((m) => m.type === "ready"), "ready");
+    ear.listener().onText("好的，拜拜。", "");
+    ear.listener().onEndpoint?.();
+    await closed;
+    expect(sent).toEqual([]);
+    expect(mouth.said).toEqual(["好，再见。"]);
+    expect(audio).toEqual([4800]);
+    expect(messages.at(-1)).toEqual({ type: "ended" });
+    expect(mouth.closed()).toBe(true);
+  });
+
   it("ends at once, listening to nothing, when speaking is not set up", async () => {
     let listened = 0;
     const { client, messages, closed } = await connect({
