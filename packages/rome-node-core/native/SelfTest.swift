@@ -25,6 +25,7 @@ final class SelfTest {
         try test.dockIdentity()
         try test.pointerMotion()
         try test.pointerCurves()
+        try test.pointerKinematics()
         try test.pointerFeedback()
         try test.pointerDragBurst()
         try test.pointerPulseBursts()
@@ -810,6 +811,27 @@ final class SelfTest {
         try expect(hypot((next.x - after.position.x) / step - before.velocity.dx,
                          (next.y - after.position.y) / step - before.velocity.dy) < 0.02,
                    "the new curve leaves the retarget along the incoming velocity")
+
+        let retargetTime = elbow.duration / 2
+        let incoming = elbow.sample(at: retargetTime)
+        let shortTarget = CGPoint(x: incoming.position.x + 2, y: incoming.position.y)
+        let short = elbow.retarget(to: shortTarget, at: retargetTime, reduceMotion: false)
+        let shortStart = short.sample(at: retargetTime)
+        try expect(shortStart.position == incoming.position &&
+                   hypot(shortStart.velocity.dx - incoming.velocity.dx, shortStart.velocity.dy - incoming.velocity.dy) < 1e-6,
+                   "a two-point retarget carries the full incoming velocity vector")
+        let shortStep = 1e-9
+        let shortNext = short.position(at: retargetTime + shortStep)
+        try expect(hypot((shortNext.x - shortStart.position.x) / shortStep - incoming.velocity.dx,
+                         (shortNext.y - shortStart.position.y) / shortStep - incoming.velocity.dy) < 0.01,
+                   "the short retarget leaves along the incoming velocity")
+        let shortPoints = times.map { short.position(at: retargetTime + $0 * short.duration) }
+        try expect(shortPoints.first == incoming.position && shortPoints.last == shortTarget &&
+                   shortPoints.allSatisfy { bounds.contains($0) && $0.x <= shortTarget.x } &&
+                   zip(shortPoints, shortPoints.dropFirst()).allSatisfy { $0.x <= $1.x + 1e-10 } &&
+                   short.sample(at: short.endsAt).velocity == .zero,
+                   "a short forward retarget advances within bounds and arrives at rest")
+
         let narrow = CGRect(x: -700, y: -2, width: 800, height: 4)
         let fitted = PointerMotion(from: from, to: to, at: 0, bounds: narrow, reduceMotion: false, seed: 1)
         try expect(times.allSatisfy { narrow.contains(fitted.position(at: $0 * fitted.duration)) },
@@ -833,6 +855,112 @@ final class SelfTest {
         animation.advance(to: 0.1, reduceMotion: true)
         try expect(animation.position(at: 0.1) == to && !animation.isAnimating(at: 0.1),
                    "enabling reduced motion mid-elbow snaps directly to its destination")
+    }
+
+    private func pointerKinematics() throws {
+        let bounds = CGRect(x: -1_100, y: -700, width: 1_800, height: 1_400)
+        let from = CGPoint(x: -650, y: 0), to = CGPoint.zero
+        let rate = 120.0
+        func speed(_ sample: PointerMotion.Sample) -> CGFloat { hypot(sample.velocity.dx, sample.velocity.dy) }
+        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+        func curvature(_ samples: [PointerMotion.Sample], at i: Int) -> CGFloat {
+            let a = samples[i - 1], b = samples[i], c = samples[i + 1]
+            let turn = abs(atan2(a.velocity.dx * c.velocity.dy - a.velocity.dy * c.velocity.dx,
+                                 a.velocity.dx * c.velocity.dx + a.velocity.dy * c.velocity.dy))
+            return turn / (distance(a.position, b.position) + distance(b.position, c.position))
+        }
+
+        let arc = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: 0)
+        let tiny = PointerMotion(from: .zero, to: CGPoint(x: 1e-7, y: 0), at: 0, bounds: bounds, reduceMotion: false)
+        for motion in [arc, tiny] {
+            let averageSpeed = distance(motion.from, motion.to) / motion.duration
+            let interior = (1..<1_000).map { Double($0) * motion.duration / 1_000 } + [0.69450437]
+            let step = 1e-6
+            for time in interior where time < motion.endsAt - step {
+                let sample = motion.sample(at: time)
+                let before = motion.position(at: time - step), after = motion.position(at: time + step)
+                let error = hypot((after.x - before.x) / (2 * step) - sample.velocity.dx,
+                                  (after.y - before.y) / (2 * step) - sample.velocity.dy)
+                try expect(error < 2e-5 * max(speed(sample), 1e-3 * averageSpeed),
+                           "velocity matches the position derivative for \(motion.from) to \(motion.to) at \(time) s")
+            }
+        }
+
+        // Ultra-short and subnormal high-speed retargets stay numerically stable with finite velocity.
+        let movingMid = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: 1)
+        let midTime = movingMid.duration / 2
+        let midPos = movingMid.position(at: midTime)
+        let nanoRetarget = movingMid.retarget(to: CGPoint(x: midPos.x + 1e-16, y: midPos.y), at: midTime, reduceMotion: false)
+        let nanoTime = midTime + 1e-16 * nanoRetarget.duration
+        let nanoSample = nanoRetarget.sample(at: nanoTime)
+        let nanoDt = 1e-18 * nanoRetarget.duration
+        let nanoBefore = nanoRetarget.position(at: nanoTime - nanoDt)
+        let nanoAfter = nanoRetarget.position(at: nanoTime + nanoDt)
+        let nanoError = hypot((nanoAfter.x - nanoBefore.x) / (2 * nanoDt) - nanoSample.velocity.dx,
+                              (nanoAfter.y - nanoBefore.y) / (2 * nanoDt) - nanoSample.velocity.dy)
+        try expect(nanoSample.velocity.dx.isFinite && nanoSample.velocity.dy.isFinite &&
+                   nanoError < 1e-3 * max(1, speed(nanoSample)),
+                   "high-speed retarget keeps accurate derivative even when 1 - t rounds to 1")
+        let subnormalRetarget = movingMid.retarget(to: CGPoint(x: midPos.x + 1e-309, y: midPos.y), at: midTime, reduceMotion: false)
+        let subnormalStart = subnormalRetarget.sample(at: midTime)
+        try expect(subnormalStart.position.x.isFinite && subnormalStart.position.y.isFinite &&
+                   subnormalStart.velocity.dx.isFinite && subnormalStart.velocity.dy.isFinite,
+                   "subnormal retarget never overflows initialProgressSpeed into NaN")
+
+        let elbowSeed: UInt64 = 1
+        let arcSeed: UInt64 = 7
+        for seed in [elbowSeed, arcSeed] {
+            let motion = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: seed)
+            let frames = Int(motion.duration * rate)
+            let samples = (0...frames).map { motion.sample(at: Double($0) / rate) } + [motion.sample(at: motion.endsAt)]
+            let speeds = samples.map(speed)
+            let arcLength = zip(samples, samples.dropFirst()).reduce(0.0) { $0 + distance($1.0.position, $1.1.position) }
+            let expectedDuration = 0.20 + 0.024 * sqrt(max(650, arcLength * 0.85))
+            try expect(abs(motion.duration - expectedDuration) < 0.001, "curved motion paces its sampled arc length")
+            try expect(samples.first?.position == from && samples.last?.position == to && speeds.first == 0 && speeds.last == 0,
+                       "curved motion starts and ends at rest at the exact points")
+            try expect(speeds.allSatisfy(\.isFinite) && samples.allSatisfy { bounds.insetBy(dx: 1, dy: 1).contains($0.position) },
+                       "curved motion stays strictly inside the window with finite velocity")
+
+            let apex = try require((2..<frames).max { curvature(samples, at: $0) < curvature(samples, at: $1) }, "curvature apex")
+            if seed == elbowSeed {
+                let first = try require((0..<apex).max { speeds[$0] < speeds[$1] }, "first leg speed peak")
+                let second = try require(((apex + 1)...frames).max { speeds[$0] < speeds[$1] }, "second leg speed peak")
+                try expect(first > 0 && second < frames && [first, second].allSatisfy {
+                    speeds[$0 - 1] < speeds[$0] && speeds[$0 + 1] < speeds[$0]
+                } && speeds[apex] < 0.65 * min(speeds[first], speeds[second]),
+                           "a sharp elbow brakes at its curvature apex between two interior speed peaks")
+                try expect(zip(samples, samples.dropFirst()).allSatisfy { $0.position.x < $1.position.x },
+                           "the rounded elbow advances through both legs without backtracking")
+            } else {
+                let approach = apex - 12, exit = apex + 8
+                let apexCurvature = curvature(samples, at: apex)
+                try expect([approach, exit].allSatisfy {
+                    curvature(samples, at: $0) < 0.25 * apexCurvature && speeds[apex] < 0.9 * speeds[$0]
+                }, "the arc moves faster on its flatter approach and exit than at the curvature apex")
+                let uniform = (0...1_000).map { motion.uniformParameterSample(at: CGFloat($0) / 1_000) }
+                let reference = try require(uniform.min {
+                    distance($0.position, samples[apex].position) < distance($1.position, samples[apex].position)
+                }, "uniform motion at the same arc apex")
+                try expect(speeds[apex] < 0.9 * speed(reference), "curvature braking reduces speed relative to uniform parameter motion at the same point")
+                let peak = speeds.max() ?? 0
+                try expect(zip(speeds, speeds.dropFirst()).allSatisfy { abs($0 - $1) < 0.12 * peak },
+                           "arc speed changes smoothly across adjacent frames")
+            }
+
+            let time = seed == elbowSeed ? Double(apex) / rate : motion.duration * 0.35
+            let before = motion.sample(at: time)
+            let redirected = motion.retarget(to: CGPoint(x: 350, y: 200), at: time, reduceMotion: false)
+            let after = redirected.sample(at: time)
+            try expect(after.position == before.position && speed(before) > 1 &&
+                       hypot(after.velocity.dx - before.velocity.dx, after.velocity.dy - before.velocity.dy) < 1e-6,
+                       "retargeting from either path family carries the incoming velocity vector")
+            let step = 1e-6
+            let next = redirected.position(at: time + step)
+            try expect(hypot((next.x - after.position.x) / step - before.velocity.dx,
+                             (next.y - after.position.y) / step - before.velocity.dy) < 0.02,
+                       "the outgoing trajectory agrees with the inherited physical velocity")
+        }
     }
 
     @MainActor
@@ -939,9 +1067,10 @@ final class SelfTest {
         try expect(scroll.scroll?.visibleCue(at: settled) != nil, "scroll at the current position is visible immediately")
 
         var click = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        let clickArrival = PointerMotion(from: .zero, to: a, at: 0, bounds: bounds, reduceMotion: false, seed: 1).endsAt
         click.receive(.click(a, .middle, 2), at: 0, reduceMotion: false)
         click.receive(.move(b), at: 0.10, reduceMotion: false)
-        let whileGliding = 0.47
+        let whileGliding = clickArrival + 1.0 / 120
         click.advance(to: whileGliding, reduceMotion: false)
         try expect(click.position(at: whileGliding).x > a.x && click.position(at: whileGliding).x < b.x &&
                    click.click?.point == a && click.click?.visibleCue(at: whileGliding)?.kind == .press(.middle, 2),
@@ -950,8 +1079,13 @@ final class SelfTest {
         click.advance(to: 0.75, reduceMotion: false)
         try expect(click.click?.visibleCue(at: 0.75) != nil && click.scroll?.visibleCue(at: 0.75) != nil,
                    "click and scroll remain visible on independent timelines")
-        click.advance(to: 0.80, reduceMotion: false)
-        try expect(click.click == nil && click.scroll?.visibleCue(at: 0.80) != nil,
+        let beforeClickExpiry = clickArrival + 0.32 - 1.0 / 120
+        click.advance(to: beforeClickExpiry, reduceMotion: false)
+        try expect(click.click?.visibleCue(at: beforeClickExpiry)?.kind == .press(.middle, 2),
+                   "click remains visible one frame before expiry")
+        let afterClick = clickArrival + 0.32 + 1.0 / 120
+        click.advance(to: afterClick, reduceMotion: false)
+        try expect(click.click == nil && click.scroll?.visibleCue(at: afterClick) != nil,
                    "click expires independently of later movement and scrolling")
     }
 

@@ -11,6 +11,83 @@ struct PointerMotion {
         let lower: CGFloat
         let upper: CGFloat
         let controls: [CGPoint]
+
+        var range: CGFloat { upper - lower }
+
+        func parameter(at s: CGFloat) -> CGFloat { min(1, max(0, (s - lower) / range)) }
+    }
+
+    private struct TimingTable {
+        private static let intervals = 96
+        private let progress: [CGFloat]
+        private let weights: [CGFloat]
+        let totalWeight: CGFloat
+        let arcLength: CGFloat
+        var densityAtStart: CGFloat { weights[0] * CGFloat(Self.intervals) }
+
+        init?(curves: [Curve]) {
+            let derivatives = curves.map { derivative($0.controls) }
+            let accelerations = derivatives.map { derivative($0) }
+            let count = Self.intervals
+            let step = 1 / CGFloat(count)
+            var lengths: [CGFloat] = []
+            var factors: [CGFloat] = []
+            var index = 0
+            for i in 0...count {
+                let s = CGFloat(i) * step
+                while index + 1 < curves.count && s >= curves[index].upper { index += 1 }
+                let curve = curves[index], u = curve.parameter(at: s)
+                let tangent = scale(evaluate(derivatives[index], at: u), 1 / curve.range)
+                let acceleration = scale(evaluate(accelerations[index], at: u), 1 / (curve.range * curve.range))
+                let length = hypot(tangent.x, tangent.y)
+                let denominator = max(length, 1e-6)
+                let curvature = abs((tangent.x / denominator) * (acceleration.y / denominator) -
+                                    (tangent.y / denominator) * (acceleration.x / denominator)) / denominator
+                guard length.isFinite, curvature.isFinite else { return nil }
+                lengths.append(length)
+                factors.append(max(0.24, pow(1 + pow(180 * curvature, 1.6), -1.0 / 3.0)))
+            }
+            for _ in 0..<3 {
+                let previous = factors
+                for i in 1..<count {
+                    factors[i] = 0.25 * previous[i - 1] + 0.5 * previous[i] + 0.25 * previous[i + 1]
+                }
+            }
+
+            // Divide arc-length density by the speed factor to give sharp turns more clock time.
+            let weights = zip(lengths, factors).map { max($0, 1e-4) * step / $1 }
+            var cumulative: [CGFloat] = [0]
+            var length: CGFloat = 0
+            for i in 1...count {
+                cumulative.append(cumulative[i - 1] + 0.5 * (weights[i - 1] + weights[i]))
+                length += 0.5 * step * (lengths[i - 1] + lengths[i])
+            }
+            let total = cumulative[count]
+            guard total.isFinite, length.isFinite else { return nil }
+            progress = cumulative.map { $0 / total }
+            self.weights = weights
+            totalWeight = total
+            arcLength = length
+        }
+
+        func parameter(at position: CGFloat) -> (s: CGFloat, density: CGFloat) {
+            var lower = 0, upper = Self.intervals
+            while upper - lower > 1 {
+                let middle = (lower + upper) / 2
+                if progress[middle] <= position { lower = middle } else { upper = middle }
+            }
+            let weight = weights[lower]
+            let area = (position - progress[lower]) * totalWeight
+            // Invert the integrated linear density and return its derivative with respect to s.
+            let scale = max(weight, weights[upper])
+            let left = weight / scale, right = weights[upper] / scale
+            let normalizedArea = area / scale
+            let discriminant = max(0, left * left + 2 * (right - left) * normalizedArea)
+            let fraction = min(1, max(0, 2 * normalizedArea / (left + sqrt(discriminant))))
+            let intervals = CGFloat(Self.intervals)
+            let density = ((1 - fraction) * weight + fraction * weights[upper]) * intervals
+            return ((CGFloat(lower) + fraction) / intervals, density)
+        }
     }
 
     let startedAt: TimeInterval
@@ -21,6 +98,7 @@ struct PointerMotion {
     private let followingDrag: Bool
     private let seed: UInt64
     private let curves: [Curve]
+    private let timingTable: TimingTable?
     private let initialProgressSpeed: CGFloat
 
     init(from: CGPoint, to: CGPoint, at now: TimeInterval, bounds: CGRect, reduceMotion: Bool,
@@ -33,22 +111,57 @@ struct PointerMotion {
         startedAt = now
         let delta = CGPoint(x: to.x - from.x, y: to.y - from.y)
         let distance = hypot(delta.x, delta.y)
+        let directDuration: TimeInterval
         if reduceMotion || distance == 0 {
-            duration = 0
+            directDuration = 0
         } else if followingDrag {
-            duration = 0.04
+            directDuration = 0.04
         } else {
-            duration = min(0.88, max(0.28, 0.20 + 0.024 * sqrt(distance)))
+            directDuration = min(0.88, max(0.28, 0.20 + 0.024 * sqrt(distance)))
         }
         let span = hypot(bounds.width, bounds.height)
-        guard duration > 0, !followingDrag, bounds.contains(from), bounds.contains(to),
+        guard directDuration > 0, !followingDrag, bounds.contains(from), bounds.contains(to),
               span.isFinite, span < CGFloat.greatestFiniteMagnitude / 1000 else {
+            duration = directDuration
             curves = []
+            timingTable = nil
             initialProgressSpeed = 0
             return
         }
+        let plan = Self.planCurves(from: from, delta: delta, distance: distance, bounds: bounds, span: span,
+                                   seed: seed, initialVelocity: initialVelocity, duration: directDuration)
+        guard let table = TimingTable(curves: plan.curves) else {
+            duration = directDuration
+            curves = []
+            timingTable = nil
+            initialProgressSpeed = 0
+            return
+        }
+        let effectiveDistance = max(distance, table.arcLength * 0.85)
+        let curvedDuration = min(0.96, max(0.28, 0.20 + 0.024 * sqrt(effectiveDistance)))
+        let first = plan.curves[0]
+        let tangent = Self.derivative(first.controls)[0]
+        let tangentLength = hypot(tangent.x, tangent.y) / first.range
+        let rawInitialSpeed = tangentLength > 0
+            ? (plan.initialSpeed / tangentLength) * curvedDuration * (table.densityAtStart / table.totalWeight)
+            : 0
+        guard rawInitialSpeed.isFinite, rawInitialSpeed >= 0 else {
+            duration = directDuration
+            curves = []
+            timingTable = nil
+            initialProgressSpeed = 0
+            return
+        }
+        duration = curvedDuration
+        curves = plan.curves
+        timingTable = table
+        initialProgressSpeed = rawInitialSpeed
+    }
+
+    private static func planCurves(from: CGPoint, delta: CGPoint, distance: CGFloat, bounds: CGRect, span: CGFloat,
+                                   seed: UInt64, initialVelocity: CGVector, duration: TimeInterval)
+        -> (curves: [Curve], initialSpeed: CGFloat) {
         let moving = initialVelocity.dx != 0 || initialVelocity.dy != 0
-        initialProgressSpeed = moving ? 1 : 0
         let localBounds = bounds.offsetBy(dx: -from.x, dy: -from.y)
         let mixed = Self.mixed(seed)
         func unit(_ shift: Int) -> CGFloat { CGFloat((mixed >> shift) & 0xffff) / 65535 }
@@ -61,8 +174,7 @@ struct PointerMotion {
             for offset in [side * height, -side * height] {
                 let elbow = CGPoint(x: delta.x * along - delta.y * offset, y: delta.y * along + delta.x * offset)
                 if localBounds.contains(elbow) {
-                    curves = Self.roundedElbow(at: elbow, to: delta, halfWidth: 0.075 + 0.035 * unit(48))
-                    return
+                    return (Self.roundedElbow(at: elbow, to: delta, halfWidth: 0.075 + 0.035 * unit(48)), 0)
                 }
             }
         }
@@ -78,16 +190,28 @@ struct PointerMotion {
         let largest = max(abs(inherited.x), abs(inherited.y))
         let limit = span * 3 / duration
         if largest > limit { inherited = Self.scale(inherited, limit / largest) }
-        let requestedFirst = Self.scale(inherited, CGFloat(duration) * firstSpan / 3)
-        let safeFirst: CGPoint
-        if moving {
-            let zeroVelocityBase = build(.zero, baselineMiddle, baselineLast)
-            let requestedBase = build(requestedFirst, baselineMiddle, baselineLast)
-            let retained = Self.fittingScale(from: zeroVelocityBase, to: requestedBase, bounds: localBounds)
-            safeFirst = Self.scale(requestedFirst, retained)
-        } else { safeFirst = baselineFirst }
-        let baseline = build(safeFirst, baselineMiddle, baselineLast)
         let direction = CGPoint(x: delta.x / distance, y: delta.y / distance)
+        let requestedFirst = Self.scale(inherited, CGFloat(duration) * firstSpan / 3)
+        let projectedFirst = requestedFirst.x * direction.x + requestedFirst.y * direction.y
+        let foldsShortPath = distance < 80 && projectedFirst > 2 * distance / 3
+        let safeFirst: CGPoint
+        let initialSpeed: CGFloat
+        if moving {
+            // A short forward retarget can carry speed in the clock while keeping its controls in chord order.
+            let first = foldsShortPath
+                ? Self.scale(requestedFirst, (distance / 3) / hypot(requestedFirst.x, requestedFirst.y))
+                : requestedFirst
+            let zeroVelocityBase = build(.zero, baselineMiddle, baselineLast)
+            let requestedBase = build(first, baselineMiddle, baselineLast)
+            let retained = Self.fittingScale(from: zeroVelocityBase, to: requestedBase, bounds: localBounds)
+            safeFirst = Self.scale(first, retained)
+            initialSpeed = hypot(inherited.x, inherited.y) * retained
+        } else {
+            safeFirst = baselineFirst
+            initialSpeed = 0
+        }
+        let baseline = build(safeFirst, baselineMiddle, baselineLast)
+        if foldsShortPath { return (baseline, initialSpeed) }
         let normal = CGPoint(x: -direction.y, y: direction.x)
         let lateralVelocity = inherited.x * normal.x + inherited.y * normal.y
         let followVelocity = moving && abs(lateralVelocity) > max(1, hypot(inherited.x, inherited.y) * 0.08)
@@ -145,7 +269,7 @@ struct PointerMotion {
                 if scale > fitted + 0.05 { desired = constrained; fitted = scale }
             }
         }
-        curves = Self.blend(baseline, desired, fitted)
+        return (Self.blend(baseline, desired, fitted), initialSpeed)
     }
 
     var endsAt: TimeInterval { startedAt + duration }
@@ -156,8 +280,9 @@ struct PointerMotion {
         guard time.isFinite, duration > 0, time < endsAt else {
             return Sample(position: to, velocity: .zero)
         }
+        if time < startedAt { return Sample(position: from, velocity: .zero) }
         let t = Self.progress(elapsed: time - startedAt, duration: duration)
-        if curves.isEmpty {
+        guard let timingTable else {
             let timing = Self.progress(t, initialSpeed: 0)
             let progress = followingDrag ? t * t * (3 - 2 * t) : timing.position
             let speed = (followingDrag ? 6 * t * (1 - t) : timing.velocity) / duration
@@ -167,16 +292,29 @@ struct PointerMotion {
         }
 
         let progress = Self.progress(t, initialSpeed: initialProgressSpeed)
-        let curve = curves.first { progress.position < $0.upper } ?? curves[curves.count - 1]
-        let range = curve.upper - curve.lower
-        let u = min(1, max(0, (progress.position - curve.lower) / range))
+        let (s, density) = timingTable.parameter(at: progress.position)
+        let (position, tangent) = pathSample(at: s)
+        let parameterSpeed = progress.velocity * (timingTable.totalWeight / density) / duration
+        return Sample(position: position, velocity: CGVector(dx: tangent.x * parameterSpeed,
+                                                            dy: tangent.y * parameterSpeed))
+    }
+
+    private func pathSample(at s: CGFloat) -> (position: CGPoint, tangent: CGPoint) {
+        let curve = curves.first { s < $0.upper } ?? curves[curves.count - 1]
+        let u = curve.parameter(at: s)
         let local = Self.evaluate(curve.controls, at: u)
-        let derivative = Self.evaluate(Self.derivative(curve.controls), at: u)
+        let tangent = Self.scale(Self.evaluate(Self.derivative(curve.controls), at: u), 1 / curve.range)
         // The extrema check bounds the path; clamp only floating-point residue from evaluation.
         let position = Self.clamp(CGPoint(x: from.x + local.x, y: from.y + local.y), to: bounds)
-        let speed = progress.velocity / (range * duration)
-        return Sample(position: position, velocity: CGVector(dx: derivative.x * speed, dy: derivative.y * speed))
+        return (position, tangent)
     }
+
+    #if SELF_TEST_BUILD
+    func uniformParameterSample(at s: CGFloat) -> Sample {
+        let (position, tangent) = pathSample(at: s)
+        return Sample(position: position, velocity: CGVector(dx: tangent.x / duration, dy: tangent.y / duration))
+    }
+    #endif
 
     func retarget(to point: CGPoint, at now: TimeInterval, bounds: CGRect? = nil,
                   reduceMotion: Bool, followingDrag: Bool = false) -> Self {
@@ -220,6 +358,14 @@ struct PointerMotion {
     }
 
     static func progress(_ t: CGFloat, initialSpeed a: CGFloat) -> (position: CGFloat, velocity: CGFloat) {
+        if a > 1.8 {
+            guard t < 1 else { return (1, 0) }
+            // Evaluate 1 - (1 - t)^a * (1 - t^2) and its derivative via log1p so tiny t keeps full precision.
+            let logRemaining = log1p(-t)
+            let position = -expm1(a * logRemaining + log1p(-t * t))
+            let velocity = exp(a * logRemaining) * (a + (a + 2) * t)
+            return (position, velocity)
+        }
         let position = a * t + (10 - 6 * a) * t * t * t + (8 * a - 15) * pow(t, 4) + (6 - 3 * a) * pow(t, 5)
         let h = a + 2 * a * t + (30 - 15 * a) * t * t
         let velocity = (1 - t) * (1 - t) * h
