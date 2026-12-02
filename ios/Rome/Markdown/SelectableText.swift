@@ -474,6 +474,18 @@ struct SelectableTextView: UIViewRepresentable {
         func textViewDidChangeSelection(_ textView: UITextView) {
             (textView as? SelectingTextView)?.selectionDidChange()
         }
+
+        /// Ask Rome first in the edit menu, where the message takes comments.
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let askRome = environment.askRome, range.length > 0,
+                  let text = textView.text, range.location + range.length <= (text as NSString).length
+            else { return nil }
+            // Chips and other drawn marks are attachments, which no quote holds.
+            let selected = (text as NSString).substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: "")
+            guard !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let ask = UIAction(title: CommentCopy.askRome, image: UIImage(systemName: "text.bubble")) { _ in askRome.ask(selected) }
+            return UIMenu(children: [ask] + suggestedActions)
+        }
     }
 }
 
@@ -677,7 +689,7 @@ final class SelectingTextView: UITextView {
     /// gathers the same actions (Copy, Look Up, Translate, Share) from the
     /// text view as first responder.
     private lazy var openingMenu: UIEditMenuInteraction = {
-        let menu = UIEditMenuInteraction(delegate: nil)
+        let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
         return menu
     }()
@@ -864,5 +876,13 @@ private final class AutoscrollTarget: NSObject {
             return link.invalidate()
         }
         view.autoscrollTick()
+    }
+}
+
+/// The opening menu asks the text view's delegate too, so it offers what a
+/// tap on the selection would, Ask Rome first where the message takes comments.
+extension SelectingTextView: @MainActor UIEditMenuInteractionDelegate {
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        delegate?.textView?(self, editMenuForTextIn: selectedRange, suggestedActions: suggestedActions) ?? UIMenu(children: suggestedActions)
     }
 }

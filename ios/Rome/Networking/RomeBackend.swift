@@ -70,6 +70,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn
     /// A send that replies to a message (`replyToMessageId`).
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn
+    /// Sends with the guardian's comments on text selected in the chat; a
+    /// message of comments alone needs no text.
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn
     /// A file in the chats' project folder, by its `/projects/…` path without the slash.
     func asset(path: String) async throws -> Data
     /// The same file shrunk to `width` (600 or 900) by an instance that can, and
@@ -341,8 +344,13 @@ final class LiveBackend: RomeBackend {
     }
 
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
+        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: reply, comments: [])
+    }
+
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn {
         var body: [String: JSONValue] = ["text": .string(text), "inputId": .string(inputId), "priority": .string(priority.rawValue)]
         if let reply { body.merge(reply.body) { _, new in new } }
+        if !comments.isEmpty { body["comments"] = .array(comments.map(\.request)) }
         if !files.isEmpty {
             body["files"] = .array(files.map { .object(["name": .string($0.name), "mimeType": .string($0.mimeType), "dataBase64": .string($0.dataBase64)]) })
         }
@@ -757,6 +765,10 @@ extension RomeBackend {
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing { throw APIError.notFound }
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)
+    }
+    /// Stand-ins take the comments with the reply's send.
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn {
+        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: reply)
     }
     func routines() async throws -> [RoutineRef] { throw APIError.notFound }
     func notifyServiceConnected(chatId: String, service: String) async {}

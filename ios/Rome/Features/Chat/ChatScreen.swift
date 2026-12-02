@@ -46,6 +46,7 @@ struct ChatScreen: View {
         }
         // Reply brings the keyboard up.
         .onChange(of: store.replies) { composerFocused = true }
+        .askRomeCard(store)
         .pageBackground()
         // The task links in its messages draw the task chats' live status.
         .environment(\.taskLinks, workspace.taskLinks(forChat: store.sessionId))
@@ -74,13 +75,15 @@ struct ChatScreen: View {
                         QuoteBar(message: store.quotedMessage) { store.dismissQuote() }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil) {
+                    CommentChips(store: store)
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
-                        if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply) {
+                        if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply, comments: store.comments) {
                             draft = ""
                             _ = attachments.take()
                             store.cancelQuote()
+                            store.setComments([])
                         }
                     } onStop: {
                         store.stopTurn()
@@ -89,6 +92,7 @@ struct ChatScreen: View {
                 .shareModeComposer(store.share)
                 .animation(.easeOut(duration: 0.2), value: store.rowsEmpty)
                 .animation(.easeOut(duration: 0.2), value: store.quote)
+                .animation(.easeOut(duration: 0.2), value: store.comments)
                 .padding(.horizontal, Metrics.pagePadding)
                 .readableColumn()
                 .padding(.top, 6)
@@ -292,8 +296,16 @@ struct SharedConciergeRow: View {
     var body: some View {
         ConciergeRow(row: row, info: info, store: store, tasks: tasks, tinted: tinted, quotesInteractive: quotesInteractive)
             .equatable()
+            .environment(\.askRome, askRome)
             .shareSelectable(row, share: store.share, top: top)
             .padding(.top, -top)
+    }
+
+    /// A message that takes a Reply takes comments on its text too, but not
+    /// inside a reply chain in focus (docs/domains/chats.md#comment).
+    private var askRome: AskRomeTarget? {
+        guard store.takesComments, store.threadFocus == nil, info.canReply, let id = row.ownMessageId else { return nil }
+        return AskRomeTarget(messageId: id, store: store)
     }
 }
 
@@ -354,7 +366,7 @@ struct ConciergeRow: View, Equatable {
         case .userText(let id, let text, let images, let pending):
             UserBubble(text: text, images: images, pending: pending, onRetry: { actions.retry(id) }, onDelete: info.isPending ? { actions.remove(id) } : nil, menu: menu,
                        mark: info.mark,
-                       quote: info.quote, onQuote: quoteAction())
+                       quote: info.quote, onQuote: quoteAction(), comments: info.comments)
         case .agentText(_, let text, _, let forwardedFrom, let position):
             AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, onOpenChat: { openChat($0, $1) }, menu: menu,
                         quote: info.quote, onQuote: quoteAction())

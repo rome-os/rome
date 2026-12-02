@@ -685,6 +685,16 @@
         }
       }
     },
+    "A message takes at most %lld comments. Send these first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一条消息最多带 %lld 条评论，请先发送这些。"
+          }
+        }
+      }
+    },
     "A newer release just came out." : {
       "localizations" : {
         "zh-Hans" : {
@@ -711,6 +721,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本轮小结"
+          }
+        }
+      }
+    },
+    "Add" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加"
           }
         }
       }
@@ -1081,6 +1101,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已归档"
+          }
+        }
+      }
+    },
+    "Ask Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "问 Rome"
+          }
+        }
+      }
+    },
+    "Ask Rome about this…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就这段问问 Rome…"
           }
         }
       }
@@ -1811,6 +1851,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更早"
+          }
+        }
+      }
+    },
+    "Edit comment" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑评论"
           }
         }
       }
@@ -2945,6 +2995,16 @@
         }
       }
     },
+    "I turn bigger jobs into tasks and tell you when they're done." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复杂的事我会开成任务去做，做完告诉你。"
+          }
+        }
+      }
+    },
     "Ideas" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3889,6 +3949,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有可用的 AI 工具"
+          }
+        }
+      }
+    },
+    "No comment, just the quote" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有评论，只有引用"
           }
         }
       }
@@ -5003,6 +5073,16 @@
         }
       }
     },
+    "Remove comment" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除评论"
+          }
+        }
+      }
+    },
     "Remove photo" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5519,6 +5599,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每天早上给我简报一下。"
+          }
+        }
+      }
+    },
+    "Sends this message" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送这条消息"
           }
         }
       }
@@ -6089,6 +6179,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "提交"
+          }
+        }
+      }
+    },
+    "Summarize this week's AI news" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帮我总结本周的 AI 新闻"
           }
         }
       }
@@ -7481,6 +7581,16 @@
         }
       }
     },
+    "Watch my Gmail inbox for me" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帮我订阅 Gmail 邮件"
+          }
+        }
+      }
+    },
     "Watches" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7521,12 +7631,32 @@
         }
       }
     },
+    "What can you watch for me?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你能帮我订阅哪些消息？"
+          }
+        }
+      }
+    },
     "What happens to them?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "如何处理它们？"
+          }
+        }
+      }
+    },
+    "What needs doing?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有什么要做的？"
           }
         }
       }

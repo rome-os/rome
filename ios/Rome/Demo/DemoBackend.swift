@@ -1271,6 +1271,21 @@ final class DemoBackend: RomeBackend {
         ]), createdAt: RomeDate.string(date))
     }
 
+    /// The message with a comment on text selected in `original`, as the
+    /// server stores one: after the reply's quote, before the text.
+    private func commented(_ message: ChatMessage, on original: String, quoting: String, note: String) -> ChatMessage {
+        guard var stored = try? JSONDecoder().decode([JSONValue].self, from: Data(message.content.utf8)) else { return message }
+        let comment: JSONValue = .object([
+            "type": .string("comment"), "note": .string(note),
+            "quotes": .array([.object(["messageId": .string(original), "author": .string("agent"), "text": .string(quoting)])]),
+        ])
+        let at = stored.firstIndex { $0["type"]?.string == "text" } ?? stored.count
+        stored.insert(comment, at: at)
+        var message = message
+        message.content = json(stored)
+        return message
+    }
+
     private func taskPart(_ chatId: String, _ title: String, show: String, card: JSONValue? = nil, at date: Date, session: String = conciergeChatID) -> ChatMessage {
         var part: [String: JSONValue] = ["type": .string("task_chat"), "chatId": .string(chatId), "title": .string(title), "show": .string(show)]
         // The instance fills in the card of a part that shows one.
@@ -1494,7 +1509,7 @@ final class DemoBackend: RomeBackend {
             user("k4", "顺便看下四月京都的天气。", at: at(8, 58), session: "topic-trip"),
             agent("四月白天 15–20 度，早晚凉，带件外套。月初樱花还在。", at: at(8, 59), session: "topic-trip"),
             agent("酒店比较好了：河原町那家离车站最近，价格中等。\n\n![河原町酒店外观](/api/projects/asset/hotel.jpg?path=projects%2Fdemo%2Ftrip%2Fhotel.jpg)\n\n要我按它来排吗？", at: at(9, 20), session: "topic-trip", id: "k5"),
-            reply("k6", "就按它排。", to: "k5", quoting: "酒店比较好了：河原町那家离车站最近，价格中等。", at: at(9, 24), session: "topic-trip"),
+            commented(reply("k6", "就按它排。", to: "k5", quoting: "酒店比较好了：河原町那家离车站最近，价格中等。", at: at(9, 24), session: "topic-trip"), on: "k5", quoting: "离车站最近", note: "走过去要几分钟？"),
         ]
         // A photo the guardian sent, stored the way the server stores it, and a long reply.
         let kitchen = "projects/demo/home/kitchen.jpg"

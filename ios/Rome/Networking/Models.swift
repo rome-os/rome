@@ -152,6 +152,41 @@ struct ReplyTarget: Codable, Hashable, Sendable {
     var body: [String: JSONValue] { ["replyToMessageId": .string(messageId)] }
 }
 
+/// A comment the guardian is writing on text they selected in the chat
+/// (docs/domains/chats.md#comment), waiting in the composer for the next send.
+struct CommentDraft: Codable, Hashable, Identifiable, Sendable {
+    /// One message's selected text.
+    struct Quote: Codable, Hashable, Sendable {
+        let messageId: String
+        let text: String
+        /// `guardian`, `agent` or `automated`, for how the quote reads.
+        var author: String? = nil
+        /// An automated sender's name.
+        var name: String? = nil
+    }
+
+    var id = UUID()
+    var quotes: [Quote]
+    var note: String
+
+    /// Most comments one message carries, and most quotes one comment carries.
+    static let maxComments = 10
+    static let maxQuotes = 10
+
+    /// As `POST /chat/sessions/:id/turns` takes it (`CommentRequest`).
+    var request: JSONValue {
+        .object([
+            "note": .string(note),
+            "quotes": .array(quotes.map { .object(["messageId": .string($0.messageId), "quote": .string($0.text)]) }),
+        ])
+    }
+
+    /// As the sent message will show it, before the server has stored it.
+    var part: MessagePart.CommentPart {
+        MessagePart.CommentPart(quotes: quotes.map { MessagePart.ReplyQuote(messageId: $0.messageId, author: $0.author, name: $0.name, text: $0.text) }, note: note)
+    }
+}
+
 struct TraceSummary: Codable, Hashable, Sendable {
     var totalSteps: Int?
     var turnStatus: String?

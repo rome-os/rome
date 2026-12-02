@@ -25,6 +25,8 @@ struct PendingSend: Identifiable, Hashable, Sendable {
     var state: State
     /// The message it replies to: a retry replies to it too.
     var reply: ReplyTarget? = nil
+    /// The comments on selected text it carries: a retry carries them too.
+    var comments: [CommentDraft] = []
     /// Kept as a draft until the server takes it; a resend keeps none.
     var keepsDraft = true
 }
@@ -287,6 +289,13 @@ enum TranscriptBuilder {
             for (index, part) in parsed[position].enumerated() {
                 let id = "\(message.id):\(index)"
                 switch part {
+                case .comment where message.isUser:
+                    // A message of comments alone still has its bubble, on
+                    // its first comment; with text, the text's bubble shows them.
+                    let hasText = parsed[position].contains { $0.textContent.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false }
+                    guard !hasText, rows.isEmpty else { continue }
+                    let state = message.turnId.map(cardedTurns.contains) == true ? nil : PendingSend.State.stored(inputState: message.inputState)
+                    rows.append(.userText(id: id, text: "", pending: state))
                 case .text(let text, let long, let forwarded):
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                     if message.isUser {
@@ -340,7 +349,7 @@ enum TranscriptBuilder {
                     } else {
                         rows.append(.providerOutage(id: id, part: outage))
                     }
-                case .interactionResult, .replyTo, .other:
+                case .interactionResult, .replyTo, .comment, .other:
                     continue
                 }
             }
