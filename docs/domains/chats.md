@@ -226,6 +226,7 @@ One piece of work the Concierge hands to another agent. A task is its [task chat
 - The Concierge **names** a task by starting its chat, and renames it by renaming the chat: there is one name. It writes only a private note beside it. Starting a task chat makes it active.
 - Rome tells the Concierge what a task's chat does, and marks a task not synced when the Concierge never takes in what it was told.
 - A task points at its start message, and its conversation is the [chat thread](#chat-thread) that holds it.
+- A task started in a chat on a connection points at the message that asked for it. A turn that reports that task alone replies to that message whenever the Concierge names no reply, so the result lands where it was asked, in that message's thread.
 - A task reports to its owner's main chat while its Concierge chat is archived or deleted. Nothing moves it: it reads as the main chat's, and as its own chat's again once that chat is unarchived. A report in the main chat cannot reply to a message of the archived or deleted chat, so it starts a new thread there.
 
 ## Task chat

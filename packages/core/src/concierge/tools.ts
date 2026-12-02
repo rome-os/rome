@@ -304,6 +304,14 @@ export async function buildConciergeTools(
       .filter((row) => row.role === "user")
       .map((row) => row.id);
 
+  // The message a task started in a chat on a connection points to: the
+  // turn's latest message, the one a first `say` quotes. Its result replies
+  // to it, so it lands where it was asked, in that message's thread.
+  const askedOnConnection = async () => {
+    const { chatId, turnId } = currentTurn();
+    return (await turnMessageKeys(chatId, turnId)).at(-1);
+  };
+
   // A reaction in a chat on a connection: one emoji on the turn's message,
   // sent to the platform. It cannot be taken back there, and no message status
   // follows it.
@@ -818,12 +826,16 @@ export async function buildConciergeTools(
       );
     }
     // On a connection the model sees no message ids: a replyTo that names
-    // none of the chat's quotes the turn's message instead of failing.
+    // none of the chat's quotes the turn's message instead of failing, and
+    // none at all in a turn that reports one task replies to where that task
+    // was asked.
     const target = replyTo
       ? onConnection
         ? ((await webchatRepo.getReplyTarget(chatId, replyTo)) ?? undefined)
         : await requireReplyTarget(replyTo)
-      : undefined;
+      : onConnection
+        ? await startMessageOf(context.getTurnReportedTask())
+        : undefined;
     const parts: Parameters<typeof webchatRepo.addBackendMessage>[2] = [
       { type: "text", content: text, ...(format === "long" ? { format } : {}) },
     ];
@@ -1322,10 +1334,8 @@ export async function buildConciergeTools(
           if (schedule && !service.deps.schedules)
             throw new Error("Rome cannot schedule tasks here");
           // Settled before the chat starts, so a refusal leaves nothing running.
-          // A chat on a connection keeps no dashboard message for the task to
-          // point to.
           const sourceMessageId = onConnection
-            ? undefined
+            ? await askedOnConnection()
             : await sourceMessageForTask(messageId, optionalString(args, "answers"));
           // The guardian message the task is for, if one can tell. Checked
           // before anything starts.

@@ -1177,6 +1177,71 @@ describe("Concierge tools", () => {
       expect(s.deps.webchatRepo.addBackendMessage).not.toHaveBeenCalled();
     });
 
+    it("delivers each task's result as a reply to the message that asked for it, in its own chat", async () => {
+      const s = setup();
+      const first = await connectionChat(s);
+      const { id: second } = await s.storedChats.ensureChannelChat({
+        channel: "discord_app",
+        threadId: "901",
+        threadType: "group",
+        agentName: CONCIERGE_AGENT_ID,
+      });
+      const stored = await s.storedChats.getSession(second);
+      if (stored) s.sessions.set(second, stored);
+      const said: Array<{ chat: string; text: string; replyTo?: string }> = [];
+      s.deps.sayInChat = async (chat, message) => {
+        said.push({ chat: chat.id, text: message.text, replyTo: message.replyTo });
+        return `80000000000000009${said.length}`;
+      };
+      // Each chat's turn took one member's message.
+      const asked = new Map([
+        [first, "800000000000000001"],
+        [second, "800000000000000002"],
+      ]);
+      for (const [chatId, key] of asked) {
+        s.messages.set(chatId, [{ id: key, role: "user", content: textContent("Find it") }]);
+      }
+      let reporting = false;
+      s.deps.webchatRepo.getTurnChatMessages = (async (chatId: string) =>
+        reporting ? [] : [{ id: asked.get(chatId), role: "user" }]) as never;
+      const inChat = (chatId: string, threadId: string, reportedTask?: string) => ({
+        ...there(s, chatId),
+        getThreadContext: () => ({
+          channel: "discord_app",
+          threadId,
+          romeSessionId: chatId,
+          threadType: "group" as const,
+        }),
+        getTurnReportedTask: () => reportedTask,
+      });
+      const start = async (chatId: string, threadId: string, title: string) =>
+        (
+          JSON.parse(
+            (await run(inChat(chatId, threadId), s, "chat_start", { title, brief: title }))
+              .content[0]!.text,
+          ) as { chatId: string }
+        ).chatId;
+      const flights = await start(first, "900", "Flights");
+      const hotels = await start(second, "901", "Hotels");
+      // Where each was asked is kept with the task when it starts.
+      expect((await s.taskRepo.getWithChat(flights))?.sourceMessageId).toBe("800000000000000001");
+      expect((await s.taskRepo.getWithChat(hotels))?.sourceMessageId).toBe("800000000000000002");
+      // The turns that report them name no reply, and each result replies to its own ask.
+      reporting = true;
+      said.length = 0;
+      await run(inChat(second, "901", hotels), s, "say", { text: "Hotel booked." });
+      await run(inChat(first, "900", flights), s, "say", { text: "Flight found." });
+      await run(inChat(first, "900", flights), s, "say", { text: "It leaves at 9." });
+      expect(said).toEqual([
+        { chat: second, text: "Hotel booked.", replyTo: "800000000000000002" },
+        { chat: first, text: "Flight found.", replyTo: "800000000000000001" },
+        { chat: first, text: "It leaves at 9.", replyTo: "800000000000000001" },
+      ]);
+      // A turn that reports no single task quotes nothing.
+      await run(inChat(first, "900"), s, "say", { text: "Morning digest." });
+      expect(said.at(-1)?.replyTo).toBeUndefined();
+    });
+
     it("forwards a task's card as its text through the chat's account", async () => {
       const s = setup();
       const chatId = await connectionChat(s);
