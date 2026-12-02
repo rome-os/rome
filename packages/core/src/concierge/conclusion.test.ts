@@ -202,7 +202,7 @@ describe("the instruction every task chat gets", () => {
     expect(CONCLUSION_INSTRUCTION).toContain(
       "with a link to this chat where they read the answer whole",
     );
-    expect(CONCLUSION_INSTRUCTION).toContain("Lead with the result");
+    expect(CONCLUSION_INSTRUCTION).toContain("lead with the result");
     expect(CONCLUSION_INSTRUCTION).toContain(
       "Open it with no account of what you did and close it with no summary or recap",
     );
