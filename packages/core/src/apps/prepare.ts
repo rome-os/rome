@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { createLogger } from "../logger.js";
-import { getProjectRoot } from "../paths.js";
+import { getAppRuntimeSdkDir } from "../paths.js";
 import {
   appIdToPathSegment,
   hashArtifact,
@@ -252,7 +252,7 @@ async function linkWorkspaceRuntimeDependency(
 ): Promise<void> {
   if (!pkg.dependencies?.["@rome-os/app-runtime"]) return;
 
-  const runtimeRoot = join(getProjectRoot(), "packages", "app-runtime-sdk");
+  const runtimeRoot = getAppRuntimeSdkDir();
   if (!existsSync(join(runtimeRoot, "package.json"))) return;
 
   const scopeDir = join(stagingRoot, "node_modules", "@rome-os");

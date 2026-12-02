@@ -55,6 +55,11 @@ export function getCoreRoot(): string {
   return join(getProjectRoot(), "packages", "core");
 }
 
+/** Rome's own app-runtime SDK, which every installed app's `@rome-os/app-runtime` links to. */
+export function getAppRuntimeSdkDir(): string {
+  return join(getProjectRoot(), "packages", "app-runtime-sdk");
+}
+
 export function getDefaultAgentWorkingDir(): string {
   return join(getProjectsRoot(), DEFAULT_AGENT_WORKING_DIR_NAME);
 }
