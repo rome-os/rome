@@ -30,6 +30,8 @@ export interface DashboardSeen {
   awayAgoS: number | null;
   /** Whether it held back that person's pushes at that moment. */
   counts: boolean;
+  /** Seconds it goes on counting without a new signal, 0 when it does not count. */
+  countsForS: number;
 }
 
 interface SocketState {
@@ -90,16 +92,24 @@ export class DashboardActivity {
     const now = this.now();
     const byOwner = new Map<string, DashboardSeen[]>();
     for (const state of this.sockets.values()) {
-      const counts =
-        state.activeAt !== null &&
-        now - state.activeAt < DASHBOARD_ACTIVE_MS &&
-        (state.awayAt === null || now - state.awayAt < DASHBOARD_AWAY_GRACE_MS);
+      const countsForMs =
+        state.activeAt === null
+          ? 0
+          : Math.max(
+              0,
+              Math.min(
+                state.activeAt + DASHBOARD_ACTIVE_MS - now,
+                state.awayAt === null ? Infinity : state.awayAt + DASHBOARD_AWAY_GRACE_MS - now,
+              ),
+            );
       const list = byOwner.get(state.owner) ?? [];
       list.push({
         client: state.client,
         activeAgoS: agoS(now, state.activeAt),
         awayAgoS: agoS(now, state.awayAt),
-        counts,
+        counts: countsForMs > 0,
+        // Up to the next tenth, so waiting this long always outlasts it.
+        countsForS: Math.ceil(countsForMs / 100) / 10,
       });
       byOwner.set(state.owner, list);
     }

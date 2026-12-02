@@ -63,10 +63,15 @@ export function watchDashboardActivity(
   // The signals need the socket open on a page that subscribes to no topic.
   const release = client.hold();
   const options = { capture: true, passive: true };
+  // Coming back to the window lands focus where it was, in an app's frame too,
+  // so each window's own `focus` counts. Not captured: an element's focus
+  // inside it is not someone coming back.
   const listenTo = (target: Window) => {
     for (const type of INPUT_EVENTS) target.addEventListener(type, onPresent, options);
+    target.addEventListener("focus", onPresent);
     return () => {
       for (const type of INPUT_EVENTS) target.removeEventListener(type, onPresent, options);
+      target.removeEventListener("focus", onPresent);
     };
   };
   // Input in an app's iframe never reaches this window, so each same-origin
@@ -118,7 +123,6 @@ export function watchDashboardActivity(
   const stopWindow = listenTo(win);
   doc.addEventListener("visibilitychange", onVisibility);
   win.addEventListener("blur", onBlur);
-  win.addEventListener("focus", onPresent);
   win.addEventListener("pagehide", onAway);
   return () => {
     stopWindow();
@@ -126,7 +130,6 @@ export function watchDashboardActivity(
     for (const frame of [...frames.keys()]) forgetFrame(frame);
     doc.removeEventListener("visibilitychange", onVisibility);
     win.removeEventListener("blur", onBlur);
-    win.removeEventListener("focus", onPresent);
     win.removeEventListener("pagehide", onAway);
     clearTimeout(blurCheck);
     release();

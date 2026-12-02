@@ -62,6 +62,15 @@ describe("watchDashboardActivity", () => {
     expect(report.mock.calls).toEqual([["active"], ["active"]]);
   });
 
+  it("reports active when coming back lands focus inside a same-origin app frame", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const report = watch({ visible: true, focused: true });
+    frame.contentWindow?.dispatchEvent(new Event("focus"));
+    expect(report.mock.calls).toEqual([["active"]]);
+    frame.remove();
+  });
+
   it("stays active when focus moves into an embedded app's iframe", async () => {
     const report = watch({ visible: true, focused: true });
     // The window blurs, but the document still has focus.

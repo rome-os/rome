@@ -81,8 +81,8 @@ describe("DashboardActivity", () => {
     app.away();
     advance(3_400);
     expect(activity.seen().get("guardian")).toEqual([
-      { client: "desktop app", activeAgoS: 15.4, awayAgoS: 3.4, counts: true },
-      { client: "browser", activeAgoS: null, awayAgoS: null, counts: false },
+      { client: "desktop app", activeAgoS: 15.4, awayAgoS: 3.4, counts: true, countsForS: 26.6 },
+      { client: "browser", activeAgoS: null, awayAgoS: null, counts: false, countsForS: 0 },
     ]);
     tab.close();
     expect(activity.seen().get("guardian")).toHaveLength(1);

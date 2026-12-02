@@ -160,10 +160,23 @@ interface ChatPushes {
   lastPushAt: number | null;
   /** The latest message said within MERGE_MS of the last push, sent when that window ends. */
   pending: Waiting | null;
+  /** The latest message held only by dashboards in their away grace, checked again when it ends. */
+  parked: Parked | null;
 }
 
-/** Logs that a message waiting in a merge window gave way to a newer one, which pushes instead. */
-function replaced(pending: Waiting | null): void {
+interface Parked extends Pending {
+  /** Only the timer armed for this message may check it again. */
+  token: object;
+}
+
+/**
+ * What a hold check found: nothing, a hold that drops the message, or only
+ * dashboards in their away grace, which the message waits out for `waitMs`.
+ */
+type Hold = "none" | "drop" | { waitMs: number };
+
+/** Logs that a message waiting in a merge window or a grace gave way to a newer one, which pushes instead. */
+function replaced(pending: Pending | null): void {
   if (!pending) return;
   const { turnId, chatId } = pending.said;
   log.info("concierge push merged into a later one", { turnId, chatId, reason: "merged" });
@@ -235,10 +248,24 @@ export class ConciergePush {
   private async handle(said: SaidInTurn & { level: NotifyLevel }, holds: Holds): Promise<void> {
     const owner = await this.deps.ownerOf(said.chatId);
     if (!owner) return;
-    // A message read or held when said is dropped: it never enters the merge
-    // window, so it cannot go out once the hold clears.
-    if (await this.held(said, owner, holds)) return;
     const chat = this.chatOf(said.chatId);
+    // A newer message always replaces an older one still waiting out a grace.
+    replaced(chat.parked);
+    chat.parked = null;
+    // A message read or held when said is dropped: it never enters the merge
+    // window, so it cannot go out once the hold clears. One held only by an
+    // away grace waits it out instead, since its person may not come back.
+    const hold = await this.held(said, owner, holds);
+    if (hold === "drop") return;
+    if (hold !== "none") {
+      this.park(chat, { said, owner }, hold.waitMs);
+      return;
+    }
+    await this.route(chat, { said, owner });
+  }
+
+  /** Sends a message no hold covers now, or merges it into the chat's open window. */
+  private async route(chat: ChatPushes, { said, owner }: Pending): Promise<void> {
     const sinceLast = chat.lastPushAt === null ? Infinity : this.now() - chat.lastPushAt;
     if (sinceLast < MERGE_MS) {
       const due = (chat.lastPushAt ?? 0) + MERGE_MS;
@@ -267,11 +294,42 @@ export class ConciergePush {
     });
   }
 
+  /**
+   * Holds `pending` until its person's away grace ends, then checks it again:
+   * it pushes unless they came back. Any message said meanwhile replaces it.
+   */
+  private park(chat: ChatPushes, pending: Pending, waitMs: number): void {
+    const { said } = pending;
+    const token = {};
+    replaced(chat.pending);
+    chat.pending = null;
+    chat.parked = { ...pending, token };
+    this.schedule(
+      () =>
+        this.enqueue(said.chatId, async () => {
+          const parked = chat.parked;
+          if (parked?.token !== token) return;
+          chat.parked = null;
+          const hold = await this.held(said, parked.owner, this.holdsNow(said.chatId));
+          if (hold === "drop") return;
+          // Back and away again: the new grace is waited out too.
+          if (hold !== "none") this.park(chat, parked, hold.waitMs);
+          else await this.route(chat, parked);
+        }),
+      waitMs,
+    );
+  }
+
   private async deliver(chat: ChatPushes, { said, owner }: Pending): Promise<void> {
     const { turnId, chatId } = said;
     // Checked again at dispatch: a hold may have started while a merged push waited.
     const holds = this.holdsNow(chatId);
-    if (await this.held(said, owner, holds)) return;
+    const hold = await this.held(said, owner, holds);
+    if (hold === "drop") return;
+    if (hold !== "none") {
+      this.park(chat, { said, owner }, hold.waitMs);
+      return;
+    }
     const at = this.now();
     const rings = chat.lastPushAt === null || at - chat.lastPushAt > RING_MS;
     const level: NotifyLevel = said.level === "active" && rings ? "active" : "passive";
@@ -320,14 +378,16 @@ export class ConciergePush {
   }
 
   /**
-   * Whether a hold covered `owner` when `holds` was taken, logging which: the
+   * Which hold covered `owner` when `holds` was taken, logging it: the
    * phone's watch, their dashboard, then their quiet hours at that moment.
+   * Dashboards that count only through their away grace make the message
+   * wait until the last of them stops counting.
    */
   private async held(
     { turnId, chatId }: SaidInTurn,
     owner: ConciergeOwner,
     holds: Holds,
-  ): Promise<boolean> {
+  ): Promise<Hold> {
     const dashboards = dashboardsOf(holds, owner);
     if (holds.watchers.has(owner)) {
       log.info("concierge push skipped: the phone shows the chat", {
@@ -336,16 +396,28 @@ export class ConciergePush {
         reason: "phone shows the chat",
         dashboards,
       });
-      return true;
+      return "drop";
     }
-    if (dashboards.some((dashboard) => dashboard.counts)) {
+    const counting = dashboards.filter((dashboard) => dashboard.counts);
+    if (counting.length > 0 && counting.every((dashboard) => dashboard.awayAgoS !== null)) {
+      // Seen rounds to a tenth of a second: the margin lands the check past the grace.
+      const waitMs = Math.max(...counting.map((dashboard) => dashboard.countsForS)) * 1000 + 100;
+      log.info("concierge push waiting out a dashboard's away grace", {
+        turnId,
+        chatId,
+        reason: "away grace",
+        dashboards,
+      });
+      return { waitMs };
+    }
+    if (counting.length > 0) {
       log.info("concierge push held back: a dashboard is active", {
         turnId,
         chatId,
         reason: "dashboard active",
         dashboards,
       });
-      return true;
+      return "drop";
     }
     if ((await this.deps.quietUntil(holds.at, owner)) !== null) {
       log.info("concierge push held back by quiet hours", {
@@ -354,9 +426,9 @@ export class ConciergePush {
         reason: "quiet hours",
         dashboards,
       });
-      return true;
+      return "drop";
     }
-    return false;
+    return "none";
   }
 
   private chatOf(chatId: string): ChatPushes {
@@ -365,12 +437,16 @@ export class ConciergePush {
     if (this.chats.size >= CHATS_KEPT) {
       const now = this.now();
       for (const [id, kept] of this.chats) {
-        if (!kept.pending && (kept.lastPushAt === null || now - kept.lastPushAt > RING_MS)) {
+        if (
+          !kept.pending &&
+          !kept.parked &&
+          (kept.lastPushAt === null || now - kept.lastPushAt > RING_MS)
+        ) {
           this.chats.delete(id);
         }
       }
     }
-    chat = { lastPushAt: null, pending: null };
+    chat = { lastPushAt: null, pending: null, parked: null };
     this.chats.set(chatId, chat);
     return chat;
   }
