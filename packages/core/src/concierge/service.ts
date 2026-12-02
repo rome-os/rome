@@ -317,7 +317,7 @@ export interface ConciergeDeps {
   /** The chats each person's phone app holds open; nothing said there is pushed to them. */
   phoneWatching?: Pick<PhoneWatching, "watchersOf">;
   /** Whether each person is at a web dashboard; while they are, nothing is pushed to them. */
-  dashboardActivity?: Pick<DashboardActivity, "activeOwners">;
+  dashboardActivity?: Pick<DashboardActivity, "seen">;
 }
 
 /** A backend turn where it runs, with the message it answers when it reports on a task. */
@@ -414,7 +414,7 @@ export class ConciergeService {
           quietUntil: async (at, owner) =>
             (await this.attachedFollowing?.quietUntil(at, owner)) ?? null,
           watchersOf: (chatId) => deps.phoneWatching?.watchersOf(chatId) ?? new Set(),
-          activeOwners: () => deps.dashboardActivity?.activeOwners() ?? new Set(),
+          dashboards: () => deps.dashboardActivity?.seen() ?? new Map(),
           // A visitor has no language setting of their own; the dashboard's is the guardian's.
           language: async () => {
             const stored = await this.deps.settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);

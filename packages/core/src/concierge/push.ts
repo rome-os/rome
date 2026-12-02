@@ -8,6 +8,7 @@
 import { withoutSessionActor } from "../access/session-actor.js";
 import { marked, type Token } from "marked";
 import type { NotifyLevel, SendOutcome, SystemNotifyContent } from "../instance/notify-client.js";
+import type { DashboardSeen } from "../lib/dashboard-activity.js";
 import { createLogger } from "../logger.js";
 import type { ConciergeOwner } from "../webchat/owner.js";
 import { recipientOf } from "./owners.js";
@@ -92,8 +93,11 @@ export interface ConciergePushDeps {
   quietUntil: (at: number, owner: ConciergeOwner) => Promise<number | null>;
   /** The people whose phone app shows this chat now: it is read there, not pushed to them. */
   watchersOf?: (chatId: string) => ReadonlySet<ConciergeOwner>;
-  /** The people at one of their web dashboards now: none of their pushes goes out. */
-  activeOwners?: () => ReadonlySet<ConciergeOwner>;
+  /**
+   * Each person's open web dashboards now. While one of a person's counts,
+   * none of their pushes goes out. Every push's log carries its person's.
+   */
+  dashboards?: () => ReadonlyMap<ConciergeOwner, readonly DashboardSeen[]>;
   /** `owner`'s dashboard language, or null. */
   language: (owner: ConciergeOwner) => Promise<string | null>;
   now?: () => number;
@@ -137,7 +141,7 @@ export const RESULT_LINE: Record<string, string> = {
 /** Who the phone and dashboard holds cover, at one moment. */
 interface Holds {
   watchers: ReadonlySet<ConciergeOwner>;
-  active: ReadonlySet<ConciergeOwner>;
+  dashboards: ReadonlyMap<ConciergeOwner, readonly DashboardSeen[]>;
   /** The moment the holds were taken: quiet hours are judged at it. */
   at: number;
 }
@@ -156,6 +160,18 @@ interface ChatPushes {
   lastPushAt: number | null;
   /** The latest message said within MERGE_MS of the last push, sent when that window ends. */
   pending: Waiting | null;
+}
+
+/** Logs that a message waiting in a merge window gave way to a newer one, which pushes instead. */
+function replaced(pending: Waiting | null): void {
+  if (!pending) return;
+  const { turnId, chatId } = pending.said;
+  log.info("concierge push merged into a later one", { turnId, chatId, reason: "merged" });
+}
+
+/** `owner`'s dashboards when `holds` was taken, as a push's log shows them. */
+function dashboardsOf(holds: Holds, owner: ConciergeOwner): DashboardSeen[] {
+  return [...(holds.dashboards.get(owner) ?? [])];
 }
 
 export class ConciergePush {
@@ -211,7 +227,7 @@ export class ConciergePush {
   private holdsNow(chatId: string): Holds {
     return {
       watchers: this.deps.watchersOf?.(chatId) ?? new Set(),
-      active: this.deps.activeOwners?.() ?? new Set(),
+      dashboards: this.deps.dashboards?.() ?? new Map(),
       at: this.now(),
     };
   }
@@ -229,11 +245,13 @@ export class ConciergePush {
       if (chat.pending?.due !== due) {
         this.schedule(() => this.flush(said.chatId, due), MERGE_MS - sinceLast);
       }
+      replaced(chat.pending);
       chat.pending = { said, owner, due };
       return;
     }
     // The window has ended but its flush has not run yet: this newer message
     // replaces the pending one, so the older never goes out after it.
+    replaced(chat.pending);
     chat.pending = null;
     await this.deliver(chat, { said, owner });
   }
@@ -252,14 +270,15 @@ export class ConciergePush {
   private async deliver(chat: ChatPushes, { said, owner }: Pending): Promise<void> {
     const { turnId, chatId } = said;
     // Checked again at dispatch: a hold may have started while a merged push waited.
-    if (await this.held(said, owner, this.holdsNow(chatId))) return;
+    const holds = this.holdsNow(chatId);
+    if (await this.held(said, owner, holds)) return;
     const at = this.now();
     const rings = chat.lastPushAt === null || at - chat.lastPushAt > RING_MS;
     const level: NotifyLevel = said.level === "active" && rings ? "active" : "passive";
     // Set before the send, so a message said while it is in flight merges.
     chat.lastPushAt = at;
     // The chat's queue never waits on Rome Cloud: a slow send holds no later message.
-    void this.send(said, owner, level).catch((error: unknown) =>
+    void this.send(said, owner, level, holds).catch((error: unknown) =>
       log.warn("concierge push failed", {
         turnId,
         chatId,
@@ -268,7 +287,12 @@ export class ConciergePush {
     );
   }
 
-  private async send(said: SaidInTurn, owner: ConciergeOwner, level: NotifyLevel): Promise<void> {
+  private async send(
+    said: SaidInTurn,
+    owner: ConciergeOwner,
+    level: NotifyLevel,
+    holds: Holds,
+  ): Promise<void> {
     const { turnId, chatId } = said;
     const words = said.private ? null : said.ownWords;
     const task = said.resultOf;
@@ -290,6 +314,8 @@ export class ConciergePush {
       level,
       recipient: recipient === undefined ? "guardian" : "visitor",
       outcome: outcome.kind,
+      reason: "no hold",
+      dashboards: dashboardsOf(holds, owner),
     });
   }
 
@@ -302,16 +328,32 @@ export class ConciergePush {
     owner: ConciergeOwner,
     holds: Holds,
   ): Promise<boolean> {
+    const dashboards = dashboardsOf(holds, owner);
     if (holds.watchers.has(owner)) {
-      log.info("concierge push skipped: the phone shows the chat", { turnId, chatId });
+      log.info("concierge push skipped: the phone shows the chat", {
+        turnId,
+        chatId,
+        reason: "phone shows the chat",
+        dashboards,
+      });
       return true;
     }
-    if (holds.active.has(owner)) {
-      log.info("concierge push held back: a dashboard is active", { turnId, chatId });
+    if (dashboards.some((dashboard) => dashboard.counts)) {
+      log.info("concierge push held back: a dashboard is active", {
+        turnId,
+        chatId,
+        reason: "dashboard active",
+        dashboards,
+      });
       return true;
     }
     if ((await this.deps.quietUntil(holds.at, owner)) !== null) {
-      log.info("concierge push held back by quiet hours", { turnId, chatId });
+      log.info("concierge push held back by quiet hours", {
+        turnId,
+        chatId,
+        reason: "quiet hours",
+        dashboards,
+      });
       return true;
     }
     return false;

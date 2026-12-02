@@ -42,8 +42,20 @@ function pushWith(
     language: async () => options.language ?? null,
     watchersOf: (chatId) =>
       new Set([GUARDIAN, VISITOR].filter((owner) => options.watching?.(owner, chatId))),
-    activeOwners: () =>
-      new Set([GUARDIAN, VISITOR].filter((owner) => options.dashboardActive?.(owner))),
+    dashboards: () =>
+      new Map(
+        [GUARDIAN, VISITOR].map((owner) => [
+          owner,
+          [
+            {
+              client: "browser" as const,
+              activeAgoS: 5,
+              awayAgoS: null,
+              counts: options.dashboardActive?.(owner) ?? false,
+            },
+          ],
+        ]),
+      ),
     now: () => now,
     setTimer: (fn, ms) => timers.push({ at: now + ms, fn }),
   });
@@ -124,6 +136,7 @@ describe("ConciergePush", () => {
 
   it("merges messages within 15 s of the chat's last push into one push showing the latest", async () => {
     const { push, sent, advance } = pushWith();
+    logged.mockClear();
     push.said({ turnId: "t1", chatId: "c", ownWords: "On it", level: "active" });
     await settle();
     await advance(5_000);
@@ -137,6 +150,12 @@ describe("ConciergePush", () => {
     expect(sent).toHaveLength(2);
     await advance(1);
     expect(sent.map((content) => content.body)).toEqual(["On it", "Elsewhere", "Here they are"]);
+    // The message that gave way says so in the log.
+    expect(logged).toHaveBeenCalledWith("concierge push merged into a later one", {
+      turnId: "t1",
+      chatId: "c",
+      reason: "merged",
+    });
   });
 
   it("rings only when the chat's last push is more than 2 minutes old, and keeps a passive level passive", async () => {
@@ -252,6 +271,8 @@ describe("ConciergePush", () => {
     expect(logged).toHaveBeenCalledWith("concierge push held back: a dashboard is active", {
       turnId: "t1",
       chatId: "a",
+      reason: "dashboard active",
+      dashboards: [{ client: "browser", activeAgoS: 5, awayAgoS: null, counts: true }],
     });
     expect(JSON.stringify(logged.mock.calls)).not.toContain("reply");
     // Nothing held back pushes once the dashboard goes idle; the next message does.
@@ -261,6 +282,16 @@ describe("ConciergePush", () => {
     push.said({ turnId: "t4", chatId: "a", ownWords: "later", level: "active" });
     await settle();
     expect(sent.at(-1)).toEqual({ body: "later", level: "active", chatId: "a" });
+    // A push that goes out logs why, with the person's dashboards as they stood.
+    expect(logged).toHaveBeenCalledWith("concierge push", {
+      turnId: "t4",
+      chatId: "a",
+      level: "active",
+      recipient: "guardian",
+      outcome: "ok",
+      reason: "no hold",
+      dashboards: [{ client: "browser", activeAgoS: 5, awayAgoS: null, counts: false }],
+    });
   });
 
   it("drops a message held when said, even when the hold clears before its window ends", async () => {

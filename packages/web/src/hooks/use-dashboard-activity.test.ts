@@ -49,6 +49,19 @@ describe("watchDashboardActivity", () => {
     expect(report.mock.calls).toEqual([["away"], ["away"], ["away"]]);
   });
 
+  it("reports active as soon as the window regains focus or the tab turns visible again, without input", () => {
+    const state = { visible: true, focused: false };
+    const report = watch(state);
+    state.focused = true;
+    window.dispatchEvent(new Event("focus"));
+    state.focused = false;
+    // Visible again while another window has focus: the person is not back yet.
+    document.dispatchEvent(new Event("visibilitychange"));
+    state.focused = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(report.mock.calls).toEqual([["active"], ["active"]]);
+  });
+
   it("stays active when focus moves into an embedded app's iframe", async () => {
     const report = watch({ visible: true, focused: true });
     // The window blurs, but the document still has focus.

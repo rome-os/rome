@@ -2,8 +2,11 @@
 // at this dashboard, so the Concierge holds back its pushes to their phone
 // meanwhile:
 // docs/architecture/notification-delivery.md. Input on a visible, focused tab
-// reports `active`; hiding the tab, leaving the window or closing the page
-// reports `away` at once. Input inside a same-origin app iframe counts too. A
+// reports `active`, and so does coming back to it: the window regaining focus
+// or the tab turning visible. Hiding the tab, leaving the window or closing
+// the page reports `away` at once; the server gives `away` a short grace, so a
+// glance at another window holds nothing back. Input inside a same-origin app
+// iframe counts too. A
 // page inside the phone app's web view reports nothing: closing that view may
 // not fire `pagehide`, which would hold back the next push while the phone is
 // locked.
@@ -39,12 +42,14 @@ export function watchDashboardActivity(
 ): () => void {
   const { window: win, document: doc } = target;
   if (inPhoneAppWebView(win.navigator.userAgent)) return () => {};
-  const onInput = () => {
+  // Input, or coming back to the window or tab.
+  const onPresent = () => {
     if (doc.visibilityState === "visible" && doc.hasFocus()) client.reportActivity("active");
   };
   const onAway = () => client.reportActivity("away");
   const onVisibility = () => {
-    if (doc.visibilityState !== "visible") onAway();
+    if (doc.visibilityState === "visible") onPresent();
+    else onAway();
   };
   // Focus moving into an embedded app's iframe blurs the window while the
   // document keeps focus, so the check waits until focus has settled.
@@ -59,9 +64,9 @@ export function watchDashboardActivity(
   const release = client.hold();
   const options = { capture: true, passive: true };
   const listenTo = (target: Window) => {
-    for (const type of INPUT_EVENTS) target.addEventListener(type, onInput, options);
+    for (const type of INPUT_EVENTS) target.addEventListener(type, onPresent, options);
     return () => {
-      for (const type of INPUT_EVENTS) target.removeEventListener(type, onInput, options);
+      for (const type of INPUT_EVENTS) target.removeEventListener(type, onPresent, options);
     };
   };
   // Input in an app's iframe never reaches this window, so each same-origin
@@ -113,6 +118,7 @@ export function watchDashboardActivity(
   const stopWindow = listenTo(win);
   doc.addEventListener("visibilitychange", onVisibility);
   win.addEventListener("blur", onBlur);
+  win.addEventListener("focus", onPresent);
   win.addEventListener("pagehide", onAway);
   return () => {
     stopWindow();
@@ -120,6 +126,7 @@ export function watchDashboardActivity(
     for (const frame of [...frames.keys()]) forgetFrame(frame);
     doc.removeEventListener("visibilitychange", onVisibility);
     win.removeEventListener("blur", onBlur);
+    win.removeEventListener("focus", onPresent);
     win.removeEventListener("pagehide", onAway);
     clearTimeout(blurCheck);
     release();
