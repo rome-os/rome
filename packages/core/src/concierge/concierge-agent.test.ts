@@ -301,14 +301,18 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("initiator=");
   });
 
-  it("follows up an open question once, at the end of a reply about something else", () => {
+  it("follows up an open question at the end of a message about something else", () => {
     const waiting = section("## Waiting on the guardian");
     expect(waiting).toContain("or a question you asked them yourself, on a card or in words");
     expect(waiting).toContain("A passing question is not one");
-    expect(waiting).toContain("end that reply with one short line about it");
-    expect(waiting).toContain("One per reply, and each open question once");
+    expect(waiting).toContain("a reply to the guardian, a task's result, a digest");
+    expect(waiting).toContain("Bring it up again for as long as it stays open");
+    expect(waiting).toContain("Never bring it up while the question or your last mention of it");
+    expect(waiting).toContain("When they put it off");
     expect(waiting).toContain("lists each open question under Still open");
-    expect(section("## Progress")).toContain("Open questions come first");
+    const progress = section("## Progress");
+    expect(progress).toContain("Open questions come first, always, the ones they put off included");
+    expect(progress).toContain("the tasks then start under a bold heading of their own");
   });
 
   it("fetches history after a renewal only when the continuation carries no recent messages", () => {
