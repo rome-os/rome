@@ -1917,7 +1917,7 @@ export async function buildConciergeTools(
     {
       name: "answer_forward",
       description:
-        "Send the guardian a task chat's latest final answer as it is, by the task's chatId: Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, then every card that answer showed, each a message of its own. " +
+        "Send the guardian a task chat's latest final answer as it is, by the task's chatId, for a deliverable they will use as written. Working material that serves a decision you tell from its conclusion instead. Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, then every card that answer showed, each a message of its own. " +
         "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
         "Send nothing that repeats it.",
       inputSchema: {

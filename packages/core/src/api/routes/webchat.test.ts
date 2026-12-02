@@ -10327,6 +10327,34 @@ describe("Webchat API", () => {
       expect(prompts[1]).not.toContain("Guardian:");
     });
 
+    it.each([
+      [true, true],
+      [false, false],
+    ])("tells a task chat the guardian reads its answer (task chat: %s)", async (isTask, reads) => {
+      const { send, sessionId } = await setup();
+      if (isTask)
+        await deps.webchatRepo.setSessionTrigger(sessionId, {
+          triggerKind: TASK_CHAT_TRIGGER_KIND,
+          triggerName: "Design review",
+        });
+      const loopback = { kind: "guardian" as const, userId: "seat", via: "loopback" as const };
+      expect(
+        (
+          await runWithSessionActor(loopback, () =>
+            send({
+              text: "Review the design",
+              automatedSource: "agent:core:concierge",
+              automatedActorKind: "guardian",
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      expect(prompts[0]).toContain("The guardian did not type this.");
+      expect(
+        prompts[0].includes('The guardian reads your answer: write it to them as "you".'),
+      ).toBe(reads);
+    });
+
     it.each(
       ["core:main", "main"].flatMap((agent) =>
         ["  Atlas  ", undefined, "   "].map((configured) => ({ agent, configured })),

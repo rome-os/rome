@@ -189,7 +189,7 @@ describe("the Concierge agent", () => {
   it("forwards content a task wrote with answer_forward, never retyped", () => {
     const results = section("## Results");
     expect(results).toContain(
-      "- Content (a plan, an itinerary, a table, a comparison, a report, a draft, an explanation): `answer_forward` with the task's `chat_id`, and nothing else.",
+      "- A deliverable, content the guardian will use as it is written (a plan, an itinerary, a table, a comparison, a report, a draft, an explanation): `answer_forward` with the task's `chat_id`, and nothing else.",
     );
     expect(results).toContain(
       "When it or `card_forward` refuses for any other reason, tell the result in ONE `say` written from the `conclusion:`",
@@ -242,9 +242,46 @@ describe("the Concierge agent", () => {
     for (const text of [
       "as they asked it: a table, a plan, a short answer",
       "Add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card",
-      "What they left open stays open",
+      "Where they left a choice open, ask the task to recommend one.",
     ])
       expect(output).toContain(text);
+    expect(output).not.toContain("What they left open stays open");
+  });
+
+  it("checks a result against the request and sends it back at most twice", () => {
+    const check = line("- Check it against the guardian's request");
+    for (const text of [
+      "send it back with `chat_send`, naming exactly what to fix, and send the guardian nothing yet",
+      "At most two rounds per request",
+      "deliver what there is and say in one clause what is still weak",
+      "Never send a result back for its style or length",
+    ])
+      expect(check).toContain(text);
+  });
+
+  it("settles open items that are its own and asks the guardian only for theirs", () => {
+    const results = section("## Results");
+    expect(results).toContain("a conclusion may end with an `Open:` list");
+    const mine = line("  - Yours:");
+    expect(mine).toContain("easy to undo");
+    expect(mine).toContain("Tell the guardian in one clause what you picked and why");
+    const theirs = line("  - Theirs:");
+    for (const text of [
+      "cannot be undone or reaches outside Rome (merging, publishing, sending, paying)",
+      "a change of scope",
+      "ONE `ask_question` card: at most three options a question, your pick in `defaults`",
+    ])
+      expect(theirs).toContain(text);
+  });
+
+  it("tells working material from its conclusion, and only what changed in a later version", () => {
+    const material = line("  - Working material");
+    for (const text of [
+      "ONE `say` written from the `conclusion:`, never the whole answer",
+      "your recommendation, and the points only the guardian can settle",
+      "A later version tells only what changed.",
+    ])
+      expect(material).toContain(text);
   });
 
   it("forwards a task's question card or approval itself, and never decides one", () => {

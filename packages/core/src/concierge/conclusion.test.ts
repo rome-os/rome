@@ -183,6 +183,19 @@ describe("the instruction every task chat gets", () => {
 
   it("asks for a conclusion that stands on its own, never one that points elsewhere", () => {
     expect(CONCLUSION_INSTRUCTION).toContain("three to five sentences");
+    // The guardian may read the answer as it is, so it speaks to them.
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      'call them "you", in the answer and in its conclusion, never by their name',
+    );
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "Never mention the Concierge, the brief or this task chat",
+    );
+    // Open choices come with a recommendation, in a list the Concierge settles.
+    expect(CONCLUSION_INSTRUCTION).toContain('end the conclusion with a line "Open:"');
+    expect(CONCLUSION_INSTRUCTION).toContain("→ recommend A, because the reason");
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "Ask the guardian with a question card only for what you cannot go on without",
+    );
     expect(CONCLUSION_INSTRUCTION).toContain("key numbers, names, dates, prices and links");
     expect(CONCLUSION_INSTRUCTION).toContain("never send them elsewhere for details");
     expect(CONCLUSION_INSTRUCTION).toContain(

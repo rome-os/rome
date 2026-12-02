@@ -35,6 +35,9 @@ function recurringLineIn(lines: readonly string[]): number {
   return -1;
 }
 
+/** How a conclusion opens its list of the choices its task left open, each with a recommendation. */
+const OPEN_PREFIX = "Open:";
+
 /** The conclusion of an answer that has nothing new for the guardian. */
 export const NOTHING_TO_REPORT = "Nothing to report.";
 
@@ -148,6 +151,8 @@ export const CONCLUSION_INSTRUCTION = [
   "",
   "The guardian's Concierge started this chat for a task. Your final answer is written for the guardian to read whole: when they asked for content, such as a plan, a table, a comparison or a report, the Concierge forwards it to them as it is. Lead with the result, written in the language of the guardian's request as your brief gives it, and keep its full content. Open it with no account of what you did and close it with no summary or recap: the conclusion section below is that summary, and the guardian never reads it twice.",
   "",
+  'Write to the guardian directly: call them "you", in the answer and in its conclusion, never by their name or as "the guardian", even when the brief speaks of them by name. Never mention the Concierge, the brief or this task chat to them.',
+  "",
   "End every final answer with a separate conclusion section, in the same language, on lines of their own between these two markers, exactly:",
   "",
   CONCLUSION_OPEN,
@@ -155,6 +160,8 @@ export const CONCLUSION_INSTRUCTION = [
   CONCLUSION_CLOSE,
   "",
   `The conclusion is three to five sentences, at most ${CONCLUSION_MAX_CHARS} characters, that stand on their own: the outcome and the specifics the guardian needs from it, such as key numbers, names, dates, prices and links, plus anything they must decide or do, such as a question you need answered. Lead with the answer, then cover every point the request asked for and nothing it did not: for a comparison, give each option's figure on each point asked, one short line per option when sentences would get dense, and leave side notes out. The Concierge judges your result by this section, and tells the guardian an outcome or a short answer from this section alone, so it must make sense alone: never send them elsewhere for details, with words such as "see the task chat", "details above" or "open the chat". Never put a secret, code, password or token in it: when your answer holds one, say in the conclusion that it does, without the secret. Write it in every final answer, after a follow-up and when the guardian writes to you directly too.`,
+  "",
+  `Settle the choices that are plainly yours, such as how to do what was asked, and recommend one option for every other choice you leave open, rather than leaving a list for the guardian to pick from. When choices stay open, end the conclusion with a line "${OPEN_PREFIX}" and, under it, one line per choice, at most three: "- the choice: option A | option B → recommend A, because the reason". The Concierge settles the ones it can and asks the guardian only the rest. Leave the list out when nothing is open. Ask the guardian with a question card only for what you cannot go on without.`,
   "",
   `The conclusion is news for the guardian, not a receipt. When your result only confirms or carries out what they just chose on a card or approved, such as saving the option they picked or writing the file they approved, they already know it: the conclusion is then exactly "${NOTHING_TO_REPORT}", word for word whatever their language, and the Concierge sends nothing. The same holds when they turned an approval down and you did nothing. Report a result, a finding, a failure, or a question for them.`,
   "",
