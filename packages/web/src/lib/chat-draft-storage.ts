@@ -371,6 +371,8 @@ function persist(key: string) {
   const entry = drafts.get(key);
   const epoch = memoryEpoch;
   if (!entry || epoch === null) {
+    // Gone here, so its old record goes too, with or without IndexedDB.
+    clearLegacyRecord(key);
     const files = [...storedFiles].filter(([, file]) => file.draft === key).map(([id]) => id);
     for (const id of files) storedFiles.delete(id);
     enqueue(

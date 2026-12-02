@@ -240,6 +240,20 @@ describe("the drafts kept before IndexedDB", () => {
     expect(loadChatDraft("chat-a")).toBeNull();
   });
 
+  it("go once their draft is sent, without IndexedDB too", async () => {
+    rs.stubGlobal("indexedDB", undefined);
+    localStorage.setItem(
+      "rome:chat-draft:chat-a",
+      JSON.stringify({ version: 1, text: "already sent", authEpoch: "" }),
+    );
+    await reloadChatDraftsForTests();
+    clearSentChatDraft("chat-a", { text: "already sent" });
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
   it("stay where they are without IndexedDB, and still load", async () => {
     rs.stubGlobal("indexedDB", undefined);
     localStorage.setItem(
