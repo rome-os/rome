@@ -29,6 +29,11 @@ afterEach(() => {
 
 type OnSend = () => Promise<void>;
 const reply = { messageId: "m1", author: "agent", preview: "the plan we made" } as const;
+const comment = {
+  note: "check this number",
+  quotes: [{ messageId: "m1", author: "agent" as const, quote: "42 tasks" }],
+};
+const withComment = [comment];
 // Each holds its chat's reply as Chat does, picked at first with `replyTo`.
 const composers = {
   chat: (
@@ -37,7 +42,11 @@ const composers = {
     ref: Ref<ChatComposerHandle>,
     replyTo?: typeof reply,
   ) => (
-    <ReplyDraftHarness chatId={chatId ?? undefined} initial={replyTo}>
+    <ReplyDraftHarness
+      chatId={chatId ?? undefined}
+      initial={replyTo}
+      comments={replyTo ? withComment : undefined}
+    >
       <ChatComposer ref={ref} chatId={chatId} onSend={onSend} />
     </ReplyDraftHarness>
   ),
@@ -47,7 +56,11 @@ const composers = {
     ref: Ref<ChatComposerHandle>,
     replyTo?: typeof reply,
   ) => (
-    <ReplyDraftHarness chatId={chatId ?? undefined} initial={replyTo}>
+    <ReplyDraftHarness
+      chatId={chatId ?? undefined}
+      initial={replyTo}
+      comments={replyTo ? withComment : undefined}
+    >
       <ConciergeComposer ref={ref} chatId={chatId} onSend={onSend} />
     </ReplyDraftHarness>
   ),
@@ -58,7 +71,11 @@ const composers = {
     ref: Ref<ChatComposerHandle>,
     replyTo?: typeof reply,
   ) => (
-    <ReplyDraftHarness chatId={chatId ?? undefined} initial={replyTo}>
+    <ReplyDraftHarness
+      chatId={chatId ?? undefined}
+      initial={replyTo}
+      comments={replyTo ? withComment : undefined}
+    >
       <ConciergeComposer
         ref={ref}
         chatId={chatId}
@@ -274,6 +291,7 @@ describe.each(["chat", "concierge"] as const)("the rest of the %s draft", (kind)
     expect(screen.getByText("plan.txt")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove skill" })).toBeTruthy();
     expect(screen.getByText("the plan we made")).toBeTruthy();
+    expect(screen.getByText("check this number")).toBeTruthy();
   });
 
   it("sends what it kept, and is empty after", async () => {
@@ -286,7 +304,12 @@ describe.each(["chat", "concierge"] as const)("the rest of the %s draft", (kind)
     fireEvent.keyDown(back.field(), { key: "Enter" });
     await waitFor(() =>
       expect(back.onSend).toHaveBeenCalledWith(
-        expect.objectContaining({ text: "about the plan", skillName: "pdf", replyTo: reply }),
+        expect.objectContaining({
+          text: "about the plan",
+          skillName: "pdf",
+          replyTo: reply,
+          comments: [expect.objectContaining({ note: "check this number" })],
+        }),
         expect.anything(),
       ),
     );

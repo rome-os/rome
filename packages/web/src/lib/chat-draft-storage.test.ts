@@ -21,6 +21,11 @@ import {
 } from "./chat-draft-storage";
 
 const reply = { messageId: "m1", author: "agent", preview: "the plan" } as const;
+const comment = {
+  id: "c1",
+  note: "check this",
+  quotes: [{ messageId: "m1", author: "agent" as const, quote: "42" }],
+};
 
 beforeEach(async () => {
   localStorage.clear();
@@ -45,6 +50,7 @@ describe("a chat draft in IndexedDB", () => {
       text: "half a thought",
       uploads: [{ id: "u1", file }],
       reply,
+      comments: [comment],
       skill: { name: "pdf" },
       folder: { kind: "project", name: "Rome", path: "Rome" },
     });
@@ -55,6 +61,7 @@ describe("a chat draft in IndexedDB", () => {
     expect(draft).toMatchObject({
       text: "half a thought",
       reply,
+      comments: [comment],
       skill: { name: "pdf" },
       folder: { kind: "project", name: "Rome", path: "Rome" },
     });
@@ -131,14 +138,26 @@ describe("a send from a draft", () => {
   it("once accepted, takes out what went and leaves what came after", () => {
     const sent = { id: "u1", file: new File(["x"], "sent.txt") };
     const later = { id: "u2", file: new File(["y"], "later.txt") };
-    save("chat-a", { text: "typed later", uploads: [sent, later], reply });
+    const added = { ...comment, id: "c2" };
+    save("chat-a", {
+      text: "typed later",
+      uploads: [sent, later],
+      reply,
+      comments: [comment, added],
+    });
 
-    clearSentChatDraft("chat-a", { text: "the message", uploads: [sent], reply });
+    clearSentChatDraft("chat-a", {
+      text: "the message",
+      uploads: [sent],
+      reply,
+      comments: [comment],
+    });
 
     expect(loadChatDraft("chat-a")).toMatchObject({
       text: "typed later",
       uploads: [later],
       reply: null,
+      comments: [added],
     });
   });
 
