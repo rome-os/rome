@@ -158,7 +158,7 @@ export const CONCLUSION_INSTRUCTION = [
   "",
   `The conclusion is at most ${CONCLUSION_MAX_CHARS} characters and stands on its own, in up to three short parts, each opening with its label in the guardian's language:`,
   "",
-  "- Result: what happened and what you concluded, covering every point the request asked for and nothing it did not, with the numbers, names, dates, prices, ids and links copied exactly from the answer. When this answer revises one you gave earlier in this chat, only what differs from the last version.",
+  "- Result: what happened and what you concluded, covering every point the request asked for and nothing it did not, with the numbers, names, dates, prices, ids and links copied exactly from the answer. When this answer revises one you gave earlier in this chat, only what differs from the last version, unless your brief says the guardian has not seen it.",
   "- For you to decide: only what blocks the next step and only the guardian can settle, each with the option you recommend and why. Leave out what can wait, and the whole part when nothing is theirs to decide.",
   "- Not included: one line naming what the answer holds that the conclusion leaves out, such as a table, a schema or the steps. Leave it out when nothing is.",
   "",

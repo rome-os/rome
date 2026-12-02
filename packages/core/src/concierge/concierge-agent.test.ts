@@ -171,6 +171,7 @@ describe("the Concierge agent", () => {
       "Say only what the conclusion holds and add no fact it does not",
       "keeping every link, version, PR number, id and figure exactly",
       "End it with the task's link, which opens the whole answer",
+      "in a chat on a connection, where the link opens nothing, leave it out",
       "Each task's result gets its own `say`",
       "Never tell them to open the task chat for what a decision needs",
     ])
@@ -194,7 +195,7 @@ describe("the Concierge agent", () => {
   it("checks a result against the request and sends it back at most twice", () => {
     const check = line("- Check it against what the guardian asked");
     for (const text of [
-      "send it back with `chat_send`, naming what is missing, and send the guardian nothing yet",
+      "send it back with `chat_send`, naming what is missing and asking for the whole result again, since the guardian has not seen it",
       "At most twice per request",
       "A `by=guardian` turn is their own conversation: never send it back",
     ])

@@ -186,6 +186,7 @@ describe("the instruction every task chat gets", () => {
       "- Result: what happened and what you concluded",
       "copied exactly from the answer",
       "only what differs from the last version",
+      "unless your brief says the guardian has not seen it",
       "- For you to decide: only what blocks the next step and only the guardian can settle",
       "each with the option you recommend and why",
       "- Not included: one line naming what the answer holds",

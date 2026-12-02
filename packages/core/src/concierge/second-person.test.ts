@@ -21,5 +21,8 @@ describe("thirdPersonOf", () => {
     expect(thirdPersonOf("Run `git log --author=Eric` to see it.", "Eric")).toEqual([]);
     expect(thirdPersonOf("See [the PR](https://github.com/eric/rome/pull/1).", "Eric")).toEqual([]);
     expect(thirdPersonOf("Sent to eric@example.com.", "Eric")).toEqual([]);
+    expect(thirdPersonOf("Done: [Eric's trip](#rome-task=abc).", "Eric")).toEqual([]);
+    expect(thirdPersonOf("I read it in The Guardian.", "Eric")).toEqual([]);
+    expect(thirdPersonOf("generic eric-style naming", "Eric")).toEqual([]);
   });
 });

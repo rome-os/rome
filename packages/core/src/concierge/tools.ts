@@ -818,16 +818,6 @@ export async function buildConciergeTools(
         "This chat has no private messages. Say it without the secret, or tell them to ask you for it on the dashboard.",
       );
     }
-    // The guardian reads every message as spoken to them: never of them.
-    const owner = await service.owners.profileOf(await ownerHere());
-    if (owner.role === "guardian") {
-      const third = thirdPersonOf(text, owner.name);
-      if (third.length > 0) {
-        throw new Error(
-          `Not sent: it speaks of the guardian in the third person (${third.join(", ")}). Write it to them as "you" and say it again.`,
-        );
-      }
-    }
     // On a connection the model sees no message ids: a replyTo that names
     // none of the chat's quotes the turn's message instead of failing.
     const target = replyTo
@@ -835,6 +825,18 @@ export async function buildConciergeTools(
         ? ((await webchatRepo.getReplyTarget(chatId, replyTo)) ?? undefined)
         : await requireReplyTarget(replyTo)
       : undefined;
+    // A task's result told to the guardian speaks to them, never of them.
+    // Only on the dashboard, where the chat is theirs alone, and only for a
+    // reply to a task's start message, which tells that task's result.
+    if (!onConnection && target && (await taskStartedAt(target.id))) {
+      const owner = await service.owners.profileOf(await ownerHere());
+      const third = owner.role === "guardian" ? thirdPersonOf(text, owner.name) : [];
+      if (third.length > 0) {
+        throw new Error(
+          `Not sent: it speaks of the guardian in the third person (${third.join(", ")}). Write it to them as "you" and say it again.`,
+        );
+      }
+    }
     const parts: Parameters<typeof webchatRepo.addBackendMessage>[2] = [
       { type: "text", content: text, ...(format === "long" ? { format } : {}) },
     ];
