@@ -527,17 +527,26 @@ async function judgeRuns(): Promise<void> {
           plain: verdicts.plain as NonNullable<typeof verdicts.plain>,
           final: verdicts.final as NonNullable<typeof verdicts.final>,
           task: verdicts.task ?? null,
-          // What the owner saw, checked against the task's full answer it came from.
-          fidelity: task
-            ? {
-                version: FIDELITY_PROMPT_VERSION,
-                mismatches: await judgeFidelity(task.answer, asMessages(run), {
-                  model: args["judge-model"] as string,
-                  effort: args["judge-effort"] as string,
-                }),
-              }
-            : null,
+          fidelity: task ? undefined : null,
         };
+        // What the owner saw, checked against every task's full answer. A
+        // failed check keeps the scores and is tried again on the next --judge.
+        if (task) {
+          try {
+            run.judged.fidelity = {
+              version: FIDELITY_PROMPT_VERSION,
+              mismatches: await judgeFidelity(
+                run.tasks.map((t) => t.answer).join("\n\n---\n\n"),
+                asMessages(run),
+                { model: args["judge-model"] as string, effort: args["judge-effort"] as string },
+              ),
+            };
+          } catch (error) {
+            console.warn(
+              `${saved.config} r${run.run} ${run.id}: fidelity check failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
         console.log(
           `${saved.config} r${run.run} ${run.id}: owner saw ${run.judged.final.score}, task ${run.judged.task?.score ?? "-"}, plain ${run.judged.plain.score}, mismatches ${run.judged.fidelity?.mismatches.length ?? "-"}`,
         );

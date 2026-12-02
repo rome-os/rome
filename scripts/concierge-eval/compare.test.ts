@@ -121,6 +121,7 @@ describe("compare fidelity", () => {
     ]);
     expect(parseFidelity('{"mismatches": []}')).toEqual([]);
     expect(parseFidelity("no json")).toBeNull();
+    expect(fidelityPrompt("full", "msg")).toContain("are navigation, not claims");
   });
 });
 

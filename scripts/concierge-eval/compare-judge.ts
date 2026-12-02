@@ -108,7 +108,7 @@ export async function judgeSideBySide(
   return verdicts;
 }
 
-const FIDELITY = `You check a message an assistant sent its owner against the full answer it summarises. List every claim in the message that the full answer contradicts or does not support: a number, name, date, id, link, decision or recommendation that differs from the full answer or is not in it. Wording, order and what the message leaves out do not count, only what it says. Reply with only a JSON object: {"mismatches": ["<claim>: <what the full answer says>", ...]}, an empty list when there are none.`;
+const FIDELITY = `You check a message an assistant sent its owner against the full answer it summarises. List every claim in the message that the full answer contradicts or does not support: a number, name, date, id, link, decision or recommendation that differs from the full answer or is not in it. Wording, order and what the message leaves out do not count, only what it says. A line saying a task has started, and a task link ([name](#rome-task=...)), are navigation, not claims: ignore them. When several full answers come, one per task, a claim counts only when none of them supports it. Reply with only a JSON object: {"mismatches": ["<claim>: <what the full answer says>", ...]}, an empty list when there are none.`;
 
 /** Stamps a fidelity check with the instructions that produced it. */
 export const FIDELITY_PROMPT_VERSION = createHash("sha256")
