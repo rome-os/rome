@@ -71,6 +71,7 @@ const meta = {
             target: null,
             set: fn(),
             clear: fn(),
+            dropReply: fn(),
             restore: fn(),
             jump: fn(),
           }}

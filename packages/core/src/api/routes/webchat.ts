@@ -158,7 +158,7 @@ import type {
   BackendTurnOptions,
 } from "../../app-host/backend-turn.js";
 import { z } from "zod";
-import { currentMessageSection, withReplyContext } from "../../agent/index.js";
+import { commentsSection, currentMessageSection, replyContextSection } from "../../agent/index.js";
 import {
   answersFromQuestionCard,
   parseAskQuestionInput,
@@ -166,7 +166,12 @@ import {
   questionCardFromAnswers,
   questionCardUi,
 } from "../../agent/index.js";
-import { resolveReply, type ReplyResolution } from "./webchat-reply.js";
+import {
+  resolveComments,
+  resolveReply,
+  type CommentsResolution,
+  type ReplyResolution,
+} from "./webchat-reply.js";
 import { connectCardUiFromProps } from "../../connections/connect-card.js";
 import { claimAgentCard, isShowCardTool } from "../../chats/agent-card.js";
 import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../connections/device/live-route.js";
@@ -185,14 +190,17 @@ const log = createLogger("api:webchat");
 
 const inputPrioritySchema = z.enum(["now", "next"]).optional();
 
-// Client-sent parts never carry a reply: only `replyToMessageId` builds one.
+// Client-sent parts never carry a reply or a comment: only `replyToMessageId`
+// and `comments` build them.
 /** The line that names the guardian's message to the Concierge, so an answer can name it as `replyTo`. */
 function chatThreadLine(messageId: string): string {
   return `<chat_thread message_id="${messageId}"/>`;
 }
 
-const isReplyToPart = (part: unknown): boolean =>
-  typeof part === "object" && part !== null && (part as { type?: unknown }).type === "reply_to";
+const isQuotingPart = (part: unknown): boolean =>
+  typeof part === "object" &&
+  part !== null &&
+  ["reply_to", "comment"].includes((part as { type?: unknown }).type as string);
 
 // The agent's config when the loader has it. An agent the loader cannot
 // resolve gets the default policy; the turn reports the missing agent itself.
@@ -4146,6 +4154,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
      */
     replyToMessageId?: unknown;
     replyQuote?: unknown;
+    /**
+     * The guardian's comments on text selected in this chat, a list of
+     * `CommentRequest` (JSON in a form). Core snapshots each as a `comment`
+     * part and lists them to the agent in `<comments>`. Ignored on an
+     * interaction resolution.
+     */
+    comments?: unknown;
   };
 
   // The chats whose last input carried an open workspace. In memory: after a
@@ -4199,6 +4214,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         priority: getString("priority"),
         replyToMessageId: getString("replyToMessageId"),
         replyQuote: getString("replyQuote"),
+        comments: getString("comments"),
       };
     }
     return await c.req.json<SendBody>().catch(() => ({}) as SendBody);
@@ -4218,6 +4234,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       [
         body.text,
         body.replyQuote,
+        body.comments === undefined || typeof body.comments === "string"
+          ? body.comments
+          : JSON.stringify(body.comments),
         Array.isArray(body.parts) ? JSON.stringify(body.parts) : undefined,
         ...(Array.isArray(body.files) ? body.files.map((file) => file?.name) : []),
       ]
@@ -4307,9 +4326,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     // A skill selection with no task text is a valid turn on its own — the
     // expanded prompt tells the agent to read the skill and ask what to do.
+    // So are comments: what they quote and say is the message.
+    const commented = body.comments !== undefined && body.comments !== "";
     if (
       !sessionId ||
-      (!body.text?.trim() && uploadedFiles.length === 0 && !resolution && !skillName)
+      (!body.text?.trim() && uploadedFiles.length === 0 && !resolution && !skillName && !commented)
     ) {
       return answer({ error: "session id and text or files are required" }, 400);
     }
@@ -4475,6 +4496,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // message's chat thread (docs/domains/chats.md#chat-thread). The client
     // names it, so the quote it showed and the reply stored are one message.
     const repliedTo = body.replyToMessageId || undefined;
+    // An agent whose text is private speaks one message per tool call, so
+    // each of its rows is a message of its own.
+    const ownRowOnly =
+      resolveAgentPolicy(agentPolicySource(deps.agentLoader, session.agentName ?? "main"))
+        .finalText === "private";
     let reply: Extract<ReplyResolution, { ok: true }> | undefined;
     if (!resolution && repliedTo !== undefined) {
       if (body.replyQuote !== undefined && typeof body.replyQuote !== "string") {
@@ -4485,16 +4511,20 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         messageId: repliedTo,
         // A selection quotes only what the owner picked on the Reply button.
         quote: body.replyQuote === "" ? undefined : body.replyQuote,
-        // An agent whose text is private speaks one message per tool call, so
-        // each of its rows is a message of its own.
-        ownRowOnly:
-          resolveAgentPolicy(agentPolicySource(deps.agentLoader, session.agentName ?? "main"))
-            .finalText === "private",
+        ownRowOnly,
       });
       if (!resolved.ok) {
         return answer({ error: resolved.error }, 400);
       }
       if (resolved.ok) reply = resolved;
+    }
+    // What the owner selected in the chat and said about it
+    // (docs/domains/chats.md#comment).
+    let comments: Extract<CommentsResolution, { ok: true }> | undefined;
+    if (!resolution && commented) {
+      const resolved = await resolveComments(deps, { sessionId, raw: body.comments, ownRowOnly });
+      if (!resolved.ok) return answer({ error: resolved.error }, 400);
+      comments = resolved;
     }
 
     const sessionProjectPath = normalizeSelectedWebchatProjectPath(
@@ -4575,7 +4605,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // dismissed): record the dismissal with this message so the card closes
     // here too, and tell the agent the guardian answered in chat instead.
     const skippedCardIds =
-      !resolution && displayText.trim()
+      !resolution && (displayText.trim() || comments)
         ? [...openSuspensions].filter(([, card]) => card.dismissedByReply).map(([id]) => id)
         : [];
     const turnPrompt =
@@ -4598,9 +4628,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       at: new Date(receivedAtMs),
       who: sender ? whoWrote(sender) : null,
     };
-    const quotedPrompt = reply
-      ? withReplyContext(turnPrompt, reply.promptElement, writer)
-      : currentMessageSection(turnPrompt, writer).join("\n");
+    const quotedPrompt = [
+      ...(reply ? replyContextSection(reply.promptElement) : []),
+      ...(comments ? commentsSection(comments.prompt) : []),
+      ...currentMessageSection(turnPrompt, writer),
+    ].join("\n");
     const repliedPrompt =
       body.spoken === true ? `${SPOKEN_TURN_NOTE}\n\n${quotedPrompt}` : quotedPrompt;
     // Prepend `<workspace_context>` for this turn only. Lives on the
@@ -4730,9 +4762,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // protocol below rather than leaving an empty session behind.
     const userParts = [
       ...(reply ? [reply.part] : []),
+      ...(comments?.parts ?? []),
       ...(Array.isArray(body.parts) && body.parts.length > 0
-        ? body.parts.filter((part) => !isReplyToPart(part))
-        : [{ type: "text", content: displayText }]),
+        ? body.parts.filter((part) => !isQuotingPart(part))
+        : // A message of comments alone says nothing of its own.
+          comments && !displayText.trim()
+          ? []
+          : [{ type: "text", content: displayText }]),
       ...skippedCardIds.map((toolUseId) => ({
         type: "interaction_result",
         toolUseId,

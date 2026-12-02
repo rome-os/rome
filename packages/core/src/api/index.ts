@@ -432,6 +432,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
             listening: deps.voiceInput ?? NO_VOICE_INPUT,
             speaker: deps.speaker,
             speaking: () => readSpeakingPick(deps.settingsRepo),
+            ...(deps.speakingChanges ? { speakingChanges: deps.speakingChanges } : {}),
             canTalkIn: (chatId) => webchatRuntime.canSendSpoken(chatId),
             send: (chatId, text, inputId, signal) =>
               webchatRuntime.sendSpoken(chatId, text, signal, inputId),

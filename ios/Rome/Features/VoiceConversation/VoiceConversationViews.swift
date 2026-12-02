@@ -1,16 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// Starts a voice conversation in this chat. Sits beside the voice input microphone.
+/// Starts a voice conversation in this chat. It takes Send's place while the
+/// field is empty, filled as Send is, so it never reads as voice input's
+/// outlined microphone beside it.
 struct VoiceConversationButton: View {
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "waveform")
-                .romeFont(17, .medium)
-                .foregroundStyle(Palette.sub)
+                .romeFont(16, .bold)
+                .foregroundStyle(.white)
                 .frame(width: 36, height: 36)
+                .background(Palette.primary, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(PressScaleStyle(scale: 0.9))
@@ -43,21 +46,21 @@ struct VoiceConversationMuteButton: View {
     }
 }
 
-/// Ends the voice conversation.
+/// Ends the voice conversation: an ×, in Send's place.
 struct VoiceConversationEndButton: View {
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text("End")
-                .romeFont(15, .semibold)
+            Image(systemName: "xmark")
+                .romeFont(16, .bold)
                 .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(height: 36)
-                .background(Palette.primary, in: Capsule())
-                .contentShape(Capsule())
+                .frame(width: 36, height: 36)
+                .background(Palette.primary, in: Circle())
+                .contentShape(Circle())
         }
-        .buttonStyle(PressScaleStyle(scale: 0.95))
+        .buttonStyle(PressScaleStyle(scale: 0.9))
+        .accessibilityLabel("End the voice conversation")
         .accessibilityIdentifier("voice-conversation-end")
     }
 }

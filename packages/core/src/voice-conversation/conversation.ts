@@ -46,6 +46,7 @@ export const SPOKEN_TURN_NOTE = [
   "- Use no headings, lists or other formatting.",
   "- If they must decide something, name it with at most two options.",
   "- If something went wrong, say so plainly.",
+  "- If they ask you to speak slower or faster, or in another voice, call `core:set_call_voice`: the call speaks so from your next sentence.",
   "- Leave details, code and tables to the chat as usual. They are not read aloud, so say only that the details are in the chat.",
   "- Anything that needs its original text to decide, such as a pull request's text before it opens, a merge, an email, spending or an approval, is only mentioned on the call: say it is waiting in the chat, and do not take a spoken answer as the decision. A decision that needs no original text and sends nothing out may be made by voice.",
   "</voice_context>",

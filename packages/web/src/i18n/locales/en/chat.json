@@ -67,6 +67,7 @@
     "removeFolder": "Remove folder",
     "folderThisMessage": "This message only",
     "draftFolders": "Topic working folders",
+    "addWorkingFolder": "Add working folder",
     "composerMenu": "Add files or change the model",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
@@ -215,7 +216,23 @@
     "closeChain": "Close reply chain",
     "loadingChain": "Loading reply chain",
     "loadFailed": "Could not load the reply chain",
-    "retry": "Retry"
+    "retry": "Retry",
+    "chipPrefix": "Reply:"
+  },
+  "comment": {
+    "askRome": "Ask Rome",
+    "placeholder": "Ask Rome about this…",
+    "note": "Comment",
+    "add": "Add",
+    "save": "Save",
+    "edit": "Edit comment",
+    "remove": "Remove comment",
+    "preview": "Comment: {{note}}",
+    "noNote": "No comment, just the quote",
+    "tooManyQuotes": "Select at most {{max}} messages for one comment.",
+    "tooManyComments": "A message takes at most {{max}} comments. Send these first.",
+    "close": "Close",
+    "cancel": "Cancel"
   },
   "senderGuardian": "Guardian",
   "inputState": {
@@ -688,6 +705,7 @@
     "greeting": "Hi {{name}},",
     "greetingFallback": "Welcome,",
     "headline": "What should we create?",
+    "topicHeadline": "What's this topic about?",
     "pinnedChats": "Pinned chats",
     "romeNews": "Rome News",
     "startWithPrompt": "Start with a prompt"

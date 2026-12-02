@@ -29,6 +29,11 @@ export function userMessageText(content: string): string {
     .join("\n");
 }
 
+/** Whether a user message carries comments, which draw its bubble even without text (docs/domains/chats.md#comment). */
+export function hasComments(content: string): boolean {
+  return parseEntries(content).some((b) => b.type === "comment");
+}
+
 // Key resolved-interaction state by (session, toolUseId). Provider toolUseIds
 // like `item_0` recur every turn AND across sessions, so the merged transcript
 // must namespace them per session or one session's resolved card would mark a

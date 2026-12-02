@@ -11,7 +11,7 @@ import type {
   RomeNewsDefinition,
 } from "@rome-os/rome-web-components/news-item/schema";
 import type { ChatComposerHandle } from "@/components/chat/ChatComposer";
-import { ChatEmptyState } from "@/components/chat/ChatEmptyState";
+import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState";
 import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
 import { getSession } from "@/lib/chat-api";
 import { readChatListMode, readLastConciergeChatId } from "@/lib/chat-list-mode";
@@ -90,7 +90,7 @@ export function ChatComponent({
   initialSkillName,
   navbarSlot,
 }: ChatComponentProps) {
-  const { i18n } = useTranslation("chat");
+  const { t, i18n } = useTranslation("chat");
 
   const { data: settings } = useSettings();
   const concierge = useConciergeChat();
@@ -363,7 +363,12 @@ export function ChatComponent({
             />
           ) : undefined
         }
-        centerDraftComposer={greetingOnlyHome && !topicDraft}
+        draftGreeting={
+          topicDraft ? (
+            <DraftGreeting guardianName={guardianName} headline={t("empty.topicHeadline")} />
+          ) : undefined
+        }
+        centerDraftComposer={topicDraft || greetingOnlyHome}
         emptyState={
           <ChatEmptyState
             guardianName={guardianName}

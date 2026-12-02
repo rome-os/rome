@@ -60,11 +60,16 @@ export interface SonioxSpeakerOptions {
   token: string;
   url?: string;
   model?: string;
-  voice?: string;
+  /** The voice, or a reader asked as each stream starts, so a voice changed mid-session applies from the next sentence. */
+  voice?: string | (() => string | undefined);
   /** The main language of the text, which sets the prosody. Any voice speaks any language. */
   language?: string;
-  /** How fast the voice speaks, from 0.7 to 1.3 times its own pace. The provider's 1.0 unless set. */
-  speed?: number;
+  /**
+   * How fast the voice speaks, from 0.7 to 1.3 times its own pace. The
+   * provider's 1.0 unless set. A reader is asked as each stream starts, so a
+   * speed changed mid-session applies from the next sentence.
+   */
+  speed?: number | (() => number | undefined);
   sampleRate?: number;
   /**
    * Streams this session runs at once, 2 unless set, and at most 5 for the
@@ -112,9 +117,9 @@ class SonioxSession implements SpeakerSession {
   private readonly ws: WebSocket;
   private readonly url: string;
   private readonly model: string;
-  private readonly voice: string;
+  private readonly voice: SonioxSpeakerOptions["voice"];
   private readonly language: string;
-  private readonly speed: number | undefined;
+  private readonly speed: SonioxSpeakerOptions["speed"];
   // Streams run at once. Only ever lowered after the constructor.
   private maxStreams: number;
   private readonly keepAliveMs: number;
@@ -149,7 +154,7 @@ class SonioxSession implements SpeakerSession {
   ) {
     this.url = options.url ?? SONIOX_TTS_DEFAULT_URL;
     this.model = options.model ?? SONIOX_TTS_DEFAULT_MODEL;
-    this.voice = options.voice ?? SONIOX_TTS_DEFAULT_VOICE;
+    this.voice = options.voice;
     this.language = options.language ?? SONIOX_TTS_DEFAULT_LANGUAGE;
     this.speed = options.speed;
     this.format = {
@@ -266,12 +271,14 @@ class SonioxSession implements SpeakerSession {
     this.streams.set(id, stream);
     this.stopKeepAlive();
     this.watch(stream);
+    const voice = typeof this.voice === "function" ? this.voice() : this.voice;
+    const speed = typeof this.speed === "function" ? this.speed() : this.speed;
     this.send({
       stream_id: id,
       model: this.model,
       language: this.language,
-      voice: this.voice,
-      ...(this.speed === undefined ? {} : { speed: this.speed }),
+      voice: voice ?? SONIOX_TTS_DEFAULT_VOICE,
+      ...(speed === undefined ? {} : { speed }),
       audio_format: "pcm_s16le",
       sample_rate: this.format.sampleRate,
     });

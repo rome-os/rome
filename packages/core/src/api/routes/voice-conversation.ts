@@ -8,7 +8,7 @@ import { NO_VOICE_INPUT } from "../../voice-input/index.js";
 import { speakSample } from "../../voice-output/speak-sample.js";
 import {
   readSpeakingSettings,
-  VOICE_SPEAKING_SETTING_KEY,
+  saveSpeakingSettings,
 } from "../../voice-output/speaking-settings.js";
 import type { ApiDeps } from "../deps.js";
 
@@ -24,7 +24,7 @@ const SAMPLE = {
  * Settings picks the voice it speaks in and how fast, and can hear a voice first.
  */
 export function voiceConversationRoutes(
-  deps: Pick<ApiDeps, "voiceInput" | "speaker" | "settingsRepo">,
+  deps: Pick<ApiDeps, "voiceInput" | "speaker" | "settingsRepo" | "speakingChanges">,
 ): Hono {
   const app = new Hono();
   const available = async () =>
@@ -42,7 +42,7 @@ export function voiceConversationRoutes(
     const parsed = voiceConversationSettingsSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       return c.json({ error: "Pick a listed voice and a speed from 0.7 to 1.3" }, 400);
-    await deps.settingsRepo.set(VOICE_SPEAKING_SETTING_KEY, parsed.data);
+    await saveSpeakingSettings(deps.settingsRepo, parsed.data, deps.speakingChanges);
     return c.json(parsed.data);
   });
 

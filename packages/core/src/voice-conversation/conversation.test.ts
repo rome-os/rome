@@ -802,6 +802,7 @@ describe("the spoken turn's note", () => {
       "the details are in the chat",
       "only mentioned on the call",
       "may be made by voice",
+      "core:set_call_voice",
     ]) {
       expect(SPOKEN_TURN_NOTE).toContain(rule);
     }

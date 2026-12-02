@@ -383,6 +383,7 @@ describe("UserMessage reply", () => {
     target: null,
     set: rs.fn(),
     clear: rs.fn(),
+    dropReply: rs.fn(),
     restore: rs.fn(),
     jump: rs.fn(),
     ...overrides,
@@ -410,6 +411,21 @@ describe("UserMessage reply", () => {
       author: "guardian",
       preview: "Also include pseudocode.",
     });
+  });
+
+  it("draws a message of comments alone, with no Reply or Copy for its empty text", () => {
+    const content = JSON.stringify([
+      {
+        type: "comment",
+        note: "why so short?",
+        quotes: [{ messageId: "a1", author: "agent", text: "nine to noon" }],
+      },
+    ]);
+    render(inChat(draft(), "consumed", content));
+
+    expect(screen.getByText("why so short?")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "reply.action" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "message.copy" })).toBeNull();
   });
 
   it.each([

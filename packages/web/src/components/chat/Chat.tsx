@@ -103,10 +103,13 @@ import {
 import { ChatTimelineRail } from "@/components/chat/ChatTimelineRail";
 import {
   ReplyDraftProvider,
+  commentFormField,
+  commentParts,
   replyFormFields,
   useReplyDraftState,
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
+import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
 import { LANDING_MS, playLanding } from "@/components/chat/reply/thread-anchor";
@@ -446,6 +449,8 @@ export interface ChatProps {
   startSession?: () => Promise<string>;
   /** A topic chat draft's working folders, shown with its suggestions until its first send. */
   draftFolders?: ReactNode;
+  /** A topic chat draft's greeting, shown above its working folders until its first send. */
+  draftGreeting?: ReactNode;
   /** Rendered in place of the transcript while the chat has no session. */
   emptyState?: ReactNode;
   /**
@@ -501,6 +506,7 @@ export function Chat({
   onSessionCreated,
   startSession,
   draftFolders,
+  draftGreeting,
   emptyState,
   centerDraftComposer = false,
   initialProjectName,
@@ -1065,10 +1071,17 @@ export function Chat({
     return () => floorEl.removeEventListener("wheel", wheel);
   }, [floorEl, mainSessionId, scrollerEl, chain.layer]);
 
+  const closeChain = chain.close;
+  // A comment's preview goes to what it quotes in the chat, out of a chain in focus.
+  const showInChat = useCallback(
+    (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
+    [closeChain, showQuotedMessage],
+  );
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
     sessionId: mainSessionId ?? null,
     jump: concierge ? chain.open : showQuotedMessage,
+    show: showInChat,
     onDismiss: chain.close,
     focusComposer: () => composerRef.current?.focus(),
   });
@@ -1076,7 +1089,6 @@ export function Chat({
   // Share chat picks every turn in a common chat. A Concierge chat holds its
   // owner's private history, so there it starts with none picked. Turns are
   // picked on the chat itself, so a reply chain in focus closes first.
-  const closeChain = chain.close;
   // Then to the newest message, where the guardian's words grow.
   const startVoiceInChat = useCallback(
     () => void closeChain().then(() => scrollToBottom("auto")),
@@ -2267,6 +2279,7 @@ export function Chat({
         : baseOptimisticText;
       const last = chain.focus && lastTextMessage(chain.focus.messages);
       const replyTo = snapshot.replyTo ?? (last ? targetOf(last) : undefined);
+      const comments = snapshot.comments ?? [];
       // The quote shows at once; the accepted row carries the server's snapshot of it.
       const optimisticContent = JSON.stringify([
         ...(replyTo
@@ -2280,6 +2293,7 @@ export function Chat({
               },
             ]
           : []),
+        ...commentParts(comments),
         { type: "text", content: optimisticText },
       ]);
       await runTurnLifecycle(
@@ -2300,6 +2314,7 @@ export function Chat({
               formData.set(name, value);
             }
           }
+          if (comments.length > 0) formData.set("comments", commentFormField(comments));
           for (const upload of snapshot.uploads) {
             formData.append("files", upload.file);
           }
@@ -2987,6 +3002,7 @@ export function Chat({
         // Only the main chat offers suggestions; a topic chat's draft holds its folders there.
         suggestions={isMainChat}
         folders={mainSessionId ? undefined : draftFolders}
+        greeting={mainSessionId ? undefined : draftGreeting}
       />
       {pinnedHint ? <div className="px-3 md:px-6">{pinnedHint}</div> : null}
     </>
@@ -3139,6 +3155,8 @@ export function Chat({
                         style={{ height: floorHeight }}
                       />
                     </div>
+                    {/* The chat under a reply chain in focus takes no comments. */}
+                    <AskRomeSelection root={chain.focus ? null : scrollerEl} />
                     {chain.focus ? (
                       <ChainFocusLayer
                         focus={chain.focus}

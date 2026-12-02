@@ -156,6 +156,8 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // roots, outside this action's context.
   "system:publish_event",
   "core:set_agent_name",
+  // Voice conversations follow it in main (voice-output/call-voice-action.ts).
+  "core:set_call_voice",
   "core:show_file",
   // Reads of the personal-data store (personal-data/actions.ts).
   "core:personal_data_catalog",
