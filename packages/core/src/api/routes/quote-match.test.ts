@@ -24,6 +24,10 @@ describe("a quote of a message", () => {
     ).toBe(true);
     expect(quoteIsPartOf('See [Lisbon](https://x.y "Title") today', "See Lisbon today")).toBe(true);
     expect(quoteIsPartOf("See <https://x.y/a> today", "See https://x.y/a today")).toBe(true);
+    expect(quoteIsPartOf("Intro\n```foo``` then go\nOutro", "Intro\nfoo then go\nOutro")).toBe(
+      true,
+    );
+    expect(quoteIsPartOf("Text[^1].\n\n[^1]: see **this** note", "see this note")).toBe(true);
     expect(quoteIsPartOf("See [Lisbon][1] today\n\n[1]: https://x.y", "See Lisbon today")).toBe(
       true,
     );

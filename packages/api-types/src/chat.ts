@@ -235,13 +235,15 @@ function readingText(text: string): string {
   // bracket, and each line pattern has a mark between its blanks.
   return collapse(
     text
-      // A code fence's lines, language tag included, show no text.
-      .replace(/^[ \t]*(?:`{3,}|~{3,}).*$/gm, " ")
+      // A code fence's lines, language tag included, show no text. A backtick
+      // fence's tag holds no backtick, so ```foo``` stays inline code.
+      .replace(/^[ \t]*(?:`{3,}[^`\n]*|~{3,}.*)$/gm, " ")
       // Links read as their text: inline ones with a title or a bracketed
       // URL, autolinks, and reference links with their definitions.
       .replace(/!?\[([^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:[ \t]+"[^"\n]*")?\)/g, "$1")
       .replace(/<((?:https?|mailto):[^<>\s]*)>/g, "$1")
-      .replace(/^[ \t]*\[[^[\]\n]+\]:[ \t]*\S.*$/gm, " ")
+      // A footnote's definition shows as text, so it stays.
+      .replace(/^[ \t]*\[(?!\^)[^[\]\n]+\]:[ \t]*\S.*$/gm, " ")
       .replace(/\[([^[\]]*)\]\[[^[\]]*\]/g, "$1")
       .replace(/^(?=[ \t|:]*-)[ \t|:-]+$/gm, " ")
       .replace(/^[ \t]*(?:#{1,6}|>+|[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
