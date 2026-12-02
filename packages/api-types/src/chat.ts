@@ -224,25 +224,31 @@ export interface CommentRequest {
 
 const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** `text` without whitespace and Markdown's syntax: emphasis and code marks,
- * heading, quote and table marks, escapes, list markers and link targets. What
- * is left is the reading text a selection of rendered Markdown and its source
- * have in common, punctuation and case included. */
+/** `text` without Markdown's syntax, its blanks collapsed to one space: link
+ * targets; table rules and thematic breaks; heading, quote and list markers
+ * at a line's start; emphasis runs that touch a word; code marks, escapes and
+ * table pipes. What is left is the reading text a selection of rendered
+ * Markdown and its source have in common. Literal text, such as `2 ** 3` or
+ * `>5`, keeps its marks. */
 function readingText(text: string): string {
-  return (
+  // No pattern can scan the same run twice: a link's text stops at the next
+  // bracket, and each line pattern has a mark between its blanks.
+  return collapse(
     text
-      // Neither pattern can scan the same run twice: a link's text stops at the
-      // next bracket, and a list marker's indent and gap are blanks around it.
       .replace(/!?\[([^[\]]*)\]\([^()\s]*\)/g, "$1")
-      .replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
-      .replace(/[\s*_~`#>|\\]+/g, "")
+      .replace(/^(?=[ \t|:]*-)[ \t|:-]+$/gm, " ")
+      .replace(/^[ \t]*(?:#{1,6}|>+|[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
+      .replace(/(?<=[^\s*_~])[*_~]+|[*_~]+(?=[^\s*_~])/g, "")
+      .replace(/\\(?=[^\s\w])|`+/g, "")
+      .replace(/\|/g, " "),
   );
 }
 
 /** Whether `quote`, text selected in a rendered message, is part of `source`,
- * the message's Markdown: as it is once whitespace is collapsed, or once
- * whitespace and Markdown's syntax are gone, so a selection across bold text,
- * links or list items matches while its words, numbers and punctuation must. */
+ * the message's Markdown: as it is once blanks are collapsed, or once
+ * Markdown's syntax is gone as well, so a selection across bold text, links,
+ * list items or a table matches while its words, numbers and punctuation
+ * must. */
 export function quoteIsPartOf(source: string, quote: string): boolean {
   const exact = collapse(quote);
   if (!exact) return false;
