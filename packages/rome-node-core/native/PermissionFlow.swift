@@ -77,7 +77,11 @@ private final class PermissionPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-private final class PermissionDragCard: NSBox, NSDraggingSource {
+private final class PermissionHeaderIcon: NSImageView {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
+final class PermissionDragCard: NSBox, NSDraggingSource {
     private let icon: NSImage
 
     init(icon: NSImage, locale: HelperLocale) {
@@ -120,6 +124,8 @@ private final class PermissionDragCard: NSBox, NSDraggingSource {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .openHand)
@@ -166,6 +172,7 @@ private final class PermissionFlow: NSObject {
     private var pollTimer: Timer?
     private var dockTimer: Timer?
     private var dockInterval: TimeInterval = 0
+    private var dockState: PermissionPanelDockState = .unpositioned
     private var lastSettingsFrame: CGRect?
     private var settingsWindow: (id: CGWindowID, pid: pid_t)?
     private var fastDockUntil: TimeInterval = 0
@@ -213,7 +220,6 @@ private final class PermissionFlow: NSObject {
         state.enter(requested ?? PermissionStep.allCases.first { !state.granted.contains($0) })
         fastDockUntil = ProcessInfo.processInfo.systemUptime + 1.0
         render()
-        _ = dock()
         panel.orderFrontRegardless()
         showStep(focus: requested)
         if dockTimer != nil { scheduleDock(interval: Self.activeDockInterval) }
@@ -223,7 +229,6 @@ private final class PermissionFlow: NSObject {
         panel.title = locale[.setupTitle]
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
-        panel.isMovable = false
         panel.standardWindowButton(.closeButton)?.isHidden = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
@@ -241,7 +246,7 @@ private final class PermissionFlow: NSObject {
         effect.state = .active
         panel.contentView = effect
 
-        let headerIcon = NSImageView(image: appIcon)
+        let headerIcon = PermissionHeaderIcon(image: appIcon)
         headerIcon.imageScaling = .scaleProportionallyDown
         headerIcon.widthAnchor.constraint(equalToConstant: 32).isActive = true
         headerIcon.heightAnchor.constraint(equalToConstant: 32).isActive = true
@@ -259,6 +264,7 @@ private final class PermissionFlow: NSObject {
 
         instructions.font = .systemFont(ofSize: 13)
         instructions.textColor = .secondaryLabelColor
+        instructions.isSelectable = false
         instructions.preferredMaxLayoutWidth = Self.width - Self.inset * 2
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -375,7 +381,8 @@ private final class PermissionFlow: NSObject {
             stepButtons[index].isEnabled = !complete
         }
         panel.contentView?.layoutSubtreeIfNeeded()
-        panel.setContentSize(NSSize(width: Self.width, height: ceil(stack.fittingSize.height) + 2 * Self.inset))
+        let contentSize = NSSize(width: Self.width, height: ceil(stack.fittingSize.height) + 2 * Self.inset)
+        _ = updatePlacement(contentSize: contentSize)
         panel.invalidateShadow()
     }
 
@@ -426,7 +433,6 @@ private final class PermissionFlow: NSObject {
         if grants != state.granted {
             state.update(grants)
             render()
-            _ = dock()
             if state.step != previous { showStep() }
         }
         let now = ProcessInfo.processInfo.systemUptime
@@ -465,7 +471,7 @@ private final class PermissionFlow: NSObject {
 
     private func trackDock() {
         let now = ProcessInfo.processInfo.systemUptime
-        if dock() { fastDockUntil = now + 0.6 }
+        if updatePlacement() { fastDockUntil = now + 0.6 }
         let desired: TimeInterval
         if NSEvent.pressedMouseButtons != 0 || now < fastDockUntil {
             desired = Self.activeDockInterval
@@ -477,8 +483,17 @@ private final class PermissionFlow: NSObject {
         scheduleDock(interval: desired)
     }
 
-    private func dock() -> Bool {
-        guard !panel.ignoresMouseEvents, let primary = NSScreen.screens.first else { return false }
+    private func updatePlacement(contentSize: CGSize? = nil) -> Bool {
+        let frame = panel.frame
+        let size = contentSize.map { panel.frameRect(forContentRect: CGRect(origin: .zero, size: $0)).size }
+            ?? frame.size
+        guard !panel.ignoresMouseEvents, let primary = NSScreen.screens.first else {
+            guard size != frame.size else { return false }
+            let resized = resizeFloatingPermissionPanel(frame: frame, size: size,
+                                                       visible: (panel.screen ?? NSScreen.main)?.visibleFrame)
+            panel.setFrame(resized, display: true)
+            return false
+        }
         let settings = settingsFrame(primaryTop: primary.frame.maxY)
         let changed = settings != lastSettingsFrame
         lastSettingsFrame = settings
@@ -490,10 +505,19 @@ private final class PermissionFlow: NSObject {
                 }
                 return area(lhs) < area(rhs)
             }
-        } ?? NSScreen.main ?? primary
-        let point = dockPermissionPanel(size: panel.frame.size, settings: settings, visible: screen.visibleFrame)
-        if point != panel.frame.origin {
-            panel.setFrameOrigin(point)
+        } ?? (dockState == .unpositioned ? nil : panel.screen) ?? NSScreen.main ?? primary
+        let update = dockState.update(settings: settings, frame: frame, size: size, visible: screen.visibleFrame)
+        dockState = update.state
+        if panel.isMovable != update.isMovable { panel.isMovable = update.isMovable }
+        if panel.isMovableByWindowBackground != update.isMovableByWindowBackground {
+            panel.isMovableByWindowBackground = update.isMovableByWindowBackground
+        }
+        if let nextFrame = update.frame, nextFrame != frame {
+            if nextFrame.size == frame.size {
+                panel.setFrameOrigin(nextFrame.origin)
+            } else {
+                panel.setFrame(nextFrame, display: true)
+            }
             return true
         }
         return changed
