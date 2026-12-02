@@ -137,6 +137,15 @@ describe("buildThreadContextBlock", () => {
     expect(buildThreadContextBlock(tc, project, null)).not.toContain("your account here");
   });
 
+  it("names the chat's platform once, first, when it is known", () => {
+    const tc: ThreadContext = { channel: "slack_app", threadId: "C1", threadType: "group" };
+    expect(buildThreadContextBlock(tc, project, null, "slack")?.split("\n").slice(0, 2)).toEqual([
+      "<thread_context>",
+      "platform: slack",
+    ]);
+    expect(buildThreadContextBlock(tc, project)).not.toContain("platform:");
+  });
+
   it("returns null when there is no thread context", () => {
     expect(buildThreadContextBlock(undefined, project)).toBeNull();
     expect(buildThreadContextBlock(null, project)).toBeNull();

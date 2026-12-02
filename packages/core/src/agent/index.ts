@@ -76,7 +76,8 @@ export type {
 } from "./domain/prompt-facts.js";
 export {
   currentMessageSection,
-  replyContextLine,
+  type MessageFields,
+  messageElement,
   replyContextSection,
   withReplyContext,
 } from "./domain/reply-context.js";

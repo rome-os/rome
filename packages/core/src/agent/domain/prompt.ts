@@ -134,10 +134,14 @@ export function buildThreadContextBlock(
   /** The name of Rome's account the agent speaks as in this chat. On a
    *  platform that shows mentions by name, a mention of it reads `@<name>`. */
   accountName?: string | null,
+  /** The platform the chat is on, such as `slack` or `dashboard`. Every
+   *  message of the chat was said there, so no message repeats it. */
+  platform?: string | null,
 ): string | null {
   if (!threadContext) return null;
 
   const lines: string[] = [
+    ...(platform?.trim() ? [`platform: ${xmlEscape(platform.trim())}`] : []),
     `channel: ${xmlEscape(threadContext.channel)}`,
     `thread type: ${xmlEscape(threadContext.threadType ?? "unknown")}`,
     `thread id: ${xmlEscape(threadContext.threadId)}`,

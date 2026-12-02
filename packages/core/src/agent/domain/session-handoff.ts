@@ -3,7 +3,7 @@
 // the session cannot and reads what the successor's first turn shows beside
 // it, and how that first turn renders it. docs/concepts/sessions.md#handoff
 
-import { replyContextLine } from "./reply-context.js";
+import { messageElement } from "./reply-context.js";
 
 /** About how many tokens of the chat's recent messages a successor's first turn carries. */
 export const HANDOFF_RECENT_TOKENS = 16_000;
@@ -46,6 +46,8 @@ export const LIGHT_HANDOFF = "";
 
 /** One message said in the chat, as the handoff reads it. */
 export interface RecentMessage {
+  /** Who Rome knows the sender to be, such as the guardian or the agent
+   *  itself. The agent reads it as the message's `who`. */
   readonly senderName: string | null;
   readonly text: string;
   readonly at: Date;
@@ -240,11 +242,7 @@ export function handoffSections(
       "<recent_messages>",
       ...(omitted > 0 ? [`[${omitted} earlier messages omitted]`] : []),
       ...shown.map((message) =>
-        replyContextLine({
-          createdAt: message.at,
-          sender: message.senderName?.trim() || "Unknown sender",
-          text: message.text,
-        }),
+        messageElement({ at: message.at, who: message.senderName }, message.text),
       ),
       "</recent_messages>",
     );

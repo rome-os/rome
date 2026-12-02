@@ -1,15 +1,14 @@
 // Builds the snapshot a WebChat reply stores and quotes to the agent.
 
 import type { ReplyToPart } from "@rome/api-types/chat";
-import { replyContextLine } from "../../agent/index.js";
+import { messageElement } from "../../agent/index.js";
 import type { ApiDeps } from "../deps.js";
 import { taskCardLine } from "../../concierge/task-cards.js";
-import { resolveChatSenders } from "./chat-senders.js";
-import { promptSafeSourceName } from "../../webchat/automated-source.js";
+import { resolveChatSenders, whoWrote } from "./chat-senders.js";
 import { quoteSpans, textSpans, truncateQuote, type TextSpan } from "../../webchat/reply-quote.js";
 
 export type ReplyResolution =
-  | { ok: true; part: ReplyToPart; promptLine: string }
+  | { ok: true; part: ReplyToPart; promptElement: string }
   | { ok: false; error: string };
 
 const normalizeWhitespace = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -75,6 +74,7 @@ export async function resolveReply(
 
   let author: ReplyToPart["author"] = target.role === "user" ? "guardian" : "agent";
   let name: string | undefined;
+  let who: string | null = null;
   if (target.role === "user") {
     const senders = await resolveChatSenders(
       deps,
@@ -84,17 +84,15 @@ export async function resolveReply(
     const sender = senders.get(target.id);
     if (sender?.kind === "automated") author = "automated";
     name = sender?.name ?? (author === "automated" ? "Automation" : undefined);
+    who = sender ? whoWrote(sender) : author === "automated" ? "automation" : "guardian";
   }
   return {
     ok: true,
     part: { type: "reply_to", messageId, author, ...(name ? { name } : {}), text },
-    promptLine: replyContextLine({
-      createdAt: target.createdAt,
-      sender:
-        author === "automated" && name
-          ? promptSafeSourceName(name)
-          : (name ?? (author === "guardian" ? "Guardian" : "Rome")),
-      text: agentText,
-    }),
+    // Rome's own message reads as it does in catch-up: from Rome.
+    promptElement: messageElement(
+      { id: target.id, at: target.createdAt, ...(who ? { who } : { from: "Rome" }) },
+      agentText,
+    ),
   };
 }
