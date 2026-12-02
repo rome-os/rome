@@ -32,6 +32,14 @@ export function whoSaid(line: ContextLine, member: NamedMember | null): string |
 }
 
 /**
+ * The platform an account is on, as the agent reads it: the platform's own
+ * name, and `dashboard` for an account on Rome's dashboard.
+ */
+export function platformOf(account: Account): string {
+  return account.platform === "webchat" ? "dashboard" : account.platform;
+}
+
+/**
  * Turns the messages an agent reads into what it reads, each sender labelled
  * with who they are. Asked at every read, never stored on the message, so an
  * account added or a member removed shows from the next turn.
@@ -74,8 +82,10 @@ export class SenderLabels {
     const member = line.account ? (members.get(accountKey(line.account)) ?? null) : null;
     return {
       id: line.id,
-      sender: line.senderName,
+      // A message that showed no name reads its account's own id.
+      sender: line.senderName ?? line.account?.id ?? null,
       who: whoSaid(line, member),
+      platform: line.account ? platformOf(line.account) : null,
       text: line.text,
       at: line.at,
     };

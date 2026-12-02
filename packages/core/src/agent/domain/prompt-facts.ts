@@ -10,6 +10,10 @@ export interface PromptMessage {
    *  implementation for the agent to read as is. Kept apart from `sender`, so
    *  no name a sender picks can pass for it. Null when Rome has no answer. */
   readonly who: string | null;
+  /** The platform the sender's account is on, such as `slack`, or
+   *  `dashboard` for Rome's own. Null when the message has no account, such
+   *  as one of Rome's own. */
+  readonly platform: string | null;
   readonly text: string;
   readonly at: Date;
 }

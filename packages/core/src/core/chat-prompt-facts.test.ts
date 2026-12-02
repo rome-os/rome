@@ -31,6 +31,7 @@ function facts() {
           ...line,
           sender: senderName,
           who: "labelled",
+          platform: null,
           quoted: null,
         })),
     },
@@ -56,6 +57,7 @@ describe("chatPromptFacts", () => {
       id: 7,
       sender: "Bob",
       who: "labelled",
+      platform: null,
       text: "ambient update",
       at: AMBIENT.at,
       fromRome: false,
@@ -95,7 +97,7 @@ describe("chatPromptFacts earlier messages", () => {
     keys: Record<number, string> = {},
   ) => {
     const read = rs.fn(async (lines: readonly { senderName: string | null; account: unknown }[]) =>
-      lines.map((line) => ({ ...line, sender: line.senderName, who: "labelled" })),
+      lines.map((line) => ({ ...line, sender: line.senderName, who: "labelled", platform: null })),
     );
     const latest = rs.fn(async () => page as never);
     const promptFacts = chatPromptFacts({

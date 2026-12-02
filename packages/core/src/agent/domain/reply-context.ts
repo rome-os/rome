@@ -20,15 +20,17 @@ export function replyContextSection(line: string): string[] {
 }
 
 /** The `<current_message>` block around the turn's prompt, one string per
- *  line. `from` is the name the message showed and `who` who Rome knows the
- *  sender to be, each an attribute when given. */
+ *  line. `from` is the name the message showed, `who` who Rome knows the
+ *  sender to be and `platform` the platform they wrote on, each an attribute
+ *  when given. */
 export function currentMessageSection(
   prompt: string,
-  sender?: { name?: string | null; who?: string | null } | null,
+  sender?: { name?: string | null; who?: string | null; platform?: string | null } | null,
 ): string[] {
   const attrs = [
     sender?.name ? ` from="${xmlAttr(sender.name)}"` : "",
     sender?.who ? ` who="${xmlAttr(sender.who)}"` : "",
+    sender?.platform ? ` platform="${xmlAttr(sender.platform)}"` : "",
   ].join("");
   return [`<current_message${attrs}>`, sealed(prompt), "</current_message>"];
 }

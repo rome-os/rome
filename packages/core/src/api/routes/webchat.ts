@@ -4589,13 +4589,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : modelPrompt;
     // The quote rides this input's own prompt, so a steered or queued input
     // keeps it.
-    // A message a person writes in a Concierge chat names them, the owner too,
-    // since every member writes there.
+    // A message a person writes on the dashboard names them and the
+    // platform, as a message from a connection does. In a Concierge chat that
+    // tells the members apart, since every member writes there.
     const sender =
-      isConciergeChat(session) && !saidBy && actor
+      !saidBy && actor
         ? (await resolveChatSenders(deps, new Map([["", actor]]))).get("")
         : undefined;
-    const writer = sender ? { name: sender.name ?? sender.kind } : null;
+    const writer = sender ? { name: sender.name ?? sender.kind, platform: "dashboard" } : null;
     const quotedPrompt = reply
       ? withReplyContext(turnPrompt, reply.promptLine, writer)
       : writer

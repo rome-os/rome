@@ -7340,6 +7340,7 @@ describe("AgentRunner", () => {
         id: i + 1,
         sender: "Sam",
         who: null,
+        platform: null,
         text: `backlog ${i + 1}`,
         at: new Date(Date.UTC(2026, 7, 3, 8, i)),
         fromRome: false,
@@ -7439,6 +7440,7 @@ describe("AgentRunner", () => {
           id: 7,
           sender: "Bob",
           who: null,
+          platform: null,
           text: "ambient update",
           at,
           fromRome: false,
@@ -7449,6 +7451,7 @@ describe("AgentRunner", () => {
           id: 8,
           sender: "Dana",
           who: null,
+          platform: null,
           text: "second update",
           at,
           fromRome: false,
@@ -7549,7 +7552,7 @@ describe("AgentRunner", () => {
 
     it("leaves the line an ordinary reply quotes out of the catch-up", async () => {
       const at = new Date("2026-08-03T08:00:00.000Z");
-      const target = { id: 1, sender: "Bob", who: null, text: "the question", at };
+      const target = { id: 1, sender: "Bob", who: null, platform: null, text: "the question", at };
       const prompt = await linkedPrompt(
         [
           { ...target, fromRome: false, quoted: null, quotesOutside: false },
@@ -7557,6 +7560,7 @@ describe("AgentRunner", () => {
             id: 2,
             sender: "Rome",
             who: null,
+            platform: null,
             text: "the answer",
             at,
             fromRome: true,
@@ -7571,13 +7575,14 @@ describe("AgentRunner", () => {
 
     it("carries the line that started a thread before Rome's first line in it", async () => {
       const at = new Date("2026-08-03T08:00:00.000Z");
-      const starter = { id: 1, sender: "Bob", who: null, text: "start here", at };
+      const starter = { id: 1, sender: "Bob", who: null, platform: null, text: "start here", at };
       const prompt = await linkedPrompt(
         [
           {
             id: 2,
             sender: "Rome",
             who: null,
+            platform: null,
             text: "on it",
             at,
             fromRome: true,
@@ -7597,6 +7602,7 @@ describe("AgentRunner", () => {
         id: index + 1,
         sender: "Participant",
         who: null,
+        platform: null,
         text: `ambient ${index + 1}`,
         at,
         fromRome: false,
@@ -7672,7 +7678,9 @@ describe("AgentRunner", () => {
       const turnLinks: PromptFacts = {
         unseen: async () => [],
         read: async (ids) =>
-          ids.includes(42) ? [{ id: 42, sender: "Ana", who, text: "hi", at: new Date(0) }] : [],
+          ids.includes(42)
+            ? [{ id: 42, sender: "Ana", who, platform: null, text: "hi", at: new Date(0) }]
+            : [],
         seen: () => undefined,
       };
       let release!: () => void;

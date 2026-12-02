@@ -76,6 +76,7 @@ describe("SenderLabels", () => {
         id: 2,
         sender: "Ana",
         who: "Ana Lopez, guardian",
+        platform: "discord",
         text: "m2",
         at,
         fromRome: false,
@@ -86,14 +87,38 @@ describe("SenderLabels", () => {
         id: 3,
         sender: "Bob",
         who: "not a member",
+        platform: "discord",
         text: "m3",
         at,
         fromRome: false,
-        quoted: { id: 1, sender: "Ana", who: "Ana Lopez, guardian", text: "m1", at },
+        quoted: {
+          id: 1,
+          sender: "Ana",
+          who: "Ana Lopez, guardian",
+          platform: "discord",
+          text: "m1",
+          at,
+        },
         quotesOutside: false,
       },
     ]);
     expect(asked.map((account) => account.id).sort()).toEqual(["ana", "bob"]);
+  });
+
+  it("names the platform of each account, the dashboard by name, and none for Rome's own", async () => {
+    const labels = new SenderLabels(async () => null);
+    const read = await labels.read([
+      line(1, "Ana", { platform: "slack", id: "U1" }),
+      line(2, "Ana", { platform: "webchat", id: "guardian" }),
+      line(3, "Rome", null),
+    ]);
+    expect(read.map((message) => message.platform)).toEqual(["slack", "dashboard", null]);
+  });
+
+  it("reads a message that showed no name by its account's own id", async () => {
+    const labels = new SenderLabels(async () => null);
+    const [message] = await labels.read([line(1, null, { platform: "email", id: "bo@x.com" })]);
+    expect(message.sender).toBe("bo@x.com");
   });
 });
 

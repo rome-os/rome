@@ -11,6 +11,7 @@ interface ContextMessage {
   id: string;
   sender: string | null;
   who?: string | null;
+  platform?: string | null;
   text: string;
   createdAt?: Date;
 }
@@ -20,13 +21,15 @@ function contextMessage(message: PromptMessage): ContextMessage {
     id: String(message.id),
     sender: message.sender,
     who: message.who,
+    platform: message.platform,
     text: message.text,
     createdAt: message.at,
   };
 }
 
 /** The name a message showed, without square brackets, which mark who Rome
- *  knows the sender to be: a name a sender picks never reads as that. */
+ *  knows the sender to be and the platform they wrote on: a name a sender
+ *  picks never reads as that. */
 function shownName(sender: string | null | undefined): string | null {
   return sender?.replace(/[[\]]/g, "").trim() || null;
 }
@@ -45,10 +48,12 @@ function shownText(text: string): string {
 
 function contextLine(message: ContextMessage): string {
   const name = escapeMarkup((shownName(message.sender) ?? "Unknown sender").replace(/\s+/g, " "));
-  const who = message.who?.trim();
+  const known = [message.who?.trim(), message.platform && `on ${message.platform}`]
+    .filter(Boolean)
+    .join(", ");
   return replyContextLine({
     createdAt: message.createdAt,
-    sender: who ? `${name} [${who}]` : name,
+    sender: known ? `${name} [${escapeMarkup(known)}]` : name,
     text: shownText(message.text),
   });
 }
@@ -59,7 +64,7 @@ function contextLine(message: ContextMessage): string {
  * the rest counted, after the message that started the thread when a message
  * of Rome's quotes one from outside it, then the message the turn replies to,
  * then the earlier messages of the platform thread the turn's message is in
- * when they are read, then the turn's own message with who said it. The message replied to is not
+ * when they are read, then the turn's own message with who said it and on which platform. The message replied to is not
  * repeated among the unseen ones. With nothing to catch up on and no sender
  * named, the prompt is unchanged.
  */
@@ -109,7 +114,11 @@ export function catchUpPrompt(
       message.id !== repliedTo?.id && !(facts.current && message.id === String(facts.current.id)),
   );
   const from = facts.current
-    ? { name: shownName(facts.current.sender), who: facts.current.who?.trim() || null }
+    ? {
+        name: shownName(facts.current.sender),
+        who: facts.current.who?.trim() || null,
+        platform: facts.current.platform,
+      }
     : null;
 
   const sections: string[] = [];
@@ -136,7 +145,7 @@ export function catchUpPrompt(
     );
   }
   if (repliedTo) sections.push(...replyContextSection(contextLine(repliedTo)));
-  if (sections.length === 0 && !from?.name && !from?.who) return prompt;
+  if (sections.length === 0 && !from?.name && !from?.who && !from?.platform) return prompt;
   sections.push(...currentMessageSection(prompt, from));
   return sections.join("\n");
 }
