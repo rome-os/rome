@@ -229,10 +229,14 @@ const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
  * is left is the reading text a selection of rendered Markdown and its source
  * have in common, punctuation and case included. */
 function readingText(text: string): string {
-  return text
-    .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
-    .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+/gm, "")
-    .replace(/[\s*_~`#>|\\]+/g, "");
+  return (
+    text
+      // Neither pattern can scan the same run twice: a link's text stops at the
+      // next bracket, and a list marker's indent and gap are blanks around it.
+      .replace(/!?\[([^[\]]*)\]\([^()\s]*\)/g, "$1")
+      .replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
+      .replace(/[\s*_~`#>|\\]+/g, "")
+  );
 }
 
 /** Whether `quote`, text selected in a rendered message, is part of `source`,
