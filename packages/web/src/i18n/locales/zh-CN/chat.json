@@ -231,7 +231,8 @@
     "noNote": "没写评论，只有引用",
     "tooManyQuotes": "一条评论最多引用 {{max}} 条消息。",
     "tooManyComments": "一条消息最多带 {{max}} 条评论，先发送这些吧。",
-    "close": "关闭"
+    "close": "关闭",
+    "cancel": "取消"
   },
   "senderGuardian": "守护者",
   "inputState": {

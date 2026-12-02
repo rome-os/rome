@@ -111,13 +111,33 @@ describe("ReplyBar", () => {
     expect(draft.clear).not.toHaveBeenCalled();
   });
 
-  it("draws the chips muted, as the folder chips are, with × on hover", () => {
+  it("draws the chips muted, as the folder chips are, with × always shown", () => {
     const { container } = render(withDraft(draftOf({ target, comments: [comment] }), <ReplyBar />));
 
     for (const chip of container.querySelectorAll("[data-reply-chip], [data-comment-chip]")) {
       expect(chip.className).toContain("text-muted-foreground");
-      expect(chip.className).toContain("hover:text-foreground");
+      expect(chip.className).not.toContain("hover:text-foreground");
+      const remove = chip.querySelector("button[aria-label]:last-child") as HTMLElement;
+      expect(remove.className).not.toMatch(/opacity-0/);
     }
+  });
+
+  it("cancels an edit with Cancel or Escape, keeping the note and the preview", () => {
+    const draft = draftOf({ comments: [comment] });
+    render(withDraft(draft, <ReplyBar />));
+    fireEvent.click(screen.getByRole("button", { name: "Comment: why Lisbon?" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Comment" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+    expect(document.querySelector("[data-comment-preview]")?.textContent).toContain("why Lisbon?");
+
+    expect(draft.editComment).not.toHaveBeenCalled();
   });
 
   it("shows each comment beside the reply as a speech bubble and its note", () => {

@@ -13,8 +13,8 @@ import { CommentQuotes } from "./CommentQuotes";
 import { useReplyDraft, type DraftComment } from "./reply-draft";
 import { quoteLine } from "./reply-source";
 
-// The chips read as quiet as the composer's folder chips, and brighten on hover.
-const CHIP_TONE = "text-muted-foreground transition-colors hover:text-foreground";
+// The chips read as quiet as the composer's folder chips.
+const CHIP_TONE = "text-muted-foreground";
 
 /**
  * The row across the top of a composer with what the next message carries:
@@ -35,7 +35,6 @@ export function ReplyBar() {
           data-reply-chip
           title={target.preview}
           className={CHIP_TONE}
-          removeOnHover
           icon={<Reply aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
           prefix={
             target.author === "automated"
@@ -78,7 +77,6 @@ function CommentChip({ comment }: { comment: DraftComment }) {
       <ComposerChip
         data-comment-chip
         className={CHIP_TONE}
-        removeOnHover
         icon={<MessageCircle aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
         removeLabel={t("comment.remove")}
         onRemove={() => draft?.removeComment?.(comment.id)}
@@ -96,6 +94,12 @@ function CommentChip({ comment }: { comment: DraftComment }) {
       <PopoverContent
         side="top"
         align="start"
+        // Escape while editing cancels the edit and keeps the preview open.
+        onEscapeKeyDown={(event) => {
+          if (editing === null) return;
+          event.preventDefault();
+          setEditing(null);
+        }}
         collisionPadding={CHAT_POPOVER_FIT.collisionPadding}
         className={`w-80 gap-2 ${CHAT_POPOVER_FIT.className}`}
         data-comment-preview
@@ -145,7 +149,10 @@ function CommentChip({ comment }: { comment: DraftComment }) {
               className="min-h-12 text-aux md:text-aux"
               autoFocus
             />
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>
+                {t("comment.cancel")}
+              </Button>
               <Button type="submit" size="sm">
                 {t("comment.save")}
               </Button>
