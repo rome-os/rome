@@ -1,5 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { loadChatDraft, NEW_CHAT_DRAFT } from "./chat-draft-storage";
 import {
   clearNewChatDraft,
   currentAuthEpoch,
@@ -24,7 +25,7 @@ afterEach(() => {
 });
 
 describe("new-chat draft storage", () => {
-  it("round-trips raw text and context", () => {
+  it("round-trips raw text and context as the new chat's draft", () => {
     const draft: NewChatDraft = {
       ...empty,
       text: "  中文🙂\n  ",
@@ -34,49 +35,34 @@ describe("new-chat draft storage", () => {
     };
     saveNewChatDraft(draft);
     expect(loadNewChatDraft()).toEqual(draft);
-    expect(JSON.parse(sessionStorage.getItem("rome:new-chat-draft")!)).toEqual({
-      ...draft,
-      authEpoch: "",
+    expect(loadChatDraft(NEW_CHAT_DRAFT)).toMatchObject({
+      text: draft.text,
+      skill: draft.skill,
+      context: { projectPath: "project", agentMention: draft.agentMention },
     });
   });
-  it.each([
-    "oops",
-    "null",
-    '{"version":2}',
-    '{"version":1,"text":42}',
-  ])("ignores invalid records: %s", (bad) => {
-    sessionStorage.setItem("rome:new-chat-draft", bad);
-    expect(loadNewChatDraft()).toBeNull();
+
+  it("keeps the files picked for the new chat", () => {
+    const uploads = [{ id: "u1", file: new File(["x"], "plan.txt") }];
+    saveNewChatDraft({ ...empty, text: "with a file", uploads });
+    expect(loadNewChatDraft()?.uploads).toEqual(uploads);
   });
-  it("removes an empty/default draft and leaves unrelated keys alone", () => {
-    sessionStorage.setItem("unrelated", "keep");
+
+  it("removes an empty/default draft", () => {
     saveNewChatDraft({ ...empty, text: "draft" });
     saveNewChatDraft(empty);
-    expect(sessionStorage.getItem("rome:new-chat-draft")).toBeNull();
-    expect(sessionStorage.getItem("unrelated")).toBe("keep");
+    expect(loadNewChatDraft()).toBeNull();
   });
+
   it("keeps context-only drafts", () => {
     saveNewChatDraft({ ...empty, skill: { name: "skill" } });
     expect(loadNewChatDraft()?.skill).toEqual({ name: "skill" });
   });
-  it("accepts a missing epoch consistently until auth changes", () => {
-    const draft = { ...empty, text: "legacy draft" };
-    sessionStorage.setItem("rome:new-chat-draft", JSON.stringify(draft));
-    expect(loadNewChatDraft()).toEqual(draft);
-    localStorage.setItem("rome:auth-epoch", "signed-out");
-    expect(loadNewChatDraft()).toBeNull();
-    expect(sessionStorage.getItem("rome:new-chat-draft")).toBeNull();
-  });
 
-  it("stores the shared epoch and removes a draft when another tab changes it", () => {
-    localStorage.setItem("rome:auth-epoch", "first-login");
+  it("removes a draft when another tab changes the epoch", () => {
     saveNewChatDraft({ ...empty, text: "private draft" });
-    expect(JSON.parse(sessionStorage.getItem("rome:new-chat-draft")!).authEpoch).toBe(
-      "first-login",
-    );
     localStorage.setItem("rome:auth-epoch", "next-login");
     expect(loadNewChatDraft()).toBeNull();
-    expect(sessionStorage.getItem("rome:new-chat-draft")).toBeNull();
     saveNewChatDraft({ ...empty, text: "new user's draft" });
     expect(loadNewChatDraft()?.text).toBe("new user's draft");
   });
@@ -86,22 +72,14 @@ describe("new-chat draft storage", () => {
     saveNewChatDraft({ ...empty, text: "private draft" }, epoch);
     localStorage.setItem("rome:auth-epoch", "other-tab-logout");
     saveNewChatDraft({ ...empty, text: "stale edit" }, epoch);
-    expect(sessionStorage.getItem("rome:new-chat-draft")).toBeNull();
     expect(loadNewChatDraft()).toBeNull();
   });
 
-  it("invalidates another tab's retained sessionStorage on its next load", () => {
+  it("is gone in every tab after a logout", () => {
     saveNewChatDraft({ ...empty, text: "tab A private draft" });
-    const tabAStorage = sessionStorage;
-    const removeInTabB = rs.fn();
-    rs.stubGlobal("sessionStorage", { removeItem: removeInTabB });
     invalidateNewChatDrafts();
-    expect(removeInTabB).toHaveBeenCalledWith("rome:new-chat-draft");
     expect(localStorage.getItem("rome:auth-epoch")).toBeTruthy();
-    expect(tabAStorage.getItem("rome:new-chat-draft")).not.toBeNull();
-    rs.stubGlobal("sessionStorage", tabAStorage);
     expect(loadNewChatDraft()).toBeNull();
-    expect(tabAStorage.getItem("rome:new-chat-draft")).toBeNull();
   });
 
   it("does not restore or persist content when the shared epoch cannot be read", () => {
@@ -113,7 +91,7 @@ describe("new-chat draft storage", () => {
     });
     expect(loadNewChatDraft()).toBeNull();
     expect(() => saveNewChatDraft({ ...empty, text: "local edit" })).not.toThrow();
-    expect(sessionStorage.getItem("rome:new-chat-draft")).toBeNull();
+    expect(loadNewChatDraft()).toBeNull();
   });
 
   it("tolerates disabled or full storage", () => {

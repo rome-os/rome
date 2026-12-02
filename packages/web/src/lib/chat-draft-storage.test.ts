@@ -1,0 +1,243 @@
+// @rstest-environment jsdom
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import {
+  clearAllChatDrafts,
+  clearChatDraft,
+  clearSentChatDraft,
+  currentAuthEpoch,
+  invalidateChatDrafts,
+  loadChatDraft,
+  loadChatDrafts,
+  MAX_STORED_ATTACHMENTS,
+  NEW_CHAT_DRAFT,
+  reloadChatDraftsForTests,
+  restoreUnsentChatDraft,
+  saveChatDraft,
+} from "./chat-draft-storage";
+
+const reply = { messageId: "m1", author: "agent", preview: "the plan" } as const;
+
+beforeEach(async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  rs.stubGlobal("indexedDB", new IDBFactory());
+  await reloadChatDraftsForTests();
+});
+
+afterEach(() => {
+  rs.unstubAllGlobals();
+});
+
+function save(key: string, patch: Parameters<typeof saveChatDraft>[1]) {
+  saveChatDraft(key, patch, currentAuthEpoch());
+}
+
+describe("a chat draft in IndexedDB", () => {
+  it("comes back after a reload with its text, files, reply, skill and folder", async () => {
+    const file = new File(["fixture"], "plan.txt", { type: "text/plain", lastModified: 1 });
+    save("chat-a", {
+      text: "half a thought",
+      uploads: [{ id: "u1", file }],
+      reply,
+      skill: { name: "pdf" },
+      folder: { kind: "project", name: "Rome", path: "Rome" },
+    });
+
+    await reloadChatDraftsForTests();
+
+    const draft = loadChatDraft("chat-a");
+    expect(draft).toMatchObject({
+      text: "half a thought",
+      reply,
+      skill: { name: "pdf" },
+      folder: { kind: "project", name: "Rome", path: "Rome" },
+    });
+    expect(draft?.uploads.map(({ id, file }) => [id, file.name, file.type])).toEqual([
+      ["u1", "plan.txt", "text/plain"],
+    ]);
+    expect(await draft?.uploads[0].file.text()).toBe("fixture");
+  });
+
+  it("is gone after a reload once it is cleared", async () => {
+    save("chat-a", { text: "about to go", uploads: [{ id: "u1", file: new File(["x"], "a") }] });
+    clearChatDraft("chat-a");
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("keeps a file the guardian removed out of the next reload", async () => {
+    const kept = { id: "u1", file: new File(["x"], "kept.txt") };
+    save("chat-a", { uploads: [kept, { id: "u2", file: new File(["y"], "gone.txt") }] });
+    save("chat-a", { uploads: [kept] });
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")?.uploads.map((upload) => upload.file.name)).toEqual([
+      "kept.txt",
+    ]);
+  });
+
+  it("keeps files past the limit only until a reload, and the drafts edited last keep theirs", async () => {
+    const upload = (i: number) => ({ id: `u${i}`, file: new File(["x"], `f${i}.txt`) });
+    save("old", { uploads: [upload(0)] });
+    const many = Array.from({ length: MAX_STORED_ATTACHMENTS + 1 }, (_, i) => upload(i + 1));
+    save("chat-a", { uploads: many });
+    expect(loadChatDraft("chat-a")?.uploads).toHaveLength(MAX_STORED_ATTACHMENTS + 1);
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")?.uploads).toHaveLength(MAX_STORED_ATTACHMENTS);
+    expect(loadChatDraft("old")).toBeNull();
+  });
+
+  it("is gone after a logout, in this tab and after a reload", async () => {
+    save("chat-a", { text: "private" });
+    invalidateChatDrafts();
+    clearAllChatDrafts();
+    expect(loadChatDraft("chat-a")).toBeNull();
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("is dropped by a tab that sees another tab log out", () => {
+    save("chat-a", { text: "private" });
+    invalidateChatDrafts();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("is not saved by a tab still open from before a logout", () => {
+    const before = currentAuthEpoch();
+    invalidateChatDrafts();
+    save("chat-a", { text: "after logging in again" });
+
+    saveChatDraft("chat-a", { text: "" }, before);
+
+    expect(loadChatDraft("chat-a")?.text).toBe("after logging in again");
+  });
+});
+
+describe("a send from a draft", () => {
+  it("once accepted, takes out what went and leaves what came after", () => {
+    const sent = { id: "u1", file: new File(["x"], "sent.txt") };
+    const later = { id: "u2", file: new File(["y"], "later.txt") };
+    save("chat-a", { text: "typed later", uploads: [sent, later], reply });
+
+    clearSentChatDraft("chat-a", { text: "the message", uploads: [sent], reply });
+
+    expect(loadChatDraft("chat-a")).toMatchObject({
+      text: "typed later",
+      uploads: [later],
+      reply: null,
+    });
+  });
+
+  it("once failed, comes back beside a saved reason, and never over newer parts", () => {
+    const stop = { reason: "left-chat" } as const;
+    save("chat-a", { stop, skill: { name: "newer" } });
+
+    restoreUnsentChatDraft(
+      "chat-a",
+      { text: "send me", reply, skill: { name: "older" } },
+      currentAuthEpoch(),
+    );
+
+    expect(loadChatDraft("chat-a")).toMatchObject({
+      text: "send me",
+      stop,
+      reply,
+      skill: { name: "newer" },
+    });
+  });
+});
+
+describe("the drafts kept before IndexedDB", () => {
+  it("move into IndexedDB as the page starts, and their old records go", async () => {
+    localStorage.setItem(
+      "rome:chat-draft:chat-a",
+      JSON.stringify({ version: 1, text: "half a thought", stop: null, authEpoch: "" }),
+    );
+    sessionStorage.setItem(
+      "rome:new-chat-draft",
+      JSON.stringify({
+        version: 1,
+        text: "new chat words",
+        projectPath: "research",
+        agentMention: null,
+        skill: { name: "pdf" },
+        authEpoch: "",
+      }),
+    );
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")?.text).toBe("half a thought");
+    expect(loadChatDraft(NEW_CHAT_DRAFT)).toMatchObject({
+      text: "new chat words",
+      skill: { name: "pdf" },
+      context: { projectPath: "research", agentMention: null },
+    });
+    expect(localStorage.getItem("rome:chat-draft:chat-a")).toBeNull();
+    expect(sessionStorage.getItem("rome:new-chat-draft")).toBeNull();
+
+    await reloadChatDraftsForTests();
+    expect(loadChatDraft("chat-a")?.text).toBe("half a thought");
+  });
+
+  it("keep their text when the listening reason is one this release does not know", async () => {
+    localStorage.setItem(
+      "rome:chat-draft:chat-a",
+      JSON.stringify({
+        version: 1,
+        text: "half a thought",
+        stop: { reason: "a-reason-from-elsewhere" },
+        authEpoch: "",
+      }),
+    );
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toMatchObject({ text: "half a thought", stop: null });
+  });
+
+  it("are not moved when saved before a logout", async () => {
+    localStorage.setItem(
+      "rome:chat-draft:chat-a",
+      JSON.stringify({ version: 1, text: "private", authEpoch: "an-old-login" }),
+    );
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("stay where they are without IndexedDB, and still load", async () => {
+    rs.stubGlobal("indexedDB", undefined);
+    localStorage.setItem(
+      "rome:chat-draft:chat-a",
+      JSON.stringify({ version: 1, text: "half a thought", authEpoch: "" }),
+    );
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")?.text).toBe("half a thought");
+    expect(localStorage.getItem("rome:chat-draft:chat-a")).not.toBeNull();
+  });
+});
+
+describe("loading drafts as the page starts", () => {
+  it("reads each draft once", async () => {
+    save("chat-a", { text: "once" });
+    await reloadChatDraftsForTests();
+    save("chat-a", { text: "edited" });
+
+    await loadChatDrafts();
+
+    expect(loadChatDraft("chat-a")?.text).toBe("edited");
+  });
+});

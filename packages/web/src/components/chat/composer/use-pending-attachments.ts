@@ -3,6 +3,8 @@ import type { RefObject } from "react";
 import { randomUUID } from "@/lib/random-uuid";
 import type { PendingUpload } from "@/lib/chat-types";
 
+const NO_UPLOADS: PendingUpload[] = [];
+
 /** What a send that carries attachments reports back while it uploads. */
 export interface AttachmentUploadControls {
   /** A fraction from 0 to 1, or `null` when the browser cannot size the body. */
@@ -44,9 +46,12 @@ export interface PendingAttachments {
   cancel: () => void;
 }
 
-/** The attachments a chat composer holds for its next message, with upload progress and cancel. */
-export function usePendingAttachments(): PendingAttachments {
-  const [uploads, setUploads] = useState<PendingUpload[]>([]);
+/**
+ * The attachments a chat composer holds for its next message, with upload
+ * progress and cancel. The tray starts with `initial`, as a saved draft's.
+ */
+export function usePendingAttachments(initial: PendingUpload[] = NO_UPLOADS): PendingAttachments {
+  const [uploads, setUploads] = useState<PendingUpload[]>(initial);
   const [inFlight, setInFlight] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const inFlightRef = useRef(false);

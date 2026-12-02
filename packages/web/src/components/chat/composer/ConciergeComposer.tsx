@@ -56,6 +56,7 @@ import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard
 import { randomUUID } from "@/lib/random-uuid";
 import type { ChatErrorNotice, PendingUpload } from "@/lib/chat-types";
 import { appendFolderLine, deviceFolderLabel, type FolderSelection } from "@/lib/device-folder";
+import { NEW_TOPIC_DRAFT } from "@/lib/chat-draft-storage";
 import { cn } from "@/lib/utils";
 import { ErrorEventView } from "../entries/ErrorEventView";
 import { ReplyBar } from "../reply/ReplyBar";
@@ -67,7 +68,7 @@ import { useFittedPlaceholder } from "./use-fitted-placeholder";
 import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
 import { SlashSkillMenu } from "./SlashSkillMenu";
-import { useChatDraft } from "./use-chat-draft";
+import { useChatDraft, useSaveDraftField } from "./use-chat-draft";
 import { useSlotTap } from "./use-slot-tap";
 import { useVoiceConversation } from "./use-voice-conversation";
 import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
@@ -102,7 +103,7 @@ export interface ConciergeComposerProps {
   chatName?: string | null;
   /** Replaces the default or topic placeholder while a chain is in focus. */
   placeholder?: string;
-  /** The chat whose draft the field keeps. */
+  /** The chat whose draft the field keeps. A topic chat not started yet, one with `startChat`, keeps its draft as the new topic's. */
   chatId?: string | null;
   /** What a voice conversation has heard of the guardian and not sent yet, empty once sent. */
   onVoiceHeard?: (text: string) => void;
@@ -159,9 +160,11 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       ? settings.webchatReasoningEffort
       : DEFAULT_REASONING_EFFORT;
 
-    const draft = useChatDraft(chatId);
-    const { text: inputText, setText: setInputText, sendEnded } = draft;
-    const [draftSkill, setDraftSkill] = useState<SkillSelection | null>(null);
+    const draft = useChatDraft(chatId ?? (startChat ? NEW_TOPIC_DRAFT : null));
+    const { text: inputText, setText: setInputText, sendEnded, save: saveDraft } = draft;
+    const [draftSkill, setDraftSkill] = useState<SkillSelection | null>(
+      () => draft.saved?.skill ?? null,
+    );
     const {
       uploads: pendingUploads,
       set: setPendingUploads,
@@ -173,9 +176,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       remove: removePendingUpload,
       cancel: cancelUpload,
       track: trackUpload,
-    } = usePendingAttachments();
+    } = usePendingAttachments(draft.saved?.uploads);
     // One folder for the next message only; it goes out as a line of text.
-    const [folder, setFolder] = useState<FolderSelection | null>(null);
+    const [folder, setFolder] = useState<FolderSelection | null>(() => draft.saved?.folder ?? null);
+    useSaveDraftField(saveDraft, "uploads", pendingUploads);
+    useSaveDraftField(saveDraft, "skill", draftSkill);
+    useSaveDraftField(saveDraft, "folder", folder);
     const [folderPickerOpen, setFolderPickerOpen] = useState(false);
     const [folderSearch, setFolderSearch] = useState("");
     // Set by the menu item, read once the menu has closed and returned focus.
@@ -323,7 +329,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           replyDraft?.clear();
           removeSentUploads(uploads);
           setInputText((current) => (current === rawText ? "" : current));
-          sendEnded(rawText, true);
+          sendEnded(
+            { text: rawText, uploads, skill, folder: pickedFolder, reply: replyTo, comments },
+            true,
+          );
           setFolder((current) => (current === pickedFolder ? null : current));
           setDraftSkill((current) => (current === skill ? null : current));
         }
@@ -340,7 +349,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           // Text typed or dictated while the send was pending is newer than
           // what failed. Dictated words are not in the field until listening ends.
           setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
-          sendEnded(text, false);
+          sendEnded({ text, skill, folder: pickedFolder, reply: replyTo, comments }, false);
           setPendingUploads(uploads);
           setFolder(pickedFolder);
           setDraftSkill(skill);

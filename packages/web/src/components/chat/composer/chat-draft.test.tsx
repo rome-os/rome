@@ -1,18 +1,13 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef, type Ref } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
-import { deleteSession } from "@/lib/chat-api";
-import {
-  clearAllChatDrafts,
-  loadChatDraft,
-  restoreUnsentChatDraft,
-  saveChatDraft,
-} from "@/lib/chat-draft-storage";
-import { currentAuthEpoch, invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
+import { archiveSession, deleteSession } from "@/lib/chat-api";
+import { clearAllChatDrafts, loadChatDraft } from "@/lib/chat-draft-storage";
+import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
 import { ChatComposer, type ChatComposerHandle } from "../ChatComposer";
 import { ConciergeComposer } from "./ConciergeComposer";
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
@@ -33,13 +28,43 @@ afterEach(() => {
 });
 
 type OnSend = () => Promise<void>;
+const reply = { messageId: "m1", author: "agent", preview: "the plan we made" } as const;
+// Each holds its chat's reply as Chat does, picked at first with `replyTo`.
 const composers = {
-  chat: (chatId: string | null, onSend: OnSend, ref: Ref<ChatComposerHandle>) => (
-    <ChatComposer ref={ref} chatId={chatId} onSend={onSend} />
+  chat: (
+    chatId: string | null,
+    onSend: OnSend,
+    ref: Ref<ChatComposerHandle>,
+    replyTo?: typeof reply,
+  ) => (
+    <ReplyDraftHarness chatId={chatId ?? undefined} initial={replyTo}>
+      <ChatComposer ref={ref} chatId={chatId} onSend={onSend} />
+    </ReplyDraftHarness>
   ),
-  concierge: (chatId: string | null, onSend: OnSend, ref: Ref<ChatComposerHandle>) => (
-    <ReplyDraftHarness>
+  concierge: (
+    chatId: string | null,
+    onSend: OnSend,
+    ref: Ref<ChatComposerHandle>,
+    replyTo?: typeof reply,
+  ) => (
+    <ReplyDraftHarness chatId={chatId ?? undefined} initial={replyTo}>
       <ConciergeComposer ref={ref} chatId={chatId} onSend={onSend} />
+    </ReplyDraftHarness>
+  ),
+  // A topic chat not started yet: it has no id, and its first send starts it.
+  topic: (
+    chatId: string | null,
+    onSend: OnSend,
+    ref: Ref<ChatComposerHandle>,
+    replyTo?: typeof reply,
+  ) => (
+    <ReplyDraftHarness chatId={chatId ?? undefined} initial={replyTo}>
+      <ConciergeComposer
+        ref={ref}
+        chatId={chatId}
+        onSend={onSend}
+        startChat={async () => "topic-new"}
+      />
     </ReplyDraftHarness>
   ),
 };
@@ -53,13 +78,14 @@ function openChat(
   kind: keyof typeof composers,
   chatId: string | null,
   onSend = rs.fn(async () => {}),
+  replyTo?: typeof reply,
 ) {
   const handle = createRef<ChatComposerHandle>();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const tree = (id: string | null) => (
     <MemoryRouter>
       <QueryClientProvider client={client}>
-        {composers[kind](id, onSend, handle)}
+        {composers[kind](id, onSend, handle, replyTo)}
       </QueryClientProvider>
     </MemoryRouter>
   );
@@ -234,38 +260,76 @@ describe("the new chat page's draft", () => {
   });
 });
 
-describe("the stored chat draft", () => {
-  it("keeps its text when its listening reason is one this release does not know", () => {
-    localStorage.setItem(
-      "rome:chat-draft:chat-a",
-      JSON.stringify({
-        version: 1,
-        text: "half a thought",
-        stop: { reason: "a-reason-from-elsewhere" },
-        authEpoch: currentAuthEpoch(),
-      }),
+describe.each(["chat", "concierge"] as const)("the rest of the %s draft", (kind) => {
+  it("keeps its files, skill and reply after leaving the chat", async () => {
+    const first = openChat(kind, "chat-a", undefined, reply);
+    act(() => {
+      first.handle.current?.addFiles([new File(["x"], "plan.txt")]);
+      first.handle.current?.setSkillSelection({ name: "pdf" });
+    });
+    first.leave();
+
+    const back = openChat(kind, "chat-a");
+    expect(back.field().value).toBe("");
+    expect(screen.getByText("plan.txt")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove skill" })).toBeTruthy();
+    expect(screen.getByText("the plan we made")).toBeTruthy();
+  });
+
+  it("sends what it kept, and is empty after", async () => {
+    const first = openChat(kind, "chat-a", undefined, reply);
+    act(() => first.handle.current?.setSkillSelection({ name: "pdf" }));
+    first.type("about the plan");
+    first.leave();
+
+    const back = openChat(kind, "chat-a");
+    fireEvent.keyDown(back.field(), { key: "Enter" });
+    await waitFor(() =>
+      expect(back.onSend).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "about the plan", skillName: "pdf", replyTo: reply }),
+        expect.anything(),
+      ),
     );
+    back.leave();
 
-    expect(loadChatDraft("chat-a")).toEqual({ text: "half a thought", stop: null });
+    expect(loadChatDraft("chat-a")).toBeNull();
   });
 
-  it("takes back a failed send's text beside a saved reason", () => {
-    const stop = { reason: "left-chat" } as const;
-    saveChatDraft("chat-a", { text: "", stop }, currentAuthEpoch());
+  it("is gone once the chat is archived", async () => {
+    const first = openChat(kind, "chat-a");
+    first.type("about to go");
+    first.leave();
+    rs.spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ id: "chat-a" })) as typeof fetch);
+    await archiveSession("chat-a", true);
 
-    restoreUnsentChatDraft("chat-a", "send me", currentAuthEpoch());
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+});
 
-    expect(loadChatDraft("chat-a")).toEqual({ text: "send me", stop });
+describe("a topic chat not started yet", () => {
+  it("keeps its draft after leaving it", () => {
+    const first = openChat("topic", null);
+    first.type("an idea for a topic");
+    act(() => first.handle.current?.addFiles([new File(["x"], "notes.txt")]));
+    first.leave();
+
+    const back = openChat("topic", null);
+    expect(back.field().value).toBe("an idea for a topic");
+    expect(screen.getByText("notes.txt")).toBeTruthy();
   });
 
-  it("is not cleared by a tab still open from before a logout", () => {
-    const before = currentAuthEpoch();
-    invalidateNewChatDrafts();
-    clearAllChatDrafts();
-    saveChatDraft("chat-a", { text: "after logging in again", stop: null }, currentAuthEpoch());
+  it("hands its draft to the chat its first send starts", async () => {
+    const send = heldSend();
+    const first = openChat("topic", null, send.onSend);
+    first.type("start the topic");
+    fireEvent.keyDown(first.field(), { key: "Enter" });
+    await waitFor(() => expect(send.onSend).toHaveBeenCalled());
+    first.made("topic-new");
+    first.type("a second thought");
+    first.leave();
 
-    saveChatDraft("chat-a", { text: "", stop: null }, before);
-
-    expect(loadChatDraft("chat-a")?.text).toBe("after logging in again");
+    expect(openChat("topic", "topic-new").field().value).toBe("a second thought");
+    expect(openChat("topic", null).field().value).toBe("");
   });
 });

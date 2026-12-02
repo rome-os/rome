@@ -14,6 +14,13 @@ import type { ChatComposerHandle } from "@/components/chat/ChatComposer";
 import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState";
 import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
 import { getSession } from "@/lib/chat-api";
+import {
+  clearChatDraft,
+  currentAuthEpoch,
+  loadChatDraft,
+  NEW_TOPIC_DRAFT,
+  saveChatDraft,
+} from "@/lib/chat-draft-storage";
 import { readChatListMode, readLastConciergeChatId } from "@/lib/chat-list-mode";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { emitSessionsChanged } from "@/lib/session-events";
@@ -137,12 +144,23 @@ export function ChatComponent({
   }
   const topicDraft = topicDraftKey === draftKey && (!sessionId || sessionId === createdSessionId);
   // The working folders a topic chat draft picked, which its first send
-  // starts the chat with. A new draft starts with none.
+  // starts the chat with. They are part of the new topic's draft, so a new
+  // draft starts with the ones picked last.
   const [picked, setPicked] = useState<{ draftKey: number; folders: WorkingFolder[] }>({
     draftKey,
     folders: [],
   });
-  const draftFolders = picked.draftKey === draftKey ? picked.folders : NO_FOLDERS;
+  const draftFolders =
+    picked.draftKey === draftKey
+      ? picked.folders
+      : (loadChatDraft(NEW_TOPIC_DRAFT)?.workingFolders ?? NO_FOLDERS);
+  const pickFolders = useCallback(
+    (folders: WorkingFolder[]) => {
+      setPicked({ draftKey, folders });
+      saveChatDraft(NEW_TOPIC_DRAFT, { workingFolders: folders }, currentAuthEpoch());
+    },
+    [draftKey],
+  );
   // While the first send starts the chat, the folders it sends are fixed.
   const [startingTopic, setStartingTopic] = useState(false);
   const surfaceKey = !sessionId || sessionId === createdSessionId ? `draft-${draftKey}` : sessionId;
@@ -314,6 +332,8 @@ export function ChatComponent({
             : { kind: "device", deviceId: folder.deviceId, path: folder.path },
         ),
       );
+      // The chat holds what the draft held now.
+      clearChatDraft(NEW_TOPIC_DRAFT);
       void refreshTopicChats(queryClient);
       return chat.id;
     } finally {
@@ -359,7 +379,7 @@ export function ChatComponent({
             <DraftWorkingFolders
               folders={draftFolders}
               disabled={startingTopic}
-              onChange={(folders) => setPicked({ draftKey, folders })}
+              onChange={pickFolders}
             />
           ) : undefined
         }
