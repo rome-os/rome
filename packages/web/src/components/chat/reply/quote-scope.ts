@@ -75,24 +75,26 @@ export function rangeText(range: Range, answerOnly = false): string {
       ? range.commonAncestorContainer
       : range.commonAncestorContainer.parentElement;
   let text = "";
-  const walk = (node: Node, inAnswer: boolean) => {
+  // The element a node sits in, as the page has it: a selection inside one
+  // `code` clones its lines without it.
+  const walk = (node: Node, inAnswer: boolean, parentTag: string | undefined) => {
     if (node.nodeType === Node.TEXT_NODE) {
       if (inAnswer || !answerOnly) text += node.nodeValue ?? "";
       return;
     }
     const element = node instanceof Element ? node : null;
     // A highlighted code block draws each line as a span of its `code`.
-    const block =
-      element !== null &&
-      (BLOCK.test(element.tagName) || element.parentElement?.tagName === "CODE");
+    const block = element !== null && (BLOCK.test(element.tagName) || parentTag === "CODE");
     const cell = element !== null && CELL.test(element.tagName);
     if (block) text += "\n";
     if (cell) text += " ";
-    for (const child of node.childNodes) walk(child, inAnswer || !!element?.hasAttribute(ANSWER));
+    for (const child of node.childNodes) {
+      walk(child, inAnswer || !!element?.hasAttribute(ANSWER), element?.tagName ?? parentTag);
+    }
     if (cell) text += " ";
     if (block) text += "\n";
   };
-  walk(fragment, !!start?.closest(`[${ANSWER}]`));
+  walk(fragment, !!start?.closest(`[${ANSWER}]`), start?.tagName);
   return text
     .replace(/[ \t]*\n\s*/g, "\n")
     .replace(/[ \t]+/g, " ")

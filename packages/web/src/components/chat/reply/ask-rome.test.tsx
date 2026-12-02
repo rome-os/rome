@@ -137,6 +137,26 @@ describe("the quotes of a selection", () => {
     );
   });
 
+  it("keeps the line breaks of a selection made inside one code block", () => {
+    const { container } = render(
+      <QuoteScope source={agent("a1", "```bash\n# at 03:00\nused=85\n```")}>
+        <pre>
+          <code>
+            <span>
+              <span># at 03:00</span>
+            </span>
+            <span>
+              <span>used=85</span>
+            </span>
+          </code>
+        </pre>
+      </QuoteScope>,
+    );
+    select(textOf("# at 03:00"), textOf("used=85"));
+
+    expect(selectionQuotes(container, "s1")?.quotes[0].quote).toBe("# at 03:00\nused=85");
+  });
+
   it("keeps a space between table cells", () => {
     const { container } = render(
       <QuoteScope source={agent("a1", "| Name | Age |\n|---|---|\n| Ada | 36 |")}>
