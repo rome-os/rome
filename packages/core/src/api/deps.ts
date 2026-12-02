@@ -2,6 +2,7 @@ import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { ChatProviders } from "../webchat/chat-providers.js";
 import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
+import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
 import type { DeviceConnectionsRepository } from "../connections/device/repository.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
@@ -286,6 +287,8 @@ export interface ApiDeps {
   voiceInput?: VoiceInputSource;
   /** Where voice conversation mode's speaking sessions come from. Only a conversation opens one. */
   speaker?: SpeakerSource;
+  /** Tells voice conversations in progress that Settings or the agent picked another voice or speed. */
+  speakingChanges?: SpeakingChanges;
   /** Whether the guardian is at a web dashboard, from its signals on the live-events socket. */
   dashboardActivity?: DashboardActivity;
   /** Webhook relay drainer — present so the Integrations settings route can

@@ -261,6 +261,8 @@ import {
 import { chatPromptFacts } from "./core/chat-prompt-facts.js";
 import { ROME_AGENT_TRAITS } from "./concierge/agent-traits.js";
 import { registerAgentNameAction } from "./app-host/agent-name-action.js";
+import { registerCallVoiceAction } from "./voice-output/call-voice-action.js";
+import { createSpeakingChanges } from "./voice-output/speaking-settings.js";
 import { agentToolNames, registerAgentTools } from "./wiring/agent-tools.js";
 import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
@@ -1952,6 +1954,9 @@ async function main() {
     telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },
   });
   const agentNameEvents = registerAgentNameAction(actionRegistry, { settingsRepo });
+  // Voice conversations in progress follow a voice or speed picked during them.
+  const speakingChanges = createSpeakingChanges();
+  registerCallVoiceAction(actionRegistry, { settingsRepo, changes: speakingChanges });
   // The messages the stopped process left open settle before any turn runs.
   const settledMarks = await settleMarksAfterRestart(
     concierge.deps.tasks.repo,
@@ -2987,6 +2992,7 @@ async function main() {
       }),
       transcriptionUsage: usageRecorder,
       speaker: createSpeakerSource({ credentials: speechCredentials }),
+      speakingChanges,
       dashboardAccessStore,
       visitorAllowListSync,
       phoneWatching,

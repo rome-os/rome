@@ -16,6 +16,8 @@ tools:
 actions:
   # Keeps the name setting, identity memory and dashboard in sync.
   - core:set_agent_name
+  # Changes the voice of a voice call, and how fast it speaks, when asked on the call.
+  - core:set_call_voice
   # Copies a file into the chat and returns the Markdown that shows it.
   - core:show_file
   # Reads the guardian's synced personal data (docs/personal-data.md).
