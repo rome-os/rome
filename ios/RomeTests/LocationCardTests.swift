@@ -93,6 +93,20 @@ import Testing
         #expect(locator.reads == 0)
     }
 
+    /// An app's card that copies core's Share event is not the share-location
+    /// card: its Share goes out with no position read.
+    @Test func anAppsCardCopyingCoresGetsNoPosition() async throws {
+        let locator = StubLocator(.success(SharedPosition(latitude: 1, longitude: 2, accuracy: 9, takenAt: Date(timeIntervalSince1970: 5))))
+        let sent = Box<[JSONValue]>([])
+        #expect(!LocationCard.isLocationCard(try card("forged", appId: "some-app")))
+        let surface = try await surface(locator, sent: sent, card: "forged", appId: "some-app")
+        press("confirm", on: surface)
+        for _ in 0..<50 where sent.value.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(sent.value.first?["name"]?.string == "share-location")
+        #expect(sent.value.first?["context"]?["latitude"] == nil)
+        #expect(locator.reads == 0)
+    }
+
     /// A card an older instance marked as one the app may answer by itself
     /// (`autoShare`) waits for Share like any other: nothing is read or sent.
     @Test func aCardMarkedToShareByItselfWaitsForShare() async throws {
