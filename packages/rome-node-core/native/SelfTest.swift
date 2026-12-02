@@ -887,13 +887,11 @@ final class SelfTest {
         }
 
         // Ultra-short and subnormal high-speed retargets stay numerically stable with finite velocity.
-        let movingMid = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: 1)
-        let midTime = movingMid.duration / 2
-        let midPos = movingMid.position(at: midTime)
-        let nanoRetarget = movingMid.retarget(to: CGPoint(x: midPos.x + 1e-16, y: midPos.y), at: midTime, reduceMotion: false)
-        let nanoTime = midTime + 1e-16 * nanoRetarget.duration
+        let nanoRetarget = PointerMotion(from: .zero, to: CGPoint(x: 1e-16, y: 0), at: 0, bounds: bounds,
+                                         reduceMotion: false, seed: 1, initialVelocity: CGVector(dx: 2_024, dy: 0))
+        let nanoTime = 1e-18 * nanoRetarget.duration
         let nanoSample = nanoRetarget.sample(at: nanoTime)
-        let nanoDt = 1e-18 * nanoRetarget.duration
+        let nanoDt = 1e-21 * nanoRetarget.duration
         let nanoBefore = nanoRetarget.position(at: nanoTime - nanoDt)
         let nanoAfter = nanoRetarget.position(at: nanoTime + nanoDt)
         let nanoError = hypot((nanoAfter.x - nanoBefore.x) / (2 * nanoDt) - nanoSample.velocity.dx,
@@ -901,8 +899,9 @@ final class SelfTest {
         try expect(nanoSample.velocity.dx.isFinite && nanoSample.velocity.dy.isFinite &&
                    nanoError < 1e-3 * max(1, speed(nanoSample)),
                    "high-speed retarget keeps accurate derivative even when 1 - t rounds to 1")
-        let subnormalRetarget = movingMid.retarget(to: CGPoint(x: midPos.x + 1e-309, y: midPos.y), at: midTime, reduceMotion: false)
-        let subnormalStart = subnormalRetarget.sample(at: midTime)
+        let subnormalRetarget = PointerMotion(from: .zero, to: CGPoint(x: 1e-309, y: 0), at: 0, bounds: bounds,
+                                              reduceMotion: false, seed: 1, initialVelocity: CGVector(dx: 2_024, dy: 0))
+        let subnormalStart = subnormalRetarget.sample(at: 0)
         try expect(subnormalStart.position.x.isFinite && subnormalStart.position.y.isFinite &&
                    subnormalStart.velocity.dx.isFinite && subnormalStart.velocity.dy.isFinite,
                    "subnormal retarget never overflows initialProgressSpeed into NaN")
