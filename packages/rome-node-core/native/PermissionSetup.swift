@@ -95,11 +95,44 @@ struct PermissionSetupState {
     }
 }
 
+enum PermissionPanelDockState {
+    case unpositioned, floating, docked
+
+    func update(settings: CGRect?, frame: CGRect, size: CGSize, visible: CGRect) -> PermissionPanelDockUpdate {
+        if settings != nil || self == .unpositioned {
+            let origin = dockPermissionPanel(size: size, settings: settings, visible: visible)
+            return PermissionPanelDockUpdate(state: settings == nil ? .floating : .docked,
+                                             frame: CGRect(origin: origin, size: size))
+        }
+        let resized = resizeFloatingPermissionPanel(frame: frame, size: size, visible: visible)
+        return PermissionPanelDockUpdate(state: .floating, frame: resized == frame ? nil : resized)
+    }
+}
+
+struct PermissionPanelDockUpdate {
+    let state: PermissionPanelDockState
+    let frame: CGRect?
+
+    var isMovable: Bool { state == .floating }
+    var isMovableByWindowBackground: Bool { isMovable }
+}
+
+func resizeFloatingPermissionPanel(frame: CGRect, size: CGSize, visible: CGRect?) -> CGRect {
+    guard frame.size != size else { return frame }
+    let anchor = CGPoint(x: frame.minX, y: frame.maxY - size.height)
+    let origin = visible.map { clampPermissionPanelOrigin(anchor, size: size, visible: $0) } ?? anchor
+    return CGRect(origin: origin, size: size)
+}
+
+private func clampPermissionPanelOrigin(_ origin: CGPoint, size: CGSize, visible: CGRect) -> CGPoint {
+    CGPoint(x: min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width)),
+            y: min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height)))
+}
+
 func dockPermissionPanel(size: CGSize, settings: CGRect?, visible: CGRect) -> CGPoint {
     let gap: CGFloat = 12
     func clamp(_ anchor: CGPoint) -> CGPoint {
-        CGPoint(x: min(max(anchor.x, visible.minX), max(visible.minX, visible.maxX - size.width)),
-                y: min(max(anchor.y, visible.minY), max(visible.minY, visible.maxY - size.height)))
+        clampPermissionPanelOrigin(anchor, size: size, visible: visible)
     }
     guard let settings else {
         return clamp(CGPoint(x: visible.maxX - size.width - gap, y: visible.maxY - size.height - gap))

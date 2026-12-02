@@ -1173,6 +1173,91 @@ final class SelfTest {
             try expect(dockPermissionPanel(size: panel, settings: rect, visible: visible) == point,
                        "docks or clamps within the visible screen")
         }
+
+        let settings = CGRect(x: 200, y: 300, width: 500, height: 500)
+        let movedSettings = settings.offsetBy(dx: 50, dy: -100)
+        let transitions: [(CGRect?, PermissionPanelDockState, CGPoint?, String)] = [
+            (nil, .floating, CGPoint(x: 868, y: 738), "initial open places the floating panel"),
+            (nil, .floating, nil, "the first floating tick preserves the panel origin"),
+            (nil, .floating, nil, "repeated floating ticks preserve the panel origin"),
+            (settings, .docked, CGPoint(x: 712, y: 650), "docks beside System Settings when it opens"),
+            (movedSettings, .docked, CGPoint(x: 762, y: 550), "follows System Settings when it moves"),
+            (nil, .floating, nil, "floats in place when System Settings closes or minimizes"),
+            (nil, .floating, nil, "floating after docking preserves the panel origin"),
+            (settings, .docked, CGPoint(x: 712, y: 650), "docks again when System Settings reappears"),
+        ]
+        let initialFrame = CGRect(origin: .zero, size: panel)
+        var placement = PermissionPanelDockState.unpositioned
+        var panelFrame = initialFrame
+        for (settingsFrame, next, origin, message) in transitions {
+            let update = placement.update(settings: settingsFrame, frame: panelFrame, size: panel, visible: visible)
+            let movable = next == .floating
+            try expect(update.state == next && update.frame?.origin == origin, message)
+            try expect(update.isMovable == movable && update.isMovableByWindowBackground == movable,
+                       "window movement matches the placement after \(message)")
+            placement = update.state
+            panelFrame = update.frame ?? panelFrame
+        }
+        let initiallyDocked = PermissionPanelDockState.unpositioned.update(settings: settings, frame: initialFrame,
+                                                                           size: panel, visible: visible)
+        try expect(initiallyDocked.state == .docked && initiallyDocked.frame?.origin == CGPoint(x: 712, y: 650) &&
+                   !initiallyDocked.isMovable && !initiallyDocked.isMovableByWindowBackground,
+                   "starts docked when System Settings is already open")
+
+        let lowSettings = CGRect(x: 200, y: 0, width: 500, height: 260)
+        let lowDock = initiallyDocked.state.update(settings: lowSettings, frame: initialFrame, size: panel, visible: visible)
+        let lowFrame = try require(lowDock.frame, "docked panel frame near the bottom of the screen")
+        try expect(lowDock.state == .docked && lowFrame.minY == visible.minY + 10,
+                   "System Settings docks the panel near the bottom of the screen")
+        let taller = CGSize(width: panel.width, height: 266)
+        let undocked = lowDock.state.update(settings: nil, frame: lowFrame, size: taller, visible: visible)
+        try expect(undocked.state == .floating && undocked.isMovable && undocked.isMovableByWindowBackground,
+                   "losing System Settings during a resize enables window movement")
+        let undockedFrame = try require(undocked.frame, "resized floating panel frame")
+        try expect(visible.contains(undockedFrame) && undockedFrame.size == taller &&
+                   undockedFrame.minX == lowFrame.minX && undockedFrame.minY == visible.minY,
+                   "losing System Settings during a resize clamps the panel at the bottom of the screen")
+
+        let secondary = CGRect(x: -1000, y: -200, width: 1000, height: 800)
+        let dragged = CGRect(x: -400, y: 0, width: panel.width, height: panel.height)
+        var resized = resizeFloatingPermissionPanel(frame: dragged, size: CGSize(width: 220, height: 250),
+                                                    visible: secondary)
+        try expect(resized == CGRect(x: -400, y: -100, width: 220, height: 250),
+                   "a floating panel grows down from its dragged top-left on a secondary screen")
+        try expect(resizeFloatingPermissionPanel(frame: resized, size: panel, visible: secondary) == dragged,
+                   "shrinking a floating panel preserves its top-left")
+        resized = resizeFloatingPermissionPanel(frame: dragged, size: CGSize(width: 440, height: 370),
+                                                visible: secondary)
+        try expect(resized == CGRect(x: -440, y: -200, width: 440, height: 370),
+                   "clamps only the overflow at the right and bottom of the current screen")
+        let partlyOffscreen = dragged.offsetBy(dx: -620, dy: 475)
+        try expect(resizeFloatingPermissionPanel(frame: partlyOffscreen, size: panel, visible: secondary) == partlyOffscreen,
+                   "rendering at the same size does not move a floating panel")
+        let floatingTick = PermissionPanelDockState.floating.update(settings: nil, frame: partlyOffscreen,
+                                                                    size: panel, visible: secondary)
+        try expect(floatingTick.frame == nil, "a floating dock tick leaves a user-dragged frame alone")
+        resized = resizeFloatingPermissionPanel(frame: partlyOffscreen, size: CGSize(width: 220, height: 100),
+                                                visible: secondary)
+        try expect(resized == CGRect(x: -1000, y: 500, width: 220, height: 100),
+                   "clamps a resized panel at the left and top of the current screen")
+        resized = resizeFloatingPermissionPanel(frame: dragged, size: CGSize(width: 220, height: 250), visible: nil)
+        try expect(resized.origin == CGPoint(x: -400, y: -100), "anchors the resize when no screen is available")
+
+        let dragCard = PermissionDragCard(icon: NSImage(size: CGSize(width: 40, height: 40)), locale: .en)
+        try expect(!dragCard.mouseDownCanMoveWindow, "the app icon card handles its own drag")
+        let cardHost = NSView(frame: CGRect(x: 0, y: 0, width: 424, height: 100))
+        dragCard.frame = CGRect(x: 20, y: 20, width: 384, height: 62)
+        cardHost.addSubview(dragCard)
+        cardHost.layoutSubtreeIfNeeded()
+        let row = try require(dragCard.contentView as? NSStackView, "drag card row")
+        let iconView = try require(row.arrangedSubviews.first as? NSImageView, "drag card icon")
+        let labels = try require(row.arrangedSubviews.last as? NSStackView, "drag card labels")
+        for child in [iconView] + labels.arrangedSubviews {
+            let point = child.convert(CGPoint(x: child.bounds.midX, y: child.bounds.midY), to: cardHost)
+            try expect(!child.bounds.isEmpty && dragCard.hitTest(point) === dragCard,
+                       "the drag card handles hits over its icon and text")
+        }
+
         func os(_ major: Int, _ minor: Int = 0) -> OperatingSystemVersion {
             OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)
         }
