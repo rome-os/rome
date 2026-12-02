@@ -150,6 +150,14 @@ describe("checkouts", () => {
     }
     expect((await assess(b)).reasons).toEqual([]);
 
+    // A file named like a build folder is still data.
+    writeFileSync(join(b, ".git/info/exclude"), "dist-keys.json\n");
+    writeFileSync(join(b, "dist-keys.json"), "{}");
+    expect((await assess(b)).reasons).toEqual([
+      "ignored files a build does not recreate: dist-keys.json",
+    ]);
+    rmSync(join(b, "dist-keys.json"));
+
     writeFileSync(join(b, ".env"), "SECRET=1");
     expect((await assess(b)).reasons).toEqual(["ignored files a build does not recreate: .env"]);
     rmSync(join(b, ".env"));
