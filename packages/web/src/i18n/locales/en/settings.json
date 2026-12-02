@@ -727,15 +727,19 @@
     }
   },
   "memberAccounts": {
-    "title": "Accounts",
-    "description": "The accounts that belong to each person. Rome knows who wrote a message by the account it came from.",
+    "title": "Members",
+    "description": "Everyone with a role in this Rome. Open one to see the accounts that belong to them.",
     "role": {
       "guardian": "Guardian",
       "member": "Member"
     },
     "accountsOf": "Accounts of {{name}}",
     "none": "No accounts yet",
-    "loadFailed": "Failed to load the accounts"
+    "loadFailed": "Failed to load the accounts",
+    "back": "Members",
+    "accountCount_one": "{{count}} account",
+    "accountCount_other": "{{count}} accounts",
+    "detailTitle": "Accounts"
   },
   "aiTools": {
     "codexCredits": {

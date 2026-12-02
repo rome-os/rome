@@ -727,15 +727,19 @@
     }
   },
   "memberAccounts": {
-    "title": "账号",
-    "description": "每个人名下的账号。Rome 根据消息来自哪个账号来识别是谁发的。",
+    "title": "成员",
+    "description": "在这个 Rome 中有角色的每个人。点开可查看其名下的账号。",
     "role": {
       "guardian": "守护者",
       "member": "成员"
     },
     "accountsOf": "{{name}} 的账号",
     "none": "还没有账号",
-    "loadFailed": "账号加载失败"
+    "loadFailed": "账号加载失败",
+    "back": "成员",
+    "accountCount_one": "{{count}} 个账号",
+    "accountCount_other": "{{count}} 个账号",
+    "detailTitle": "账号"
   },
   "aiTools": {
     "codexCredits": {

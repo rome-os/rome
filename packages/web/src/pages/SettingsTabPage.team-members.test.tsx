@@ -238,7 +238,7 @@ describe("SettingsPage Team tab", () => {
     await waitFor(() => expect(screen.queryByText("lin@example.com")).toBeNull());
   });
 
-  it("lists each member's accounts by platform, the guardian first", async () => {
+  it("lists the members, and opens one to show their accounts by platform", async () => {
     mockSettingsBackend({
       members: [
         {
@@ -262,15 +262,23 @@ describe("SettingsPage Team tab", () => {
     });
     renderSettings("/settings/team");
 
-    const ouou = await screen.findByRole("list", { name: "Accounts of Ouou" });
-    const rows = ouou.querySelectorAll("li");
-    expect([...rows].map((row) => row.textContent)).toEqual([
+    const user = userEvent.setup();
+    const list = await screen.findByRole("list", { name: "Members" });
+    expect([...list.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
+      "OOuou2 accountsGuardian",
+      // A member with no name is named by the address they sign in with.
+      "Mmei@example.com1 accountMember",
+    ]);
+
+    await user.click(screen.getByRole("button", { name: /Ouou/ }));
+    const accounts = screen.getByRole("list", { name: "Accounts of Ouou" });
+    expect([...accounts.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
       "Rome sign-inouou@example.com",
       "SlackU04AB1CDE",
     ]);
-    expect(screen.getByText("Guardian")).toBeTruthy();
-    // A member with no name is named by the address they sign in with.
-    expect(screen.getByRole("list", { name: "Accounts of mei@example.com" })).toBeTruthy();
-    expect(screen.getByText("Member")).toBeTruthy();
+    expect(screen.queryByText("People")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Members" }));
+    expect(await screen.findByRole("list", { name: "Members" })).toBeTruthy();
   });
 });
