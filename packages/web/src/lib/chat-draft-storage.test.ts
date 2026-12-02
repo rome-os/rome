@@ -1,14 +1,17 @@
 // @rstest-environment jsdom
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
+import { waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
   clearAllChatDrafts,
   clearChatDraft,
   clearSentChatDraft,
   currentAuthEpoch,
+  forgetChatDraftsForTests,
   invalidateChatDrafts,
   loadChatDraft,
   loadChatDrafts,
+  MAX_STORED_ATTACHMENT_BYTES,
   MAX_STORED_ATTACHMENTS,
   NEW_CHAT_DRAFT,
   reloadChatDraftsForTests,
@@ -239,5 +242,66 @@ describe("loading drafts as the page starts", () => {
     await loadChatDrafts();
 
     expect(loadChatDraft("chat-a")?.text).toBe("edited");
+  });
+});
+
+describe("the store's limits", () => {
+  it("does not let one file too large to keep push out other drafts' files", async () => {
+    save("old", { uploads: [{ id: "u0", file: new File(["x"], "old.txt") }] });
+    const huge = new File([new Uint8Array(MAX_STORED_ATTACHMENT_BYTES + 1)], "huge.bin");
+    save("chat-a", { uploads: [{ id: "u1", file: huge }] });
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("old")?.uploads.map((upload) => upload.file.name)).toEqual(["old.txt"]);
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("starts the page after a second when IndexedDB does not answer", async () => {
+    rs.stubGlobal("indexedDB", { open: () => ({}) });
+    forgetChatDraftsForTests();
+    const started = Date.now();
+
+    await loadChatDrafts();
+
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("keeps the old records when moving them into IndexedDB fails", async () => {
+    localStorage.setItem(
+      "rome:chat-draft:chat-a",
+      JSON.stringify({ version: 1, text: "half a thought", authEpoch: "" }),
+    );
+    rs.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
+      throw new Error("quota");
+    });
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")?.text).toBe("half a thought");
+    expect(localStorage.getItem("rome:chat-draft:chat-a")).not.toBeNull();
+  });
+});
+
+describe("drafts in another tab", () => {
+  it("follow a draft another tab sent or deleted", async () => {
+    save("chat-a", { text: "sent in the other tab" });
+    await reloadChatDraftsForTests();
+    // The other tab removes the row and says so.
+    const opened = await new Promise<IDBDatabase>((resolve) => {
+      const req = indexedDB.open("rome-chat-drafts");
+      req.onsuccess = () => resolve(req.result);
+    });
+    await new Promise<void>((resolve) => {
+      const tx = opened.transaction("drafts", "readwrite");
+      tx.objectStore("drafts").delete("chat-a");
+      tx.oncomplete = () => resolve();
+    });
+    opened.close();
+    const other = new BroadcastChannel("rome-chat-drafts");
+    other.postMessage({ keys: ["chat-a"] });
+    other.close();
+
+    await waitFor(() => expect(loadChatDraft("chat-a")).toBeNull());
   });
 });

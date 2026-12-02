@@ -206,6 +206,14 @@ let removedBeforeLoad: Set<string> | "all" = new Set();
 let db: Promise<IDBDatabase | null> | null = null;
 // Writes go one after another, after the first read.
 let writes: Promise<unknown> = Promise.resolve();
+// Writes that failed so far, so the move from the old stores waits for its own to land.
+let failedWrites = 0;
+// Tells the other tabs which drafts changed, so none keeps a stale copy.
+const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(DB_NAME);
+channel?.addEventListener("message", (event: MessageEvent<{ keys?: string[] | "all" }>) => {
+  const keys = event.data?.keys;
+  if (keys) writes = writes.then(() => refresh(keys)).catch(() => {});
+});
 
 function isEmpty(draft: ChatDraft): boolean {
   return (
@@ -254,15 +262,20 @@ function openDb(): Promise<IDBDatabase | null> {
   return db;
 }
 
-/** Runs `write` against IndexedDB after the writes before it. A failed write costs only itself. */
-function enqueue(write: (db: IDBDatabase) => Promise<void>) {
+/**
+ * Runs `write` against IndexedDB after the writes before it, then tells the
+ * other tabs about `keys`. A failed write costs only itself.
+ */
+function enqueue(write: (db: IDBDatabase) => Promise<void>, keys: string[] | "all") {
   writes = writes.then(async () => {
     const opened = await openDb();
     if (!opened) return;
     try {
       await write(opened);
+      channel?.postMessage({ keys });
     } catch {
       // A full or broken store must not break typing.
+      failedWrites += 1;
     }
   });
 }
@@ -307,26 +320,27 @@ function fileRoom(key: string, uploads: PendingUpload[]): { keep: Set<string>; e
     );
   let count = others.length;
   let bytes = others.reduce((sum, [, file]) => sum + file.size, 0);
+  // This draft's own files kept so far.
+  let ownCount = 0;
+  let ownBytes = 0;
   const keep = new Set<string>();
   const evict: string[] = [];
   for (const upload of uploads) {
-    while (
-      others.length > 0 &&
-      (count + 1 > MAX_STORED_ATTACHMENTS || bytes + upload.file.size > MAX_STORED_ATTACHMENT_BYTES)
-    ) {
+    const size = upload.file.size;
+    // A file that cannot fit even with every other draft's gone takes nothing from them.
+    if (ownCount + 1 > MAX_STORED_ATTACHMENTS || ownBytes + size > MAX_STORED_ATTACHMENT_BYTES)
+      continue;
+    while (count + 1 > MAX_STORED_ATTACHMENTS || bytes + size > MAX_STORED_ATTACHMENT_BYTES) {
       const [id, file] = others.shift()!;
       evict.push(id);
       count -= 1;
       bytes -= file.size;
     }
-    if (
-      count + 1 > MAX_STORED_ATTACHMENTS ||
-      bytes + upload.file.size > MAX_STORED_ATTACHMENT_BYTES
-    )
-      continue;
     keep.add(upload.id);
     count += 1;
-    bytes += upload.file.size;
+    bytes += size;
+    ownCount += 1;
+    ownBytes += size;
   }
   return { keep, evict };
 }
@@ -338,12 +352,15 @@ function persist(key: string) {
   if (!entry || epoch === null) {
     const files = [...storedFiles].filter(([, file]) => file.draft === key).map(([id]) => id);
     for (const id of files) storedFiles.delete(id);
-    enqueue(async (opened) => {
-      const tx = opened.transaction([DRAFTS, FILES], "readwrite");
-      tx.objectStore(DRAFTS).delete(key);
-      for (const id of files) tx.objectStore(FILES).delete(id);
-      await done(tx);
-    });
+    enqueue(
+      async (opened) => {
+        const tx = opened.transaction([DRAFTS, FILES], "readwrite");
+        tx.objectStore(DRAFTS).delete(key);
+        for (const id of files) tx.objectStore(FILES).delete(id);
+        await done(tx);
+      },
+      [key],
+    );
     return;
   }
   const row = toRow(key, entry, epoch);
@@ -355,28 +372,33 @@ function persist(key: string) {
   const add = entry.draft.uploads.filter(
     (upload) => keep.has(upload.id) && !storedFiles.has(upload.id),
   );
+  // The drafts whose files gave way change too.
+  const changed = new Set([key, ...evict.map((id) => storedFiles.get(id)?.draft ?? key)]);
   for (const id of drop) storedFiles.delete(id);
   for (const upload of add) storedFiles.set(upload.id, { draft: key, size: upload.file.size });
-  enqueue(async (opened) => {
-    const files = await Promise.all(
-      add.map(
-        async ({ id, file }): Promise<FileRow> => ({
-          id,
-          draft: key,
-          name: file.name,
-          type: file.type,
-          lastModified: file.lastModified,
-          data: await file.arrayBuffer(),
-        }),
-      ),
-    );
-    const tx = opened.transaction([DRAFTS, FILES], "readwrite");
-    tx.objectStore(DRAFTS).put(row);
-    for (const id of drop) tx.objectStore(FILES).delete(id);
-    // A file removed while it was read is not put back.
-    for (const file of files) if (storedFiles.has(file.id)) tx.objectStore(FILES).put(file);
-    await done(tx);
-  });
+  enqueue(
+    async (opened) => {
+      const files = await Promise.all(
+        add.map(
+          async ({ id, file }): Promise<FileRow> => ({
+            id,
+            draft: key,
+            name: file.name,
+            type: file.type,
+            lastModified: file.lastModified,
+            data: await file.arrayBuffer(),
+          }),
+        ),
+      );
+      const tx = opened.transaction([DRAFTS, FILES], "readwrite");
+      tx.objectStore(DRAFTS).put(row);
+      for (const id of drop) tx.objectStore(FILES).delete(id);
+      // A file removed while it was read is not put back.
+      for (const file of files) if (storedFiles.has(file.id)) tx.objectStore(FILES).put(file);
+      await done(tx);
+    },
+    [...changed],
+  );
 }
 
 /** The draft kept for `key`, or null. */
@@ -482,11 +504,14 @@ export function clearChatDraft(key: string) {
     return;
   }
   // Not read yet, or kept by another tab: IndexedDB may still hold it.
-  enqueue(async (opened) => {
-    const tx = opened.transaction(DRAFTS, "readwrite");
-    tx.objectStore(DRAFTS).delete(key);
-    await done(tx);
-  });
+  enqueue(
+    async (opened) => {
+      const tx = opened.transaction(DRAFTS, "readwrite");
+      tx.objectStore(DRAFTS).delete(key);
+      await done(tx);
+    },
+    [key],
+  );
 }
 
 function clearLegacy() {
@@ -512,7 +537,7 @@ export function clearAllChatDrafts() {
     tx.objectStore(DRAFTS).clear();
     tx.objectStore(FILES).clear();
     await done(tx);
-  });
+  }, "all");
 }
 
 function parseJson(raw: string | null): unknown {
@@ -555,44 +580,52 @@ function readLegacy(epoch: string): Map<string, ChatDraft> {
   return found;
 }
 
+function parseFiles(raws: unknown[]): Map<string, FileRow> {
+  const files = new Map<string, FileRow>();
+  for (const raw of raws) {
+    const file = fileRowSchema.safeParse(raw);
+    if (file.success) files.set(file.data.id, file.data);
+  }
+  return files;
+}
+
+/**
+ * The draft a stored row holds, with the files of `files` it names, which it
+ * takes out of `files`. Null when the row is unreadable, from before a
+ * logout, or empty once its files gave way to newer drafts'.
+ */
+function rowEntry(raw: unknown, files: Map<string, FileRow>, epoch: string): Entry | null {
+  const row = draftRowSchema.safeParse(raw);
+  if (!row.success || row.data.authEpoch !== epoch) return null;
+  const uploads: PendingUpload[] = [];
+  for (const { id } of row.data.uploads) {
+    const file = files.get(id);
+    if (!file || file.draft !== row.data.key) continue;
+    uploads.push({
+      id,
+      file: new File([file.data], file.name, { type: file.type, lastModified: file.lastModified }),
+    });
+    storedFiles.set(id, { draft: row.data.key, size: file.data.byteLength });
+    files.delete(id);
+  }
+  const { key: _key, updatedAt, authEpoch: _epoch, uploads: _uploads, ...fields } = row.data;
+  const draft = { ...EMPTY, ...fields, uploads };
+  return isEmpty(draft) ? null : { draft, updatedAt };
+}
+
 async function readStored(opened: IDBDatabase, epoch: string): Promise<Map<string, Entry>> {
   const tx = opened.transaction([DRAFTS, FILES], "readwrite");
   const [rows, fileRows] = await Promise.all([
     request(tx.objectStore(DRAFTS).getAll()),
     request(tx.objectStore(FILES).getAll()),
   ]);
-  const files = new Map<string, FileRow>();
-  for (const raw of fileRows) {
-    const file = fileRowSchema.safeParse(raw);
-    if (file.success) files.set(file.data.id, file.data);
-  }
+  const files = parseFiles(fileRows);
   const found = new Map<string, Entry>();
   for (const raw of rows) {
-    const row = draftRowSchema.safeParse(raw);
-    if (!row.success || row.data.authEpoch !== epoch) {
-      // Unreadable, or saved before a logout.
-      tx.objectStore(DRAFTS).delete((raw as { key: IDBValidKey }).key);
-      continue;
-    }
-    const uploads: PendingUpload[] = [];
-    for (const { id } of row.data.uploads) {
-      const file = files.get(id);
-      if (!file || file.draft !== row.data.key) continue;
-      uploads.push({
-        id,
-        file: new File([file.data], file.name, {
-          type: file.type,
-          lastModified: file.lastModified,
-        }),
-      });
-      storedFiles.set(id, { draft: row.data.key, size: file.data.byteLength });
-      files.delete(id);
-    }
-    const { key, updatedAt, authEpoch: _epoch, uploads: _uploads, ...fields } = row.data;
-    const draft = { ...EMPTY, ...fields, uploads };
-    // Empty once its files gave way to newer drafts'.
-    if (isEmpty(draft)) tx.objectStore(DRAFTS).delete(key);
-    else found.set(key, { draft, updatedAt });
+    const key = (raw as { key: string }).key;
+    const entry = rowEntry(raw, files, epoch);
+    if (entry) found.set(key, entry);
+    else tx.objectStore(DRAFTS).delete(key);
   }
   // Files no draft names any more.
   for (const id of files.keys()) tx.objectStore(FILES).delete(id);
@@ -600,10 +633,36 @@ async function readStored(opened: IDBDatabase, epoch: string): Promise<Map<strin
   return found;
 }
 
+/** Reads the drafts another tab changed, so this tab neither shows nor writes back a stale one. */
+async function refresh(keys: string[] | "all") {
+  if (!loaded || !checkEpoch() || memoryEpoch === null) return;
+  const epoch = memoryEpoch;
+  const changed = keys === "all" ? [...drafts.keys()] : keys;
+  const opened = await openDb();
+  if (!opened) return;
+  const tx = opened.transaction([DRAFTS, FILES], "readonly");
+  const read = await Promise.all(
+    changed.map(async (key) => {
+      const [row, fileRows] = await Promise.all([
+        request(tx.objectStore(DRAFTS).get(key)),
+        request(tx.objectStore(FILES).index("draft").getAll(key)),
+      ]);
+      return { key, row, fileRows };
+    }),
+  );
+  for (const { key, row, fileRows } of read) {
+    for (const [id, file] of storedFiles) if (file.draft === key) storedFiles.delete(id);
+    const entry = row ? rowEntry(row, parseFiles(fileRows), epoch) : null;
+    if (entry) drafts.set(key, entry);
+    else drafts.delete(key);
+  }
+}
+
 /**
  * Reads every draft into memory. The page starts after it, so a composer
- * opens with its draft. Gives up after a second: the page then starts with
- * the drafts it could read, and later edits still save.
+ * opens with its draft. Waits a second at most: the page then starts
+ * without the drafts, the read goes on, and a chat opened after it finishes
+ * shows its draft. Edits made meanwhile win over what it reads.
  */
 export function loadChatDrafts(): Promise<void> {
   loading ??= (async () => {
@@ -613,10 +672,7 @@ export function loadChatDrafts(): Promise<void> {
       loaded = true;
       return;
     }
-    const opened = await Promise.race([
-      openDb(),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), LOAD_TIMEOUT_MS)),
-    ]);
+    const opened = await openDb();
     let stored = new Map<string, Entry>();
     if (opened && removedBeforeLoad !== "all") {
       try {
@@ -637,40 +693,57 @@ export function loadChatDrafts(): Promise<void> {
     }
     loaded = true;
     removedBeforeLoad = new Set();
+    const failedBefore = failedWrites;
     for (const key of new Set([...early, ...legacy.keys(), ...(removed ?? [])])) persist(key);
     // Only once IndexedDB holds them: without it, the old records still last a reload.
-    if (opened) clearLegacy();
+    if (opened && legacy.size > 0)
+      writes = writes.then(() => {
+        if (failedWrites === failedBefore) clearLegacy();
+      });
   })();
-  return loading;
+  return Promise.race([
+    loading,
+    new Promise<void>((resolve) => setTimeout(resolve, LOAD_TIMEOUT_MS)),
+  ]);
 }
 
-/** Forgets the drafts in memory, so `loadChatDrafts` reads them again as a reload would. */
-export async function reloadChatDraftsForTests() {
-  await writes;
-  (db ? await db : null)?.close();
+/** Forgets the drafts in memory and the open database, as a new page would start. */
+export function forgetChatDraftsForTests() {
+  void db?.then((opened) => opened?.close());
   db = null;
   drafts.clear();
   storedFiles.clear();
   loading = null;
   loaded = false;
-  await loadChatDrafts();
+}
+
+/** Reads the drafts again, waiting for the whole read, as a reload would. */
+export async function reloadChatDraftsForTests() {
+  await writes;
+  forgetChatDraftsForTests();
+  void loadChatDrafts();
+  await loading;
+  await writes;
 }
 
 /** Starts the next test with no drafts and no database. */
 export async function resetChatDraftsForTests() {
-  drafts.clear();
-  storedFiles.clear();
-  await writes;
-  const opened = db ? await db : null;
+  // A database that never answered must not hold up the next test.
+  const settled = <T>(promise: Promise<T>) =>
+    Promise.race([promise, new Promise<null>((resolve) => setTimeout(() => resolve(null), 100))]);
+  await settled(writes);
+  const opened = db ? await settled(db) : null;
   opened?.close();
-  db = null;
-  loading = null;
+  forgetChatDraftsForTests();
+  writes = Promise.resolve();
   loaded = typeof indexedDB === "undefined";
   memoryEpoch = currentAuthEpoch();
-  if (typeof indexedDB !== "undefined") {
-    await new Promise<void>((resolve) => {
-      const req = indexedDB.deleteDatabase(DB_NAME);
-      req.onsuccess = req.onerror = req.onblocked = () => resolve();
-    });
+  if (typeof indexedDB !== "undefined" && typeof indexedDB.deleteDatabase === "function") {
+    await settled(
+      new Promise<void>((resolve) => {
+        const req = indexedDB.deleteDatabase(DB_NAME);
+        req.onsuccess = req.onerror = req.onblocked = () => resolve();
+      }),
+    );
   }
 }
