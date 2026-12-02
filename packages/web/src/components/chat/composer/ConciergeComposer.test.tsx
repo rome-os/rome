@@ -314,6 +314,26 @@ describe("ConciergeComposer comments", () => {
     expect(await screen.findByRole("button", { name: "Remove comment" })).toBeTruthy();
   });
 
+  it("sends an edited comment after a failed send as a new message", async () => {
+    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    onSend.mockRejectedValueOnce(new Error("offline"));
+    await screen.findByRole("button", { name: "Remove comment" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Comment: why so short?" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit comment" }));
+    const field = screen.getByRole("textbox", { name: "Comment" });
+    fireEvent.change(field, { target: { value: "too short" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    const [first, second] = onSend.mock.calls.map(([snapshot]) => snapshot);
+    expect(second.comments?.[0].note).toBe("too short");
+    expect(second.inputId).not.toBe(first.inputId);
+  });
+
   it("keeps the comments when Esc drops the reply", async () => {
     renderComposer(
       {},
