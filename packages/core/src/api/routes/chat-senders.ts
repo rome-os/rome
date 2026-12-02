@@ -111,10 +111,19 @@ export async function resolveAutomatedSender(
   };
 }
 
+/**
+ * The line that opens an automated message's prompt. In a task chat the
+ * guardian did not type the brief but reads the answer, which the Concierge
+ * may pass on to them as it is, so the line says to write to them.
+ */
 export function automatedMessageNotice(
   sender: Extract<ChatMessageSender, { kind: "automated" }>,
+  options: { guardianReadsAnswer?: boolean } = {},
 ): string {
   const name = sender.name ? promptSafeSourceName(sender.name) : "";
   const from = name ? ` from ${sender.sourceType ?? "automation"} ${JSON.stringify(name)}` : "";
-  return `[Automated message${from}. The guardian did not type this.]`;
+  const reads = options.guardianReadsAnswer
+    ? ' The guardian reads your answer: write it to them as "you".'
+    : "";
+  return `[Automated message${from}. The guardian did not type this.${reads}]`;
 }

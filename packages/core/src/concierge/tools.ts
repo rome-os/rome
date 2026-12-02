@@ -7,6 +7,7 @@
 // and `answer_forward` pass on a task chat's card and answer as they are.
 
 import { randomUUID } from "node:crypto";
+import { thirdPersonOf } from "./second-person.js";
 import { pushBody } from "./push.js";
 import { turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
@@ -816,6 +817,16 @@ export async function buildConciergeTools(
       throw new Error(
         "This chat has no private messages. Say it without the secret, or tell them to ask you for it on the dashboard.",
       );
+    }
+    // The guardian reads every message as spoken to them: never of them.
+    const owner = await service.owners.profileOf(await ownerHere());
+    if (owner.role === "guardian") {
+      const third = thirdPersonOf(text, owner.name);
+      if (third.length > 0) {
+        throw new Error(
+          `Not sent: it speaks of the guardian in the third person (${third.join(", ")}). Write it to them as "you" and say it again.`,
+        );
+      }
     }
     // On a connection the model sees no message ids: a replyTo that names
     // none of the chat's quotes the turn's message instead of failing.

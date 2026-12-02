@@ -181,29 +181,32 @@ describe("the instruction every task chat gets", () => {
     );
   });
 
-  it("asks for a conclusion that stands on its own, never one that points elsewhere", () => {
-    expect(CONCLUSION_INSTRUCTION).toContain("three to five sentences");
-    expect(CONCLUSION_INSTRUCTION).toContain("key numbers, names, dates, prices and links");
-    expect(CONCLUSION_INSTRUCTION).toContain("never send them elsewhere for details");
-    expect(CONCLUSION_INSTRUCTION).toContain(
-      "tells the guardian an outcome or a short answer from this section alone",
-    );
-    expect(CONCLUSION_INSTRUCTION).not.toContain("passes this section on");
-    expect(CONCLUSION_INSTRUCTION).not.toContain("one or two sentences");
+  it("asks for a conclusion in three parts, written to the guardian as you", () => {
+    for (const text of [
+      "- Result: what happened and what you concluded",
+      "copied exactly from the answer",
+      "only what differs from the last version",
+      "- For you to decide: only what blocks the next step and only the guardian can settle",
+      "each with the option you recommend and why",
+      "- Not included: one line naming what the answer holds",
+      "Put in everything the guardian needs to decide and act",
+      "never point them elsewhere for what a decision needs",
+      'call them "you", in the answer and in its conclusion, never by their name or as "the guardian"',
+    ])
+      expect(CONCLUSION_INSTRUCTION).toContain(text);
+    expect(CONCLUSION_INSTRUCTION).not.toContain("three to five sentences");
   });
 
-  it("writes the body for the guardian to read whole, leading with the result and no recap", () => {
+  it("writes the body as the full text, leading with the result and no recap", () => {
+    expect(CONCLUSION_INSTRUCTION).toContain("Your final answer is the full text");
     expect(CONCLUSION_INSTRUCTION).toContain(
-      "Your final answer is written for the guardian to read whole",
+      "with a link to this chat where they read the answer whole",
     );
-    expect(CONCLUSION_INSTRUCTION).toContain("the Concierge forwards it to them as it is");
     expect(CONCLUSION_INSTRUCTION).toContain("Lead with the result");
     expect(CONCLUSION_INSTRUCTION).toContain(
       "Open it with no account of what you did and close it with no summary or recap",
     );
-    expect(CONCLUSION_INSTRUCTION).not.toContain(
-      "The Concierge tells the guardian from this section and nothing else",
-    );
+    expect(CONCLUSION_INSTRUCTION).not.toContain("the Concierge forwards it to them as it is");
   });
 
   it("keeps cards to a few key numbers, and puts itineraries, steps and comparisons in the body", () => {

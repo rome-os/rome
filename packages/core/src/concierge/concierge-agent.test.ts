@@ -161,13 +161,18 @@ describe("the Concierge agent", () => {
       expect(prompt).not.toContain(removed);
   });
 
-  it("tells an outcome with one say from its conclusion, never its whole report", () => {
+  it("tells a result in one say of its own from the conclusion, ending with the task's link", () => {
     const results = section("## Results");
     for (const text of [
-      "- An outcome (code changed, a PR opened, something sent, fixed or booked) or a short answer:",
-      "With no card line, tell the result in ONE `say` written from the `conclusion:`",
-      "keeps every link, version, PR number, id and figure exactly",
-      "Never retell the rest of the answer yourself or tell them to open the task chat",
+      "Tell it in ONE `say` of your own, written from the `conclusion:`",
+      "Put in everything they need to decide; the details stay behind the task's link",
+      "For a revision, only what changed",
+      "Leave out what you already told them",
+      "Say only what the conclusion holds and add no fact it does not",
+      "keeping every link, version, PR number, id and figure exactly",
+      "End it with the task's link, which opens the whole answer",
+      "Each task's result gets its own `say`",
+      "Never tell them to open the task chat for what a decision needs",
     ])
       expect(results).toContain(text);
     expect(line("- Without a `conclusion:`")).toContain(
@@ -186,13 +191,20 @@ describe("the Concierge agent", () => {
     expect(line("- A failed or stopped task")).toContain("say so plainly");
   });
 
-  it("forwards content a task wrote with answer_forward, never retyped", () => {
+  it("checks a result against the request and sends it back at most twice", () => {
+    const check = line("- Check it against what the guardian asked");
+    for (const text of [
+      "send it back with `chat_send`, naming what is missing, and send the guardian nothing yet",
+      "At most twice per request",
+      "A `by=guardian` turn is their own conversation: never send it back",
+    ])
+      expect(check).toContain(text);
+  });
+
+  it("sends the whole answer with answer_forward only when asked for it or used as written", () => {
     const results = section("## Results");
-    expect(results).toContain(
-      "- Content (a plan, an itinerary, a table, a comparison, a report, a draft, an explanation): `answer_forward` with the task's `chat_id`, and nothing else.",
-    );
-    expect(results).toContain(
-      "When it or `card_forward` refuses for any other reason, tell the result in ONE `say` written from the `conclusion:`",
+    expect(line("- Send the whole answer with `answer_forward`")).toContain(
+      "only when the guardian asked for the full text or the final version, when it is something they will use as written (an email draft, an itinerary they will follow), or when the answer is about as short as your `say` would be",
     );
     const fullText = line(
       "- When the guardian, in a message this turn, asked for a task's full text",
@@ -201,7 +213,6 @@ describe("the Concierge agent", () => {
     expect(fullText).toContain(
       "Only when it refuses because the task has no answer with text, `chat_read` the answer",
     );
-    expect(fullText).not.toContain("longer than a message here holds");
     expect(results).toContain(
       "When `answer_forward` refuses because the conclusion has nothing to report, send nothing.",
     );

@@ -4613,9 +4613,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const contextPrompt = workspaceSection
       ? `${workspaceSection}\n\n${repliedPrompt}`
       : repliedPrompt;
-    const noticedPrompt = automated
-      ? `${automatedMessageNotice(automated)}\n\n${contextPrompt}`
-      : contextPrompt;
+    const notice = automated
+      ? automatedMessageNotice(automated, {
+          guardianReadsAnswer: session.triggerKind === TASK_CHAT_TRIGGER_KIND,
+        })
+      : null;
+    const noticedPrompt = notice ? `${notice}\n\n${contextPrompt}` : contextPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -4813,9 +4816,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // per-turn lines after them never hide an unchanged one.
       const sticky = workspaceSection ? `${conciergeHeader}\n${workspaceSection}` : conciergeHeader;
       const now = (await deps.concierge?.nowLine?.(sessionId)) ?? "";
-      const body = automated
-        ? `${automatedMessageNotice(automated)}\n\n${repliedPrompt}`
-        : repliedPrompt;
+      const body = notice ? `${notice}\n\n${repliedPrompt}` : repliedPrompt;
       promptText = `${sticky}\n${stopped ? `${stopped}\n` : ""}${line}${now ? `\n${now}` : ""}\n\n${body}`;
     }
 
