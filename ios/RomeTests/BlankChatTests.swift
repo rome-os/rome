@@ -60,7 +60,7 @@ import Testing
 
     @Test func anInstanceBeforeWorkingFoldersStartsWithoutThemAndKeepsThePick() async {
         let backend = FakeBackend()
-        backend.buildVersion = "1.1.234"
+        backend.buildVersion = "1.1.235"
         let space = workspace(backend)
         space.newTopicFolders = [.project("website")]
         _ = await space.startTopicChat(firstMessage: "Fix the build")
@@ -71,8 +71,9 @@ import Testing
 
     @Test func workingFoldersNeedTheirRelease() {
         #expect(!WorkingFolderSupport.at(nil))
-        #expect(!WorkingFolderSupport.at("1.1.234"))
-        #expect(WorkingFolderSupport.at("1.1.235"))
+        // Settings came in 1.1.235, a start in picked folders in 1.1.236.
+        #expect(!WorkingFolderSupport.at("1.1.235"))
+        #expect(WorkingFolderSupport.at("1.1.236"))
         #expect(WorkingFolderSupport.at("1.2.0"))
     }
 
