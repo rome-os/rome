@@ -62,6 +62,33 @@ import Testing
         #expect(!Composer.offersConversation(field: .chat, chat: "concierge", available: false, here: true))
     }
 
+    // MARK: Send's place
+
+    @Test func sendsPlaceHoldsSendThenStopThenTheConversation() {
+        // Something to send: Send, whatever else holds.
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: true) == .send)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: false, listening: true, offersConversation: true) == .send)
+        // Empty: Stop while a turn runs, else the conversation where offered, else nothing.
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: true) == .stop)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: true) == .voice)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false) == nil)
+        // Listening has its own stop beside it.
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: true, offersConversation: true) == nil)
+    }
+
+    @Test func theSecondTapOfADoubleTapOnSendsPlaceIsDropped() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let sent = Composer.SlotTap(control: .send, at: start)
+        // Send cleared the field and Stop took its place: the same double tap.
+        #expect(Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(0.2), after: sent))
+        #expect(Composer.dropsSlotTap(.voice, at: start.addingTimeInterval(0.2), after: sent))
+        #expect(Composer.dropsSlotTap(.end, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .voice, at: start)))
+        // A later tap, or another tap on the same control, is the guardian's.
+        #expect(!Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(Composer.slotDoubleTap), after: sent))
+        #expect(!Composer.dropsSlotTap(.send, at: start.addingTimeInterval(0.2), after: sent))
+        #expect(!Composer.dropsSlotTap(.voice, at: start, after: nil))
+    }
+
     @Test func theInstancesAnswerShowsTheControlAndIsKeptForTheNextLaunch() async {
         let defaults = UserDefaults(suiteName: "voice-conversation-\(UUID())")!
         let backend = StubBackend()
