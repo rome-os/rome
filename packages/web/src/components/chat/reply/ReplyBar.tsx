@@ -1,4 +1,4 @@
-import { ArrowUpRight, MessageCircle, Pencil, Reply, Trash2 } from "lucide-react";
+import { MessageCircle, Pencil, Reply, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
@@ -12,6 +12,9 @@ import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { CommentQuotes } from "./CommentQuotes";
 import { useReplyDraft, type DraftComment } from "./reply-draft";
 import { quoteLine } from "./reply-source";
+
+// The chips read as quiet as the composer's folder chips, and brighten on hover.
+const CHIP_TONE = "text-muted-foreground transition-colors hover:text-foreground";
 
 /**
  * The row across the top of a composer with what the next message carries:
@@ -31,6 +34,8 @@ export function ReplyBar() {
         <ComposerChip
           data-reply-chip
           title={target.preview}
+          className={CHIP_TONE}
+          removeOnHover
           icon={<Reply aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
           prefix={
             target.author === "automated"
@@ -50,7 +55,7 @@ export function ReplyBar() {
   );
 }
 
-/** A comment's chip. Pressing it previews the comment, where it can be edited, dropped, or followed to what it quotes. */
+/** A comment's chip. Pressing it previews the comment, where it can be edited, dropped, or closed, and a quote goes to what it quotes. */
 function CommentChip({ comment }: { comment: DraftComment }) {
   const { t } = useTranslation("chat");
   const draft = useReplyDraft();
@@ -72,6 +77,8 @@ function CommentChip({ comment }: { comment: DraftComment }) {
     >
       <ComposerChip
         data-comment-chip
+        className={CHIP_TONE}
+        removeOnHover
         icon={<MessageCircle aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
         removeLabel={t("comment.remove")}
         onRemove={() => draft?.removeComment?.(comment.id)}
@@ -93,7 +100,28 @@ function CommentChip({ comment }: { comment: DraftComment }) {
         className={`w-80 gap-2 ${CHAT_POPOVER_FIT.className}`}
         data-comment-preview
       >
-        <CommentQuotes quotes={comment.quotes} lines={3} />
+        <div className="flex items-start gap-2">
+          <CommentQuotes
+            quotes={comment.quotes}
+            lines={3}
+            className="flex-1"
+            onQuote={
+              draft?.show
+                ? (messageId) => {
+                    draft.show?.(messageId);
+                    setOpen(false);
+                  }
+                : undefined
+            }
+          />
+          <IconButton
+            size="xs"
+            label={t("comment.close")}
+            icon={<X />}
+            onClick={() => setOpen(false)}
+            className="-mt-1 -mr-1 shrink-0 text-muted-foreground hover:text-foreground"
+          />
+        </div>
         {editing !== null ? (
           <form
             className="flex flex-col gap-2"
@@ -143,19 +171,6 @@ function CommentChip({ comment }: { comment: DraftComment }) {
                 onClick={() => draft?.removeComment?.(comment.id)}
                 className="text-muted-foreground hover:text-foreground"
               />
-              {draft?.show ? (
-                <IconButton
-                  size="xs"
-                  label={t("reply.jump")}
-                  icon={<ArrowUpRight />}
-                  onClick={() => {
-                    const first = comment.quotes[0];
-                    if (first) draft.show?.(first.messageId);
-                    setOpen(false);
-                  }}
-                  className="text-muted-foreground hover:text-foreground"
-                />
-              ) : null}
             </div>
           </div>
         )}

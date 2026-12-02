@@ -230,7 +230,8 @@
     "preview": "Comment: {{note}}",
     "noNote": "No comment, just the quote",
     "tooManyQuotes": "Select at most {{max}} messages for one comment.",
-    "tooManyComments": "A message takes at most {{max}} comments. Send these first."
+    "tooManyComments": "A message takes at most {{max}} comments. Send these first.",
+    "close": "Close"
   },
   "senderGuardian": "Guardian",
   "inputState": {

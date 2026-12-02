@@ -111,6 +111,15 @@ describe("ReplyBar", () => {
     expect(draft.clear).not.toHaveBeenCalled();
   });
 
+  it("draws the chips muted, as the folder chips are, with × on hover", () => {
+    const { container } = render(withDraft(draftOf({ target, comments: [comment] }), <ReplyBar />));
+
+    for (const chip of container.querySelectorAll("[data-reply-chip], [data-comment-chip]")) {
+      expect(chip.className).toContain("text-muted-foreground");
+      expect(chip.className).toContain("hover:text-foreground");
+    }
+  });
+
   it("shows each comment beside the reply as a speech bubble and its note", () => {
     const { container } = render(
       withDraft(
@@ -137,18 +146,25 @@ describe("ReplyBar", () => {
     expect(draft.removeComment).toHaveBeenCalledWith("c1");
   });
 
-  it("previews a comment's quotes and note, and edits, drops, or follows it from there", () => {
+  it("previews a comment's quotes and note, and edits, drops, closes, or follows it from there", () => {
     const draft = draftOf({ comments: [comment] });
     render(withDraft(draft, <ReplyBar />));
 
     fireEvent.click(screen.getByRole("button", { name: "Comment: why Lisbon?" }));
     const preview = document.querySelector("[data-comment-preview]") as HTMLElement;
-    expect(preview.querySelectorAll("blockquote")).toHaveLength(2);
     expect(preview.textContent).toContain("a week in May");
     expect(preview.textContent).toContain("why Lisbon?");
 
-    fireEvent.click(screen.getByRole("button", { name: "Go to the original message" }));
-    expect(draft.show).toHaveBeenCalledWith("m1");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(document.querySelector("[data-comment-preview]")).toBeNull();
+
+    // Each quote goes to the message it quotes.
+    fireEvent.click(screen.getByRole("button", { name: "Comment: why Lisbon?" }));
+    const quotes = screen.getAllByRole("button", { name: "Go to the original message" });
+    expect(quotes).toHaveLength(2);
+    fireEvent.click(quotes[1]);
+    expect(draft.show).toHaveBeenCalledWith("m2");
+    expect(document.querySelector("[data-comment-preview]")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Comment: why Lisbon?" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit comment" }));
