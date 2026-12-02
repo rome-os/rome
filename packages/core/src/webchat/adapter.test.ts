@@ -280,13 +280,4 @@ describe("WebChatAdapter", () => {
     }
     await expect(repo.getMessages("sess-empty")).resolves.toEqual([]);
   });
-
-  it("saves a reply with a broken asset link, since a reply the host saves has no one to refuse", async () => {
-    await repo.createSession("sess-asset", "Asset");
-
-    await adapter.send("sess-asset" as ChatId, {
-      text: "![shot](/api/assets/pr2934-1-picker.png)",
-    });
-    await expect(repo.getMessages("sess-asset")).resolves.toHaveLength(1);
-  });
 });

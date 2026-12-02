@@ -24,7 +24,6 @@ import {
   SHOW_CARD_TOOL,
   showCardDescription,
 } from "../chats/agent-card.js";
-import { brokenAssetLinks, brokenAssetLinksMessage } from "../assets/asset-links.js";
 import { askingDeviceOf } from "../connections/device/live-route.js";
 import type { SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
@@ -825,10 +824,6 @@ export async function buildConciergeTools(
         ? ((await webchatRepo.getReplyTarget(chatId, replyTo)) ?? undefined)
         : await requireReplyTarget(replyTo)
       : undefined;
-    // A picture at an address the asset store never gave shows broken on
-    // every client: the agent hears why and resends.
-    const broken = await brokenAssetLinks(text);
-    if (broken.length > 0) throw new Error(brokenAssetLinksMessage(broken));
     const parts: Parameters<typeof webchatRepo.addBackendMessage>[2] = [
       { type: "text", content: text, ...(format === "long" ? { format } : {}) },
     ];
