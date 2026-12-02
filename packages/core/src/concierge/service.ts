@@ -2046,9 +2046,7 @@ export class ConciergeService {
     if (!checks) return false;
     const check = (await checks.inChat(chatId)).find((found) => found.id === checkId);
     if (!(await checks.cancel(chatId, checkId))) return false;
-    // A check that names no task reads its chat as its task, which only a
-    // task chat is.
-    if (check?.taskId && (await this.deps.tasks.repo.get(check.taskId))) {
+    if (check?.taskId) {
       this.taskEvents?.mark({
         taskId: check.taskId,
         kind: "checks_cancelled_by_owner",

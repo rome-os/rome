@@ -333,7 +333,10 @@ function taskState(
       }
       // A check the task chat scheduled for itself is in that chat, not this one.
       if (task.laterAt != null) {
-        return t("concierge.taskList.task.checksIn", { when: when(task.laterAt) });
+        return stateLine(
+          repeats,
+          t("concierge.taskList.task.checksIn", { when: when(task.laterAt) }),
+        );
       }
       return repeats ?? "";
     case "ended":

@@ -99,7 +99,7 @@ describe("TaskChecks", () => {
         name: "check chat-1",
         at: NOW + 2 * HOUR,
         waitingFor: null,
-        taskId: "chat-1",
+        taskId: null,
         createdAt: expect.any(Number),
       },
     ]);
@@ -155,6 +155,8 @@ describe("TaskChecks", () => {
     const own = await timed("task-1", NOW + HOUR);
     const stopped = await timed("task-2", NOW + HOUR);
     expect(await checks.laterOf(["task-1"])).toEqual(new Map([["task-1", NOW + HOUR]]));
+    // The chat's checks still say no task was named.
+    expect((await checks.inChat("task-1"))[0]).toMatchObject({ id: own, taskId: null });
     // The digest's "checked three times" counts only the Concierge's checks.
     expect(await checks.timesScheduled(["task-1"])).toEqual(new Map());
     expect(await checks.cancelFor("task-1", "guardian")).toBe(1);
