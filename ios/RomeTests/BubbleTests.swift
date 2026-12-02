@@ -106,3 +106,23 @@ import UIKit
         #expect(UserBubble.badgeOnPhotos(text: "", quoteInBubble: false), "photos alone carry it")
     }
 }
+
+@MainActor
+@Suite struct BubbleWrapTests {
+    /// The text's width in a bubble 260 pt wide.
+    private func width(_ text: String) -> CGFloat {
+        let host = UIHostingController(rootView: Text(verbatim: text).romeFont(16).fillsWidthWhenWrapped())
+        return host.sizeThatFits(in: CGSize(width: 260, height: CGFloat.greatestFiniteMagnitude)).width
+    }
+
+    @Test func wrappedTextFillsTheWidth() {
+        #expect(width("今天的摘要：两个任务在等你，一个在跑。出版社回信了，说书稿下周一前可以看。") == 260)
+        #expect(width("The publisher wrote back and says the draft can be read before next Monday.") == 260)
+    }
+
+    @Test func textOnOneLineKeepsItsWidth() {
+        #expect(width("Got it.") < 100)
+        // Short lines broken by hand do not wrap.
+        #expect(width("Yes\nNo") < 100)
+    }
+}
