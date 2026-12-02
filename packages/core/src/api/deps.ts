@@ -207,6 +207,7 @@ export interface ApiDeps {
     | "getStatus"
     | "start"
     | "listFiles"
+    | "createFolder"
     | "listDevices"
     | "renameDevice"
     | "removeDevice"

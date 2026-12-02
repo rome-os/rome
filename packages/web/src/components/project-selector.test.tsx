@@ -216,14 +216,15 @@ describe("project selector create form", () => {
 describe("project selector devices", () => {
   const folders: Record<
     string,
-    { parent: string | null; entries: { name: string; type: string }[] }
+    { parent: string | null; entries: { name: string; type: string; hidden?: boolean }[] }
   > = {
     "/Users/ray": {
       parent: "/Users",
       entries: [
-        { name: "code", type: "dir" },
-        { name: "link", type: "symlink" },
-        { name: ".zshrc", type: "file" },
+        { name: ".config", type: "dir", hidden: true },
+        { name: "code", type: "dir", hidden: false },
+        { name: "link", type: "symlink", hidden: false },
+        { name: ".zshrc", type: "file", hidden: true },
       ],
     },
     "/Users/ray/code": {
@@ -239,11 +240,19 @@ describe("project selector devices", () => {
     { id: "pc", name: "Windows PC", platform: "windows" },
   ];
 
-  function stubDevices(files: (deviceId: string, path: string | null) => Response) {
-    return rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+  function stubDevices(
+    files: (deviceId: string, path: string | null) => Response,
+    create?: (deviceId: string, body: { parent: string; name: string }) => Response,
+  ) {
+    return rs.spyOn(globalThis, "fetch").mockImplementation((async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       const url = new URL(String(input), "http://rome.test");
       const match = url.pathname.match(/^\/api\/devices\/([^/]+)\/files$/);
       if (match) return files(match[1], url.searchParams.get("path"));
+      const folders = url.pathname.match(/^\/api\/devices\/([^/]+)\/folders$/);
+      if (folders && create) return create(folders[1], JSON.parse(String(init?.body)));
       return Response.json({ error: "unexpected" }, { status: 500 });
     }) as typeof fetch);
   }
@@ -338,7 +347,9 @@ describe("project selector devices", () => {
 
     await user.click(pc);
     expect(await screen.findByText("The device is offline.")).toBeTruthy();
-    expect(urls().filter((url) => url.includes("/files"))).toEqual(["/api/devices/pc/files"]);
+    expect(urls().filter((url) => url.includes("/files"))).toEqual([
+      "/api/devices/pc/files?includeHidden=1",
+    ]);
     await user.click(screen.getByRole("button", { name: "Back" }));
     const offline = await screen.findByRole("option", { name: /Windows PC/ });
     expect(offline.getAttribute("aria-disabled")).toBe("true");
@@ -362,7 +373,7 @@ describe("project selector devices", () => {
     expect(await screen.findByRole("option", { name: "rome" })).toBeTruthy();
     expect(screen.getByRole("option", { name: /^~\/code/ })).toBeTruthy();
     expect(fetchSpy).toHaveBeenCalledWith(
-      "/api/devices/mac/files?path=%2FUsers%2Fray%2Fcode",
+      "/api/devices/mac/files?path=%2FUsers%2Fray%2Fcode&includeHidden=1",
       expect.anything(),
     );
 
@@ -389,6 +400,69 @@ describe("project selector devices", () => {
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("option", { name: /Rome Cloud/ })).toBeTruthy();
     expect(screen.getByPlaceholderText("Search Rome Cloud and devices…")).toBeTruthy();
+  });
+
+  it("hides dot folders until a search matches one", async () => {
+    stubDevices(macFiles);
+    const user = userEvent.setup();
+    render(<Harness onPickDeviceFolder={rs.fn()} />);
+
+    await user.click(await screen.findByRole("option", { name: /macbook/ }));
+    await screen.findByRole("option", { name: "code" });
+    expect(screen.queryByRole("option", { name: ".config" })).toBeNull();
+    await user.type(screen.getByPlaceholderText("Search this folder…"), ".");
+    expect(screen.getByRole("option", { name: ".config" })).toBeTruthy();
+    // Files are never offered, hidden or not.
+    expect(screen.queryByRole("option", { name: ".zshrc" })).toBeNull();
+  });
+
+  it("creates a folder in the current folder and opens it", async () => {
+    const created: { parent: string; name: string }[] = [];
+    stubDevices(
+      (deviceId, path) =>
+        path === "/Users/ray/code/notes"
+          ? Response.json({ path, parent: "/Users/ray/code", entries: [], truncated: false })
+          : macFiles(deviceId, path),
+      (_deviceId, body) => {
+        created.push(body);
+        return body.name === "code"
+          ? Response.json({ error: "already_exists" }, { status: 409 })
+          : Response.json({ path: `${body.parent}/${body.name}` }, { status: 201 });
+      },
+    );
+    const onPickDeviceFolder = rs.fn();
+    const user = userEvent.setup();
+    render(<Harness onPickDeviceFolder={onPickDeviceFolder} />);
+
+    await user.click(await screen.findByRole("option", { name: /macbook/ }));
+    await user.click(await screen.findByRole("option", { name: "code" }));
+    await screen.findByRole("option", { name: "rome" });
+    await user.click(screen.getByRole("button", { name: "New folder" }));
+    await user.type(screen.getByPlaceholderText("Folder name"), "notes{Enter}");
+    expect(await screen.findByRole("option", { name: /^~\/code\/notes/ })).toBeTruthy();
+    expect(created).toEqual([{ parent: "/Users/ray/code", name: "notes" }]);
+    expect(screen.queryByPlaceholderText("Folder name")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Use this folder" }));
+    expect(onPickDeviceFolder).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "/Users/ray/code/notes" }),
+    );
+  });
+
+  it("says why a new folder failed and keeps the name", async () => {
+    stubDevices(macFiles, () => Response.json({ error: "already_exists" }, { status: 409 }));
+    const user = userEvent.setup();
+    render(<Harness onPickDeviceFolder={rs.fn()} />);
+
+    await user.click(await screen.findByRole("option", { name: /macbook/ }));
+    await screen.findByRole("option", { name: "code" });
+    await user.click(screen.getByRole("button", { name: "New folder" }));
+    await user.type(screen.getByPlaceholderText("Folder name"), "code");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Something with this name is already here.",
+    );
+    expect((screen.getByPlaceholderText("Folder name") as HTMLInputElement).value).toBe("code");
   });
 
   it("disables a device that needs a rome-node update after it answers", async () => {
@@ -543,7 +617,7 @@ describe("project selector devices", () => {
       await user.click(mac);
       expect(await screen.findByRole("option", { name: "code" })).toBeTruthy();
       expect(device.pickFolder).not.toHaveBeenCalled();
-      expect(filesCalls(fetchSpy)).toEqual(["/api/devices/mac/files"]);
+      expect(filesCalls(fetchSpy)).toEqual(["/api/devices/mac/files?includeHidden=1"]);
     });
 
     it("browses in the menu when the app has no dialog or the dialog fails", async () => {

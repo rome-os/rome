@@ -237,6 +237,114 @@ describe("device folder listing", () => {
   });
 });
 
+describe("hidden entries", () => {
+  const service = (entries: { name: string; type: string }[]) =>
+    createNodeDevicesService(() => ({
+      disconnect() {},
+      getDevicesStatus: async () => null,
+      listDevices: rs.fn(),
+      renameDevice: rs.fn(),
+      removeDevice: rs.fn(),
+      run: async () => ({
+        type: "response" as const,
+        ok: true as const,
+        result: { path: "/Users/ray", parent: "/Users", entries, truncated: false },
+      }),
+    }));
+
+  it("leaves dot entries out unless asked, then marks each entry", async () => {
+    const nodeDevices = service([
+      { name: ".config", type: "dir" },
+      { name: "code", type: "dir" },
+      { name: ".zshrc", type: "file" },
+    ]);
+    const app = devicesRoutes({ nodeDevices });
+    const plain = await (await app.request("/devices/mac/files")).json();
+    expect(plain.entries).toEqual([{ name: "code", type: "dir" }]);
+    const all = await (await app.request("/devices/mac/files?includeHidden=1")).json();
+    expect(all.entries).toEqual([
+      { name: ".config", type: "dir", hidden: true },
+      { name: "code", type: "dir", hidden: false },
+      { name: ".zshrc", type: "file", hidden: true },
+    ]);
+    nodeDevices.close();
+  });
+});
+
+describe("new device folder", () => {
+  const serviceFor = (run: (...args: unknown[]) => Promise<unknown>) =>
+    createNodeDevicesService(() => ({
+      disconnect() {},
+      getDevicesStatus: async () => null,
+      listDevices: rs.fn(),
+      renameDevice: rs.fn(),
+      removeDevice: rs.fn(),
+      run: run as never,
+    }));
+  const post = (app: ReturnType<typeof devicesRoutes>, body: unknown) =>
+    app.request("/devices/mac/folders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("runs fs.mkdir in the parent and returns the new path", async () => {
+    const run = rs.fn(async () => ({
+      type: "response" as const,
+      ok: true as const,
+      result: { path: "/Users/ray/code/notes" },
+    }));
+    const nodeDevices = serviceFor(run);
+    const response = await post(devicesRoutes({ nodeDevices }), {
+      parent: "/Users/ray/code",
+      name: "notes",
+    });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ path: "/Users/ray/code/notes" });
+    expect(run).toHaveBeenCalledWith("mac", "fs.mkdir", {
+      parent: "/Users/ray/code",
+      name: "notes",
+    });
+    nodeDevices.close();
+  });
+
+  it.each([
+    { parent: "/a", name: "x/y" },
+    { parent: "/a", name: "x\\y" },
+    { parent: "/a", name: ".." },
+    { parent: "/a", name: " padded " },
+    { parent: "", name: "x" },
+    null,
+  ])("refuses %j without contacting the device", async (body) => {
+    const run = rs.fn();
+    const nodeDevices = serviceFor(run);
+    const response = await post(devicesRoutes({ nodeDevices }), body);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_name" });
+    expect(run).not.toHaveBeenCalled();
+    nodeDevices.close();
+  });
+
+  it.each([
+    ["already_exists", 409, "already_exists"],
+    ["unsupported_action", 409, "upgrade_required"],
+    ["target_unavailable", 503, "offline"],
+    ["permission_denied", 403, "permission_denied"],
+    ["invalid_args", 400, "invalid_name"],
+    ["fs_failed", 503, "unavailable"],
+  ] as const)("maps the device error %s", async (code, status, error) => {
+    const nodeDevices = serviceFor(async () => ({
+      type: "response" as const,
+      ok: false as const,
+      error: { code, message: "private detail" },
+    }));
+    const response = await post(devicesRoutes({ nodeDevices }), { parent: "/a", name: "b" });
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error });
+    nodeDevices.close();
+  });
+});
+
 describe("device list for the folder picker", () => {
   it("reads Cloud's list without probing any device", async () => {
     const getDevicesStatus = rs.fn();

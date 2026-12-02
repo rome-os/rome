@@ -6,6 +6,7 @@ import { ComposerChip } from "@/components/chat/composer/ComposerChip";
 import { ProjectSelector } from "@/components/project-selector";
 import { Button } from "@/components/ui/button";
 import { useChatLocations } from "@/hooks/use-chat-locations";
+import { useProjectCreator } from "@/hooks/use-project-creator";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
 import { deviceFolderName } from "@/lib/device-folder";
@@ -40,6 +41,15 @@ export function DraftWorkingFolders({
   const locations = useChatLocations(true);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const creator = useProjectCreator({
+    menuOpen: pickerOpen,
+    onCreated: (project) => {
+      const folder: WorkingFolder = { kind: "project", path: project.name };
+      if (!folders.some((other) => sameFolder(other, folder))) onChange([...folders, folder]);
+      setPickerOpen(false);
+      setSearch("");
+    },
+  });
   const data = locations.query.data;
   const projects = data?.projects.projects ?? [];
   const hasPlaces =
@@ -128,7 +138,11 @@ export function DraftWorkingFolders({
           t={t}
           projectCatalog={data?.projects ?? null}
           projectsLoading={locations.query.isPending}
-          projectsError={locations.query.error && !data ? t("project.errors.loadFailed") : null}
+          projectsError={
+            creator.error ??
+            (locations.query.error && !data ? t("project.errors.loadFailed") : null)
+          }
+          {...creator.selectorProps}
           devices={data?.devices ?? null}
           draftProjectName={DEFAULT_PROJECT_NAME}
           draftProjectLabel={DEFAULT_PROJECT_NAME}
@@ -158,6 +172,7 @@ export function DraftWorkingFolders({
             })
           }
         />
+        {creator.connectDialog}
       </div>
     </div>
   );

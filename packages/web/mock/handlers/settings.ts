@@ -1,4 +1,10 @@
-import type { DeviceFilesResponse, DeviceList, DevicesStatus } from "@rome/api-types/devices";
+import type {
+  DeviceFilesResponse,
+  DeviceFolderCreate,
+  DeviceFolderCreated,
+  DeviceList,
+  DevicesStatus,
+} from "@rome/api-types/devices";
 import { validateCustomAnthropicEnv } from "@rome/api-types/anthropic-compatible-env";
 import {
   listAnthropicCompatibleProviderSummaries,
@@ -307,12 +313,12 @@ const macHome = "/Users/ray";
 const macFolders: Record<string, string[]> = {
   "/": ["Applications", "Library", "System", "Users"],
   "/Users": ["Shared", "ray"],
-  [macHome]: ["Desktop", "Documents", "Downloads", "code", "notes"],
+  [macHome]: [".cache", ".config", ".ssh", "Desktop", "Documents", "Downloads", "code", "notes"],
   [`${macHome}/code`]: ["rome", "rspack", "midscene", "dotfiles"],
   [`${macHome}/code/rome`]: ["docs", "packages", "rome_apps", "scripts"],
 };
 
-function macFiles(path: string | null): DeviceFilesResponse | null {
+function macFiles(path: string | null, includeHidden: boolean): DeviceFilesResponse | null {
   const real = path ? path.replace(/(.)\/+$/, "$1") : macHome;
   const folders = macFolders[real] ?? (real.startsWith(`${macHome}/`) ? [] : null);
   if (!folders) return null;
@@ -320,10 +326,13 @@ function macFiles(path: string | null): DeviceFilesResponse | null {
   return {
     path: real,
     parent,
+    // As the route answers: dot entries only on request, then marked.
     entries: [
       ...folders.map((name) => ({ name, type: "dir" as const })),
       ...(real === macHome ? [{ name: ".zshrc", type: "file" as const }] : []),
-    ],
+    ]
+      .filter((entry) => includeHidden || !entry.name.startsWith("."))
+      .map((entry) => (includeHidden ? { ...entry, hidden: entry.name.startsWith(".") } : entry)),
     truncated: false,
   };
 }
@@ -364,10 +373,27 @@ export const settingsHandlers = [
     if (params.deviceId !== "mac") {
       return HttpResponse.json({ error: "offline" }, { status: 503 });
     }
-    const folder = macFiles(new URL(request.url).searchParams.get("path"));
+    const query = new URL(request.url).searchParams;
+    const folder = macFiles(query.get("path"), query.get("includeHidden") === "1");
     return folder
       ? HttpResponse.json(folder)
       : HttpResponse.json({ error: "not_found" }, { status: 404 });
+  }),
+  // Adds the folder until the mock reloads.
+  http.post("/api/devices/:deviceId/folders", async ({ params, request }) => {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (params.deviceId !== "mac") {
+      return HttpResponse.json({ error: "offline" }, { status: 503 });
+    }
+    const { parent, name } = (await request.json()) as DeviceFolderCreate;
+    const siblings = macFolders[parent] ?? (parent.startsWith(`${macHome}/`) ? [] : null);
+    if (!siblings) return HttpResponse.json({ error: "not_found" }, { status: 404 });
+    if (siblings.includes(name)) {
+      return HttpResponse.json({ error: "already_exists" }, { status: 409 });
+    }
+    macFolders[parent] = [...siblings, name].sort((a, b) => a.localeCompare(b));
+    const path = `${parent === "/" ? "" : parent}/${name}`;
+    return HttpResponse.json({ path } satisfies DeviceFolderCreated, { status: 201 });
   }),
   http.post("/api/devices/start", () => new HttpResponse(null, { status: 204 })),
   http.get("/api/devices", () =>

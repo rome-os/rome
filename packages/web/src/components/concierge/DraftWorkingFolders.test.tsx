@@ -62,6 +62,25 @@ describe("DraftWorkingFolders", () => {
     expect(onChange).toHaveBeenCalledWith([mac]);
   });
 
+  it("creates a project from the picker and adds it as a working folder", async () => {
+    locations.data = catalog(["default", "rome"]);
+    const fetchSpy = rs
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        Response.json({ name: "launch", path: "/projects/launch" }, { status: 201 }),
+      );
+    const onChange = rs.fn();
+    const user = userEvent.setup();
+    render(<DraftWorkingFolders folders={[]} onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Add working folder" }));
+    await user.click(await screen.findByText("Create project"));
+    await user.type(screen.getByPlaceholderText("New project name"), "launch{Enter}");
+    await screen.findByRole("group", { name: "Topic working folders" });
+    expect(fetchSpy).toHaveBeenCalledWith("/api/chat/projects", expect.anything());
+    expect(onChange).toHaveBeenCalledWith([{ kind: "project", path: "launch" }]);
+    fetchSpy.mockRestore();
+  });
+
   it("cannot change while the first send starts the chat with them", () => {
     locations.data = catalog(["default", "rome"]);
     render(

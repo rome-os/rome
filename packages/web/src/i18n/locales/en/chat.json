@@ -643,6 +643,19 @@
       "truncated": "Showing the first 1,000 items.",
       "up": "Up one level",
       "useFolder": "Use this folder",
+      "newFolder": "New folder",
+      "newFolderPlaceholder": "Folder name",
+      "createFolder": "Create",
+      "newFolderErrors": {
+        "already_exists": "Something with this name is already here.",
+        "invalid_name": "A folder name can't contain / or \\.",
+        "upgrade_required": "Update rome-node on this device to create folders.",
+        "offline": "The device is offline.",
+        "not_found": "This folder no longer exists.",
+        "not_a_directory": "This path is not a folder.",
+        "permission_denied": "The device's user can't create folders here.",
+        "unavailable": "Could not create the folder."
+      },
       "thisDevice": "This device",
       "reasons": {
         "offline": "Offline",

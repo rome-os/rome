@@ -643,6 +643,19 @@
       "truncated": "只显示前 1,000 项。",
       "up": "返回上一级",
       "useFolder": "使用此文件夹",
+      "newFolder": "新建文件夹",
+      "newFolderPlaceholder": "文件夹名称",
+      "createFolder": "创建",
+      "newFolderErrors": {
+        "already_exists": "这里已有同名的文件或文件夹。",
+        "invalid_name": "文件夹名称不能包含 / 或 \\。",
+        "upgrade_required": "请先在这台设备上更新 rome-node，才能新建文件夹。",
+        "offline": "设备离线。",
+        "not_found": "这个文件夹已不存在。",
+        "not_a_directory": "这个路径不是文件夹。",
+        "permission_denied": "设备上的用户无权在这里新建文件夹。",
+        "unavailable": "无法新建文件夹。"
+      },
       "thisDevice": "本机",
       "reasons": {
         "offline": "离线",
