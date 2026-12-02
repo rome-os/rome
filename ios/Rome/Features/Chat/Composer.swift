@@ -1,7 +1,10 @@
 import PhotosUI
 import SwiftUI
 
-/// The capsule composer: a growing text field and a round send button.
+/// The capsule composer: a growing text field and one round control in
+/// Send's place, as in ChatGPT and Claude. It is Send once there is something
+/// to send; otherwise Stop while a turn runs, or the voice conversation where
+/// one is offered; during a conversation, its end.
 struct Composer: View {
     @Binding var text: String
     let placeholder: String
@@ -45,6 +48,8 @@ struct Composer: View {
     @State private var picked: [PhotosPickerItem] = []
     /// The text without what an input method is still composing (pinyin).
     @State private var committedText = ""
+    /// The last tap on Send's place, to drop the second tap of a double tap.
+    @State private var lastSlotTap: SlotTap?
 
     /// The + and Send sit on the text's last line, 36 pt tall.
     private var controlPadding: CGFloat {
@@ -52,6 +57,11 @@ struct Composer: View {
     }
 
     private var hasPhotos: Bool { !(attachments?.images.isEmpty ?? true) }
+    /// Something to send, ready or not: Send shows from the first letter,
+    /// pinyin still being composed included, and waits while photos are made small.
+    private var hasDraft: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || (attachments?.isPreparing ?? false)
+    }
     private var canSend: Bool {
         guard !(attachments?.isPreparing ?? false) else { return false }
         // Sending waits for the spoken words to land.
@@ -70,10 +80,8 @@ struct Composer: View {
     }
 
     private var compactWidth: CGFloat {
-        composerWidth - compactGutter * 2 - leadingInset(rows: false) - trailingInset(rows: false)
+        composerWidth - leadingInset(rows: false) - trailingInset(rows: false)
     }
-
-    private var compactGutter: CGFloat { composerWidth >= 340 ? 24 : 0 }
     private var showsExpansion: Bool { (overflows || expanded) && !voice.active && !conversation.active }
 
     /// Whether this field offers a voice conversation: Chat and topic chats,
@@ -87,10 +95,11 @@ struct Composer: View {
     }
 
     private func leadingInset(rows: Bool) -> CGFloat { rows || attachments == nil ? 18 : 51 }
-    /// Send, and 44 pt more for each voice control beside it.
+    /// Send's place, kept while it is empty so the text does not reflow as
+    /// Send shows, and 44 pt more for voice input beside it.
     private func trailingInset(rows: Bool) -> CGFloat {
         guard !rows else { return 18 }
-        return 51 + ((voiceInput?.available ?? false) ? 44 : 0) + (offersConversation ? 44 : 0)
+        return 51 + ((voiceInput?.available ?? false) ? 44 : 0)
     }
 
     var body: some View {
@@ -202,7 +211,6 @@ struct Composer: View {
         .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true, frost: Frost.composer)
         .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
         .shadow(color: Palette.softShadow, radius: 7, x: 0, y: 4)
-        .padding(.horizontal, usesRows ? 0 : compactGutter)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { composerWidth = $0 }
         .animation(shapeAnimation, value: usesRows)
         .animation(shapeAnimation, value: showsExpansion)
@@ -229,6 +237,7 @@ struct Composer: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: canSend)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hasDraft)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: stopVisible)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: attachments?.images.count)
         .photosPicker(
@@ -279,13 +288,13 @@ struct Composer: View {
         }
     }
 
-    /// The voice controls, and Send or the turn's stop. During a voice
-    /// conversation: mute and End alone.
+    /// Voice input, and Send's place: Send, or the turn's stop, or the voice
+    /// conversation. During a voice conversation: mute, and its end in Send's place.
     @ViewBuilder private var controls: some View {
         if conversation.active {
             Group {
                 VoiceConversationMuteButton(muted: conversation.muted) { conversation.toggleMute() }
-                VoiceConversationEndButton { conversation.end() }
+                VoiceConversationEndButton { tapSlot(.end) { conversation.end() } }
             }
             .transition(.scale.combined(with: .opacity))
         } else {
@@ -296,55 +305,109 @@ struct Composer: View {
                     voice.toggle(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
                 }
             }
-            if offersConversation, !voice.active, let voiceInput, let voiceKey {
-                VoiceConversationButton {
-                    focused = false
-                    // Listening's old notice would hide what the conversation says.
-                    voice.edited(service: voiceInput, chat: voiceKey)
-                    conversation.start(service: voiceInput, chat: voiceKey)
-                }
-                .transition(.scale.combined(with: .opacity))
-            }
-            sendOrStop
+            slot
         }
     }
 
-    /// Send, or the turn's stop while it runs.
-    private var sendOrStop: some View {
-        Group {
-            // While listening, the field's stop is the voice control's.
-            if stopVisible && !canSend && !voice.active {
-                Button(action: onStop) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Palette.bg)
-                        .frame(width: 12, height: 12)
-                        .frame(width: 36, height: 36)
-                        .background(Palette.fg, in: Circle())
-                        .opacity(stopping ? 0.5 : 1)
+    /// Send's place: see `slotControl`.
+    @ViewBuilder private var slot: some View {
+        switch Self.slotControl(hasDraft: hasDraft, turnRuns: stopVisible, listening: voice.active, offersConversation: offersConversation) {
+        case .send:
+            sendButton
+        case .stop:
+            Button { tapSlot(.stop, onStop) } label: {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(Palette.bg)
+                    .frame(width: 12, height: 12)
+                    .frame(width: 36, height: 36)
+                    .background(Palette.fg, in: Circle())
+                    .opacity(stopping ? 0.5 : 1)
+            }
+            .disabled(stopping)
+            .accessibilityLabel("Stop")
+            .buttonStyle(PressScaleStyle(scale: 0.9))
+            .transition(.scale.combined(with: .opacity))
+        case .voice:
+            if let voiceInput, let voiceKey {
+                VoiceConversationButton {
+                    tapSlot(.voice) {
+                        focused = false
+                        // Listening's old notice would hide what the conversation says.
+                        voice.edited(service: voiceInput, chat: voiceKey)
+                        conversation.start(service: voiceInput, chat: voiceKey)
+                    }
                 }
-                .disabled(stopping)
-                .accessibilityLabel("Stop")
-                .transition(.scale.combined(with: .opacity))
-            } else {
-                Button {
-                    voice.edited(service: voiceInput, chat: voiceKey)
-                    conversation.edited()
-                    onSend()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .romeFont(16, .bold)
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Palette.primary, in: Circle())
-                        .opacity(canSend ? 1 : 0.35)
-                }
-                .disabled(!canSend)
-                .accessibilityLabel("Send")
-                .accessibilityIdentifier("send")
                 .transition(.scale.combined(with: .opacity))
             }
+        case .end, nil:
+            // The place stays, so voice input beside it does not move as Send
+            // comes and goes.
+            Color.clear
+                .frame(width: 36, height: 36)
+                .accessibilityHidden(true)
         }
+    }
+
+    /// What Send's place holds outside a voice conversation, whose end it
+    /// holds then. Send once there is something to send; otherwise Stop while
+    /// a turn runs, or the voice conversation where one is offered. While
+    /// listening, the field's stop is the voice control's, and an empty field
+    /// holds nothing here.
+    static func slotControl(hasDraft: Bool, turnRuns: Bool, listening: Bool, offersConversation: Bool) -> SlotControl? {
+        if hasDraft { return .send }
+        if listening { return nil }
+        if turnRuns { return .stop }
+        return offersConversation ? .voice : nil
+    }
+
+    private var sendButton: some View {
+        Button {
+            tapSlot(.send) {
+                voice.edited(service: voiceInput, chat: voiceKey)
+                conversation.edited()
+                onSend()
+            }
+        } label: {
+            Image(systemName: "arrow.up")
+                .romeFont(16, .bold)
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(Palette.primary, in: Circle())
+                .opacity(canSend ? 1 : 0.35)
+        }
+        .disabled(!canSend)
+        .accessibilityLabel("Send")
+        .accessibilityIdentifier("send")
         .buttonStyle(PressScaleStyle(scale: 0.9))
+        .transition(.scale.combined(with: .opacity))
+    }
+
+    /// Runs a tap on Send's place, unless it is the second tap of a double
+    /// tap: what the first tap did changed the control there, so the second
+    /// would stop the turn a send started, or end the conversation a tap began.
+    private func tapSlot(_ control: SlotControl, _ act: () -> Void) {
+        let now = Date()
+        guard !Self.dropsSlotTap(control, at: now, after: lastSlotTap) else { return }
+        lastSlotTap = SlotTap(control: control, at: now)
+        act()
+    }
+
+    /// What Send's place holds.
+    enum SlotControl { case send, stop, voice, end }
+
+    struct SlotTap {
+        let control: SlotControl
+        let at: Date
+    }
+
+    /// How soon after a tap on Send's place a tap on what replaced it is dropped.
+    static let slotDoubleTap: TimeInterval = 0.6
+
+    /// Whether a tap on `control` at `at` is the second tap of a double tap on
+    /// Send's place: a different control there, this soon after the last tap.
+    static func dropsSlotTap(_ control: SlotControl, at: Date, after last: SlotTap?) -> Bool {
+        guard let last, last.control != control else { return false }
+        return at.timeIntervalSince(last.at) < slotDoubleTap
     }
 
     private func plusMenu(_ attachments: ComposerAttachments) -> some View {
