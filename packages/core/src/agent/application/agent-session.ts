@@ -411,6 +411,11 @@ interface ManagerDeps {
    *  in a message, or null when the connection reports none. Absent, the
    *  thread context names no account. */
   ownAccountName?: (connectionId: string) => Promise<string | null>;
+  /** The services connected and working on this Rome, by the names a person
+   *  knows them by. Read once for the thread context of a session that hands
+   *  its work to task chats from a chat on a connection. Absent, that thread
+   *  context names no services. */
+  connectedServices?: () => Promise<readonly string[]>;
   /** Where agents work: the default working directory and the projects folder. */
   folders: AgentFolders;
   /** Where the session logs. */
@@ -4340,6 +4345,19 @@ class AgentSessionImpl implements AgentSession {
         const accountName = tc.connectionId
           ? await this.deps.ownAccountName?.(tc.connectionId).catch(() => null)
           : null;
+        // An agent that hands its work on is told what its tasks reach, so it
+        // starts one rather than answering from the little it reads itself.
+        const delegates =
+          tc.connectionId &&
+          resolveAgentPolicy({ name: this.key.agentName, policy: this.config.policy })
+            .delegatesWork;
+        const reach = delegates
+          ? {
+              services: this.deps.connectedServices
+                ? await this.deps.connectedServices().catch(() => null)
+                : null,
+            }
+          : undefined;
         const block = buildThreadContextBlock(
           tc,
           {
@@ -4347,6 +4365,7 @@ class AgentSessionImpl implements AgentSession {
             relativePath: workingPath ? projectPath(this.deps.folders, workingPath) : null,
           },
           accountName,
+          reach,
         );
         if (block) {
           userPrompt = `${block}\n\n${userPrompt}`;

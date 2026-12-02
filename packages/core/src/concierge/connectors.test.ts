@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ConciergeConnectorDto } from "@rome/api-types/concierge";
-import { agentViewOf, type ProviderWatchSection, watchCapabilityStatus } from "./connectors.js";
+import {
+  agentViewOf,
+  type ProviderWatchSection,
+  watchCapabilityStatus,
+  workingServices,
+} from "./connectors.js";
 
 const section = (
   status: ProviderWatchSection["status"],
@@ -112,5 +117,14 @@ describe("agentViewOf", () => {
     const toolkit = { ...gmail, service: "github" };
     const view = agentViewOf({ connectors: [github, toolkit], rules });
     expect(view.connectors.map((entry) => entry.origin)).toEqual(["connection", "composio"]);
+  });
+
+  it("names each working service once, by its label, for a session's thread context", () => {
+    const broken = { ...github, service: "linear", label: "Linear", state: "broken" as const };
+    const toolkit = { ...github, origin: "composio" as const, connectionId: null };
+    expect(workingServices({ connectors: [github, gmail, broken, toolkit], rules })).toEqual([
+      "GitHub",
+    ]);
+    expect(workingServices({ connectors: [gmail], rules })).toEqual([]);
   });
 });

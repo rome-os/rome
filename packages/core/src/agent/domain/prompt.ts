@@ -134,6 +134,10 @@ export function buildThreadContextBlock(
   /** The name of Rome's account the agent speaks as in this chat. On a
    *  platform that shows mentions by name, a mention of it reads `@<name>`. */
   accountName?: string | null,
+  /** What Rome reaches, for an agent that hands its work to task chats:
+   *  the services connected and working, or null when they could not be
+   *  read. Absent, the block says nothing of it. */
+  reach?: { services: readonly string[] | null },
 ): string | null {
   if (!threadContext) return null;
 
@@ -171,7 +175,22 @@ export function buildThreadContextBlock(
     lines.push("", sentence);
   }
 
+  if (reach) lines.push("", ...reachLines(reach.services));
+
   return `<thread_context>\n${lines.join("\n")}\n</thread_context>`;
+}
+
+function reachLines(services: readonly string[] | null): string[] {
+  const lines = [
+    "Rome reaches its own files, its memory, its apps' data and its connected services. A task chat reads all of it and acts through those services, so what you cannot read yourself, a task can.",
+  ];
+  if (services === null) return lines;
+  lines.push(
+    services.length > 0
+      ? `Services connected and working, and no others: ${services.map(xmlEscape).join(", ")}.`
+      : "No outside service is connected and working.",
+  );
+  return lines;
 }
 
 export const FETCH_CHANNEL_HISTORY_ACTION = "system:fetch_channel_history";

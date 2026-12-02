@@ -194,3 +194,14 @@ export function agentViewOf(list: ConciergeConnectorsResponse, service?: string)
     rules: list.rules,
   };
 }
+
+/**
+ * The services a task chat can use now, by the names a person knows them by:
+ * each one whose connection is working, once, in the list's order.
+ */
+export function workingServices(list: ConciergeConnectorsResponse): string[] {
+  const names = list.connectors
+    .filter((entry) => entry.state === "working")
+    .map((entry) => entry.label || entry.service);
+  return [...new Set(names)];
+}

@@ -6823,6 +6823,43 @@ describe("AgentRunner", () => {
       expect(initUserPrompt(messages)).not.toContain("<thread_context>");
     });
 
+    it("tells an agent that hands its work on in a chat on a connection what Rome reaches", async () => {
+      const found = agentLoader.find("test-main")! as { definition: AgentDefinition };
+      const original = found.definition;
+      const manager = createSessions({
+        ...managerDeps(createTestModelResolver({ providers: [alwaysResultProvider()] })),
+        connectedServices: async () => ["GitHub"],
+      });
+      const onSlack = {
+        channel: "slack_app",
+        threadId: "C1",
+        threadType: "group" as const,
+        connectionId: "connection:slack",
+      };
+      const firstPrompt = async (key: string, threadContext: typeof onSlack | undefined) => {
+        const session = await manager.open(
+          { agentName: "test-main", channelThreadKey: key },
+          { threadContext: threadContext ?? webchatThreadContext, workingDir: projectWorkingDir },
+        );
+        return initUserPrompt(
+          await collectMessages((await startAfter(session, { prompt: "Hi" })).events()),
+        );
+      };
+      try {
+        // An agent that does its own work reaches what it reaches itself.
+        expect(await firstPrompt("slack_app:C1-own", onSlack)).not.toContain("Rome reaches");
+        found.definition = { ...original, policy: { ...original.policy, delegatesWork: true } };
+        const told = await firstPrompt("slack_app:C1", onSlack);
+        expect(told).toContain("Rome reaches its own files");
+        expect(told).toContain("Services connected and working, and no others: GitHub.");
+        // The dashboard is no connection.
+        expect(await firstPrompt("webchat:tc-delegating", undefined)).not.toContain("Rome reaches");
+      } finally {
+        found.definition = original;
+        await manager.shutdown();
+      }
+    });
+
     it("injects into a session whose row never recorded a model thread", async () => {
       // The provider resumes only a recorded thread, so this one starts new
       // and has not seen the block.

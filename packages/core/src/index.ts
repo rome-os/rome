@@ -223,6 +223,7 @@ import { WorkerRpcServer } from "./apps/actions/worker-rpc.js";
 import { setWorkerRpcInProcessDispatcher } from "./apps/actions/worker-rpc-client.js";
 import { connectionTyping, observeTurnWith } from "./core/connection-typing.js";
 import { ConnectionStatusMarks } from "./concierge/connection-status.js";
+import { workingServices } from "./concierge/connectors.js";
 import { AgentRunner } from "./core/agent-runner.js";
 import type { ChatResetPolicy } from "./core/chat-reset-policy.js";
 import {
@@ -1589,6 +1590,7 @@ async function main() {
       }),
       chatInstructions: taskChatInstructions({ webchatRepo }),
       ownAccountName: ownAccountNames(connectionRegistry),
+      connectedServices: async () => workingServices(await concierge.following.list()),
       sessionTracing: romeSessionTracing,
       turnUsage: new TurnUsageReporter({ usage: usageRecorder, apps: appCatalog }),
       folders: agentFolders(),

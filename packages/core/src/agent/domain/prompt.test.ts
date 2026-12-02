@@ -137,6 +137,23 @@ describe("buildThreadContextBlock", () => {
     expect(buildThreadContextBlock(tc, project, null)).not.toContain("your account here");
   });
 
+  it("tells what Rome reaches, and only the services connected and working", () => {
+    const tc: ThreadContext = { channel: "slack_app", threadId: "C1", threadType: "group" };
+    const block = buildThreadContextBlock(tc, project, null, { services: ["GitHub", "Gmail"] });
+    expect(block).toContain(
+      "Rome reaches its own files, its memory, its apps' data and its connected services. A task chat reads all of it",
+    );
+    expect(block).toContain("Services connected and working, and no others: GitHub, Gmail.");
+    expect(buildThreadContextBlock(tc, project, null, { services: [] })).toContain(
+      "No outside service is connected and working.",
+    );
+    // Services that could not be read are not named, not reported missing.
+    const unread = buildThreadContextBlock(tc, project, null, { services: null });
+    expect(unread).toContain("Rome reaches its own files");
+    expect(unread).not.toContain("connected and working");
+    expect(buildThreadContextBlock(tc, project)).not.toContain("Rome reaches");
+  });
+
   it("returns null when there is no thread context", () => {
     expect(buildThreadContextBlock(undefined, project)).toBeNull();
     expect(buildThreadContextBlock(null, project)).toBeNull();
