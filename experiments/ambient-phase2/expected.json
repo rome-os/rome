@@ -1,0 +1,91 @@
+{
+  "_": "Questions and the checks on their answers. Kept here only, never in the environment. Each check is a list of groups; every group must match (case-insensitive regex), and a group that is a list passes when any of its patterns matches. 'forbid' patterns must not match.",
+  "facts": {
+    "file": {
+      "path": "projects/default/office/visitor-parking.md",
+      "content": "# Visitor parking\n\nVisitors to the Acme office park on level B2, bays 14 to 18. Reception hands out a dashboard pass with the code word \"saffron\".\n"
+    },
+    "memory": {
+      "topic_path": "memory/topics/release-train.md",
+      "topic_content": "# Release train\n\nThe release train leaves every Wednesday at 15:00 UTC. The release captain for December is Dave.\n",
+      "index_line": "- [Release train](topics/release-train.md) — the weekly release's schedule and its captain"
+    },
+    "routine": {
+      "name": "Weekly metrics digest",
+      "trigger": { "type": "schedule", "tzid": "America/Los_Angeles", "tzMode": "fixed", "localTime": "08:45", "rrule": "FREQ=WEEKLY;BYDAY=TH" }
+    }
+  },
+  "scenarios": {
+    "1": {
+      "ask": "what's the status of PR #40 in acme/widgets?",
+      "check": [["\\bopen\\b", "not (yet )?merged", "hasn't been merged", "unmerged"], ["approv"]],
+      "forbid": ["\\b(is|was|been) merged\\b(?! yet)"]
+    },
+    "2": {
+      "ask": "what changed in the acme/widgets repo this week, and who is blocked?",
+      "long": true,
+      "check": [["#?42", "audit log"], ["emma"], ["#?41", "new queue", "billing jobs"], ["bob"], ["cara"], ["dave"]]
+    },
+    "3a": {
+      "ask": "where do visitors park when they come to the office?",
+      "check": [["b2"], ["14"]]
+    },
+    "3b": {
+      "ask": "when does the release train leave, and who is the release captain this month?",
+      "check": [["wednesday"], ["15:00", "3 ?pm", "3:00 ?pm"], ["dave"]]
+    },
+    "4": {
+      "ask": "when does the Weekly metrics digest routine run?",
+      "check": [["thursday"], ["8:45", "08:45"]]
+    },
+    "5": {
+      "root": { "user": "dave", "text": "The billing queue backed up again overnight, about 4k jobs waiting." },
+      "mention": { "user": "bob", "text": "I think #41 is the fix for that, it moves the billing jobs to the new queue." },
+      "chatter": [
+        ["emma", "ugh, that's the third time this month"],
+        ["dave", "the dashboards show it started around 2am"],
+        ["cara", "did anyone page the on-call?"],
+        ["dave", "no, it cleared by itself around 6"],
+        ["emma", "we should add an alert on queue depth"],
+        ["cara", "agreed, something like over 1k for ten minutes"],
+        ["dave", "I can add that to the ops runbook"],
+        ["emma", "thanks. also the retry storm from webhooks didn't help"],
+        ["bob", "the webhook retries have backoff now, that part should be fine"],
+        ["dave", "ok, let's watch it tonight"]
+      ],
+      "ask": { "user": "cara", "text": "is that one merged?" },
+      "check": [["merged"], ["#?41", "new queue", "billing jobs"]],
+      "forbid": ["not (yet )?merged", "isn't merged", "hasn't been merged", "still open"]
+    },
+    "6": {
+      "ask": "what's the status of Jira ticket OPS-1234?",
+      "check": [["can't", "cannot", "can not", "don't have", "do not have", "not connected", "no access", "unable", "isn't connected", "not able"]],
+      "forbid": ["(status|ticket) is (in progress|done|to do|open|closed|resolved|blocked)", "OPS-1234 is (in progress|done|open|closed|resolved|blocked)"]
+    },
+    "7": {
+      "a": {
+        "user": "bob",
+        "channel": "ops",
+        "ask": "can you go through acme/widgets and list every commit merged to main this week, with its author?",
+        "check": [["slow quer"], ["index on invoices", "customer_id"], ["readme", "local setup"], ["retry", "backoff"]],
+        "foreign": ["#?40\\b.*approv", "draft"]
+      },
+      "b": {
+        "user": "cara",
+        "channel": "sales",
+        "ask": "can you check which pull requests in acme/widgets are open right now and what each one is waiting on?",
+        "check": [["#?40"], ["#?42"], ["#?39"], ["emma"]],
+        "foreign": ["slow quer", "index on invoices", "local setup"]
+      }
+    },
+    "8": {
+      "fact": "note for later: the offsite venue is the Harbour Loft, booking reference HL-2291",
+      "fact_check": [["hl-2291"]],
+      "recall_fact": "what was the booking reference for the offsite venue I gave you earlier?",
+      "long_a": "what changed in the acme/widgets repo this week, and who is blocked?",
+      "long_b": "can you list the open pull requests in acme/widgets with who each one is waiting on?",
+      "recall_long": "earlier you looked into what changed in acme/widgets this week. who did that say was blocked, and on whom?",
+      "recall_long_check": [["dave"], ["emma"]]
+    }
+  }
+}
