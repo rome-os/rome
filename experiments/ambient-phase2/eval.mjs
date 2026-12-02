@@ -191,7 +191,9 @@ function median(a) {
   const m = Math.floor(b.length / 2);
   return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
 }
-const s = (ms) => (ms == null ? "-" : `${(ms / 1000).toFixed(0)} s`);
+function s(ms) {
+  return ms == null ? "-" : `${(ms / 1000).toFixed(0)} s`;
+}
 
 function table(r) {
   const out = ["| Case | Gap | Passed | Answer right | Place right | Median final reply | Cost |", "|---|---|---|---|---|---|---|"];
