@@ -189,7 +189,8 @@ private struct FillsWidthWhenWrapped: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let subview = subviews.first else { return .zero }
         let fitted = subview.sizeThatFits(proposal)
-        guard let width = proposal.width, width.isFinite else { return fitted }
+        // Content that already fills the width (code, a table, a picture) needs no second pass.
+        guard let width = proposal.width, width.isFinite, fitted.width < width else { return fitted }
         let wraps = subview.sizeThatFits(.unspecified).width > width
         return CGSize(width: wraps ? width : fitted.width, height: fitted.height)
     }
