@@ -72,9 +72,9 @@ private struct WidgetCardBody: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.connectDevice) private var connectDevice
 
-    private var locked: Bool { waiting?.answered != nil || surface.sent || surface.autoSharing }
+    private var locked: Bool { waiting?.answered != nil || surface.sent }
 
-    /// A share the card made by itself, as core stored it: no question the
+    /// A share an older app made by itself, as core stored it: no question the
     /// guardian answered, so it shows as one line in place of the card.
     private var autoShared: JSONValue? {
         guard let answered = waiting?.answered, answered["auto"]?.bool == true, LocationCard.isLocationCard(part) else { return nil }
@@ -85,13 +85,9 @@ private struct WidgetCardBody: View {
         // One container whatever shows, so the card's reads and its share
         // keep one task while the branch inside changes.
         VStack(spacing: 0) {
-            if let answered = autoShared ?? surface.autoSent {
-                // A quiet centered line, not a card. Until the stored answer
-                // arrives, the share just sent says it.
+            if let answered = autoShared {
+                // A quiet centered line, not a card.
                 NoticeLine(text: LocationCard.outcome(answered))
-            } else if surface.autoSharing, !surface.sendFailed, LocationCard.isLocationCard(part) {
-                // While the card shares by itself, nothing shows.
-                Color.clear.frame(height: 0)
             } else {
                 card
             }
@@ -103,10 +99,6 @@ private struct WidgetCardBody: View {
             })
             surface.showAnswered(waiting?.answered)
             await surface.load()
-            await surface.shareIfAllowed()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            Task { await surface.shareIfAllowed() }
         }
         .onChange(of: waiting?.answered) {
             surface.answered = waiting?.answered != nil
@@ -182,9 +174,6 @@ final class WidgetSurface: ObservableObject, ActionHandling {
     @Published private(set) var viewModel: SurfaceViewModel?
     @Published private(set) var loaded = false
     @Published private(set) var failed = false
-    /// A share the card sent by itself and core took, as its answer reads,
-    /// until the stored answer arrives.
-    @Published private(set) var autoSent: Rome.JSONValue?
     /// Core did not take the last event the card sent.
     @Published private(set) var sendFailed = false
     /// Why core or the card's owner refused the last event, when it said.
@@ -198,14 +187,6 @@ final class WidgetSurface: ObservableObject, ActionHandling {
     @Published private(set) var locating = false
     /// Where Share on the share-location card reads the position.
     var locator: DeviceLocating = CoreLocationLocator.shared
-    /// Whether the guardian is looking at the app, so a share-location card
-    /// may answer itself.
-    var appActive: () -> Bool = { UIApplication.shared.applicationState == .active }
-    /// A share-location card answering itself, or about to: it shows no buttons.
-    @Published private(set) var autoSharing = false
-    /// The share-location cards this app answered by itself, so a card drawn
-    /// again does not send a second share.
-    private static var autoShared: Set<String> = []
     /// Whether the card the agent waits on is answered, as stored.
     var answered = false
 
@@ -263,7 +244,6 @@ final class WidgetSurface: ObservableObject, ActionHandling {
             return send("updateDataModel", ["surfaceId": surfaceId, "path": .string("/\(token)"), "value": value])
         }
         viewModel = created ? processor.surfaceGroupModel.surfacesMap[part.toolUseId] : nil
-        autoSharing = mayShareItself && (locator.permission == .granted || Self.autoShared.contains(autoKey))
         undrawable = viewModel == nil
         clears = WidgetClears(targets: targets) { [weak self] path, list in
             self?.viewModel?.dataModel.set(path, value: list ? .array([]) : .string(""))
@@ -355,41 +335,7 @@ final class WidgetSurface: ObservableObject, ActionHandling {
 
     nonisolated func handle(error: RendererError, from surfaceID: String) {}
 
-    private var autoKey: String { "\(part?.widgetId ?? "")/\(part?.toolUseId ?? "")" }
-
-    /// An open share-location card the agent waits on, which core marked as
-    /// one that may answer itself: core marks only a card the guardian's own
-    /// message asked for, so an unmarked card always waits for Share.
-    private var mayShareItself: Bool {
-        guard let part else { return false }
-        return part.waits && !answered && !sent && LocationCard.isLocationCard(part)
-            && LocationCard.mayAutoShare(part)
-    }
-
-    /// Answers an open share-location card at once where the app may already
-    /// read the position and the guardian is looking at it; says so where
-    /// iOS refuses, leaving Not now; otherwise leaves Share to ask.
-    func shareIfAllowed() async {
-        guard mayShareItself, !Self.autoShared.contains(autoKey) else { return }
-        switch locator.permission {
-        case .granted:
-            guard appActive() else { return }
-            Self.autoShared.insert(autoKey)
-            autoSharing = true
-            await press(LocationCard.shareEvent, body: .object(["auto": .bool(true)]), auto: true)
-            autoSharing = false
-        case .denied:
-            autoSharing = false
-            sendFailed = true
-            refusal = LocationCard.failureText(.denied)
-        case .undetermined:
-            autoSharing = false
-        }
-    }
-
-    /// `auto` is a share the card sends itself: a refusal from core then says
-    /// nothing, since another client answered first.
-    private func press(_ name: String, body: Rome.JSONValue, auto: Bool = false) async {
+    private func press(_ name: String, body: Rome.JSONValue) async {
         // Core decides what every event means; the card only sends it.
         let waits = part?.waits == true
         guard let send, !busy, !(waits && (answered || sent)) else { return }
@@ -441,14 +387,8 @@ final class WidgetSurface: ObservableObject, ActionHandling {
             refusal = nil
             failed = false
             if let url = reply.open { open(url) }
-            if waits && reply.answered {
-                sent = true
-                if auto, let meters = body["accuracy"]?.number {
-                    autoSent = .object(["status": .string("shared"), "accuracyMeters": .number(meters.rounded()), "auto": .bool(true)])
-                }
-            } else { await load() }
+            if waits && reply.answered { sent = true } else { await load() }
         } catch {
-            if auto { return }
             // Answered already, by another press or client: nothing failed.
             if waits, case APIError.server(400, let message?) = error, message.contains("already answered") {
                 sent = true

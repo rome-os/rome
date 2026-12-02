@@ -1485,7 +1485,7 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, recent apps, closed update banners, the folded topic chats,
+    /// pictures, recent apps, update prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
     /// switches and activity log. Gone on
@@ -1715,7 +1715,7 @@ final class AppModel {
             Task { await update.attach(backend: workspace.backend, instanceID: id) }
             // Hold the loading state briefly for the check, so a Rome below the
             // app's minimum goes straight to the update page instead of showing
-            // Chat first; one that is only behind gets the banner. A slow check
+            // Chat first; one that is only behind gets the drawer's row. A slow check
             // does not hold the app: the page covers Chat when the answer comes.
             await update.waitForFirstAnswer(upTo: Self.updateCheckHold)
             guard self.workspace === workspace else { return }

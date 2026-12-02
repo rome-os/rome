@@ -230,13 +230,13 @@ final class HeldProtocol: URLProtocol, @unchecked Sendable {
         recent.record("reading")
         #expect(recent.ids() == ["habits"])
         RecentApps(host: "team.romeos.cc", defaults: defaults).record("packing")
-        UpdateBannerStore(defaults: defaults).dismiss("1.1.190", for: "i-me")
+        UpdateBannerStore(defaults: defaults).handOver("1.1.190", for: "i-me")
         defaults.set("dark", forKey: "appearance")
         RecentApps.removeAll(defaults: defaults)
         UpdateBannerStore.removeAll(defaults: defaults)
         #expect(RecentApps(host: "me.romeos.cc", defaults: defaults).ids().isEmpty)
         #expect(RecentApps(host: "team.romeos.cc", defaults: defaults).ids().isEmpty)
-        #expect(UpdateBannerStore(defaults: defaults).dismissed("i-me") == nil)
+        #expect(UpdateBannerStore(defaults: defaults).handedOver("i-me") == nil)
         // Not the account's: stays.
         #expect(defaults.string(forKey: "appearance") == "dark")
     }

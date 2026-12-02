@@ -140,7 +140,7 @@ Debug builds read these environment variables (set them in the scheme's Run opti
 |---|---|
 | `ROME_DEMO=1` | Opens built-in demo data: every task state, an approval, a question, a failed task. Also available by long-pressing "Rome" on the sign-in screen. |
 | `ROME_DEMO=update` | Opens the demo data on a Rome below the app's minimum version, so the update page covers the app; "Update now" finishes after a few seconds. |
-| `ROME_DEMO=update-offered` | Opens the demo data on a Rome behind its latest release but new enough for the app: the banner and the drawer's line offer the update. |
+| `ROME_DEMO=update-offered` | Opens the demo data on a Rome behind its latest release but new enough for the app: the drawer's upgrade row offers the update. |
 | `ROME_DEMO=visitor` | Opens the demo data as a dashboard admin of a shared Rome. |
 | `ROME_DEMO=older-topics` | A short topic list with recent, pinned, unread and older chats for drawer checks. |
 | `ROME_DEMO=many-apps` | Opens the demo data with a screenful of apps, for the Apps grid and the widget. |

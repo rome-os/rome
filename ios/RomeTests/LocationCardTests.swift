@@ -8,11 +8,9 @@ import Testing
 @MainActor @Suite struct LocationCardTests {
     private final class StubLocator: DeviceLocating {
         let result: Result<SharedPosition, LocationFailure>
-        let permission: LocationPermission
         var reads = 0
-        init(_ result: Result<SharedPosition, LocationFailure>, permission: LocationPermission = .undetermined) {
+        init(_ result: Result<SharedPosition, LocationFailure>) {
             self.result = result
-            self.permission = permission
         }
         func currentPosition() async -> Result<SharedPosition, LocationFailure> {
             reads += 1
@@ -20,19 +18,18 @@ import Testing
         }
     }
 
-    private func card(_ id: String = "l1", autoShare: Bool = false, appId: String = "core") throws -> WidgetUIPart {
-        let parsed = MessagePart.parse(JSONValue.array([DemoBackend.locationCard(id, reason: "To find coffee near you", autoShare: autoShare, appId: appId)]).prettyText)
+    private func card(_ id: String = "l1", appId: String = "core") throws -> WidgetUIPart {
+        let parsed = MessagePart.parse(JSONValue.array([DemoBackend.locationCard(id, reason: "To find coffee near you", appId: appId)]).prettyText)
         guard case .widgetUI(let part) = parsed.first else { throw CardError.notACard }
         return part
     }
 
     private enum CardError: Error { case notACard }
 
-    private func surface(_ locator: StubLocator, sent: Box<[JSONValue]>, card id: String = "l1", active: Bool = true, autoShare: Bool = true, appId: String = "core") async throws -> WidgetSurface {
+    private func surface(_ locator: StubLocator, sent: Box<[JSONValue]>, card id: String = "l1", appId: String = "core") async throws -> WidgetSurface {
         let surface = WidgetSurface()
         surface.locator = locator
-        surface.appActive = { active }
-        surface.show(try card(id, autoShare: autoShare, appId: appId), call: { _, _, _ in throw APIError.notFound }, press: { name, context in
+        surface.show(try card(id, appId: appId), call: { _, _, _ in throw APIError.notFound }, press: { name, context in
             sent.value.append(.object(["name": .string(name), "context": context]))
             return WidgetEventReply(answered: true)
         })
@@ -96,67 +93,22 @@ import Testing
         #expect(locator.reads == 0)
     }
 
-    private let fix = SharedPosition(latitude: 1, longitude: 2, accuracy: 9, takenAt: Date(timeIntervalSince1970: 5))
-
-    @Test func aCardTheAppMayAlreadyLocateAnswersItselfWithNoButtons() async throws {
+    /// A card an older instance marked as one the app may answer by itself
+    /// (`autoShare`) waits for Share like any other: nothing is read or sent.
+    @Test func aCardMarkedToShareByItselfWaitsForShare() async throws {
+        let marked = #"[{"type":"pending_interaction","toolUseId":"t2","appId":"core","render":{"kind":"inline","componentId":"location-card","props":{"reason":"r","autoShare":true},"builtin":true,"ui":{"data":{"autoShare":true},"components":[{"id":"root","component":"Column","children":["actions"]},{"id":"actions","component":"Row","children":["share"]},{"id":"share","component":"Button","child":"share-label","action":{"event":{"name":"share-location"}}},{"id":"share-label","component":"Text","text":"Share"}]}}}]"#
+        guard case .widgetUI(let part) = MessagePart.parse(marked).first else { throw CardError.notACard }
+        let locator = StubLocator(.success(SharedPosition(latitude: 1, longitude: 2, accuracy: 9, takenAt: Date(timeIntervalSince1970: 5))))
         let sent = Box<[JSONValue]>([])
-        let surface = try await surface(StubLocator(.success(fix), permission: .granted), sent: sent, card: "auto-granted")
-        // Decided when the card is drawn, so its buttons never show.
-        #expect(surface.autoSharing)
-        await surface.shareIfAllowed()
-        #expect(sent.value.first?["name"]?.string == "share-location")
-        #expect(sent.value.first?["context"]?["accuracy"]?.number == 9)
-        #expect(sent.value.first?["context"]?["auto"]?.bool == true, "core marks it as shared by itself")
-        #expect(surface.sent)
-        // Drawn again, it sends no second share.
-        await surface.shareIfAllowed()
-        #expect(sent.value.count == 1)
-    }
-
-    @Test func aCardCoreDidNotMarkWaitsForShareThoughTheAppMayLocate() async throws {
-        let sent = Box<[JSONValue]>([])
-        let surface = try await surface(StubLocator(.success(fix), permission: .granted), sent: sent, card: "auto-unmarked", autoShare: false)
-        #expect(!surface.autoSharing)
-        await surface.shareIfAllowed()
-        #expect(sent.value.isEmpty)
-        #expect(!surface.sent)
-    }
-
-    @Test func anAppsCardCopyingCoresNeverSharesAndGetsNoPosition() async throws {
-        let sent = Box<[JSONValue]>([])
-        let surface = try await surface(StubLocator(.success(fix), permission: .granted), sent: sent, card: "forged", appId: "some-app")
-        #expect(!LocationCard.isLocationCard(try card("forged", appId: "some-app")))
-        #expect(!surface.autoSharing)
-        await surface.shareIfAllowed()
-        #expect(sent.value.isEmpty)
-    }
-
-    @Test func onlyTheAppInFrontAnswersByItself() async throws {
-        let sent = Box<[JSONValue]>([])
-        let surface = try await surface(StubLocator(.success(fix), permission: .granted), sent: sent, card: "auto-background", active: false)
-        await surface.shareIfAllowed()
-        #expect(sent.value.isEmpty)
-        surface.appActive = { true }
-        await surface.shareIfAllowed()
-        #expect(sent.value.count == 1)
-    }
-
-    @Test func aRefusedPermissionShowsWhyAndLeavesNotNow() async throws {
-        let sent = Box<[JSONValue]>([])
-        let surface = try await surface(StubLocator(.failure(.denied), permission: .denied), sent: sent, card: "auto-denied")
-        await surface.shareIfAllowed()
-        #expect(!surface.autoSharing)
-        #expect(surface.refusal == LocationCard.failureText(.denied))
-        #expect(sent.value.isEmpty)
-    }
-
-    @Test func aPermissionNotYetAskedLeavesShareToAsk() async throws {
-        let locator = StubLocator(.success(fix))
-        let sent = Box<[JSONValue]>([])
-        let surface = try await surface(locator, sent: sent, card: "auto-undetermined")
-        await surface.shareIfAllowed()
-        #expect(!surface.autoSharing)
+        let surface = WidgetSurface()
+        surface.locator = locator
+        surface.show(part, call: { _, _, _ in throw APIError.notFound }, press: { name, context in
+            sent.value.append(.object(["name": .string(name), "context": context]))
+            return WidgetEventReply(answered: true)
+        })
+        await surface.load()
         #expect(sent.value.isEmpty && locator.reads == 0)
+        #expect(!surface.sent)
     }
 
     /// A card read back from history, as the instance stores it: still core's
@@ -168,7 +120,6 @@ import Testing
             return
         }
         #expect(LocationCard.isLocationCard(part) && part.isDrawable && part.waits)
-        #expect(LocationCard.mayAutoShare(part))
         let answered = #"[{"type":"interaction_result","toolUseId":"t1","messageId":"m1","output":{"status":"shared","accuracyMeters":37,"fixedAt":"2026-11-14T23:20:21.115Z","auto":true}}]"#
         guard case .interactionResult(_, let output, _) = MessagePart.parse(answered).first else {
             Issue.record("the answer should parse")
