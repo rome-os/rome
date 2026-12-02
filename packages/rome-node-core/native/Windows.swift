@@ -793,7 +793,7 @@ final class Windows: @unchecked Sendable {
                                         isWindowServer: ConsentOcclusion.isWindowServer,
                                         windowHit: { point in
                 DispatchQueue.main.sync { DesktopAccess.windowHit(at: point) }
-            }, ownOverlayIDs: bindings.pointer.activeOverlayWindowIDs)
+            })
             if point == nil {
                 let focused = focusedRoot(app)
                 try Self.verifyKeyboardTarget(match.root, focused: focused) {

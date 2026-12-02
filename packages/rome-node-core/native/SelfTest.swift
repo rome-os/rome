@@ -308,7 +308,6 @@ final class SelfTest {
         var hides: [String] { calls.withLock { $0 } }
 
         func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {}
-        func activeOverlayWindowIDs() -> Set<CGWindowID> { [] }
         func hide(binding: String) { calls.withLock { $0.append(binding) } }
         func hideAll() { calls.withLock { $0.append("all") } }
     }
@@ -489,48 +488,18 @@ final class SelfTest {
                     below: [[String: Any]] = [], displays: [CGRect]? = [display],
                     refresh: ([[String: Any]]) -> [[String: Any]]? = { $0 },
                     trustedDock: ([String: Any]) -> (() -> Bool)? = verifyDock,
-                    ownOverlayIDs: () -> Set<CGWindowID> = { [] }, ownPID: pid_t = getpid(),
                     hit: (CGPoint) -> CGWindowID?) throws {
             let stack = above + [stackRow(target.id, target.pid, target.bounds)] + below
             try WindowInput.verifyStack(stack, target: target, point: point, refreshRows: { refresh(stack) },
                                         isWindowServer: { _ in false }, windowHit: hit,
-                                        trustedDock: trustedDock, displayBounds: { displays },
-                                        ownOverlayIDs: ownOverlayIDs, ownPID: ownPID)
+                                        trustedDock: trustedDock, displayBounds: { displays })
         }
 
-        let overlayID: CGWindowID = 30
-        let overlayPID: pid_t = 102
-        let ownOverlay = stackRow(overlayID, overlayPID, bounds, layer: 3)
-        let foreignOverlay = stackRow(overlayID, 103, bounds, layer: 3)
-        let unregisteredOverlay = stackRow(31, overlayPID, bounds, layer: 3)
+        let overlayRow = stackRow(30, 102, bounds)
         for location in [point, nil] as [CGPoint?] {
-            try verify([stackRow(overlayID, overlayPID, bounds)], at: location) { _ in target.id }
-            try verify([ownOverlay], at: location, ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
-            try verify([ownOverlay, dock], at: location, ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
-            try verify([dock], at: location, refresh: { [ownOverlay] + $0 },
-                       ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
-            let refreshedID: CGWindowID = 32
-            let refreshedOverlay = stackRow(refreshedID, overlayPID, bounds, layer: 3)
-            var registered: Set<CGWindowID> = [overlayID]
-            var registrations: [Set<CGWindowID>] = []
-            try verify([dock, ownOverlay], at: location, refresh: { stack in
-                registered = [refreshedID]
-                return [dock, refreshedOverlay] + stack.dropFirst(2)
-            }, ownOverlayIDs: {
-                registrations.append(registered)
-                return registered
-            }, ownPID: overlayPID) { _ in target.id }
-            try expect(registrations == [[overlayID], [refreshedID]],
-                       "each Dock scan reads the registered overlay between the Dock and the target")
-            for blocker in [foreignOverlay, unregisteredOverlay] {
-                try rejects("window_occluded") {
-                    try verify([blocker], at: location, ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
-                }
-                try rejects("window_occluded") {
-                    try verify([ownOverlay, dock], at: location, refresh: { [blocker] + $0.dropFirst() },
-                               ownOverlayIDs: { [overlayID] }, ownPID: overlayPID) { _ in target.id }
-                }
-            }
+            try verify([overlayRow], at: location) { _ in target.id }
+            try verify([overlayRow, dock], at: location) { _ in target.id }
+            try verify([dock, overlayRow], at: location) { _ in target.id }
         }
 
         for location in [point, nil] as [CGPoint?] {
@@ -731,8 +700,16 @@ final class SelfTest {
                    "mid-flight retarget begins at the visible position")
         let reduced = glide.retarget(to: destination, at: now, reduceMotion: true)
         try expect(reduced.duration == 0 && reduced.position(at: now) == destination, "reduce motion snaps to the new destination")
-        try expect(glide.retarget(to: destination, at: now, reduceMotion: false, followingDrag: true).duration == 0.04,
-                   "drag follow settles ahead of an ordinary glide")
+        let shortStep = CGPoint(x: glide.position(at: now).x + 3, y: glide.position(at: now).y)
+        let shortDrag = glide.retarget(to: shortStep, at: now, reduceMotion: false, followingDrag: true)
+        let longDrag = glide.retarget(to: destination, at: now, reduceMotion: false, followingDrag: true)
+        let farDrag = PointerMotion(from: .zero, to: CGPoint(x: 800, y: 0), at: 0,
+                                    bounds: CGRect(x: 0, y: 0, width: 1000, height: 200),
+                                    reduceMotion: false, followingDrag: true)
+        try expect(shortDrag.duration == 0.04 &&
+                   longDrag.duration > 0.15 && longDrag.duration < retargeted.duration &&
+                   farDrag.duration == 0.45,
+                   "drag follow stays snappy on short live steps and scales with distance up to 0.45s")
         let nearby = CGPoint(x: glide.to.x + 0.25, y: glide.to.y)
         let reused = glide.retarget(to: nearby, at: now, reduceMotion: false)
         try expect(reused.endsAt == glide.endsAt && reused.position(at: now) == glide.position(at: now),
@@ -1013,17 +990,18 @@ final class SelfTest {
         drag.receive(.dragStart(a, .right), at: 0, reduceMotion: false)
         drag.receive(.dragMove(b), at: 0.008, reduceMotion: false)
         drag.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
-        let frames = (1...40).map { index in
+        let frames = (1...65).map { index in
             let time = Double(index) / 60
             drag.advance(to: time, reduceMotion: false)
             return (point: drag.position(at: time), pressed: drag.pressed)
         }
         try expect(frames.contains { $0.point.x > 0 && $0.point.x < a.x && $0.pressed == nil },
                    "one-step drag glides from the current cursor to the drag start")
+        let intermediateDragFrames = frames.filter { $0.point.x > a.x && $0.point.x < b.x && $0.pressed == .right }
         try expect(frames.contains { $0.point == a && $0.pressed == .right } &&
-                   frames.contains { $0.point.x > a.x && $0.point.x < b.x && $0.pressed == .right },
-                   "one-step drag shows the pressed phase at the start and along the drag path")
-        try expect(frames.filter { $0.pressed == .right }.count >= 7 &&
+                   intermediateDragFrames.count >= 10,
+                   "one-step drag shows the pressed phase at the start and visibly travels across intermediate frames")
+        try expect(frames.filter { $0.pressed == .right }.count >= 12 &&
                    frames.contains { $0.point == b && $0.pressed == .right } &&
                    frames.last?.point == b && frames.last?.pressed == nil,
                    "one-step drag holds the press through the endpoint before releasing")
@@ -1086,6 +1064,21 @@ final class SelfTest {
         click.advance(to: afterClick, reduceMotion: false)
         try expect(click.click == nil && click.scroll?.visibleCue(at: afterClick) != nil,
                    "click expires independently of later movement and scrolling")
+
+        var multiClick = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        let multiArrival = PointerMotion(from: .zero, to: a, at: 0, bounds: bounds, reduceMotion: false, seed: 1).endsAt
+        multiClick.receive(.click(a, .left, 1), at: 0, reduceMotion: false)
+        multiClick.receive(.click(a, .left, 2), at: 0.001, reduceMotion: false)
+        multiClick.receive(.click(a, .left, 3), at: 0.002, reduceMotion: false)
+        for mid in [0.02, multiArrival / 2, multiArrival - 1.0 / 120] {
+            multiClick.advance(to: mid, reduceMotion: false)
+            try expect(multiClick.click?.visibleCue(at: mid) == nil,
+                       "multi-click ripple waits until the cursor finishes gliding to the anchor")
+        }
+        multiClick.advance(to: multiArrival, reduceMotion: false)
+        try expect(multiClick.position(at: multiArrival) == a &&
+                   multiClick.click?.visibleCue(at: multiArrival)?.kind == .press(.left, 3),
+                   "multi-click ripple plays at arrival with the final click count")
     }
 
     private func pointerDragBurst() throws {
@@ -1103,7 +1096,7 @@ final class SelfTest {
 
         var cancelled = drag
         cancelled.receive(.dragCancel(c), at: 0.035, reduceMotion: false)
-        let frames = (3...60).map { index in
+        let frames = (3...90).map { index in
             let time = Double(index) / 60
             drag.advance(to: time, reduceMotion: false)
             cancelled.advance(to: time, reduceMotion: false)
@@ -1124,7 +1117,7 @@ final class SelfTest {
             (45, .middle, CGPoint(x: 330, y: 0), CGPoint(x: 250, y: 30)),
         ]
         var queued = PointerAnimation(point: .zero, now: 0, bounds: wideBounds)
-        let burstFrames = (0...180).map { index in
+        let burstFrames = (0...220).map { index in
             let time = Double(index) / 60
             if let event = burst.first(where: { $0.frame == index }) {
                 queued.receive(.dragStart(event.start, event.button), at: time, reduceMotion: false)
@@ -1238,6 +1231,11 @@ final class SelfTest {
 
     @MainActor
     private func pointerTimerLifetime() throws {
+        for showsCursor in [true, false] {
+            let panel = VirtualPointer.panelConfigForSelfTest(showsCursor: showsCursor)
+            try expect(panel.level == .normal && panel.ignoresMouseEvents && !panel.canBecomeKey && !panel.canBecomeMain,
+                       "pointer overlay panels stay at normal window level and never steal input or focus")
+        }
         let owner = OSAllocatedUnfairLock(initialState: VirtualPointer() as VirtualPointer?)
         let timer = try require(owner.withLock { $0 }?.startTimerForSelfTest(), "active pointer timer")
         try expect(timer.isValid && timer.timeInterval > 0, "the pointer owns a live repeating timer")

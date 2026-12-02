@@ -1,22 +1,18 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import os
 
 protocol PointerOverlayControlling: AnyObject, Sendable {
     func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect)
-    func activeOverlayWindowIDs() -> Set<CGWindowID>
     func hide(binding: String)
     func hideAll()
 }
 
 private final class PointerPanel: NSPanel {
     let pointerView: PointerView
-    private let ids: OSAllocatedUnfairLock<Set<CGWindowID>>
-    private(set) var registeredID: CGWindowID?
+    private(set) var windowID: CGWindowID?
 
-    init(showsCursor: Bool, ids: OSAllocatedUnfairLock<Set<CGWindowID>>) {
-        self.ids = ids
+    init(showsCursor: Bool) {
         let frame = CGRect(origin: .zero, size: showsCursor ? PointerView.cursorSize : PointerView.effectSize)
         pointerView = PointerView(frame: frame, showsCursor: showsCursor)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -41,19 +37,15 @@ private final class PointerPanel: NSPanel {
         let origin = PointerMotion.windowOrigin(for: point, mainDisplayHeight: height,
                                                 size: frame.size, hotspot: PointerView.hotspot)
         if frame.origin != origin { setFrameOrigin(origin) }
-        guard registeredID == nil else { return }
-        // Register before ordering so a window scan can identify the panel as soon as it appears.
+        guard windowID == nil else { return }
         guard let id = CGWindowID(exactly: windowNumber), id != 0 else { return }
-        registeredID = id
-        _ = ids.withLock { $0.insert(id) }
+        windowID = id
         order(ordering, relativeTo: Int(neighbor))
     }
 
     func dismiss() {
         orderOut(nil)
         close()
-        // AppKit can invalidate windowNumber on teardown. Keep the registered ID until the panel is offscreen.
-        if let registeredID { _ = ids.withLock { $0.remove(registeredID) } }
     }
 }
 
@@ -171,18 +163,15 @@ final class VirtualPointer: PointerOverlayControlling {
     private final class Overlay {
         let target: Target
         let cursor: PointerPanel
-        let ids: OSAllocatedUnfairLock<Set<CGWindowID>>
         private var click: PointerPanel?
         private var scroll: PointerPanel?
         var animation: PointerAnimation
         var panels: [PointerPanel] { [cursor, click, scroll].compactMap { $0 } }
 
-        init(target: Target, point: CGPoint, now: TimeInterval, bounds: CGRect, seed: UInt64,
-             ids: OSAllocatedUnfairLock<Set<CGWindowID>>) {
+        init(target: Target, point: CGPoint, now: TimeInterval, bounds: CGRect, seed: UInt64) {
             self.target = target
-            self.ids = ids
             animation = PointerAnimation(point: point, now: now, bounds: bounds, seed: seed)
-            cursor = PointerPanel(showsCursor: true, ids: ids)
+            cursor = PointerPanel(showsCursor: true)
         }
 
         func update(at now: TimeInterval, mainDisplayHeight: CGFloat, reduceMotion: Bool) -> Bool {
@@ -196,11 +185,11 @@ final class VirtualPointer: PointerOverlayControlling {
 
             // Separate panels keep pulse bounds local even when the cursor is on another display.
             func updatePulse(_ pulse: PointerAnimation.Pulse?, panel: PointerPanel?) -> PointerPanel? {
-                guard let cursorID = cursor.registeredID, let pulse, let cue = pulse.visibleCue(at: now) else {
+                guard let cursorID = cursor.windowID, let pulse, let cue = pulse.visibleCue(at: now) else {
                     panel?.dismiss()
                     return nil
                 }
-                let panel = panel ?? PointerPanel(showsCursor: false, ids: ids)
+                let panel = panel ?? PointerPanel(showsCursor: false)
                 panel.pointerView.reduceMotion = reduceMotion
                 panel.pointerView.cue = cue
                 panel.place(at: pulse.point, height: mainDisplayHeight, ordering: .below, relativeTo: cursorID)
@@ -213,7 +202,7 @@ final class VirtualPointer: PointerOverlayControlling {
 
         func reorder() {
             cursor.order(.above, relativeTo: Int(target.window))
-            if let cursorID = cursor.registeredID {
+            if let cursorID = cursor.windowID {
                 click?.order(.below, relativeTo: Int(cursorID))
                 scroll?.order(.below, relativeTo: Int(cursorID))
             }
@@ -248,14 +237,11 @@ final class VirtualPointer: PointerOverlayControlling {
     }
 
     private let storage = Storage()
-    private let ids = OSAllocatedUnfairLock(initialState: Set<CGWindowID>())
 
     deinit {
         let storage = storage
         DispatchQueue.main.async { storage.tearDown() }
     }
-
-    func activeOverlayWindowIDs() -> Set<CGWindowID> { ids.withLock { $0 } }
 
     func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {
         DispatchQueue.main.async {
@@ -283,7 +269,7 @@ final class VirtualPointer: PointerOverlayControlling {
             dismiss(binding)
             guard target.isVisible(in: Windows.onScreen() ?? []) else { return }
             let seed = binding.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
-            overlay = Overlay(target: target, point: feedback.point, now: now, bounds: bounds, seed: seed, ids: ids)
+            overlay = Overlay(target: target, point: feedback.point, now: now, bounds: bounds, seed: seed)
             storage.overlays[binding] = overlay
         }
         overlay.animation.bounds = bounds
@@ -314,6 +300,14 @@ final class VirtualPointer: PointerOverlayControlling {
     func startTimerForSelfTest() -> Timer? {
         schedule(every: 60)
         return storage.timer
+    }
+
+    @MainActor
+    static func panelConfigForSelfTest(showsCursor: Bool)
+        -> (level: NSWindow.Level, ignoresMouseEvents: Bool, canBecomeKey: Bool, canBecomeMain: Bool) {
+        let panel = PointerPanel(showsCursor: showsCursor)
+        defer { panel.dismiss() }
+        return (panel.level, panel.ignoresMouseEvents, panel.canBecomeKey, panel.canBecomeMain)
     }
     #endif
 

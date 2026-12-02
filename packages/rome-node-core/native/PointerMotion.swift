@@ -115,7 +115,7 @@ struct PointerMotion {
         if reduceMotion || distance == 0 {
             directDuration = 0
         } else if followingDrag {
-            directDuration = 0.04
+            directDuration = min(0.45, max(0.04, 0.02 * sqrt(distance)))
         } else {
             directDuration = min(0.88, max(0.28, 0.20 + 0.024 * sqrt(distance)))
         }
@@ -618,7 +618,10 @@ struct PointerAnimation {
             let arrival = drag == nil ? max(now, motion.endsAt) : now
             switch feedback {
             case .click(_, let button, let count):
-                let startedAt = click?.hasEnded(at: now) == false ? now : arrival
+                let continuingMultiClick = count > 1 && click.map {
+                    $0.startedAt > now && PointerMotion.sameDestination($0.point, point)
+                } == true
+                let startedAt = continuingMultiClick ? arrival : (click?.hasEnded(at: now) == false ? now : arrival)
                 click = Pulse(point: point, startedAt: startedAt, kind: .press(button, count))
             case .scroll(_, let x, let y):
                 let startedAt = scroll?.hasEnded(at: now) == false ? now : arrival

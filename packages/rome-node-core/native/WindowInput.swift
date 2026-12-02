@@ -206,8 +206,7 @@ struct WindowInput {
                             trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches,
                             windowHit: (CGPoint) -> CGWindowID? = { _ in nil },
                             trustedDock: ([String: Any]) -> (() -> Bool)? = TrustedDockOverlay.verified,
-                            displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds,
-                            ownOverlayIDs: () -> Set<CGWindowID> = { [] }, ownPID: pid_t = getpid()) throws {
+                            displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds) throws {
         guard target.pid > 0, target.pid != getpid(), target.id != 0, target.visible else {
             throw Failure("window_unavailable")
         }
@@ -258,10 +257,9 @@ struct WindowInput {
             guard !bounds.isEmpty, point.map({ bounds.contains($0) }) ?? target.bounds.intersects(bounds) else { return nil }
             return bounds
         }
-        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?, overlayIDs: Set<CGWindowID>) -> Bool {
+        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?) -> Bool {
             // Normal windows can overlap without intercepting PID-directed events.
             if let pid, pid > 0, layer == 0 { return true }
-            if pid == ownPID, let id = windowID(row), overlayIDs.contains(id) { return true }
             if pid == target.pid, point == nil, let layer, layer < CGWindowLevelForKey(.screenSaverWindow) { return true }
             return layer == CGWindowLevelForKey(.cursorWindow) &&
                 row[kCGWindowOwnerName as String] as? String == "Window Server" && pid.map(isWindowServer) == true
@@ -271,11 +269,10 @@ struct WindowInput {
         var exemptedDocks: [CGWindowID: (pid: pid_t, bounds: CGRect, hits: [DockHit], recheck: () -> Bool)] = [:]
         var verifiedDockPIDs: [pid_t: () -> Bool] = [:]
         var acceptedOverlays: [CGWindowID: (pid: pid_t?, layer: Int32?, bounds: CGRect)] = [:]
-        let overlayIDs = ownOverlayIDs()
         for (rowIndex, row) in rows[..<index].enumerated() {
             guard let bounds = try intersectingBounds(row) else { continue }
             let pid = ownerPID(row), layer = windowLayer(row)
-            if allowsOverlap(row, pid: pid, layer: layer, overlayIDs: overlayIDs) { continue }
+            if allowsOverlap(row, pid: pid, layer: layer) { continue }
             if trustedOverlay(row) {
                 let overlap = target.bounds.intersection(bounds)
                 // Keyboard ownership is checked separately against the focused AX root.
@@ -320,7 +317,6 @@ struct WindowInput {
         guard !exemptedDocks.isEmpty else { return }
         guard let freshRows = refreshRows(), let freshTargetIndex = targetIndex(in: freshRows)
         else { throw Failure("window_occluded") }
-        let freshOverlayIDs = ownOverlayIDs()
         for (dockID, dock) in exemptedDocks {
             let matches = matchingIndices(dockID, in: freshRows)
             let dockIndex = matches.first
@@ -341,7 +337,7 @@ struct WindowInput {
             guard let bounds = try intersectingBounds(row) else { continue }
             let id = windowID(row), pid = ownerPID(row), layer = windowLayer(row)
             if let id, exemptedDocks[id] != nil { continue }
-            if allowsOverlap(row, pid: pid, layer: layer, overlayIDs: freshOverlayIDs) { continue }
+            if allowsOverlap(row, pid: pid, layer: layer) { continue }
             if let id, let accepted = acceptedOverlays[id], accepted.pid == pid, accepted.layer == layer,
                accepted.bounds == bounds, matchingIndices(id, in: freshRows).count == 1, trustedOverlay(row) {
                 continue
