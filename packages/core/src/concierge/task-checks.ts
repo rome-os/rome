@@ -1,9 +1,10 @@
-// The checks the Concierge scheduled with `defer`: wake-ups of its chats,
-// some for a task. A task's repeating schedule counts too: its next run is a
-// check. A task with a pending check is "later" until it is due, stopping or
-// archiving the task cancels its checks and its schedule, and a chat shows the
-// checks pending in it, each of which its owner can cancel. Cancelling a
-// schedule's check skips that one run.
+// The checks scheduled with `defer`: wake-ups of the Concierge's chats, some
+// for a task, and the ones a task chat scheduled for itself. A task's
+// repeating schedule counts too: its next run is a check. A task with a
+// pending check is "later" until it is due, stopping or archiving the task
+// cancels its checks and its schedule, and a chat shows the checks pending in
+// it, each of which its owner can cancel. Cancelling a schedule's check skips
+// that one run.
 
 import { RESUME_SESSION_ACTION } from "../routines/defer.js";
 import type { RoutineEngine } from "../routines/engine.js";
@@ -33,15 +34,29 @@ export interface PendingCheck {
 }
 
 /**
+ * A pending check as this module reads it: the chat it wakes, whose chat
+ * scheduled it, and the task it counts for, which `taskId` leaves null when
+ * the Concierge named none.
+ */
+type Pending = PendingCheck & { chatId: string; owner: string; forTask: string | null };
+
+/**
+ * The task a `defer` wake-up is for: the one the Concierge named, else the
+ * chat it wakes. A task chat's own wake-up names no task, and the task's id
+ * is its chat's. Any other chat's id is no task's, and a task is only ever
+ * looked up by its id.
+ */
+function taskOfWakeUp(args: Record<string, unknown> | null | undefined): string | null {
+  if (typeof args?.chatId === "string") return args.chatId;
+  return typeof args?.threadId === "string" ? args.threadId : null;
+}
+
+/**
  * A pending wake-up of a chat, or null for a routine that is none. A timed
  * one whose time passed is pending no more, unless `overdue` asks for it too,
  * as cancelling does: one still enabled fires as soon as Rome starts.
  */
-function pendingCheckOf(
-  routine: Routine,
-  now: number,
-  overdue = false,
-): (PendingCheck & { chatId: string; owner: string }) | null {
+function pendingCheckOf(routine: Routine, now: number, overdue = false): Pending | null {
   if (!routine.enabled || routine.actionName !== RESUME_SESSION_ACTION) return null;
   const args = (routine.args ?? {}) as Record<string, unknown>;
   if (args.channel !== "webchat" || typeof args.threadId !== "string") return null;
@@ -63,6 +78,7 @@ function pendingCheckOf(
     at,
     waitingFor: typeof args.waitingFor === "string" ? args.waitingFor : null,
     taskId: typeof args.chatId === "string" ? args.chatId : null,
+    forTask: taskOfWakeUp(args),
     createdAt: routine.createdAt.getTime(),
     chatId: args.threadId,
     // Whose chat scheduled it, as `defer` recorded it.
@@ -84,7 +100,7 @@ function scheduledRunOf(
   routine: Routine,
   at: number | null,
   place: TaskPlace | null,
-): (PendingCheck & { chatId: string; owner: string }) | null {
+): Pending | null {
   const taskId = (routine.args as Record<string, unknown> | null)?.chatId;
   if (typeof taskId !== "string" || !place || at === null) return null;
   return {
@@ -93,6 +109,7 @@ function scheduledRunOf(
     at,
     waitingFor: null,
     taskId,
+    forTask: taskId,
     recurring: true,
     createdAt: routine.createdAt.getTime(),
     chatId: place.chatId,
@@ -131,11 +148,9 @@ export class TaskChecks {
     return this.routines;
   }
 
-  private async pending(
-    overdue = false,
-  ): Promise<Array<PendingCheck & { chatId: string; owner: string }>> {
+  private async pending(overdue = false): Promise<Pending[]> {
     const now = this.now();
-    const checks: Array<PendingCheck & { chatId: string; owner: string }> = [];
+    const checks: Pending[] = [];
     for (const routine of await this.readRoutines()) {
       if (routine.actionName === CONCIERGE_TASK_RUN_ACTION) {
         if (!routine.enabled) continue;
@@ -160,8 +175,8 @@ export class TaskChecks {
   guardFires(ended: (taskId: string) => Promise<boolean>): () => void {
     this.deps.routineEngine.setFireGate(async (routine) => {
       if (routine.actionName !== RESUME_SESSION_ACTION) return true;
-      const taskId = (routine.args as Record<string, unknown> | null)?.chatId;
-      if (typeof taskId !== "string" || !(await ended(taskId))) return true;
+      const taskId = taskOfWakeUp(routine.args as Record<string, unknown> | null);
+      if (taskId === null || !(await ended(taskId))) return true;
       await this.remove(routine.id);
       return false;
     });
@@ -174,8 +189,8 @@ export class TaskChecks {
     const later = new Map<string, number>();
     if (wanted.size === 0) return later;
     for (const check of await this.pending()) {
-      if (!check.taskId || !wanted.has(check.taskId)) continue;
-      later.set(check.taskId, Math.min(check.at, later.get(check.taskId) ?? check.at));
+      if (!check.forTask || !wanted.has(check.forTask)) continue;
+      later.set(check.forTask, Math.min(check.at, later.get(check.forTask) ?? check.at));
     }
     return later;
   }
@@ -191,7 +206,11 @@ export class TaskChecks {
     return recurring;
   }
 
-  /** How many checks were scheduled for each task, fired ones included. */
+  /**
+   * How many checks the Concierge scheduled for each task, fired ones
+   * included. A task chat polling its own work is not the Concierge putting
+   * it off.
+   */
   async timesScheduled(taskIds: readonly string[]): Promise<Map<string, number>> {
     const wanted = new Set(taskIds);
     const counts = new Map<string, number>();
@@ -208,7 +227,7 @@ export class TaskChecks {
   async pendingTaskIds(): Promise<string[]> {
     return [
       ...new Set(
-        (await this.pending(true)).flatMap((check) => (check.taskId ? [check.taskId] : [])),
+        (await this.pending(true)).flatMap((check) => (check.forTask ? [check.forTask] : [])),
       ),
     ];
   }
@@ -218,7 +237,7 @@ export class TaskChecks {
     return (await this.pending())
       .filter((check) => check.chatId === chatId)
       .sort((a, b) => a.at - b.at)
-      .map(({ chatId: _chat, owner: _owner, ...check }) => check);
+      .map(({ chatId: _chat, owner: _owner, forTask: _task, ...check }) => check);
   }
 
   /** A chat's pending checks as the API sends them: no time for a wait with none. */
@@ -254,7 +273,7 @@ export class TaskChecks {
   async cancelFor(taskId: string, owner: string): Promise<number> {
     // One whose time passed is cancelled too: still enabled, it would fire.
     const checks = (await this.pending(true)).filter(
-      (check) => check.taskId === taskId && check.owner === owner,
+      (check) => check.forTask === taskId && check.owner === owner,
     );
     for (const check of checks) {
       if (check.recurring && this.deps.schedules) {
@@ -285,8 +304,8 @@ export class TaskChecks {
     const read = async () => {
       const now = new Map<string, number>();
       for (const check of await this.pending()) {
-        if (check.taskId)
-          now.set(check.taskId, Math.min(check.at, now.get(check.taskId) ?? check.at));
+        if (check.forTask)
+          now.set(check.forTask, Math.min(check.at, now.get(check.forTask) ?? check.at));
       }
       for (const taskId of new Set([...known.keys(), ...now.keys()])) {
         if (known.get(taskId) !== now.get(taskId)) changed(taskId);

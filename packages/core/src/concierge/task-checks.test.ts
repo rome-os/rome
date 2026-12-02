@@ -150,6 +150,22 @@ describe("TaskChecks", () => {
     expect(await gate!(await routine(plain))).toBe(true);
   });
 
+  it("reads a task chat's own wake-up as its task's check, to be later, cancelled and turned down", async () => {
+    // A task chat's `defer` names no task: its chat is the task.
+    const own = await timed("task-1", NOW + HOUR);
+    const stopped = await timed("task-2", NOW + HOUR);
+    expect(await checks.laterOf(["task-1"])).toEqual(new Map([["task-1", NOW + HOUR]]));
+    // The chat's checks still say no task was named.
+    expect((await checks.inChat("task-1"))[0]).toMatchObject({ id: own, taskId: null });
+    // The digest's "checked three times" counts only the Concierge's checks.
+    expect(await checks.timesScheduled(["task-1"])).toEqual(new Map());
+    expect(await checks.cancelFor("task-1", "guardian")).toBe(1);
+    expect(deactivated).toEqual([own]);
+    checks.guardFires(async (taskId) => taskId === "task-2");
+    expect(await gate!((await routines.findById(stopped)) as unknown as Routine)).toBe(false);
+    expect(deactivated).toEqual([own, stopped]);
+  });
+
   it("counts an event wait from before deadlines as pending, with no time", async () => {
     const old = await routines.create({
       name: "old wait",
