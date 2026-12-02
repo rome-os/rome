@@ -79,7 +79,6 @@ export {
   currentMessageSection,
   replyContextLine,
   replyContextSection,
-  withReplyContext,
 } from "./domain/reply-context.js";
 export type {
   ReportedAgent,

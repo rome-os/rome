@@ -222,23 +222,29 @@ export interface CommentRequest {
   quotes: { messageId: string; quote: string }[];
 }
 
-/** The letters and digits of `text`, once Markdown's list markers and link
- * targets are gone: the reading text a selection of rendered Markdown and
- * its source have in common. */
-function readingLetters(text: string): string {
+const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** `text` without whitespace and Markdown's syntax: emphasis and code marks,
+ * heading, quote and table marks, escapes, list markers and link targets. What
+ * is left is the reading text a selection of rendered Markdown and its source
+ * have in common, punctuation and case included. */
+function readingText(text: string): string {
   return text
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
-    .replace(/^\s{0,3}(?:\d{1,9}[.)]\s+)/gm, "")
-    .replace(/[^\p{L}\p{N}]+/gu, "")
-    .toLowerCase();
+    .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+/gm, "")
+    .replace(/[\s*_~`#>|\\]+/g, "");
 }
 
 /** Whether `quote`, text selected in a rendered message, is part of `source`,
- * the message's Markdown. Formatting, punctuation and spacing are ignored, so
- * a selection across bold text, links or list items matches. */
+ * the message's Markdown: as it is once whitespace is collapsed, or once
+ * whitespace and Markdown's syntax are gone, so a selection across bold text,
+ * links or list items matches while its words, numbers and punctuation must. */
 export function quoteIsPartOf(source: string, quote: string): boolean {
-  const letters = readingLetters(quote);
-  return letters.length > 0 && readingLetters(source).includes(letters);
+  const exact = collapse(quote);
+  if (!exact) return false;
+  if (collapse(source).includes(exact)) return true;
+  const read = readingText(quote);
+  return read.length > 0 && readingText(source).includes(read);
 }
 
 /** Host-written notice of the Concierge chat's subscription quota failover. */

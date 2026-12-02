@@ -10892,7 +10892,8 @@ describe("Webchat API", () => {
         });
 
         expect(res.status).toBe(200);
-        expect((await lastUser())[0]).toMatchObject({ type: "comment", note: "why?" });
+        // It says nothing of its own, so it stores no text.
+        expect(await lastUser()).toMatchObject([{ type: "comment", note: "why?" }]);
       });
 
       it("rejects a comment whose quote is not in its message, and sends nothing", async () => {
