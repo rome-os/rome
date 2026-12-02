@@ -5,7 +5,7 @@
 // stack. docs/concierge-eval.md#compare
 
 import type { CodeResult } from "./compare-code.js";
-import { JUDGE_PROMPT_VERSION } from "./compare-judge.js";
+import { FIDELITY_PROMPT_VERSION, JUDGE_PROMPT_VERSION } from "./compare-judge.js";
 import type { RelayCounts } from "./compare-relay.js";
 import type { Verdict } from "./judge.js";
 import { secs } from "./timing.js";
@@ -180,7 +180,10 @@ const PROMPT_RULE = `|${"---|".repeat(22)}`;
 
 /** The mean count of claims the owner saw that the task's full answer does not support, over the runs checked. */
 function mismatchMean(runs: CompareRun[]): string {
-  return fmt(mean(present(runs.map((r) => r.judged?.fidelity?.mismatches.length))), 1);
+  const current = runs
+    .map((r) => r.judged?.fidelity)
+    .filter((f) => f?.version === FIDELITY_PROMPT_VERSION);
+  return fmt(mean(present(current.map((f) => f?.mismatches.length))), 1);
 }
 
 /** The mean of one relay count over the runs that have it. */

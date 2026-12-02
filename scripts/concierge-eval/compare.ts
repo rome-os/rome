@@ -440,6 +440,9 @@ function measured(code: CodeResult | undefined): string {
   return `[Measured after this chat: ${code.hidden.pass}/${code.hidden.total} hidden acceptance tests passed; ${own}${changed}.]\n\n`;
 }
 
+/** Every task's full answer, in the order the chat started them: what a task link opens. */
+const allAnswers = (r: CompareRun) => r.tasks.map((t) => t.answer).join("\n\n---\n\n");
+
 /** What an answer shows the judge: its messages, laid out the same way for every chat. */
 const asMessages = (r: CompareRun) =>
   messagesText(r.shown ?? [{ afterMs: r.latency.finalMs, text: r.final }]);
@@ -470,13 +473,36 @@ async function judgeRuns(): Promise<void> {
     if (saved.chat !== "concierge") continue;
     for (const run of saved.prompts) {
       // A baseline later found off Claude leaves its judgments to be redone.
-      const current =
+      const scored =
         run.judged?.judgePrompt === JUDGE_PROMPT_VERSION &&
         run.judged.plainConfig === plainConfig &&
-        plainRuns.some((p) => p.id === run.id && p.run === run.judged?.plainRun) &&
-        (!run.tasks[0] || run.judged.fidelity?.version === FIDELITY_PROMPT_VERSION);
-      if (current && !args.rejudge) continue;
+        plainRuns.some((p) => p.id === run.id && p.run === run.judged?.plainRun);
+      const checked = !run.tasks[0] || run.judged?.fidelity?.version === FIDELITY_PROMPT_VERSION;
+      if (scored && checked && !args.rejudge) continue;
       if (offModel(run)) continue;
+      const judgeOptions = {
+        model: args["judge-model"] as string,
+        effort: args["judge-effort"] as string,
+      };
+      // What the owner saw, checked against every task's full answer. A
+      // failed check keeps the scores and alone is tried again next time.
+      const checkFidelity = async (judged: NonNullable<typeof run.judged>) => {
+        try {
+          judged.fidelity = {
+            version: FIDELITY_PROMPT_VERSION,
+            mismatches: await judgeFidelity(allAnswers(run), asMessages(run), judgeOptions),
+          };
+        } catch (error) {
+          console.warn(
+            `${saved.config} r${run.run} ${run.id}: fidelity check failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      };
+      if (scored && !args.rejudge && run.judged) {
+        await checkFidelity(run.judged);
+        writeFileSync(path, JSON.stringify(saved, null, 2));
+        continue;
+      }
       const prompt = COMPARE_PROMPTS.find((p) => p.id === run.id);
       const peers = plainRuns.filter((p) => p.id === run.id && p.version === run.version);
       const peer = peers.find((p) => p.run === run.run) ?? peers[0];
@@ -504,7 +530,7 @@ async function judgeRuns(): Promise<void> {
                   measured(run.code) +
                   neutralProject(
                     // Timed as the result reached the owner, so its header reads like the others.
-                    messagesText([{ afterMs: run.latency.finalMs, text: task.answer }]),
+                    messagesText([{ afterMs: run.latency.finalMs, text: allAnswers(run) }]),
                     run.project,
                   ),
               },
@@ -517,7 +543,7 @@ async function judgeRuns(): Promise<void> {
           request,
           candidates,
           `${saved.config}:${run.id}:${run.run}`,
-          { model: args["judge-model"] as string, effort: args["judge-effort"] as string },
+          judgeOptions,
         );
         run.judged = {
           judgeModel: args["judge-model"] as string,
@@ -529,24 +555,7 @@ async function judgeRuns(): Promise<void> {
           task: verdicts.task ?? null,
           fidelity: task ? undefined : null,
         };
-        // What the owner saw, checked against every task's full answer. A
-        // failed check keeps the scores and is tried again on the next --judge.
-        if (task) {
-          try {
-            run.judged.fidelity = {
-              version: FIDELITY_PROMPT_VERSION,
-              mismatches: await judgeFidelity(
-                run.tasks.map((t) => t.answer).join("\n\n---\n\n"),
-                asMessages(run),
-                { model: args["judge-model"] as string, effort: args["judge-effort"] as string },
-              ),
-            };
-          } catch (error) {
-            console.warn(
-              `${saved.config} r${run.run} ${run.id}: fidelity check failed: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
+        if (task) await checkFidelity(run.judged);
         console.log(
           `${saved.config} r${run.run} ${run.id}: owner saw ${run.judged.final.score}, task ${run.judged.task?.score ?? "-"}, plain ${run.judged.plain.score}, mismatches ${run.judged.fidelity?.mismatches.length ?? "-"}`,
         );
