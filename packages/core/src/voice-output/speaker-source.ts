@@ -35,8 +35,9 @@ type SpeakerOpenOutcome =
 
 /** How a session speaks, in place of the credential's voice and the provider's pace. */
 export interface SpeakingChoice {
-  voice?: string;
-  speed?: number;
+  /** A voice and a speed, or readers asked as each sentence starts, so a change mid-session applies to the next one. */
+  voice?: string | (() => string | undefined);
+  speed?: number | (() => number | undefined);
 }
 
 export interface SpeakerSource {
@@ -70,6 +71,7 @@ async function openOnCredential(
   choice: SpeakingChoice = {},
 ): Promise<SpeakerOpenOutcome> {
   const outcome = await credentials.get();
+  const voice = choice.voice;
   switch (outcome.kind) {
     case "not-configured":
       return { ok: false, reason: "not-configured" };
@@ -88,7 +90,8 @@ async function openOnCredential(
           token: granted.token,
           url: granted.url,
           model: granted.model,
-          voice: choice.voice ?? granted.voice,
+          voice:
+            typeof voice === "function" ? () => voice() ?? granted.voice : (voice ?? granted.voice),
           speed: choice.speed,
         });
         if (!speaker) {

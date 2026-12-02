@@ -8,8 +8,8 @@ export function speakerFor(
     token: string;
     url?: string;
     model?: string;
-    voice?: string;
-    speed?: number;
+    voice?: string | (() => string | undefined);
+    speed?: number | (() => number | undefined);
   },
 ): Speaker | null {
   switch (provider.toLowerCase()) {

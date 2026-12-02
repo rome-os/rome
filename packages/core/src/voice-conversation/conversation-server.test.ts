@@ -7,7 +7,8 @@ import { currentSessionActor, type SessionActor } from "../access/session-actor.
 import type { DrizzleDb } from "../db/index.js";
 import type { Transcriber, TranscriptionListener } from "../voice-input/transcriber.js";
 import type { SpeakerListener } from "../voice-output/speaker.js";
-import type { SpeakerSource } from "../voice-output/speaker-source.js";
+import type { SpeakerSource, SpeakingChoice } from "../voice-output/speaker-source.js";
+import { createSpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { ReplyTurn } from "./conversation.js";
 import {
   attachVoiceConversationServer,
@@ -80,7 +81,7 @@ function standInTranscriber() {
 /** A speaker that speaks each sentence as 100 ms of silence at once. */
 function standInSpeaker(outcome: "ok" | "not-configured" = "ok") {
   const said: string[] = [];
-  const choices: unknown[] = [];
+  const choices: (SpeakingChoice | undefined)[] = [];
   let closed = false;
   const source: SpeakerSource = {
     async open(listener: SpeakerListener, choice) {
@@ -106,7 +107,13 @@ function standInSpeaker(outcome: "ok" | "not-configured" = "ok") {
       };
     },
   };
-  return { source, said, choices, closed: () => closed };
+  // What each session would speak in now, as its provider asks before a sentence.
+  const speaksIn = () =>
+    choices.map((choice) => ({
+      voice: typeof choice?.voice === "function" ? choice.voice() : choice?.voice,
+      speed: typeof choice?.speed === "function" ? choice.speed() : choice?.speed,
+    }));
+  return { source, said, choices, speaksIn, closed: () => closed };
 }
 
 const replyOf = (text: string): ReplyTurn => ({
@@ -153,6 +160,7 @@ describe("voice conversation socket", () => {
     const inputIds: string[] = [];
     const guardian: SessionActor = { kind: "guardian", userId: "seat", via: "cookie" };
     const usage: { status: string; seconds: number }[] = [];
+    const speakingChanges = createSpeakingChanges();
     const { client, messages, audio, closed } = await connect(
       {
         listening: {
@@ -163,6 +171,7 @@ describe("voice conversation socket", () => {
         },
         speaker: mouth.source,
         speaking: async () => ({ voice: "Reid", speed: 1.2 }),
+        speakingChanges,
         canTalkIn: async () => true,
         send: async (chatId, text, inputId) => {
           inputIds.push(inputId);
@@ -192,7 +201,10 @@ describe("voice conversation socket", () => {
     expect(sent).toEqual([{ chatId: "chat-1", text: "合并了吗？", actor: guardian }]);
     expect(mouth.said).toEqual(["好的，已经合并了。"]);
     // It speaks in the voice and at the speed picked in Settings.
-    expect(mouth.choices).toEqual([{ voice: "Reid", speed: 1.2 }]);
+    expect(mouth.speaksIn()).toEqual([{ voice: "Reid", speed: 1.2 }]);
+    // A voice or speed picked during the call, such as by voice, applies from the next sentence.
+    speakingChanges.publish({ voice: "Grace", speed: 0.9 });
+    expect(mouth.speaksIn()).toEqual([{ voice: "Grace", speed: 0.9 }]);
     expect(audio).toEqual([4800]);
     // The turn names the message it was sent as.
     expect(messages).toContainEqual({ type: "turn", text: "合并了吗？", inputId: inputIds[0] });
@@ -203,6 +215,9 @@ describe("voice conversation socket", () => {
     expect(messages.at(-1)).toEqual({ type: "ended" });
     expect(ear.aborted()).toBe(true);
     expect(mouth.closed()).toBe(true);
+    // An ended call stops following the picks.
+    speakingChanges.publish({ voice: "Adrian", speed: 1.3 });
+    expect(mouth.speaksIn()).toEqual([{ voice: "Grace", speed: 0.9 }]);
     expect(usage).toEqual([
       expect.objectContaining({ sessionId: "session-1", status: "ended", seconds: 0 }),
     ]);
