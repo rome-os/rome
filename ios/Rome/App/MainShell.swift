@@ -99,6 +99,7 @@ struct MainShell: View {
     @State private var pagePreview: URL?
     @State private var appPreview: InstalledApp?
     @State private var connectPreview: String?
+    @State private var folderPickerPreview: [FolderPickerRoute]?
     @State private var loginPreview: AIAccount?
     #endif
 
@@ -199,6 +200,8 @@ struct MainShell: View {
                 connectPreview = id
             case .aiLoginSheet(let account):
                 loginPreview = account
+            case .folderPicker(let routes):
+                folderPickerPreview = routes
             case .composerPhotos, .appIdeas, nil: break
             }
         }
@@ -350,6 +353,16 @@ struct MainShell: View {
                         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous))
                 }
                 .ignoresSafeArea(edges: .bottom)
+            }
+            if let folderPickerPreview {
+                // A large sheet's frame: the page shows a strip above it.
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.4).ignoresSafeArea()
+                    WorkingFolderPicker(backend: workspace.backend, initialRoutes: folderPickerPreview) { _ in }
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous))
+                        .padding(.top, 12)
+                }
+                .id(folderPickerPreview)
             }
         }
         #endif

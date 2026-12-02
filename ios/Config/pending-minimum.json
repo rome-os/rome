@@ -11,6 +11,12 @@
       "reason": "Comments on selected text are sent with a message, and a message of comments alone needs no text.",
       "pr": 2979,
       "server": "#2950"
+    },
+    {
+      "tier": "background",
+      "reason": "The working folder picker creates folders on a computer and asks for hidden entries marked, so search finds them.",
+      "pr": 2982,
+      "server": "#2981"
     }
   ]
 }
