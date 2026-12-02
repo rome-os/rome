@@ -81,6 +81,11 @@ final class VoiceInputService {
         if offered { defaults.set(true, forKey: conversationAvailableKey) } else { defaults.removeObject(forKey: conversationAvailableKey) }
     }
 
+    #if DEBUG
+    /// Snapshots: Settings as on an instance that offers a voice conversation.
+    func debugOfferConversation(_ offered: Bool = true) { conversationAvailable = offered }
+    #endif
+
     func socketRequest() -> URLRequest? { backend.voiceInputSocket() }
     func conversationSocketRequest() -> URLRequest? { backend.voiceConversationSocket() }
 

@@ -26,6 +26,45 @@ final class FakeBackend: RomeBackend {
     /// Set, every message read fails with it.
     var messagesError: APIError?
 
+    /// The voice conversation's voice and speed, as saved; a set error fails the save.
+    var speaking = VoiceSpeaking.standard
+    var speakingSaveError: APIError?
+    var savedSpeaking: [VoiceSpeaking] = []
+    /// A sample's WAV; nil fails it.
+    var sample: Data?
+    var sampleAsks: [(VoiceSpeaking, String)] = []
+
+    func voiceSpeaking() async throws -> VoiceSpeaking { speaking }
+
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking {
+        if let speakingSaveError { throw speakingSaveError }
+        savedSpeaking.append(speaking)
+        self.speaking = speaking
+        return speaking
+    }
+
+    func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data {
+        sampleAsks.append((speaking, language))
+        guard let sample else { throw APIError.server(status: 502, message: "The voice could not be played") }
+        return sample
+    }
+
+    /// The routines `GET /routines` answers; nil fails the read.
+    var routineList: [RoutineRef]?
+    /// What `POST /routines` answers, and the bodies it was sent.
+    var createReply: Result<RoutineRef, APIError> = .failure(.notFound)
+    var created: [JSONValue] = []
+
+    func routines() async throws -> [RoutineRef] {
+        guard let routineList else { throw APIError.notFound }
+        return routineList
+    }
+
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef {
+        created.append(body)
+        return try createReply.get()
+    }
+
     /// Set, the page each read answers, by the cursor it passes (nil for the
     /// newest), as the server hands them out; a page missing fails.
     var servedPages: [String?: MessagePage] = [:]

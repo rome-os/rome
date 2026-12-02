@@ -196,7 +196,12 @@ struct ApprovalCardView: View {
     var settled = false
     /// How it ended, in the line above a settled card's title.
     var settledLabel: String? = nil
+    /// The chat the card is in, which a vault request opens on the dashboard.
+    var chatId: String? = nil
     let onResolve: (Bool) -> Void
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.openInstancePage) private var openInstancePage
 
     private var title: String { part.title.flatMap { $0.isEmpty ? nil : $0 } ?? displayActionName(part.actionName) }
 
@@ -330,6 +335,9 @@ struct ApprovalCardView: View {
             }
             if settled {
                 EmptyView()
+            } else if canResolve, part.needsPIN {
+                // The PIN goes to the dashboard only: buttons here would fail.
+                pinOnTheWeb
             } else if canResolve {
                 // Sized to their words at the card's foot: Approve the one
                 // accent button, Reject a quiet one beside it.
@@ -381,6 +389,30 @@ struct ApprovalCardView: View {
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.bigCardRadius, style: .continuous))
         .hairline(radius: Metrics.bigCardRadius)
         .padding(.top, 4)
+    }
+
+    /// A vault request's foot: why it is approved on the dashboard, and the
+    /// way there, to this chat, where the card takes the PIN.
+    private var pinOnTheWeb: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("This needs your vault PIN. Approve it on the web.")
+                .romeFont(14)
+                .foregroundStyle(Palette.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Open") {
+                if let origin = model.webURL {
+                    openInstancePage(InstancePages.chat(origin: origin, sessionId: chatId, mainChatServerID: model.workspace?.mainChatServerID))
+                }
+            }
+            .romeFont(CardScale.actionFont, .medium)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(minHeight: CardScale.actionHeight)
+            .background(Palette.primary, in: Capsule())
+            .buttonStyle(PressScaleStyle(scale: 0.97))
+            .accessibilityIdentifier("approval-open-on-web")
+        }
     }
 
     private func resolvedLine(success: Bool, label: LocalizedStringKey) -> some View {

@@ -18,12 +18,62 @@ import Testing
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"error","reason":"chat-refused"}"#.utf8)) == .error(.chatRefused))
     }
 
-    @Test func theWordsAndCaptionsAreLeftToTheChat() {
-        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"heard","settled":"a","pending":"b"}"#.utf8)) == nil)
+    /// The guardian's words, settled and pending as one, and the message
+    /// Rome sent the turn as. Rome's own captions are left out.
+    @Test func readsTheWordsHeardAndTheTurnSent() {
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"heard","settled":"Book a ","pending":"table"}"#.utf8)) == .heard("Book a table"))
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"heard","settled":"","pending":""}"#.utf8)) == .heard(""))
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"turn","text":"Book a table","inputId":"in-1"}"#.utf8)) == .turn(text: "Book a table", inputId: "in-1"))
+        // An instance before `inputId` names no message to show.
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"turn","text":"a"}"#.utf8)) == nil)
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"caption","text":"a"}"#.utf8)) == nil)
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"something-new"}"#.utf8)) == nil)
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"state","state":"dreaming"}"#.utf8)) == nil)
+    }
+
+    /// While Rome speaks, what is heard may be its own voice: the chat shows
+    /// none of it until Rome stops.
+    @Test func theWordsHeardWaitWhileRomeSpeaks() {
+        let words = WordsSink()
+        let controller = VoiceConversationController()
+        controller.words = words
+        controller.heardSoFar("Book a")
+        #expect(words.heard.last == "Book a")
+        controller.changed(.speaking)
+        controller.heardSoFar("Book a table")
+        #expect(words.heard.last == "")
+        controller.changed(.listening)
+        #expect(words.heard.last == "Book a table")
+    }
+
+    /// The words grow in one faint row at the end of the chat, then become
+    /// the message Rome sent, which the stored copy replaces by its id.
+    @Test func theChatShowsTheWordsThenTheSentTurn() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
+        store.voiceHeard("Book a")
+        store.voiceHeard("Book a table ")
+        #expect(store.pending.map(\.id) == [TranscriptStore.heardID])
+        #expect(store.pending.first?.text == "Book a table" && store.pending.first?.state == .heard)
+        store.voiceTurnSent("Book a table", inputId: "in-1")
+        #expect(store.pending.map(\.id) == ["in-1"])
+        #expect(store.pending.first?.state == .sent)
+        // Nothing heard: no row.
+        store.voiceHeard("  ")
+        #expect(store.pending.map(\.id) == ["in-1"])
+        // The stored message takes its place.
+        backend.stored = [ChatMessage(id: "in-1", sessionId: "s", role: "user", content: #"[{"type":"text","content":"Book a table"}]"#, createdAt: RomeDate.string(.now))]
+        await store.reload()
+        #expect(store.pending.isEmpty)
+    }
+
+    /// A chat that refused the turn stored nothing: the row that showed it sent goes.
+    @Test func aRefusedTurnLeavesNoMessage() {
+        let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: FakeBackend())
+        store.voiceTurnSent("Book a table", inputId: "in-1")
+        store.voiceHeard("and a taxi")
+        store.voiceTurnsRefused()
+        #expect(store.pending.map(\.id) == [TranscriptStore.heardID])
     }
 
     @Test func aReasonFromANewerInstanceStillEndsTheConversation() {
@@ -575,4 +625,100 @@ private final class FakePresence: VoiceConversationPresence {
     func show() { shown += 1 }
     func setMuted(_ muted: Bool) { mutes.append(muted) }
     func hide() { hidden += 1 }
+}
+
+/// Records what a voice conversation hands its chat.
+@MainActor
+private final class WordsSink: VoiceConversationWords {
+    var heard: [String] = []
+    var sent: [(text: String, inputId: String)] = []
+    var refused = 0
+    func voiceHeard(_ words: String) { heard.append(words) }
+    func voiceTurnSent(_ text: String, inputId: String) { sent.append((text, inputId)) }
+    func voiceTurnsRefused() { refused += 1 }
+}
+
+/// Settings' voice and speed of a voice conversation, and their sample (#2694).
+@MainActor
+@Suite struct ConversationVoiceTests {
+    private final class StubPlayer: VoiceSamplePlaying {
+        var played: [Data] = []
+        var done: (@MainActor (Bool) -> Void)?
+        var stops = 0
+        func play(_ wav: Data, done: @escaping @MainActor (Bool) -> Void) -> Bool {
+            played.append(wav)
+            self.done = done
+            return true
+        }
+        func stop() { stops += 1 }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func pickingAVoiceSavesItAndPlaysItsSample() async {
+        let backend = FakeBackend()
+        backend.sample = Data("wav".utf8)
+        let player = StubPlayer()
+        let model = ConversationVoiceModel(backend: backend, player: player, language: "zh")
+        await model.load()
+        #expect(model.speaking == .standard)
+        await model.pick(voice: "Reid")
+        #expect(backend.savedSpeaking == [VoiceSpeaking(voice: "Reid", speed: 1)])
+        await waitUntil { !player.played.isEmpty }
+        #expect(backend.sampleAsks.first?.1 == "zh")
+        #expect(model.samplePlaying)
+        // Heard in full, it plays again without asking the provider.
+        player.done?(true)
+        #expect(!model.samplePlaying)
+        model.toggleSample()
+        #expect(player.played.count == 2 && backend.sampleAsks.count == 1)
+        // The same pick again changes nothing.
+        await model.pick(voice: "Reid")
+        #expect(backend.savedSpeaking.count == 1)
+    }
+
+    @Test func aSpeedIsSavedAsTheWebSavesIt() async {
+        let backend = FakeBackend()
+        let model = ConversationVoiceModel(backend: backend, player: StubPlayer())
+        await model.load()
+        await model.pick(speed: 1.2)
+        #expect(backend.savedSpeaking == [VoiceSpeaking(voice: "Iris", speed: 1.2)])
+        #expect(VoiceSpeaking(voice: "Iris", speed: 1.2).json == .object(["voice": .string("Iris"), "speed": .number(1.2)]))
+        #expect(VoiceSpeaking.speeds.map(VoiceSpeaking.speedText) == ["0.9×", "1×", "1.1×", "1.2×", "1.3×"])
+        #expect(VoiceSpeaking.voices.allSatisfy { !VoiceSpeaking.describe($0).isEmpty })
+    }
+
+    @Test func aFailedSaveKeepsThePickBeforeAndSaysSo() async {
+        let backend = FakeBackend()
+        backend.speakingSaveError = .server(status: 400, message: "Pick a listed voice")
+        let model = ConversationVoiceModel(backend: backend, player: StubPlayer())
+        await model.load()
+        await model.pick(voice: "Nina")
+        #expect(model.speaking == .standard)
+        #expect(model.failed && model.status == "Failed to load voice conversation settings")
+    }
+
+    @Test func aSampleThatCannotPlaySaysSo() async {
+        let backend = FakeBackend()
+        let model = ConversationVoiceModel(backend: backend, player: StubPlayer())
+        await model.load()
+        model.toggleSample()
+        #expect(model.sampleLoading)
+        await waitUntil { !model.sampleLoading }
+        #expect(model.sampleFailed && model.status == "This voice couldn't play. Try again.")
+    }
+
+    /// A streamed WAV leaves its sizes unknown; the player gets them filled in.
+    @Test func aStreamedSampleGetsItsSizes() {
+        var wav = Data("RIFF".utf8) + Data([0xFF, 0xFF, 0xFF, 0xFF]) + Data("WAVEfmt ".utf8)
+        wav += Data(count: 20)
+        wav += Data("data".utf8) + Data([0xFF, 0xFF, 0xFF, 0xFF]) + Data(count: 100)
+        let sized = WAVSamplePlayer.sized(wav)
+        #expect(sized.count == 144)
+        #expect(Array(sized[4..<8]) == [136, 0, 0, 0])
+        #expect(Array(sized[40..<44]) == [100, 0, 0, 0])
+        #expect(WAVSamplePlayer.sized(Data("nope".utf8)) == Data("nope".utf8))
+    }
 }

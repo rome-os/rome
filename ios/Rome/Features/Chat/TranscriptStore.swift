@@ -1290,6 +1290,41 @@ final class TranscriptStore {
         await task.value
     }
 
+    // MARK: Voice conversation
+
+    /// The row that holds a voice conversation's words while Rome hears them.
+    static let heardID = "voice-heard"
+    /// The turns a voice conversation sent here, until the chat has them.
+    @ObservationIgnored private var voiceSent: Set<String> = []
+
+    /// Routine cards turning their routine on, by tool use id.
+    private(set) var turningOn: Set<String> = []
+    /// Why a routine card could not turn its routine on, by tool use id.
+    private(set) var turnOnErrors: [String: String] = [:]
+
+    /// A routine card's Turn it on: makes the routine as the dashboard's card
+    /// does, in this chat. The card shows it on at once.
+    func turnOn(_ part: MessagePart.RoutineDraftPart) async {
+        guard let body = RoutineCardText.createBody(part, chatId: sessionId), !turningOn.contains(part.toolUseId) else { return }
+        turningOn.insert(part.toolUseId)
+        turnOnErrors[part.toolUseId] = nil
+        defer { turningOn.remove(part.toolUseId) }
+        do {
+            let made = try await backend.createRoutine(body)
+            var list = routines ?? []
+            list.removeAll { $0.id == made.id }
+            list.append(RoutineRef(id: made.id, name: made.name ?? part.name, key: made.key ?? part.routineKey, enabled: made.enabled ?? true))
+            routines = list
+        } catch APIError.server(let status, _) where status == 409 && part.routineKey != nil {
+            // Made already, by another press or client, and left as it is,
+            // perhaps paused: its own state is read rather than taken as on.
+            routinesRead = nil
+            await loadRoutines()
+        } catch {
+            turnOnErrors[part.toolUseId] = RoutineCardText.failure(error)
+        }
+    }
+
     // MARK: Approvals
 
     func approvalStatus(_ part: MessagePart.ApprovalPart) -> ApprovalStatus {
@@ -1624,5 +1659,38 @@ final class UnreadPill {
         settle?.cancel()
         settle = nil
         if phase != .waiting { phase = .waiting }
+    }
+}
+
+/// A voice conversation in this chat shows the guardian's words as Rome hears
+/// them, faint at the end of the chat, then as the message Rome sent them as,
+/// which the stored message replaces by its id, as the web does.
+extension TranscriptStore: VoiceConversationWords {
+    func voiceHeard(_ words: String) {
+        let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = pending.filter { $0.id != Self.heardID }
+        if !text.isEmpty {
+            next.append(PendingSend(id: Self.heardID, text: text, createdAt: .now, state: .heard, keepsDraft: false))
+        }
+        if next != pending { pending = next }
+    }
+
+    func voiceTurnSent(_ text: String, inputId: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = pending.filter { $0.id != Self.heardID }
+        if !text.isEmpty, !next.contains(where: { $0.id == inputId }), !messages.contains(where: { $0.id == inputId }) {
+            next.append(PendingSend(id: inputId, text: text, createdAt: .now, state: .sent, keepsDraft: false))
+            voiceSent.insert(inputId)
+        }
+        if next != pending { pending = next }
+        if kind == .concierge { markRunning() }
+        resync()
+    }
+
+    func voiceTurnsRefused() {
+        let refused = voiceSent
+        voiceSent = []
+        if pending.contains(where: { refused.contains($0.id) }) { pending.removeAll { refused.contains($0.id) } }
+        resync()
     }
 }

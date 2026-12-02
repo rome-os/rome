@@ -172,6 +172,13 @@ protocol RomeBackend: AnyObject, Sendable {
     func voiceConversationInfo() async throws -> VoiceConversationInfo?
     /// The instance's voice conversation socket, signed in; nil without a real instance.
     func voiceConversationSocket() -> URLRequest?
+    /// `GET /api/voice-conversation/settings`: the voice a conversation speaks in, and how fast.
+    func voiceSpeaking() async throws -> VoiceSpeaking
+    /// `PUT /api/voice-conversation/settings`: answers what was saved.
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking
+    /// `POST /api/voice-conversation/preview`: a sample sentence in that voice,
+    /// at that speed, as a WAV file. `language` is "zh" or "en".
+    func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data
     func sendFeedback(_ text: String) async throws
     func upgradeCheck() async throws -> UpgradeCheck
     func startUpgrade(target: String) async throws -> UpgradeStarted
@@ -188,6 +195,10 @@ protocol RomeBackend: AnyObject, Sendable {
     func connectors() async throws -> [ConnectorState]
     /// `GET /api/routines`: the guardian's routines. A visitor gets an error.
     func routines() async throws -> [RoutineRef]
+    /// `POST /api/routines`: makes a routine and turns it on, as a routine
+    /// card's Turn it on does. A keyed routine that already exists answers
+    /// 409, which throws.
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef
     /// Tells Chat in `chatId` that `service` is connected, so it goes on.
     func notifyServiceConnected(chatId: String, service: String) async
     /// `PUT /api/device-connections`: this phone's connections, in full.
@@ -536,6 +547,10 @@ final class LiveBackend: RomeBackend {
         try await client.get("/routines", reportsUnauthorized: false)
     }
 
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef {
+        try await client.post("/routines", json: body, as: RoutineRef.self)
+    }
+
     func notifyServiceConnected(chatId: String, service: String) async {
         _ = try? await client.post("/concierge/chats/\(escape(chatId))/service-connected", json: .object(["service": .string(service)]))
     }
@@ -569,6 +584,24 @@ final class LiveBackend: RomeBackend {
 
     func voiceConversationSocket() -> URLRequest? {
         client.socketRequest(VoiceConversationWire.socketPath)
+    }
+
+    func voiceSpeaking() async throws -> VoiceSpeaking {
+        try await client.get("/voice-conversation/settings")
+    }
+
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking {
+        let data = try await client.put("/voice-conversation/settings", json: speaking.json)
+        return (try? JSONDecoder().decode(VoiceSpeaking.self, from: data)) ?? speaking
+    }
+
+    func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data {
+        var body = speaking.json
+        if case .object(var fields) = body {
+            fields["language"] = .string(language)
+            body = .object(fields)
+        }
+        return try await client.post("/voice-conversation/preview", json: body)
     }
 
     func apps() async throws -> [InstalledApp] {
@@ -714,6 +747,7 @@ extension RomeBackend {
         try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)
     }
     func routines() async throws -> [RoutineRef] { throw APIError.notFound }
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef { throw APIError.notFound }
     func notifyServiceConnected(chatId: String, service: String) async {}
     func reportDeviceConnections(_ report: DeviceConnectionReport) async throws {}
     /// Demo data and test doubles have no read mark: no unread line.
@@ -726,6 +760,9 @@ extension RomeBackend {
     func voiceInputSocket() -> URLRequest? { nil }
     func voiceConversationInfo() async throws -> VoiceConversationInfo? { nil }
     func voiceConversationSocket() -> URLRequest? { nil }
+    func voiceSpeaking() async throws -> VoiceSpeaking { .standard }
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking { speaking }
+    func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data { throw APIError.notFound }
     func apps() async throws -> [InstalledApp] { [] }
     func webSessionCookie() -> HTTPCookie? { nil }
     func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus { try await aiTools() }

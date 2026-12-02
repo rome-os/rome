@@ -132,6 +132,16 @@ enum MessagePart: Hashable, Sendable {
         let trigger: Trigger
         /// The key the routine is created with; nil on a card written before keys.
         let routineKey: String?
+        /// What `POST /routines` creates it from, as the card holds it: the
+        /// trigger as written, the action it fires and its arguments. Nil
+        /// when the card lacks them, so it cannot be turned on here.
+        var spec: Spec? = nil
+
+        struct Spec: Hashable, Sendable {
+            let trigger: JSONValue
+            let actionName: String
+            let args: JSONValue
+        }
     }
 
     struct ForwardedFrom: Hashable, Sendable {
@@ -146,6 +156,11 @@ enum MessagePart: Hashable, Sendable {
         let summary: String?
         let fields: [Field]
         let storedStatus: String?
+
+        /// A request for vault secrets: it is approved with the guardian's
+        /// PIN, which only the dashboard takes, so the app cannot approve it.
+        var needsPIN: Bool { actionName == Self.vaultApply }
+        static let vaultApply = "system:vault_apply"
 
         struct Field: Hashable, Sendable {
             let label: String
@@ -340,6 +355,11 @@ enum MessagePart: Hashable, Sendable {
             break
         }
         let filter = draft["filterSummary"]?.string
+        var spec: RoutineDraftPart.Spec?
+        if let trigger = draft["trigger"], trigger["type"]?.string != nil,
+           let action = draft["actionName"]?.string, !action.isEmpty {
+            spec = .init(trigger: trigger, actionName: action, args: draft["args"] ?? .object([:]))
+        }
         return RoutineDraftPart(
             toolUseId: toolUseId,
             name: name,
@@ -348,7 +368,8 @@ enum MessagePart: Hashable, Sendable {
             filterSummary: filter?.isEmpty == false ? filter : nil,
             thenSummary: then,
             trigger: trigger,
-            routineKey: key
+            routineKey: key,
+            spec: spec
         )
     }
 

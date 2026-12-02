@@ -128,7 +128,7 @@ struct TopicChatScreen: View {
                     ConciergeStarters { send(text: $0.text) }
                 }
                 if !archived {
-                    TopicComposer(workspace: workspace, chatId: chatId, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false) { send() }
+                    TopicComposer(workspace: workspace, chatId: chatId, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, voiceWords: store) { send() }
                 }
             }
             .shareModeComposer(store?.share)
@@ -169,7 +169,7 @@ struct TopicChatScreen: View {
     @ViewBuilder
     private var content: some View {
         if let store, store.loaded {
-            TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store, visitor: workspace.isVisitor), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
+            TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
                 SharedConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
             }
                         .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }
@@ -276,6 +276,8 @@ private struct TopicComposer: View {
     let replying: Bool
     /// Share selection hides the field while it lasts.
     let sharing: Bool
+    /// The chat that shows a voice conversation's words as they are heard.
+    var voiceWords: VoiceConversationWords? = nil
     let onSend: () -> Void
     @Environment(\.visibleChat) private var visibleChat
     @Environment(\.offScreen) private var offScreen
@@ -288,7 +290,7 @@ private struct TopicComposer: View {
         let chat = chatId.flatMap(workspace.topics.chat)
         // Only "Message in <name>" is fitted.
         let name = inThread ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, onSend: onSend)
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, voiceWords: voiceWords, onSend: onSend)
     }
 }
 

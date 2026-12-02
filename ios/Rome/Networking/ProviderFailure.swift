@@ -208,15 +208,17 @@ enum ProviderFailureAction: Hashable, Sendable {
 
     /// Every card runs its turn again on a click: a quota reads Continue once
     /// its reset has passed (or with no reset known), anything else Retry. It
-    /// leads only on a wait it may get past; elsewhere it comes last.
-    static func of(_ part: ProviderFailurePart, now: Date = .now) -> [ProviderFailureAction] {
+    /// leads only on a wait it may get past; elsewhere it comes last. A
+    /// member of the Rome gets every button but Log in: the account is the
+    /// guardian's, and signing in to it is theirs.
+    static func of(_ part: ProviderFailurePart, now: Date = .now, member: Bool = false) -> [ProviderFailureAction] {
         let kind = part.kind
         let quota = part.reason == "quota"
         let resetPassed = part.until == nil || RomeDate.parse(part.until).map { $0 <= now } == true
         let again: ProviderFailureAction = quota && resetPassed ? .continueTurn : .retry
         let againLeads = kind == .wait && (again == .continueTurn || !quota)
         var actions: [ProviderFailureAction] = againLeads ? [again] : []
-        if kind == .account { actions.append(.logIn) }
+        if kind == .account, !member { actions.append(.logIn) }
         if kind != .model {
             actions += part.alternatives.filter { $0 != .romeCredits }.map(ProviderFailureAction.switchTo)
             if kind == .account, part.credits { actions.append(.useCredits) }

@@ -77,7 +77,7 @@ struct ChatScreen: View {
                     if ConciergeStarters.visible(loaded: store.readOnce, empty: store.rowsEmpty) {
                         ConciergeStarters { store.send($0.text) }
                     }
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil) {
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, voiceWords: store) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
                         if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply) {
@@ -152,7 +152,7 @@ struct ChatScreen: View {
                     Spacer()
                     // A pinned chat always says so, an empty one too: its
                     // last row, as the transcript would have it.
-                    if let hint = PinnedHintLine.footer(store, visitor: workspace.isVisitor) {
+                    if let hint = PinnedHintLine.footer(store) {
                         hint
                     }
                 }
@@ -161,7 +161,7 @@ struct ChatScreen: View {
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
             } else {
-                TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: PinnedHintLine.footer(store, visitor: workspace.isVisitor), latestRequest: workspace.latestRequest) { row, previous in
+                TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: PinnedHintLine.footer(store), latestRequest: workspace.latestRequest) { row, previous in
                     SharedConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
                 }
                 .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }

@@ -13,6 +13,10 @@ final class VoiceConversation {
         var onState: (VoiceConversationState) -> Void
         /// Called once, last. nil when the guardian ended it.
         var onEnded: (VoiceConversationStopReason?) -> Void
+        /// What Rome has heard of the guardian's turn so far; empty once sent.
+        var onHeard: (String) -> Void = { _ in }
+        /// Rome sent the guardian's turn to the chat as the message `inputId`.
+        var onTurn: (_ text: String, _ inputId: String) -> Void = { _, _ in }
     }
 
     private let request: URLRequest
@@ -262,6 +266,10 @@ final class VoiceConversation {
             deadline?.cancel()
             deadline = nil
         case .state(let state): handlers.onState(state)
+        case .heard(let words): handlers.onHeard(words)
+        case .turn(let text, let inputId):
+            handlers.onHeard("")
+            handlers.onTurn(text, inputId)
         case .clear: audio.clear()
         case .alive: break
         case .ended: finish(nil)

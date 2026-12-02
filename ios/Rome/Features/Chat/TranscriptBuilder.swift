@@ -10,6 +10,9 @@ struct PendingSend: Identifiable, Hashable, Sendable {
         case notDelivered
         /// Stored, and the instance cannot tell whether an agent took it.
         case unconfirmed
+        /// A voice conversation's words as Rome hears them, not sent yet:
+        /// they grow in place, faint, until Rome sends the turn.
+        case heard
 
         /// The message is on the instance: its row is a stored message's.
         var isStored: Bool { self == .notDelivered || self == .unconfirmed }

@@ -1,16 +1,19 @@
 import SwiftUI
 
-/// A routine Chat proposed, read-only: its name, when it runs, what it does,
-/// and whether it is on. Turning it on, pausing or deleting it stays on the
-/// dashboard, which the card links to.
+/// A routine Chat proposed: its name, when it runs, what it does, and
+/// whether it is on. Turn it on makes it, as on the dashboard's card; pausing
+/// or deleting it stays on the dashboard, which the card links to once made.
 struct RoutineDraftCardView: View {
     let part: MessagePart.RoutineDraftPart
     /// Nil when the routines could not be read; the line is left out.
     let status: RoutineStatus?
-    /// A visitor cannot turn a routine on, so gets no link to.
+    /// A visitor cannot turn a routine on, so gets neither the button nor the link.
     var canTurnOn = true
-    /// The chat the card is in: an unsaved proposal is turned on from its card there.
-    var sessionId: String? = nil
+    /// The routine is being made.
+    var turningOn = false
+    /// Why the last Turn it on failed.
+    var error: String? = nil
+    var onTurnOn: () -> Void = {}
 
     @Environment(AppModel.self) private var model
     @Environment(\.openInstancePage) private var openInstancePage
@@ -60,13 +63,44 @@ struct RoutineDraftCardView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 2)
             .background(Palette.fill, in: RoundedRectangle(cornerRadius: CardScale.fieldCorner, style: .continuous))
-            // Turning it on is not offered here yet; a routine already on opens in Routines.
-            if canTurnOn, status?.routineId != nil, let origin = model.webURL {
+            if canTurnOn, RoutineCardText.offersTurnOn(part, status: status) {
+                // Read the routines first: an unread state could hide one already made.
+                VStack(alignment: .leading, spacing: 8) {
+                    if let error {
+                        Text(verbatim: error)
+                            .romeFont(CardScale.caption, .medium)
+                            .foregroundStyle(Palette.destructive)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(action: onTurnOn) {
+                            Group {
+                                if turningOn {
+                                    Spinner(size: 16, lineWidth: 2.2, color: .white, trackOpacity: 0.35)
+                                        .accessibilityLabel(Text("Turning it on…"))
+                                } else {
+                                    Text("Turn it on")
+                                }
+                            }
+                            .romeFont(CardScale.actionFont, .semibold)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .frame(minWidth: 88, minHeight: CardScale.actionHeight)
+                            .background(Palette.primary, in: Capsule())
+                        }
+                        .buttonStyle(PressScaleStyle(scale: 0.97))
+                        .disabled(turningOn)
+                        .accessibilityIdentifier("routine-turn-on")
+                    }
+                }
+            } else if canTurnOn, let routineId = status?.routineId, let origin = model.webURL {
+                // Pausing or deleting it stays on the dashboard.
                 Button {
-                    openInstancePage(RoutineCardText.destination(status, origin: origin, sessionId: sessionId, mainChatServerID: model.workspace?.mainChatServerID))
+                    openInstancePage(InstancePages.routines(origin: origin, routineId: routineId))
                 } label: {
                     HStack(spacing: 4) {
-                        Text(verbatim: RoutineCardText.link(status))
+                        Text("Open in Routines")
                         Image(systemName: "chevron.right").romeFont(12, .semibold)
                     }
                     .romeFont(CardScale.body, .medium)
@@ -129,17 +163,36 @@ enum RoutineCardText {
         }
     }
 
-    /// The link's words: turning it on while no routine was made from the
-    /// card (or its state is unknown), else the routine on the dashboard.
-    static func link(_ status: RoutineStatus?) -> String {
-        status?.routineId == nil ? String(localized: "Turn it on on the web") : String(localized: "Open in Routines")
+    /// Turn it on shows while the routines were read and none was made from
+    /// the card, and the card holds what to make it from.
+    static func offersTurnOn(_ part: MessagePart.RoutineDraftPart, status: RoutineStatus?) -> Bool {
+        status == .notOn && part.spec != nil
     }
 
-    /// Where the link goes. Only the card itself turns an unsaved proposal
-    /// on, so that opens the card's chat on the dashboard; a routine made
-    /// from it opens its own page.
-    static func destination(_ status: RoutineStatus?, origin: URL, sessionId: String?, mainChatServerID: String?) -> URL {
-        if let routineId = status?.routineId { return InstancePages.routines(origin: origin, routineId: routineId) }
-        return InstancePages.chat(origin: origin, sessionId: sessionId, mainChatServerID: mainChatServerID)
+    /// What `POST /routines` makes the routine from, as the dashboard's card
+    /// sends it: the card's key, so a second press finds the first routine,
+    /// and the chat it is in. Nil when the card cannot be turned on.
+    static func createBody(_ part: MessagePart.RoutineDraftPart, chatId: String?) -> JSONValue? {
+        guard let spec = part.spec else { return nil }
+        var body: [String: JSONValue] = [
+            "name": .string(part.name),
+            "trigger": spec.trigger,
+            "actionName": .string(spec.actionName),
+            "args": spec.args,
+            "enabled": .bool(true),
+        ]
+        if let key = part.routineKey { body["key"] = .string(key) }
+        if let chatId, !chatId.isEmpty, chatId != conciergeChatID { body["chatId"] = .string(chatId) }
+        return .object(body)
+    }
+
+    /// The line under a card whose routine could not be made: the server's
+    /// reason when it gave one.
+    static func failure(_ error: Error) -> String {
+        if case APIError.server(_, let message?) = error, !message.isEmpty { return message }
+        if let error = error as? APIError, error == .offline || error == .network {
+            return error.errorDescription ?? String(localized: "Could not turn it on")
+        }
+        return String(localized: "Could not turn it on")
     }
 }

@@ -52,6 +52,24 @@ private let outputsJSON = #"""
         #expect(ChatOutputType(name: "build.cjs", kind: .text) == .code)
     }
 
+    /// All, Files and Media, as the web filters: only past ten outputs, and
+    /// Media holds pictures, videos and audio.
+    @Test func theFiltersSplitFilesFromMedia() throws {
+        let three = try decoded().outputs
+        #expect(OutputsFilter.of(three[0]) == .files)
+        #expect(OutputsFilter.of(three[1]) == .media)
+        #expect(OutputsFilter.of(three[2]) == .files)
+        // Ten or fewer: the whole list, whatever is picked.
+        #expect(OutputsFilter.media.apply(to: three).count == 3)
+        let many = Array(repeating: three, count: 4).flatMap { $0 }
+        #expect(many.count == 12)
+        #expect(OutputsFilter.all.apply(to: many).count == 12)
+        #expect(OutputsFilter.media.apply(to: many).map(\.name) == Array(repeating: "hotel.jpg", count: 4))
+        #expect(OutputsFilter.files.apply(to: many).count == 8)
+        #expect(OutputsFilter.allCases.map(\.label) == ["All", "Files", "Media"])
+        #expect(OutputsFilter.media.emptyText == "No pictures, videos or audio yet.")
+    }
+
     @Test func aRowSaysWhereTheFileCameFrom() throws {
         let outputs = try decoded().outputs
         #expect(outputs[0].sourceLine == String(localized: "Written"))

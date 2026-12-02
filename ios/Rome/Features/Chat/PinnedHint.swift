@@ -41,14 +41,14 @@ extension PinnedHint {
 
 /// The transcript's last row while the chat is pinned, with "Back to
 /// default", which asks first. It scrolls with the chat, and new messages
-/// land above it. Visitors see none: the default is the guardian's.
+/// land above it. A member of the Rome sees it too, in any chat they open,
+/// as on the web.
 struct PinnedHintLine: View {
     let store: TranscriptStore
 
-    /// The row for `TranscriptList`'s footer; nil while the chat follows the
-    /// default, or for a visitor.
-    static func footer(_ store: TranscriptStore, visitor: Bool) -> AnyView? {
-        guard !visitor, PinnedHint.text(store.chatSession) != nil else { return nil }
+    /// The row for `TranscriptList`'s footer; nil while the chat follows the default.
+    static func footer(_ store: TranscriptStore) -> AnyView? {
+        guard PinnedHint.text(store.chatSession) != nil else { return nil }
         return AnyView(PinnedHintLine(store: store))
     }
 

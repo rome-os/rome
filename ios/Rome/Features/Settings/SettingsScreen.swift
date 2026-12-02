@@ -208,6 +208,11 @@ struct SettingsScreen: View {
                     }
                     .padding(.horizontal, 16)
                 }
+                // How Rome speaks in a voice conversation, where one is offered.
+                if workspace.voiceInput.conversationAvailable {
+                    ConversationVoiceRows(backend: workspace.backend)
+                        .padding(.horizontal, 16)
+                }
                 // About: links, feedback, voice input and the version. Version
                 // is always there, so the group never ends up empty.
                 SettingsGroup {

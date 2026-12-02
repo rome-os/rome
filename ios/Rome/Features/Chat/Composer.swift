@@ -30,6 +30,8 @@ struct Composer: View {
     /// voice conversation's turns go to the chat itself, where the thread
     /// would not show them, so none is offered then.
     var conversationHere = true
+    /// The chat that shows a voice conversation's words as they are heard.
+    var voiceWords: VoiceConversationWords? = nil
     let onSend: () -> Void
     var onStop: () -> Void = {}
 
@@ -334,7 +336,7 @@ struct Composer: View {
                         focused = false
                         // Listening's old notice would hide what the conversation says.
                         voice.edited(service: voiceInput, chat: voiceKey)
-                        conversation.start(service: voiceInput, chat: voiceKey)
+                        conversation.start(service: voiceInput, chat: voiceKey, words: voiceWords)
                     }
                 }
                 .transition(.scale.combined(with: .opacity))
