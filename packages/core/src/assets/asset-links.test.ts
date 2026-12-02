@@ -2,7 +2,11 @@ import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
-import { brokenAssetLinks, brokenAssetLinksMessage } from "./asset-links.js";
+import {
+  brokenAssetLinks,
+  brokenAssetLinksMessage,
+  refuseBrokenAssetLinks,
+} from "./asset-links.js";
 
 const STORED = "0123456789abcdef0123456789abcdef.png";
 const MISSING = "fedcba9876543210fedcba9876543210.png";
@@ -88,6 +92,28 @@ describe("brokenAssetLinks", () => {
   it("names a broken picture inside a quote or a list", async () => {
     const text = "> ![a](/api/assets/a.png)\n\n- [b](/api/assets/b.png)";
     expect(await brokenAssetLinks(text, dir)).toEqual(["/api/assets/a.png", "/api/assets/b.png"]);
+  });
+
+  it("reads a pictures block line by line, as the clients do", async () => {
+    const text = [
+      "```pictures grid",
+      "    ![a](/api/assets/indented.png) an indented picture still shows",
+      `![b](/api/assets/${STORED}) see [the log](/api/assets/note.png) in the note`,
+      "```",
+    ].join("\n");
+    expect(await brokenAssetLinks(text, dir)).toEqual(["/api/assets/indented.png"]);
+  });
+
+  it("refuses an app's send with a broken link in its text or parts", async () => {
+    await expect(
+      refuseBrokenAssetLinks(
+        { parts: [{ type: "text", content: "![x](/api/assets/x.png)" }] },
+        dir,
+      ),
+    ).rejects.toMatchObject({ name: "ChannelSendRefused", reason: "part_unsupported" });
+    await expect(
+      refuseBrokenAssetLinks({ text: `![x](/api/assets/${STORED})` }, dir),
+    ).resolves.toBeUndefined();
   });
 
   it("skips outside addresses", async () => {

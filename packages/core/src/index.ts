@@ -264,6 +264,7 @@ import { registerAgentNameAction } from "./app-host/agent-name-action.js";
 import { agentToolNames, registerAgentTools } from "./wiring/agent-tools.js";
 import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
+import { refuseBrokenAssetLinks } from "./assets/asset-links.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
@@ -2045,13 +2046,18 @@ async function main() {
   // answer with their migration message.
   const appChannelsService = Object.create(channelsService) as ChannelsService;
   Object.defineProperty(appChannelsService, "send", {
-    value: async (...[target, chatId, message]: Parameters<ChannelsService["send"]>) =>
-      (await intoConciergeChat(
-        target,
-        chatId,
-        message,
-        actionExecutionContext.getStore()?.agentName,
-      )) ?? channelsService.send(target, chatId, message),
+    value: async (...[target, chatId, message]: Parameters<ChannelsService["send"]>) => {
+      // An app's send is an action call, so its agent hears a refusal.
+      await refuseBrokenAssetLinks(message);
+      return (
+        (await intoConciergeChat(
+          target,
+          chatId,
+          message,
+          actionExecutionContext.getStore()?.agentName,
+        )) ?? channelsService.send(target, chatId, message)
+      );
+    },
   });
   const routineCreation = routineCreationService({
     routinesRepo,
