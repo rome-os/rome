@@ -481,17 +481,6 @@ export async function assessCheckout(
   return { removable: reasons.length === 0, reasons, lastChangedAt: new Date(lastChanged) };
 }
 
-/** Disk use of `path` in bytes, counting each hard link once. Null when `du` fails. */
-export async function sizeOf(path: string): Promise<number | null> {
-  try {
-    const { stdout } = await run("du", ["-sk", path], { maxBuffer: 1024 * 1024 });
-    const kib = Number(stdout.split("\t")[0]);
-    return Number.isFinite(kib) ? kib * 1024 : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function diskOf(
   path: string,
 ): Promise<{ totalBytes: number; freeBytes: number } | null> {
@@ -514,21 +503,20 @@ export async function removeCheckout(
   path: string,
   options: CheckoutOptions,
   repos?: RepoMap,
-): Promise<{ removed: true; freedBytes: number | null } | { removed: false; reasons: string[] }> {
+): Promise<{ removed: true } | { removed: false; reasons: string[] }> {
   if (!isAbsolute(path)) return { removed: false, reasons: ["the path is not absolute"] };
   const checkout = await readCheckout(path).catch(() => null);
   if (!checkout) return { removed: false, reasons: ["not the top of a git checkout"] };
   const map = repos ?? repoMapOf(await readCheckouts(options.root));
   const assessment = await assessCheckout(checkout, await siblingsOf(checkout, map), options);
   if (!assessment.removable) return { removed: false, reasons: assessment.reasons };
-  const freedBytes = await sizeOf(checkout.path);
   if (checkout.kind === "worktree") {
     await git(checkout.path, ["worktree", "remove", checkout.path]);
   } else {
     await rm(checkout.path, { recursive: true, force: true });
   }
   map.delete(checkout.path);
-  return { removed: true, freedBytes };
+  return { removed: true };
 }
 
 /** Below this share of free disk, a sweep also prunes the package caches. */
@@ -578,8 +566,13 @@ export interface SweepTools {
 }
 
 export interface SweepReport {
-  removed: Array<{ path: string; freedBytes: number | null }>;
-  freedBytes: number;
+  removed: string[];
+  /**
+   * How much free disk grew while the removals ran. A checkout's own size
+   * overstates it: package managers hard-link the same files into many
+   * checkouts, and those stay on disk. Null when the disk could not be read.
+   */
+  freedBytes: number | null;
   /** Checkouts the sweep found and kept. */
   kept: number;
   /** Candidates the review kept, with its reason. */
@@ -656,6 +649,7 @@ export async function sweepCheckouts(
     ...options,
     borrowed: reviewFailed || candidates.length === 0 ? null : await walk(),
   };
+  const before = await readDisk(options.root);
   for (const candidate of reviewFailed ? [] : candidates) {
     const reason = keep.get(candidate.path);
     if (reason !== undefined) {
@@ -663,9 +657,11 @@ export async function sweepCheckouts(
       continue;
     }
     const result = await removeCheckout(candidate.path, removal, repos).catch(() => null);
-    if (result?.removed) removed.push({ path: candidate.path, freedBytes: result.freedBytes });
+    if (result?.removed) removed.push(candidate.path);
   }
   let disk = await readDisk(options.root);
+  const freedBytes =
+    before && disk && removed.length > 0 ? Math.max(0, disk.freeBytes - before.freeBytes) : null;
   let cachesPruned: string[] = [];
   if (disk && disk.freeBytes / disk.totalBytes < LOW_DISK_FRACTION) {
     cachesPruned = await prune();
@@ -673,7 +669,7 @@ export async function sweepCheckouts(
   }
   return {
     removed,
-    freedBytes: removed.reduce((sum, entry) => sum + (entry.freedBytes ?? 0), 0),
+    freedBytes,
     kept: checkouts.length - removed.length,
     vetoed,
     reviewFailed,
@@ -703,7 +699,7 @@ export function describeSweep(report: SweepReport): string | null {
   } else if (report.removed.length > 0) {
     const n = report.removed.length;
     parts.push(
-      `Removed ${n} spare git checkout${n === 1 ? "" : "s"}, freeing ${gb(report.freedBytes)}.`,
+      `Removed ${n} spare git checkout${n === 1 ? "" : "s"}${report.freedBytes === null ? "" : `, freeing ${gb(report.freedBytes)}`}.`,
     );
   } else if (report.vetoed.length === 0) {
     parts.push("No git checkout could be removed without losing work.");

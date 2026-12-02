@@ -321,7 +321,7 @@ describe("sweepCheckouts", () => {
 
     // a has a worktree and c has a draft, so b goes. Removing b leaves a and c,
     // and the worktree's commits stay in a.
-    expect(report.removed.map((entry) => entry.path).sort()).toEqual([b, wt].sort());
+    expect(report.removed.sort()).toEqual([b, wt].sort());
     expect(report).toMatchObject({ kept: 2, cachesPruned: [] });
     expect(existsSync(a) && existsSync(c)).toBe(true);
     expect(existsSync(b) || existsSync(wt)).toBe(false);
@@ -340,7 +340,7 @@ describe("sweepCheckouts", () => {
     const spare = clone("proj/origin-fix-123");
     const usual = clone("proj/origin");
     const report = await sweepCheckouts(options, { prune: async () => [], readDisk: disk(50) });
-    expect(report.removed.map((entry) => entry.path)).toEqual([spare]);
+    expect(report.removed).toEqual([spare]);
     expect(existsSync(usual)).toBe(true);
   });
 
@@ -367,7 +367,7 @@ describe("sweepCheckouts", () => {
     expect(seen[0]?.sort()).toEqual([a, b, c]);
     expect(report.vetoed).toEqual([{ path: a, reason: "the notes routine works in it" }]);
     // The kept checkout is a copy that stays, so both others can go.
-    expect(report.removed.map((entry) => entry.path).sort()).toEqual([b, c]);
+    expect(report.removed.sort()).toEqual([b, c]);
     expect(existsSync(a)).toBe(true);
 
     let asked = false;
@@ -395,8 +395,24 @@ describe("sweepCheckouts", () => {
         return new Map();
       },
     });
-    expect(report.removed.map((entry) => entry.path)).not.toContain(first);
+    expect(report.removed).not.toContain(first);
     expect(existsSync(first)).toBe(true);
+  });
+
+  it("reports the growth in free disk as what the removals freed", async () => {
+    clone("proj/a");
+    clone("proj/b");
+    const readings = [40, 43];
+    const readDisk = async () => ({
+      totalBytes: 100 * GB,
+      freeBytes: (readings.shift() ?? 43) * GB,
+    });
+    const report = await sweepCheckouts(options, { prune: async () => [], readDisk });
+    expect(report.removed).toHaveLength(1);
+    expect(report.freedBytes).toBe(3 * GB);
+    expect(describeSweep(report)).toBe(
+      "Removed 1 spare git checkout, freeing 3.0 GB. 43.0 GB of 100.0 GB is free.",
+    );
   });
 
   it("prunes package caches only while the disk stays low", async () => {
@@ -416,7 +432,7 @@ describe("sweepCheckouts", () => {
   it("describes a sweep in one sentence, and says nothing when nothing happened on a roomy disk", () => {
     const report = (over: Partial<SweepReport>): SweepReport => ({
       removed: [],
-      freedBytes: 0,
+      freedBytes: null,
       kept: 3,
       vetoed: [],
       reviewFailed: false,
@@ -428,10 +444,7 @@ describe("sweepCheckouts", () => {
     expect(
       describeSweep(
         report({
-          removed: [
-            { path: "/p/a", freedBytes: 2 * GB },
-            { path: "/p/b", freedBytes: GB },
-          ],
+          removed: ["/p/a", "/p/b"],
           freedBytes: 3 * GB,
         }),
       ),
