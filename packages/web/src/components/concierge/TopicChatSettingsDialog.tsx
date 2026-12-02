@@ -278,6 +278,7 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
               </Button>
               <ProjectSelector
                 hideTrigger
+                modal
                 t={t}
                 projectCatalog={locations.query.data?.projects ?? null}
                 projectsLoading={locations.query.isPending}

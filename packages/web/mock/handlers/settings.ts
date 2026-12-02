@@ -313,7 +313,22 @@ const macHome = "/Users/ray";
 const macFolders: Record<string, string[]> = {
   "/": ["Applications", "Library", "System", "Users"],
   "/Users": ["Shared", "ray"],
-  [macHome]: [".cache", ".config", ".ssh", "Desktop", "Documents", "Downloads", "code", "notes"],
+  [macHome]: [
+    ".cache",
+    ".config",
+    ".ssh",
+    "Applications",
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Library",
+    "Movies",
+    "Music",
+    "Pictures",
+    "Public",
+    "code",
+    "notes",
+  ],
   [`${macHome}/code`]: ["rome", "rspack", "midscene", "dotfiles"],
   [`${macHome}/code/rome`]: ["docs", "packages", "rome_apps", "scripts"],
 };
