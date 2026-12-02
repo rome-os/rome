@@ -6,6 +6,8 @@
 // terminal grant (a connection is minted and its credential imported),
 // cancel, idempotent late delivery, and the same-origin guard.
 
+import { runWithSessionActor } from "../../access/session-actor.js";
+import { ownAccountConnected } from "../../access/application/own-account-connect.js";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
@@ -32,10 +34,9 @@ import { makePasteTalk } from "../../connections/test-fixtures.js";
 import {
   createFeishuDescriptor,
   type FeishuPendingMaterial,
-} from "../../connections/integrations/feishu.js";
+} from "../../connections/kinds/feishu/descriptor.js";
 import { makeOAuthProviderDescriptor } from "../../connections/integrations/oauth-providers.js";
 import type { Credential, ProfileRecord } from "../../connections/types.js";
-import { PeopleRepository } from "../../db/repositories/people.js";
 import { createTestDb } from "../../test/db.js";
 import type { ApiDeps } from "../deps.js";
 import { setupsRoutes } from "./setups.js";
@@ -67,22 +68,10 @@ const setupFn: SetupFn = async (interact) => {
   return {
     credential: { material: { token }, expiresAt: "never" },
     profile: { botUsername: "rome" },
-    guardianChannelUserId: "guardian-1",
+    connectedBy: { id: "guardian-1" },
     summary: { title: "Connected", body: ["Your bot is live."] },
   };
 };
-
-function fakePersonRepo(): PeopleRepository {
-  return {
-    byAccount: async () => null,
-    isDismissed: async () => false,
-    byBondLevel: async () => [{ id: "guardian", links: [] }],
-    // The terminal grant applies the guardian mapping through the synchronous
-    // write helpers enlisted in its transaction — not the async setters.
-    readdress: rs.fn(),
-    linkStated: rs.fn(() => "id"),
-  } as unknown as PeopleRepository;
-}
 
 function harness() {
   const { db, close } = createTestDb();
@@ -92,14 +81,12 @@ function harness() {
   fixture.descriptor.connectionKind = "fake-telegram";
   fixture.descriptor.auth.setup = setupFn;
   registry.register(fixture.descriptor);
-  const peopleRepo = fakePersonRepo();
-  const manager = new SetupManager({ registry, peopleRepo });
+  const manager = new SetupManager({ registry, participant: ownAccountConnected() });
   const deps = {
     db,
     approvalsRepo: new ApprovalsRepository(db),
     connectionRegistry: registry,
     setupManager: manager,
-    peopleRepo,
   } as unknown as ApiDeps;
   const app = new Hono().route("/", setupsRoutes(deps)).route("/", connectionsRoutes(deps));
   return { app, registry };
@@ -133,6 +120,22 @@ describe("POST /connections/:id/grants/:name/setup", () => {
     const second = await start(app);
     expect(second.json.reattached).toBe(true);
     expect(second.json.cid).toBe(first.json.cid);
+  });
+
+  it("lists a live setup only to the person who started it", async () => {
+    const { app } = harness();
+    const as = <T>(accountId: string, fn: () => T): T =>
+      runWithSessionActor({ kind: "visitor", accountId, email: `${accountId}@example.test` }, fn);
+    const started = await as("acct-a", () => start(app));
+    const listedTo = async (accountId: string) => {
+      const res = await as(accountId, () => app.request("/connections"));
+      const { connections } = (await res.json()) as {
+        connections: Array<{ connectionKind: string; setups: Record<string, string> }>;
+      };
+      return connections.find((view) => view.connectionKind === "fake-telegram")?.setups;
+    };
+    expect(await listedTo("acct-a")).toEqual({ bot: started.json.cid });
+    expect(await listedTo("acct-b")).toEqual({});
   });
 
   it("404s when the grant declares no setup", async () => {
@@ -262,23 +265,13 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     const { db, close } = createTestDb();
     openDbs.push(close);
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-    const personRepo = {
-      byAccount: async () => null,
-      isDismissed: async () => false,
-      byBondLevel: async () => [{ id: "guardian", links: [] }],
-      // The terminal grant applies the guardian mapping through the synchronous
-      // write helpers enlisted in its transaction — not the async setters.
-      readdress: rs.fn(),
-      linkStated: rs.fn(() => "id"),
-    };
-    registry.register(feishuDeps(overrides, personRepo));
-    const manager = new SetupManager({
-      registry,
-      peopleRepo: personRepo as unknown as PeopleRepository,
-    });
+    // A Feishu app is no one's own account, so no connect joins it.
+    const joined = rs.fn(async () => undefined);
+    registry.register(feishuDeps(overrides));
+    const manager = new SetupManager({ registry, participant: { prepare: joined } });
     const deps = { connectionRegistry: registry, setupManager: manager } as unknown as ApiDeps;
     const app = new Hono().route("/", setupsRoutes(deps)).route("/", connectionsRoutes(deps));
-    return { app, registry, personRepo };
+    return { app, registry, joined };
   }
 
   interface FeishuFakes {
@@ -290,7 +283,7 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     }) => Promise<FeishuPendingMaterial>;
   }
 
-  function feishuDeps(fakes: FeishuFakes, personRepo: unknown) {
+  function feishuDeps(fakes: FeishuFakes) {
     // A fake LarkChannel keeps the Talk epoch built post-grant off the network.
     const fakeLarkChannel = {
       async connect() {},
@@ -301,7 +294,6 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     };
     return createFeishuDescriptor({
       chatSettings: {} as never,
-      peopleRepo: personRepo as PeopleRepository,
       listAgents: () => [],
       createChannel: () => fakeLarkChannel as never,
       probeCredentials: fakes.probeCredentials ?? (async () => {}),
@@ -323,8 +315,8 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     };
   }
 
-  it("manual mode: validates and grants credentials without a guardian mapping", async () => {
-    const { app, registry, personRepo } = feishuHarness({});
+  it("manual mode: validates and grants credentials and joins no write about whose account it is", async () => {
+    const { app, registry, joined } = feishuHarness({});
 
     const startRes = await app.request("/connections/feishu/grants/app/setup", {
       method: "POST",
@@ -349,7 +341,7 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     const grant = await registry.grantOf(conn.id);
     expect(grant?.state).toBe("authorized");
     expect(grant?.profile).toEqual({ appId: "cli_abc", domain: "lark", appType: "manual" });
-    expect(personRepo.linkStated).not.toHaveBeenCalled();
+    expect(joined).not.toHaveBeenCalled();
   });
 
   it("agent-ready mode: presents the QR mid-step and grants the minted credential", async () => {
@@ -399,7 +391,7 @@ describe("Feishu setup through the generic routes (#1607)", () => {
 
   it("cancel mid-agent-ready interrupts the wait and leaves zero durable state", async () => {
     let stepSignal: AbortSignal | undefined;
-    const { app, registry, personRepo } = feishuHarness({
+    const { app, registry, joined } = feishuHarness({
       registerAgentApp: (opts) =>
         new Promise<FeishuPendingMaterial>((_res, rej) => {
           stepSignal = opts.signal;
@@ -425,9 +417,9 @@ describe("Feishu setup through the generic routes (#1607)", () => {
       "cancelled",
     );
     expect(stepSignal?.aborted).toBe(true);
-    // Zero durable state: no connection minted, no guardian mapping.
+    // Zero durable state: no connection minted, no joined write.
     expect(registry.find("feishu")).toHaveLength(0);
-    expect(personRepo.linkStated).not.toHaveBeenCalled();
+    expect(joined).not.toHaveBeenCalled();
   });
 });
 
@@ -626,7 +618,10 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
           })),
       }),
     );
-    const manager = new SetupManager({ registry, peopleRepo: fakePersonRepo() });
+    const manager = new SetupManager({
+      registry,
+      participant: ownAccountConnected(),
+    });
     const deps = { connectionRegistry: registry, setupManager: manager } as unknown as ApiDeps;
     const app = new Hono().route("/", setupsRoutes(deps)).route("/", connectionsRoutes(deps));
     return { app, registry };

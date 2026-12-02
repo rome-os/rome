@@ -13,6 +13,7 @@
 //   3. autoConnectEmail — the same terminal write without the Connect click,
 //      which never touches an existing email connection.
 
+import { ownAccountConnected } from "../../access/application/own-account-connect.js";
 import { createHmac } from "node:crypto";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -252,27 +253,23 @@ function makeSetupApp() {
     },
   });
   const registry = new ConnectionRegistry({ repository: ledger });
-  const peopleRepo = {
-    byAccount: async () => null,
-    isDismissed: async () => false,
-    byBondLevel: async () => [],
-  } as unknown as ApiDeps["peopleRepo"];
   registry.register(
     makeEmailDescriptor({
       provider: makeMailProvider(provisionMock),
       settingsRepo,
-      peopleRepo,
       ownerEmailResolver: async () => undefined,
     }),
   );
-  const setupManager = new SetupManager({ registry, peopleRepo });
+  const setupManager = new SetupManager({
+    registry,
+    participant: ownAccountConnected(),
+  });
   const deps = {
     settingsRepo,
     connectionRegistry: registry,
     setupManager,
     db: testDb,
     approvalsRepo: new ApprovalsRepository(testDb),
-    peopleRepo,
   } as unknown as ApiDeps;
   const app = new Hono().route("/", setupsRoutes(deps)).route("/", connectionsRoutes(deps));
   return {

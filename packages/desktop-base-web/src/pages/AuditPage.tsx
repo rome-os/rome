@@ -6,6 +6,7 @@ import {
   byteFormat,
   clock,
   commandText,
+  format,
   formatDuration,
   messagesFor,
   statsByPeer,
@@ -27,37 +28,16 @@ import { Ellipsis, FolderOpen } from "lucide-react";
 import {
   auditApi,
   type AuditItem,
+  type AuditLocale,
   type AuditQuery,
   type AuditSummary,
   type ContentName,
 } from "@/lib/audit-api";
 import { errorMessage } from "@/lib/rome-api";
+import { auditMessages } from "./audit-messages";
 
 const PAGE = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const m = messagesFor("en");
-const bytes = byteFormat("en");
-
-/** What each reason means for the user, and what to do about it. */
-const UNAVAILABLE: Record<string, { title: string; next: string }> = {
-  sqlite_missing: {
-    title: "This build of Rome cannot write an audit log.",
-    next: "Install the latest Rome from romeos.cc.",
-  },
-  newer_schema: {
-    title: "The audit log was written by a newer version of Rome.",
-    next: "Update Rome. The file is left exactly as it is.",
-  },
-  unreadable: {
-    title: "The audit log file cannot be read.",
-    next: "Quit Rome and move the file somewhere else to keep it. Rome never deletes it; a new log starts on the next launch.",
-  },
-  io: {
-    title: "The audit log cannot be written.",
-    next: "Check the disk space and the folder's permissions. Rome tries again when the next request arrives.",
-  },
-};
-
 type Result = "all" | "running" | "succeeded" | "failed" | "no_result";
 
 const args = (item: AuditItem) => (item.record.args ?? {}) as Record<string, unknown>;
@@ -94,7 +74,7 @@ function toRow(item: AuditItem): NodeActionRow {
         : item.end.outcome === "error"
           ? "error"
           : "ok",
-    errorCode: item.end ? str(end.errorCode) : "no end record",
+    errorCode: str(end.errorCode),
     // A request that failed with an error code shows the code, even when its program exited 0.
     exitCode: item.end?.outcome === "error" ? null : num(end.exitCode),
     signal: str(end.signal),
@@ -126,7 +106,17 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Content({ item, name }: { item: AuditItem; name: ContentName }) {
+function Content({
+  item,
+  name,
+  locale,
+}: {
+  item: AuditItem;
+  name: ContentName;
+  locale: AuditLocale;
+}) {
+  const t = auditMessages[locale];
+  const bytes = byteFormat(locale);
   const owner = name === "stdin" ? item : item.end;
   const info = owner?.record.content?.[name];
   const [preview, setPreview] = useState<{ size: number; preview: Uint8Array } | null>();
@@ -139,22 +129,22 @@ function Content({ item, name }: { item: AuditItem; name: ContentName }) {
     <section className="flex flex-col gap-2 border-t border-border pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-2 text-ui font-medium text-foreground">
-          {name}
+          {t.content[name]}
           <span className="font-mono text-aux font-normal text-muted-foreground">
             {bytes(info.size)}
           </span>
           {info.storedBytes < info.size && (
-            <Badge variant="warning">Truncated · kept {bytes(info.storedBytes)}</Badge>
+            <Badge variant="warning">{format(t.kept, { size: bytes(info.storedBytes) })}</Badge>
           )}
         </span>
       </div>
       <p className="break-all font-mono text-aux text-muted-foreground">SHA-256 {info.sha256}</p>
       {preview === null ? (
-        <p className="text-aux text-muted-foreground">Removed by the retention rule.</p>
+        <p className="text-aux text-muted-foreground">{t.removed}</p>
       ) : preview ? (
         <pre className="max-h-64 overflow-auto rounded-8 bg-muted p-3 font-mono text-aux whitespace-pre-wrap break-all">
           {new TextDecoder().decode(preview.preview)}
-          {preview.size > preview.preview.byteLength ? "\n… first 256 KiB shown" : ""}
+          {preview.size > preview.preview.byteLength ? `\n${t.previewLimit}` : ""}
         </pre>
       ) : null}
     </section>
@@ -162,35 +152,49 @@ function Content({ item, name }: { item: AuditItem; name: ContentName }) {
 }
 
 /** Everything the audit log holds about one request. */
-function AuditDetail({ item, row }: { item: AuditItem; row: NodeActionRow }) {
+function AuditDetail({
+  item,
+  row,
+  locale,
+}: {
+  item: AuditItem;
+  row: NodeActionRow;
+  locale: AuditLocale;
+}) {
+  const m = messagesFor(locale);
+  const t = auditMessages[locale];
+  const bytes = byteFormat(locale);
   const end = item.end?.record ?? {};
   const a = args(item);
   const envKeys = Array.isArray(item.record.envKeys) ? item.record.envKeys.map(String) : null;
   const facts: [string, ReactNode][] = [
-    [m.command.started, `${new Date(item.at).toLocaleDateString()} ${clock(item.at, "en")}`],
+    [
+      m.command.started,
+      `${new Date(item.at).toLocaleDateString(locale)} ${clock(item.at, locale)}`,
+    ],
     [m.command.duration, num(end.durationMs) === null ? "—" : formatDuration(num(end.durationMs)!)],
   ];
   if (num(end.exitCode) !== null) facts.push([m.command.exit, String(end.exitCode)]);
   if (str(end.signal)) facts.push([m.command.signal, String(end.signal)]);
   if (str(end.errorCode)) facts.push([m.command.error, String(end.errorCode)]);
-  if (item.action === "exec") facts.push([m.command.cwd, str(a.cwd) ?? "where Rome runs"]);
-  if (num(end.pid) !== null) facts.push(["Process", String(end.pid)]);
+  if (item.action === "exec") facts.push([m.command.cwd, str(a.cwd) ?? t.workDir]);
+  if (num(end.pid) !== null) facts.push([t.process, String(end.pid)]);
   if (row.transfer) {
-    facts.push(["Direction", row.transfer.direction], ["Path", row.transfer.remotePath]);
-    if (num(end.bytes) !== null) facts.push(["Size", bytes(num(end.bytes)!)]);
+    facts.push([t.direction, t[row.transfer.direction]], [t.path, row.transfer.remotePath]);
+    if (num(end.bytes) !== null) facts.push([t.size, bytes(num(end.bytes)!)]);
     if (str(end.sha256)) facts.push(["SHA-256", String(end.sha256)]);
     if (end.replaced !== undefined)
       facts.push([
-        "Replaced file",
+        t.replaced,
         end.replaced && typeof end.replaced === "object"
           ? bytes(num((end.replaced as Record<string, unknown>).size) ?? 0)
-          : "none",
+          : t.none,
       ]);
-    if (num(end.ackedBytes) !== null) facts.push(["Acknowledged", bytes(num(end.ackedBytes)!)]);
+    if (num(end.ackedBytes) !== null) facts.push([t.acked, bytes(num(end.ackedBytes)!)]);
   }
   if (item.action === "fs.list" && Array.isArray(end.entries))
-    facts.push(["Entries", String(end.entries.length)]);
-  facts.push(["Request ID", str(item.record.requestId) ?? "—"]);
+    facts.push([t.entries, end.entries.length.toLocaleString(locale)]);
+  facts.push([t.requestId, str(item.record.requestId) ?? "—"]);
   const pushedWithoutContent =
     row.transfer?.direction === "push" && item.end && !item.end.record.content?.file;
   return (
@@ -198,21 +202,15 @@ function AuditDetail({ item, row }: { item: AuditItem; row: NodeActionRow }) {
       <p className="flex items-center gap-2 text-aux text-muted-foreground">
         <ResultMark row={row} m={m} />
         <span aria-hidden>·</span>
-        <span className="truncate">This Mac</span>
+        <span className="truncate">{t.thisMac}</span>
       </p>
       <pre className="max-h-64 overflow-auto rounded-8 bg-muted p-3 font-mono text-aux whitespace-pre-wrap break-all">
         <span className="select-none text-muted-foreground">$ </span>
         <code>{commandText(row)}</code>
       </pre>
-      {!item.end && (
-        <p className="text-aux text-muted-foreground">
-          No end record: Rome stopped while this ran, or it is still running.
-        </p>
-      )}
+      {!item.end && <p className="text-aux text-muted-foreground">{t.noEnd}</p>}
       {item.end?.outcome === "interrupted" && (
-        <p className="text-aux text-muted-foreground">
-          Interrupted: the connection was replaced while this ran, and no reply was sent.
-        </p>
+        <p className="text-aux text-muted-foreground">{t.interrupted}</p>
       )}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
         {facts.map(([label, value]) => (
@@ -222,37 +220,61 @@ function AuditDetail({ item, row }: { item: AuditItem; row: NodeActionRow }) {
         ))}
       </dl>
       <dl className="grid gap-3">
-        <Fact label="From">
+        <Fact label={t.from}>
           <span className="inline-flex flex-wrap items-center gap-2">
             {str(item.record.from) ?? "—"}
-            <Badge variant="warning" title="Reported by Rome Cloud. This Mac cannot verify it.">
-              Unverified
+            <Badge variant="warning" title={t.sourceHint}>
+              {t.unverified}
             </Badge>
           </span>
         </Fact>
         {envKeys && (
-          <Fact label="Environment">
+          <Fact label={t.environment}>
             <details>
-              <summary className="cursor-pointer">{envKeys.length} names, no values</summary>
+              <summary className="cursor-pointer">
+                {format(t.envKeys, { count: envKeys.length.toLocaleString(locale) })}
+              </summary>
               {envKeys.join(" ")}
             </details>
           </Fact>
         )}
       </dl>
-      {pushedWithoutContent && (
-        <p className="text-aux text-muted-foreground">
-          Larger than 10 MiB, so only its size and SHA-256 are kept.
-        </p>
-      )}
-      <Content item={item} name="stdin" />
-      <Content item={item} name="stdout" />
-      <Content item={item} name="stderr" />
-      <Content item={item} name="file" />
+      {pushedWithoutContent && <p className="text-aux text-muted-foreground">{t.metadataOnly}</p>}
+      <Content item={item} locale={locale} name="stdin" />
+      <Content item={item} locale={locale} name="stdout" />
+      <Content item={item} locale={locale} name="stderr" />
+      <Content item={item} locale={locale} name="file" />
     </div>
   );
 }
 
 export function AuditPage() {
+  const [locale, setLocale] = useState<AuditLocale | null>(auditApi ? null : "en");
+  useEffect(() => {
+    if (!auditApi) return;
+    let receivedUpdate = false;
+    const off = auditApi.onLocaleChange((value) => {
+      receivedUpdate = true;
+      setLocale(value);
+    });
+    void auditApi
+      .getLocale()
+      .then((value) => {
+        if (!receivedUpdate) setLocale(value);
+      })
+      .catch(() => {
+        if (!receivedUpdate) setLocale("en");
+      });
+    return () => {
+      receivedUpdate = true;
+      off();
+    };
+  }, []);
+  useEffect(() => {
+    if (!locale) return;
+    document.documentElement.lang = locale;
+    document.title = auditMessages[locale].title;
+  }, [locale]);
   const [summary, setSummary] = useState<AuditSummary | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -329,22 +351,23 @@ export function AuditPage() {
   }, [notice]);
 
   const rows = useMemo(() => items.map(toRow), [items]);
-  if (!auditApi)
-    return <p className="p-6 text-ui">The audit log is available only inside the Rome app.</p>;
+  if (!locale) return null;
+  const t = auditMessages[locale];
+  if (!auditApi) return <p className="p-6 text-ui">{t.appOnly}</p>;
 
   const status = summary?.status;
-  const reason = status?.state === "unavailable" ? UNAVAILABLE[status.code] : null;
+  const reason = status?.state === "unavailable" ? t.unavailable[status.code] : null;
   const selected = items.find((item) => item.seq === selectedId) ?? null;
 
   const menu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton label="Computer use log actions" icon={<Ellipsis />} size="sm" />
+        <IconButton label={t.actions} icon={<Ellipsis />} size="sm" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem onSelect={() => void auditApi?.reveal()}>
           <FolderOpen className="size-4" aria-hidden />
-          Show in Finder
+          {t.reveal}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -355,7 +378,7 @@ export function AuditPage() {
       {reason && status?.state === "unavailable" && (
         <Alert variant="destructive" role="alert">
           <AlertTitle>
-            {reason.title} Remote requests to this Mac are refused until it is fixed.
+            {reason.title} {t.remoteRefused}
           </AlertTitle>
           <AlertDescription>
             <p>{reason.next}</p>
@@ -376,16 +399,16 @@ export function AuditPage() {
       <NodeActivityView
         device={{
           id: "this-mac",
-          name: "Computer use log",
+          name: t.title,
           platform: "macos",
           status: usable ? "connected" : "not_connected",
         }}
-        title="Computer use log"
-        subtitle="This Mac"
+        title={t.title}
+        subtitle={t.thisMac}
         actions={menu}
         notice={alerts}
         hideActivity={status?.state === "unavailable"}
-        locale="en"
+        locale={locale}
         now={now}
         series={usable ? series : undefined}
         counts={usable ? counts : undefined}
@@ -415,7 +438,9 @@ export function AuditPage() {
         selectedId={selectedId}
         selectedRow={selected ? toRow(selected) : null}
         onSelect={setSelectedId}
-        renderDetail={(row) => (selected ? <AuditDetail item={selected} row={row} /> : null)}
+        renderDetail={(row) =>
+          selected ? <AuditDetail item={selected} row={row} locale={locale} /> : null
+        }
       />
     </main>
   );

@@ -2,21 +2,17 @@
 // onto it. Vocabulary: docs/domains/participation.md#wake.
 //
 // A message said to Rome wakes an agent or does not, and until that is
-// decided no catch-up reads it. Agents holds it out from the moment Chats
-// raises MessageSaid, and lets it go once the hook that heard it says the wake
-// is decided. Nothing hears through it until the Chats switch.
+// decided no catch-up reads it. Recording holds it out from its record until
+// Agents, MessageSaid's first listener, has taken its own hold, synchronously
+// in the raise; Agents then holds it, and lets it go
+// once the hook that heard it says the wake is decided. Nothing hears through it until the Chats switch.
 
-import type {
-  InboundEvent,
-  MessagesSaid,
-  SaidInboundEvent,
-  SaidSender,
-} from "@rome-os/app-runtime";
-import type { SenderLabels } from "../chats/sender-labels.js";
-import { createLogger } from "../logger.js";
+import type { InboundEvent, MessagesSaid, SaidInboundEvent } from "@rome-os/app-runtime";
+import { runWithSessionActor, type SessionActor } from "../access/session-actor.js";
 import type { ChatRepository } from "../chats/storage/chat-repository.js";
 import type { ChatEvents, MessageSaid } from "../chats/storage/events.js";
 import type { InboundRecording } from "../connections/inbound-recording.js";
+import { enteredAs } from "../participation/entrance.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { TurnLinks } from "./turn-links.js";
 
@@ -30,18 +26,13 @@ export interface MessagesSaidDeps {
   events: ChatEvents;
   /** Holds a message out of every catch-up until its wake is decided. */
   wakes: Pick<TurnLinks, "wakeUndecided" | "wakeDecided">;
-  /** Who said a message, the answer Rome's own turns read. Absent, a hook
-   *  hears no sender. */
-  labels?: Pick<SenderLabels, "sender">;
 }
-
-const log = createLogger("messages-said");
 
 /**
  * The hook's port onto recorded messages. Call it before anything else
- * listens to `events`: its listener holds each message out of catch-up, and
- * Chats raises MessageSaid in the same step it records the message, so the
- * first listener acts before anything can read it.
+ * listens to `events`: its listener holds each message out of catch-up past
+ * the raise, and recording holds it from its record until then, so no turn
+ * reads it before its wake is decided.
  *
  * Each raise is held once, and let go once every hook that was hearing when
  * it was raised has decided it, or has left.
@@ -62,16 +53,6 @@ export function messagesSaid(deps: MessagesSaidDeps): MessagesSaid {
     recorded: SaidInboundEvent["recorded"];
   };
   const handed = new Map<string, Handed[]>();
-  /** Who said each raise, asked of People once however many hooks hear it. */
-  const senders = new WeakMap<MessageSaid, Promise<SaidSender | undefined>>();
-  const senderOf = (event: MessageSaid): Promise<SaidSender | undefined> => {
-    let answer = senders.get(event);
-    if (!answer) {
-      answer = askSender(deps, event);
-      senders.set(event, answer);
-    }
-    return answer;
-  };
   /** The records handed to hooks that have left, whose late decisions
    *  settle nothing: leaving settled them already. */
   const departed = new WeakSet<SaidInboundEvent["recorded"]>();
@@ -109,6 +90,13 @@ export function messagesSaid(deps: MessagesSaidDeps): MessagesSaid {
           settle(event, hearer);
           return;
         }
+        // The one line that decides whether a hook hears a recorded message
+        // of someone not let in. What it starts is its sender's.
+        const person = enteredAs<SessionActor>(heard);
+        if (!person) {
+          settle(event, hearer);
+          return;
+        }
         let speaker: string;
         try {
           speaker = await speakerOf(deps, event, heard);
@@ -117,20 +105,18 @@ export function messagesSaid(deps: MessagesSaidDeps): MessagesSaid {
           settle(event, hearer);
           throw error;
         }
-        const sender = await senderOf(event);
         // A hook that left while its session opened is owed nothing more.
         if (!owed.get(event)?.has(hearer)) return;
         const recorded: SaidInboundEvent = {
           ...heard,
           recorded: { chatRecordId: speaker, messageId: String(event.message.id) },
-          ...(sender ? { sender } : {}),
         };
         const key = handedKey(recorded.recorded);
         handed.set(key, [
           ...(handed.get(key) ?? []),
           { event, hearer, recorded: recorded.recorded },
         ]);
-        await handler(recorded);
+        await runWithSessionActor(person, () => handler(recorded));
       });
       let left = false;
       return () => {
@@ -161,24 +147,6 @@ export function messagesSaid(deps: MessagesSaidDeps): MessagesSaid {
       settle(raise.event, raise.hearer);
     },
   };
-}
-
-/** Who said `event`'s message, or nothing when People could not be asked:
- *  the hook still hears the message, without a sender. */
-async function askSender(
-  deps: MessagesSaidDeps,
-  event: MessageSaid,
-): Promise<SaidSender | undefined> {
-  if (!deps.labels) return undefined;
-  try {
-    return await deps.labels.sender(event.message.saidBy.account);
-  } catch (error) {
-    log.warn("could not ask People who said a message", {
-      messageId: event.message.id,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return undefined;
-  }
 }
 
 /** A raise handed to a hook, as the hook names it back. */

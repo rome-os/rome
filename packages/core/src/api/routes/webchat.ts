@@ -1,18 +1,27 @@
+import { readModelSelectionInput } from "@rome/api-types/models";
 import { withTaskCards } from "../../concierge/task-cards.js";
 import {
   ConciergeTurnTiming,
   reportConciergeTurn,
   type TimedEvent,
 } from "../../concierge/turn-timing.js";
+import { madeForSomeoneElse } from "../../access/owner-actor.js";
 import { ownerOf } from "../../webchat/owner.js";
 import { chatOutputsRoutes } from "./chat-outputs.js";
 import {
-  canOpenChat,
   type ConciergeService,
   isConciergeChat,
+  privateOwnerOf,
   isMainConciergeChat,
+  TASK_CHAT_TRIGGER_KIND,
 } from "../../concierge/service.js";
-import type { DeviceFolder } from "@rome/api-types/devices";
+import type { StoredDeviceFolder } from "@rome/api-types/devices";
+import {
+  deviceFolderErrorReason,
+  offersFolders,
+  readDeviceFolderRules,
+  resolveDeviceFolder,
+} from "../../webchat/device-folder.js";
 import type {
   ChatPendingChecksResponse,
   ConciergeMessageStatus,
@@ -43,6 +52,7 @@ import {
   type TraceEventDto,
 } from "../trace-segments.js";
 import type {
+  AgentPlan,
   TraceAccounting,
   TraceModelUsage,
   TraceSnapshot,
@@ -61,7 +71,6 @@ import {
   toWebchatProjectOption,
 } from "../../webchat/projects.js";
 import { DEFAULT_WEBCHAT_PROJECT_NAME } from "../../webchat/constants.js";
-import { storedQuoteLine } from "../../webchat/reply-quote.js";
 import { sessionTraceCutoff } from "../../webchat/trace-retention.js";
 import { AssetTooLargeError, MAX_ASSET_BYTES } from "../../assets/store.js";
 import { appendUploadPathsToPrompt, saveWebchatUploads } from "../../webchat/uploads.js";
@@ -71,11 +80,7 @@ import {
   isTurnFeedbackRating,
 } from "@rome/api-types/trace-segments";
 import type { SessionTurnFeedbackResponse, TurnFeedback } from "@rome/api-types/trace-segments";
-import type {
-  ConciergePageCursor,
-  MessagePageCursor,
-  StoredTurnFeedback,
-} from "../../webchat/repository.js";
+import type { MessagePageCursor, StoredTurnFeedback } from "../../webchat/repository.js";
 import type { AgentEvent, MessagePart } from "../../types.js";
 import { createAgentTurnRef } from "../../agent/index.js";
 import type { AgentSession, AgentTurnHandle } from "../../agent/index.js";
@@ -93,7 +98,6 @@ import {
   ENABLE_MODEL_SELECTOR_SETTING_KEY,
   WEBCHAT_REASONING_EFFORT_SETTING_KEY,
   WEBCHAT_LARGE_MODEL_SETTING_KEY,
-  normalizeWebchatLargeModelSelectionId,
   normalizeWebchatReasoningEffort,
   resolveWebchatLargeModelSelection,
 } from "../../core/model-selector.js";
@@ -118,6 +122,7 @@ import {
 import {
   currentChatOwner,
   currentSessionActor,
+  guardianActor,
   sessionOwnerKey,
   type SessionActor,
 } from "../../access/session-actor.js";
@@ -146,16 +151,18 @@ import {
 } from "../../concierge/automated-input.js";
 import { appIdToPathSegment } from "../../apps/packaging/app-id.js";
 import { isTransientDelta } from "../../agent/index.js";
-import { MessageWriting, messageWritingModeOf } from "./message-writing.js";
+import { MessageWriting, messageWritingModeOf } from "../../core/message-writing.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { EMPTY_WORKSPACE_CONTEXT } from "../../core/sticky-headers.js";
+import { type ReplyTurn, SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
+import { gatherDelivered } from "../../voice-conversation/delivered-reply.js";
 import type {
   BackendEmitOptions,
   BackendSessionTask,
   BackendTurnOptions,
 } from "../../app-host/backend-turn.js";
 import { z } from "zod";
-import { withReplyContext } from "../../agent/index.js";
+import { currentMessageSection, withReplyContext } from "../../agent/index.js";
 import {
   answersFromQuestionCard,
   parseAskQuestionInput,
@@ -183,12 +190,9 @@ const log = createLogger("api:webchat");
 const inputPrioritySchema = z.enum(["now", "next"]).optional();
 
 // Client-sent parts never carry a reply: only `replyToMessageId` builds one.
-/**
- * The line that names the guardian's message to the Concierge, so an answer
- * can name it as `replyTo`, with the root of the chat thread it is in.
- */
-function chatThreadLine(messageId: string, root: string): string {
-  return `<chat_thread message_id="${messageId}" root="${root}"/>`;
+/** The line that names the guardian's message to the Concierge, so an answer can name it as `replyTo`. */
+function chatThreadLine(messageId: string): string {
+  return `<chat_thread message_id="${messageId}"/>`;
 }
 
 const isReplyToPart = (part: unknown): boolean =>
@@ -203,7 +207,6 @@ function agentPolicySource(
   const agent = agentLoader.find(agentName);
   return agent ? { name: agent.localName, policy: agent.definition.policy } : { name: agentName };
 }
-const ENABLE_IMPERSONATION_SETTING_KEY = "enableImpersonation";
 const SESSIONS_HOST_APP_ID = "sessions";
 
 type ForkSessionPlacement = {
@@ -218,9 +221,13 @@ const TURN_FEEDBACK_QUOTE_MAX_LENGTH = 4000;
 /** Turns per message page when a request pages without naming `limit`. */
 const MESSAGE_PAGE_DEFAULT_LIMIT = 20;
 const MESSAGE_PAGE_MAX_LIMIT = 100;
-// A Concierge page counts main-line messages, which are short, not turns.
-const CONCIERGE_PAGE_DEFAULT_LIMIT = 40;
-const CONCIERGE_CURSOR_MARKER = "concierge";
+const PAGE_LIMIT_ERROR = `limit must be an integer from 1 to ${MESSAGE_PAGE_MAX_LIMIT}`;
+
+/** A page's `limit` query, the default when absent, null when out of range. */
+function parsePageLimit(raw: string | undefined): number | null {
+  const limit = raw === undefined ? MESSAGE_PAGE_DEFAULT_LIMIT : Number.parseInt(raw, 10);
+  return Number.isInteger(limit) && limit >= 1 && limit <= MESSAGE_PAGE_MAX_LIMIT ? limit : null;
+}
 
 /** Flatten the ambient session actor into audit-log attributes so the
  * session-lifecycle events answer "who did this" the same way
@@ -323,11 +330,12 @@ export interface ChatStart {
   model?: ModelSelectionId;
   /** The effort its messages run at when they name none. */
   reasoningEffort?: ModelReasoningEffort;
+  /** A folder on a device to work in, checked as a new chat's is. Excludes a project. */
+  deviceFolder?: { deviceId: string; path: string };
 }
 
 export interface NewChatBody {
   name?: string;
-  personaId?: string;
   projectName?: string | null;
   projectPath?: string | null;
   largeModelSelection?: string;
@@ -428,8 +436,8 @@ async function persistRoutineDraftCard(
 // `{ pendingInteraction: true, ... }` on the tool_result. `toolUseId` is the correlation key the component /
 // surface cites when it posts its result back.
 //
-// A Concierge chat's card replies as its messages do: to the message the
-// `ask_question` call named, else to the turn's default.
+// A Concierge chat's card replies to the message the `ask_question` call
+// named, and to nothing when it names none.
 async function persistCard(
   webchatRepo: import("../../webchat/repository.js").WebChatRepository,
   sessionId: string,
@@ -687,7 +695,7 @@ const BUILTIN_CARDS: ReadonlyArray<{ componentId: string; emittedBy: (tool: stri
     { componentId: "ai-tools-card", emittedBy: (tool) => tool === "connect_ai" },
     {
       componentId: "connect-card",
-      emittedBy: (tool) => tool === "connect_account" || tool.endsWith("__connect_account"),
+      emittedBy: (tool) => tool === "connect_service" || tool.endsWith("__connect_service"),
     },
     {
       componentId: LOCATION_CARD_ID,
@@ -975,6 +983,19 @@ export function openToolOf(
   return [...(running?.openTools.values() ?? [])].at(-1) ?? null;
 }
 
+/** The plan of a chat's running turn, as its Plan card shows it: the latest
+ *  unfinished stream that has one. A send queued behind it has none yet. */
+export function turnPlanOf(
+  streams: readonly Pick<ActiveWebchatStream, "finished" | "segmentBuilder">[],
+): AgentPlan | null {
+  for (const stream of [...streams].reverse()) {
+    if (stream.finished) continue;
+    const plan = stream.segmentBuilder.snapshot().summary.plan;
+    if (plan?.steps.length) return plan;
+  }
+  return null;
+}
+
 interface ActiveWebchatStream {
   streamId: string;
   sessionId: string;
@@ -1011,7 +1032,7 @@ interface ActiveWebchatStream {
    * accumulation resets at the *block boundary* (a complete `text` block),
    * never on tool_use — what to show during tool calls is client policy
    * (delayed fold: keep the last block until the next one starts). Transient —
-   * the durable reply is still persisted via `send_message` on `result`.
+   * the durable reply is still persisted via `system:send_message` on `result`.
    */
   assistantText: string;
   assistantBlockIx: number;
@@ -1073,6 +1094,7 @@ export interface WebchatRuntime {
    * their predecessor's `onFinish` before starting work.
    */
   activeStreams: Map<string, ActiveWebchatStream[]>;
+  hasActiveTurns(sessionId?: string): boolean;
   flushAll(): Promise<void>;
   /**
    * Run a backend-initiated agent task on a webchat session. If a stream is
@@ -1114,6 +1136,23 @@ export interface WebchatRuntime {
   openSession(chatId: string): Promise<string>;
   /** Sends `text` into the chat as the guardian's own message, as their composer does. Throws the route's error. */
   sendAsGuardian(chatId: string, text: string): Promise<void>;
+  /**
+   * Sends what the guardian said aloud in a voice conversation as their message,
+   * marked spoken, ending any turn the chat is running. Resolves with the reply:
+   * the turn that answers it, or, for an agent whose text is private, the
+   * messages that turn adds to the chat. Throws the route's error, and also for
+   * a chat the guardian may not open or a send that started no turn. Once
+   * `signal` aborts, it lets go of what it gathered and rejects. `inputId`
+   * names the stored message, as a composer's send does.
+   */
+  sendSpoken(
+    chatId: string,
+    text: string,
+    signal?: AbortSignal,
+    inputId?: string,
+  ): Promise<ReplyTurn>;
+  /** Whether `sendSpoken` would take a turn for `chatId`: one the ambient session actor may open. */
+  canSendSpoken(chatId: string): Promise<boolean>;
   /** Whether the chat is running a turn now. */
   isRunning(sessionId: string): boolean;
   /**
@@ -1126,6 +1165,8 @@ export interface WebchatRuntime {
    * has not come back, as the trace names it. Null when it is in none.
    */
   openTool(sessionId: string): string | null;
+  /** The plan of the chat's running turn, as its Plan card shows it, or null for none. */
+  turnPlan(sessionId: string): AgentPlan | null;
   /**
    * Calls `listener` with the chat's id whenever it starts or stops running a
    * turn, or its running turn enters or leaves a tool; the latter alone comes
@@ -1165,6 +1206,16 @@ function withinBudget<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: WebchatRuntime } {
+  // A chat as the APIs show it, with whether it follows the default provider.
+  const sessionResponse = (
+    session: Parameters<typeof toWebchatSessionResponse>[0],
+    messageCount: number,
+  ) =>
+    toWebchatSessionResponse(
+      session,
+      messageCount,
+      deps.chatProviders?.heldProvider(webchatSessionKey(session.id)),
+    );
   const activeStreams = new Map<string, ActiveWebchatStream[]>();
   /**
    * secondary index for direct lookup by turnId. Populated when a
@@ -1324,6 +1375,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   };
   const openTool = (sessionId: string): string | null =>
     openToolOf(activeStreams.get(sessionId) ?? []);
+  const turnPlan = (sessionId: string): AgentPlan | null =>
+    turnPlanOf(activeStreams.get(sessionId) ?? []);
   deps.agentTurnStreamRegistry.onSessionChange(notifyRunning);
   // A task that ended closes its chat's cards, so the chat waits on no one:
   // a stop's `session_running` is every client's cue to read the list again,
@@ -1374,12 +1427,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       inserting = inserting.then(async () => {
         try {
           const [filled] = await fillTaskCards(sessionId, [message]);
-          const [named] = await attachChatThreadTitles(sessionId, [filled ?? message]);
-          emit("message_insert", named ?? message);
+          emit("message_insert", filled ?? message);
         } catch {
           emit("message_insert", message);
         }
       });
+    });
+    // A message rewritten in place, as a provider failure card that settled:
+    // the client replaces the one it holds with the same id.
+    const unsubscribeUpdates = deps.webchatRepo.onMessageUpdated((message) => {
+      if (message.sessionId !== sessionId) return;
+      inserting = inserting.then(() => emit("message_insert", message));
     });
     // A card a task card shows settled: the client patches it in place.
     const unsubscribeCards = deps.concierge?.onCardSettled((event) => {
@@ -1401,6 +1459,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       runningListeners.delete(runningListener);
       writingListeners.delete(writingListener);
       unsubscribeMessages();
+      unsubscribeUpdates();
       unsubscribeSessionName();
       unsubscribeReaction();
       unsubscribeStatus?.();
@@ -1615,7 +1674,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const collectDescendantUsage = async (
     blocks: TraceEventDto[],
     visited: Set<string>,
-    sessionActivityCutoff?: Date,
   ): Promise<DescendantUsage> => {
     const refs = blocks
       .filter((block) => block.type === "subagent_start")
@@ -1625,7 +1683,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         visited.add(key);
         return true;
       });
-    const rows = await deps.webchatRepo.getTraceContentsByTurns(refs, { sessionActivityCutoff });
+    const rows = await deps.webchatRepo.getTraceAccountingByTurns(refs);
     const rowsByTurn = new Map(rows.map((row) => [`${row.sessionId}:${row.turnId}`, row]));
     const children = await Promise.all(
       refs.map(async (ref): Promise<DescendantUsage> => {
@@ -1641,7 +1699,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         }
         const childEvents = parseStoredTraceEvents(row.content);
         const accounting = terminalAccounting(childEvents);
-        const nested = await collectDescendantUsage(childEvents, visited, sessionActivityCutoff);
+        const nested = await collectDescendantUsage(childEvents, visited);
         return {
           usage: accounting ? addTokenUsage(accounting.usage, nested.usage) : nested.usage,
           costUsd: (accounting?.costUsd ?? 0) + nested.costUsd,
@@ -1672,10 +1730,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       },
     );
   };
-  const includeSubagentUsage = async (
-    blocks: TraceEventDto[],
-    sessionActivityCutoff?: Date,
-  ): Promise<TraceEventDto[]> => {
+  const includeSubagentUsage = async (blocks: TraceEventDto[]): Promise<TraceEventDto[]> => {
     let terminalIndex = -1;
     for (let index = blocks.length - 1; index >= 0; index -= 1) {
       const block = blocks[index];
@@ -1689,7 +1744,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (terminal.type !== "result" && terminal.type !== "error") return blocks;
     const accounting = terminal.accounting;
     if (!accounting) return blocks;
-    const descendants = await collectDescendantUsage(blocks, new Set(), sessionActivityCutoff);
+    const descendants = await collectDescendantUsage(blocks, new Set());
     if (descendants.count === 0) return blocks;
     const nextAccounting: TraceAccounting = {
       ...accounting,
@@ -1711,11 +1766,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const buildStoredTraceSnapshot = async (
     idPrefix: string,
     content: string,
-    options: { includeSubagentUsage?: boolean; sessionActivityCutoff?: Date } = {},
+    options: { includeSubagentUsage?: boolean } = {},
   ): Promise<TraceSnapshot> => {
     let blocks = parseStoredTraceEvents(content);
-    if (options.includeSubagentUsage)
-      blocks = await includeSubagentUsage(blocks, options.sessionActivityCutoff);
+    if (options.includeSubagentUsage) blocks = await includeSubagentUsage(blocks);
     return buildTraceSnapshot({
       idPrefix,
       blocks,
@@ -1788,37 +1842,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : message;
     });
   };
-  // A message in a Concierge chat is in the chat thread its `chatThreadId`
-  // names, the key of its root. The title of the newest task whose start
-  // message is in the thread comes with it, for clients that label the thread
-  // by it; a thread no task started in has none, and a client names it from
-  // its root's text (docs/domains/chats.md#chat-thread). Any other chat keeps
-  // no chat threads.
-  const attachChatThreadTitles = async <T extends object>(
-    sessionId: string,
-    messages: T[],
-  ): Promise<(T & { chatThreadTitle?: string })[]> => {
-    // Only a transcript line has a chat thread; a trace row has none.
-    const threadOf = (message: T) =>
-      "chatThreadId" in message && typeof message.chatThreadId === "string"
-        ? message.chatThreadId
-        : null;
-    const roots = [...new Set(messages.flatMap((message) => threadOf(message) ?? []))];
-    if (roots.length === 0) return messages;
-    const chat = await deps.webchatRepo.getSession(sessionId);
-    const concierge = chat !== undefined && chat !== null && isConciergeChat(chat);
-    const tasks = concierge
-      ? ((await deps.concierge?.deps.tasks.repo.threadTasks(sessionId, roots)) ??
-        new Map<string, { id: string; title: string }>())
-      : new Map<string, { id: string; title: string }>();
-    return messages.map((message) => {
-      const thread = threadOf(message);
-      if (!thread) return message;
-      if (!concierge) return { ...message, chatThreadId: null };
-      const title = tasks.get(thread)?.title;
-      return title ? { ...message, chatThreadTitle: title } : message;
-    });
-  };
   // The status on each guardian message that has one, which only a Concierge
   // chat's can (docs/domains/chats.md#status).
   const attachMessageStatuses = async <T extends StoredMessages[number]>(
@@ -1855,22 +1878,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     return withTaskCards(deps.concierge.taskCardSources(), messages, owner);
   };
   const enrichStoredMessages = async (sessionId: string, messages: StoredMessages) => {
-    const withTraces = await attachChatThreadTitles(
+    const withTraces = await attachMessageStatuses(
       sessionId,
-      await attachMessageStatuses(
-        sessionId,
-        await attachTraceSummaries(sessionId, await fillTaskCards(sessionId, messages)),
-      ),
+      await attachTraceSummaries(sessionId, await fillTaskCards(sessionId, messages)),
     );
-    const allActors = await deps.webchatRepo.getUserMessageActors(sessionId);
-    const shownIds = new Set(messages.map((m) => m.id));
-    const actors = new Map([...allActors].filter(([id]) => shownIds.has(id)));
-    const sources = await deps.webchatRepo.getUserMessageSources(sessionId);
-    const senders = await resolveChatSenders(
-      deps,
-      actors,
-      new Map([...sources].filter(([id]) => shownIds.has(id))),
-    );
+    // Only the shown user messages are read, so a page costs the same however long the chat is.
+    const userIds = messages.flatMap((m) => (m.role === "user" ? [m.id] : []));
+    if (userIds.length === 0) return withTraces;
+    const actors = await deps.webchatRepo.getUserMessageActors(sessionId, userIds);
+    const sources = await deps.webchatRepo.getUserMessageSources(sessionId, userIds);
+    const senders = await resolveChatSenders(deps, actors, sources);
     if (senders.size === 0) return withTraces;
     return withTraces.map((message) => {
       const sender = senders.get(message.id);
@@ -1878,138 +1895,23 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
-  // `limit` and `before` page the list by turn, newest first, and wrap it as
-  // `{ messages, nextCursor }`; a request with neither keeps the bare array of
-  // the whole session. `through` names a message the page must reach, so one
-  // read lands on an old message, such as the card a task's Respond opens.
+  // `limit` and `before` page the list by message, newest first, and wrap it
+  // as `{ messages, nextCursor }`; a request with neither keeps the bare array
+  // of the whole session. The trace rows of the turns a page's messages belong
+  // to ride along, uncounted. `through` names a message the page must reach, so
+  // one read lands on an old message, such as the card a task's Respond opens.
   const encodeMessageCursor = (cursor: MessagePageCursor): string =>
-    Buffer.from(JSON.stringify([cursor.startedAt, cursor.key])).toString("base64url");
+    Buffer.from(JSON.stringify([cursor.at, cursor.seq])).toString("base64url");
   const decodeMessageCursor = (raw: string): MessagePageCursor | null => {
     try {
       const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
       if (!Array.isArray(parsed) || parsed.length !== 2) return null;
-      const [startedAt, key] = parsed;
-      if (!Number.isFinite(startedAt) || typeof key !== "string" || key === "") return null;
-      return { startedAt: Number(startedAt), key };
+      const [at, seq] = parsed;
+      if (!Number.isFinite(at) || !Number.isFinite(seq)) return null;
+      return { at: Number(at), seq: Number(seq) };
     } catch {
       return null;
     }
-  };
-  // A Concierge cursor names the oldest main-line message of its page, and
-  // carries a marker, so it never reads as a turn cursor, nor a turn cursor as
-  // it.
-  const encodeConciergeCursor = (cursor: ConciergePageCursor): string =>
-    Buffer.from(JSON.stringify([CONCIERGE_CURSOR_MARKER, cursor.saidAt, cursor.key])).toString(
-      "base64url",
-    );
-  const decodeConciergeCursor = (raw: string): ConciergePageCursor | null => {
-    try {
-      const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
-      if (!Array.isArray(parsed) || parsed.length !== 3 || parsed[0] !== CONCIERGE_CURSOR_MARKER) {
-        return null;
-      }
-      const [, saidAt, key] = parsed;
-      if (!Number.isFinite(saidAt) || typeof key !== "string" || key === "") return null;
-      return { saidAt: Number(saidAt), key };
-    } catch {
-      return null;
-    }
-  };
-  // `type=concierge` pages a Concierge chat by its main-line messages
-  // (docs/domains/chats.md#chat-thread): the messages that reply to none.
-  // Each comes with a summary of the thread it roots (its counts and newest
-  // reply), so a reply never comes without its root, and the newest page names
-  // the threads with unread replies whose root is older. `thread` reads one
-  // thread whole. Every message is read once and enriched once, whichever of
-  // the three lists it stands in.
-  const respondWithConciergePage = async (
-    c: Context,
-    sessionId: string,
-    { withLayout }: { withLayout: boolean },
-  ) => {
-    const threadParam = c.req.query("thread");
-    const limitParam = c.req.query("limit");
-    const beforeParam = c.req.query("before");
-    const throughParam = c.req.query("through");
-    if (threadParam !== undefined) {
-      if (!threadParam) return c.json({ error: "thread must name a message" }, 400);
-      if (limitParam !== undefined || beforeParam !== undefined || throughParam !== undefined) {
-        return c.json({ error: "thread cannot come with limit, before or through" }, 400);
-      }
-    }
-    const limit =
-      limitParam === undefined ? CONCIERGE_PAGE_DEFAULT_LIMIT : Number.parseInt(limitParam, 10);
-    if (!Number.isInteger(limit) || limit < 1 || limit > MESSAGE_PAGE_MAX_LIMIT) {
-      return c.json({ error: `limit must be an integer from 1 to ${MESSAGE_PAGE_MAX_LIMIT}` }, 400);
-    }
-    const before = beforeParam === undefined ? null : decodeConciergeCursor(beforeParam);
-    if (beforeParam !== undefined && !before) {
-      return c.json({ error: "Invalid before cursor" }, 400);
-    }
-    if (throughParam !== undefined && !throughParam) {
-      return c.json({ error: "through must name a message" }, 400);
-    }
-    const chat = await deps.webchatRepo.getSession(sessionId);
-    if (!isConciergeChat(chat)) {
-      return c.json({ error: "Not a Concierge chat", code: "not_concierge" }, 400);
-    }
-    const page =
-      threadParam !== undefined
-        ? await deps.webchatRepo.getConciergeThread(sessionId, threadParam)
-        : await deps.webchatRepo.getConciergePage(sessionId, {
-            limit,
-            before,
-            ...(throughParam ? { through: throughParam } : {}),
-          });
-    const stored = [
-      ...page.mainLine.flatMap(({ message, thread }) => [
-        message,
-        ...(thread ? (thread.replies ?? [thread.latestReply]) : []),
-      ]),
-      ...page.outside.map((entry) => entry.latestUnread),
-      ...page.traces,
-    ];
-    const enriched = new Map(
-      (await enrichStoredMessages(sessionId, stored)).map((message) => [message.id, message]),
-    );
-    const shown = <T extends { id: string }>(message: T) => enriched.get(message.id) ?? message;
-    // A thread whose root is not on the page is named by its task, which its
-    // reply carries once enriched, else by the start of what that reply quotes.
-    const titleOf = (entry: (typeof page.outside)[number]) => {
-      const reply = shown(entry.latestUnread);
-      const title = "chatThreadTitle" in reply ? reply.chatThreadTitle : undefined;
-      return title ?? storedQuoteLine(entry.latestUnread.content);
-    };
-    return c.json({
-      type: "concierge",
-      mainLine: page.mainLine.map(({ message, thread }) => ({
-        message: shown(message),
-        thread: thread
-          ? {
-              replyCount: thread.replyCount,
-              unreadCount: thread.unreadCount,
-              latestReply: shown(thread.latestReply),
-              // Only a thread read by itself brings all its replies.
-              ...(thread.replies ? { replies: thread.replies.map(shown) } : {}),
-            }
-          : null,
-      })),
-      outside: page.outside.map((entry) => ({
-        root: entry.root,
-        title: titleOf(entry),
-        replyCount: entry.replyCount,
-        unreadCount: entry.unreadCount,
-        latestUnread: shown(entry.latestUnread),
-      })),
-      // The trace rows of the turns on the page, which a client reads their
-      // source, model switch and failure from.
-      traces: page.traces.map(shown),
-      nextCursor: page.nextCursor ? encodeConciergeCursor(page.nextCursor) : null,
-      hasMore: page.nextCursor !== null,
-      ...(withLayout && !before && threadParam === undefined
-        ? { layout: (await deps.webchatRepo.getLayout(sessionId)) ?? null }
-        : {}),
-    });
   };
   // `withLayout` (the /chat route for a top-level session) attaches the saved
   // workspace layout to the first page, so the client paints the messages and
@@ -2019,22 +1921,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     sessionId: string,
     { withLayout = false }: { withLayout?: boolean } = {},
   ) => {
-    // `type` picks a mode that pages one kind of chat its own way; without it
-    // the paging below holds for every chat.
-    const typeParam = c.req.query("type");
-    if (typeParam !== undefined) {
-      if (typeParam !== "concierge") return c.json({ error: 'type must be "concierge"' }, 400);
-      return respondWithConciergePage(c, sessionId, { withLayout });
-    }
-    // One chat thread, named by any of its messages, in one page: threads are short.
-    const threadParam = c.req.query("thread");
-    if (threadParam !== undefined) {
-      if (!threadParam) return c.json({ error: "thread must name a message" }, 400);
-      const messages = await deps.webchatRepo.getChatThreadMessages(sessionId, threadParam);
-      return c.json({
-        messages: await enrichStoredMessages(sessionId, messages),
-        nextCursor: null,
-      });
+    // Builds that page a Concierge chat with `type=concierge` take this answer
+    // as "page the way any chat is paged".
+    if (c.req.query("type") === "concierge") {
+      return c.json({ error: "Not a Concierge chat", code: "not_concierge" }, 400);
     }
     const limitParam = c.req.query("limit");
     const beforeParam = c.req.query("before");
@@ -2043,11 +1933,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const messages = await deps.webchatRepo.getMessages(sessionId);
       return c.json(await enrichStoredMessages(sessionId, messages));
     }
-    const limit =
-      limitParam === undefined ? MESSAGE_PAGE_DEFAULT_LIMIT : Number.parseInt(limitParam, 10);
-    if (!Number.isInteger(limit) || limit < 1 || limit > MESSAGE_PAGE_MAX_LIMIT) {
-      return c.json({ error: `limit must be an integer from 1 to ${MESSAGE_PAGE_MAX_LIMIT}` }, 400);
-    }
+    const limit = parsePageLimit(limitParam);
+    if (limit === null) return c.json({ error: PAGE_LIMIT_ERROR }, 400);
     const before = beforeParam === undefined ? null : decodeMessageCursor(beforeParam);
     if (beforeParam !== undefined && !before)
       return c.json({ error: "Invalid before cursor" }, 400);
@@ -2170,7 +2057,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
 
     const agentName = input.session.agentName ?? "main";
-    const modelSelection = resolveStoredModelSelection(input.session.largeModelSelection);
     const channelThreadKey = webchatSessionKey(input.session.id);
     let sourceSessionId: string;
     let threadContext: ThreadContext;
@@ -2183,7 +2069,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       heldSource = undefined;
     };
     try {
-      const traceRow = await deps.webchatRepo.getTraceContentByTurn(input.session.id, input.turnId);
+      const modelSelection = resolveStoredModelSelection(input.session.largeModelSelection);
+      const [traceRow] = await deps.webchatRepo.getTraceAccountingByTurns([
+        { sessionId: input.session.id, turnId: input.turnId },
+      ]);
       const turnStatus = traceRow
         ? parseStoredTraceEvents(traceRow.content)
             .filter(
@@ -2218,7 +2107,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         projectName: project.name,
         projectPath: project.path,
         ...(input.session.deviceFolder ? { deviceFolder: input.session.deviceFolder } : {}),
-        senderBondLevel: "guardian",
       };
       // The in-memory source is intentionally short-lived (15s in production),
       // while webchat provider sessions are durable. Acquire transparently
@@ -2371,7 +2259,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!input.continuable) {
       try {
         const result = await deps.actionEngine.run(
-          "show_app",
+          "system:show_app",
           { appId: SESSIONS_HOST_APP_ID, route: forkSessionId },
           {
             initiator: input.initiator,
@@ -2392,7 +2280,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             placement: { appId: SESSIONS_HOST_APP_ID, route: forkSessionId },
           };
         }
-        log.warn("show_app did not return the fork session placement", {
+        log.warn("system:show_app did not return the fork session placement", {
           sessionId: input.session.id,
           turnId: input.turnId,
           forkSessionId,
@@ -2466,14 +2354,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const stored =
       requested ?? (await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY));
     return resolveWebchatLargeModelSelection(stored);
-  };
-
-  const resolveRequestedPersonaId = async (requested: unknown): Promise<string | undefined> => {
-    if (typeof requested !== "string" || requested.trim().length === 0) {
-      return undefined;
-    }
-    const enabled = await deps.settingsRepo.get<boolean>(ENABLE_IMPERSONATION_SETTING_KEY);
-    return enabled === true ? requested : undefined;
   };
 
   const resolveRequestedReasoningEffort = async (
@@ -2556,10 +2436,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   };
 
   /**
-   * WebChat bypasses message_handler (which is for non-WebChat
-   * channels — Telegram/WhatsApp/Discord). The route assembles the
-   * system-prompt suffix inline. Mirrors the guardian path of
-   * `inbox/buildMessageContext` since WebChat is guardian-only.
+   * WebChat is not a connection, so `answerMessage` never answers it. The
+   * route assembles the system-prompt suffix inline. Mirrors
+   * `buildMessageContext` in chats/answering/answer.ts.
    *
    * Only the STABLE Guardian profile lives here (it's identical across every
    * session, so it stays in the cacheable system prefix). The per-thread,
@@ -2884,67 +2763,37 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   const app = new Hono();
 
-  // A Concierge chat and the task chats it starts are their owner's alone:
-  // to anyone else they do not exist (docs/domains/chats.md#concierge-chat).
-  const callerOwner = currentChatOwner;
-  // Fails closed: only a chat that exists and the caller may open passes.
-  // Two routes share the pattern without naming a chat, and pass through.
-  const privateChatGate: MiddlewareHandler = async (c, next) => {
+  // Only a chat that exists passes. Two routes share the pattern without
+  // naming a chat, and pass through.
+  const chatGate: MiddlewareHandler = async (c, next) => {
     if (/\/chat\/sessions\/search$|\/sessions\/messages\//.test(c.req.path)) return next();
     const sessionId = c.req.param("id") ?? c.req.param("sessionId") ?? "";
-    if (
-      !(await canOpenChat((id) => deps.webchatRepo.getSession(id), sessionId, await callerOwner()))
-    ) {
+    if (!(await deps.webchatRepo.getSession(sessionId))) {
       return c.json({ error: "Session not found" }, 404);
     }
     await next();
   };
   for (const path of ["/sessions/:id/*", "/chat/sessions/:id", "/chat/sessions/:id/*"]) {
-    app.use(path, privateChatGate);
+    app.use(path, chatGate);
   }
-  // A turn or a message reached by its own id is its chat's, and kept the same
-  // way: refused when any chat it may belong to is one the caller may not open.
-  const privateByIdGate =
-    (openTo: (id: string, owner: string | null) => Promise<boolean>): MiddlewareHandler =>
-    async (c, next) => {
-      const id = c.req.param("id") ?? c.req.param("turnId") ?? "";
-      if (!(await openTo(id, await callerOwner()))) return c.json({ error: "Not found" }, 404);
-      await next();
-    };
-  // Fails closed: open only when the chats found are all ones the caller may
-  // open, and at least one is found.
-  const chatsOpenTo = async (chatIds: (string | null | undefined)[], owner: string | null) => {
-    const found = chatIds.filter((chatId): chatId is string => Boolean(chatId));
-    if (found.length === 0) return false;
-    for (const chatId of found) {
-      if (!(await canOpenChat((id) => deps.webchatRepo.getSession(id), chatId, owner))) {
-        return false;
-      }
-    }
-    return true;
-  };
   // A turn answers for the chat it runs in: its dashboard stream's, its
   // registered stream's (every one names the chat it is recorded in), else
   // its stored messages'. A turn whose chat is gone, or that names none, is
-  // not found to anyone.
-  const turnOpenTo = async (turnId: string, owner: string | null) => {
+  // not found.
+  app.use("/chat/turns/:turnId/*", async (c, next) => {
+    const turnId = c.req.param("turnId") ?? "";
     const registered = deps.agentTurnStreamRegistry.get(turnId);
-    if (registered && !registered.chatId) return false;
-    return chatsOpenTo(
-      [
-        streamsByTurnId.get(turnId)?.sessionId,
-        registered?.chatId,
-        await deps.webchatRepo.sessionIdOfTurn(turnId),
-      ],
-      owner,
-    );
-  };
-  const messageOpenTo = async (messageId: string, owner: string | null) =>
-    chatsOpenTo([await deps.webchatRepo.sessionIdOfMessage(messageId)], owner);
-  app.use("/chat/turns/:turnId/*", privateByIdGate(turnOpenTo));
-  app.use("/chat/messages/:id/*", privateByIdGate(messageOpenTo));
-  app.use("/sessions/messages/:id/*", privateByIdGate(messageOpenTo));
-  // After the gates: a chat's outputs are as private as the chat.
+    const chatIds = [
+      streamsByTurnId.get(turnId)?.sessionId,
+      registered?.chatId,
+      await deps.webchatRepo.sessionIdOfTurn(turnId),
+    ].filter((chatId) => typeof chatId === "string");
+    const chats = await Promise.all(chatIds.map((id) => deps.webchatRepo.getSession(id)));
+    if ((registered && !registered.chatId) || chats.length === 0 || chats.includes(null)) {
+      return c.json({ error: "Not found" }, 404);
+    }
+    await next();
+  });
   app.route("/", chatOutputsRoutes(deps));
 
   app.get("/sessions/:id/messages", async (c) => {
@@ -2963,7 +2812,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (row === null) return c.json({ error: "Message not found" }, 404);
     if (row.traceArchived) return c.json({ trace: null, traceArchived: true });
     const snapshot = await buildStoredTraceSnapshot(`msg-${messageId}`, row.content, {
-      sessionActivityCutoff,
       includeSubagentUsage: c.req.query("includeSubagentUsage") !== "false",
     });
     return c.json({ trace: snapshot });
@@ -2981,7 +2829,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (row?.traceArchived) return c.json({ trace: null, traceArchived: true });
     if (!row) return c.json({ error: "Trace not found" }, 404);
     const snapshot = await buildStoredTraceSnapshot(`msg-${row.id}`, row.content, {
-      sessionActivityCutoff,
       includeSubagentUsage: c.req.query("includeSubagentUsage") !== "false",
     });
     return c.json({ trace: snapshot });
@@ -3011,16 +2858,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       rawStatus === "archived" || rawStatus === "all" ? rawStatus : ("active" as const);
     const ownerKey =
       c.req.query("scope") === "mine" ? sessionOwnerKey(await currentSessionActor()) : undefined;
-    const sessions = await deps.webchatRepo.listSessions(status, ownerKey, await callerOwner());
+    const sessions = await deps.webchatRepo.listSessions(
+      status,
+      ownerKey,
+      await currentChatOwner(),
+    );
     return c.json(
       sessions.map((session) => {
         const running = isSessionRunning(session.id);
         return {
-          ...toWebchatSessionResponse(session, session.messageCount),
+          ...sessionResponse(session, session.messageCount),
           running,
           // A new turn's trace is written a moment after it starts, so until
           // then the newest trace is the previous turn's. Running wins.
-          lastTurnFailed: session.lastTurnFailed && !running,
+          // A provider card in the chat says why and what to do: no red mark beside it.
+          lastTurnFailed:
+            session.lastTurnFailed && !running && !deps.providerFailures?.carded(session.id),
           awaitingGuardian: session.awaitingGuardian && !running,
         };
       }),
@@ -3064,15 +2917,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/sessions/search", async (c) => {
     const query = (c.req.query("q") ?? "").trim();
     if (!query) return c.json([]);
-    // Chats the caller may not open are left out before the limit, so all 20
-    // are ones they may open.
+    // Other people's Concierge and task chats are left out before the limit,
+    // so all 20 are ones a list shows the caller.
     const matches = await deps.webchatRepo.searchSessionMessages(query, {
       sessionLimit: 20,
-      visibleTo: await callerOwner(),
+      visibleTo: await currentChatOwner(),
     });
     return c.json(
       matches.map((match) => ({
-        session: toWebchatSessionResponse(match.session, match.session.messageCount),
+        session: sessionResponse(match.session, match.session.messageCount),
         message: {
           id: match.message.id,
           role: match.message.role,
@@ -3158,14 +3011,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/projects", async (c) => c.json(await projectCatalog()));
 
   // Everything the new-chat location menu shows, in one answer, so the menu
-  // draws once. `devices` is null when Cloud's list is unavailable or slow.
+  // draws once. `devices` is null when Cloud's list is unavailable or slow,
+  // and leaves out devices with no folders, such as phones.
   app.get("/chat/locations", async (c) => {
     c.header("Cache-Control", "no-store");
     const [projects, list] = await Promise.all([
       projectCatalog(),
       withinBudget(deps.nodeDevices.listDevices(), LOCATIONS_DEVICE_LIST_BUDGET_MS),
     ]);
-    return c.json({ projects, devices: list?.devices ?? null });
+    return c.json({ projects, devices: list?.devices.filter(offersFolders) ?? null });
   });
 
   app.post("/chat/projects", async (c) => {
@@ -3196,7 +3050,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   /** Start a dashboard chat owned by `ownerKey`, as `POST /chat/sessions` does. */
   const startChat = async (body: NewChatBody, ownerKey: string | null): Promise<RouteAnswer> => {
-    let deviceFolder: DeviceFolder | null = null;
+    try {
+      body.largeModelSelection = readModelSelectionInput(body.largeModelSelection);
+    } catch (error) {
+      return answer({ error: String(error) }, 400);
+    }
+    let deviceFolder: StoredDeviceFolder | null = null;
     if (body.deviceFolder) {
       const { deviceId, path } = body.deviceFolder;
       if (typeof deviceId !== "string" || !deviceId || typeof path !== "string" || !path) {
@@ -3214,26 +3073,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       if (requestedProject !== DEFAULT_WEBCHAT_PROJECT_NAME) {
         return answer({ error: "A chat cannot have both a project and a device folder" }, 400);
       }
-      // Store the real path the device reports, plus a name and platform snapshot,
-      // so the prompt names the folder even while the device is offline.
-      // The listing is the only request to the device; the name and platform
-      // come from Cloud's list, which probes nothing.
-      const [listing, list] = await Promise.all([
-        deps.nodeDevices.listFiles(deviceId, path),
-        deps.nodeDevices.listDevices(),
-      ]);
-      if (!listing.ok) return answer({ error: listing.code }, 409);
-      const device = list?.devices.find((item) => item.id === deviceId);
-      deviceFolder = {
-        deviceId,
-        deviceName: device?.name ?? deviceId,
-        platform: device?.platform ?? null,
-        path: listing.folder.path,
-      };
+      // Store the real path the device reports, plus a name and platform
+      // snapshot, so the prompt names the folder even while the device is offline.
+      const resolved = await resolveDeviceFolder(deps.nodeDevices, deviceId, path);
+      if (!resolved.ok) return answer({ error: resolved.code }, 409);
+      // The folder's rules file is read once, here: the agent runs on Rome, so
+      // nothing else would load the AGENTS.md it would follow on the device.
+      const rules = await readDeviceFolderRules(
+        deps.nodeDevices,
+        resolved.folder,
+        resolved.listing,
+      );
+      deviceFolder = { ...resolved.folder, ...(rules ? { rules } : {}) };
     }
     // Time-ordered, so new chats sit together in the id index (RFC 9562).
     const id = uuidv7();
-    const name = body.name || "New Chat";
+    const name = body.name || "New chat";
     let project;
     try {
       project = await ensureStoredProjectSelection(
@@ -3243,9 +3098,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const message = err instanceof Error ? err.message : "Internal error";
       return answer({ error: message }, getWebchatProjectErrorStatus(message));
     }
-    const modelSelection = await resolveRequestedInitialModelSelection(body.largeModelSelection);
-    const personaId = await resolveRequestedPersonaId(body.personaId);
-
+    let modelSelection;
+    try {
+      modelSelection = await resolveRequestedInitialModelSelection(body.largeModelSelection);
+    } catch (error) {
+      return answer({ error: String(error) }, 409);
+    }
     // `agentName` locks this session to a non-main agent for its lifetime.
     // Reject unknown names up-front so the user gets immediate feedback in
     // the composer rather than a delayed turn-time error.
@@ -3262,7 +3120,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     await deps.webchatRepo.createSession(
       id,
       name,
-      personaId,
+      undefined,
       project.name,
       modelSelection?.id ?? null,
       project.path,
@@ -3288,7 +3146,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       deviceFolder: deviceFolder !== null,
       ...(await sessionActorLogAttributes()),
     });
-    return answer(toWebchatSessionResponse(createdSession, 0));
+    return answer(sessionResponse(createdSession, 0));
   };
 
   app.post("/chat/sessions", async (c) => {
@@ -3327,7 +3185,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     await deps.webchatRepo.updateSessionProject(sessionId, project.name, project.path);
     return c.json(
-      toWebchatSessionResponse(
+      sessionResponse(
         { ...session, projectName: project.name, projectPath: project.path },
         messageCount,
       ),
@@ -3338,7 +3196,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const sessionId = c.req.param("id");
     const lookup = await getStoredWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
-    const session = await deps.webchatRepo.markSessionRead(sessionId);
+    // What a Concierge or task chat counts as unread is its owner's.
+    const owner = privateOwnerOf(lookup.session);
+    const session =
+      owner === null || owner === (await currentChatOwner())
+        ? await deps.webchatRepo.markSessionRead(sessionId)
+        : lookup.session;
     if (!session) return c.json({ error: "Session not found" }, 404);
     return c.json({
       sessionId,
@@ -3347,20 +3210,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         session.lastSeenActivityAt != null &&
         session.activityAt.getTime() > session.lastSeenActivityAt.getTime(),
     });
-  });
-
-  // The owner has seen these messages, such as the ones of a thread they
-  // opened (docs/domains/chats.md#chat-thread). Answers how many were unread.
-  app.post("/chat/sessions/:id/messages/read", async (c) => {
-    const sessionId = c.req.param("id");
-    const lookup = await getStoredWebchatSession(c, sessionId);
-    if ("response" in lookup) return lookup.response;
-    const body = await c.req.json<unknown>().catch(() => undefined);
-    const ids = typeof body === "object" && body !== null ? (body as { ids?: unknown }).ids : null;
-    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
-      return c.json({ error: "ids must be an array of message ids" }, 400);
-    }
-    return c.json({ marked: await deps.webchatRepo.markMessagesRead(sessionId, ids) });
   });
 
   app.get("/chat/sessions/:id", async (c) => {
@@ -3373,10 +3222,24 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       webchatSessionKey(sessionId),
       session.agentName ?? MAIN_AGENT,
     );
+    // A task chat names the Concierge chat it reports to, so its header links back.
+    const task =
+      session.triggerKind === TASK_CHAT_TRIGGER_KIND
+        ? await deps.concierge?.deps.tasks.repo.getWithChat(sessionId)
+        : null;
     return c.json({
-      ...toWebchatSessionResponse(session, messageCount),
+      ...sessionResponse(session, messageCount),
       model: runtimeSession?.model ?? null,
       reasoningEffort: runtimeSession?.reasoningEffort ?? null,
+      ...(task
+        ? {
+            taskOf: {
+              conciergeChatId: task.conciergeChat.id,
+              conciergeChatName: task.conciergeChat.name,
+              main: task.conciergeChat.main,
+            },
+          }
+        : {}),
     });
   });
 
@@ -3407,15 +3270,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (sess) {
       await sess.close("user").catch(() => undefined);
     }
-    // A task chat's task stops with it: its row is stopped and archived in
-    // the delete's own transaction, and the Concierge hears of it quietly.
-    let taskId: string | null = null;
-    if (deps.concierge) taskId = await deps.concierge.endTaskChat(sessionId, "deleted");
+    // A task chat's task stops with it: its running work stops, and the task
+    // goes with the chat in the delete's own transaction.
+    if (deps.concierge) await deps.concierge.endTaskChat(sessionId, "deleted");
     else await deps.webchatRepo.deleteSession(sessionId);
+    // A held conversation goes with its chat.
+    await deps.chatProviders?.release(sessionId);
     // Told after the delete, as an archive is, so the activity reads the
     // chat's finished rows as the main chat's.
     if (retiredTo) await deps.concierge?.chatGone(sessionId, retiredTo, true);
-    if (taskId) deps.concierge?.chatDeleted(taskId);
     // Durable audit signal for guardian-initiated chat deletion. Keep the
     // payload free of chat titles and message content because the OTLP
     // record can outlive the local session data it describes.
@@ -3463,10 +3326,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const session = await deps.webchatRepo.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
-    return c.json(toWebchatSessionResponse(session, messageCount));
+    return c.json(sessionResponse(session, messageCount));
   });
 
-  // The checks pending in a chat, which its owner can cancel there.
+  // The checks pending in a chat, which any member can cancel there.
   app.get("/chat/sessions/:id/checks", async (c) => {
     const sessionId = c.req.param("id");
     const lookup = await getTopLevelWebchatSession(c, sessionId);
@@ -3513,7 +3376,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const session = await deps.webchatRepo.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
-    return c.json(toWebchatSessionResponse(session, messageCount));
+    return c.json(sessionResponse(session, messageCount));
   });
 
   // The model picker of an open chat. The pick is stored on the chat and the
@@ -3530,16 +3393,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return c.json({ error: "A fork chat keeps the model it branched with" }, 409);
     }
     const body = await c.req.json<unknown>().catch(() => undefined);
-    const requested =
-      typeof body === "object" && body !== null
-        ? (body as { largeModelSelection?: unknown }).largeModelSelection
-        : undefined;
-    if (
-      typeof requested !== "string" ||
-      normalizeWebchatLargeModelSelectionId(requested) !== requested
-    ) {
-      return c.json({ error: "largeModelSelection must be a model selection id" }, 400);
+    let requested;
+    try {
+      requested = readModelSelectionInput(
+        body && typeof body === "object"
+          ? (body as { largeModelSelection?: unknown }).largeModelSelection
+          : undefined,
+      );
+    } catch (error) {
+      return c.json({ error: String(error) }, 400);
     }
+    if (requested === undefined) return c.json({ error: "A model selection is required" }, 400);
     if (
       !isConciergeChat(lookup.session) &&
       (await deps.settingsRepo.get<boolean>(ENABLE_MODEL_SELECTOR_SETTING_KEY)) !== true
@@ -3547,15 +3411,36 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return c.json({ error: "The model selector is turned off" }, 409);
     }
     const selection = resolveWebchatLargeModelSelection(requested);
-    await deps.webchatRepo.updateSessionLargeModelSelection(
-      sessionId,
-      selection?.id ?? null,
-      "owner",
-    );
+    // One transition with the chat's hold: Auto lets a held conversation go,
+    // and a pick on another provider takes the hold there.
+    if (deps.chatProviders) await deps.chatProviders.pick(sessionId, selection?.id ?? null);
+    else {
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        sessionId,
+        selection?.id ?? null,
+        "owner",
+      );
+    }
     const session = await deps.webchatRepo.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
-    return c.json(toWebchatSessionResponse(session, messageCount));
+    return c.json(sessionResponse(session, messageCount));
+  });
+
+  // "Back to default": a chat pinned to a model, kept by a card or a change of
+  // the default, or picked by its owner, follows the default provider again
+  // from its next turn, at the strength it runs now.
+  app.post("/chat/sessions/:id/model/follow-default", async (c) => {
+    const sessionId = c.req.param("id");
+    // A fork chat the guardian can keep talking to is held as any chat is.
+    const lookup = await getContinuableSession(c, sessionId);
+    if ("response" in lookup) return lookup.response;
+    if (!deps.chatProviders) return c.json({ error: "Not available" }, 404);
+    await deps.chatProviders.follow(sessionId);
+    const session = await deps.webchatRepo.getSession(sessionId);
+    if (!session) return c.json({ error: "Session not found" }, 404);
+    const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
+    return c.json(sessionResponse(session, messageCount));
   });
 
   app.patch("/chat/sessions/:id/name", async (c) => {
@@ -3586,7 +3471,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     await deps.webchatRepo.updateSessionName(sessionId, name);
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
-    return c.json(toWebchatSessionResponse({ ...session, name }, messageCount));
+    return c.json(sessionResponse({ ...session, name }, messageCount));
   });
 
   app.get("/chat/sessions/:id/layout", async (c) => {
@@ -3680,6 +3565,31 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     );
   });
 
+  // Every live link of the signed-in person's chats, across all of them, for
+  // one list of their links. A visitor sees only their own; someone not
+  // signed in sees none.
+  app.get("/chat/shares", async (c) => {
+    const shares = await deps.webchatRepo.listSharedChatsByOwner(await currentChatOwner());
+    return c.json(
+      shares.map((s) => ({
+        id: s.id,
+        title: s.title,
+        url: `/share/${s.id}`,
+        createdAt: s.createdAt.toISOString(),
+        chatId: s.sessionId,
+        // The main Chat is labeled Chat, as every client shows it, not by
+        // the name it was created with.
+        chatName: isMainConciergeChat({
+          id: s.sessionId,
+          agentName: s.chatAgentName,
+          ownerKey: s.chatOwnerKey,
+        })
+          ? "Chat"
+          : s.chatName,
+      })),
+    );
+  });
+
   app.delete("/chat/shares/:shareId", async (c) => {
     const shareId = c.req.param("shareId");
     const revoked = await deps.webchatRepo.revokeSharedChat(shareId);
@@ -3694,6 +3604,37 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // Only a top-level session has a layout; GET /layout 404s for the rest.
     return respondWithSessionMessages(c, sessionId, {
       withLayout: lookup.session.type === "webchat",
+    });
+  });
+
+  // A reply chain around a message, or before or after one of its messages
+  // (docs/domains/chats.md#chat-thread). Under /chat/sessions/:id, so
+  // chatGate applies.
+  app.get("/chat/sessions/:id/messages/:messageId/thread", async (c) => {
+    const sessionId = c.req.param("id");
+    const lookup = await getStoredWebchatSession(c, sessionId);
+    if ("response" in lookup) return lookup.response;
+    const before = c.req.query("before");
+    const after = c.req.query("after");
+    if (before !== undefined && after !== undefined) {
+      return c.json({ error: "before and after cannot be given together" }, 400);
+    }
+    const limit = parsePageLimit(c.req.query("limit"));
+    if (limit === null) return c.json({ error: PAGE_LIMIT_ERROR }, 400);
+    const page = await deps.webchatRepo.getThreadPage(sessionId, c.req.param("messageId"), {
+      limit,
+      ...(before === undefined ? {} : { before }),
+      ...(after === undefined ? {} : { after }),
+    });
+    if ("error" in page) {
+      return page.error === "not_in_thread"
+        ? c.json({ error: "The cursor is in another thread", code: page.error }, 400)
+        : c.json({ error: "Message not found", code: page.error }, 404);
+    }
+    return c.json({
+      messages: await enrichStoredMessages(sessionId, page.rows),
+      hasOlder: page.hasOlder,
+      hasNewer: page.hasNewer,
     });
   });
 
@@ -3743,7 +3684,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (row === null) return c.json({ error: "Message not found" }, 404);
     if (row.traceArchived) return c.json({ trace: null, traceArchived: true });
     const snapshot = await buildStoredTraceSnapshot(`msg-${messageId}`, row.content, {
-      sessionActivityCutoff,
       includeSubagentUsage: c.req.query("includeSubagentUsage") !== "false",
     });
     return c.json({ trace: snapshot });
@@ -3820,6 +3760,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (prompt.length > TURN_BRANCH_PROMPT_MAX_LENGTH) {
       return c.json({ error: `prompt too long (max ${TURN_BRANCH_PROMPT_MAX_LENGTH} chars)` }, 400);
     }
+    await deps.voidAccountCodesIn(prompt);
 
     const started = await startForkedSession({
       session,
@@ -3920,6 +3861,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
       comment = trimmed.length === 0 ? null : trimmed;
     }
+    if (comment) await deps.voidAccountCodesIn(comment);
 
     const stored = await deps.webchatRepo.insertTurnFeedback(
       sessionId,
@@ -3948,7 +3890,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       commentLength: comment?.length ?? 0,
       sessionName: session.name,
       projectPath: session.projectPath,
-      personaId: session.personaId,
     });
 
     // Written feedback gets its own exact fork so the agent can understand it
@@ -4163,17 +4104,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   type SendBody = {
     inputId?: string;
-    /**
-     * A message of the chat thread the composer is focused on, its root as
-     * the dashboard sends it: the message replies to the thread's last
-     * message. Only a Concierge chat keeps it.
-     */
-    chatThread?: unknown;
     automatedSource?: unknown;
     automatedActorKind?: unknown;
     threadId?: string;
     text?: string;
-    personaId?: string;
     largeModelSelection?: string;
     reasoningEffort?: string;
     files?: IncomingWebchatUpload[];
@@ -4200,6 +4134,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
      * turn only; never persisted.
      */
     workspace?: WorkspaceContextSnapshot;
+    /**
+     * The guardian said this aloud in a voice conversation. Adds a line to the
+     * model's prompt for this turn only, asking for a short spoken answer. It
+     * is never persisted. Rome's voice conversation sets it.
+     */
+    spoken?: boolean;
     /** How the input treats a running turn. See `InputPriority`. */
     priority?: unknown;
     /**
@@ -4221,6 +4161,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (contentType.includes("multipart/form-data")) {
       const form = await c.req.formData().catch(() => null);
       if (!form) return {};
+      const choice = form.get("largeModelSelection");
+      if (choice !== null && typeof choice !== "string")
+        throw new Error("Model selection must be text");
       const getString = (key: string) => {
         const value = form.get(key);
         return typeof value === "string" ? value : undefined;
@@ -4252,7 +4195,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         automatedActorKind: getString("automatedActorKind"),
         threadId: getString("threadId"),
         text: getString("text"),
-        personaId: getString("personaId"),
         largeModelSelection: getString("largeModelSelection"),
         reasoningEffort: getString("reasoningEffort"),
         skillName: getString("skillName"),
@@ -4261,7 +4203,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         priority: getString("priority"),
         replyToMessageId: getString("replyToMessageId"),
         replyQuote: getString("replyQuote"),
-        chatThread: getString("chatThread"),
       };
     }
     return await c.req.json<SendBody>().catch(() => ({}) as SendBody);
@@ -4273,6 +4214,21 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     return row ? ((await tasks?.getWithChat(row.id))?.conciergeChat.id ?? null) : null;
   };
 
+  // A code a person types into a dashboard chat is dead before the message is
+  // recorded or reaches an agent (docs/design/identity.md):
+  // the text, the quote it replies with, a card's answer and each file's name.
+  const voidAccountCodesInSend = (body: SendBody): Promise<void> =>
+    deps.voidAccountCodesIn(
+      [
+        body.text,
+        body.replyQuote,
+        Array.isArray(body.parts) ? JSON.stringify(body.parts) : undefined,
+        ...(Array.isArray(body.files) ? body.files.map((file) => file?.name) : []),
+      ]
+        .filter((text): text is string => typeof text === "string")
+        .join("\n"),
+    );
+
   const handleChatSend = async (
     sessionId: string | undefined,
     body: SendBody,
@@ -4280,13 +4236,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       saidBy?: Account;
       fromWidgetEvent?: boolean;
       askingDeviceId?: string;
+      /** The person the message is from, when no request of theirs sends it. */
+      sender?: SessionActor;
       taskActor?: SessionActor;
       taskInput?: TaskInputClaim;
+      /** Gets the turn this input starts or joins, once the input is submitted. */
+      onTurn?: (turn: Promise<AgentTurnHandle>) => void;
     } = {},
   ): Promise<RouteAnswer> => {
+    try {
+      body.largeModelSelection = readModelSelectionInput(body.largeModelSelection);
+    } catch (error) {
+      return answer({ error: String(error) }, 400);
+    }
     // A Concierge turn's timing starts when the owner's send reaches Rome.
     const receivedAtMs = Date.now();
-    const actor = said.taskActor ?? (await currentSessionActor());
+    const actor = said.taskActor ?? said.sender ?? (await currentSessionActor());
     const sourceId =
       actor?.kind === "guardian" &&
       actor.via === "loopback" &&
@@ -4353,6 +4318,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ error: "session id and text or files are required" }, 400);
     }
 
+    await voidAccountCodesInSend(body);
+
     const session = await findContinuableSession(sessionId);
     if (!session) return answer({ error: "Session not found" }, 404);
 
@@ -4364,23 +4331,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ error: "This chat is archived and read-only" }, 409);
     }
 
-    // A Concierge chat holds only its owner's messages and the Concierge's. A
+    // A Concierge chat holds only people's messages and the Concierge's. A
     // routine, an app or another agent sending into it wakes the Concierge
     // with a quiet system turn instead: the text stays in the turn's trace and
     // the chat shows a faint line naming who sent it.
     if (automated && isConciergeChat(session)) {
-      // An action's loopback send stands for the person its turn ran for,
-      // known here only by kind. That person must be able to open the chat,
-      // as on any send into a dashboard chat: a visitor's, of no known
-      // account, opens no one's. A send no person made is Rome's own work.
-      const actorKind = sourceId ? body.automatedActorKind : undefined;
-      if (
-        actorKind === "visitor" ||
-        (actorKind === "guardian" &&
-          !(await canOpenChat((id) => deps.webchatRepo.getSession(id), sessionId, "guardian")))
-      ) {
-        return answer({ error: "Session not found" }, 404);
-      }
       const concierge = deps.concierge;
       const text = body.text?.trim() ?? "";
       // A turn takes only the text: files are refused, not dropped.
@@ -4388,13 +4343,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         return answer({ error: "A Concierge chat takes only text from an automation" }, 400);
       }
       const source = automatedInputSource(automated);
+      // An action's loopback send names its person by kind alone. One made
+      // for someone the chat may not belong to is not its owner's request.
+      const actorKind = sourceId ? body.automatedActorKind : undefined;
+      const anothers = madeForSomeoneElse(actorKind, ownerOf(session));
       void concierge
         .runSystemTurn(
           sessionId,
           automatedInputPrompt(
             source,
             text,
-            fromOwner(source, automatedSource(saidBy?.id)?.onBehalf === true),
+            !anothers && fromOwner(source, automatedSource(saidBy?.id)?.onBehalf === true),
           ),
           {
             quiet: true,
@@ -4509,9 +4468,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
     }
 
-    if (body.chatThread !== undefined && typeof body.chatThread !== "string") {
-      return answer({ error: "chatThread must be a message id" }, 400);
-    }
     if (
       body.replyToMessageId !== undefined &&
       body.replyToMessageId !== "" &&
@@ -4521,16 +4477,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     // The message the owner's message replies to, which puts it in that
     // message's chat thread (docs/domains/chats.md#chat-thread). The client
-    // names it, for a Reply and for a composer focused on a thread alike, so
-    // the quote it showed and the reply stored are one message. A client from
-    // before sends only `chatThread` for a focused composer: in a Concierge
-    // chat that thread's last message is the reply then.
-    const explicitReplyTo = body.replyToMessageId || undefined;
-    const repliedTo =
-      explicitReplyTo ??
-      (body.chatThread && isConciergeChat(session)
-        ? ((await deps.webchatRepo.lastInChatThread(sessionId, body.chatThread)) ?? undefined)
-        : undefined);
+    // names it, so the quote it showed and the reply stored are one message.
+    const repliedTo = body.replyToMessageId || undefined;
     let reply: Extract<ReplyResolution, { ok: true }> | undefined;
     if (!resolution && repliedTo !== undefined) {
       if (body.replyQuote !== undefined && typeof body.replyQuote !== "string") {
@@ -4540,17 +4488,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         sessionId,
         messageId: repliedTo,
         // A selection quotes only what the owner picked on the Reply button.
-        quote:
-          explicitReplyTo === undefined || body.replyQuote === "" ? undefined : body.replyQuote,
+        quote: body.replyQuote === "" ? undefined : body.replyQuote,
         // An agent whose text is private speaks one message per tool call, so
         // each of its rows is a message of its own.
         ownRowOnly:
           resolveAgentPolicy(agentPolicySource(deps.agentLoader, session.agentName ?? "main"))
             .finalText === "private",
       });
-      // A focused composer replies even when the thread's last message has
-      // no text to quote: the owner chose the thread, not that message.
-      if (!resolved.ok && explicitReplyTo !== undefined) {
+      if (!resolved.ok) {
         return answer({ error: resolved.error }, 400);
       }
       if (resolved.ok) reply = resolved;
@@ -4639,12 +4584,25 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : [];
     const turnPrompt =
       skippedCardIds.length > 0
-        ? "(The guardian skipped your open card and replied in chat instead. " +
+        ? "(They skipped your open card and replied in chat instead. " +
           `Treat that card as dismissed and answer this message.)\n\n${modelPrompt}`
         : modelPrompt;
     // The quote rides this input's own prompt, so a steered or queued input
     // keeps it.
-    const repliedPrompt = reply ? withReplyContext(turnPrompt, reply.promptLine) : turnPrompt;
+    // A message a person writes in a Concierge chat names them, the owner too,
+    // since every member writes there.
+    const sender =
+      isConciergeChat(session) && !saidBy && actor
+        ? (await resolveChatSenders(deps, new Map([["", actor]]))).get("")
+        : undefined;
+    const writer = sender ? { name: sender.name ?? sender.kind } : null;
+    const quotedPrompt = reply
+      ? withReplyContext(turnPrompt, reply.promptLine, writer)
+      : writer
+        ? currentMessageSection(turnPrompt, writer).join("\n")
+        : turnPrompt;
+    const repliedPrompt =
+      body.spoken === true ? `${SPOKEN_TURN_NOTE}\n\n${quotedPrompt}` : quotedPrompt;
     // Prepend `<workspace_context>` for this turn only. Lives on the
     // user message so the cached fixed part of the system prompt stays stable.
     // The session leaves out a block that did not change, so the input after
@@ -4660,8 +4618,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const noticedPrompt = automated
       ? `${automatedMessageNotice(automated)}\n\n${contextPrompt}`
       : contextPrompt;
-    // A Concierge turn opens with the chat it runs in and the person it
-    // serves, on each turn, so a rename reaches a running session (rome-os/rome#1739).
+    // A Concierge turn opens with the chat it runs in and the person whose
+    // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
       ? await deps.concierge?.conciergeChat(sessionId)
       : null;
@@ -4678,19 +4636,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     let displayName = "Guardian";
     let channelUserId = "guardian";
-    const personaId = await resolveRequestedPersonaId(body.personaId);
-    if (personaId) {
-      const person = await deps.peopleRepo.byId(personaId);
-      if (person) {
-        displayName = person.displayName;
-        channelUserId = person.id;
-      }
-    } else {
-      const guardians = await deps.peopleRepo.byBondLevel("guardian");
-      if (guardians.length > 0) {
-        displayName = guardians[0].displayName;
-        channelUserId = guardians[0].id;
-      }
+    const guardian = await deps.guardianPerson();
+    if (guardian) {
+      displayName = guardian.name ?? displayName;
+      channelUserId = guardian.id;
     }
 
     // WebChat owns input admission and one output drain per actual run. The
@@ -4707,9 +4656,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         projectName: sessionProjectName,
         projectPath: sessionProjectPath,
         ...(session.deviceFolder ? { deviceFolder: session.deviceFolder } : {}),
-        // The web dashboard is guardian-only, so a webchat turn is always from
-        // the guardian.
-        senderBondLevel: "guardian",
       },
       // The guardian's own message names its device; a task chat's message
       // from the Concierge reads the device the task was handed from.
@@ -4722,25 +4668,33 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     const contextSuffix = buildWebchatContextSuffix();
     let largeModelSelection = session.largeModelSelection;
-    if (isConciergeChat(session)) {
-      await deps.concierge?.switchIfExhausted(sessionId);
+    if (isConciergeChat(session) || session.largeModelSelectionBy === "auto") {
+      // A model Rome chose follows the default provider.
+      await deps.concierge?.followDefault(sessionId);
       // A background turn may also have moved the chat since this send read it.
       largeModelSelection =
         (await deps.webchatRepo.getSession(sessionId))?.largeModelSelection ?? null;
     }
-    // A branch has no stored selection: it continues the model thread
-    // `persistForkThread` saved, on whatever model that thread pinned.
-    const modelSelection =
-      session.parentSessionId !== null
-        ? null
-        : await resolveSessionModelSelectionForTurn(
-            {
-              id: sessionId,
-              largeModelSelection,
-            },
-            messageCount,
-            body.largeModelSelection,
-          );
+    // A branch continues the model thread `persistForkThread` saved, on the
+    // model that thread pinned, unless it stores one of its own: kept by a
+    // change of the default, or Rome's strength after Back to default. A
+    // model the first message names does not apply to a branch.
+    let modelSelection;
+    try {
+      modelSelection =
+        session.parentSessionId !== null
+          ? resolveStoredModelSelection(largeModelSelection)
+          : await resolveSessionModelSelectionForTurn(
+              {
+                id: sessionId,
+                largeModelSelection,
+              },
+              messageCount,
+              body.largeModelSelection,
+            );
+    } catch (error) {
+      return answer({ error: String(error) }, 409);
+    }
     const reasoningEffort = await chatReasoningEffort(session, body.reasoningEffort);
     const channelThreadKey = webchatSessionKey(sessionId);
 
@@ -4766,9 +4720,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // The main Concierge chat keeps its fixed name, and so does a topic chat
     // started with one. An untitled topic chat is named from its first
     // message, as an ordinary chat is.
+    // A task chat is named by the task that started it, so its first message
+    // does not rename it.
     const autoTitle =
-      policy.autoTitle ||
-      (isConciergeChat(session) && !isMainConciergeChat(session) && session.name === "");
+      session.triggerKind !== TASK_CHAT_TRIGGER_KIND &&
+      (policy.autoTitle ||
+        (isConciergeChat(session) && !isMainConciergeChat(session) && session.name === ""));
 
     // Build the durable transcript payload before acquiring the AgentSession.
     // A recoverable model-resolution failure is still an accepted user turn:
@@ -4796,7 +4753,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     };
 
     // A card's answer from a Reply is no reply.
-    const replyTo = resolution && explicitReplyTo !== undefined ? undefined : repliedTo;
+    const replyTo = resolution ? undefined : repliedTo;
     if (said.taskInput) assertTaskInputCurrent(said.taskInput);
     if (
       !(await deps.webchatRepo.recordUserInput(
@@ -4847,11 +4804,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         }),
       );
     }
-    // The Concierge reads which message this is, and the thread it is in.
+    // The Concierge reads which message this is.
     if (conciergeHeader) {
-      const root =
-        (await deps.webchatRepo.getReplyTarget(sessionId, inputId))?.chatThreadId ?? inputId;
-      const line = chatThreadLine(inputId, root);
+      const line = chatThreadLine(inputId);
       // Messages the owner stopped before an answer are named once, so this
       // turn does not pick them up from the history.
       const stopped = (await deps.concierge?.stoppedRequestLines(sessionId)) ?? "";
@@ -4906,13 +4861,36 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         if (autoTitle) {
           void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
         }
+        // The chat shows why, and what the guardian can do, beside the error,
+        // which older clients read.
+        const messageId = randomUUID();
+        const errorPart = { type: "error", ...modelError };
+        const card = await deps.providerFailures
+          ?.cardFor(
+            {
+              chatId: sessionId,
+              agentName,
+              turnId,
+              failure: { kind: "resolution", payload: modelError },
+            },
+            messageId,
+            [errorPart],
+          )
+          .catch((error: unknown) => {
+            log.warn("provider failure card failed", { sessionId, error: String(error) });
+            return null;
+          });
         await deps.webchatRepo.addMessage(
-          randomUUID(),
+          messageId,
           sessionId,
           "assistant",
-          JSON.stringify([{ type: "error", ...modelError }]),
+          JSON.stringify([errorPart, ...(card ? [card] : [])]),
           turnId,
         );
+        // A card that settled while this message was being written takes its settled form.
+        if (card) {
+          await deps.providerFailures?.written(messageId).catch(() => undefined);
+        }
         // Keep this as a real failed turn on the standard trace wire. The
         // stream remains replayable for 30 seconds after completion and the
         // persisted trace renders on reload even if navigation finishes later.
@@ -5335,7 +5313,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
                     ? lastCompletedText?.blockId
                     : undefined;
               await deps.actionEngine.run(
-                "send_message",
+                "system:send_message",
                 {
                   channel: "webchat",
                   threadId: sessionId,
@@ -5359,30 +5337,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
                   channelContext: threadContext,
                 },
               );
-            }
-
-            // Mirror the auto-approved outgoing-message audit record message_handler creates.
-            if (resultContent && deps.approvalsRepo) {
-              await deps.approvalsRepo
-                .create({
-                  type: "outgoing_message",
-                  requestedBy: "main",
-                  description: "WebChat guardian send (envoy skipped)",
-                  payload: {
-                    response: resultContent,
-                    channel: "webchat",
-                    threadId: sessionId,
-                    channelUserId,
-                  },
-                  status: "auto_approved",
-                })
-                .catch((err) => {
-                  log.warn("failed to record auto-approved outgoing message", {
-                    sessionId,
-                    turnId,
-                    error: err instanceof Error ? err.message : String(err),
-                  });
-                });
             }
 
             const stopped = stream.segmentBuilder.snapshot().summary.stoppedByUser === true;
@@ -5422,12 +5376,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     };
 
     const actingActor = said.taskActor ?? turnActor(actor, saidBy);
+    // A push goes to the chat's owner, so in a private chat only the reply to
+    // the owner's own message pushes.
+    const pushesTo = privateOwnerOf(session);
     const options = {
-      ...(replyPushes(actor, saidBy) ? { pushLevel: "active" as const } : {}),
+      ...(replyPushes(actor, saidBy) && (!pushesTo || pushesTo === sessionOwnerKey(actor))
+        ? { pushLevel: "active" as const }
+        : {}),
       // Who the turn acts for, captured now: its tool calls run as this
       // person however late the model's callback arrives.
       ...(actingActor ? { actor: actingActor } : {}),
-      ...(said.taskInput ? { parentAudience: said.taskInput.source.audience } : {}),
       links: turnLinks,
       priority: priority.data,
       threadContext,
@@ -5482,6 +5440,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       : agentSess.submit(input, options);
     // The turn this input started gets its stream here, and so does one a
     // queued input starts later. A turn it was folded or steered into has one.
+    said.onTurn?.(receipt.turn);
     const attached = receipt.turn.then((handle) => {
       if (attachedTurns.has(handle.id)) return undefined;
       attachedTurns.add(handle.id);
@@ -5511,7 +5470,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   };
 
   app.post("/chat/sessions/:id/turns", async (c) => {
-    const body = await parseChatSendBody(c);
+    let body: SendBody;
+    try {
+      body = await parseChatSendBody(c);
+    } catch {
+      return c.json({ error: "Invalid model identity or request body" }, 400);
+    }
     const sent = await handleChatSend(c.req.param("id"), body, {
       fromWidgetEvent: cameThroughWidgetEvent(c.env),
       askingDeviceId: c.req.header(ASKING_DEVICE_HEADER),
@@ -5715,7 +5679,30 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     };
 
     await runOnStream(stream, "backend webchat task", async () => {
-      await task({ emit, stopRequested: () => stream.stopRequested === true });
+      try {
+        await task({ emit, stopRequested: () => stream.stopRequested === true });
+      } catch (err) {
+        // A turn Rome ran by itself, such as a card's resumed turn, that the
+        // resolver refused shows its card, as a refused send does.
+        const modelError = toModelResolutionErrorPayload(err);
+        if (modelError && deps.providerFailures) {
+          const agentName = (await deps.webchatRepo.getSession(sessionId))?.agentName ?? "main";
+          await deps.providerFailures
+            .failed(
+              {
+                chatId: sessionId,
+                agentName,
+                turnId: stream.turnId,
+                failure: { kind: "resolution", payload: modelError },
+              },
+              { final: true },
+            )
+            .catch((error: unknown) =>
+              log.warn("provider failure card failed", { sessionId, error: String(error) }),
+            );
+        }
+        throw err;
+      }
       await recordedCardWrites;
       // Persist cards before the final narration so transcript order matches the
       // foreground path ("choose above"). `addBackendMessage` also pushes a
@@ -5759,8 +5746,24 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
   };
 
+  // Why a spoken turn may not go into `chatId`, or null when it may.
+  // A voice conversation is a call with the Concierge: its main chat and topic chats, not a task chat.
+  const spokenRefusal = async (chatId: string): Promise<string | null> => {
+    const chat = await deps.webchatRepo.getSession(chatId);
+    if (!chat) return "Session not found";
+    return isConciergeChat(chat) ? null : "A voice conversation is only for a Concierge chat";
+  };
+
   const runtime: WebchatRuntime = {
     activeStreams,
+    hasActiveTurns(sessionId) {
+      return sessionId
+        ? isSessionRunning(sessionId)
+        : deps.agentTurnStreamRegistry.hasActiveTurns() ||
+            [...activeStreams.values()].some((streams) =>
+              streams.some((stream) => !stream.finished),
+            );
+    },
     async flushAll(): Promise<void> {
       const allStreams = [...activeStreams.values()].flat();
       await Promise.all(allStreams.map((stream) => persistTrace(stream)));
@@ -5823,7 +5826,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // A task chat is the owner's whose Concierge started it.
       const started = await startChat(input, ownerKey);
       const id = started.body.id;
-      if (started.status >= 400 || typeof id !== "string") throw new Error(routeError(started));
+      if (started.status >= 400 || typeof id !== "string") {
+        // A device folder the device cannot serve says why, for the agent to pass on.
+        if (input.deviceFolder && started.status === 409) {
+          const { deviceId, path } = input.deviceFolder;
+          throw new Error(
+            `Cannot work in "${path}" on device ${deviceId}: ${deviceFolderErrorReason(routeError(started))}.`,
+          );
+        }
+        throw new Error(routeError(started));
+      }
       // The model and effort Rome picked for the chat hold whatever the
       // dashboard's model selector says, as a Concierge chat's model does.
       if (model) await deps.webchatRepo.updateSessionLargeModelSelection(id, model, "auto");
@@ -5841,7 +5853,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       );
       const project = await ensureStoredProjectSelection(projectPath);
       const workingDir = resolveWebchatProjectPath(project.path, getWebchatProjectsRoot());
-      const guardian = (await deps.peopleRepo.byBondLevel("guardian"))[0];
+      const guardian = await deps.guardianPerson();
       const modelSelection = await resolveSessionModelSelectionForTurn(
         { id: chatId, largeModelSelection: session.largeModelSelection },
         await deps.webchatRepo.getMessageCount(chatId),
@@ -5858,7 +5870,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         projectName: project.name,
         projectPath,
         ...(session.deviceFolder ? { deviceFolder: session.deviceFolder } : {}),
-        senderBondLevel: "guardian",
       };
       const opened = await deps.agentSessionManager.open(
         { agentName: session.agentName ?? "main", channelThreadKey },
@@ -5879,9 +5890,62 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         opened.release();
       }
     },
+    canSendSpoken: async (chatId) => (await spokenRefusal(chatId)) === null,
+    async sendSpoken(chatId, text, signal, inputId = randomUUID()) {
+      const refusal = await spokenRefusal(chatId);
+      if (refusal) throw new Error(refusal);
+      // An agent whose text is private answers with the messages its tools add,
+      // so they are gathered from before the send, to miss none.
+      const session = await deps.webchatRepo.getSession(chatId);
+      const policy = resolveAgentPolicy(
+        agentPolicySource(deps.agentLoader, session?.agentName ?? "main"),
+      );
+      const delivered =
+        policy.finalText === "private"
+          ? gatherDelivered(chatId, (listener) => deps.webchatRepo.onMessageInserted(listener))
+          : null;
+      const started: { turn?: Promise<AgentTurnHandle> } = {};
+      try {
+        const sent = await handleChatSend(
+          chatId,
+          { inputId, text, spoken: true, priority: "now" },
+          { onTurn: (turn) => (started.turn = turn) },
+        );
+        if (sent.status >= 400) throw new Error(routeError(sent));
+        // A send whose agent could not be opened records a failed turn and submits none.
+        if (!started.turn) throw new Error("No turn started");
+      } catch (err) {
+        delivered?.stop();
+        throw err;
+      }
+      const reply: Promise<ReplyTurn> = delivered
+        ? started.turn.then(
+            // The turn's stream finishes once it has stored the cards it writes.
+            (turn) => delivered.of(turn, async () => streamsByTurnId.get(turn.id)?.onFinish),
+            (err: unknown) => {
+              delivered.stop();
+              throw err;
+            },
+          )
+        : started.turn;
+      if (!signal) return reply;
+      // A queued input can be cancelled, and then its turn never comes: once the
+      // conversation stops waiting, the messages gathered for it are let go.
+      return new Promise<ReplyTurn>((resolve, reject) => {
+        const leave = () => {
+          delivered?.stop();
+          reject(new Error("The conversation no longer waits for this turn"));
+        };
+        if (signal.aborted) return leave();
+        signal.addEventListener("abort", leave, { once: true });
+        reply.then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
+      });
+    },
     async sendAsGuardian(chatId, text) {
+      const sender = await guardianActor(deps.db);
+      if (!sender) throw new Error("No guardian to send as");
       const inputId = randomUUID();
-      const sent = await handleChatSend(chatId, { inputId, text });
+      const sent = await handleChatSend(chatId, { inputId, text }, { sender });
       if (sent.status < 400) return;
       // Once the input is recorded it is said, even when the agent could not be woken on it.
       if (!(await deps.webchatRepo.getUserInput(chatId, inputId))) {
@@ -5896,6 +5960,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     isRunning: isSessionRunning,
     isBusy: isSessionBusy,
     openTool,
+    turnPlan,
     onTurnChange(listener) {
       turnListeners.add(listener);
       return () => {

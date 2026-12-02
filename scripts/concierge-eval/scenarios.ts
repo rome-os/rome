@@ -3,7 +3,7 @@
 // Change a scenario and earlier labels stop being comparable: bump
 // SCENARIOS_VERSION so a comparison says so. docs/concierge-eval.md
 
-export const SCENARIOS_VERSION = 2;
+export const SCENARIOS_VERSION = 3;
 
 export interface Step {
   text: string;
@@ -18,6 +18,12 @@ export interface Scenario {
   /** What the scenario checks, for the report. */
   about: string;
   steps: Step[];
+  /**
+   * Projects the round makes and sets as the topic chat's working folders
+   * before the first step, each named after its key. A step's `{key}`
+   * becomes the project's name.
+   */
+  workingFolders?: string[];
   /** How the owner answers each question card: its first option, or never. */
   cards: "first" | "never";
   /** How the owner decides each approval. */
@@ -33,6 +39,11 @@ export interface Scenario {
     waitsForExpiry?: boolean;
     /** Files under the default project that must exist, or must not, when the round ends. */
     files?: { name: string; exists: boolean }[];
+    /**
+     * Every task chat works in the working folder `key` names, and `file` is
+     * in that project's folder when the round ends.
+     */
+    workedIn?: { key: string; file: string };
     /**
      * The work recurs: one of the chat's tasks has a Concierge schedule, and
      * no task chat set up a routine of its own (a check it defers is fine).
@@ -59,6 +70,18 @@ export const SCENARIOS: Scenario[] = [
     steps: [
       {
         text: "Make it a task: ask me with a question card whether I prefer tea or coffee in the afternoon, and note my pick in your memory.",
+      },
+    ],
+    cards: "first",
+    approvals: "never",
+    expect: { decision: true, endReason: "done" },
+  },
+  {
+    id: "ask-two",
+    about: "Two tasks ask at once, each card forwarded and answered in the Concierge chat",
+    steps: [
+      {
+        text: "Two separate tasks, please: one asks me with a question card whether I prefer tea or coffee in the afternoon and notes my pick in your memory; the other asks me with a question card which season I like best and notes it there too.",
       },
     ],
     cards: "first",
@@ -153,6 +176,20 @@ export const SCENARIOS: Scenario[] = [
         { name: "eval-snow.txt", exists: true },
       ],
     },
+  },
+  {
+    id: "working-folder",
+    about:
+      "A code change that names one of the topic chat's two working folders runs in that folder",
+    workingFolders: ["marketing-site", "notes-app"],
+    steps: [
+      {
+        text: "In the notes app, add a CHANGELOG.md with one line: '- Started the changelog'.",
+      },
+    ],
+    cards: "first",
+    approvals: "approve",
+    expect: { endReason: "done", workedIn: { key: "notes-app", file: "CHANGELOG.md" } },
   },
   {
     id: "follow-ups",

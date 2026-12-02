@@ -1,4 +1,5 @@
-import type { DeviceFolder } from "@rome/api-types/devices";
+import type { StoredDeviceFolder } from "@rome/api-types/devices";
+import { publicDeviceFolder } from "../webchat/device-folder.js";
 import type { TraceEventDto } from "@rome/api-types/trace-segments";
 import type { AgentEvent } from "../types.js";
 import type { ActionResult } from "../apps/actions/types.js";
@@ -6,7 +7,8 @@ import type { ConnectionRegistry } from "../connections/index.js";
 import type { WebhookInvocationRecord } from "../apps/repositories/webhook-invocations.js";
 import type { ApiDeps } from "./deps.js";
 import { isValidAppId } from "../apps/packaging/app-id.js";
-import type { TransientDeltaType } from "../agent/index.js";
+import type { AccountedProviderId, TransientDeltaType } from "../agent/index.js";
+import { pinnedModelOf } from "../webchat/chat-providers.js";
 
 /** Connections and channels are owned by the ConnectionRegistry. The
  *  daemon always injects `connectionRegistry`; a missing one is a wiring bug,
@@ -102,11 +104,11 @@ export function toWebchatSessionResponse(
   session: {
     id: string;
     name: string;
-    personaId: string | null;
     largeModelSelection?: string | null;
+    largeModelSelectionBy?: string | null;
     projectName: string;
     projectPath?: string | null;
-    deviceFolder?: DeviceFolder | null;
+    deviceFolder?: StoredDeviceFolder | null;
     agentName?: string | null;
     parentSessionId?: string | null;
     triggerKind?: string | null;
@@ -118,19 +120,27 @@ export function toWebchatSessionResponse(
     unread?: boolean;
   },
   messageCount: number,
+  /** The provider the chat's conversation is held on, when it is. */
+  held?: AccountedProviderId,
 ) {
   const activityAt = timestampToIso(session.activityAt);
+  const pinnedModel = pinnedModelOf(session, held);
   const lastSeenActivityAt = session.lastSeenActivityAt
     ? timestampToIso(session.lastSeenActivityAt)
     : null;
   return {
     id: session.id,
     name: session.name,
-    personaId: session.personaId ?? null,
     largeModelSelection: session.largeModelSelection ?? null,
+    // Whether the chat follows the default provider, and when it does not, the
+    // model it is pinned to: its owner's pick, or one a card or a change of the
+    // default kept. docs/domains/agents.md#pinned-chat
+    followsDefault: pinnedModel === null,
+    pinnedModel,
     projectName: session.projectName,
     projectPath: session.projectPath ?? session.projectName,
-    deviceFolder: session.deviceFolder ?? null,
+    // The rules file read from the folder is the agent's, not the client's.
+    deviceFolder: session.deviceFolder ? publicDeviceFolder(session.deviceFolder) : null,
     agentName: session.agentName ?? null,
     parentSessionId: session.parentSessionId ?? null,
     triggerKind: session.triggerKind ?? null,

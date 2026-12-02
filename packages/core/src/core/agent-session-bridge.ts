@@ -3,12 +3,8 @@
 // workers over IpcRpc. Workers call `agent.session.runTurn` and consume the
 // returned `agent.turn:<turnId>` stream.
 
-import { canOpen } from "../webchat/privacy.js";
-import { readerOwner } from "../webchat/dashboard-account.js";
 import type { ChildProcess } from "node:child_process";
-import type { IpcCallContext, IpcRpc } from "../apps/actions/ipc.js";
-import { walkToRoot } from "../agent/index.js";
-import { parseSessionKey } from "./agent-session-key.js";
+import type { IpcRpc } from "../apps/actions/ipc.js";
 import type {
   ChatId,
   ChatRef,
@@ -28,7 +24,6 @@ import type {
 import { createLogger } from "../logger.js";
 import { type ChatResetPolicy, resetPolicyOfMessage } from "./chat-reset-policy.js";
 import { type SessionOpeningFor, sessionOpeningFor } from "./session-opening.js";
-import { narrowerAudience } from "../agent/index.js";
 import { runWithHookInvocationContext, type HookInvocationContext } from "./hook-recursion.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import {
@@ -44,6 +39,7 @@ import {
 import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
+import type { ObservedTurn, TurnTyping } from "./connection-typing.js";
 import {
   findSessionChat,
   noteOpenerChat,
@@ -63,7 +59,7 @@ export interface RunTurnRequest {
   key: AgentSessionKey;
   init?: Omit<
     SessionOpening,
-    "resetPolicy" | "drawsCards" | "guardianFacing" | "toolEnv" | "spanAttributes"
+    "resetPolicy" | "drawsCards" | "takesWakeUps" | "toolEnv" | "spanAttributes"
   > & {
     /** The chat the caller names, which the bridge records as having the session. */
     romeSessionId?: string;
@@ -71,6 +67,8 @@ export interface RunTurnRequest {
   input: AgentTurnInput;
   platformMessageId?: string;
   replyTo?: MessageReplyReference;
+  /** The platform thread the triggering message was said in (RunParams.inThread). */
+  inThread?: string;
   sessionId?: string;
   hookInvocationContext?: HookInvocationContext;
   actionContext?: CurrentActionContext;
@@ -89,14 +87,9 @@ export interface AgentSessionChildBridge {
   attach(rpc: IpcRpc, child: ChildProcess): void;
 }
 
-/**
- * Told that a turn started in a connected account's chat, with the platform
- * user whose message started it. The returned call is told when it ends.
- */
-export type TurnStartedInChat = (
-  chat: ChatRef,
-  turn: { turnId: string; initiatorId?: string },
-) => () => void;
+/** Told that a turn started in a connected account's chat. The returned call
+ *  is told when it ends. */
+export type TurnStartedInChat = (chat: ChatRef, turn: { turnId: string }) => () => void;
 
 /**
  * Bridge wires `Sessions` into a worker child's IPC channel.
@@ -131,44 +124,14 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
     }),
     /** Told when a turn starts in a connected account's chat. Absent, nobody is told. */
     private turnStartedInChat?: TurnStartedInChat,
+    /** What watches each turn's events: a connected chat's typing indicator,
+     *  and the status of the message that started it. Absent, nothing does. */
+    private observeTurn?: (turn: ObservedTurn) => TurnTyping | null,
+    /** Whether an agent's text stays private, as the Concierge's does: its
+     *  words reach a chat only through `say`, so a turn's result
+     *  reaches the worker that asked for it without them. Absent, none is. */
+    private isTextPrivate?: (agentName: string) => boolean,
   ) {}
-
-  /**
-   * Whether the action that asked to resume `session` may: every dashboard
-   * chat the session runs in (its own, its parent's, a fork's or subagent's
-   * row) must exist and be one its caller may open.
-   */
-  private async callerMayResume(session: AgentSession, ctx: IpcCallContext): Promise<boolean> {
-    if (!this.webchatRepo) return true;
-    const repo = this.webchatRepo;
-    const caller = ctx.callerActionContext;
-    const thread = caller?.channelContext;
-    const owner = await readerOwner(repo, {
-      actor: caller?.actor,
-      chatId: thread?.channel === "webchat" && thread.threadId ? thread.threadId : null,
-    });
-    const required: string[] = [];
-    const known = new Set<string>([session.sessionId]);
-    // Checked only when the session's opener named no chat, as when the
-    // session held its chat itself (temporary, ZHA-157).
-    if (!openerChat(session)) {
-      const chat = await findSessionChat(repo, session.sessionId);
-      if (chat) known.add(chat.id);
-    }
-    const root = walkToRoot(session.key.channelThreadKey);
-    for (const forkSessionId of root.forkSessionIds) known.add(forkSessionId);
-    const rootKey = parseSessionKey(root);
-    if (rootKey.kind === "webchat") required.push(rootKey.chatId);
-    for (const chatId of required) {
-      const chat = await repo.getSession(chatId);
-      if (!chat || !canOpen(chat, owner)) return false;
-    }
-    for (const chatId of known) {
-      const chat = await repo.getSession(chatId);
-      if (chat && !canOpen(chat, owner)) return false;
-    }
-    return true;
-  }
 
   attach(rpc: IpcRpc, child: ChildProcess): void {
     if (this.actionWorkerCoordinator) {
@@ -201,7 +164,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         }
 
         // Every run over this bridge is a forked action worker asking main to
-        // run an agent — a nested subagent run (e.g. blocking `summon`) by
+        // run an agent — a nested subagent run (e.g. blocking `system:summon`) by
         // construction. Mark it so `rome.session.acquire` labels these opens
         // `is_subagent=true`; the top-level manager itself is `isSubagent=false`.
         const { romeSessionId: namedChat, ...sessionInit } = req.init ?? {};
@@ -217,19 +180,10 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             ? await this.webchatRepo?.continuityKeyOfSession(req.sessionId)
             : req.key.channelThreadKey;
           const stated = await this.openingFor(openedKey ?? "", sessionInit.threadContext);
-          // The session reads no more privately than the caller main read,
-          // so its shell agrees with its turns. A session already live keeps
-          // the reading it opened with.
-          const audience = narrowerAudience(
-            stated.audience,
-            ctx.callerActionContext?.audience ?? "shared",
-          );
           const opening = {
             ...sessionInit,
             // Stated here, never taken from the worker's request.
             ...stated,
-            audience,
-            toolEnv: { ...stated.toolEnv, ROME_TURN_AUDIENCE: audience },
             kind: sessionInit.threadContext ? ("conversation" as const) : ("action" as const),
             workingDir,
             isSubagent: true,
@@ -250,13 +204,8 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
               );
           acquired = session;
           noteOpenerChat(session, namedChat);
-          // A session resumed by its id runs in its own chats, so the caller
-          // must be one who may open them, as on the dashboard's routes.
-          if (req.sessionId && !(await this.callerMayResume(session, ctx))) {
-            throw new Error(`Agent session "${req.sessionId}" was not found`);
-          }
           // An action's worker may only fill a link the session lacks, never
-          // move one, and only once the check above has passed.
+          // move one.
           await openedInChat(this.webchatRepo, session, namedChat, { replace: false });
         } catch (err) {
           acquired?.release();
@@ -314,14 +263,11 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         const handle = await session.submit(req.input, {
           priority: "after",
           ...(actor ? { actor } : {}),
-          // The turn is never more private than the turn or chat that ran
-          // the action asking for it, as main read it. Without that reading,
-          // such as for an action a third-party app runs, the turn is shared.
-          parentAudience: ctx.callerActionContext?.audience ?? "shared",
           threadContext: req.init?.threadContext,
           sharedContext: req.init?.sharedContext,
           romeSessionId,
           replyTo: req.replyTo,
+          ...(req.inThread ? { inThread: req.inThread } : {}),
           ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
         }).turn;
         const turnLogFields = {
@@ -381,6 +327,23 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         });
 
         const stream = ctx.openStream<StreamAgentEvent>(`agent.turn:${handle.id}`);
+        // A turn a person's message started shows the chat's typing indicator
+        // while it writes a message, as the dashboard shows its dots, and the
+        // message's status as the work on it stands.
+        const typing =
+          this.observeTurn?.({
+            agentName: req.key.agentName,
+            turnId: handle.id,
+            channel: thread?.channel,
+            threadId: thread?.threadId,
+            chatId: romeSessionId,
+            ...(req.platformMessageId ? { messageKey: req.platformMessageId } : {}),
+            initiatedBy: req.platformMessageId ? "user" : "system",
+            // Read at the turn's first event, once the session has its provider.
+            providerId: () => session.providerId,
+          }) ?? null;
+        const textPrivate =
+          thread?.channel !== undefined && this.isTextPrivate?.(req.key.agentName) === true;
         // Drain the per-turn events into the IPC stream.
         void (async () => {
           let liveStream: ReturnType<AgentTurnStreamRegistry["register"]> | null = null;
@@ -388,6 +351,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           try {
             for await (const event of handle.events()) {
               const msg = withRomeSession(event, romeSession);
+              typing?.event(msg as Parameters<TurnTyping["event"]>[0]);
               // Recorded first, so a turn that opens its conversation has its
               // row before its stream can be asked for.
               if (recorder) {
@@ -408,10 +372,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
                   if (thread?.connectionId && this.turnStartedInChat) {
                     endChatTurn = this.turnStartedInChat(
                       { connectionId: thread.connectionId, chatId: thread.threadId as ChatId },
-                      {
-                        turnId: msg.turnId,
-                        ...(thread.channelUserId ? { initiatorId: thread.channelUserId } : {}),
-                      },
+                      { turnId: msg.turnId },
                     );
                   }
                 } catch (err) {
@@ -421,7 +382,8 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
                   });
                 }
               }
-              stream.send(msg);
+              // The trace keeps a private turn's text; the worker never gets it.
+              stream.send(textPrivate && msg.type === "result" ? { ...msg, content: "" } : msg);
             }
             stream.close();
           } catch (err) {
@@ -431,6 +393,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             });
             stream.close({ error: err instanceof Error ? err : new Error(String(err)) });
           } finally {
+            typing?.end();
             workerWatch.release();
             liveStream?.finish();
             endChatTurn?.();
@@ -455,7 +418,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
 
   /**
    * The worker names a working dir from app code, so an explicit one must
-   * resolve inside the projects root. Without one, a new `summon` run inherits
+   * resolve inside the projects root. Without one, a new `system:summon` run inherits
    * the working dir of the open agent session whose action asked for it, as
    * `execute_subagent` inherits its parent's. Summon sends no channel-thread
    * key, so a summon run without a `sessionId` always opens a new session.

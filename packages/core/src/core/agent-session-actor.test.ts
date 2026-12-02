@@ -137,6 +137,7 @@ async function withRunningSession(
         list: () => [],
         permits: () => false,
         appOf: () => undefined,
+        find: () => undefined,
         run: async () => ({ status: "ok" }),
       },
       defer: {
@@ -158,7 +159,6 @@ async function withRunningSession(
       { agentName: agent.name, channelThreadKey: "webchat:source" },
       {
         workingDir: directory,
-        audience: "private",
         threadContext: { channel: "webchat", threadId: "source", threadType: "private" },
       },
     );
@@ -202,14 +202,12 @@ for (const kind of ["guardian", "visitor"] as const) {
     "stop",
     "close",
     "actor",
-    "audience",
     "chat",
     "group",
     "channel",
     "unattributed",
     "expiry",
   ] as const) {
-    if (kind === "visitor" && change === "audience") continue;
     it(`${kind}: holds a pending task input through same-person now, with outcome ${change}`, async () => {
       await withRunningSession(
         async ({ session, facts, acknowledge, finishFirst, nextStarted }) => {
@@ -291,7 +289,6 @@ for (const kind of ["guardian", "visitor"] as const) {
               {
                 actor,
                 priority: "now",
-                ...(change === "audience" ? { parentAudience: "shared" as const } : {}),
                 threadContext: {
                   ...thread,
                   ...(change === "chat" ? { threadId: "other" } : {}),
@@ -354,6 +351,9 @@ for (const pauseAt of ["chat-creation", "cold-open"] as const) {
         const repo = {
           getSession: async (id: string) => rows.get(id) ?? null,
           getTurnChatMessages: async () => [],
+          // The message the task points to, which the Concierge said earlier.
+          getReplyTarget: async (_chat: string, id: string) =>
+            id === "start" ? { id, role: "assistant" } : null,
           setSessionTrigger: async () => {},
           updateSessionName: async () => {},
           deleteSession: rs.fn(async () => {}),
@@ -375,8 +375,7 @@ for (const pauseAt of ["chat-creation", "cold-open"] as const) {
                   row: { id: "task" },
                   conciergeChat: { id: "source" },
                 }),
-                upsertMany: async () => [{ id: "task" }],
-                resume: async () => {},
+                create: async () => ({ id: "target" }),
                 markStartFailed: failed,
               },
             },
@@ -423,7 +422,11 @@ for (const pauseAt of ["chat-creation", "cold-open"] as const) {
         const tools = await buildConciergeTools(service, context);
         const pending = tools
           .find((tool) => tool.name === "chat_start")!
-          .handler({ taskId: "task", title: "Synthetic", brief: "Synthetic public metadata only" });
+          .handler({
+            messageId: "start",
+            title: "Synthetic",
+            brief: "Synthetic public metadata only",
+          });
         await setup.promise;
         session.submit({ prompt: "one extra detail" }, { actor: originalActor, priority: "now" });
         acknowledge();

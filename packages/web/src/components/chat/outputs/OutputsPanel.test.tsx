@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -13,7 +13,15 @@ import { LiveEventsClientContext } from "@/hooks/use-live-events";
 import { acceptLatestSocket, fakeSocketLiveEventsClient } from "@/test/fake-websocket";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { LARGE_TEXT_FILE_BYTES, getProjectsAutoSavePolicy } from "@/lib/projects-autosave";
-import { OutputsPanel, outputTitle, outputTypeOf, previewOf, readPrefix } from "./OutputsPanel";
+import {
+  filterOf,
+  OutputsPanel,
+  outputTitle,
+  pageHrefOf,
+  outputTypeOf,
+  fileKindOf,
+  readPrefix,
+} from "./OutputsPanel";
 import { outputOfLink } from "./chat-outputs";
 import { projectPathOf } from "./OutputEditor";
 
@@ -88,7 +96,7 @@ function output(id: string, extra: Partial<ChatOutputDto>): ChatOutputDto {
     id,
     kind: "written",
     name: `${id}.txt`,
-    path: `/projects/demo/${id}.txt`,
+    path: `/projects/demo/${extra.name ?? `${id}.txt`}`,
     link: `/projects/demo/${id}.txt`,
     mimeType: "text/plain",
     at: earlierToday(),
@@ -157,7 +165,14 @@ afterEach(() => {
   rs.unstubAllGlobals();
 });
 
-function renderPanel(props: { selectedId?: string; taskChats?: boolean } = {}) {
+function renderPanel(
+  props: {
+    selectedId?: string;
+    taskChats?: boolean;
+    onOpenTaskChat?: (id: string) => void;
+    onNavigate?: () => void;
+  } = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
@@ -189,12 +204,13 @@ describe("OutputsPanel", () => {
       }),
     ];
     renderPanel();
-    expect((await screen.findByRole("heading", { name: /Outputs/ })).textContent).toContain("3");
-    const today = screen.getByRole("list", { name: "Today" });
+    const today = await screen.findByRole("list", { name: "Today" });
+    // The tab or the sheet around the list names it: it has no heading of its own.
+    expect(screen.queryByRole("heading", { name: /Outputs/ })).toBeNull();
     const rows = within(today).getAllByRole("listitem");
     expect(rows.map((row) => within(row).getByRole("button").textContent)).toEqual([
-      "Trip notes",
-      "Trip budget",
+      "Trip notes.md",
+      "Trip budget.csv",
     ]);
     expect(rows[0].textContent).toContain("Document·Written");
     const chip = within(rows[1]).getByRole("link", { name: "from Draft the report" });
@@ -203,23 +219,98 @@ describe("OutputsPanel", () => {
     expect(earlier.textContent).toContain("Page·Written");
   });
 
-  it("filters by documents, spreadsheets and pages, and keeps other kinds under All", async () => {
-    const user = userEvent.setup();
+  it("aligns Today, Earlier, and indexing status to the 12px row inset in muted aux type", async () => {
+    indexing = true;
     outputs = [
-      output("notes", { name: "notes.md", mimeType: "text/markdown" }),
-      output("sheet", { name: "sheet.xlsx", mimeType: null }),
-      output("pic", { name: "pic.png", mimeType: "image/png", kind: "shown" }),
+      output("notes", { name: "trip-notes.md", mimeType: "text/markdown" }),
+      output("old", {
+        name: "old-page.html",
+        mimeType: "text/html",
+        at: new Date(Date.now() - 3 * 24 * HOUR).toISOString(),
+      }),
     ];
     renderPanel();
     await screen.findByRole("list", { name: "Today" });
-    await user.click(screen.getByRole("radio", { name: "Spreadsheets" }));
-    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
-      expect.stringContaining("Sheet"),
+    for (const label of ["Today", "Earlier"]) {
+      const heading = screen.getByRole("heading", { level: 3, name: label });
+      expect(heading.className).toContain("px-3");
+      expect(heading.className).toContain("text-aux");
+      expect(heading.className).toContain("text-muted-foreground");
+      expect(heading.className).not.toContain("px-1");
+      expect(heading.className).not.toContain("font-medium");
+    }
+    const status = screen.getByRole("status");
+    expect(status.className).toContain("px-3");
+    expect(status.className).not.toContain("px-1");
+  });
+
+  it("opens the task chat an output came from beside the chat where the host can", async () => {
+    outputs = [
+      output("budget", {
+        name: "budget.csv",
+        from: { chatId: "task-1", name: "Draft the report" },
+      }),
+    ];
+    const onOpenTaskChat = rs.fn();
+    const onNavigate = rs.fn();
+    renderPanel({ onOpenTaskChat, onNavigate });
+    const chip = await screen.findByRole("link", { name: "from Draft the report" });
+    expect(chip.getAttribute("href")).toBe("/chat/task-1");
+    fireEvent.click(chip);
+    expect(onOpenTaskChat).toHaveBeenCalledWith("task-1", "Draft the report");
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("offers All, Files and Media, in that order, once the chat holds more than ten outputs", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("pic", { name: "pic.png", mimeType: "image/png", kind: "shown" }),
+      output("clip", { name: "clip.mp4", mimeType: "video/mp4", fileKind: "video" }),
+      output("song", { name: "song.mp3", mimeType: "audio/mpeg" }),
+      output("sheet", { name: "sheet.xlsx", mimeType: null }),
+      output("page", { name: "page.html", mimeType: "text/html" }),
+      ...Array.from({ length: 6 }, (_, i) => output(`note-${i}`, { name: `note-${i}.md` })),
+    ];
+    renderPanel();
+    await screen.findByRole("list", { name: "Today" });
+    expect(screen.getAllByRole("radio").map((chip) => chip.textContent)).toEqual([
+      "All",
+      "Files",
+      "Media",
     ]);
-    await user.click(screen.getByRole("radio", { name: "Pages" }));
-    expect(screen.getByText("No outputs of this kind yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    const names = () =>
+      within(screen.getByRole("list", { name: "Today" }))
+        .getAllByRole("button")
+        .map((row) => row.textContent);
+    await user.click(screen.getByRole("radio", { name: "Media" }));
+    expect(names()).toEqual(["Pic.png", "Clip.mp4", "Song.mp3"]);
+    await user.click(screen.getByRole("radio", { name: "Files" }));
+    expect(names()).toHaveLength(8);
+    expect(names()).not.toContain("Pic.png");
     await user.click(screen.getByRole("radio", { name: "All" }));
-    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(names()).toHaveLength(11);
+  });
+
+  it("keeps a filter with nothing in it, which says so", async () => {
+    const user = userEvent.setup();
+    outputs = Array.from({ length: 11 }, (_, i) => output(`note-${i}`, { name: `note-${i}.md` }));
+    renderPanel();
+    await screen.findByRole("list", { name: "Today" });
+    await user.click(screen.getByRole("radio", { name: "Media" }));
+    expect(screen.getByText("No pictures, videos or audio yet.")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Today" })).toBeNull();
+  });
+
+  it("shows no filters at ten outputs or fewer, mixed kinds or not", async () => {
+    outputs = [
+      output("pic", { name: "pic.png", mimeType: "image/png", kind: "shown" }),
+      ...Array.from({ length: 9 }, (_, i) => output(`note-${i}`, { name: `note-${i}.md` })),
+    ];
+    renderPanel();
+    await screen.findByRole("list", { name: "Today" });
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(10);
   });
 
   it("says a file that moved or went is gone, and offers nothing to open", async () => {
@@ -229,18 +320,61 @@ describe("OutputsPanel", () => {
     expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
   });
 
-  it("previews Markdown rendered, with no HTML running, and goes back to the list", async () => {
+  it("previews ordinary Markdown with links and images, sanitizes HTML, and goes back to the list", async () => {
     const user = userEvent.setup();
     outputs = [output("notes", { name: "notes.md", mimeType: "text/markdown" })];
-    files[outputs[0].contentUrl!] = "# Plan\n\n<img src=x onerror=alert(1)>\n\n- one";
+    files[outputs[0].contentUrl!] =
+      "# Plan\n\n[Reference](https://example.com/reference)\n\n![Chart](https://example.com/chart.png)\n\n<img src=x onerror=alert(1)>\n\n- one";
     renderPanel({ selectedId: "notes" });
-    const markdown = await screen.findByTestId("output-markdown");
+    const markdown = await screen.findByTestId("output-preview");
     await waitFor(() =>
       expect(within(markdown).getByRole("heading", { name: "Plan" })).toBeTruthy(),
     );
-    expect(markdown.querySelector("img")).toBeNull();
+    expect(within(markdown).getByRole("link", { name: "Reference" }).getAttribute("href")).toBe(
+      "https://example.com/reference",
+    );
+    expect(within(markdown).getByRole("img", { name: "Chart" }).getAttribute("src")).toBe(
+      "https://example.com/chart.png",
+    );
+    expect(markdown.querySelector("[onerror]")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Back to outputs" }));
     expect(screen.getByRole("list", { name: "Today" })).toBeTruthy();
+  });
+
+  it("renders a Mermaid flowchart in a Markdown output preview", async () => {
+    const measureText = rs.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    rs.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private readonly callback: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          this.callback(
+            [{ isIntersecting: true, target } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+        }
+        unobserve() {}
+        disconnect() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    try {
+      outputs = [output("report", { name: "report.md", mimeType: "text/markdown" })];
+      files[outputs[0].contentUrl!] =
+        "# Architecture\n\n```mermaid\nflowchart TD\n    W[Web React / Vite] --> RPC[认证 WebSocket RPC + HTTP]\n```";
+      renderPanel({ selectedId: "report" });
+
+      const markdown = await screen.findByTestId("output-preview");
+      await waitFor(() => expect(markdown.querySelector("svg.pele-flowchart")).not.toBeNull());
+      expect(markdown.querySelector("svg.pele-flowchart")?.textContent).toContain(
+        "Web React / Vite",
+      );
+      expect(markdown.querySelector('[data-streamdown="code-block"]')).toBeNull();
+    } finally {
+      measureText.mockRestore();
+    }
   });
 
   it("opens a row's preview: text as text, a picture inline, anything else as a download", async () => {
@@ -252,21 +386,86 @@ describe("OutputsPanel", () => {
     ];
     files[outputs[0].contentUrl!] = "line one\nline two";
     renderPanel();
-    await user.click(await screen.findByRole("button", { name: "Run" }));
+    await user.click(await screen.findByRole("button", { name: "Run.log" }));
     expect(await screen.findByText(/line one/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Back to outputs" }));
 
-    await user.click(screen.getByRole("button", { name: "Pic" }));
+    await user.click(screen.getByRole("button", { name: "Pic.png" }));
     expect(screen.getByRole("img", { name: "pic.png" }).getAttribute("src")).toBe(
       outputs[1].contentUrl,
     );
     await user.click(screen.getByRole("button", { name: "Back to outputs" }));
 
-    await user.click(screen.getByRole("button", { name: "Bundle" }));
+    await user.click(screen.getByRole("button", { name: "Bundle.zip" }));
     expect(screen.getByText("This file has no preview.")).toBeTruthy();
     const download = screen.getByRole("link", { name: "Download" });
     expect(download.getAttribute("href")).toBe(outputs[2].contentUrl);
     expect(download.getAttribute("download")).toBe("bundle.zip");
+  });
+
+  it("draws a page with nothing in it running, and opens it in a new tab to run", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("map", {
+        name: "trip-map.html",
+        mimeType: "text/html",
+        link: "/projects/demo/trip-map.html",
+      }),
+      output("copy", {
+        name: "copy.html",
+        mimeType: "text/html",
+        kind: "shown",
+        link: "/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.html",
+        links: ["/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.html"],
+      }),
+    ];
+    files[outputs[0].contentUrl!] = "<h1>Trip</h1><script>alert(1)</script>";
+    files[outputs[1].contentUrl!] = "<p>Copy</p>";
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Trip map.html" }));
+    const frame = await screen.findByTitle("trip-map.html");
+    expect(frame.getAttribute("sandbox")).toBe("");
+    expect(frame.getAttribute("srcdoc")).toBe("<h1>Trip</h1><script>alert(1)</script>");
+    expect(frame.getAttribute("src")).toBeNull();
+    const open = screen.getByRole("link", { name: "Open in new tab" });
+    expect(open.getAttribute("href")).toBe("/projects/demo/trip-map.html");
+    expect(open.getAttribute("target")).toBe("_blank");
+    expect(open.getAttribute("rel")).toBe("noopener noreferrer");
+    await user.click(screen.getByRole("button", { name: "Back to outputs" }));
+
+    // A copy of a file outside both folders only downloads, so it has nowhere to open.
+    await user.click(screen.getByRole("button", { name: "Copy.html" }));
+    expect((await screen.findByTitle("copy.html")).getAttribute("sandbox")).toBe("");
+    expect(screen.queryByRole("link", { name: "Open in new tab" })).toBeNull();
+  });
+
+  it("previews video, audio, PDF and SVG as the projects viewer does", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("clip", { name: "clip.mp4", mimeType: "video/mp4", fileKind: "video" }),
+      output("song", { name: "song.mp3", mimeType: "audio/mpeg", fileKind: "audio" }),
+      output("paper", { name: "paper.pdf", mimeType: "application/pdf", fileKind: "pdf" }),
+      // An older server names no kind: the MIME type says it.
+      output("logo", { name: "logo.svg", mimeType: "image/svg+xml" }),
+    ];
+    const { container } = renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Clip.mp4" }));
+    expect(container.querySelector("video source")?.getAttribute("src")).toBe(
+      outputs[0].contentUrl,
+    );
+    await user.click(screen.getByRole("button", { name: "Back to outputs" }));
+    await user.click(screen.getByRole("button", { name: "Song.mp3" }));
+    expect(container.querySelector("audio source")?.getAttribute("src")).toBe(
+      outputs[1].contentUrl,
+    );
+    await user.click(screen.getByRole("button", { name: "Back to outputs" }));
+    await user.click(screen.getByRole("button", { name: "Paper.pdf" }));
+    expect(container.querySelector("object")?.getAttribute("data")).toBe(outputs[2].contentUrl);
+    await user.click(screen.getByRole("button", { name: "Back to outputs" }));
+    await user.click(screen.getByRole("button", { name: "Logo.svg" }));
+    expect(screen.getByRole("img", { name: "logo.svg" }).getAttribute("src")).toBe(
+      outputs[3].contentUrl,
+    );
   });
 
   it("says quietly while earlier outputs are still being read back", async () => {
@@ -290,12 +489,127 @@ describe("OutputsPanel", () => {
       event: TASK_LIST_CHANGED_EVENT,
       data: { chatId: "chat-1" },
     });
-    expect(await screen.findByRole("button", { name: "Report" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Report.md" })).toBeTruthy();
   });
 
   it("says so when the chat has no outputs", async () => {
     renderPanel();
     expect(await screen.findByText("No outputs yet")).toBeTruthy();
+  });
+
+  it("opens a file in the list's place under a header row: back, its full name and kind, Download", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("clip", { name: "sunset.mp4", mimeType: "video/mp4", kind: "shown" }),
+      output("plan", { name: "Trip plan.md", mimeType: "text/markdown" }),
+    ];
+    files[outputs[1].contentUrl!] = "# Plan";
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Sunset.mp4" }));
+    // The list gives way to the file; its header names it with its extension.
+    expect(screen.queryByRole("list", { name: "Today" })).toBeNull();
+    expect(screen.getByText("Sunset.mp4")).toBeTruthy();
+    expect(screen.getByText("Video")).toBeTruthy();
+    expect(screen.getByText("Shown")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+      outputs[0].contentUrl,
+    );
+    expect(screen.getByRole("button", { name: "Back to outputs" })).toBeTruthy();
+  });
+
+  it("keeps a file open when the agent writes it again under a new record, and shows the new text", async () => {
+    outputs = [
+      output("one", { name: "notes.txt", link: "/projects/demo/notes.txt" }),
+      output("other", { name: "other.txt" }),
+    ];
+    files[outputs[0].contentUrl!] = "first take";
+    renderPanel({ selectedId: "one", taskChats: true });
+    expect(await screen.findByText("first take")).toBeTruthy();
+
+    const rewrite = (records: ChatOutputDto[]) => {
+      outputs = records;
+      acceptLatestSocket().receive({
+        type: "event",
+        topic: chatTasksTopicName("chat-1"),
+        event: TASK_LIST_CHANGED_EVENT,
+        data: { chatId: "chat-1" },
+      });
+    };
+    // The same file again: a new record, so the old one's id is gone.
+    files["/api/chat/sessions/chat-1/outputs/two/content"] = "second take";
+    rewrite([
+      output("two", { name: "notes.txt", link: "/projects/demo/notes.txt" }),
+      output("other", { name: "other.txt" }),
+    ]);
+    expect(await screen.findByText("second take")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back to outputs" })).toBeTruthy();
+    // And again: it keeps following the file.
+    files["/api/chat/sessions/chat-1/outputs/three/content"] = "third take";
+    rewrite([
+      output("three", { name: "notes.txt", link: "/projects/demo/notes.txt" }),
+      output("other", { name: "other.txt" }),
+    ]);
+    expect(await screen.findByText("third take")).toBeTruthy();
+
+    // Gone from the list altogether: back to the list.
+    rewrite([output("other", { name: "other.txt" })]);
+    expect(await screen.findByRole("list", { name: "Today" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back to outputs" })).toBeNull();
+  });
+
+  it("comes back from a file to the list as it was: its filter, its scroll and the file marked", async () => {
+    const user = userEvent.setup();
+    // jsdom lays nothing out, so each element keeps the scroll it is given.
+    const scrolls = new WeakMap<Element, number>();
+    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      configurable: true,
+      get() {
+        return scrolls.get(this) ?? 0;
+      },
+      set(value: number) {
+        scrolls.set(this, value);
+      },
+    });
+    try {
+      outputs = [
+        output("notes", { name: "notes.md", mimeType: "text/markdown" }),
+        output("plan", { name: "plan.md", mimeType: "text/markdown" }),
+        output("pic", { name: "pic.png", mimeType: "image/png", kind: "shown" }),
+        ...Array.from({ length: 8 }, (_, i) => output(`log-${i}`, { name: `log-${i}.txt` })),
+      ];
+      files[outputs[1].contentUrl!] = "# Plan";
+      renderPanel();
+      await screen.findByRole("list", { name: "Today" });
+      await user.click(screen.getByRole("radio", { name: "Files" }));
+      const list = screen.getByTestId("chat-outputs");
+      list.scrollTop = 240;
+      fireEvent.scroll(list);
+
+      await user.click(screen.getByRole("button", { name: "Plan.md" }));
+      const back = await screen.findByRole("button", { name: "Back to outputs" });
+      // The file opens at its top, not at the list's scroll.
+      const file = screen.getByTestId("chat-outputs");
+      expect(file).not.toBe(list);
+      expect(file.scrollTop).toBe(0);
+      await user.click(back);
+
+      const again = screen.getByTestId("chat-outputs");
+      expect(again).not.toBe(list);
+      expect(again.scrollTop).toBe(240);
+      expect(screen.getByRole("radio", { name: "Files" }).getAttribute("aria-checked")).toBe(
+        "true",
+      );
+      expect(screen.queryByRole("button", { name: "Pic.png" })).toBeNull();
+      const row = screen.getByRole("button", { name: "Plan.md" });
+      expect(document.activeElement).toBe(row);
+      expect(row.closest("li")?.className).toContain("bg-surface-muted");
+      expect(
+        screen.getByRole("button", { name: "Notes.md" }).closest("li")?.className,
+      ).not.toContain("bg-surface-muted");
+    } finally {
+      if (descriptor) Object.defineProperty(Element.prototype, "scrollTop", descriptor);
+    }
   });
 });
 
@@ -523,22 +837,102 @@ describe("projectPathOf", () => {
 });
 
 describe("outputTypeOf and outputTitle", () => {
-  it("sorts files into the filters' kinds and names them without the extension", () => {
-    expect(outputTypeOf({ name: "a.pdf", mimeType: "application/pdf" })).toBe("document");
-    expect(outputTypeOf({ name: "a.tsv", mimeType: null })).toBe("spreadsheet");
-    expect(outputTypeOf({ name: "a.html", mimeType: "text/html" })).toBe("page");
-    expect(outputTypeOf({ name: "a.png", mimeType: "image/png" })).toBe("image");
-    expect(outputTypeOf({ name: "a.ts", mimeType: null })).toBe("code");
-    expect(outputTitle("weekly-news_digest.md")).toBe("Weekly news digest");
-    expect(outputTitle("Rome 发布摘要.md")).toBe("Rome 发布摘要");
+  it("sorts files into the filters' kinds and names them with their extension", () => {
+    expect(outputTypeOf({ name: "a.pdf", path: "a.pdf", mimeType: "application/pdf" })).toBe(
+      "document",
+    );
+    expect(outputTypeOf({ name: "a.tsv", path: "a.tsv", mimeType: null })).toBe("spreadsheet");
+    expect(outputTypeOf({ name: "a.html", path: "a.html", mimeType: "text/html" })).toBe("page");
+    expect(outputTypeOf({ name: "a.png", path: "a.png", mimeType: "image/png" })).toBe("image");
+    expect(outputTypeOf({ name: "a.ts", path: "a.ts", mimeType: null })).toBe("code");
+    expect(outputTypeOf({ name: "a.pptx", path: "a.pptx", mimeType: null })).toBe("document");
+    expect(outputTypeOf({ name: "a.wav", path: "a.wav", mimeType: "audio/wav" })).toBe("audio");
+    expect(outputTypeOf({ name: "a.mp4", path: "a.mp4", mimeType: "video/mp4" })).toBe("video");
+    expect(outputTypeOf({ name: "a.diff", path: "a.diff", mimeType: null })).toBe("code");
+    expect(outputTypeOf({ name: "a.zip", path: "a.zip", mimeType: "application/zip" })).toBe(
+      "file",
+    );
+    expect(outputTitle("weekly-news_digest.md")).toBe("Weekly news digest.md");
+    expect(outputTitle("sample.mp4")).toBe("Sample.mp4");
+    expect(outputTitle("Rome 发布摘要.md")).toBe("Rome 发布摘要.md");
+    expect(outputTitle("README")).toBe("README");
+    expect(outputTitle(".env")).toBe(".env");
   });
 });
 
-describe("previewOf", () => {
-  it("never previews a page that could run", () => {
-    expect(previewOf({ name: "a.html", mimeType: "text/html" })).toBe("file");
-    expect(previewOf({ name: "a.svg", mimeType: "image/svg+xml" })).toBe("file");
-    expect(previewOf({ name: "a.json", mimeType: "application/json" })).toBe("text");
+describe("filterOf", () => {
+  it("puts pictures, video and audio under Media by the shared file kinds, and the rest under Files", () => {
+    expect(filterOf({ path: "a.png", mimeType: "image/png" })).toBe("media");
+    expect(filterOf({ path: "a.svg", mimeType: null })).toBe("media");
+    expect(filterOf({ path: "a.mov", mimeType: null })).toBe("media");
+    expect(filterOf({ path: "a.wav", mimeType: "audio/wav" })).toBe("media");
+    expect(filterOf({ path: "x", mimeType: null, fileKind: "video" })).toBe("media");
+    for (const path of ["a.md", "a.pdf", "a.csv", "a.html", "a.ts", "a.zip", "a"]) {
+      expect(filterOf({ path, mimeType: null }), path).toBe("files");
+    }
+  });
+});
+
+describe("fileKindOf", () => {
+  it("takes the server's kind, else the MIME type's, else the path's", () => {
+    expect(fileKindOf({ path: "a.bin", mimeType: null, fileKind: "video" })).toBe("video");
+    expect(fileKindOf({ path: "a", mimeType: "application/pdf" })).toBe("pdf");
+    expect(fileKindOf({ path: "/api/assets/a.docx", mimeType: null })).toBe("docx");
+    expect(fileKindOf({ path: "a.zip", mimeType: "application/zip" })).toBe("binary");
+    expect(fileKindOf({ path: "/projects/demo/notes.markdown", mimeType: null })).toBe("text");
+  });
+});
+
+describe("pageHrefOf", () => {
+  const page = { name: "trip map.html", path: "trip map.html", mimeType: "text/html" };
+
+  it("opens a written page in the projects folder on its own page", () => {
+    expect(
+      pageHrefOf({
+        ...page,
+        link: "/projects/demo/trip map.html",
+        links: ["/home/rome/projects/demo/trip map.html", "/projects/demo/trip map.html"],
+      }),
+    ).toBe("/projects/demo/trip%20map.html");
+  });
+
+  it("opens a written page in the memory folder from its links, as the server gives it", () => {
+    expect(
+      pageHrefOf({
+        ...page,
+        link: null,
+        links: ["/home/rome/memory/notes/trip map.html", "/memory/notes/trip map.html"],
+      }),
+    ).toBe("/memory/notes/trip%20map.html");
+  });
+
+  it("opens the file a shown copy was made from, when it is in either folder", () => {
+    expect(
+      pageHrefOf({
+        ...page,
+        link: "/api/assets/0f3c.html",
+        links: [
+          "/api/assets/0f3c.html",
+          "/home/rome/projects/demo/trip map.html",
+          "/projects/demo/trip map.html",
+        ],
+      }),
+    ).toBe("/projects/demo/trip%20map.html");
+  });
+
+  it("leaves a copy with no such file, a page outside both folders and any other file alone", () => {
+    expect(
+      pageHrefOf({ ...page, link: "/api/assets/0f3c.html", links: ["/api/assets/0f3c.html"] }),
+    ).toBeNull();
+    expect(pageHrefOf({ ...page, link: null, links: ["/tmp/trip map.html"] })).toBeNull();
+    expect(
+      pageHrefOf({
+        name: "bundle.zip",
+        path: "bundle.zip",
+        mimeType: "application/zip",
+        link: "/projects/demo/bundle.zip",
+      }),
+    ).toBeNull();
   });
 });
 

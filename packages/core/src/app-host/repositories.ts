@@ -23,8 +23,8 @@ export interface CreateAppRuntimeRepositoriesDeps {
    *  `sendEmail`. Its `open` opens every channel session, so it has to put
    *  the session in Chats. The Chats switch passes it. */
   inChats?: { reads: AppChatReadsDeps; writes: AppChatWritesDeps };
-  /** Present in the main process only, where the profile write can reschedule
-   *  floating routines. An action worker gets no guardianProfile repository. */
+  /** Deprecated, in the main process only, where the profile write can
+   *  reschedule floating routines. An action worker gets none. */
   guardianProfile?: GuardianProfileRepository;
 }
 

@@ -1,3 +1,4 @@
+import { canonicalModelSelection } from "@rome/api-types/models";
 import { AGENT_REPORTS_ENABLED_KEY } from "../../instance/feedback-client.js";
 import { Hono } from "hono";
 import type { ApiDeps } from "../deps.js";
@@ -15,6 +16,12 @@ import { parseTimeZone } from "../../lib/timezone.js";
 import { APP_PERMISSIONS_SETTING_KEY } from "../../apps/app-permissions.js";
 import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-config.js";
 import { CONCIERGE_FOLLOWING_SETTING_KEY } from "../../concierge/following.js";
+import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
+import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
+import {
+  GUARDIAN_LANGUAGE_SETTING_KEY,
+  GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY,
+} from "../../db/repositories/settings.js";
 
 // Keys enforced from an in-memory snapshot that only their dedicated route
 // refreshes. Persisting one here would leave the stored and enforced policies
@@ -22,6 +29,7 @@ import { CONCIERGE_FOLLOWING_SETTING_KEY } from "../../concierge/following.js";
 const DEDICATED_ROUTE_KEYS: Record<string, string> = {
   [APP_PERMISSIONS_SETTING_KEY]: "/api/public-access",
   [DASHBOARD_ACCESS_SETTING_KEY]: "/api/dashboard-access",
+  [VOICE_SPEAKING_SETTING_KEY]: "/api/voice-conversation/settings",
 };
 
 // Each person's Concierge state: their follows, rules and time zone. Only
@@ -29,9 +37,13 @@ const DEDICATED_ROUTE_KEYS: Record<string, string> = {
 // another's here.
 const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY];
 
+// The speech sessions Rome holds, each with a provider credential. Only the
+// speaking module reads or writes them.
+const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY];
+
 function redactSettingsForResponse(settings: Record<string, unknown>): Record<string, unknown> {
   const redacted = { ...settings };
-  for (const key of CONCIERGE_PRIVATE_KEYS) delete redacted[key];
+  for (const key of [...CONCIERGE_PRIVATE_KEYS, ...VOICE_PRIVATE_KEYS]) delete redacted[key];
   if (ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING in redacted) {
     redacted[ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING] =
       redactAnthropicCompatibleCredentialsSetting(
@@ -78,6 +90,11 @@ export function settingsRoutes(deps: ApiDeps): Hono {
         return c.json({ error: `${key} is managed by the Concierge, not /api/settings.` }, 400);
       }
     }
+    for (const key of VOICE_PRIVATE_KEYS) {
+      if (key in body) {
+        return c.json({ error: `${key} is managed by voice mode, not /api/settings.` }, 400);
+      }
+    }
 
     // guardianTimezone is scheduler input: route it through the shared
     // write helper (validate + persist/clear + reschedule floating routines) so
@@ -92,6 +109,25 @@ export function settingsRoutes(deps: ApiDeps): Hono {
       }
       // The helper owns the persist/clear for this key; don't double-write it.
       delete body[GUARDIAN_TIMEZONE_SETTING_KEY];
+    }
+
+    if ("webchatLargeModel" in body && body.webchatLargeModel !== "auto") {
+      const id = canonicalModelSelection(body.webchatLargeModel);
+      if (!id) return c.json({ error: "Unknown fixed model selection" }, 400);
+      body.webchatLargeModel = id;
+    }
+
+    const language = body[GUARDIAN_LANGUAGE_SETTING_KEY];
+    if (typeof language === "string" && language.trim()) {
+      const source = body[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
+      await deps.settingsRepo.setGuardianLanguage(
+        language,
+        source === "auto" ? "auto" : "explicit",
+      );
+      delete body[GUARDIAN_LANGUAGE_SETTING_KEY];
+      delete body[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
+    } else if (GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY in body) {
+      delete body[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
     }
 
     for (const [key, value] of Object.entries(body)) {

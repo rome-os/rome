@@ -19,7 +19,11 @@ import {
 import { storeForkParent } from "../domain/session-parent.js";
 import { turnStatus, type TurnEnding } from "../domain/turn-end.js";
 import { createTurn, type Turn, type TurnWriter } from "../domain/turn.js";
-import { endedTurn, type TurnLifecycle } from "../domain/turn-lifecycle.js";
+import {
+  endedTurn,
+  type AgentTurnFailedBeforeStart,
+  type TurnLifecycle,
+} from "../domain/turn-lifecycle.js";
 import type { TurnMiddleware } from "../domain/turn-middleware.js";
 import { shapedResult, type AnswerShape, type ReadAnswerShape } from "../domain/answer-shape.js";
 import { type TurnAttribution, type TurnUsageReporting } from "../domain/turn-usage-reporting.js";
@@ -28,7 +32,7 @@ import { evaluateProviderSessionReset } from "../domain/session-reset.js";
 import { setupChanged, setupFingerprint } from "../domain/session-setup.js";
 import { ROME_TOOL_GROUPS } from "../domain/rome-tools.js";
 import { type AgentFolders, projectPath } from "../domain/agent-folders.js";
-import { catchUpPrompt } from "../domain/catch-up.js";
+import { CATCH_UP_LIMIT, catchUpPrompt } from "../domain/catch-up.js";
 import {
   handoffSections,
   LIGHT_HANDOFF,
@@ -47,7 +51,6 @@ import {
 } from "../domain/session-tools.js";
 import { type ForkOpening, type ForkRequest, keepsFork, openFork } from "../domain/fork.js";
 import { type TurnFacts, type PushLevel, type TurnActor, sameActor } from "../domain/turn-facts.js";
-import { type Audience, turnAudience } from "../domain/turn-audience.js";
 import {
   NO_ROME_TOOLS,
   type RomeTool,
@@ -87,6 +90,7 @@ import { type AgentAction, type AgentActions } from "../domain/agent-action.js";
 import { type WakeUp } from "../domain/defer.js";
 import { subagentToolName, type Subagent, type Subagents } from "../domain/subagent.js";
 import { type ModelTier } from "../domain/model-tier.js";
+import type { AccountedProviderId } from "../domain/model-account-report.js";
 import { modelResolutionRequest } from "../domain/model-resolution.js";
 import {
   toModelResolutionErrorPayload,
@@ -138,7 +142,7 @@ import { createTurnsById, type TurnsById } from "./turns-by-id.js";
 
 export interface AgentSessionKey {
   agentName: string;
-  /** e.g. `webchat:<id>`, `telegram:<chatId>`, `sentinel:<channel>:<thread>:<sender>`. */
+  /** e.g. `webchat:<id>`, `telegram:<chatId>`. */
   channelThreadKey: string;
 }
 
@@ -156,7 +160,7 @@ export interface SessionOpening {
   sharedContext?: Record<string, unknown>;
   /**
    * Set by `AgentSessionBridge` for runs that reach the top-level manager over
-   * the worker→main RPC — i.e. an action spawning an agent (blocking `summon`),
+   * the worker→main RPC — i.e. an action spawning an agent (blocking `system:summon`),
    * which is a nested subagent run by construction. Used only for the
    * `rome.session.acquire` metric's `is_subagent` label; it does NOT change
    * session behavior (login-notice gating, defer, etc. still key off the
@@ -185,10 +189,10 @@ export interface SessionOpening {
    */
   drawsCards?: boolean;
   /**
-   * The session's conversation faces the guardian, so a wake-up can be
-   * scheduled back into it. Absent, it cannot.
+   * A wake-up can be scheduled back into the session's conversation. Absent,
+   * it cannot.
    */
-  guardianFacing?: boolean;
+  takesWakeUps?: boolean;
   /**
    * Name-value pairs the model session's tools run with; a name given no
    * value is cleared. The session passes them through. Absent, the tools run
@@ -197,11 +201,6 @@ export interface SessionOpening {
   toolEnv?: Record<string, string | undefined>;
   /** Attributes stamped on the spans of every turn. The session passes them through. */
   spanAttributes?: Attributes;
-  /**
-   * Who can read the session's chat, as its opener read it (turnAudience's
-   * `place`). Absent, a turn reads its place off its thread context alone.
-   */
-  audience?: Audience;
 }
 
 /** What a resume states. It carries no reset policy, since a session named by
@@ -211,6 +210,10 @@ export type ResumeOpening = Omit<SessionOpening, "resetPolicy">;
 /** An open as `Sessions` serves it: what the opener states, and the stored
  *  session it names by id, if any. */
 type OpenRequest = SessionOpening & { resumeSessionId?: string };
+
+/** The platform threads a model thread was shown, by the chat id a read of
+ *  each takes, each with the id of the last message there it was shown. */
+type ThreadsRead = ReadonlyMap<string, number | undefined>;
 
 export interface AgentTurnInput {
   inputId?: string;
@@ -262,6 +265,10 @@ export interface SendTurnOptions {
   romeSessionId?: string;
   /** Platform message referenced by the current ordinary reply. */
   replyTo?: MessageReplyReference;
+  /** The platform thread the turn's message was said in, by the chat id a
+   *  read of it takes, where the session's chat is the thread's conversation.
+   *  The session reads the thread's earlier messages once. */
+  inThread?: string;
   /** The id of the message `replyTo` names, as Rome holds it where the turn's
    *  session stands, or null when Rome holds none. Read with `promptFacts`
    *  when the turn runs. */
@@ -279,11 +286,6 @@ export interface SendTurnOptions {
    * arrives. Absent, the turn acts for no one.
    */
   actor?: TurnActor;
-  /**
-   * The audience of the turn that started this one, such as a subagent's
-   * caller. The turn is never more private than it.
-   */
-  parentAudience?: Audience;
   /** The Concierge task the turn reports on, which no message of the owner started (TurnFacts.reportedTask). */
   reportedTask?: string;
 }
@@ -313,6 +315,11 @@ export interface AgentSession {
    */
   submit(input: AgentTurnInput, options?: SubmitOptions): AgentInputReceipt;
   selectModel(selectionId: ModelSelectionId | null): void;
+  /**
+   * The next turn runs `selectionId`, and the turn after it resolves as
+   * before: a model overload swap lasts one turn.
+   */
+  selectModelForOneTurn?(selectionId: ModelSelectionId): void;
   fork(input: ForkedAgentTurnInput): AsyncIterable<StreamAgentEvent>;
   onStatusChange(listener: AgentSessionStatusListener): () => void;
   /** Stops the session's running turn, if it has one, and the subagent calls it waits on. */
@@ -387,7 +394,7 @@ interface ManagerDeps {
   subagentSessions?: (
     manager: Sessions,
     parentLink: string,
-    inherited: Pick<SessionOpening, "toolEnv" | "spanAttributes" | "audience">,
+    inherited: Pick<SessionOpening, "toolEnv" | "spanAttributes">,
   ) => SubagentSessions;
   /** The middleware apps put around a turn's reply. Absent, the model replies directly. */
   turnMiddleware?: TurnMiddleware;
@@ -400,6 +407,10 @@ interface ManagerDeps {
    * nothing is added.
    */
   chatInstructions?: (thread: ThreadContext | undefined) => Promise<string | null>;
+  /** The name of Rome's account behind a connection, as a mention of it shows
+   *  in a message, or null when the connection reports none. Absent, the
+   *  thread context names no account. */
+  ownAccountName?: (connectionId: string) => Promise<string | null>;
   /** Where agents work: the default working directory and the projects folder. */
   folders: AgentFolders;
   /** Where the session logs. */
@@ -423,6 +434,18 @@ interface ManagerDeps {
    * turn shows beside it. Absent, no renewal writes a handoff.
    */
   handoffs?: RenewalHandoffs;
+  /**
+   * Whether every chat runs on Rome credits now, an instance-wide choice.
+   * Read at open and before each turn. Absent, none does.
+   */
+  onRomeCredits?: () => boolean;
+  /**
+   * The provider a session is held on, by its channelThreadKey: the guardian
+   * changed the default without moving existing chats, or kept one chat on a
+   * card. A subagent's or a fork's key is read through its root. Read at open
+   * and before each turn. Absent, or undefined, the session follows the default.
+   */
+  heldProvider?: (channelThreadKey: string) => AccountedProviderId | undefined;
   /** Hears how sessions are served and how every turn goes, forked turns included. */
   turnUsage: TurnUsageReporting;
   /** Stamps the session id on the spans a session starts and binds it for logs. */
@@ -538,12 +561,27 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
   // reopen that resumes the thread does not send them again. In memory: a
   // restart sends them once more.
   const sentHeaders = new Map<string, SentHeaders>();
+  // Likewise the platform threads each closed session's thread was shown, so
+  // a reopen that resumes it reads a thread only from the last message shown.
+  const threadsRead = new Map<string, ThreadsRead>();
+  // The closed sessions whose thread still owes a device folder's rules file
+  // a compaction dropped, so a reopen that resumes it sends the file again.
+  const deviceRulesOwed = new Set<string>();
   const writtenHandoffs = new Map<string, string>();
   const onSessionClosed = (sess: AgentSessionImpl) => {
     const k = keyOf(sess.key);
     // A late close must not evict a newer live session under the same key.
     if (sessions.get(k) !== sess) return;
     sessions.delete(k);
+    if (sess.owesDeviceRules) {
+      if (deviceRulesOwed.size >= 1_000) deviceRulesOwed.clear();
+      deviceRulesOwed.add(sess.sessionId);
+    } else deviceRulesOwed.delete(sess.sessionId);
+    if (sess.readThreads.size === 0) threadsRead.delete(sess.sessionId);
+    else {
+      if (threadsRead.size >= 1_000) threadsRead.clear();
+      threadsRead.set(sess.sessionId, sess.readThreads);
+    }
     // A thread that read none, such as one just compacted, must send them all
     // on its reopen, so an earlier snapshot of the same session goes too.
     if (sess.readHeaders.size === 0) {
@@ -767,6 +805,8 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
         onClosed: onSessionClosed,
         onContextFull,
         sentHeaders,
+        threadsRead,
+        deviceRulesOwed,
         writtenHandoffs,
         isSubagent,
         turns,
@@ -879,6 +919,10 @@ interface OpenOptions {
   onContextFull?: (s: AgentSessionImpl) => void;
   /** The header blocks each session's thread had read when it last closed, by session id. */
   sentHeaders?: ReadonlyMap<string, SentHeaders>;
+  /** The platform threads each session's thread had been shown when it last closed, by session id. */
+  threadsRead?: ReadonlyMap<string, ThreadsRead>;
+  /** The sessions whose thread owed a device folder's rules file when it last closed. */
+  deviceRulesOwed?: ReadonlySet<string>;
   /**
    * Handoffs written for a renewal whose fresh session has not opened yet, by
    * the retired session's id, so a retry after a failed open reuses one.
@@ -926,8 +970,6 @@ interface TurnExecRefs {
   getActor: () => TurnActor | undefined;
   isLive?: () => boolean;
   captureTaskInputLiveness?: () => () => boolean;
-  /** Who can read the running turn; its subagents' turns are never more private. */
-  getAudience: () => Audience;
 }
 
 /** Per-fork identity handed to `buildForkOpenParams` by `fork`. */
@@ -1085,12 +1127,12 @@ function sessionSetupOf(
     }
   }
   // `defer` schedules a one-off wakeup back into this same thread. Only wired
-  // for guardian-facing threads with a real `channelThreadKey` to wake;
-  // keyless/synthetic runs (e.g. envoy validation) and subagents (which reuse
+  // for threads that take wake-ups, with a real `channelThreadKey` to wake;
+  // keyless/synthetic runs (e.g. ad-hoc triage) and subagents (which reuse
   // the parent's thread key) get no defer tool — a wakeup is a top-level
   // conversation primitive.
   const deferTool: DeferTool | undefined =
-    init.guardianFacing === true && !isSubagent
+    init.takesWakeUps === true && !isSubagent
       ? {
           schedule: (turn, wakeUp) => deps.defer.schedule(turn, wakeUp),
           finalText: policy.finalText,
@@ -1155,7 +1197,6 @@ function sessionSetupOf(
         sharedContext: () => opening.sharedContext,
         pushLevel: () => undefined,
         actor: () => undefined,
-        audience: () => "shared",
         reportedTask: () => undefined,
         inTurn: (fn) => fn(),
       };
@@ -1345,11 +1386,9 @@ async function openSession(
   const { log } = deps;
   const agent = requireAgent(deps.agentLoader, key.agentName);
   const config = agent.definition;
+  const policy = resolveAgentPolicy({ name: agent.localName, policy: config.policy });
   const owningAppId = agent.ownerType === "app" ? agent.ownerId : undefined;
-  const sessionToolsFor = sessionToolsOf(
-    deps,
-    resolveAgentPolicy({ name: agent.localName, policy: config.policy }),
-  );
+  const sessionToolsFor = sessionToolsOf(deps, policy);
 
   // Try to resume an existing SDK session through the stable channelThreadKey.
   // Scoping by agentName is load-bearing: subagents reuse the parent's key, so
@@ -1453,10 +1492,7 @@ async function openSession(
       });
       reason = undefined;
     }
-    const handsOff =
-      !!deps.handoffs &&
-      !config.codeBacked &&
-      resolveAgentPolicy({ name: agent.localName, policy: config.policy }).handoffOnRenewal;
+    const handsOff = !!deps.handoffs && !config.codeBacked && policy.handoffOnRenewal;
     // A setup change hands off lightly, unless what the successor would read
     // is too large for its first turn.
     const light =
@@ -1544,6 +1580,7 @@ async function openSession(
       ? await deps.sessionSettings?.savedModelSelection(sessionId)
       : undefined;
   const selectionId = init.selectionId ?? persistedSelection?.id;
+  const credits = deps.onRomeCredits?.() === true;
   // A cold resume runs at the effort its web chat saved when the open names
   // none, as a message to that chat does; a turn that names one still wins.
   const savedEffort =
@@ -1584,7 +1621,10 @@ async function openSession(
     sessionId,
     getRomeSessionId: () => impl.currentTurnRomeSessionIdRef,
     getTurnId: () => impl.currentTurnId,
-    getThreadContext: () => impl.currentTurnThreadContextRef,
+    // The session's tools are built while it first opens, before `impl`
+    // exists, and read the place it opens in then.
+    getThreadContext: () =>
+      impl === undefined ? init.threadContext : impl.currentTurnThreadContextRef,
     getSharedContext: () => impl.currentTurnSharedContextRef,
     getChildManager: () => impl.childManager,
     childChannelThreadKey: key.channelThreadKey,
@@ -1593,7 +1633,6 @@ async function openSession(
     getActor: () => impl.currentTurnActorRef,
     isLive: () => impl.currentTurnLiveRef,
     captureTaskInputLiveness: () => impl.captureTaskInputLiveness(),
-    getAudience: () => impl.currentTurnAudienceRef,
   };
 
   // The facts the ports behind the Rome tools read, for the turns the refs run.
@@ -1623,7 +1662,6 @@ async function openSession(
     actor: refs.getActor,
     live: () => refs.isLive?.() === true,
     captureTaskInputLiveness: refs.captureTaskInputLiveness,
-    audience: refs.getAudience,
     reportedTask,
     inTurn: refs.bindTurnCtx,
   });
@@ -1656,9 +1694,6 @@ async function openSession(
           sessions: deps.subagentSessions(refs.getChildManager(), refs.childChannelThreadKey, {
             toolEnv: init.toolEnv,
             spanAttributes: init.spanAttributes,
-            // The subagent reads its starter's place; each of its turns is
-            // narrowed again by the starter's turn (parentAudience).
-            audience: init.audience,
           }),
           at: {
             workingDir,
@@ -1666,7 +1701,6 @@ async function openSession(
             sharedContext: refs.getSharedContext(),
           },
           actor: refs.getActor(),
-          audience: refs.getAudience(),
         });
         try {
           refs.attachSubagentCall(toolContext.toolUseId, call);
@@ -1855,10 +1889,6 @@ async function openSession(
         ...(use.startedAt ? { startedAt: use.startedAt } : {}),
       });
     };
-    const forkAudience = turnAudience(opening.threadContext, {
-      actor: fork.actor,
-      place: init.audience,
-    });
     const refs: TurnExecRefs = {
       sessionId: fork.forkSessionId,
       getRomeSessionId: () => fork.forkSessionId,
@@ -1887,9 +1917,6 @@ async function openSession(
       // OTel context instead of re-binding into a source turn's span.
       bindTurnCtx: (fn) => fn(),
       getActor: () => fork.actor,
-      // A fork answers for the turn it was forked from, so it reads the
-      // source's place and person.
-      getAudience: () => forkAudience,
     };
     const liveOpenParams = lastOpenParams;
     return {
@@ -1985,7 +2012,13 @@ async function openSession(
     });
   } else {
     initialResolution = await deps.modelResolver.resolve(
-      modelResolutionRequest(selectionId, sessionPin, config),
+      modelResolutionRequest(
+        selectionId,
+        sessionPin,
+        config,
+        credits,
+        deps.heldProvider?.(key.channelThreadKey),
+      ),
     );
     modelSession = await openModelSession(initialResolution, resumed?.provider, modelThreadId);
     threadResumed =
@@ -2034,7 +2067,6 @@ async function openSession(
     owningAppId,
     threadContext: init.threadContext,
     sharedContext: init.sharedContext,
-    placeAudience: init.audience,
     spanAttributes: init.spanAttributes,
     isNewSession,
     isSubagent: opts.isSubagent,
@@ -2054,10 +2086,7 @@ async function openSession(
     // open tasks and its messages, whether or not a handoff was written: all
     // its predecessor held after a setup change, else the recent ones.
     carriesMessages:
-      continuesChat &&
-      !opts.isSubagent &&
-      !config.codeBacked &&
-      resolveAgentPolicy({ name: agent.localName, policy: config.policy }).handoffOnRenewal
+      continuesChat && !opts.isSubagent && !config.codeBacked && policy.handoffOnRenewal
         ? session.handoff === LIGHT_HANDOFF
           ? "held"
           : "recent"
@@ -2077,17 +2106,22 @@ async function openSession(
     // Past this size a turn's end renews the session with a handoff
     // (docs/concepts/sessions.md#handoff).
     contextLimitTokens:
-      !opts.isSubagent &&
-      !config.codeBacked &&
-      resolveAgentPolicy({ name: agent.localName, policy: config.policy }).handoffOnRenewal
+      !opts.isSubagent && !config.codeBacked && policy.handoffOnRenewal
         ? deps.handoffs?.contextLimitTokens
         : undefined,
     onContextFull: opts.onContextFull ? () => opts.onContextFull?.(impl) : undefined,
     // A thread this open resumes already read what it read before the close.
     sentHeaders: threadResumed ? opts.sentHeaders?.get(sessionId) : undefined,
+    threadsRead: threadResumed ? opts.threadsRead?.get(sessionId) : undefined,
+    deviceRulesOwed: threadResumed && (opts.deviceRulesOwed?.has(sessionId) ?? false),
   });
 
   impl.startModelSessionEvents();
+  // The session reopened on another provider than its recorded thread: the
+  // new thread's first turn carries the chat.
+  if (!threadResumed && resumed?.modelThreadId && !continuesChat) {
+    await impl.carryChatAcrossProviders();
+  }
 
   log.info("agent session opened", {
     agentName: key.agentName,
@@ -2121,7 +2155,6 @@ interface ImplArgs {
   /** The app that owns the agent, when an app does. */
   owningAppId?: string;
   threadContext?: ThreadContext;
-  placeAudience?: Audience;
   sharedContext?: Record<string, unknown>;
   /** Whether the underlying SDK session was freshly minted (vs resumed). */
   isNewSession: boolean;
@@ -2163,6 +2196,10 @@ interface ImplArgs {
   onContextFull?: () => void;
   /** The header blocks the resumed thread already read. */
   sentHeaders?: SentHeaders;
+  /** The platform threads the resumed thread was already shown. */
+  threadsRead?: ThreadsRead;
+  /** The resumed thread still owes a device folder's rules file a compaction dropped. */
+  deviceRulesOwed?: boolean;
 }
 
 interface TurnSink {
@@ -2176,6 +2213,8 @@ interface TurnSink {
   sentHeaders?: Map<string, string>;
   /** The provider compacted the thread while the turn ran. */
   contextCompacted?: boolean;
+  /** The turn carries a device folder's rules file that a compaction dropped. */
+  carriesDeviceRules?: boolean;
   /** Prompt that opened the turn; carried on the turn_start event. */
   userPrompt: string;
   /** Guards the one-turn_start-per-stream invariant across error paths. */
@@ -2216,13 +2255,12 @@ interface TurnSink {
   sharedContext?: Record<string, unknown>;
   romeSessionId: string;
   replyTo?: MessageReplyReference;
+  inThread?: string;
   quotedId?: number | null;
   currentId?: number | null;
   initiatedBy?: "user" | "system";
   pushLevel?: PushLevel;
   actor?: TurnActor;
-  /** Who can read the turn, read once when it starts. */
-  audience: Audience;
   reportedTask?: string;
   lifecycleFinishDispatched: boolean;
   lifecycleInterrupted: boolean;
@@ -2385,13 +2423,11 @@ class AgentSessionImpl implements AgentSession {
   private readonly turns: TurnsById;
   private attribution: TurnAttribution;
   private threadContext?: ThreadContext;
-  /** Who can read the session's chat, as its opener read it. */
-  private readonly placeAudience?: Audience;
   private sharedContext?: Record<string, unknown>;
   private statusListeners = new Map<string, AgentSessionStatusListener>();
   private currentSink: TurnSink | null = null;
   private taskInputEpoch = 0;
-  private taskInputScope?: Pick<TurnSink, "actor" | "audience" | "threadContext">;
+  private taskInputScope?: Pick<TurnSink, "actor" | "threadContext">;
   // Spans for the current turn. Both are opened in runOneTurn and closed in
   // runEventsLoop when the terminal `result`/`error` message lands, so the
   // trace contract is complete by the time the sink closes (i.e. before
@@ -2419,6 +2455,13 @@ class AgentSessionImpl implements AgentSession {
   // turn of a fresh session only. Flipped the first time runOneTurn considers it
   // so it never reappears on later turns of the same session.
   private threadContextInjected = false;
+  /** A compaction may have dropped the device folder's rules file the thread
+   *  read, so the next turn carries it again. */
+  private deviceRulesDropped = false;
+  /** The platform threads whose earlier messages the model thread has read,
+   *  by the chat id a read of each takes, each with the id of the last
+   *  message there the model was shown. */
+  private threadsRead = new Map<string, number | undefined>();
   /**
    * The current model thread started in this session rather than resuming
    * one, so its first turn carries the `<thread_context>` block.
@@ -2436,6 +2479,11 @@ class AgentSessionImpl implements AgentSession {
   private handoff?: string;
   /** The continuation notice carries the chat's open tasks and messages until a turn succeeds. */
   private carriesMessages?: "held" | "recent";
+  /**
+   * The thread moved off a provider that cannot run any more: its first turn
+   * also carries what the latest turns did, so the new model does not redo it.
+   */
+  private carriesActions = false;
   /** The header blocks the current thread has read, by name (`stickyHeaders`). */
   private sentHeaders: SentHeaders = new Map();
   /** The context the last turn that reported one left the thread at. */
@@ -2443,6 +2491,10 @@ class AgentSessionImpl implements AgentSession {
   /** The model the chat ran on before the current thread started. */
   private previousModel?: string;
   private selectionId?: ModelSelectionId;
+  /** A model the next turn runs instead, once: an overload swap. */
+  private oneTurnSelection?: ModelSelectionId;
+  /** The running turn runs a one-turn selection: its model does not become the pin. */
+  private runsOneTurnSelection = false;
   /**
    * The session model pin: the concrete model this session's history
    * was produced on. Seeded from the resumed row at open and refreshed after
@@ -2494,7 +2546,6 @@ class AgentSessionImpl implements AgentSession {
     this.turns = args.turns;
     this.attribution = { agentName: args.key.agentName, owningAppId: args.owningAppId };
     this.threadContext = args.threadContext;
-    this.placeAudience = args.placeAudience;
     this.sharedContext = args.sharedContext;
     this.isNewSession = args.isNewSession;
     this.isSubagent = args.isSubagent;
@@ -2516,6 +2567,8 @@ class AgentSessionImpl implements AgentSession {
     this.contextLimitTokens = args.contextLimitTokens;
     this.onContextFull = args.onContextFull;
     if (args.sentHeaders) this.sentHeaders = args.sentHeaders;
+    if (args.threadsRead) this.threadsRead = new Map(args.threadsRead);
+    if (args.deviceRulesOwed) this.deviceRulesDropped = true;
     // A resumed thread is where its row's last turn left it.
     if (args.threadResumed) this.lastContextTokens = args.session.contextTokens ?? undefined;
   }
@@ -2538,8 +2591,18 @@ class AgentSessionImpl implements AgentSession {
     };
   }
 
+  /** Whether the thread owes a device folder's rules file a compaction dropped. */
+  get owesDeviceRules(): boolean {
+    return this.deviceRulesDropped;
+  }
+
   get readHeaders(): SentHeaders {
     return this.sentHeaders;
+  }
+
+  /** The platform threads the current model thread was shown. */
+  get readThreads(): ThreadsRead {
+    return this.threadsRead;
   }
 
   /** The chat the session serves, when it serves one. */
@@ -2596,33 +2659,19 @@ class AgentSessionImpl implements AgentSession {
 
   private observeTaskInputScope(options?: SendTurnOptions): boolean {
     const thread = options?.threadContext ?? this.threadContext;
-    const audience = turnAudience(thread, {
-      actor: options?.actor,
-      parent: options?.parentAudience,
-      place: this.placeAudience,
-    });
     const previous = this.taskInputScope;
     const same =
       !!previous &&
       sameActor(previous.actor, options?.actor) &&
-      previous.audience === audience &&
       previous.threadContext?.channel === thread?.channel &&
       previous.threadContext?.threadId === thread?.threadId &&
       previous.threadContext?.threadType === thread?.threadType;
     if (!same) this.taskInputEpoch++;
     this.taskInputScope = {
       actor: options?.actor ? { ...options.actor } : undefined,
-      audience,
       threadContext: thread ? { ...thread } : undefined,
     };
     return same;
-  }
-
-  /** The running turn's audience; between turns, the session's place read alone. */
-  get currentTurnAudienceRef(): Audience {
-    return (
-      this.currentSink?.audience ?? turnAudience(this.threadContext, { place: this.placeAudience })
-    );
   }
 
   /** The next turn resumes what an earlier session of the chat started, so
@@ -2742,10 +2791,26 @@ class AgentSessionImpl implements AgentSession {
     this.selectionId = selectionId ?? undefined;
   }
 
-  private async ensureModelSessionForTurn(): Promise<void> {
+  selectModelForOneTurn(selectionId: ModelSelectionId): void {
+    this.oneTurnSelection = selectionId;
+  }
+
+  /** `turn` marks a turn of the session's own, which takes up a one-turn selection. */
+  private async ensureModelSessionForTurn(turn = false): Promise<void> {
     if (this.config.codeBacked) return;
+    const oneTurn = turn ? this.oneTurnSelection : undefined;
+    if (turn) {
+      this.oneTurnSelection = undefined;
+      this.runsOneTurnSelection = oneTurn !== undefined;
+    }
     const resolution = await this.deps.modelResolver.resolve(
-      modelResolutionRequest(this.selectionId, this.sessionPin, this.config),
+      modelResolutionRequest(
+        oneTurn ?? this.selectionId,
+        this.sessionPin,
+        this.config,
+        this.deps.onRomeCredits?.() === true,
+        this.deps.heldProvider?.(this.key.channelThreadKey),
+      ),
     );
     if (
       this.modelSessionAvailable &&
@@ -2775,12 +2840,14 @@ class AgentSessionImpl implements AgentSession {
         // Another provider: the new thread has seen nothing of this chat.
         this.threadFresh = true;
         this.threadContextInjected = false;
+        this.threadsRead = new Map();
         this.sentHeaders = new Map();
         this.lastContextTokens = undefined;
         this.lastPosition = undefined;
         if (previous.modelThreadId !== undefined) {
           this.continuationPending = true;
           this.previousModel = previous.model;
+          await this.carryChatAcrossProviders();
         }
       }
       this.toolCount =
@@ -2943,9 +3010,11 @@ class AgentSessionImpl implements AgentSession {
               outbound.accounting?.context?.usedTokens,
             );
             if (sink.carriesContinuation) this.continuationPending = false;
+            if (sink.carriesDeviceRules) this.deviceRulesDropped = false;
             if (sink.carriesHandoff) {
               this.handoff = undefined;
               this.carriesMessages = undefined;
+              this.carriesActions = false;
             }
             if (sink.sentHeaders) this.sentHeaders = sink.sentHeaders;
             const used = outbound.accounting?.context?.usedTokens;
@@ -2955,7 +3024,10 @@ class AgentSessionImpl implements AgentSession {
               used !== undefined &&
               this.lastContextTokens !== undefined &&
               used < this.lastContextTokens;
-            if (sink.contextCompacted || shrank) this.sentHeaders = new Map();
+            if (sink.contextCompacted || shrank) {
+              this.sentHeaders = new Map();
+              this.deviceRulesDropped = true;
+            }
             if (used !== undefined) this.lastContextTokens = used;
             if (this.contextLimitTokens && used !== undefined && used >= this.contextLimitTokens) {
               this.onContextFull?.();
@@ -3064,8 +3136,61 @@ class AgentSessionImpl implements AgentSession {
         return handoffSections(held.handoff, context, { all: true });
       }
     }
-    const context = await handoffs.context(sink.romeSessionId, sink.turnId).catch(failed);
-    return handoffSections(this.handoff ?? null, context);
+    const [context, executedActions] = await Promise.all([
+      handoffs.context(sink.romeSessionId, sink.turnId).catch(failed),
+      this.carriesActions && handoffs.executedActions
+        ? handoffs.executedActions(sink.romeSessionId).catch(() => null)
+        : null,
+    ]);
+    return handoffSections(this.handoff ?? null, context, { executedActions });
+  }
+
+  /**
+   * The thread moved to another provider, which has seen none of the chat.
+   * Its first turn carries the chat's recent text messages (the guardian's
+   * whole, long agent replies cut), its open tasks and the continuation
+   * notice, for every agent. When the old provider can still run, the old
+   * model first writes a handoff note on its own thread, while the chat says
+   * it is tidying up. When it cannot, the first turn carries the tools the
+   * latest turns called instead, so the new model does not redo them. Tool
+   * results are not carried. docs/concepts/sessions.md#continuation
+   */
+  async carryChatAcrossProviders(): Promise<void> {
+    const chatId = this.threadContext?.romeSessionId;
+    if (this.isSubagent || this.config.codeBacked || !this.deps.handoffs || !chatId) return;
+    this.carriesMessages = "recent";
+    const old = this.session;
+    const oldRuns =
+      old.provider && old.model && old.modelThreadId
+        ? await this.deps.modelResolver
+            .resolve({ kind: "exact", providerId: old.provider as ProviderId, model: old.model })
+            .then(
+              (resolution) => resolution.modelProvider.id === old.provider,
+              () => false,
+            )
+        : false;
+    if (!oldRuns) {
+      this.carriesActions = true;
+      return;
+    }
+    const note = await writeRenewalHandoff(
+      {
+        retired: old,
+        agentName: this.key.agentName,
+        chatId,
+        systemPrompt: this.systemPrompt,
+        workingDir: this.workingDir ?? "",
+        env: {},
+      },
+      {
+        handoffs: this.deps.handoffs,
+        modelResolver: this.deps.modelResolver,
+        turnUsage: this.deps.turnUsage,
+        log: this.log,
+      },
+    ).catch(() => null);
+    if (note) this.handoff = note;
+    else this.carriesActions = true;
   }
 
   /**
@@ -3220,6 +3345,7 @@ class AgentSessionImpl implements AgentSession {
       this.modelSession.modelThreadId === undefined
     ) {
       this.threadContextInjected = false;
+      this.threadsRead = new Map();
     }
     this.publishTurnEnd(sink, terminal);
     this.dispatchTurnFinished(sink, terminal);
@@ -3298,10 +3424,20 @@ class AgentSessionImpl implements AgentSession {
     contextTokens?: number,
   ): Promise<void> {
     try {
+      // A swapped turn's model lives only in that turn: the row keeps the
+      // model it named before (none when the turn moved it to another
+      // provider's thread), and the pin stays as it was, so the next turn and
+      // a cold resume resolve what they would have without the swap.
+      const swapped = this.runsOneTurnSelection;
+      const model = !swapped
+        ? session.model
+        : this.session.provider === session.providerId
+          ? (this.session.model ?? undefined)
+          : undefined;
       this.session.recordTurn({
         provider: session.providerId,
         modelThreadId: session.modelThreadId,
-        model: session.model,
+        model,
         reasoningEffort,
         checkpoint: position ? { turnId, checkpointId: position.checkpointId } : undefined,
         ...(contextTokens !== undefined ? { contextTokens } : {}),
@@ -3310,7 +3446,7 @@ class AgentSessionImpl implements AgentSession {
       // The pin becomes readable only once recorded: later turns of this live
       // session now resolve exactly this model, matching what a cold resume
       // of the row would do.
-      this.sessionPin = { providerId: session.providerId, model: session.model };
+      if (!swapped) this.sessionPin = { providerId: session.providerId, model: session.model };
     } catch (err) {
       this.log.warn("failed to persist session turn", {
         sessionId: this.sessionId,
@@ -3466,6 +3602,7 @@ class AgentSessionImpl implements AgentSession {
             parent: sink.lifecycleParent,
           }),
           error: terminal.error,
+          failure: failureFieldsOf(terminal),
         });
       }
       return;
@@ -3896,16 +4033,12 @@ class AgentSessionImpl implements AgentSession {
       sharedContext: options?.sharedContext,
       romeSessionId: options?.romeSessionId ?? this.sessionId,
       replyTo: options?.replyTo,
+      ...(options?.inThread ? { inThread: options.inThread } : {}),
       quotedId: options?.quotedId ?? null,
       currentId: options?.currentId ?? null,
       initiatedBy: options?.initiatedBy ?? "user",
       pushLevel: options?.pushLevel,
       actor: options?.actor,
-      audience: turnAudience(options?.threadContext ?? this.threadContext, {
-        actor: options?.actor,
-        parent: options?.parentAudience,
-        place: this.placeAudience,
-      }),
       reportedTask: options?.reportedTask,
       lifecycleFinishDispatched: false,
       lifecycleInterrupted: false,
@@ -4016,7 +4149,7 @@ class AgentSessionImpl implements AgentSession {
     // boundary, before the sink is attached, so a backend replacement cannot
     // leak close events into the new turn.
     if (!sink.lifecycleInterrupted) {
-      await this.ensureModelSessionForTurn();
+      await this.ensureModelSessionForTurn(true);
     }
     if (sink.lifecycleInterrupted) {
       await this.modelSession.interrupt("user-stop");
@@ -4028,7 +4161,6 @@ class AgentSessionImpl implements AgentSession {
     this.observeTaskInputScope({
       actor: sink.actor,
       threadContext: sink.threadContext,
-      parentAudience: sink.audience,
     });
     this.currentSink = sink;
     this.currentTurnId = turnId;
@@ -4096,6 +4228,9 @@ class AgentSessionImpl implements AgentSession {
         this.sentHeaders = new Map();
       }
       let unseenMessageIds: number[] = [];
+      // The thread this turn shows the model, with the last message shown,
+      // noted as read once the model has taken the input.
+      let threadShown: { thread: string; last: number | undefined } | undefined;
       // The agent catches up on the messages said where its session stands
       // that no turn of it took, gave or saw (docs/domains/participation.md#projection).
       // The prompt facts answer null where it catches up on nothing.
@@ -4108,15 +4243,78 @@ class AgentSessionImpl implements AgentSession {
         const read = named.length > 0 ? await promptFacts.read(named) : [];
         const byId = (id: number | null | undefined) =>
           id == null ? null : (read.find((message) => message.id === id) ?? null);
+        // A thread that starts here knows nothing said before the session
+        // opened, and Rome's record may not hold it: its first turn reads the
+        // chat's latest messages from where the chat lives
+        // (docs/domains/participation.md#projection).
+        const first = earliestOf(unseen, byId(sink.currentId));
+        const opening =
+          // Not when the unseen messages fill the catch-up already, so a
+          // platform that rations reads, such as Slack, keeps its read.
+          !this.isSubagent &&
+          this.threadFresh &&
+          !this.threadContextInjected &&
+          unseen.length < CATCH_UP_LIMIT &&
+          promptFacts.earlier
+            ? await promptFacts
+                .earlier(sink.threadContext as ThreadContext, first?.at ?? new Date(), first?.id)
+                // A read that fails opens the session as if there were none.
+                .catch(() => null)
+            : null;
+        // A message in a platform thread inside the session's conversation,
+        // such as a Slack mention in a thread, comes with the thread's
+        // earlier messages. A later one comes with what was said there since
+        // the last message the model was shown, since the app hears only
+        // the messages that mention it.
+        // Without the id of the last message shown, a thread read once is not
+        // read again, so the model is not shown its messages twice.
+        const current = byId(sink.currentId);
+        const thread =
+          !this.isSubagent &&
+          sink.inThread &&
+          (!this.threadsRead.has(sink.inThread) ||
+            this.threadsRead.get(sink.inThread) !== undefined)
+            ? sink.inThread
+            : undefined;
+        const threadRead =
+          thread && promptFacts.thread
+            ? await promptFacts
+                .thread(
+                  sink.threadContext as ThreadContext,
+                  thread,
+                  current?.at ?? new Date(),
+                  current?.id,
+                  this.threadsRead.get(thread),
+                )
+                .catch(() => null)
+            : null;
+        // A read that failed, or a turn stopped before the model took its
+        // input, is tried again from the same point on the thread's next
+        // message.
+        if (thread && threadRead && !threadRead.unread) {
+          threadShown = { thread, last: current?.id };
+        }
         userPrompt = catchUpPrompt(userPrompt, {
-          unseen,
+          unseen: opening ? [...opening, ...unseen] : unseen,
           quoted: byId(sink.quotedId),
           replyTo: sink.replyTo,
-          current: byId(sink.currentId),
+          current,
+          ...(threadRead?.unread
+            ? { inThreadUnread: true }
+            : threadRead
+              ? { inThread: threadRead.messages, inThreadCut: threadRead.cut }
+              : {}),
         });
       }
       // Every turn, subagents included: the folder is where the work happens.
-      const deviceFolderBlock = buildDeviceFolderBlock(tc);
+      // Its rules file rides the turn that opens a thread, with
+      // <thread_context>, as a local cwd's AGENTS.md loads once per session,
+      // and the first turn after a compaction that may have dropped it.
+      const withRules =
+        (this.threadFresh && !this.threadContextInjected) || this.deviceRulesDropped;
+      // Owed until a turn that carries them returns a result.
+      if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
+      const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;
       }
@@ -4139,10 +4337,17 @@ class AgentSessionImpl implements AgentSession {
       if (!this.isSubagent && this.threadFresh && !this.threadContextInjected && tc) {
         this.threadContextInjected = true;
         const workingPath = this.workingDir?.trim();
-        const block = buildThreadContextBlock(tc, {
-          path: workingPath,
-          relativePath: workingPath ? projectPath(this.deps.folders, workingPath) : null,
-        });
+        const accountName = tc.connectionId
+          ? await this.deps.ownAccountName?.(tc.connectionId).catch(() => null)
+          : null;
+        const block = buildThreadContextBlock(
+          tc,
+          {
+            path: workingPath,
+            relativePath: workingPath ? projectPath(this.deps.folders, workingPath) : null,
+          },
+          accountName,
+        );
         if (block) {
           userPrompt = `${block}\n\n${userPrompt}`;
         }
@@ -4274,6 +4479,7 @@ class AgentSessionImpl implements AgentSession {
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;
             this.inputs.ready(turnId);
+            if (threadShown) this.threadsRead.set(threadShown.thread, threadShown.last);
             if (this.deps.promptFacts && unseenMessageIds.length > 0) {
               try {
                 this.deps.promptFacts.seen(unseenMessageIds, sink.romeSessionId, sink.turnId);
@@ -4527,4 +4733,36 @@ function subagentsOf(agents: AgentCatalog, config: AgentDefinition): Subagent[] 
     name,
     description: requireAgent(agents, name).definition.description,
   }));
+}
+
+/** The classification an error event carries, such as a refused model resolution's. */
+function failureFieldsOf(terminal: StreamAgentEvent): AgentTurnFailedBeforeStart["failure"] {
+  const fields = terminal as unknown as Record<string, unknown>;
+  const text = (key: string) =>
+    typeof fields[key] === "string" ? (fields[key] as string) : undefined;
+  const failure = {
+    ...(text("code") ? { code: text("code") } : {}),
+    ...(text("provider") ? { provider: text("provider") } : {}),
+    ...(text("reason") ? { reason: text("reason") } : {}),
+    ...(text("usageLimitUntil") ? { usageLimitUntil: text("usageLimitUntil") } : {}),
+  };
+  return Object.keys(failure).length > 0 ? failure : undefined;
+}
+
+/** When the first of the messages a turn catches up on or answers was said. */
+/** The earliest of the unseen messages and the current one, the one first
+ *  recorded where two share a second. */
+function earliestOf<M extends { at: Date; id: number }>(
+  unseen: readonly M[],
+  current: M | null,
+): M | null {
+  let earliest: M | null = null;
+  for (const message of [...unseen, ...(current ? [current] : [])]) {
+    const t = message.at.getTime();
+    const e = earliest?.at.getTime();
+    if (earliest === null || e === undefined || t < e || (t === e && message.id < earliest.id)) {
+      earliest = message;
+    }
+  }
+  return earliest;
 }

@@ -1,9 +1,8 @@
 /**
  * The Agents channel's address book: the other agents in this Rome's Cloud
  * account, such as the guardian's dots, and the agents of accounts linked
- * to it. Read live from Rome Cloud, so a dot is on the People page, and can be
- * linked at a bond level, before it ever messages Rome. Contract: `Accounts`
- * (accounts.ts).
+ * to it. Read live from Rome Cloud, so a dot is known before it ever messages
+ * Rome. Contract: `Accounts` (accounts.ts).
  *
  * An account is an agent, and its id is Cloud's `agentId`, which never
  * changes. Its name is a label its owner can change and another agent can
@@ -15,7 +14,7 @@
  * can find and place (I4).
  */
 
-import { compareCodePoints } from "@rome/api-types/people";
+import { compareCodePoints } from "@rome/api-types/message";
 import {
   type ExternalAgent,
   type AgentMessagingClient,
@@ -28,9 +27,8 @@ import { pageAccounts } from "./account-paging.js";
 
 const log = createLogger("agents-accounts");
 
-/** How long one read of Cloud's agent list answers. A People page reads the
- *  whole listing and resolves every stored address at once, so this keeps that
- *  to one request. */
+/** How long one read of Cloud's agent list answers. A listing of every account
+ *  resolves every stored address at once, so this keeps that to one request. */
 const READ_TTL_MS = 30_000;
 
 /** An agent's account, named when Cloud has listed it. Names are labels two
@@ -48,8 +46,8 @@ function agentAccount(agentId: string, agent?: ExternalAgent): Account {
   };
 }
 
-/** The agents this Rome can message, read from Cloud. The People page and
- *  `send_message` by name share one read, so both see the same listing. */
+/** The agents this Rome can message, read from Cloud. The people listing and
+ *  `system:send_message` by name share one read, so both see the same listing. */
 export interface ExternalAgents {
   /** Whether the guardian has connected Agents. Until then the channel
    *  reaches no one, and Cloud is not asked. */
@@ -73,7 +71,7 @@ export function externalAgents(deps: {
       if (!deps.isConnected()) return Promise.resolve([]);
       if (read && now() - read.at < READ_TTL_MS) return read.agents;
       // A failed read is kept like any other, so an outage does not hold
-      // each People page load, or each send, for Cloud's timeout.
+      // each people listing, or each send, for Cloud's timeout.
       const agents = deps.client
         .agents()
         .then(({ self, agents }) => agents.filter((agent) => agent.agentId !== self.agentId));
@@ -102,9 +100,9 @@ export function agentsAccounts(external: ExternalAgents): Accounts {
                 compareCodePoints(a.name ?? a.id, b.name ?? b.id) || compareCodePoints(a.id, b.id),
             ),
         )
-        // Every address book is read for every People page, so an unreachable
+        // Every address book is read for every people listing, so an unreachable
         // Cloud, or a listing this Rome cannot read, lists no agents rather
-        // than failing the page.
+        // than failing the listing.
         .catch(() => [])
     );
   }

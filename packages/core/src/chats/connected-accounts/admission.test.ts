@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
+import type * as connections from "../../connections/message.js";
+import { legacyMessage } from "../../connections/test-fixtures.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { tokenPaste } from "../../connections/schemes.js";
 import type { ConnectionDescriptor, Talker } from "../../connections/types.js";
+import { AdmissionTimedOut, OrderedAdmission } from "./admission.js";
 import { connectionPorts } from "./connection-ports.js";
+import type { Entry } from "../../participation/entry.js";
 
 describe("a channel's Connection across epochs", () => {
   let testDb: TestDb | undefined;
@@ -17,7 +21,7 @@ describe("a channel's Connection across epochs", () => {
   ])("keeps subscriptions and features on the current epoch with admission=%s", async (gated) => {
     testDb = createTestDb();
     const instances: Array<{
-      deliver?: (message: ChannelMessage) => void;
+      deliver?: (message: connections.Message) => void;
       sends: string[];
       epoch: number;
     }> = [];
@@ -73,16 +77,16 @@ describe("a channel's Connection across epochs", () => {
       material: { token: "first" },
       expiresAt: "never",
     });
-    instances[0]!.deliver?.({
-      channel: "discord",
-      direction: "inbound",
-      messageId: "inbound-1",
-      chatId: "general" as ChatId,
-      senderId: "guardian",
-      text: "hello",
-      attachments: [],
-      timestamp: new Date(0),
-    });
+    instances[0]!.deliver?.(
+      legacyMessage({
+        messageId: "inbound-1",
+        chatId: "general" as ChatId,
+        senderId: "guardian",
+        text: "hello",
+        attachments: [],
+        timestamp: new Date(0),
+      }),
+    );
     await rs.waitFor(() => expect(received).toEqual(["inbound-1"]));
     await rs.waitFor(() => expect(sibling).toEqual(["inbound-1"]));
     // Admission runs once per message, however many subscribe.
@@ -100,30 +104,30 @@ describe("a channel's Connection across epochs", () => {
       material: { token: "second" },
       expiresAt: "never",
     });
-    instances[1]!.deliver?.({
-      channel: "discord",
-      direction: "inbound",
-      messageId: "inbound-2",
-      chatId: "general" as ChatId,
-      senderId: "guardian",
-      text: "hello again",
-      attachments: [],
-      timestamp: new Date(0),
-    });
+    instances[1]!.deliver?.(
+      legacyMessage({
+        messageId: "inbound-2",
+        chatId: "general" as ChatId,
+        senderId: "guardian",
+        text: "hello again",
+        attachments: [],
+        timestamp: new Date(0),
+      }),
+    );
     await rs.waitFor(() => expect(received).toEqual(["inbound-1", "inbound-2"]));
     await rs.waitFor(() => expect(sibling).toEqual(received));
     if (gated) {
       expect(admit).toHaveBeenCalledTimes(2);
-      instances[1]!.deliver?.({
-        channel: "discord",
-        direction: "inbound",
-        messageId: "blocked",
-        chatId: "general" as ChatId,
-        senderId: "unknown",
-        text: "not authorized",
-        attachments: [],
-        timestamp: new Date(),
-      });
+      instances[1]!.deliver?.(
+        legacyMessage({
+          messageId: "blocked",
+          chatId: "general" as ChatId,
+          senderId: "unknown",
+          text: "not authorized",
+          attachments: [],
+          timestamp: new Date(),
+        }),
+      );
       await rs.waitFor(() => expect(admit).toHaveBeenCalledTimes(3));
       expect(received).toEqual(["inbound-1", "inbound-2"]);
     }
@@ -135,7 +139,7 @@ describe("a channel's Connection across epochs", () => {
 
   it("admits a message even before anyone subscribes", async () => {
     testDb = createTestDb();
-    let deliver: ((message: ChannelMessage) => void) | undefined;
+    let deliver: ((message: connections.Message) => void) | undefined;
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
@@ -164,16 +168,73 @@ describe("a channel's Connection across epochs", () => {
     });
 
     // Admission runs before the inbox hears the channel.
-    deliver?.({
-      channel: "telegram",
-      direction: "inbound",
-      messageId: "code",
-      chatId: "dm" as ChatId,
-      senderId: "stranger",
-      text: "hello",
-      attachments: [],
-      timestamp: new Date(0),
-    });
+    deliver?.(
+      legacyMessage({
+        messageId: "code",
+        chatId: "dm" as ChatId,
+        senderId: "stranger",
+        text: "hello",
+        attachments: [],
+        timestamp: new Date(0),
+      }),
+    );
     await rs.waitFor(() => expect(admit).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("OrderedAdmission", () => {
+  const inbound = (messageId: string) => ({ messageId, chatId: "c" }) as ChannelMessage;
+  const connection = { id: "conn-1", connectionKind: "telegram" };
+
+  it("rejects a delivery whose admission runs past its time, so it is not taken as accepted, and admits the next", async () => {
+    const admission = new OrderedAdmission(
+      (_id, _kind, message) =>
+        message.messageId === "stuck" ? new Promise<boolean>(() => {}) : Promise.resolve(true),
+      { admissionTimeoutMs: 20 },
+    );
+    const heard: string[] = [];
+    const hear = async (message: ChannelMessage) => {
+      heard.push(message.messageId);
+    };
+    const stuck = admission.deliver(connection, inbound("stuck"), hear);
+    const next = admission.deliver(connection, inbound("next"), hear);
+    await expect(stuck).rejects.toBeInstanceOf(AdmissionTimedOut);
+    await expect(next).resolves.toBeUndefined();
+    expect(heard).toEqual(["next"]);
+  });
+
+  it("asks the entry once about an admitted message, and never about one it leaves out", async () => {
+    const ADA: Entry = { kind: "entered", person: "Ada" };
+    const asked: string[] = [];
+    const admission = new OrderedAdmission(
+      async (_id, _kind, message) => message.messageId !== "left-out",
+      {},
+      async (connectionId, message) => {
+        asked.push(`${connectionId}/${message.messageId}`);
+        return message.messageId === "ada" ? ADA : { kind: "unknown" };
+      },
+    );
+    const heard: unknown[] = [];
+    for (const id of ["ada", "sam", "left-out"]) {
+      await admission.deliver(connection, inbound(id), async (message, entry) => {
+        heard.push([message.messageId, entry]);
+      });
+    }
+    expect(asked).toEqual(["conn-1/ada", "conn-1/sam"]);
+    expect(heard).toEqual([
+      ["ada", ADA],
+      ["sam", { kind: "unknown" }],
+    ]);
+  });
+
+  it("resolves a delivery admission refuses, which Rome leaves out", async () => {
+    const admission = new OrderedAdmission(async () => false);
+    const heard: string[] = [];
+    await expect(
+      admission.deliver(connection, inbound("refused"), async (message) => {
+        heard.push(message.messageId);
+      }),
+    ).resolves.toBeUndefined();
+    expect(heard).toEqual([]);
   });
 });

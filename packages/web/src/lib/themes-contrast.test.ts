@@ -135,7 +135,12 @@ const PAIRINGS: Pairing[] = [
   { fg: "muted-foreground", bg: "surface-elevated", min: AA_TEXT, why: "menu section labels" },
   { fg: "muted-foreground", bg: "surface-muted", min: AA_TEXT, why: "Badge muted label" },
   { fg: "muted-foreground", bg: "muted", min: AA_TEXT, why: "Avatar fallback initials" },
-  { fg: "surface-muted-foreground", bg: "surface-muted", min: AA_TEXT, why: "declared partner" },
+  {
+    fg: "surface-muted-foreground",
+    bg: "surface-muted",
+    min: AA_TEXT,
+    why: "declared partners used by the account-type Badge",
+  },
 
   // The third text tier. Not decorative: it is the resting state of the
   // sidebar's interactive rows, which swap to `foreground` only on hover.
@@ -161,6 +166,7 @@ const PAIRINGS: Pairing[] = [
   // makes reaching for one later safe.
   { fg: "primary-foreground", bg: "primary", min: AA_TEXT, why: "Button default label" },
   { fg: "primary-foreground", bg: "primary-hover", min: AA_TEXT, why: "Button hover label" },
+  { fg: "unread-foreground", bg: "unread", min: AA_TEXT, why: "sidebar unread count" },
   { fg: "brand-fg", bg: "brand", min: AA_TEXT, why: "declared partner" },
   { fg: "secondary-foreground", bg: "secondary", min: AA_TEXT, why: "Button secondary label" },
   { fg: "accent-foreground", bg: "accent", min: AA_TEXT, why: "focused menu item" },
@@ -247,6 +253,7 @@ const PAIRING_IDS = [
   "brand/surface",
   "primary-foreground/primary",
   "primary-foreground/primary-hover",
+  "unread-foreground/unread",
   "brand-fg/brand",
   "secondary-foreground/secondary",
   "accent-foreground/accent",

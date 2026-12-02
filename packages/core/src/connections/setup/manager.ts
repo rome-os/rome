@@ -14,24 +14,19 @@
 // grant) critical section. `grant` resolves the ADDRESSED connection (never
 // blindly `find()[0]`, which could clobber a different connection of the same
 // connection kind), mints the placeholder for the offerable flow, persists the
-// credential + profile, and runs the guardian channel mapping — ALL in one DB
-// transaction. A mapping failure rolls the credential and the mint back with it,
-// so a failed grant leaves zero residual state instead of a credential
-// authorized while the setup reports `failed`.
+// credential + profile, and runs the write a `ConnectParticipant` joins to an
+// own-account connect — ALL in
+// one DB transaction. A failed joined write rolls the credential and the mint
+// back with it, so a failed grant leaves zero residual state instead of a
+// credential authorized while the setup reports `failed`.
 
 import { randomUUID } from "node:crypto";
-import type { DrizzleTx } from "../../db/index.js";
 import { platformOf } from "@rome/api-types/platform";
 import { KeyedMutex } from "../../lib/keyed-mutex.js";
-import type { PeopleRepository } from "../../db/repositories/people.js";
-import {
-  applyGuardianMappingWithinTx,
-  planGuardianMapping,
-} from "../../people/guardian-mapping.js";
 import type { GiveGrantOptions } from "../registry.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
-import type { SetupCommitted, SetupGrant, SetupState } from "./types.js";
+import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
 
 /** The narrow registry surface the manager drives — every real
  *  `ConnectionRegistry` satisfies it structurally, and tests fake it directly. */
@@ -39,7 +34,7 @@ export interface SetupRegistry {
   getDescriptor(connectionKind: string): ConnectionDescriptor | null;
   withGrantSection<T>(connectionKind: string, grant: string, fn: () => Promise<T>): Promise<T>;
   /** The atomic terminal grant: resolve/mint the addressed connection,
-   *  persist the credential + profile, and run `opts.inTx` (the guardian mapping)
+   *  persist the credential + profile, and run `opts.inTx` (a joined write)
    *  in ONE transaction, then start the adapter. See `ConnectionRegistry.giveGrant`. */
   giveGrant(
     connectionKind: string,
@@ -53,7 +48,8 @@ export interface SetupRegistry {
 
 export interface SetupManagerDeps {
   registry: SetupRegistry;
-  peopleRepo: PeopleRepository;
+  /** Joins each connect signed in as the account that gave the access. */
+  participant?: ConnectParticipant;
 }
 
 /** What a setup addresses: the connection kind, plus the connection id when the route
@@ -91,6 +87,8 @@ interface Managed {
   target: SetupTarget;
   grant: string;
   session: SetupSession;
+  /** The Rome Cloud account of the person who started the setup. */
+  startedBy?: string;
   /** A redirect state this setup owned, kept past the moment the session stops
    *  advertising it — cancellation erases the URL, and an accepted leg moves the
    *  session off `awaiting-redirect`. Either way the correlation is the only
@@ -150,8 +148,14 @@ export class SetupManager {
   /** Start a setup for the addressed `(target, grant)`, or re-attach to the one
    *  already running there. `force` cancels a live setup and starts a fresh one.
    *  Serialized per key so the one-active-setup invariant holds under concurrent
-   *  starts. */
-  start(target: SetupTarget, grant: string, opts: { force?: boolean } = {}): Promise<SetupStart> {
+   *  starts. A start by someone other than the live setup's `startedBy`
+   *  starts a fresh setup, as `force` does, because what the live one showed,
+   *  such as a link only its starter may finish, is not theirs. */
+  start(
+    target: SetupTarget,
+    grant: string,
+    opts: { force?: boolean; startedBy?: string } = {},
+  ): Promise<SetupStart> {
     const key = keyOfTarget(target, grant);
     return this.#startMutex.runExclusive(key, () => this.#startLocked(key, target, grant, opts));
   }
@@ -160,11 +164,11 @@ export class SetupManager {
     key: string,
     target: SetupTarget,
     grant: string,
-    opts: { force?: boolean },
+    opts: { force?: boolean; startedBy?: string },
   ): Promise<SetupStart> {
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
-      if (opts.force) {
+      if (opts.force || existing.startedBy !== opts.startedBy) {
         await this.#cancelManaged(existing);
         // Leave it reachable by cid for a final poll; it is no longer active.
       } else {
@@ -181,8 +185,15 @@ export class SetupManager {
       fn,
       commit: (given, signal) => this.#commit(target, grant, given, signal),
       renewing: target.connectionId !== undefined,
+      ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
     });
-    const managed: Managed = { cid, target, grant, session };
+    const managed: Managed = {
+      cid,
+      target,
+      grant,
+      session,
+      ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
+    };
     this.#byKey.set(key, managed);
     this.#byCid.set(cid, managed);
     await session.started();
@@ -199,6 +210,16 @@ export class SetupManager {
   activeFor(idOrKind: string, grant: string): string | null {
     const managed = this.#byKey.get(keyOf(idOrKind, grant));
     return managed && !managed.session.isTerminal ? managed.cid : null;
+  }
+
+  /** The id of the live setup addressed by `idOrKind` and `grant` that
+   *  `startedBy` started, or null when none is. A page lists only this one,
+   *  because another person's setup may show a link only its starter may
+   *  finish. */
+  activeStartedBy(idOrKind: string, grant: string, startedBy: string | undefined): string | null {
+    const managed = this.#byKey.get(keyOf(idOrKind, grant));
+    if (!managed || managed.session.isTerminal) return null;
+    return managed.startedBy === startedBy ? managed.cid : null;
   }
 
   /** Cancel the live setup addressed by `(idOrKind, grant)`, if any, and wait
@@ -309,12 +330,12 @@ export class SetupManager {
 
   /** The terminal write: hand the setup's grant to `registry.giveGrant`, which mints
    *  the addressed placeholder if needed, persists the credential + profile, and
-   *  runs the guardian mapping — ALL in one transaction, so a mapping failure
-   *  rolls the credential (and the mint) back with it rather than leaving a
+   *  runs the participant's write — ALL in one transaction, so a failed joined
+   *  write rolls the credential (and the mint) back with it rather than leaving a
    *  credential authorized while the setup reports `failed`. Wrapped in the
    *  per-(connection kind, grant) critical section so a competing setup or teardown
-   *  cannot interleave; the guardian mapping is decided from async reads BEFORE
-   *  the transaction, then applied as a synchronous participant inside it. */
+   *  cannot interleave; the participant prepares from async reads BEFORE the
+   *  transaction, and its write runs as a synchronous participant inside it. */
   async #commit(
     target: SetupTarget,
     grant: string,
@@ -325,36 +346,19 @@ export class SetupManager {
       // A cancel that landed while the write waited for the section wins, so
       // an abandoned setup leaves nothing behind.
       if (signal.aborted) throw new SetupAbortError();
-      const channelUserId = given.guardianChannelUserId;
-      // The kinds that report the guardian's own address have no domain to
-      // tell a platform apart by, so the kind names it.
-      const platform = platformOf(target.connectionKind);
-      const plan = channelUserId
-        ? await planGuardianMapping(this.#deps.peopleRepo, platform, channelUserId, {
-            addOnly: given.addsGuardianAccount,
-          })
-        : null;
+      const ownAccount = ownAccountOf(
+        this.#deps.registry.getDescriptor(target.connectionKind),
+        given,
+      );
+      const joined =
+        ownAccount && this.#deps.participant
+          ? await this.#deps.participant.prepare({
+              platform: platformOf(target.connectionKind),
+              accountId: ownAccount,
+            })
+          : undefined;
       const opts = {
-        ...(plan && channelUserId
-          ? {
-              // A grant that reaches another account leaves the guardian's
-              // first account theirs, so its People link stays and the new
-              // account is added beside it.
-              inTx: (
-                tx: DrizzleTx,
-                { reachesAnotherAccount }: { reachesAnotherAccount: boolean },
-              ) =>
-                applyGuardianMappingWithinTx(
-                  tx,
-                  this.#deps.peopleRepo,
-                  platform,
-                  channelUserId,
-                  reachesAnotherAccount && plan.op === "update"
-                    ? { op: "add", guardianId: plan.guardianId }
-                    : plan,
-                ),
-            }
-          : {}),
+        ...(joined ? { inTx: joined } : {}),
         ...(target.another ? { another: true } : {}),
       };
       let ended: string | undefined;
@@ -374,4 +378,12 @@ export class SetupManager {
       return { connectionId: connection.id, ...(ended ? { ended } : {}) };
     });
   }
+}
+
+/** The account a grant reaches when the account that gave the access is that
+ *  same account, as for a signed-in user session, or null for a bot or an
+ *  app, whose account is not the one that connected it. */
+function ownAccountOf(descriptor: ConnectionDescriptor | null, grant: SetupGrant): string | null {
+  const reached = grant.profile ? descriptor?.accountIdOf?.(grant.profile) : null;
+  return reached && reached === grant.connectedBy?.id ? reached : null;
 }

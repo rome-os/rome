@@ -157,6 +157,36 @@ it("keeps a plain Open in the Mac app, where a new tab lands in a browser with n
   expect(screen.queryByRole("menuitem", { name: "Open in new tab" })).toBeNull();
 });
 
+describe("Add to Desktop", () => {
+  it("is offered in a Mac app that can put apps on the Desktop, and adds this app", async () => {
+    const addToDesktop = rs.fn(async () => ({ path: "/Users/me/Desktop/Recipe Box.app" }));
+    window.rome = { apps: { addToDesktop } };
+    const user = userEvent.setup();
+    renderSidebar();
+
+    fireEvent.contextMenu(await findPinnedAppLink());
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Open", "Chat with app", "View details", "Add to Desktop", "Unpin from sidebar"]);
+
+    await user.click(within(menu).getByRole("menuitem", { name: "Add to Desktop" }));
+    expect(addToDesktop).toHaveBeenCalledWith("recipe-box");
+  });
+
+  it("is not offered by a Mac app without it", async () => {
+    window.rome = {};
+    renderSidebar();
+
+    fireEvent.contextMenu(await findPinnedAppLink());
+
+    await screen.findByRole("menu");
+    expect(screen.queryByRole("menuitem", { name: "Add to Desktop" })).toBeNull();
+  });
+});
+
 it("opens a pinned app beside a new chat in its source folder from another page", async () => {
   const user = userEvent.setup();
   renderSidebar("/projects");
@@ -263,7 +293,7 @@ describe("pinned built-in page context menu", () => {
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify([
-        { type: "builtin", id: "people" },
+        { type: "builtin", id: "routines" },
         { type: "app", id: "recipe-box" },
       ]),
     );
@@ -281,7 +311,7 @@ describe("pinned built-in page context menu", () => {
   it("offers new-tab and unpin, like an app tile", async () => {
     renderSidebar();
 
-    fireEvent.contextMenu(await findBuiltinLink("/people"));
+    fireEvent.contextMenu(await findBuiltinLink("/routines"));
 
     const menu = await screen.findByRole("menu");
     expect(
@@ -291,19 +321,19 @@ describe("pinned built-in page context menu", () => {
     ).toEqual(["Open in new tab", "Unpin from sidebar"]);
     expect(
       within(menu).getByRole("menuitem", { name: "Open in new tab" }).getAttribute("href"),
-    ).toBe("/people");
+    ).toBe("/routines");
   });
 
   it("unpins the page from its context menu and keeps the app pin", async () => {
     const user = userEvent.setup();
     renderSidebar();
 
-    fireEvent.contextMenu(await findBuiltinLink("/people"));
+    fireEvent.contextMenu(await findBuiltinLink("/routines"));
     await user.click(await screen.findByRole("menuitem", { name: "Unpin from sidebar" }));
 
-    expect(document.querySelector('nav a[href="/people"]')).toBeNull();
+    expect(document.querySelector('nav a[href="/routines"]')).toBeNull();
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
-    expect(stored).not.toContainEqual({ type: "builtin", id: "people" });
+    expect(stored).not.toContainEqual({ type: "builtin", id: "routines" });
     expect(stored).toContainEqual({ type: "app", id: "recipe-box" });
   });
 

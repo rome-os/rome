@@ -74,7 +74,19 @@ TestFlight ships under Rome's own Apple Developer team, not a personal one. The 
 
    The archive is signed with the development profile, so its app reads `aps-environment` = `development` even in Release. The export re-signs it with `production`. To check that before uploading, export once with `destination` set to `export` in a copy of `ExportOptions.plist`, then read the entitlements of the app in the `.ipa`.
 
-4. Delete `/tmp/rome-archive` when the build shows up in App Store Connect.
+4. Once App Store Connect shows the build as VALID, tag the commit you archived, and publish a GitHub prerelease for it:
+
+   ```bash
+   git tag -a ios-v<MARKETING_VERSION>-<build> <archived commit> -m "iOS TestFlight build <build> (<MARKETING_VERSION>)"
+   git push origin ios-v<MARKETING_VERSION>-<build>
+   gh release create ios-v<MARKETING_VERSION>-<build> --verify-tag --prerelease --latest=false --title "iOS <MARKETING_VERSION> (<build>) — TestFlight" --notes-file <notes>
+   ```
+
+   The archived commit is the one that carries the raised minimums. A squash merge gives main a different commit, so tag the archived one. The tag keeps it reachable after its branch is deleted. The notes say what changed for a tester: one line per PR since the previous `ios-v*` tag, grouped under New and Fixes, with the PR number. They also give the minimum instance versions before and after the bump. The `ios-` prefix keeps these tags out of `bump-minimum.mjs`, which reads only `v1.*`, and out of the server image build, which runs on `v*`. A prerelease never becomes the repository's latest release.
+
+5. Merge the archived commit's branch into main.
+
+6. Delete `/tmp/rome-archive` when the build shows up in App Store Connect.
 
 ### Signing with the API key
 
@@ -112,6 +124,14 @@ While the app is open the push shows no banner; the chat updates from live event
 
 Device and TestFlight builds sign the widget as `<bundle id>.widget` with the App Group on both IDs, so both must exist on Rome's team. The Simulator needs neither. To try it there, run with `ROME_DEMO=1`, go home, long-press, then choose Edit → Add Widget → Rome Dev.
 
+## Voice conversation Live Activity
+
+While a voice conversation runs, the Lock Screen and the Dynamic Island show Rome's mascot on an ember circle, the time since it started, and buttons to mute and end it (`RomeWidget/VoiceConversationLiveActivity.swift`). It says only that a conversation runs, for how long and whether the microphone is muted: it holds no words and does not follow the voice. The system counts the time up each second, as on a call, from the start time in its attributes. The app updates the activity only when the microphone is muted or unmuted, from either place. The compact Dynamic Island shows the mascot and the time, the minimal one the mascot, and the expanded one the buttons below. The app starts it as the conversation starts and ends it as the conversation ends, however it ends (`VoiceConversationLiveActivityPresence`). One left by an app killed or crashed mid-conversation ends when the app next launches. A tap outside the buttons opens Rome. Its attributes are in `Shared/`, beside the mascot's paths, which the app and the widget both draw.
+
+The buttons are `LiveActivityIntent`s (`Shared/VoiceConversationRemote.swift`), which iOS runs in the app's own process, where the conversation runs, even with the screen locked. The running `VoiceConversationController` registers with `VoiceConversationRemote` and lets go when it ends, so a tap with no conversation running does nothing. The mute button carries the state it offers rather than a toggle, so a second tap before the card redraws, or a tap on a card that has not caught up, still does what the button showed. The intents are hidden from Shortcuts.
+
+It lives in the existing widget extension, so a TestFlight build needs nothing new on the Apple Developer site: no capability, entitlement, App ID or App Group. Both Info plists set `NSSupportsLiveActivities`. It is started from the app, never by a push, so it needs no push token and no APNs change. The guardian can turn it off under Settings → Rome → Live Activities, and the conversation runs the same without it. Mac Catalyst has no Live Activities, and builds none. To see it in the Simulator, pick an iPhone with a Dynamic Island, start a voice conversation, then lock the screen (⌘L) or go home.
+
 ## Debug modes
 
 Debug builds read these environment variables (set them in the scheme's Run options):
@@ -122,8 +142,9 @@ Debug builds read these environment variables (set them in the scheme's Run opti
 | `ROME_DEMO=update` | Opens the demo data on a Rome below the app's minimum version, so the update page covers the app; "Update now" finishes after a few seconds. |
 | `ROME_DEMO=update-offered` | Opens the demo data on a Rome behind its latest release but new enough for the app: the banner and the drawer's line offer the update. |
 | `ROME_DEMO=visitor` | Opens the demo data as a dashboard admin of a shared Rome. |
+| `ROME_DEMO=older-topics` | A short topic list with recent, pinned, unread and older chats for drawer checks. |
 | `ROME_DEMO=many-apps` | Opens the demo data with a screenful of apps, for the Apps grid and the widget. |
-| `ROME_PERF=<scenario>` | With `ROME_DEMO=long-chat`: runs one scenario for about 20 s and logs frame hitches and how often rows, screens and parses ran (`PerfProbe`). Scenarios: `idle`, `idle-apps`, `stream`, `stream-apps`, `taskstream`, `sections`, `settings`, `scroll`, `chats`, `paging`, twelve flings up through older pages, and `pagingdown`, ten flings back down after paging past 520 messages (add `ROME_DEMO_PAIRS=300`, a deeper chat with pictures and cards). Both report `holdDriftPt`, how far a row mid-screen moved while each fling rested, and the time each older page took to go in. The result is in the log (category `Perf`) and in `tmp/perf-<scenario>.txt` in the app's container. |
+| `ROME_PERF=<scenario>` | With `ROME_DEMO=long-chat` (`ROME_DEMO=1` for `threadfocus`): runs one scenario for about 20 s and logs frame hitches and how often rows, screens and parses ran (`PerfProbe`). Scenarios: `idle`, `idle-apps`, `stream`, `stream-apps`, `taskstream`, `sections`, `settings`, `scroll`, `chats`, `paging`, twelve flings up through older pages, and `threadfocus`, eight reply-chain open/close cycles, and `pagingdown`, ten flings back down after paging past 520 messages (add `ROME_DEMO_PAIRS=300`, a deeper chat with pictures and cards). Both report `holdDriftPt`, how far a row mid-screen moved while each fling rested, and the time each older page took to go in. The result is in the log (category `Perf`) and in `tmp/perf-<scenario>.txt` in the app's container. |
 | `ROME_LOCAL_ORIGIN`, `ROME_LOCAL_USER`, `ROME_LOCAL_PASSWORD` | Signs in to a Rome on this Mac with a local test guardian instead of Rome Cloud. |
 
 **A chat with every card state.** To look at the app's cards and lines against a dev stack, fill a chat with copies of the main Chat's cards (tasks, questions and approvals in every state the stack holds, forwarded results, a connect card, model switches and stored model errors). Test data only, on a dev stack, never a real instance. Make a chat (`POST /api/concierge/chats` with a name such as `zz-all-card-states`), then run the script inside the dev container, never from the host:
@@ -132,7 +153,7 @@ Debug builds read these environment variables (set them in the scheme's Run opti
 docker exec -i rome-rome-1 python3 - <chat id> < ios/Tools/card-states-chat.py
 ```
 
-Lines that come from a turn's trace (a renewal, a failed turn) and thread labels are not copied: for those, read the demo data (`ROME_DEMO=1`) or the main Chat.
+Lines that come from a turn's trace (a renewal, a failed turn) are not copied: for those, read the demo data (`ROME_DEMO=1`) or the main Chat.
 
 The stacking game ("Build Rome") opens from the update page while a Rome upgrades, or with ten quick taps on the big mascot of the Agent page (a tap on a chat header's mascot opens it). To reach the update entry without a real upgrade, launch with `ROME_DEMO=update` and tap "Update now": the demo upgrade runs for about 8 seconds, and "Play a game" shows under its status line. The best score stays on the device, across sign-out.
 
@@ -207,4 +228,4 @@ The app follows the system language: English, or Simplified Chinese on a Chinese
 ROME_SNAPSHOT_DIR=/tmp/rome-shots-zh /tmp/rome-cat/Build/Products/Debug-maccatalyst/Rome.app/Contents/MacOS/Rome -AppleLanguages "(zh-Hans)"
 ```
 
-`ROME_SNAPSHOT_ONLY=04-chat,06-tasks` limits the run to some screens. When every PNG of a style comes out the same image, the window stopped redrawing while hidden behind other windows (App Nap): run it again with `-NSAppSleepDisabled YES` after the binary's path, which turns App Nap off for that launch only. With the local Rome variables and `ROME_SNAPSHOT_LIVE=1`, it instead sends a real request and captures the Concierge starting and finishing a task.
+`ROME_SNAPSHOT_ONLY=04-chat,06-tasks` limits the run to some screens, and `ROME_SNAPSHOT_STYLE=light` (or `dark`) to one style. When every PNG of a style comes out the same image, the window stopped redrawing while hidden behind other windows (App Nap): run it again with `-NSAppSleepDisabled YES` after the binary's path, which turns App Nap off for that launch only. A step that stops the app for a minute (a hang) is named on stderr and in `HUNG` in the snapshot folder; a fresh copy of the app goes on after it, so the run still ends, and it exits with status 1. A hang that comes back before the copy reaches a new step stops the run there. The steps it skips to get there leave out their own setup, as `ROME_SNAPSHOT_ONLY` does. With the local Rome variables and `ROME_SNAPSHOT_LIVE=1`, it instead sends a real request and captures the Concierge starting and finishing a task.

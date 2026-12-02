@@ -1,13 +1,8 @@
 import { DevicesSection } from "@/components/devices-section";
-import {
-  Measure,
-  Section,
-  SectionDescription,
-  SectionHeader,
-  SectionHeading,
-  SectionTitle,
-} from "@rome-os/ui/page";
+import { SettingsGroup, SettingsGroupFooter } from "@/components/settings-group";
+import { Measure, Section } from "@rome-os/ui/page";
 import { useState, useEffect, useCallback, useId, useRef, type ReactNode } from "react";
+import { VoiceConversationRows } from "@/components/voice-conversation-rows";
 import { VoiceInputRow } from "@/components/voice-input-row";
 import { ComputerUseRow } from "@/components/computer-use-section";
 import { SpokenRecapsRows } from "@/components/spoken-recaps-section";
@@ -94,7 +89,6 @@ import {
 } from "@/lib/advanced-easter-egg";
 import { AppKeysRow, VaultRow } from "@/components/app-keys-section";
 import { ConnectionsSection } from "@/components/ConnectionsSection";
-import { ChannelsSettingsPage } from "@/components/channels/channels-settings-page";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
@@ -103,7 +97,12 @@ import { useTheme } from "@/hooks/use-theme";
 import { parseEmailTextarea } from "@/lib/email-list";
 import { StatusIndicator } from "@/lib/connection-status";
 import type { ThemePreference } from "@/lib/theme";
-import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from "@/i18n";
+import {
+  LANGUAGE_LABELS,
+  SUPPORTED_LANGUAGES,
+  selectAppLanguage,
+  type SupportedLanguage,
+} from "@/i18n";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import {
   DASHBOARD_ACCESS_MAX_EMAIL_LENGTH,
@@ -123,7 +122,6 @@ import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 interface SettingsData {
   "feedback.agentReportsEnabled"?: boolean;
   enableModelSelector?: boolean;
-  enableImpersonation?: boolean;
   showAiToolUsage?: boolean;
   tierModelMappings?: TierModelMappings;
 }
@@ -138,9 +136,9 @@ type TierModelMappings = Partial<
 
 export const TABS = [
   "Appearance",
+  "Team",
   "Connections",
   "Devices",
-  "Channels",
   "AI Tools",
   "Favors",
   "Advanced",
@@ -148,8 +146,8 @@ export const TABS = [
 
 type Tab = (typeof TABS)[number];
 
-// Only these tabs read what `loadAll` fetches (/api/settings). Connections,
-// Devices, Channels and Favors own their requests, and Appearance reads the theme/i18n context, so neither the initial settings load
+// Only these tabs read what `loadAll` fetches (/api/settings). Team, Connections,
+// Devices and Favors own their requests, and Appearance reads the theme/i18n context, so neither the initial settings load
 // nor a settings failure has anything to say about them — gating every tab on one
 // request would strand a guardian on a healthy tab.
 const SETTINGS_BACKED_TABS: ReadonlySet<Tab> = new Set<Tab>(["AI Tools", "Advanced"]);
@@ -281,6 +279,10 @@ export default function SettingsPage() {
 
   // Unknown settings slugs are not pages. Redirect them to the canonical
   // default instead of rendering Appearance under a stale URL.
+  // Chat rules moved from their own tab onto each connection's page.
+  if (params.tab === "channels") {
+    return <Navigate to="/settings/connections" replace />;
+  }
   if (params.tab && !normalizedTab) {
     return <Navigate to="/settings/appearance" replace />;
   }
@@ -309,6 +311,11 @@ export default function SettingsPage() {
       ) : (
         <>
           {activeTab === "Appearance" && <AppearanceSection />}
+          {activeTab === "Team" && (
+            <Measure>
+              <TeamSection />
+            </Measure>
+          )}
           {activeTab === "Connections" && (
             <ConnectionsSection
               connections={connections}
@@ -322,11 +329,6 @@ export default function SettingsPage() {
           {activeTab === "Devices" && (
             <Measure>
               <DevicesSection />
-            </Measure>
-          )}
-          {activeTab === "Channels" && (
-            <Measure>
-              <ChannelsSettingsPage />
             </Measure>
           )}
           {activeTab === "Favors" && (
@@ -379,12 +381,7 @@ function AppearanceSection() {
           <FormRowLabel htmlFor={`${uid}-language`}>{t("appearance.language.title")}</FormRowLabel>
         </FormRowHeading>
         <FormRowControl>
-          <Select
-            value={currentLang}
-            onValueChange={(next) => {
-              void i18n.changeLanguage(next);
-            }}
-          >
+          <Select value={currentLang} onValueChange={selectAppLanguage}>
             {/* `aria-label` alongside the label element: a Radix trigger is a
               `button`, and a button takes its accessible name from its own
               content, so the visible label would leave the name reading as the
@@ -543,7 +540,9 @@ function FavorRequestRow({
             <dl className="mt-3 grid gap-2 text-ui sm:grid-cols-2">
               {fields.map((field) => (
                 <div key={`${request.id}:${field.label}`} className="min-w-0">
-                  <dt className="text-aux uppercase text-muted-foreground">{field.label}</dt>
+                  <dt className="text-aux text-muted-foreground first-letter:uppercase">
+                    {field.label}
+                  </dt>
                   <dd className="truncate text-foreground" title={field.value}>
                     {field.value}
                   </dd>
@@ -903,17 +902,15 @@ function AdvancedSection({
   return (
     <Measure>
       <Section className="gap-8">
-        <Section>
-          <SectionHeader>
-            <SectionTitle>{t("system.title")}</SectionTitle>
-          </SectionHeader>
+        <SettingsGroup title={t("system.title")}>
           <FormRows>
             <SystemVersionRow />
             <SystemDiagnosisRow details={<RelayHealthSection />} />
             <ComputerUseRow />
             <VoiceInputRow />
+            <VoiceConversationRows />
           </FormRows>
-        </Section>
+        </SettingsGroup>
         <FeaturesSection />
         <AccessControlSection settings={settings} onSave={onSave} saving={saving} />
         <DeveloperSettingsSection settings={settings} onSave={onSave} saving={saving} />
@@ -990,16 +987,12 @@ function DeveloperSettingsSection({
 
   return (
     <>
-      <Section>
-        <SectionHeader>
-          <SectionTitle>{t("advanced.developerSettings.title")}</SectionTitle>
-        </SectionHeader>
+      <SettingsGroup title={t("advanced.developerSettings.title")}>
         <FormRows>
           <ModelSelectorAdvancedSection settings={settings} onSave={onSave} saving={saving} />
-          <ImpersonationAdvancedSection settings={settings} onSave={onSave} saving={saving} />
           <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
         </FormRows>
-      </Section>
+      </SettingsGroup>
       <TierModelMappingsAdvancedSection settings={settings} onSave={onSave} saving={saving} />
     </>
   );
@@ -1069,13 +1062,7 @@ function TierModelMappingsAdvancedSection({
   }
 
   return (
-    <Section>
-      <SectionHeader>
-        <SectionHeading>
-          <SectionTitle>{t("advanced.tierModelMappings.title")}</SectionTitle>
-          <SectionDescription>{t("advanced.tierModelMappings.description")}</SectionDescription>
-        </SectionHeading>
-      </SectionHeader>
+    <SettingsGroup title={t("advanced.tierModelMappings.title")}>
       <FormRows>
         {TIER_MODEL_MAPPING_FIELDS.map(({ provider, tier, placeholder }) => {
           const id = `tier-model-${provider}-${tier}`;
@@ -1100,10 +1087,11 @@ function TierModelMappingsAdvancedSection({
           );
         })}
       </FormRows>
-      <Button type="button" size="sm" className="self-start" onClick={save} disabled={saving}>
+      <SettingsGroupFooter>{t("advanced.tierModelMappings.description")}</SettingsGroupFooter>
+      <Button type="button" size="sm" className="mt-1 self-start" onClick={save} disabled={saving}>
         {t("advanced.tierModelMappings.save")}
       </Button>
-    </Section>
+    </SettingsGroup>
   );
 }
 
@@ -1116,7 +1104,7 @@ interface RelayHealth {
   depositUrl: string | null;
   targetApp: string | null;
   backlog: number | null;
-  state: "connected" | "notConnected" | "reconnecting" | "retrying" | "blocked";
+  state: "connected" | "notConnected" | "reconnecting" | "retrying";
   nextAttemptAt: number | null;
   failure: {
     seq: number | null;
@@ -1127,7 +1115,6 @@ interface RelayHealth {
 
 function RelayHealthSection() {
   const { t } = useTranslation("settings");
-  const [resuming, setResuming] = useState(false);
   const query = useQuery({
     queryKey: ["integrations", "relay"] as const,
     refetchInterval: 5_000,
@@ -1138,22 +1125,6 @@ function RelayHealthSection() {
       }),
   });
   const relay = query.data?.relay ?? null;
-
-  async function resumeDelivery() {
-    setResuming(true);
-    try {
-      const result = await fetchJson<{ resumed: boolean }>("/api/integrations/relay/resume", {
-        method: "POST",
-        fallback: t("advanced.relayHealth.resumeFailed"),
-      });
-      if (result.resumed) toast.success(t("advanced.relayHealth.resumed"));
-      await query.refetch();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("advanced.relayHealth.resumeFailed"));
-    } finally {
-      setResuming(false);
-    }
-  }
 
   return (
     <div>
@@ -1167,42 +1138,27 @@ function RelayHealthSection() {
                     label: t("advanced.relayHealth.status.notConfigured"),
                     tone: "muted",
                   }
-                : relay.state === "blocked"
+                : relay.state === "retrying"
                   ? {
-                      label: t("advanced.relayHealth.status.blocked"),
+                      label: t("advanced.relayHealth.status.retrying"),
                       tone: "attention",
                     }
-                  : relay.state === "retrying"
+                  : relay.state === "reconnecting"
                     ? {
-                        label: t("advanced.relayHealth.status.retrying"),
+                        label: t("advanced.relayHealth.status.reconnecting"),
                         tone: "attention",
                       }
-                    : relay.state === "reconnecting"
+                    : relay.state === "connected"
                       ? {
-                          label: t("advanced.relayHealth.status.reconnecting"),
+                          label: t("advanced.relayHealth.status.connected"),
+                          tone: "success",
+                        }
+                      : {
+                          label: t("advanced.relayHealth.status.notConnected"),
                           tone: "attention",
                         }
-                      : relay.state === "connected"
-                        ? {
-                            label: t("advanced.relayHealth.status.connected"),
-                            tone: "success",
-                          }
-                        : {
-                            label: t("advanced.relayHealth.status.notConnected"),
-                            tone: "attention",
-                          }
             }
           />
-        )}
-        {relay?.state === "blocked" && (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={resuming}
-            onClick={() => void resumeDelivery()}
-          >
-            {resuming ? t("advanced.relayHealth.resuming") : t("advanced.relayHealth.resume")}
-          </Button>
         )}
       </div>
       {query.isLoading ? (
@@ -1321,48 +1277,17 @@ function ModelSelectorAdvancedSection({
   );
 }
 
-function ImpersonationAdvancedSection({
-  settings,
-  onSave,
-  saving,
-}: {
-  settings: SettingsData;
-  onSave: (p: Record<string, unknown>) => Promise<void>;
-  saving: boolean;
-}) {
-  const { t } = useTranslation("settings");
-  const [enabled, setEnabled] = useState(settings.enableImpersonation ?? false);
-
-  function toggle(next: boolean) {
-    setEnabled(next);
-    void onSave({ enableImpersonation: next });
-  }
-
-  return (
-    <SettingsToggleRow
-      title={t("advanced.impersonation.title")}
-      label={t("advanced.impersonation.toggleLabel")}
-      checked={enabled}
-      onChange={toggle}
-      disabled={saving}
-    />
-  );
-}
-
 /** Switches for what Rome does in chats. */
 function FeaturesSection() {
   const { t } = useTranslation("settings");
 
   return (
-    <Section>
-      <SectionHeader>
-        <SectionTitle>{t("advanced.features.title")}</SectionTitle>
-      </SectionHeader>
+    <SettingsGroup title={t("advanced.features.title")}>
       <FormRows>
         <SpokenRecapsRows />
         <PresentationModeRow />
       </FormRows>
-    </Section>
+    </SettingsGroup>
   );
 }
 
@@ -1477,7 +1402,6 @@ function AdvancedEasterEggOverlay({ onClose }: { onClose: () => void }) {
 }
 
 // ── Section: Access Control ───────────────────────────
-// Who can sign in from the public host (allowed Rome Cloud emails).
 
 function AccessControlSection({
   settings,
@@ -1490,10 +1414,7 @@ function AccessControlSection({
 }) {
   const { t } = useTranslation("settings");
   return (
-    <Section>
-      <SectionHeader>
-        <SectionTitle>{t("publicAccess.title")}</SectionTitle>
-      </SectionHeader>
+    <SettingsGroup title={t("publicAccess.title")}>
       <FormRows>
         <AppKeysRow />
         <VaultRow />
@@ -1505,48 +1426,61 @@ function AccessControlSection({
           onChange={(enabled) => void onSave({ "feedback.agentReportsEnabled": enabled })}
           disabled={saving}
         />
-        <AllowedCloudEmailsRows />
       </FormRows>
-    </Section>
+    </SettingsGroup>
   );
 }
+
+// ── Section: Team ──────────────────────────────────────
+// Who may use this Rome as the guardian does: the dashboard allow-list.
 
 interface DashboardAccessConfig {
   cloudEmailAccess: string[];
 }
 
-/** Admins as rows of the Access and privacy group: a heading row with
- * the count, the add field, then one row per address. Last in the group, so a
- * long list grows at the bottom rather than pushing the other settings down. */
-function AllowedCloudEmailsRows() {
+/** The team as one surface: a heading row with the count, the add field, then
+ * one row per address. */
+function TeamSection() {
   const { t } = useTranslation("settings");
   const [emails, setEmails] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [draftError, setDraftError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  // Every save sends the whole list, so nothing is added or removed until the
+  // saved list has loaded: a save over a list that failed to load would drop
+  // everyone on it.
+  const [load, setLoad] = useState<"loading" | "failed" | "loaded">("loading");
+
+  const loadEmails = useCallback(async () => {
+    setLoad("loading");
+    try {
+      const dashboardAccess = await fetchJson<DashboardAccessConfig>("/api/dashboard-access", {
+        fallback: "Failed to load dashboard access.",
+      });
+      setEmails(dashboardAccess.cloudEmailAccess);
+      setLoad("loaded");
+    } catch (error) {
+      console.error("Failed to load the team", error);
+      setLoad("failed");
+    }
+  }, []);
 
   useEffect(() => {
-    fetchJson<DashboardAccessConfig>("/api/dashboard-access", {
-      fallback: "Failed to load dashboard access.",
-    })
-      .catch((): DashboardAccessConfig => ({ cloudEmailAccess: [] }))
-      .then((dashboardAccess) => setEmails(dashboardAccess.cloudEmailAccess))
-      .finally(() => setLoaded(true));
-  }, []);
+    void loadEmails();
+  }, [loadEmails]);
 
   // A save past a limit names the limit. Anything else shows the server's message.
   async function saveErrorMessage(response: Response): Promise<string> {
     const data = (await response.json().catch(() => null)) as { error?: unknown } | null;
     if (data?.error === "too_many_emails") {
-      return t("publicAccess.dashboardEmails.tooMany", { limit: DASHBOARD_ACCESS_MAX_EMAILS });
+      return t("team.members.tooMany", { limit: DASHBOARD_ACCESS_MAX_EMAILS });
     }
     if (data?.error === "email_too_long") {
-      return t("publicAccess.dashboardEmails.emailTooLong", {
+      return t("team.members.emailTooLong", {
         limit: DASHBOARD_ACCESS_MAX_EMAIL_LENGTH,
       });
     }
-    return apiErrorMessageFrom(data, t("publicAccess.dashboardEmails.saveFailedFallback"));
+    return apiErrorMessageFrom(data, t("team.members.saveFailedFallback"));
   }
 
   // Saves `next` right away; on failure rolls the list back to `previous` so
@@ -1562,14 +1496,10 @@ function AllowedCloudEmailsRows() {
         body: JSON.stringify(updated),
       });
       if (!response.ok) throw new Error(await saveErrorMessage(response));
-      toast.success(t("publicAccess.dashboardEmails.savedFlash"));
+      toast.success(t("team.members.savedFlash"));
     } catch (error) {
       setEmails(previous);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : t("publicAccess.dashboardEmails.saveFailedFallback"),
-      );
+      toast.error(error instanceof Error ? error.message : t("team.members.saveFailedFallback"));
     } finally {
       setSaving(false);
     }
@@ -1590,7 +1520,7 @@ function AllowedCloudEmailsRows() {
     if (parsed.invalid.length > 0) {
       setDraft(parsed.invalid.join(" "));
       setDraftError(
-        t("publicAccess.dashboardEmails.invalidEmails", {
+        t("team.members.invalidEmails", {
           emails: parsed.invalid.join(", "),
         }),
       );
@@ -1613,26 +1543,37 @@ function AllowedCloudEmailsRows() {
     void persistEmails(next, emails);
   }
 
-  if (!loaded) return null;
+  if (load === "loading") return null;
+  if (load === "failed") {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-start gap-3">
+          <p className="text-ui text-destructive">{t("team.members.loadFailed")}</p>
+          <Button type="button" size="sm" onClick={() => void loadEmails()}>
+            <RefreshCw data-icon="inline-start" />
+            {t("page.retry")}
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
-    <>
+    <FormRows>
       <FormRow>
         <FormRowHeading>
-          <FormRowLabel>{t("publicAccess.dashboardEmails.title")}</FormRowLabel>
-          <FormRowDescription>{t("publicAccess.dashboardEmails.description")}</FormRowDescription>
+          <FormRowLabel>{t("team.members.title")}</FormRowLabel>
+          <FormRowDescription>{t("team.members.description")}</FormRowDescription>
         </FormRowHeading>
         <FormRowControl>
-          <Badge variant="muted">
-            {t("publicAccess.dashboardEmails.accountCount", { count: emails.length })}
-          </Badge>
+          <Badge variant="muted">{t("team.members.peopleCount", { count: emails.length })}</Badge>
         </FormRowControl>
       </FormRow>
       <div className="px-4 py-3">
         <div className="flex gap-2">
           <div className="flex-1">
             <Input
-              id="dashboard-cloud-emails"
+              id="team-emails"
               size="md"
               icon={<Mail />}
               type="email"
@@ -1648,11 +1589,11 @@ function AllowedCloudEmailsRows() {
               }}
               onPaste={handlePaste}
               disabled={saving}
-              placeholder={t("publicAccess.dashboardEmails.placeholder")}
+              placeholder={t("team.members.placeholder")}
               autoComplete="off"
               spellCheck={false}
               aria-invalid={draftError ? true : undefined}
-              aria-label={t("publicAccess.dashboardEmails.inputLabel")}
+              aria-label={t("team.members.inputLabel")}
             />
           </div>
           <Button
@@ -1662,13 +1603,13 @@ function AllowedCloudEmailsRows() {
             disabled={saving || !draft.trim()}
             onClick={() => commitDraft(draft)}
           >
-            {t("publicAccess.dashboardEmails.add")}
+            {t("team.members.add")}
           </Button>
         </div>
         {draftError && <p className="mt-2 text-aux text-destructive-fg">{draftError}</p>}
       </div>
       {emails.length > 0 ? (
-        <ul aria-label={t("publicAccess.dashboardEmails.title")} className="divide-y divide-border">
+        <ul aria-label={t("team.members.title")} className="divide-y divide-border">
           {emails.map((email) => (
             <li key={email} className="flex items-center gap-3 px-4 py-3">
               <Avatar size="sm">
@@ -1679,7 +1620,7 @@ function AllowedCloudEmailsRows() {
               <span className="min-w-0 flex-1 truncate text-ui text-foreground">{email}</span>
               <IconButton
                 size="sm"
-                label={t("publicAccess.dashboardEmails.remove", { email })}
+                label={t("team.members.remove", { email })}
                 icon={<X />}
                 className="text-muted-foreground hover:text-foreground"
                 disabled={saving}
@@ -1689,10 +1630,8 @@ function AllowedCloudEmailsRows() {
           ))}
         </ul>
       ) : (
-        <p className="px-4 py-3 text-ui text-muted-foreground">
-          {t("publicAccess.dashboardEmails.empty")}
-        </p>
+        <p className="px-4 py-3 text-ui text-muted-foreground">{t("team.members.empty")}</p>
       )}
-    </>
+    </FormRows>
   );
 }

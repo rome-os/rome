@@ -105,6 +105,31 @@ describe("RoutineEngine run records", () => {
 
   afterEach(() => testDb.close());
 
+  it("fires a routine that acts for no one with no actor, and a person's with that person", async () => {
+    const routines = new RoutinesRepository(testDb.db);
+    const ran: unknown[] = [];
+    const actionEngine = {
+      run: async (_action: string, _args: unknown, context: object) => {
+        ran.push("actor" in context ? context.actor : "no actor");
+        return { status: "success", result: null };
+      },
+    } as unknown as ActionEngine;
+    const runs = new RoutineRunsRepository(testDb.db);
+    const engine = new RoutineEngine(routines, runs, actionEngine, 0, systemClock);
+    const visitor = { kind: "visitor", accountId: "v", email: "v@example.test" } as const;
+    for (const createdBy of [{ kind: "anonymous" } as const, visitor]) {
+      const id = await routines.create({
+        name: createdBy.kind,
+        trigger: { type: "manual" },
+        actionName: "noop",
+        args: {},
+        createdBy,
+      });
+      await engine.runNow(id);
+    }
+    expect(ran).toEqual(["no actor", visitor]);
+  });
+
   it("records what fired each run: the trigger type, or run_now for a manual run", async () => {
     const routines = new RoutinesRepository(testDb.db);
     const runs = new RoutineRunsRepository(testDb.db);
@@ -228,6 +253,143 @@ describe("RoutineEngine run records", () => {
     expect(contexts[0]).not.toHaveProperty("omitFromRecord");
     expect((await routines.findById(id))?.keepTriggerPayload).toBe(true);
   });
+
+  it("tells a run-now caller the run's id once it has started, before its action finishes", async () => {
+    const routines = new RoutinesRepository(testDb.db);
+    const runs = new RoutineRunsRepository(testDb.db);
+    let finish: () => void = () => {};
+    const actionEngine = {
+      run: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ status: "success", result: null });
+        }),
+    } as unknown as ActionEngine;
+    const engine = new RoutineEngine(routines, runs, actionEngine, 0, systemClock);
+    const id = await routines.create({
+      name: "slow",
+      trigger: { type: "manual" },
+      actionName: "noop",
+      args: {},
+    });
+
+    const started = new Promise<string>((resolve) => {
+      void engine.runNow(id, {}, resolve);
+    });
+    const runId = await started;
+
+    expect((await runs.findById(runId))?.status).toBe("running");
+    finish();
+  });
+
+  it("starts no action when a stop comes after the run started but before its action did", async () => {
+    let lookedUp: () => void = () => {};
+    // The fire's creator lookup waits until the stop has gone through.
+    const routines = new RoutinesRepository(testDb.db);
+    const creatorOf = routines.creatorOf.bind(routines);
+    rs.spyOn(routines, "creatorOf").mockImplementation(async (id) => {
+      await new Promise<void>((resolve) => (lookedUp = resolve));
+      return creatorOf(id);
+    });
+    const runs = new RoutineRunsRepository(testDb.db);
+    const actionEngine = {
+      run: rs.fn(async () => ({ status: "success", result: null })),
+      cancel: async () => false,
+    };
+    const engine = new RoutineEngine(
+      routines,
+      runs,
+      actionEngine as unknown as ActionEngine,
+      0,
+      systemClock,
+    );
+    const id = await routines.create({
+      name: "slow to start",
+      trigger: { type: "manual" },
+      actionName: "noop",
+      args: {},
+      chatId: "guardian-chat",
+    });
+
+    let outcome: Promise<{ runId: string; status: string }> = Promise.resolve({
+      runId: "",
+      status: "",
+    });
+    const runId = await new Promise<string>((resolve) => {
+      outcome = engine.runNow(id, {}, resolve);
+    });
+    expect(await engine.cancelRun(id)).toEqual({ stopped: true, killedLiveProcess: false });
+    lookedUp();
+
+    expect(await outcome).toMatchObject({ runId, status: "cancelled" });
+    expect(actionEngine.run).not.toHaveBeenCalled();
+    expect((await runs.findById(runId))?.status).toBe("cancelled");
+  });
+
+  it("cancels the action when a stop comes while the action engine sets its root up", async () => {
+    const routines = new RoutinesRepository(testDb.db);
+    const runs = new RoutineRunsRepository(testDb.db);
+    let setUp: () => void = () => {};
+    let registered = false;
+    let killRoot: (err: Error) => void = () => {};
+    let actionStarted = false;
+    // Like ActionEngine.run: records the root, registers it, accepts it, then runs it.
+    const actionEngine = {
+      run: async (
+        _name: string,
+        _args: unknown,
+        _context: unknown,
+        _observer: unknown,
+        _events: unknown,
+        onRootAccepted?: () => void,
+      ) => {
+        await new Promise<void>((resolve) => (setUp = resolve));
+        registered = true;
+        const result = new Promise((resolve, reject) => {
+          killRoot = reject;
+          setTimeout(() => {
+            actionStarted = true;
+            resolve({ status: "success", result: null });
+          }, 50);
+        });
+        onRootAccepted?.();
+        return result;
+      },
+      cancel: async () => {
+        if (!registered) return false;
+        killRoot(new Error("Cancelled by user"));
+        return true;
+      },
+    };
+    const engine = new RoutineEngine(
+      routines,
+      runs,
+      actionEngine as unknown as ActionEngine,
+      0,
+      systemClock,
+    );
+    const id = await routines.create({
+      name: "slow to set up",
+      trigger: { type: "manual" },
+      actionName: "noop",
+      args: {},
+    });
+
+    let outcome: Promise<{ runId: string; status: string }> = Promise.resolve({
+      runId: "",
+      status: "",
+    });
+    const runId = await new Promise<string>((resolve) => {
+      outcome = engine.runNow(id, {}, resolve);
+    });
+    // Let the fire reach the action engine, whose setup is still held.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(await engine.cancelRun(id)).toEqual({ stopped: true, killedLiveProcess: false });
+    setUp();
+
+    expect(await outcome).toMatchObject({ runId, status: "cancelled" });
+    expect(actionStarted).toBe(false);
+    expect((await runs.findById(runId))?.status).toBe("cancelled");
+  });
 });
 
 describe("RoutineEngine worker admission", () => {
@@ -263,57 +425,9 @@ describe("RoutineEngine worker admission", () => {
       "noop",
       expect.anything(),
       expect.objectContaining({ whenWorkersBusy: "queue" }),
-    );
-  });
-});
-
-describe("RoutineEngine fire audience", () => {
-  let testDb: TestDb;
-  beforeEach(() => {
-    testDb = createTestDb();
-  });
-  afterEach(() => testDb.close());
-
-  it("fires with the audience of the routine's chat, and shared for a routine of no chat", async () => {
-    const routines = new RoutinesRepository(testDb.db, async (chatId) =>
-      chatId === "guardian-chat" ? "private" : "shared",
-    );
-    const run = rs.fn(async () => ({ status: "ok", data: null }));
-    const engine = new RoutineEngine(
-      routines,
-      new RoutineRunsRepository(testDb.db),
-      { run } as unknown as ActionEngine,
-      0,
-      systemClock,
-    );
-    const inChat = await routines.create({
-      name: "steps",
-      trigger: { type: "manual" },
-      actionName: "core:personal_data_query",
-      args: { source: "apple_health", type: "stepCount" },
-      madeIn: "guardian-chat",
-    });
-    const nowhere = await routines.create({
-      name: "noop",
-      trigger: { type: "manual" },
-      actionName: "noop",
-      args: {},
-    });
-
-    await engine.runNow(inChat);
-    await engine.runNow(nowhere);
-
-    expect(run).toHaveBeenNthCalledWith(
-      1,
-      "core:personal_data_query",
-      expect.anything(),
-      expect.objectContaining({ audience: "private" }),
-    );
-    expect(run).toHaveBeenNthCalledWith(
-      2,
-      "noop",
-      expect.anything(),
-      expect.objectContaining({ audience: "shared" }),
+      undefined,
+      undefined,
+      expect.any(Function),
     );
   });
 });

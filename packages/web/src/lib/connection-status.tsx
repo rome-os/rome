@@ -7,7 +7,7 @@
  *
  * Four labels, each meaning something different to the guardian
  * ("Disconnected" is banned vocabulary). Working and Broken are the
- * connection's own states (docs/domains/connections.md):
+ * connection's own states (docs/design/connections.md):
  *   Working       → the platform accepts Rome's access.
  *   Broken        → the platform stopped accepting it. The account and its
  *                   agent stay until the guardian gives access again.

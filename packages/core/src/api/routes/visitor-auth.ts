@@ -14,6 +14,7 @@ import { isValidAppId } from "../../apps/packaging/app-id.js";
 import { getInstanceOrigin, getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
 import { createLogger } from "../../logger.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
+import { logStepFailure, memberContext, memberSignedIn } from "../../access/application/members.js";
 import type { ApiDeps } from "../deps.js";
 
 const log = createLogger("api:visitor-auth");
@@ -228,8 +229,9 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
     }
 
     // Any visitor may also be on the dashboard list, so every sign-in keeps
-    // the profile. Chat shows it beside their messages, and a failed write
-    // costs only that, so it never fails the sign-in.
+    // the profile. Chat shows it beside their messages, and it names a member's
+    // messages on a platform as theirs. A failed write never fails the sign-in,
+    // and the next one writes it again.
     await visitorProfiles.record(accountId, { email, avatarUrl }).catch((err: unknown) => {
       log.warn("visitor profile write failed", {
         error: err instanceof Error ? err.message : String(err),
@@ -248,6 +250,11 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
         return false;
       });
     if (newAccount) deps.visitorAllowListSync.requestResend();
+    // The person behind the email, the guardian or a member, takes the avatar;
+    // a visitor off the dashboard list stays without a person.
+    await memberSignedIn(memberContext(deps.db), { email, avatarUrl }).catch(
+      logStepFailure("visitor sign-in not recorded on their member"),
+    );
     return { ok: true, accountId, email, avatarUrl, favorViewerToken };
   }
 
@@ -259,7 +266,7 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
 
     let pendingEntry: PendingVisitorLoginDraft;
     if (scope === "dashboard") {
-      if (!deps.dashboardAccessState.hasCloudEmailAccess()) {
+      if (!deps.dashboardAccessState.hasSignInEmails()) {
         return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
       }
       pendingEntry = {
@@ -364,7 +371,7 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
   // for it, and brings the code back to `/auth/visitor/native/complete`.
   app.post("/auth/visitor/native/start", (c) => {
     c.header("Cache-Control", "no-store");
-    if (!deps.dashboardAccessState.hasCloudEmailAccess()) {
+    if (!deps.dashboardAccessState.hasSignInEmails()) {
       return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
     }
     const attempt = registerVisitorAttempt({ scope: "dashboard", next: "/" }, "native");

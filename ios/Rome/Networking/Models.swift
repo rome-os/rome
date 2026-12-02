@@ -21,6 +21,34 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     var lastTurnFailed: Bool?
     var awaitingGuardian: Bool?
     var largeModelSelection: String?
+    /// When its owner pinned it; a topic chat only. Nil when not pinned.
+    var pinnedAt: String?
+    /// Whether it follows the default provider; absent from an older server.
+    var followsDefault: Bool?
+    /// The model it is pinned to while it does not follow the default.
+    var pinnedModel: PinnedModel?
+
+    /// What a chat that does not follow the default is pinned to, and who
+    /// pinned it (docs/domains/agents.md#pinned-chat).
+    struct PinnedModel: Codable, Hashable, Sendable {
+        /// `owner` (a pick in the model menu) or `kept` (a card's switch, or a
+        /// change of the default that left the chat where it was).
+        var by: String
+        var providerId: String
+        var selection: String?
+        var model: String?
+    }
+
+    /// The agent that answers a Concierge chat, a topic chat's included.
+    static let conciergeAgent = "core:concierge"
+    /// What a task chat is started by.
+    static let taskChatTrigger = "concierge"
+
+    /// An archived Concierge topic chat, as the web's chat list tells one:
+    /// the Concierge's agent, and not a task chat.
+    var isArchivedTopicChat: Bool {
+        archivedAt != nil && agentName == Self.conciergeAgent && triggerKind != Self.taskChatTrigger && id != conciergeChatID
+    }
 }
 
 /// One stored message. `content` is a JSON array of parts, or plain text on old rows.
@@ -32,17 +60,6 @@ struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     var content: String
     var createdAt: String
     var traceSummary: TraceSummary?
-    /// The root of the chat thread this one is in: the first message of its
-    /// reply chain, which is the message itself when it replies to nothing.
-    /// Nil on an instance without chat threads.
-    var chatThreadId: String? = nil
-    /// The instance sent `chatThreadId`, null included: it has chat threads.
-    /// An older instance leaves the field out.
-    var knowsThreads = false
-    /// The thread's name when a task's start message is in it: the newest
-    /// such task's title. A thread no task started in has none here: the app
-    /// names it from its root's text.
-    var chatThreadTitle: String? = nil
     /// Who said a guardian-side message, when it was not simply the guardian.
     var sender: MessageSender? = nil
     /// Where a guardian message stands with the agent: `failed` and `unknown`
@@ -54,13 +71,7 @@ struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     /// Rome's status on a guardian message of its Chat: `working` or `failed`.
     /// It shows over the reaction. Nil when it has none, and from older instances.
     var status: String? = nil
-    /// Whether the chat's owner has seen the message
-    /// (docs/domains/chats.md#chat-thread). Nil from an instance before read
-    /// marks, and then every message reads as seen.
-    var read: Bool? = nil
-
-    /// The owner has seen it, or the instance keeps no mark.
-    var isRead: Bool { read != false }
+    var chatThreadId: String? = nil
 
     var date: Date { RomeDate.parse(createdAt) ?? .distantPast }
 
@@ -76,7 +87,7 @@ struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, sessionId, turnId, role, content, createdAt, traceSummary, chatThreadId, chatThreadTitle, sender, inputState, reaction, status, read
+        case id, sessionId, turnId, role, content, createdAt, traceSummary, sender, inputState, reaction, status, chatThreadId
     }
 }
 
@@ -106,19 +117,14 @@ extension ChatMessage {
         content = try container.decode(String.self, forKey: .content)
         createdAt = try container.decode(String.self, forKey: .createdAt)
         traceSummary = try container.decodeIfPresent(TraceSummary.self, forKey: .traceSummary)
-        chatThreadId = try container.decodeIfPresent(String.self, forKey: .chatThreadId)
-        knowsThreads = container.contains(.chatThreadId)
-        chatThreadTitle = try container.decodeIfPresent(String.self, forKey: .chatThreadTitle)
         // An unknown shape never costs the message itself.
         sender = try? container.decodeIfPresent(MessageSender.self, forKey: .sender)
         inputState = (try? container.decodeIfPresent(String.self, forKey: .inputState)) ?? nil
         reaction = (try? container.decodeIfPresent(String.self, forKey: .reaction)) ?? nil
         status = (try? container.decodeIfPresent(String.self, forKey: .status)) ?? nil
-        read = (try? container.decodeIfPresent(Bool.self, forKey: .read)) ?? nil
+        chatThreadId = try container.decodeIfPresent(String.self, forKey: .chatThreadId)
     }
 
-    /// Writes `chatThreadId` as null when the instance sent it as null, so a
-    /// kept copy reads back the same.
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
@@ -128,50 +134,22 @@ extension ChatMessage {
         try container.encode(content, forKey: .content)
         try container.encode(createdAt, forKey: .createdAt)
         try container.encodeIfPresent(traceSummary, forKey: .traceSummary)
-        if knowsThreads { try container.encode(chatThreadId, forKey: .chatThreadId) }
-        try container.encodeIfPresent(chatThreadTitle, forKey: .chatThreadTitle)
         try container.encodeIfPresent(sender, forKey: .sender)
         try container.encodeIfPresent(inputState, forKey: .inputState)
         try container.encodeIfPresent(reaction, forKey: .reaction)
         try container.encodeIfPresent(status, forKey: .status)
-        try container.encodeIfPresent(read, forKey: .read)
+        try container.encodeIfPresent(chatThreadId, forKey: .chatThreadId)
     }
-
-    /// The root of the thread it is in: its own id when it is the root.
-    var threadRoot: String { chatThreadId ?? id }
 }
 
-/// What a message the guardian sends replies to: the quoted message, and
-/// the root of the thread view it was sent from, if one was open. The
-/// instance replies to the message named, so the message is in that thread
-/// (docs/domains/chats.md#chat-thread). A send from a thread view names the
-/// thread's last message with text (`TranscriptStore.wireTarget`); only a
-/// thread with none loaded sends the root alone, which the instance resolves.
-struct ThreadTarget: Codable, Hashable, Sendable {
+/// What a message the guardian sends replies to: the message the Reply button
+/// quoted (docs/domains/chats.md#chat-thread). The instance stores the quote
+/// with the message and draws it.
+struct ReplyTarget: Codable, Hashable, Sendable {
     /// The message replied to, quoted in the reply bar.
     let messageId: String
-    let instanceKnowsThreads: Bool
-    /// Written by a build where Reply quoted; absent from drafts written
-    /// when Reply opened the thread view.
-    var quote: Bool? = nil
-    /// The root of the thread view the reply was sent from.
-    var thread: String? = nil
-    /// Aimed at the thread only: opened from its label, with no message
-    /// replied to, so there is no reply bar and the send names no message.
-    var bare: Bool? = nil
 
-    var isQuote: Bool { quote == true }
-
-    /// The message whose thread view the reply was written in: the thread's
-    /// root. A draft from before quotes was always written in one, at `messageId`.
-    var threadMessage: String? { isQuote ? thread : messageId }
-
-    var body: [String: JSONValue] {
-        var body: [String: JSONValue] = [:]
-        if bare != true { body["replyToMessageId"] = .string(messageId) }
-        if let thread { body["chatThread"] = .string(thread) }
-        return body
-    }
+    var body: [String: JSONValue] { ["replyToMessageId": .string(messageId)] }
 }
 
 struct TraceSummary: Codable, Hashable, Sendable {
@@ -260,110 +238,17 @@ struct BuildInfo: Codable, Hashable, Sendable {
     var sha: String?
 }
 
+/// A window of one chain, in server order. The anchor stays the same while paging.
+struct ThreadPage: Codable, Sendable {
+    var messages: [ChatMessage]
+    var hasOlder: Bool
+    var hasNewer: Bool
+}
+
 /// `GET /chat/sessions/:id/messages?limit=&before=`.
 struct MessagePage: Codable, Sendable {
     var messages: [ChatMessage]
     var nextCursor: String?
-    /// Set when the instance answered by main-line messages (`type=concierge`):
-    /// what the page says of the threads. Nil for a turn page, which an
-    /// instance before it answers whatever is asked.
-    var concierge: ConciergeAnswer? = nil
-
-    private enum CodingKeys: String, CodingKey { case messages, nextCursor }
-}
-
-/// What the newest reply of a thread and its counts say, as the instance
-/// sums them (docs/domains/chats.md#chat-thread): the stack under a root reads
-/// them, and the pills do. The replies themselves are not held.
-struct ThreadSummary: Hashable, Sendable {
-    /// Replies the stack counts: a user or assistant message no automation said.
-    var replyCount: Int
-    /// Counted replies the owner did not say and has not seen.
-    var unreadCount: Int
-    /// The newest reply that counts; for a thread that waits outside the page, its newest unread one.
-    var latest: ChatMessage
-    /// When the newest unread reply was said, in seconds; 0 when none waits. Orders the pills.
-    var unreadAt: Double
-}
-
-/// A page by main-line messages (`GET /chat/sessions/:id/messages?type=concierge`).
-struct ConciergeAnswer: Hashable, Sendable {
-    /// The main line and the newest reply of each thread (every reply, for one
-    /// thread read by itself), in the order the page lists them.
-    var body: [ChatMessage]
-    /// When the oldest main-line message of the page was said.
-    var oldestAt: Date?
-    /// What the page says of each thread with replies, by root: the main
-    /// line's, and the ones that wait outside it.
-    var summaries: [String: ThreadSummary]
-    /// The name of each thread that waits with a root not on the page, by root.
-    var titles: [String: String]
-    /// For one thread read by itself: its root.
-    var root: String?
-}
-
-/// The wire shape of a Concierge page. Every field the instance may leave
-/// out is optional, so a newer instance that adds fields never breaks it.
-struct ConciergeWirePage: Decodable, Sendable {
-    struct Entry: Decodable, Sendable {
-        struct Thread: Decodable, Sendable {
-            var replyCount: Int?
-            var unreadCount: Int?
-            var latestReply: ChatMessage?
-            /// Only in an answer for one thread.
-            var replies: [ChatMessage]?
-        }
-        var message: ChatMessage
-        var thread: Thread?
-    }
-
-    struct Outside: Decodable, Sendable {
-        var root: String
-        var title: String?
-        var replyCount: Int?
-        var unreadCount: Int?
-        var latestUnread: ChatMessage
-    }
-
-    var mainLine: [Entry]
-    var outside: [Outside]?
-    var traces: [ChatMessage]?
-    var nextCursor: String?
-
-    /// The messages the store keeps and what the page says of its threads.
-    func page(thread: Bool = false) -> MessagePage {
-        var body: [ChatMessage] = []
-        var summaries: [String: ThreadSummary] = [:]
-        for entry in mainLine {
-            body.append(entry.message)
-            guard let thread = entry.thread, let latest = thread.latestReply ?? thread.replies?.last else { continue }
-            body.append(contentsOf: thread.replies ?? [latest])
-            let unread = thread.unreadCount ?? 0
-            summaries[entry.message.id] = ThreadSummary(
-                replyCount: thread.replyCount ?? 0, unreadCount: unread, latest: latest,
-                unreadAt: unread > 0 ? latest.date.timeIntervalSince1970 : 0
-            )
-        }
-        var titles: [String: String] = [:]
-        var rest: [ChatMessage] = []
-        for entry in outside ?? [] {
-            let unread = entry.unreadCount ?? 0
-            summaries[entry.root] = ThreadSummary(
-                replyCount: entry.replyCount ?? 0, unreadCount: unread, latest: entry.latestUnread,
-                unreadAt: entry.latestUnread.date.timeIntervalSince1970
-            )
-            if let title = entry.title, !title.isEmpty { titles[entry.root] = title }
-            rest.append(entry.latestUnread)
-        }
-        // A message stands once, whichever list holds it.
-        var seen = Set<String>()
-        let messages = (body + rest + (traces ?? [])).filter { seen.insert($0.id).inserted }
-        let answer = ConciergeAnswer(
-            body: body, oldestAt: mainLine.map(\.message.date).min(), summaries: summaries, titles: titles,
-            root: thread ? mainLine.first?.message.id : nil
-        )
-        return MessagePage(messages: messages, nextCursor: nextCursor, concierge: answer)
-    }
 }
 
 /// `GET /concierge/session`.
@@ -462,18 +347,23 @@ struct ConciergeChatWork: Codable, Hashable, Sendable {
 
     var follows: [Follow]
     var openTasks: [OpenTask]
+    /// While the chat is archived: the follows its archive moved to the main
+    /// chat that are still there, which a restore can move back.
+    var movedFollows: [Follow]
 
-    private enum CodingKeys: String, CodingKey { case follows, openTasks }
+    private enum CodingKeys: String, CodingKey { case follows, openTasks, movedFollows }
 
-    init(follows: [Follow] = [], openTasks: [OpenTask] = []) {
+    init(follows: [Follow] = [], openTasks: [OpenTask] = [], movedFollows: [Follow] = []) {
         self.follows = follows
         self.openTasks = openTasks
+        self.movedFollows = movedFollows
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         follows = try container.decodeIfPresent([Follow].self, forKey: .follows) ?? []
         openTasks = try container.decodeIfPresent([OpenTask].self, forKey: .openTasks) ?? []
+        movedFollows = try container.decodeIfPresent([Follow].self, forKey: .movedFollows) ?? []
     }
 
     var isEmpty: Bool { follows.isEmpty && openTasks.isEmpty }
@@ -781,24 +671,165 @@ enum ApprovalStatus: String, Sendable {
 
 /// `GET /ai-tools/status`: the two subscriptions Rome can run on.
 struct AIToolsStatus: Codable, Sendable {
-    struct Window: Codable, Sendable {
+    struct Window: Codable, Sendable, Equatable {
         var usedPercent: Double?
         var resetsAt: String?
     }
 
-    struct Usage: Codable, Sendable {
+    struct Usage: Codable, Sendable, Equatable {
         var fiveHour: Window?
         var sevenDay: Window?
     }
 
-    struct Provider: Codable, Sendable {
+    struct Provider: Codable, Sendable, Equatable {
         var loggedIn: Bool?
         var usage: Usage?
         var quotaExhausted: Bool?
+        /// The login expired or was revoked: logging in again fixes it.
+        var needsReauth: Bool?
+        /// When the usage limit ends, while `quotaExhausted`.
+        var quotaExhaustedUntil: String?
+        /// How Claude is let in: `stored-compatible` and `environment` are API
+        /// keys, which have no usage windows and no logout here.
+        var authMethod: String?
+
+        var usesAPIKey: Bool { authMethod == "stored-compatible" || authMethod == "environment" }
+    }
+
+    /// A ChatGPT device-code login in progress (`codexDeviceLogin`).
+    struct DeviceLogin: Codable, Sendable, Equatable {
+        var running: Bool?
+        var userCode: String?
+        var verificationUrl: String?
+        /// Why the last login did not complete: expired or declined.
+        var lastError: String?
+    }
+
+    /// `defaultProvider`: the provider chats that follow the default run on.
+    /// Absent from a server before the default existed.
+    struct DefaultState: Codable, Sendable, Equatable {
+        struct SignedIn: Codable, Sendable, Equatable {
+            var anthropic: Bool?
+            var openai: Bool?
+            var romeCredits: Bool?
+
+            enum CodingKeys: String, CodingKey {
+                case anthropic, openai
+                case romeCredits = "rome_credits"
+            }
+        }
+
+        /// `anthropic`, `openai` or `rome_credits`; nil while none is set.
+        var provider: DefaultModelProvider?
+        var signedIn: SignedIn?
+        /// Whether Rome credits could run chats once no AI account is logged in.
+        var romeCreditsUsable: Bool?
+        /// How many chats follow the default, so a change of it would move them.
+        var followingChats: Int?
     }
 
     var claude: Provider?
     var codex: Provider?
+    var codexDeviceLogin: DeviceLogin?
+    var defaultProvider: DefaultState?
+
+    func provider(_ provider: DefaultModelProvider) -> Provider? {
+        switch provider {
+        case .anthropic: return claude
+        case .openai: return codex
+        case .romeCredits, .unknown: return nil
+        }
+    }
+}
+
+/// A provider chats can run on, as the server names it
+/// (docs/domains/agents.md#default-provider). A name this build does not know
+/// decodes as `.unknown`, so a newer server keeps decoding.
+enum DefaultModelProvider: Hashable, Sendable, Codable, Identifiable {
+    case anthropic, openai, romeCredits, unknown(String)
+
+    init(wire: String) {
+        switch wire {
+        case "anthropic": self = .anthropic
+        case "openai": self = .openai
+        case "rome_credits": self = .romeCredits
+        default: self = .unknown(wire)
+        }
+    }
+
+    var wire: String {
+        switch self {
+        case .anthropic: return "anthropic"
+        case .openai: return "openai"
+        case .romeCredits: return "rome_credits"
+        case .unknown(let wire): return wire
+        }
+    }
+
+    var id: String { wire }
+
+    /// The name the guardian reads, as the web names it.
+    var name: String {
+        switch self {
+        case .anthropic: return "Claude"
+        case .openai: return "ChatGPT"
+        case .romeCredits: return String(localized: "Rome credits")
+        case .unknown(let wire): return wire
+        }
+    }
+
+    /// The account a guardian logs in to, for the two that have one.
+    var account: AIAccount? {
+        switch self {
+        case .anthropic: return .claude
+        case .openai: return .chatgpt
+        default: return nil
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        self.init(wire: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wire)
+    }
+}
+
+/// One of the two AI accounts the guardian logs in to from the phone.
+enum AIAccount: String, Hashable, Sendable, Identifiable, CaseIterable {
+    case chatgpt, claude
+
+    var id: String { rawValue }
+    var provider: DefaultModelProvider { self == .chatgpt ? .openai : .anthropic }
+    var name: String { provider.name }
+    /// The path segment of its logout route (`/ai-tools/<segment>/logout`).
+    var routeSegment: String { self == .chatgpt ? "codex" : "claude" }
+}
+
+/// `POST /ai-tools/codex/device-login/start`: the code to enter and where.
+struct DeviceLoginCode: Codable, Sendable, Equatable {
+    var userCode: String?
+    var verificationUrl: String?
+}
+
+/// `GET /ai-tools/rome-credits`: the account's Rome credits, in microdollars
+/// as decimal strings. `credits` is null when the instance has none.
+struct RomeCreditsResponse: Codable, Sendable {
+    struct Credits: Codable, Sendable, Equatable {
+        var availableMicros: String?
+        var balanceMicros: String?
+        var grantedMicros: String?
+        var enabled: Bool?
+
+        /// What is left, in dollars; nil when the server does not say.
+        var availableDollars: Double? {
+            (availableMicros ?? balanceMicros).flatMap(Double.init).map { $0 / 1_000_000 }
+        }
+    }
+
+    var credits: Credits?
 }
 
 // MARK: - Apps
@@ -938,14 +969,17 @@ struct AccountIdentity: Equatable, Sendable {
 }
 
 /// A read-only public link to some turns of a chat: one row of
-/// `GET /chat/sessions/:id/shares`, or the answer of
-/// `POST /chat/sessions/:id/share`. `url` is a path on the instance,
-/// `/share/<token>`.
+/// `GET /chat/shares`, or the answer of `POST /chat/sessions/:id/share`.
+/// `url` is a path on the instance, `/share/<token>`.
 struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
     let id: String
     var url: String
     var title: String?
     var createdAt: String?
+    /// The chat the link was made from, and its name now (the main Chat's
+    /// is "Chat"); only in `GET /chat/shares`.
+    var chatId: String? = nil
+    var chatName: String? = nil
 
     var date: Date? { createdAt.flatMap(RomeDate.parse) }
 }

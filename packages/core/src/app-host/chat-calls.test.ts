@@ -4,7 +4,7 @@ import { createChannelsService } from "./accounts-service.js";
 import { conciergeChatGuard } from "../concierge/automated-input.js";
 import { createTestDb } from "../test/db.js";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
-import { refuseAnotherOwnersChat, webchatChannel } from "../webchat/dashboard-account.js";
+import { webchatChannel } from "../webchat/dashboard-account.js";
 import { isConciergeChat, TASK_CHAT_TRIGGER_KIND } from "../webchat/privacy.js";
 
 function makeCalls(overrides: Partial<ChatWorkerCallsDeps> = {}) {
@@ -91,7 +91,6 @@ describe("channels.send into a Concierge chat", () => {
       agentNames: {} as never,
       intoConciergeChat: conciergeChatGuard({
         isConciergeChat: async (chatId) => isConciergeChat(await repo.getSession(chatId)),
-        refuseAnotherOwnersChat: (chatId) => refuseAnotherOwnersChat(repo, chatId),
         senderOf: async (agentName) => ({
           sourceType: agentName ? "agent" : null,
           name: agentName === "core:main" ? "Milo" : null,
@@ -117,7 +116,7 @@ describe("channels.send into a Concierge chat", () => {
     return { testDb, repo, runSystemTurn, send, calls };
   };
 
-  it("refuses a send into another owner's Concierge chat, as the chat refuses any send", async () => {
+  it("wakes the Concierge with a send from anyone's turn", async () => {
     const { testDb, repo, runSystemTurn, calls } = await setup();
     const sendAs = (callerActionContext: Record<string, unknown>) =>
       calls["channels.send"](
@@ -125,21 +124,14 @@ describe("channels.send into a Concierge chat", () => {
         { callerActionContext },
       );
     try {
-      // A visitor's agent, and an app action no person ran from a common chat.
-      await expect(
-        sendAs({
-          actor: { kind: "visitor", userId: "v1", via: "cookie" },
-          channelContext: { channel: "webchat", threadId: "plain" },
-          agentName: "core:main",
-        }),
-      ).rejects.toThrow("No dashboard chat concierge");
-      await expect(
-        sendAs({
-          channelContext: { channel: "webchat", threadId: "plain" },
-          agentName: "core:main",
-        }),
-      ).rejects.toThrow("No dashboard chat concierge");
-      expect(runSystemTurn).not.toHaveBeenCalled();
+      // A member's agent, and an app action no person ran from a common chat.
+      const context = {
+        channelContext: { channel: "webchat", threadId: "plain" },
+        agentName: "core:main",
+      };
+      await sendAs({ ...context, actor: { kind: "visitor", userId: "v1", via: "cookie" } });
+      await sendAs(context);
+      expect(runSystemTurn).toHaveBeenCalledTimes(2);
       expect(await repo.getMessages("concierge")).toEqual([]);
     } finally {
       testDb.close();
@@ -210,5 +202,76 @@ describe("channels.send into a Concierge chat", () => {
     } finally {
       testDb.close();
     }
+  });
+});
+
+describe("channels.query", () => {
+  it("reads any chat from any turn, such as a member's in a group", async () => {
+    const query = rs.fn(async () => []);
+    const calls = makeCalls({
+      channelsService: { list: rs.fn(), send: rs.fn(), query } as never,
+    });
+    const turn = {
+      callerActionContext: {
+        actor: { kind: "visitor", accountId: "member", email: "m@example.test" },
+        channelContext: { channel: "telegram", threadId: "chat-a", threadType: "group" as const },
+      },
+    } as never;
+
+    await calls["channels.query"]({ channel: "telegram", chatId: "chat-b" }, turn);
+    await calls["channels.query"]({ channel: "whatsapp", chatId: "chat-a" }, turn);
+    await calls["channels.query"]({ channel: "telegram" }, turn);
+
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenCalledWith("telegram", { chatId: "chat-b" });
+  });
+});
+
+describe("channels.chats", () => {
+  const turnIn = {
+    callerActionContext: {
+      channelContext: { channel: "slack_app", threadId: "C1", threadType: "group" as const },
+    },
+  };
+
+  it("lists an account's chats from a turn in a group", async () => {
+    const chats = rs.fn(async () => ({ chats: [] }));
+    const calls = makeCalls({
+      channelsService: {
+        list: rs.fn(async () => []),
+        send: rs.fn(),
+        query: rs.fn(),
+        chats,
+      } as never,
+    });
+
+    await calls["channels.chats"]({ channel: "slack_app", query: "news", limit: 5 }, turnIn);
+
+    expect(chats).toHaveBeenCalledTimes(1);
+    expect(chats).toHaveBeenCalledWith("slack_app", { query: "news", limit: 5 });
+  });
+
+  it("passes on a request for threads and archived threads", async () => {
+    const chats = rs.fn(async () => ({ chats: [] }));
+    const calls = makeCalls({
+      channelsService: { list: rs.fn(), send: rs.fn(), query: rs.fn(), chats } as never,
+    });
+
+    await calls["channels.chats"](
+      { channel: "discord", includeThreads: true, includeArchivedThreads: true },
+      turnIn,
+    );
+
+    expect(chats).toHaveBeenCalledWith("discord", {
+      includeThreads: true,
+      includeArchivedThreads: true,
+    });
+  });
+
+  it("refuses on a host whose service lists no chats", async () => {
+    const calls = makeCalls();
+    await expect(calls["channels.chats"]({ channel: "slack_app" }, {})).rejects.toThrow(
+      "This Rome lists no chats",
+    );
   });
 });

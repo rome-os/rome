@@ -8,11 +8,15 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { SetupRenderer, type SetupRenderProps } from "@/components/setup/setup-renderer";
+import i18n from "@/i18n";
 import type { SetupState } from "@/lib/setup-api";
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   delete window.rome;
+  if (i18n.language !== "en") {
+    await i18n.changeLanguage("en");
+  }
 });
 
 /** What `isElectronShell` reads: the desktop preload's bridge, absent in a browser. */
@@ -41,6 +45,29 @@ function renderState(state: SetupState, over: Partial<SetupRenderProps> = {}) {
 }
 
 describe("SetupRenderer standard renderers", () => {
+  it("awaiting-redirect hands the sign-in to the system browser in the desktop app", () => {
+    asDesktopApp();
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    renderState({ status: "awaiting-redirect", url: "https://slack.test/oauth/v2/authorize" });
+    const link = screen.getByTestId("setup-redirect").querySelector("a") as HTMLAnchorElement;
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+    expect(open).toHaveBeenCalledWith("https://slack.test/oauth/v2/authorize");
+    expect(event.defaultPrevented).toBe(true);
+    open.mockRestore();
+  });
+
+  it("awaiting-redirect navigates the same window in a browser", () => {
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    renderState({ status: "awaiting-redirect", url: "https://slack.test/oauth/v2/authorize" });
+    const link = screen.getByTestId("setup-redirect").querySelector("a") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe("https://slack.test/oauth/v2/authorize");
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
   it("awaiting-input renders the form and submits typed answers", () => {
     const onSubmit = rs.fn();
     renderState(
@@ -121,16 +148,16 @@ describe("SetupRenderer standard renderers", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
-  it("presenting renders a QR payload as an image (WeChat/WhatsApp QR grant)", () => {
+  it("presenting renders a QR payload as an image (WhatsApp QR grant)", () => {
     renderState({
       status: "presenting",
       view: {
-        title: "Scan with WeChat",
+        title: "Scan with WhatsApp",
         qr: "data:image/png;base64,abc",
-        links: [{ label: "Open QR link", url: "https://weixin.qq.com/x" }],
+        links: [{ label: "Open QR link", url: "https://wa.me/qr/x" }],
       },
     });
-    const img = screen.getByAltText("Scan with WeChat") as HTMLImageElement;
+    const img = screen.getByAltText("Scan with WhatsApp") as HTMLImageElement;
     expect(img.src).toBe("data:image/png;base64,abc");
     expect(screen.getByRole("link", { name: "Open QR link" })).toBeTruthy();
   });
@@ -212,5 +239,155 @@ describe("setup view links", () => {
     for (const name of ["Open Rome's browser", "Open @BotFather"]) {
       expect(screen.getByRole("link", { name }).getAttribute("target")).toBe("_blank");
     }
+  });
+});
+
+describe("setup form option labels and i18n", () => {
+  it("renders labeled select options and submits the underlying value", async () => {
+    const onSubmit = rs.fn();
+    const user = userEvent.setup();
+    renderState(
+      {
+        status: "awaiting-input",
+        form: {
+          fields: [
+            {
+              name: "domain",
+              label: "Domain",
+              secret: false,
+              options: [
+                { value: "feishu", label: "Feishu (China · feishu.cn)" },
+                { value: "lark", label: "Lark (Global · larksuite.com)" },
+              ],
+            },
+          ],
+        },
+      },
+      { onSubmit },
+    );
+
+    await user.click(screen.getByLabelText("Domain"));
+    await user.click(
+      within(await screen.findByRole("listbox")).getByRole("option", {
+        name: "Lark (Global · larksuite.com)",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onSubmit).toHaveBeenCalledWith({ domain: "lark" });
+  });
+
+  it("localizes Feishu mode form and views in zh-CN while submitting raw option values", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const onSubmit = rs.fn();
+    const user = userEvent.setup();
+    renderState(
+      {
+        status: "awaiting-input",
+        form: {
+          id: "feishu.mode",
+          fields: [
+            {
+              name: "mode",
+              label: "Setup method",
+              description: "English fallback description",
+              secret: false,
+              options: [
+                { value: "agent-ready", label: "Agent-ready (scan QR code)" },
+                { value: "manual", label: "Manual (App ID & App Secret)" },
+              ],
+            },
+            {
+              name: "domain",
+              label: "Domain",
+              secret: false,
+              options: [
+                { value: "feishu", label: "Feishu (China · feishu.cn)" },
+                { value: "lark", label: "Lark (Global · larksuite.com)" },
+              ],
+            },
+          ],
+        },
+      },
+      { onSubmit },
+    );
+
+    const modeSelect = screen.getByLabelText("连接方式");
+    const modeDescription = screen.getByText(/选择连接方式：自动创建会通过扫码在你的飞书/);
+    const domainSelect = screen.getByLabelText("服务区域");
+    expect(
+      modeSelect.compareDocumentPosition(modeDescription) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      modeDescription.compareDocumentPosition(domainSelect) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await user.click(modeSelect);
+    await user.click(
+      within(await screen.findByRole("listbox")).getByRole("option", {
+        name: "自动创建（扫码创建应用）",
+      }),
+    );
+    await user.click(domainSelect);
+    await user.click(
+      within(await screen.findByRole("listbox")).getByRole("option", {
+        name: "飞书（中国大陆 · feishu.cn）",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "继续" }));
+    expect(onSubmit).toHaveBeenCalledWith({ mode: "agent-ready", domain: "feishu" });
+  });
+
+  it("renders presenting cancel button with outline variant and muted secondary text", () => {
+    renderState({
+      status: "presenting",
+      view: {
+        id: "feishu.preparing",
+        title: "Creating the agent app",
+        body: [{ id: "preparing", text: "Preparing the app-creation QR code…" }],
+        progress: true,
+      },
+    });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel.getAttribute("data-variant")).toBe("outline");
+    expect(cancel.className).toContain("text-muted-foreground");
+  });
+
+  it("localizes parameterized setup views in zh-CN", async () => {
+    await i18n.changeLanguage("zh-CN");
+    renderState({
+      status: "done",
+      grant: {
+        summary: {
+          id: "feishu.connected",
+          params: { appId: "cli_123" },
+          title: "Feishu connected",
+          body: [{ id: "ready", text: "App cli_123 is live." }],
+        },
+      },
+    });
+
+    expect(screen.getByText("飞书已连接")).toBeTruthy();
+    expect(screen.getByText(/应用 cli_123 已就绪/)).toBeTruthy();
+  });
+
+  it("resolves named view body keys independent of position and formats ISO expiresAt", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const expiresAt = "2026-11-27T18:00:00.000Z";
+    const expectedTime = new Intl.DateTimeFormat("zh-CN", { timeStyle: "short" }).format(
+      new Date(expiresAt),
+    );
+    renderState({
+      status: "presenting",
+      view: {
+        id: "feishu.qr",
+        params: { expiresAt },
+        title: "Scan to create the agent app",
+        // Put `expires` first without `scan` to prove lookup is keyed by `id`, not array index.
+        body: [{ id: "expires", text: `The QR code expires at ${expiresAt}.` }],
+      },
+    });
+
+    expect(screen.getByText(`二维码将于 ${expectedTime} 过期。`)).toBeTruthy();
+    expect(screen.queryByText(new RegExp(expiresAt))).toBeNull();
   });
 });

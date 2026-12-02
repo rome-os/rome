@@ -1,10 +1,10 @@
 // `/api/device-connections`: where a device reports what it lets Agents reach
 // live, and where the web and the phone read it. Contract:
-// docs/domains/connections.md#device-connection.
+// docs/design/connections.md.
 
 import { Hono } from "hono";
-import { resolveGuardianSession } from "../../access/guardian-session.js";
-import type { DrizzleDb } from "../../db/index.js";
+import { enteredPerson } from "../../access/require-entry.js";
+import { bySignedInSession } from "../../access/team.js";
 import { readCappedBody } from "../../lib/read-capped-body.js";
 import { createLogger } from "../../logger.js";
 import { deviceReportSchema, MAX_REPORT_BYTES } from "../../connections/device/report.js";
@@ -13,22 +13,24 @@ import type { DeviceConnectionsRepository } from "../../connections/device/repos
 const log = createLogger("device-connections");
 
 export interface DeviceConnectionRoutesDeps {
-  db: DrizzleDb;
   deviceConnections: DeviceConnectionsRepository;
   now?: () => number;
-  /** Who the request is. Default: the guardian session resolved from the request. */
-  guardianSession?: typeof resolveGuardianSession;
 }
 
 export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
   const app = new Hono();
   const now = deps.now ?? Date.now;
 
-  // Only the guardian's own signed-in session, as for personal data: a
-  // loopback caller, which an agent's shell is, does not count here.
+  // As for personal data: only the guardian reports a device, because agents
+  // reach every listed device as the guardian's. A loopback caller, which an
+  // agent's shell is, neither reads the list nor reports here.
   app.use("/device-connections", async (c, next) => {
-    const session = await (deps.guardianSession ?? resolveGuardianSession)(c, deps.db);
-    if (!session || session.via !== "cookie") {
+    const actor = enteredPerson(c);
+    if (!bySignedInSession(actor)) {
+      return c.json({ error: "Guardian session required" }, 403);
+    }
+    const reads = c.req.method === "GET" || c.req.method === "HEAD";
+    if (!reads && actor.kind !== "guardian") {
       return c.json({ error: "Guardian session required" }, 403);
     }
     c.header("Cache-Control", "no-store");

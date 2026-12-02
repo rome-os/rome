@@ -58,17 +58,16 @@ const BULLET_KEYS: Record<string, string[]> = {
   "telegram.bot": ["reply", "start"],
   "telegram.session": ["send", "read", "notice"],
   "whatsapp.bot": ["reply", "start"],
-  "wechat.bot": ["reply", "start"],
-  "wechat.session": ["read", "recap", "search"],
   "linkedin.bot": ["read", "recap"],
   "discord.bot": ["reply", "start"],
   "feishu.bot": ["reply", "start"],
-  "slack_bot.bot": ["reply", "start"],
+  "slack_app.bot": ["reply", "tasks"],
+  "discord_app.bot": ["reply", "tasks"],
   "email.bot": ["reply", "start"],
   "agents.bot": ["reply", "start"],
   "github.user": ["work", "watch"],
   "google.user": ["work"],
-  "slack.user": ["work"],
+  "microsoft.user": ["work"],
   "shopify.user": ["work"],
   "composio.user": ["act"],
 };
@@ -78,7 +77,7 @@ const BULLET_KEYS: Record<string, string[]> = {
  * known these read from `bulletsFallback` (and the title from `titleFallback`)
  * instead, so an unconnected bot never shows a dangling `{{identity}}`.
  */
-const IDENTITY_SLOTS = new Set(["telegram.bot", "discord.bot", "slack_bot.bot"]);
+const IDENTITY_SLOTS = new Set(["telegram.bot", "discord.bot"]);
 
 /**
  * Resolve the full copy for one slot card. `identityKnown` selects the
@@ -132,9 +131,8 @@ const SUBTITLE_SLOTS = new Set(["telegram.bot", "telegram.session"]);
 /** Slots that carry a `privacyNote` lock box. */
 const PRIVACY_SLOTS = new Set([
   "telegram.session",
-  "wechat.session",
   "github.user",
   "google.user",
-  "slack.user",
+  "microsoft.user",
   "shopify.user",
 ]);

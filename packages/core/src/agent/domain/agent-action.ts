@@ -30,6 +30,9 @@ export interface AgentActions {
   list(turn: TurnFacts): readonly AgentAction[];
   /** Whether the turn's agent may call action `name`, under any of its names. */
   permits(turn: TurnFacts, name: string): boolean;
+  /** The action the turn's agent may call by `name`, under any of its names,
+   *  or undefined for a name it may not call. */
+  find(turn: TurnFacts, name: string): AgentAction | undefined;
   /**
    * Runs an action the turn's agent may call, attributed to the turn. Resolves
    * with the action's result, its domain rejections included. Throws
@@ -52,13 +55,11 @@ interface ActionArgumentSummary {
   items?: Record<string, unknown>;
 }
 
+// Only what the agent chooses and calls an action by; read_action gives the rest.
 interface ActionSummary {
   name: string;
   description: string;
-  type: AgentAction["type"];
-  complexity: AgentAction["complexity"];
-  speed: AgentAction["speed"];
-  reliability: AgentAction["reliability"];
+  signature: string;
   sideEffects: AgentAction["sideEffects"];
   requiresApproval: boolean;
   cancellable: boolean;
@@ -68,14 +69,30 @@ export function toActionSummary(action: AgentAction): ActionSummary {
   return {
     name: action.name,
     description: action.description,
-    type: action.type,
-    complexity: action.complexity,
-    speed: action.speed,
-    reliability: action.reliability,
+    signature: actionSignature(action),
     sideEffects: action.sideEffects,
     requiresApproval: action.requiresApproval,
     cancellable: action.cancellable,
   };
+}
+
+const MAX_SIGNATURE_LENGTH = 300;
+
+// The arguments in a TypeScript-like form, such as `(appId: string, deleteData?: boolean)`.
+function actionSignature(action: AgentAction): string {
+  const params = summarizeActionArguments(action).map((arg) => {
+    const itemType = arg.items?.type;
+    const type = arg.enum
+      ? arg.enum.map((value) => JSON.stringify(value)).join(" | ")
+      : arg.type === "array" && typeof itemType === "string"
+        ? `${itemType}[]`
+        : arg.type.replaceAll("|", " | ");
+    return `${arg.name}${arg.required ? "" : "?"}: ${type}`;
+  });
+  const signature = `(${params.join(", ")})`;
+  return signature.length > MAX_SIGNATURE_LENGTH
+    ? `${signature.slice(0, MAX_SIGNATURE_LENGTH - 1)}…`
+    : signature;
 }
 
 function summarizeActionArguments(action: AgentAction): ActionArgumentSummary[] {
@@ -145,7 +162,15 @@ function argumentTypeGuidance(prop: Record<string, unknown>): string | undefined
 
 export function describeAction(action: AgentAction) {
   return {
-    ...toActionSummary(action),
+    name: action.name,
+    description: action.description,
+    type: action.type,
+    complexity: action.complexity,
+    speed: action.speed,
+    reliability: action.reliability,
+    sideEffects: action.sideEffects,
+    requiresApproval: action.requiresApproval,
+    cancellable: action.cancellable,
     arguments: summarizeActionArguments(action),
   };
 }
@@ -168,10 +193,6 @@ function buildActionSearchText(action: AgentAction): string {
   return [
     action.name,
     action.description,
-    action.type,
-    action.complexity,
-    action.speed,
-    action.reliability,
     action.sideEffects,
     action.requiresApproval ? "requires approval" : "",
     action.cancellable ? "cancellable" : "",

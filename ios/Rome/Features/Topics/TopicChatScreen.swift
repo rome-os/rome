@@ -9,8 +9,9 @@ struct TopicChatScreen: View {
     /// Whose draft the composer keeps: the chat, or the blank chat until it exists.
     let draftKey: String
     let onMenu: () -> Void
-    /// The header's mascot was tapped: the Agent page, for this chat.
-    let onAgent: (String?) -> Void
+    /// The Agent page for this chat: on a tab from the header's buttons, or
+    /// as it was last from the mascot (nil).
+    let onAgent: (String?, AgentTab?) -> Void
     /// The chat was archived or deleted: the shell shows the main Chat.
     let onArchived: () -> Void
     let onCreated: (String) -> Void
@@ -20,26 +21,29 @@ struct TopicChatScreen: View {
 
     @Environment(\.visibleChat) private var visibleChat
     @State private var draft = ""
+    @State private var transcriptScroll = TranscriptScroll()
     @State private var starting: String?
     @State private var startFailed = false
     @State private var startFailure: SendFailure = .unknown
     @State private var startingImages: [ComposerImage] = []
-    @State private var renaming = false
-    /// The delete alert, once the chat's follows and open tasks are read.
-    @State private var deleting: TopicDeletePrompt?
-    /// The archive alert, once the chat's follows and open tasks are read
-    /// and there is something to ask about.
-    @State private var archiving: TopicArchivePrompt?
-    /// Set while that read runs, so a second tap on Delete or Archive starts no other.
-    @State private var readingWork = false
-    @State private var newName = ""
+    /// Rename from the header, while its alert is up.
+    @State private var renaming: TopicRenameRequest?
+    /// Archive or Delete from the header, while it is read and asked.
+    @State private var retiring: TopicRetireRequest?
+    /// Unarchive from the archived chat's banner, while it is read and asked.
+    @State private var restoring: TopicRestoreRequest?
     @State private var composerFocused = false
     @State private var attachments = ComposerAttachments()
 
     private var store: TranscriptStore? { chatId.map(workspace.topicStore) }
 
+    /// An archived chat reads only: a banner offers Unarchive, and there is no
+    /// composer, so nothing sent can bring it back unasked.
+    private var archived: Bool { workspace.isArchivedTopic(chatId) }
+
     /// A blank chat, or one whose transcript loaded empty.
     private var showsStarters: Bool {
+        if archived { return false }
         if let store { return ConciergeStarters.visible(loaded: store.readOnce, empty: store.rowsEmpty) }
         return starting == nil
     }
@@ -49,8 +53,6 @@ struct TopicChatScreen: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Under an open thread, VoiceOver reads the thread, not what it covers.
-        .accessibilityHidden(store?.thread != nil)
         .floatingTopBar {
             // The title and the status are read by the header itself, so a
             // change in them never redraws the transcript.
@@ -64,44 +66,46 @@ struct TopicChatScreen: View {
                     composerFocused = false
                     onMenu()
                 },
-                onAgent: { onAgent(chatId) },
+                onAgent: { onAgent(chatId, $0) },
                 onRename: { title in
-                    newName = title
-                    renaming = true
+                    guard let chatId else { return }
+                    renaming = TopicRenameRequest(chatId: chatId, name: title)
                 },
-                onArchive: { title in askToArchive(title) },
-                onDelete: { title in askToDelete(title) }
+                onPin: { pinned in
+                    guard let chatId else { return }
+                    Task { await workspace.pinTopic(chatId, pinned: pinned) }
+                },
+                onArchive: { title in retire(.archive, title) },
+                onUnarchive: unarchive,
+                onDelete: { title in retire(.delete, title) }
             )
-            .accessibilityHidden(store?.thread != nil)
         }
         .overlay(alignment: .top) {
-            if let store { TranscriptBanners(store: store).padding(.top, 70) }
-        }
-        // Over the header and the transcript; the composer below stays in place.
-        .overlay {
-            if let store, let thread = store.thread {
-                ThreadOverlay(thread: thread, chat: store, tasks: workspace.taskChats, name: workspace.agentDisplayName, activity: { workspace.topics.activity(for: chatId) }, onClose: { store.closeThread() })
+            VStack(spacing: 8) {
+                if archived {
+                    TopBanner(kind: .archived, text: String(localized: "This chat is archived"), actionTitle: String(localized: "Unarchive"), busy: restoring != nil, action: unarchive)
+                    .transition(.opacity)
+                }
+                if let store { TranscriptBanners(store: store) }
             }
+            .padding(.top, 70)
+            .animation(.easeOut(duration: 0.2), value: archived)
         }
-        // Reply brings the keyboard up; a label opens the thread for reading.
+        // Reply brings the keyboard up.
         .onChange(of: store?.replies) { composerFocused = true }
-        .alert("Rename chat", isPresented: $renaming) {
-            TextField("Name", text: $newName)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                guard let chatId else { return }
-                let name = newName
-                Task { await workspace.renameTopic(chatId, to: name) }
-            }
-        }
-        .deleteTopicChatAlert($deleting) { id, stoppingWork in
-            Task { if await workspace.deleteTopic(id, stoppingWork: stoppingWork) { onArchived() } }
-        }
-        .archiveTopicChatAlert($archiving) { id, stoppingWork in
-            archive(id, stoppingWork: stoppingWork)
-        }
+        .topicRename($renaming, workspace: workspace)
+        .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
+        .topicRestore($restoring, workspace: workspace)
         .pageBackground()
-        .composerDraft(workspace.drafts, chat: chatId ?? draftKey, text: $draft, attachments: attachments, transcript: store, onThread: { store?.reopenThread($0) }, prefill: Binding(
+        .environment(\.taskLinks, chatId.flatMap { workspace.taskLinks(forChat: $0) })
+        .providerFailurePrompts(store, workspace: workspace)
+        // Whether the chat follows the default, read each time it opens.
+        // Read again each time it comes back into view, as after Settings
+        // changed the default with the topic still mounted beneath it.
+        .task(id: "\(store?.sessionId ?? "")|\(chatId.map { visibleChat == $0 } ?? inFront)") {
+            if chatId.map({ visibleChat == $0 }) ?? inFront { await store?.readChatSession() }
+        }
+        .composerDraft(workspace.drafts, chat: chatId ?? draftKey, text: $draft, attachments: attachments, transcript: store, onReply: { store?.restoreReply($0) }, prefill: Binding(
             get: { workspace.composerPrefills[chatId ?? draftKey] },
             set: { workspace.composerPrefills[chatId ?? draftKey] = $0 }
         )) { composerFocused = true }
@@ -110,10 +114,8 @@ struct TopicChatScreen: View {
             VStack(spacing: 10) {
                 // Inside the composer's inset, so the last message rests above it too.
                 UpdatedNotice(agentName: workspace.agentName, visible: chatId.map { visibleChat == $0 } ?? inFront)
-                // One pill for each thread with replies the guardian has not seen.
-                if let store { ThreadPills(store: store) }
-                if let store, store.showsQuoteBar {
-                    QuoteBar(message: store.quotedMessage, threadTitle: store.threadReplyTitle) { store.cancelQuote() }
+                if !archived, let store, store.showsQuoteBar {
+                    QuoteBar(message: store.quotedMessage) { store.dismissQuote() }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if startFailed && store == nil {
@@ -125,7 +127,9 @@ struct TopicChatScreen: View {
                 if showsStarters {
                     ConciergeStarters { send(text: $0.text) }
                 }
-                TopicComposer(workspace: workspace, chatId: chatId, replying: store?.composerThread != nil, draft: $draft, focused: $composerFocused, attachments: attachments, sharing: store?.share.isSelecting ?? false) { send() }
+                if !archived {
+                    TopicComposer(workspace: workspace, chatId: chatId, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false) { send() }
+                }
             }
             .shareModeComposer(store?.share)
             .animation(.easeOut(duration: 0.2), value: showsStarters)
@@ -144,29 +148,17 @@ struct TopicChatScreen: View {
         }
         // A blank chat that just started its chat keeps this view.
         .onChange(of: chatId) { store?.start() }
-        // The chat is seen only while it is the one on screen: a thread kept open under another
-        // page reads nothing, and is read when this one comes back.
-        .onChange(of: "\(store?.sessionId ?? "")|\(visibleChat ?? "")", initial: true) { updateOnScreen() }
         .onDisappear {
-            store?.viewed = false
-            store?.closeThread()
             store?.stop()
             // Left blank, the chat is never made, and its draft goes with it.
             if chatId == nil && starting == nil { workspace.drafts.discard(chat: draftKey) }
         }
     }
 
-    /// Tells the store whether the guardian sees the chat.
-    private func updateOnScreen() {
-        guard let store else { return }
-        // Only what is seen: this screen opens and reads the chat itself (`markRead`), so the
-        // store's own opening, which the main Chat relies on, is not asked twice.
-        store.viewed = visibleChat == store.sessionId || (chatId != nil && visibleChat == chatId)
-    }
-
     /// Read only while it is the chat on screen: never under an instance
     /// page's sheet, the Agent page or the drawer.
     private func markRead(_ store: TranscriptStore) {
+        guard store.threadFocus == nil else { return }
         guard visibleChat == store.sessionId || (chatId != nil && visibleChat == chatId) else { return }
         // Before the read: the open reads where the unread messages start.
         store.beginOpen()
@@ -177,13 +169,13 @@ struct TopicChatScreen: View {
     @ViewBuilder
     private var content: some View {
         if let store, store.loaded {
-            TranscriptList(store: store, composerFocused: composerFocused, latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
-                ConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, tinted: store.tinted != nil && row.ownMessageId == store.tinted, stackTinted: store.tintedStack != nil && row.ownMessageId == store.tintedStack)
-                    .equatable()
-                    .shareSelectable(row, share: store.share, top: TranscriptSpacing.top(row, after: previous))
+            TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store, visitor: workspace.isVisitor), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
+                SharedConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
             }
-            .onTapGesture { composerFocused = false }
-            .overlay(alignment: .top) { UnreadPillButton(store: store) }
+                        .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }
+            .threadFocus(store: store, tasks: workspace.taskChats, composerFocused: composerFocused)
+                .onTapGesture { composerFocused = false }
+            .overlay(alignment: .bottom) { TranscriptBackToBottom(scroll: transcriptScroll, hidden: store.threadFocus != nil) }
             .onAppear { markRead(store) }
             .onChange(of: store.arrivals) { markRead(store) }
             // Back from under a sheet: what arrived meanwhile is read now.
@@ -213,37 +205,18 @@ struct TopicChatScreen: View {
         }
     }
 
-    /// Reads what the delete would move, then asks.
-    private func askToDelete(_ name: String) {
-        guard let chatId, !readingWork else { return }
-        readingWork = true
-        Task {
-            let work = await workspace.topicWork(chatId)
-            readingWork = false
-            deleting = TopicDeletePrompt(id: chatId, name: name, work: work)
-        }
+    /// Unarchive from the banner or the header's "…": a second tap while
+    /// the first is read starts no other.
+    private func unarchive() {
+        guard let chatId, restoring == nil else { return }
+        restoring = TopicRestoreRequest(chatId: chatId, name: TopicChatsStore.title(workspace.topicChat(chatId)))
     }
 
-    /// Reads what the archive would move, then asks; with nothing to ask
-    /// about, or when it cannot be read, it archives at once, as before.
-    private func askToArchive(_ name: String) {
-        guard let chatId, !readingWork else { return }
-        readingWork = true
-        Task {
-            let work = await workspace.topicWork(chatId)
-            readingWork = false
-            if let work, !work.isEmpty {
-                archiving = TopicArchivePrompt(id: chatId, name: name, work: work)
-            } else {
-                archive(chatId)
-            }
-        }
-    }
-
-    private func archive(_ id: String, stoppingWork: Bool = false) {
-        Task {
-            if await workspace.archiveTopic(id, stoppingWork: stoppingWork) { onArchived() }
-        }
+    /// Archive or Delete from the header: a second tap while the first is
+    /// read starts no other.
+    private func retire(_ action: TopicRetireRequest.Action, _ name: String) {
+        guard let chatId, retiring == nil else { return }
+        retiring = TopicRetireRequest(chatId: chatId, name: name, action: action)
     }
 
     /// Sends the draft with the composer's photos.
@@ -251,11 +224,10 @@ struct TopicChatScreen: View {
         guard !attachments.isPreparing else { return }
         let images = attachments.images
         if let store {
-            // While a chat thread is open, the composer sends into it.
-            if store.send(draft, images: images, fromComposer: true, thread: store.composerThread) {
+            if store.send(draft, images: images, fromComposer: true, reply: store.composerReply) {
                 draft = ""
                 _ = attachments.take()
-                store.composerSent()
+                store.cancelQuote()
             }
             return
         }
@@ -296,10 +268,12 @@ struct TopicChatScreen: View {
 private struct TopicComposer: View {
     let workspace: Workspace
     let chatId: String?
-    let replying: Bool
     @Binding var draft: String
     @Binding var focused: Bool
     let attachments: ComposerAttachments
+    let inThread: Bool
+    /// The field writes in a thread or replies to a message: no voice conversation.
+    let replying: Bool
     /// Share selection hides the field while it lasts.
     let sharing: Bool
     let onSend: () -> Void
@@ -312,9 +286,9 @@ private struct TopicComposer: View {
 
     var body: some View {
         let chat = chatId.flatMap(workspace.topics.chat)
-        // Only "Message in <name>" is fitted; a reply keeps "Reply".
-        let name = replying ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: TopicChatsStore.composerPlaceholder(chat, replying: replying), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: replying ? .thread : .topicChat, onScreen: onScreen, onSend: onSend)
+        // Only "Message in <name>" is fitted.
+        let name = inThread ? nil : TopicChatsStore.composerName(chat)
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, onSend: onSend)
     }
 }
 
@@ -326,33 +300,74 @@ private struct TopicChatHeader: View {
     let draftKey: String
     let share: ChatShareFlow?
     let onMenu: () -> Void
-    /// The header's mascot was tapped: the Agent page, for this chat.
-    let onAgent: () -> Void
+    /// The Agent page for this chat, on a tab or as it was last.
+    let onAgent: (AgentTab?) -> Void
     /// Rename, with the chat's current title.
     let onRename: (String) -> Void
+    /// Pin (true) or unpin (false).
+    let onPin: (Bool) -> Void
     /// Archive, with the chat's current title.
     let onArchive: (String) -> Void
+    /// Unarchive, for an archived chat.
+    let onUnarchive: () -> Void
     /// Delete, with the chat's current title.
     let onDelete: (String) -> Void
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let title = TopicChatsStore.title(chatId.flatMap(workspace.topics.chat))
+        let title = TopicChatsStore.title(chatId.flatMap(workspace.topicChat))
+        let activity = workspace.topics.activity(for: chatId)
+        let menu = TopicHeaderMenu(blank: chatId == nil, archived: workspace.isArchivedTopic(chatId))
         ChatHeader(
             // The Concierge's name, as in the main chat; the topic's own
             // title stays in the "…" menu.
             name: workspace.agentDisplayName,
             menuTitle: title,
-            activity: workspace.topics.activity(for: chatId),
+            activity: activity,
             announces: chatId != nil && model.visibleChat == chatId,
             onMenu: onMenu,
             onAgent: onAgent,
             zoomSource: AgentZoom.source(chatId ?? draftKey),
-            // A blank chat has nothing to rename, archive or delete yet.
-            onRename: chatId == nil ? nil : { onRename(title) },
-            onArchive: chatId == nil ? nil : { onArchive(title) },
-            onDelete: chatId == nil ? nil : { onDelete(title) }
+            tasks: chatId.flatMap { workspace.taskList(forChat: $0) },
+            onCloseThread: chatId.flatMap { id -> (() -> Void)? in
+                let store = workspace.topicStore(id)
+                return store.threadFocus == nil ? nil : { store.closeThread() }
+            },
+            // A blank chat has nothing to rename, pin, archive or delete yet.
+            onRename: menu.has(.rename) ? { onRename(title) } : nil,
+            pinned: menu.has(.pin) && (chatId.map(workspace.topics.isPinned) ?? false),
+            onPin: menu.has(.pin) ? onPin : nil,
+            onArchive: menu.has(.archive) ? { onArchive(title) } : nil,
+            onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
+            onDelete: menu.has(.delete) ? { onDelete(title) } : nil
         )
         .shareModeHeader(share)
+        // Rows blur under the header as in the main Chat, past the status
+        // capsule while one hangs below the row.
+        .background(alignment: .top) {
+            ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil, dynamicTypeSize))
+        }
     }
+}
+
+/// What a topic chat's header "…" offers for the chat itself, besides Share:
+/// a blank chat nothing yet; an archived one, as on the web,
+/// only Unarchive and Delete, since it is renamed and pinned once it is back.
+struct TopicHeaderMenu: Equatable {
+    enum Item: Equatable, CaseIterable { case rename, pin, archive, unarchive, delete }
+
+    let items: [Item]
+
+    init(blank: Bool, archived: Bool) {
+        if blank {
+            items = []
+        } else if archived {
+            items = [.unarchive, .delete]
+        } else {
+            items = [.rename, .pin, .archive, .delete]
+        }
+    }
+
+    func has(_ item: Item) -> Bool { items.contains(item) }
 }

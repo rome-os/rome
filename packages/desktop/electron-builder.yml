@@ -9,6 +9,7 @@ files:
   - src/renderer/**/*
   - "!**/*.ts"
   - "!**/*.map"
+  - "!**/node_modules/@rome-os/node-core-darwin-arm64/**"
   # koffi ships sources and a prebuilt binary for every platform; the app
   # needs only its loader and the macOS binaries.
   - "!**/node_modules/koffi/{doc,lib,src,vendor}/**"
@@ -31,6 +32,8 @@ extraResources:
     to: tray/
     filter:
       - "*.png"
+beforePack: ./scripts/check-computer-use.mjs
+afterPack: ./scripts/check-computer-use.mjs
 
 protocols:
   - name: Rome
@@ -38,6 +41,10 @@ protocols:
       - rome
 
 mac:
+  icon: build/icon.icns
+  extraResources:
+    - from: build/Assets.car
+      to: Assets.car
   publish:
     provider: generic
     url: https://updates.romeos.io/desktop/stable/darwin/arm64
@@ -45,10 +52,12 @@ mac:
     - dmg
     - zip
   hardenedRuntime: true
+  signIgnore: ['/Contents/Resources/native/Rome Computer Use\.app(?:/|$)']
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   category: public.app-category.productivity
   extendInfo:
+    CFBundleIconName: AppIcon
     # Programs Rome runs on this Mac as a device count as the app's own
     # traffic, so reaching a printer or another computer on the LAN asks here.
     NSLocalNetworkUsageDescription: Rome runs programs you ask for on this Mac, and some of them reach devices on your local network.

@@ -1,5 +1,5 @@
 {
-  "builtinApps": "Builtin Apps",
+  "builtinApps": "Built-in apps",
   "header": {
     "title": "Apps",
     "appStore": "App Store"
@@ -37,7 +37,7 @@
     "desktop": "Embedded browser surface",
     "chat": "Talk to your agents"
   },
-  "installedApps": "Installed Apps",
+  "installedApps": "Installed apps",
   "tabs": {
     "installed": "Installed",
     "store": "App Store"
@@ -89,7 +89,7 @@
     "publishHint": "Publishes v{{version}} to the Rome App Store.",
     "publishHintListed": "Publishes v{{version}} to the Rome App Store. Latest published: v{{storeVersion}}.",
     "publishHintUnlisted": "Publishes v{{version}} to the Rome App Store. Not published yet.",
-    "uninstallHint": "Remove the app. Its data is preserved for a later reinstall.",
+    "uninstallHint": "Remove the app. Its data is preserved for a later reinstall, but the routines it manages are deleted.",
     "uninstallPurgeHint": "The app's data is deleted permanently and cannot be recovered."
   },
   "installed": {
@@ -139,7 +139,7 @@
     },
     "uninstallDialog": {
       "title": "Uninstall {{name}}?",
-      "descriptionKeep": "Its data is kept for a later reinstall.",
+      "descriptionKeep": "Its data is kept for a later reinstall. The routines it manages are deleted.",
       "descriptionPurge": "Its data is deleted permanently and cannot be recovered.",
       "confirmKeep": "Uninstall",
       "confirmPurge": "Uninstall and erase data"
@@ -161,8 +161,7 @@
       "cloudEmailDescription": "Visitors sign in with Rome Cloud, and only the emails you list can open the app.",
       "emailLabel": "Allowed Rome Cloud emails",
       "emailPlaceholder": "ada@example.com",
-      "emailHelp": "Type a name or email to pick from your contacts, or press Enter to add it. Paste a list and we'll split it on commas, spaces, or new lines.",
-      "contactSuggestions": "Matching contacts",
+      "emailHelp": "Press Enter to add an email. Paste a list and we'll split it on commas, spaces, or new lines.",
       "addEmail": "Add",
       "removeEmail": "Remove {{email}}",
       "emptyEmails": "Add at least one Rome Cloud email.",
@@ -180,6 +179,12 @@
     "unpin": "Unpin from sidebar",
     "pinNoUi": "App has no UI",
     "viewDetails": "View details",
+    "addToDesktop": "Add to Desktop",
+    "addedToDesktop": "{{name}} is on your Desktop",
+    "addToDesktopFailed": "Couldn't add {{name}} to the Desktop",
+    "useWithShareShortcut": "Open with ⌥D",
+    "shareShortcutReady": "Select text in any app and press {{shortcut}} to open {{name}}",
+    "shareShortcutFailed": "Couldn't set up the shortcut for {{name}}",
     "artifactLoadFailed": "Failed to load",
     "chatWithAgentTitle": "Chat with {{agent}}",
     "chatWithAgentAria": "Chat with {{agent}}",

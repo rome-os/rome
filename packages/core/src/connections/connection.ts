@@ -1,6 +1,6 @@
 // The connection's rules, as pure functions over its grant. Nothing here
 // touches the store or a live capability. Vocabulary:
-// docs/domains/connections.md.
+// docs/design/connections.md.
 
 import { domainOf, domainOfGrant, platformOf } from "./platform.js";
 import type { GrantAccount, GrantValue, PersistedCredential } from "./grant.js";

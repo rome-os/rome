@@ -290,6 +290,7 @@ beforeEach(async () => {
       return Response.json({ id: "approval-1", status: "pending" });
     if (url === "/api/approvals/approval-1/approve" && init?.method === "POST")
       return Response.json({ ok: true });
+    if (url === "/api/vault/grants" && init?.method === "POST") return Response.json({ ok: true });
     throw new Error(`Unexpected request: ${url}`);
   });
   rs.stubGlobal("fetch", fetchMock);
@@ -379,7 +380,7 @@ function show(isLatestForChat = true, as?: "task" | "ask", until?: number) {
 }
 
 const MAIN_CHAT_HOST = {
-  turnFields: () => ({ personaId: "main-persona", workspace: { id: "main-ws" } }),
+  turnFields: () => ({ workspace: { id: "main-ws" } }),
 };
 
 describe("TaskChatCard shown as one card or the other", () => {
@@ -869,9 +870,8 @@ describe("TaskChatCard", () => {
       name: "send",
       context: { answers: [{ values: ["Warm"], text: "" }] },
     });
-    // The turn is the task chat's, never with the Chat's persona or workspace.
+    // The turn is the task chat's, never with the Chat's workspace.
     const turn = JSON.parse(String(init?.body)).turn;
-    expect(turn.personaId).toBeUndefined();
     expect(turn.workspace).toBeUndefined();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
     expect(await screen.findByText("Sent")).toBeTruthy();
@@ -1134,6 +1134,39 @@ describe("TaskChatCard drawn from the card Rome filled in", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText("Rejected")).toBeTruthy();
+  });
+
+  it("asks for the PIN on a vault approval's forwarded card, and allows it through the vault, not the generic approve", async () => {
+    waiting = false;
+    renderCard({
+      kind: "approval",
+      id: "approval-1",
+      title: "Use CF_API_TOKEN for 15 min",
+      actionName: "system:vault_apply",
+      preview: {
+        kind: "secret_access",
+        name: "CF_API_TOKEN",
+        ttlMinutes: 15,
+        reason: "Update the DNS record",
+        title: "Use CF_API_TOKEN for 15 min",
+        summary: "Update the DNS record",
+      },
+      since: 1,
+    });
+    await userEvent.type(await screen.findByLabelText("PIN"), "123456");
+    await userEvent.click(screen.getByRole("button", { name: "Allow 15 min" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    const [url, init] = posts()[0];
+    expect(url).toBe("/api/vault/grants");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      approvalId: "approval-1",
+      names: ["CF_API_TOKEN"],
+      ttlMinutes: 15,
+      pin: "123456",
+    });
+    expect(fetchMock.mock.calls.map(([target]) => String(target))).not.toContain(
+      "/api/approvals/approval-1/approve",
+    );
   });
 
   it("asks nothing of the server per card: no transcript pages and no approval list", async () => {

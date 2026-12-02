@@ -1,9 +1,10 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { InputFile } from "grammy";
-import { TelegramAdapter } from "./telegram.js";
+import { TelegramAdapter, telegramMentions } from "./telegram.js";
 import { FakeTelegramApi } from "../../../test/kit/fake-telegram.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import type { OutgoingMessage } from "../../../types.js";
@@ -67,7 +68,7 @@ describe("TelegramAdapter", () => {
   async function startCapturing(): Promise<ChannelMessage[]> {
     const captured: ChannelMessage[] = [];
     adapter.onInbound(async (msg) => {
-      captured.push(msg);
+      captured.push(channelMessageOf(msg, "telegram"));
     });
     await adapter.start();
     await telegram.untilPolling();
@@ -351,6 +352,42 @@ describe("TelegramAdapter", () => {
       expect(text).not.toContain("##");
     });
 
+    it("sends a long text as several messages of at most 4096 characters, the first quoting", async () => {
+      const paragraph = (n: number) => `Paragraph ${n}: ${"word ".repeat(150).trim()}`;
+      const fence = `\`\`\`\n${"const x = 1;\n".repeat(40)}\`\`\``;
+      const text = [
+        paragraph(1),
+        paragraph(2),
+        paragraph(3),
+        paragraph(4),
+        fence,
+        paragraph(5),
+      ].join("\n\n");
+      const receipt = await adapter.send(CHAT, { text, replyToMessageId: "41" });
+
+      expect(telegram.sent.length).toBeGreaterThan(1);
+      for (const sent of telegram.sent) {
+        expect(sent.method).toBe("sendMessage");
+        expect((sent.payload.text as string).length).toBeLessThanOrEqual(4096);
+      }
+      expect(telegram.sent.map((sent) => sent.payload.reply_parameters)).toEqual([
+        { message_id: 41 },
+        ...telegram.sent.slice(1).map(() => undefined),
+      ]);
+      // The code block reaches one message whole.
+      const withCode = telegram.sent.filter((sent) =>
+        (sent.payload.text as string).includes("const x = 1;"),
+      );
+      expect(withCode).toHaveLength(1);
+      expect((withCode[0]!.payload.text as string).match(/const x = 1;/g)).toHaveLength(40);
+      expect(receipt.messageId).toBeDefined();
+    });
+
+    it("writes a table as a list, since Telegram draws none", async () => {
+      await adapter.send(CHAT, { text: "| Day | Plan |\n| --- | --- |\n| 1 | West Lake |" });
+      expect(telegram.sent[0]!.payload.text).toBe("- Day: 1 · Plan: West Lake");
+    });
+
     it("falls back to plain text when HTML parsing fails", async () => {
       telegram.failNextSend("Bad Request: can't parse entities");
 
@@ -477,5 +514,34 @@ describe("TelegramAdapter", () => {
         /unmodeled Bot API method "banChatMember"/,
       );
     });
+  });
+});
+
+describe("telegramMentions", () => {
+  const me = { id: 42, username: "RomeBot" };
+
+  it("names the bot by its id, a text mention by its user, and another handle by the handle", () => {
+    const text = "@romebot ask @bob and Ann /stop@RomeBot";
+    expect(
+      telegramMentions(
+        [
+          { type: "mention", offset: 0, length: 8 },
+          { type: "mention", offset: 13, length: 4 },
+          {
+            type: "text_mention",
+            offset: 22,
+            length: 3,
+            user: { id: 7, is_bot: false, first_name: "Ann" },
+          },
+          { type: "bot_command", offset: 26, length: 13 },
+        ],
+        text,
+        me,
+      ),
+    ).toEqual(["42", "@bob", "7"]);
+  });
+
+  it("lists nobody when no entity mentions anyone", () => {
+    expect(telegramMentions([{ type: "bold", offset: 0, length: 2 }], "hi", me)).toEqual([]);
   });
 });

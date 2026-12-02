@@ -1,11 +1,35 @@
 import { afterAll, describe, expect, it } from "@rstest/core";
+import { sql } from "drizzle-orm";
 import { SettingsRepository } from "../db/repositories/settings.js";
 import { createTestDb } from "../test/helpers.js";
-import { DASHBOARD_ACCESS_SETTING_KEY } from "./dashboard-access-config.js";
+import { settings } from "../db/schema.js";
+import type { DrizzleDb } from "../db/index.js";
+import {
+  DASHBOARD_ACCESS_SETTING_KEY,
+  INVITED_EMAILS_DONE_KEY,
+} from "./dashboard-access-config.js";
 import { DashboardAccessStore } from "./dashboard-access-store.js";
+import {
+  guardianSeatCreated,
+  inviteMember,
+  invitedEmailsSaved,
+  listMembers,
+  memberContext,
+  roleOfAccount,
+} from "./application/members.js";
 import { VisitorAllowListSync, syncStoredVisitorAllowList } from "./visitor-allowlist-sync.js";
 
 const ORIGIN = "https://cloud.test";
+
+// Records what the members backfill records on its first run: the members are
+// the source of the list, read at `revision`.
+function membersBecameSource(db: DrizzleDb, revision: number): void {
+  const updatedAt = new Date();
+  db.insert(settings)
+    .values({ key: INVITED_EMAILS_DONE_KEY, value: revision, updatedAt })
+    .onConflictDoUpdate({ target: settings.key, set: { value: revision, updatedAt } })
+    .run();
+}
 
 interface Sent {
   url: string;
@@ -350,15 +374,36 @@ describe("syncStoredVisitorAllowList", () => {
   const testDb = createTestDb();
   afterAll(() => testDb.close());
 
-  it("queues the stored list with its stored revision", async () => {
+  it("queues nothing and logs an error while the members are not the source of the list", async () => {
+    // The first members backfill failed: the older list is still only in the record.
     const settingsRepo = new SettingsRepository(testDb.db);
     await settingsRepo.set(DASHBOARD_ACCESS_SETTING_KEY, {
-      cloudEmailAccess: ["Ada@Example.com"],
-      revision: 9,
+      cloudEmailAccess: ["ada@example.com"],
+      revision: 3,
     });
     const pushed: unknown[] = [];
+    const errors: string[] = [];
 
-    await syncStoredVisitorAllowList(new DashboardAccessStore(settingsRepo), {
+    await syncStoredVisitorAllowList(
+      new DashboardAccessStore(settingsRepo, testDb.db),
+      { push: (list) => pushed.push(list) },
+      { error: (message: string) => errors.push(message) },
+    );
+
+    expect(pushed).toEqual([]);
+    expect(errors).toEqual([
+      "visitor allow-list not sent: the members' starting data did not load",
+    ]);
+  });
+
+  it("queues the stored list with its stored revision", async () => {
+    const settingsRepo = new SettingsRepository(testDb.db);
+    await settingsRepo.set(DASHBOARD_ACCESS_SETTING_KEY, { revision: 9 });
+    await inviteMember(memberContext(testDb.db), "Ada@Example.com");
+    membersBecameSource(testDb.db, 9);
+    const pushed: unknown[] = [];
+
+    await syncStoredVisitorAllowList(new DashboardAccessStore(settingsRepo, testDb.db), {
       push: (list) => pushed.push(list),
     });
 
@@ -378,7 +423,9 @@ describe("VisitorAllowListSync — Rome Cloud ahead", () => {
       cloudEmailAccess: ["ada@example.com"],
       revision: 2,
     });
-    const store = new DashboardAccessStore(settingsRepo);
+    await inviteMember(memberContext(testDb.db), "ada@example.com");
+    membersBecameSource(testDb.db, 2);
+    const store = new DashboardAccessStore(settingsRepo, testDb.db);
     const cloud = fakeCloud([], { held: 7 });
     const sync = new VisitorAllowListSync({
       getEnrollmentId: () => "enrollment-1",
@@ -412,7 +459,7 @@ describe("DashboardAccessStore", () => {
   afterAll(() => testDb.close());
 
   it("gives concurrent saves and raises their own revisions in order", async () => {
-    const store = new DashboardAccessStore(new SettingsRepository(testDb.db));
+    const store = new DashboardAccessStore(new SettingsRepository(testDb.db), testDb.db);
 
     const results = await Promise.all([
       store.save({ cloudEmailAccess: ["a@example.com"] }),
@@ -428,6 +475,53 @@ describe("DashboardAccessStore", () => {
       { emails: ["b@example.com"], revision: 6 },
     ]);
     expect(await store.read()).toEqual({ emails: ["b@example.com"], revision: 6 });
+  });
+
+  it("leaves the members equal to the list after every save, in save order", async () => {
+    const ctx = memberContext(testDb.db);
+    await guardianSeatCreated(ctx, {
+      accounts: [{ platform: "rome-cloud-email", accountId: "owner@example.com" }],
+    });
+    const store = new DashboardAccessStore(new SettingsRepository(testDb.db), testDb.db);
+    const listed = async () =>
+      (await listMembers(ctx))
+        .filter((member) => member.role === "member")
+        .flatMap((member) => member.accounts)
+        .filter((account) => account.platform === "rome-cloud-email")
+        .map((account) => account.accountId);
+
+    await Promise.all([
+      store.save({ cloudEmailAccess: ["ada@example.com", "lin@example.com"] }),
+      store.save({ cloudEmailAccess: ["lin@example.com", "owner@example.com"] }),
+    ]);
+
+    expect(await listed()).toEqual(["lin@example.com"]);
+    expect(
+      await roleOfAccount(ctx, { platform: "rome-cloud-email", accountId: "owner@example.com" }),
+    ).toBe("guardian");
+    await store.save({ cloudEmailAccess: [] });
+    expect(await listed()).toEqual([]);
+  });
+
+  it("rejects a save the members cannot follow, changing no member and no revision", async () => {
+    const store = new DashboardAccessStore(new SettingsRepository(testDb.db), testDb.db);
+    const before = await store.save({ cloudEmailAccess: ["ada@example.com"] });
+    testDb.db.run(
+      sql`CREATE TRIGGER members_down BEFORE INSERT ON members BEGIN SELECT RAISE(ABORT, 'members down'); END`,
+    );
+    try {
+      await expect(
+        store.save({ cloudEmailAccess: ["lin@example.com", "kim@example.com"] }),
+      ).rejects.toThrow();
+    } finally {
+      testDb.db.run(sql`DROP TRIGGER members_down`);
+    }
+
+    expect(await store.read()).toEqual(before);
+    const ctx = memberContext(testDb.db);
+    expect(
+      await ctx.identity.personOf({ platform: "rome-cloud-email", accountId: "lin@example.com" }),
+    ).toBe(null);
   });
 });
 
@@ -493,8 +587,10 @@ describe("VisitorAllowListSync — applied contract", () => {
 
   async function storeAt(revision: number, emails: string[]): Promise<DashboardAccessStore> {
     const settingsRepo = new SettingsRepository(testDb.db);
-    await settingsRepo.set(DASHBOARD_ACCESS_SETTING_KEY, { cloudEmailAccess: emails, revision });
-    return new DashboardAccessStore(settingsRepo);
+    await settingsRepo.set(DASHBOARD_ACCESS_SETTING_KEY, { revision });
+    await invitedEmailsSaved(memberContext(testDb.db), emails);
+    membersBecameSource(testDb.db, revision);
+    return new DashboardAccessStore(settingsRepo, testDb.db);
   }
 
   it("ends with Rome Cloud holding the newest list when a save lands during a boot send after a reset", async () => {
@@ -653,7 +749,7 @@ describe("DashboardAccessStore — visitor sign-ins", () => {
 
   it("counts a listed email's sign-in with a new account, and forgets it when the email leaves the list", async () => {
     const settingsRepo = new SettingsRepository(testDb.db);
-    const store = new DashboardAccessStore(settingsRepo);
+    const store = new DashboardAccessStore(settingsRepo, testDb.db);
     await store.save({ cloudEmailAccess: ["ada@example.com", "lin@example.com"] });
 
     expect(await store.recordVisitorSignIn("Ada@Example.com", "acct-1")).toBe(true);
@@ -674,7 +770,7 @@ describe("DashboardAccessStore — visitor sign-ins", () => {
   });
 
   it("counts a re-registered account once: same email, new account id", async () => {
-    const store = new DashboardAccessStore(new SettingsRepository(testDb.db));
+    const store = new DashboardAccessStore(new SettingsRepository(testDb.db), testDb.db);
     await store.save({ cloudEmailAccess: ["mo@example.com"] });
 
     expect(await store.recordVisitorSignIn("mo@example.com", "acct-old")).toBe(true);
@@ -684,7 +780,7 @@ describe("DashboardAccessStore — visitor sign-ins", () => {
   });
 
   it("counts each change of the account an email belongs to", async () => {
-    const store = new DashboardAccessStore(new SettingsRepository(testDb.db));
+    const store = new DashboardAccessStore(new SettingsRepository(testDb.db), testDb.db);
     await store.save({ cloudEmailAccess: ["kim@example.com"] });
 
     expect(await store.recordVisitorSignIn("kim@example.com", "acct-a")).toBe(true);
@@ -696,7 +792,8 @@ describe("DashboardAccessStore — visitor sign-ins", () => {
 
   it("drops the older email-only sign-in record, so a listed visitor's next sign-in counts once", async () => {
     const settingsRepo = new SettingsRepository(testDb.db);
-    const store = new DashboardAccessStore(settingsRepo);
+    const store = new DashboardAccessStore(settingsRepo, testDb.db);
+    await inviteMember(memberContext(testDb.db), "ada@example.com");
     await settingsRepo.set(DASHBOARD_ACCESS_SETTING_KEY, {
       cloudEmailAccess: ["ada@example.com"],
       revision: 3,

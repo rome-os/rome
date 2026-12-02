@@ -1,6 +1,11 @@
 // What `defer` takes: a name for what the agent watches and when it wakes.
 // Session model: docs/concepts/sessions.md.
 
+import {
+  COMPUTER_CONSENT_EVENT,
+  COMPUTER_CONSENT_SOURCE,
+  validateConsentWatch,
+} from "./consent-watch.js";
 import { z } from "zod";
 
 const MINUTE_MS = 60_000;
@@ -10,18 +15,18 @@ const MINUTE_MS = 60_000;
  * the agent's self-contained note-to-self, which the woken turn always
  * receives, since another session than the one that deferred may wake to it. */
 export type WakeUp =
-  | { kind: "time"; name: string; note: string; fireAtMs: number; taskId?: string }
+  | { kind: "time"; name: string; note: string; fireAtMs: number; chatId?: string }
   | {
       kind: "event";
       name: string;
       note: string;
       /** The event to wait for. */
-      event: Omit<DeferEvent, "deadline" | "waitingFor">;
-      /** What the wait is for, and when it ends without the event (epoch
-       *  milliseconds), for an agent whose policy asks for them. */
+      event: Omit<DeferEvent, "deadline" | "waitingFor" | "expiresInMs">;
+      /** What the chat shows while it waits. */
       waitingFor?: string;
+      /** When to wake without an event, in epoch milliseconds. */
       deadlineMs?: number;
-      taskId?: string;
+      chatId?: string;
     };
 
 export type ParsedDefer = { ok: true; wakeUp: WakeUp } | { ok: false; error: string };
@@ -58,6 +63,8 @@ const deferEventSchema = z.strictObject({
     .transform((value) => value.trim())
     .optional(),
   deadline: z.string().optional(),
+  afterRevision: z.number().optional(),
+  expiresInMs: z.number().int().nonnegative().optional(),
 });
 
 const WAITING_FOR_REQUIRED =
@@ -93,10 +100,10 @@ const deferInputSchema = z
     afterMinutes: z.number().int().min(1).optional(),
     at: z.string().optional(),
     event: deferEventSchema.optional(),
-    taskId: z
+    chatId: z
       .string()
       .transform((value) => value.trim())
-      .refine((value) => value.length > 0, { message: "defer.taskId must be non-empty" })
+      .refine((value) => value.length > 0, { message: "defer.chatId must be non-empty" })
       .optional(),
   })
   .refine(
@@ -117,8 +124,8 @@ export function parseDeferInput(
   options: { taskChecks?: boolean } = {},
 ): ParsedDefer {
   // Only an agent whose policy checks tasks (the Concierge) links one.
-  if (!options.taskChecks && input && typeof input === "object" && "taskId" in input) {
-    return { ok: false, error: "defer.taskId is not available to this agent" };
+  if (!options.taskChecks && input && typeof input === "object" && "chatId" in input) {
+    return { ok: false, error: "defer.chatId is not available to this agent" };
   }
   const parsed = deferInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -130,26 +137,51 @@ export function parseDeferInput(
     const error = issue.message.startsWith("defer") ? issue.message : `${where}: ${issue.message}`;
     return { ok: false, error };
   }
-  const { name, note, afterMinutes, at, event, taskId } = parsed.data;
-  const task = taskId ? { taskId } : {};
+  const { name, note, afterMinutes, at, event, chatId } = parsed.data;
+  const task = chatId ? { chatId } : {};
 
   if (event) {
-    const { deadline, waitingFor, ...match } = event;
-    // An agent whose policy asks for them (the Concierge) labels every wait
-    // and gives it a deadline; any other agent's wait takes neither.
-    if (!options.taskChecks) {
-      return { ok: true, wakeUp: { kind: "event", name, note, event: match, ...task } };
-    }
-    if (!waitingFor) return { ok: false, error: WAITING_FOR_REQUIRED };
-    if (deadline === undefined) return { ok: false, error: DEADLINE_REQUIRED };
-    const deadlineMs = Date.parse(deadline);
-    if (Number.isNaN(deadlineMs)) {
+    const { deadline, waitingFor, expiresInMs, ...match } = event;
+    const consent = match.eventName === COMPUTER_CONSENT_EVENT;
+    if (consent) {
+      match.sourcePattern ??= COMPUTER_CONSENT_SOURCE;
+    } else if (match.afterRevision !== undefined || expiresInMs !== undefined) {
       return {
         ok: false,
-        error: `defer.event.deadline "${deadline}" is not a valid ISO 8601 instant`,
+        error: "afterRevision and expiresInMs apply only to computer.consent.changed",
       };
     }
-    if (deadlineMs <= now) {
+    if (!options.taskChecks && !consent) {
+      return { ok: true, wakeUp: { kind: "event", name, note, event: match, ...task } };
+    }
+    if (options.taskChecks && !waitingFor) return { ok: false, error: WAITING_FOR_REQUIRED };
+    let deadlineMs: number;
+    if (deadline !== undefined) {
+      deadlineMs = Date.parse(deadline);
+      if (Number.isNaN(deadlineMs)) {
+        return {
+          ok: false,
+          error: `defer.event.deadline "${deadline}" is not a valid ISO 8601 instant`,
+        };
+      }
+    } else {
+      if (!consent || expiresInMs === undefined) {
+        if (options.taskChecks) return { ok: false, error: DEADLINE_REQUIRED };
+        return { ok: false, error: "copy expiresInMs from the Computer Use request" };
+      }
+      // Give the last status read time to report the host's expiry.
+      deadlineMs = new Date(now + expiresInMs + 5_000).getTime();
+      if (Number.isNaN(deadlineMs))
+        return { ok: false, error: "defer.event.expiresInMs exceeds the date range" };
+    }
+    if (consent) {
+      const validated = validateConsentWatch(
+        { type: "event-bus", once: true, ...match },
+        { afterRevision: match.afterRevision, deadline: new Date(deadlineMs).toISOString() },
+        { now },
+      );
+      if ("error" in validated) return { ok: false, error: validated.error };
+    } else if (deadlineMs <= now) {
       return { ok: false, error: "defer.event.deadline is in the past — pick a later time" };
     }
     return {

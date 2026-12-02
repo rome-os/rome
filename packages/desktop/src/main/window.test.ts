@@ -1,4 +1,6 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, rs } from "@rstest/core";
+import type { BrowserWindow } from "electron";
 
 rs.mock("electron", () => ({
   BrowserWindow: class {},
@@ -7,7 +9,47 @@ rs.mock("electron", () => ({
 }));
 rs.mock("./lifecycle", () => ({ isQuitting: () => false }));
 
-import { contentSecurityPolicy, loadFailureAction, policyAppliesTo } from "./window";
+import {
+  clearDashboardLanguagePreference,
+  contentSecurityPolicy,
+  loadFailureAction,
+  policyAppliesTo,
+} from "./window";
+
+it("clears a pending language choice from the dashboard before sign-out", async () => {
+  const origin = "https://ray.romeos.cc";
+  const localStorage = new Map([
+    ["rome.lang.explicit", "zh-CN"],
+    ["rome.lang", "zh-CN"],
+  ]);
+  const executeJavaScriptInIsolatedWorld = rs.fn(
+    async (_world: number, [{ code }]: { code: string }[]) => {
+      runInNewContext(code, {
+        location: { origin },
+        localStorage: { removeItem: (key: string) => localStorage.delete(key) },
+      });
+    },
+  );
+  const flushStorageData = rs.fn();
+  const mainFrame = { url: `${origin}/chat`, parent: null };
+  const win = {
+    isDestroyed: () => false,
+    webContents: {
+      mainFrame,
+      executeJavaScriptInIsolatedWorld,
+      session: { flushStorageData },
+    },
+  } as unknown as BrowserWindow;
+
+  await clearDashboardLanguagePreference(win, origin);
+  expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(1);
+  expect(flushStorageData).toHaveBeenCalledTimes(1);
+  expect([...localStorage]).toEqual([["rome.lang", "zh-CN"]]);
+
+  mainFrame.url = "https://github.com/login";
+  await clearDashboardLanguagePreference(win, origin);
+  expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(1);
+});
 
 describe("contentSecurityPolicy", () => {
   const policy = contentSecurityPolicy();

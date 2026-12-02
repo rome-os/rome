@@ -1,5 +1,6 @@
 import type { EventCatalogEntry, EventFilterCondition } from "@rome-os/app-runtime";
 import { matchesSource } from "../routines/event-bus-trigger-provider.js";
+import { COMPUTER_CONSENT_EVENT } from "../agent/index.js";
 import type { RomeAppEventSource } from "../apps/types.js";
 import { createLogger } from "../logger.js";
 
@@ -47,6 +48,7 @@ export class EventSources {
 
   /** The source that declares `eventName`, if any. The first match wins. */
   sourceFor(eventName: string): DeclaredEventSource | undefined {
+    if (eventName === COMPUTER_CONSENT_EVENT) return undefined;
     const matches = this.deps.listSources().filter((s) => matchesSource(s.events, eventName));
     if (matches.length > 1) {
       log.warn("several apps declare one event; using the first", {
@@ -89,7 +91,7 @@ export class EventSources {
         ok: true,
         warning:
           `Nothing has emitted "${eventName}" since Rome started, and no app declares it. ` +
-          "The wait is set; if the name may be wrong, check it with search_event_catalog.",
+          "The wait is set; if the name may be wrong, check it with system:search_event_catalog.",
       };
     }
     // One subscribing call per source at a time: a provider subscription is
@@ -137,26 +139,31 @@ export class EventSources {
     if (missing) return { ok: false, error: `${eventName} needs ${missing}` };
 
     const expected = dryRun ? ["active", "inactive"] : ["existing", "created"];
+    // The manifest names the declaring app's own action, by its local name or
+    // its full ID.
+    const ensureAction = source.ensureAction.includes(":")
+      ? source.ensureAction
+      : `${source.appId}:${source.ensureAction}`;
     try {
-      const result = await run(source.ensureAction, { eventName, filter, dryRun });
+      const result = await run(ensureAction, { eventName, filter, dryRun });
       if (result.status === "error") {
-        return { ok: false, error: result.error ?? `${source.ensureAction} failed` };
+        return { ok: false, error: result.error ?? `${ensureAction} failed` };
       }
       const subscription = (result.data as { subscription?: unknown } | undefined)?.subscription;
       if (result.status !== "ok" || typeof subscription !== "string") {
-        return { ok: false, error: `${source.ensureAction} returned no subscription state` };
+        return { ok: false, error: `${ensureAction} returned no subscription state` };
       }
       if (!expected.includes(subscription)) {
         return {
           ok: false,
-          error: `${source.ensureAction} returned subscription "${subscription}", expected ${expected.join(" or ")}`,
+          error: `${ensureAction} returned subscription "${subscription}", expected ${expected.join(" or ")}`,
         };
       }
       return { ok: true, subscription };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      log.warn("ensure action failed", { eventName, action: source.ensureAction, error: message });
-      return { ok: false, error: `${source.ensureAction} failed: ${message}` };
+      log.warn("ensure action failed", { eventName, action: ensureAction, error: message });
+      return { ok: false, error: `${ensureAction} failed: ${message}` };
     }
   }
 }

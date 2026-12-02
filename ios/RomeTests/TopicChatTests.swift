@@ -8,6 +8,11 @@ import Testing
         for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// Waits up to ten seconds for `condition`.
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<1000 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
     private func workspace(_ backend: FakeBackend) -> Workspace {
         Workspace(backend: backend, instanceName: "Test", host: "test", accountLabel: "test", drafts: DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-tests-\(UUID().uuidString)/Drafts"), instance: "test"))
     }
@@ -90,12 +95,11 @@ import Testing
 
     /// As on the web, a named chat's composer says which chat a message goes to.
     @Test func theComposerNamesTheChatOnceItHasOne() {
-        #expect(TopicChatsStore.composerPlaceholder(nil, replying: false) == "Message")
+        #expect(TopicChatsStore.composerPlaceholder(nil) == "Message")
         let unnamed = ConciergeChat(id: "topic-1", name: "  ", main: false, unread: 0)
-        #expect(TopicChatsStore.composerPlaceholder(unnamed, replying: false) == "Message")
+        #expect(TopicChatsStore.composerPlaceholder(unnamed) == "Message")
         let named = ConciergeChat(id: "topic-1", name: " Kyoto trip ", main: false, unread: 0)
-        #expect(TopicChatsStore.composerPlaceholder(named, replying: false) == "Message in Kyoto trip")
-        #expect(TopicChatsStore.composerPlaceholder(named, replying: true) == "Reply")
+        #expect(TopicChatsStore.composerPlaceholder(named) == "Message in Kyoto trip")
     }
 
     /// A chat read beside the pinned drawer (iPad) loses its badge at once.
@@ -262,14 +266,216 @@ import Testing
         #expect(store.chats.map(\.id) == ["a", "b", "c"])
     }
 
-    /// A page at a time; the open chat stays in view even past the page.
-    @Test func theDrawerShowsAPageAndTheOpenChat() {
-        let page = TopicChatsStore.pageSize
-        #expect(page == 30)
-        #expect(TopicChatsStore.shownCount(70, limit: page, openIndex: nil) == 30)
-        #expect(TopicChatsStore.shownCount(70, limit: page, openIndex: 2) == 30)
-        #expect(TopicChatsStore.shownCount(70, limit: page, openIndex: 44) == 45)
-        #expect(TopicChatsStore.shownCount(12, limit: page, openIndex: nil) == 12)
+    @Test func theDrawerPagesWithoutRevealingRowsBeforeTheOpenChat() {
+        let chats = (0..<70).map { ConciergeChat(id: "c-\($0)", name: "Chat", main: false, unread: $0 == 65 ? 1 : 0) }
+        let page = TopicChatsStore.page(chats, limit: 30, pinnedAt: [:], openId: "c-69")
+        #expect(TopicChatsStore.pageSize == 30)
+        #expect(page.count == 32)
+        #expect(!page.contains { $0.id == "c-44" })
+        #expect(page.suffix(2).map(\.id) == ["c-65", "c-69"])
+        #expect(TopicChatsStore.page(chats, limit: 90, pinnedAt: [:], openId: nil).count == 70)
+    }
+
+    @Test func olderTopicsStartCollapsedAndRememberBothStatesPerInstance() {
+        let defaults = UserDefaults(suiteName: "older-topics-\(UUID())")!
+        let fold = TopicChatsFold(host: "me.romeos.cc", defaults: defaults)
+        let store = TopicChatsStore(backend: FakeBackend(), fold: fold)
+        #expect(!store.olderExpanded)
+        store.setOlderExpanded(true)
+        #expect(TopicChatsStore(backend: FakeBackend(), fold: fold).olderExpanded)
+        #expect(!TopicChatsStore(backend: FakeBackend(), fold: TopicChatsFold(host: "other", defaults: defaults)).olderExpanded)
+        store.setOlderExpanded(false)
+        #expect(!fold.loadOlderExpanded())
+        fold.saveOlderExpanded(true)
+        TopicChatsFold.removeAll(defaults: defaults)
+        #expect(!fold.loadOlderExpanded())
+    }
+
+    @Test func olderTopicsUseSevenDaysNotCalendarWeeks() {
+        let now = Date(timeIntervalSince1970: 2_000_000)
+        let cutoff = now.addingTimeInterval(-7 * 86400)
+        let chats = ["new", "boundary", "old", "unknown"].map { ConciergeChat(id: $0, name: $0, main: false) }
+        let groups = TopicChatsStore.groups(chats, lastActive: ["new": cutoff.addingTimeInterval(0.001), "boundary": cutoff, "old": cutoff.addingTimeInterval(-1)], pinnedAt: [:], now: now)
+        #expect(groups.current.map(\.id) == ["new", "unknown"])
+        #expect(groups.older.map(\.id) == ["boundary", "old"])
+    }
+
+    /// Pins and unread chats stay outside Older; an open older chat stays
+    /// in it, with only its selected state.
+    @Test func pinsAndUnreadStayOutsideAndTheOpenOldTopicStaysInOlder() {
+        let now = Date.now
+        let chats = ["pin", "unread", "open", "old"].map { ConciergeChat(id: $0, name: $0, main: false, unread: $0 == "unread" ? 2 : 0) }
+        let times = Dictionary(uniqueKeysWithValues: chats.map { ($0.id, now.addingTimeInterval(-30 * 86400)) })
+        let groups = TopicChatsStore.groups(chats, lastActive: times, pinnedAt: ["pin": now], now: now)
+        #expect(groups.current.map(\.id) == ["pin", "unread"])
+        #expect(groups.older.map(\.id) == ["open", "old"])
+    }
+
+    @Test func olderCountsComeBeforePaging() {
+        let now = Date.now
+        let chats = (0..<130).map { ConciergeChat(id: "old-\($0)", name: "Old", main: false) }
+        let times = Dictionary(uniqueKeysWithValues: chats.map { ($0.id, now.addingTimeInterval(-8 * 86400)) })
+        let groups = TopicChatsStore.groups(chats, lastActive: times, pinnedAt: [:], now: now)
+        #expect(groups.current.isEmpty)
+        #expect(groups.older.count == 130)
+        #expect(groups.older.prefix(TopicChatsStore.pageSize).count == 30)
+        // An open chat past Older's page shows, and the page grows to it.
+        #expect(TopicChatsStore.shownCount(130, limit: TopicChatsStore.pageSize, openIndex: 99) == 100)
+        #expect(TopicChatsStore.shownCount(130, limit: TopicChatsStore.pageSize, openIndex: nil) == 30)
+    }
+
+    /// An unread chat quiet for a week opens outside Older, and reading it
+    /// leaves it there while it is open: the list keeps its shape. Once
+    /// another chat opens, it goes to Older. An older chat opened stays in Older.
+    @Test func theOpenChatKeepsTheGroupItOpenedIn() async {
+        let backend = FakeBackend()
+        let now = Date.now
+        backend.topicChats = [
+            ConciergeChat(id: "quiet", name: "Quiet", main: false, unread: 1),
+            ConciergeChat(id: "old", name: "Old", main: false, unread: 0),
+        ]
+        backend.sessionRows = ["quiet", "old"].map { ChatSession(id: $0, name: $0, activityAt: RomeDate.string(now.addingTimeInterval(-9 * 86400))) }
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        func groups() -> (current: [String], older: [String]) {
+            let groups = TopicChatsStore.groups(store.chats, lastActive: store.lastActive, pinnedAt: store.pinnedAt, held: store.heldCurrent, now: now)
+            return (groups.current.map(\.id), groups.older.map(\.id))
+        }
+        #expect(groups().current == ["quiet"])
+        store.noteOpen("quiet", now: now)
+        store.markRead("quiet")
+        #expect(groups().current == ["quiet"])
+        // The same chat noted again, as the list changes, keeps its place.
+        store.noteOpen("quiet", now: now)
+        #expect(groups().current == ["quiet"])
+        store.noteOpen("old", now: now)
+        #expect(store.heldCurrent == nil)
+        #expect(groups().current.isEmpty)
+        #expect(groups().older.sorted() == ["old", "quiet"])
+        store.noteOpen(nil)
+        #expect(store.heldCurrent == nil)
+    }
+
+    /// A chat opened before the list arrives, as from a link or a push at
+    /// launch, holds nothing until it is listed, and is decided when the
+    /// list lands, with no second call: reading it then keeps it outside Older.
+    @Test func anOpenChatIsDecidedWhenTheListArrives() async {
+        let backend = FakeBackend()
+        let now = Date.now
+        backend.topicChats = [ConciergeChat(id: "quiet", name: "Quiet", main: false, unread: 1)]
+        backend.sessionRows = [ChatSession(id: "quiet", name: "Quiet", activityAt: RomeDate.string(now.addingTimeInterval(-9 * 86400)))]
+        let store = TopicChatsStore(backend: backend)
+        store.noteOpen("quiet")
+        #expect(store.heldCurrent == nil)
+        store.start()
+        await settle()
+        #expect(store.heldCurrent == "quiet")
+        store.markRead("quiet")
+        let groups = TopicChatsStore.groups(store.chats, lastActive: store.lastActive, pinnedAt: store.pinnedAt, held: store.heldCurrent)
+        #expect(groups.current.map(\.id) == ["quiet"])
+        #expect(groups.older.isEmpty)
+    }
+
+    @Test func archivedStartsCollapsedAndRemembersItsOwnStatePerInstance() {
+        let defaults = UserDefaults(suiteName: "archived-topics-\(UUID())")!
+        let fold = TopicChatsFold(host: "me.romeos.cc", defaults: defaults)
+        let store = TopicChatsStore(backend: FakeBackend(), fold: fold)
+        #expect(!store.archivedExpanded)
+        store.setArchivedExpanded(true)
+        #expect(!store.olderExpanded)
+        #expect(TopicChatsStore(backend: FakeBackend(), fold: fold).archivedExpanded)
+        #expect(!TopicChatsStore(backend: FakeBackend(), fold: TopicChatsFold(host: "other", defaults: defaults)).archivedExpanded)
+        TopicChatsFold.removeAll(defaults: defaults)
+        #expect(!fold.loadArchivedExpanded())
+    }
+
+    @Test func onlyAFreshTopicMessageMovesItOutOfOlder() async {
+        let backend = FakeBackend()
+        let now = Date.now
+        backend.topicChats = [ConciergeChat(id: "old", name: "Old", main: false, unread: 0)]
+        backend.sessionRows = [ChatSession(id: "old", name: "Old", activityAt: RomeDate.string(now.addingTimeInterval(-8 * 86400)))]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        func groups() -> (current: [ConciergeChat], older: [ConciergeChat]) {
+            TopicChatsStore.groups(store.chats, lastActive: store.lastActive, pinnedAt: store.pinnedAt, now: now)
+        }
+        #expect(groups().older.count == 1)
+        backend.sessionRows.append(ChatSession(id: "task", name: "Background task", activityAt: RomeDate.string(now)))
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "task", running: true))
+        store.setActivity(.working, for: "old")
+        await settle()
+        #expect(groups().older.count == 1)
+        backend.sessionRows[0].activityAt = RomeDate.string(now)
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "old", running: false))
+        await settle()
+        #expect(groups().current.map(\.id) == ["old"])
+        #expect(groups().older.isEmpty)
+    }
+
+    /// As on the web: the pinned chats first, the latest pinned on top, then
+    /// the rest by activity, whatever their activity.
+    @Test func theDrawerListsPinnedChatsFirstLatestPinOnTop() async {
+        let backend = FakeBackend()
+        backend.topicChats = ["a", "b", "c", "d"].map { ConciergeChat(id: $0, name: $0, main: false, unread: 0) }
+        backend.sessionRows = [
+            ChatSession(id: "a", name: "a", activityAt: "2026-11-15T10:00:00.000Z"),
+            ChatSession(id: "b", name: "b", activityAt: "2026-11-15T08:00:00.000Z", pinnedAt: "2026-11-16T08:00:00.000Z"),
+            ChatSession(id: "c", name: "c", activityAt: "2026-11-15T09:00:00.000Z"),
+            ChatSession(id: "d", name: "d", activityAt: "2026-11-15T07:00:00.000Z", pinnedAt: "2026-11-16T09:00:00.000Z"),
+        ]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        #expect(store.chats.map(\.id) == ["d", "b", "a", "c"])
+        #expect(store.isPinned("d") && store.isPinned("b") && !store.isPinned("a"))
+        // A turn in an unpinned chat moves it up among the unpinned only.
+        backend.sessionRows[2].activityAt = "2026-11-17T09:00:00.000Z"
+        store.refresh()
+        await settle()
+        #expect(store.chats.map(\.id) == ["d", "b", "c", "a"])
+    }
+
+    @Test func pinningMovesTheChatToTheTopAndUnpinningBack() async {
+        let backend = FakeBackend()
+        backend.topicChats = ["a", "b", "c"].map { ConciergeChat(id: $0, name: $0, main: false, unread: 0) }
+        backend.sessionRows = [
+            ChatSession(id: "a", name: "a", activityAt: "2026-11-15T10:00:00.000Z"),
+            ChatSession(id: "b", name: "b", activityAt: "2026-11-15T09:00:00.000Z"),
+            ChatSession(id: "c", name: "c", activityAt: "2026-11-15T08:00:00.000Z"),
+        ]
+        let workspace = workspace(backend)
+        workspace.topics.start()
+        // Waits on the list, not a fixed time: a loaded CI clone is slow.
+        await until { workspace.topics.chats.count == 3 }
+        #expect(await workspace.pinTopic("c", pinned: true))
+        // At once, before the refetch.
+        #expect(workspace.topics.chats.map(\.id) == ["c", "a", "b"])
+        await settle()
+        #expect(workspace.topics.chats.map(\.id) == ["c", "a", "b"])
+        #expect(await workspace.pinTopic("b", pinned: true))
+        #expect(workspace.topics.chats.map(\.id) == ["b", "c", "a"])
+        #expect(await workspace.pinTopic("c", pinned: false))
+        await until { workspace.topics.chats.map(\.id) == ["b", "a", "c"] }
+        #expect(workspace.topics.chats.map(\.id) == ["b", "a", "c"])
+        #expect(backend.calls == ["pin c", "pin b", "unpin c"])
+    }
+
+    @Test func aPinTheServerRefusesChangesNothing() async {
+        let backend = FakeBackend()
+        backend.topicChats = ["a", "b"].map { ConciergeChat(id: $0, name: $0, main: false, unread: 0) }
+        backend.sessionRows = [
+            ChatSession(id: "a", name: "a", activityAt: "2026-11-15T10:00:00.000Z"),
+            ChatSession(id: "b", name: "b", activityAt: "2026-11-15T09:00:00.000Z"),
+        ]
+        backend.pinFails = true
+        let workspace = workspace(backend)
+        workspace.topics.start()
+        await settle()
+        #expect(await !workspace.pinTopic("b", pinned: true))
+        #expect(workspace.topics.chats.map(\.id) == ["a", "b"])
+        #expect(!workspace.topics.isPinned("b"))
     }
 
     @Test func theOrderWithoutTimesIsNewestStartedFirst() {

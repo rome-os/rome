@@ -1,4 +1,4 @@
-// Connection management HTTP surface. Vocabulary: docs/domains/connections.md.
+// Connection management HTTP surface. Vocabulary: docs/design/connections.md.
 //
 // One list for everything the ConnectionRegistry holds — channels and OAuth
 // integrations alike — the sole feed for the dashboard's Connections surface.
@@ -20,6 +20,8 @@ import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud
 import type { ConnectionRegistry } from "../../connections/index.js";
 import type { GrantValue } from "../../connections/grant.js";
 import { reachedAccount } from "../../connections/connection.js";
+import { actStatusOf } from "../../connections/acts-with-grant.js";
+import { accessKept, disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
   CapabilityStatus,
@@ -31,10 +33,18 @@ import type {
 } from "../../connections/types.js";
 import type { SetupManager } from "../../connections/setup/manager.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
-import { ConnectedAccountsRepository } from "../../db/repositories/connected-accounts.js";
+import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import type { ApiDeps } from "../deps.js";
+import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
+import type { ChatSettingField, ChatSettings } from "@rome-os/app-runtime";
+import {
+  UNDECLARED_CHAT_RULES,
+  asChatSettings,
+  effectiveChatRules,
+  offeredChatRules,
+} from "../../chat-settings/rules.js";
 
 /** What a connection lets Rome do, by capability. `talk` repeats `chat` under
  *  its old name for dashboard tabs opened before the rename. */
@@ -43,23 +53,34 @@ export type WireCapabilities = Record<Capability, CapabilityStatus> & {
   talk: CapabilityStatus;
 };
 
-function wireCapabilities(status: Record<Capability, CapabilityStatus>): WireCapabilities {
-  return { ...status, talk: status.chat };
+function wireCapabilities(
+  status: Record<Capability, CapabilityStatus>,
+  descriptor: ConnectionDescriptor | null | undefined,
+  grants: Record<GrantName, GrantState>,
+): WireCapabilities {
+  return { ...status, act: actStatusOf(descriptor, status.act, grants), talk: status.chat };
+}
+
+/** The live setup that a listing shows for `(idOrKind, grant)`, or null. */
+type SetupLookup = (idOrKind: string, grant: string) => string | null;
+
+/** The setups a listing shows: only those that the person asking started. */
+function setupsStartedBy(manager: SetupManager | null, person: string | undefined): SetupLookup {
+  return (idOrKind, grant) => manager?.activeStartedBy(idOrKind, grant, person) ?? null;
 }
 
 /** Per-grant active-setup ids for a connection.
  *  `idOrKind` is the connection id for a real connection, or the connection kind
  *  for an offerable placeholder (the same key the setup route addresses).
- *  Empty when no manager is wired or no setup is live. */
+ *  Empty when no setup that the listing shows is live. */
 function activeSetups(
-  manager: SetupManager | null,
+  setupOf: SetupLookup,
   idOrKind: string,
   grantNames: string[],
 ): Record<GrantName, string> {
   const out: Record<GrantName, string> = {};
-  if (!manager) return out;
   for (const name of grantNames) {
-    const cid = manager.activeFor(idOrKind, name);
+    const cid = setupOf(idOrKind, name);
     if (cid) out[name] = cid;
   }
   return out;
@@ -115,6 +136,13 @@ export interface ConnectionView
    *  setup (if any), so a reopened dashboard re-attaches to it instead of
    *  starting a fresh one. Empty when no setup is in progress. */
   setups: Record<GrantName, string>;
+  /** The chat rules the connection's kind offers the guardian on its group
+   *  chats, in the order the dashboard lists them. Empty for a kind that
+   *  offers none, whose page then shows no chat rules. */
+  chatRules: ChatSettingField[];
+  /** The values the kind's group chats run on where nobody set one: its
+   *  fixed values, else Core's defaults. Null for a kind with no chats. */
+  chatRuleDefaults: ChatSettings | null;
 }
 
 /** Per-grant extras for the detail view — grant envelope fields the list
@@ -154,11 +182,23 @@ function accountView(
   return account ? { platform: account.platform, id: account.accountId } : null;
 }
 
+/** The chat rules a kind offers, or none for a kind that has no chats. */
+function chatRulesOfKind(descriptor: ConnectionDescriptor | null): ChatSettingField[] {
+  return descriptor?.capabilities.talker ? offeredChatRules(descriptor.chatRules) : [];
+}
+
+/** What a kind's group chats run on where nobody set a value, or null for a
+ *  kind that has no chats. */
+function chatRuleDefaultsOfKind(descriptor: ConnectionDescriptor | null): ChatSettings | null {
+  if (!descriptor?.capabilities.talker) return null;
+  return asChatSettings(effectiveChatRules(descriptor.chatRules ?? UNDECLARED_CHAT_RULES, {}));
+}
+
 function buildConnectionView(
   registry: ConnectionRegistry,
   conn: Connection,
   record: GrantValue | null,
-  manager: SetupManager | null,
+  setupOf: SetupLookup,
   channel: { id: string; platformAccountId: string | null } | null,
   agent: string | null,
 ): ConnectionView {
@@ -190,9 +230,13 @@ function buildConnectionView(
     state: conn.state(),
     grants,
     display,
-    capabilities: wireCapabilities(conn.status()),
+    capabilities: wireCapabilities(
+      conn.status(),
+      registry.getDescriptor(conn.connectionKind),
+      grants,
+    ),
     connect: connectHint(conn.connectionKind, conn.state()),
-    setups: activeSetups(manager, conn.id, Object.keys(grants)),
+    setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
     channel: channel?.id ?? null,
     platform: account?.platform ?? null,
     account,
@@ -201,6 +245,8 @@ function buildConnectionView(
     agent: link === null ? undefined : agent,
     link,
     severalAccounts: registry.getDescriptor(conn.connectionKind)?.severalAccounts === true,
+    chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
+    chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
   };
 }
 
@@ -226,17 +272,16 @@ function buildGrantDetails(
 async function serializeConnection(
   registry: ConnectionRegistry,
   conn: Connection,
-  manager: SetupManager | null,
+  setupOf: SetupLookup,
   channels: ChannelRecordsRepository,
-  accounts: ConnectedAccountsRepository,
 ): Promise<ConnectionView> {
   return buildConnectionView(
     registry,
     conn,
     await loadGrant(registry, conn),
-    manager,
+    setupOf,
     channels.byConnection(conn.id) ?? null,
-    accounts.agentOf(conn.id),
+    agentOfKindIn(registry)(conn.connectionKind),
   );
 }
 
@@ -247,7 +292,7 @@ async function serializeConnection(
 function placeholderView(
   connectionKind: string,
   descriptor: ConnectionDescriptor,
-  manager: SetupManager | null,
+  setupOf: SetupLookup,
 ): ConnectionView {
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
@@ -267,18 +312,24 @@ function placeholderView(
     state: null,
     grants,
     display,
-    capabilities: wireCapabilities({
-      chat: capStatus("talker"),
-      act: capStatus("actor"),
-      watch: capStatus("watcher"),
-    }),
+    capabilities: wireCapabilities(
+      {
+        chat: capStatus("talker"),
+        act: capStatus("actor"),
+        watch: capStatus("watcher"),
+      },
+      descriptor,
+      grants,
+    ),
     connect: connectHint(connectionKind, null),
-    setups: activeSetups(manager, connectionKind, [descriptor.grant]),
+    setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
     channel: null,
     platform: null,
     account: null,
     link: descriptor.link ?? null,
     severalAccounts: descriptor.severalAccounts === true,
+    chatRules: chatRulesOfKind(descriptor),
+    chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
   };
 }
 
@@ -287,10 +338,7 @@ function placeholderView(
  *  (env-enabled) — their descriptors register unconditionally so an existing
  *  account's state imports regardless, but a placeholder is a connect
  *  invitation. */
-function placeholderViews(
-  registry: ConnectionRegistry,
-  manager: SetupManager | null,
-): ConnectionView[] {
+function placeholderViews(registry: ConnectionRegistry, setupOf: SetupLookup): ConnectionView[] {
   return registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
@@ -300,7 +348,7 @@ function placeholderViews(
     )
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(connectionKind, descriptor, manager) : null;
+      return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
     })
     .filter((view): view is ConnectionView => view !== null);
 }
@@ -317,22 +365,19 @@ export async function listConnectionViews(
   filter: { platform?: string; accountId?: string } = {},
 ): Promise<ConnectionView[]> {
   const registry = requireConnectionRegistry(deps as ApiDeps);
-  const manager = deps.setupManager ?? null;
+  const setupOf = setupsStartedBy(deps.setupManager ?? null, await requestRomeCloudAccount());
   const channels = new ChannelRecordsRepository(deps.db, accountLinkOf(deps.connectionRegistry));
-  const accounts = new ConnectedAccountsRepository(deps.db);
   const { platform, accountId } = filter;
   const connected = (
     await Promise.all(
-      registry
-        .all()
-        .map((conn) => serializeConnection(registry, conn, manager, channels, accounts)),
+      registry.all().map((conn) => serializeConnection(registry, conn, setupOf, channels)),
     )
   ).filter(
     (view) =>
       (platform === undefined || view.account?.platform === platform) &&
       (accountId === undefined || view.account?.id === accountId),
   );
-  const placeholders = platform === undefined ? placeholderViews(registry, manager) : [];
+  const placeholders = platform === undefined ? placeholderViews(registry, setupOf) : [];
   // Stable ordering for the UI: by connection kind, then label, then id — the
   // registry's own iteration order is insertion-dependent. Placeholders sort
   // like a connection whose label is its connection kind and whose id is empty.
@@ -350,7 +395,6 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
   const findConnection = (registry: ConnectionRegistry, id: string): Connection | undefined =>
     registry.all().find((c) => c.id === id);
   const channels = new ChannelRecordsRepository(deps.db, accountLinkOf(deps.connectionRegistry));
-  const accounts = new ConnectedAccountsRepository(deps.db);
 
   // `?platform=&accountId=` finds the connection that reaches an account, so
   // it lists no placeholders. An account id means nothing without its platform.
@@ -377,9 +421,9 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           registry,
           conn,
           record,
-          deps.setupManager ?? null,
+          setupsStartedBy(deps.setupManager ?? null, await requestRomeCloudAccount()),
           channels.byConnection(conn.id) ?? null,
-          accounts.agentOf(conn.id),
+          agentOfKindIn(registry)(conn.connectionKind),
         ),
         grantDetails: buildGrantDetails(conn, record),
       },
@@ -410,20 +454,21 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
       settled?.status === "done" && settled.grant.ended === conn.id
         ? settled.grant.connectionId
         : conn.id;
-    if (target && findConnection(registry, target)) await registry.disconnect(target);
+    const ended =
+      target && findConnection(registry, target) ? await registry.disconnect(target) : {};
     c.header("Cache-Control", "no-store");
-    return c.json({ ok: true, connection: null });
+    // The connection ended either way. The platform may still hold the access
+    // when taking it back failed, so the guardian is told.
+    return c.json({ ok: true, connection: null, ...accessKept(ended) });
   });
 
   app.delete("/connections/:id", async (c) => {
     if (!isSameOriginMutationRequest(c.req.raw)) {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
-    const registry = requireConnectionRegistry(deps);
-    const conn = findConnection(registry, c.req.param("id"));
-    if (!conn) return c.json({ error: "Unknown connection." }, 404);
-    await registry.remove(conn.id);
-    return c.json({ ok: true });
+    const outcome = await disconnectConnection(requireConnectionRegistry(deps), c.req.param("id"));
+    if (outcome.status === "not-found") return c.json({ error: "Unknown connection." }, 404);
+    return c.json({ ok: true, ...(outcome.warning ? { warning: outcome.warning } : {}) });
   });
 
   return app;

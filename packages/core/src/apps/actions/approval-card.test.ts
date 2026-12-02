@@ -32,7 +32,6 @@ describe("sendApprovalCard", () => {
         channel: "telegram_user",
         threadId: "t1",
         threadType: "private",
-        senderBondLevel: "guardian",
       },
     } as never);
 
@@ -53,7 +52,7 @@ describe("sendApprovalCard", () => {
     });
   });
 
-  it("keeps the preview off a card someone other than the guardian may read", async () => {
+  it("keeps the preview off a card in a group, or a chat of no known kind", async () => {
     const preview = {
       kind: "sensitive_message",
       channel: "telegram",
@@ -61,18 +60,7 @@ describe("sendApprovalCard", () => {
       text: "My private notes",
     };
     for (const channelContext of [
-      {
-        channel: "telegram_user",
-        threadId: "t1",
-        threadType: "group",
-        senderBondLevel: "guardian",
-      },
-      {
-        channel: "telegram_user",
-        threadId: "t1",
-        threadType: "private",
-        senderBondLevel: "acquaintance",
-      },
+      { channel: "telegram_user", threadId: "t1", threadType: "group" },
       { channel: "telegram_user", threadId: "t1" },
     ]) {
       const target = channels(true);
@@ -88,6 +76,20 @@ describe("sendApprovalCard", () => {
     }
   });
 
+  it("shows the preview in a direct chat, whoever sent the message", async () => {
+    const target = channels(true);
+    const preview = { kind: "generic", title: "Send a note", summary: "My notes" };
+
+    await sendApprovalCard(target, {
+      ...approval,
+      preview,
+      channelContext: { channel: "telegram_user", threadId: "t1", threadType: "private" },
+    } as never);
+
+    const [, , message] = target.send.mock.calls[0] ?? [];
+    expect(message?.parts?.[0]).toMatchObject({ preview });
+  });
+
   it("keeps the preview off a card in an email thread, which every recipient reads", async () => {
     const target = {
       list: async () => [{ name: "gmail", platform: "email", sendable: true }],
@@ -101,7 +103,6 @@ describe("sendApprovalCard", () => {
         channel: "gmail",
         threadId: "t1",
         threadType: "private",
-        senderBondLevel: "guardian",
       },
     } as never);
 
@@ -124,17 +125,36 @@ describe("sendApprovalCard", () => {
     ).rejects.toMatchObject({ name: "ChannelSendRefused", reason: "part_unsupported" });
   });
 
-  it("sends nothing without a conversation or on a channel that cannot send", async () => {
-    const sendable = channels(true);
+  it("asks an approval from no conversation in the guardian's main chat, with its preview", async () => {
+    const target = {
+      list: async () => [{ name: "webchat", sendable: true }],
+      send: rs.fn<ChannelsService["send"]>(async () => RECEIPT),
+    };
+    const preview = { kind: "generic", title: "Pay the invoice", summary: "Routine payment" };
+
+    await sendApprovalCard(target, { ...approval, preview } as never);
+
+    expect(target.send).toHaveBeenCalledWith("webchat", "concierge", {
+      parts: [
+        {
+          type: "approval_card",
+          approvalId: "ap-1",
+          actionName: "send_email",
+          preview,
+          status: "pending",
+        },
+      ],
+    });
+  });
+
+  it("sends nothing on a channel that cannot send", async () => {
     const unsendable = channels(false);
 
-    await sendApprovalCard(sendable, approval as never);
     await sendApprovalCard(unsendable, {
       ...approval,
       channelContext: { channel: "telegram_user", threadId: "t1" },
     } as never);
 
-    expect(sendable.send).not.toHaveBeenCalled();
     expect(unsendable.send).not.toHaveBeenCalled();
   });
 });

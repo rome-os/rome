@@ -101,6 +101,11 @@ export interface MessageListProps {
   variant?: ChatVariant;
   /** In a `concierge` transcript, the id of the first message that was unread when the chat opened. */
   unreadFrom?: string | null;
+  /**
+   * The transcript's last row, after the newest message: it scrolls with the
+   * chat, and new messages land above it. The pinned-chat hint is one.
+   */
+  tail?: ReactNode;
 }
 
 /** How a chat presents itself. `concierge` is the texting-style Concierge chat. */
@@ -111,7 +116,11 @@ function ArchivedTraceNote() {
   return <p className="px-3 text-aux text-muted-foreground">{t("trace.archived")}</p>;
 }
 
-function renderTrace(trace: ChatMessage, onOpen: (target: TraceDrawerTarget) => void) {
+function renderTrace(
+  trace: ChatMessage,
+  onOpen: (target: TraceDrawerTarget) => void,
+  errorExplained = false,
+) {
   if (trace.traceArchived) return null;
   return trace.traceSummary ? (
     <TraceTrigger
@@ -120,8 +129,14 @@ function renderTrace(trace: ChatMessage, onOpen: (target: TraceDrawerTarget) => 
       turnId={trace.turnId ?? null}
       summary={trace.traceSummary}
       onOpen={onOpen}
+      errorExplained={errorExplained}
     />
   ) : null;
+}
+
+/** A provider failure card in the turn says why it failed, and what to do. */
+function hasProviderCard(messages: readonly ChatMessage[]): boolean {
+  return messages.some((message) => message.content.includes('"provider_failure"'));
 }
 
 /**
@@ -204,7 +219,8 @@ const RowView = memo(function RowView({
   fork?: boolean;
 }) {
   if (row.kind === "user") return <UserMessage msg={row.message} />;
-  if (row.kind === "model_switch") return <ModelSwitchNotice model={row.model} />;
+  if (row.kind === "model_switch")
+    return <ModelSwitchNotice model={row.model} fromModel={row.fromModel} quota={row.quota} />;
   // Only a Concierge chat runs a turn on an automated input; it draws the line itself.
   if (row.kind === "automated_input") return null;
   const avatar = <AgentAvatar iconUrl={row.identity.iconUrl} label={row.identity.name} />;
@@ -230,12 +246,13 @@ const RowView = memo(function RowView({
       </MessageRow>
     );
   }
+  const carded = hasProviderCard(row.messages);
   // Running turn: its persisted trace isn't written yet, so the live trace button
   // carries it. Settled turn: its stored trace.
   const subtitle = live ? (
     <CollapsedTraceButton summary={live.snapshot?.summary} onClick={onOpenLiveTrace} live />
   ) : row.trace ? (
-    renderTrace(row.trace, onOpenStoredTrace)
+    renderTrace(row.trace, onOpenStoredTrace, carded)
   ) : undefined;
   // Copy appears once the turn settles (`live` gone) and only when it produced
   // text — a card-only turn has nothing raw to copy.
@@ -347,7 +364,9 @@ const RowView = memo(function RowView({
         );
       })}
       {live ? <LiveTail live={live} actions={actions} /> : null}
-      {live || showsError ? null : <TraceErrorGuidance summary={row.trace?.traceSummary} />}
+      {live || showsError || carded ? null : (
+        <TraceErrorGuidance summary={row.trace?.traceSummary} />
+      )}
       {recapMessageId ? null : <TurnSummaryGroup plan={summary?.plan} live={!!live} />}
     </MessageRow>
   );
@@ -418,6 +437,7 @@ export function MessageList({
   fork,
   variant = "default",
   unreadFrom,
+  tail,
 }: MessageListProps) {
   if (variant === "concierge") {
     return (
@@ -429,6 +449,7 @@ export function MessageList({
         contentRef={contentRef}
         feedback={feedback}
         unreadFrom={unreadFrom}
+        tail={tail}
       />
     );
   }
@@ -446,6 +467,7 @@ export function MessageList({
       actions={actions}
       feedback={feedback}
       fork={fork}
+      tail={tail}
     />
   );
 }
@@ -463,6 +485,7 @@ function TranscriptMessageList({
   actions,
   feedback,
   fork,
+  tail,
 }: Omit<MessageListProps, "variant" | "unreadFrom">) {
   const codeBlockDisclosureState = useRef(new Map<string, boolean>()).current;
   const runningTurnId = live.isStreaming ? live.runningTurnId : null;
@@ -569,6 +592,7 @@ function TranscriptMessageList({
           ];
         })}
         {!anchorRow ? standalone : null}
+        {tail}
       </div>
     </div>
   );

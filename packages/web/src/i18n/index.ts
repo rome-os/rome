@@ -1,34 +1,56 @@
 import i18n from "i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
+import { syncDesktopLocale } from "@/lib/electron-shell";
+import { readStored, writeStored } from "@/lib/stored-preference";
 import { initReactI18next } from "react-i18next";
 
 import enActivity from "./locales/en/activity.json";
 import enApps from "./locales/en/apps.json";
 import enAuth from "./locales/en/auth.json";
 import enChat from "./locales/en/chat.json";
-import enEnvoys from "./locales/en/envoys.json";
 import enCommon from "./locales/en/common.json";
 import enRoutines from "./locales/en/routines.json";
 import enFiles from "./locales/en/files.json";
-import enInbox from "./locales/en/inbox.json";
 import enOnboard from "./locales/en/onboard.json";
-import enPeople from "./locales/en/people.json";
 import enSettings from "./locales/en/settings.json";
 import zhActivity from "./locales/zh-CN/activity.json";
 import zhApps from "./locales/zh-CN/apps.json";
 import zhAuth from "./locales/zh-CN/auth.json";
 import zhChat from "./locales/zh-CN/chat.json";
-import zhEnvoys from "./locales/zh-CN/envoys.json";
 import zhCommon from "./locales/zh-CN/common.json";
 import zhRoutines from "./locales/zh-CN/routines.json";
 import zhFiles from "./locales/zh-CN/files.json";
-import zhInbox from "./locales/zh-CN/inbox.json";
 import zhOnboard from "./locales/zh-CN/onboard.json";
-import zhPeople from "./locales/zh-CN/people.json";
 import zhSettings from "./locales/zh-CN/settings.json";
 
 export const SUPPORTED_LANGUAGES = ["en", "zh-CN"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
+const EXPLICIT_LANGUAGE_KEY = "rome.lang.explicit";
+const LANGUAGE_CACHE_KEY = "rome.lang";
+const LANGUAGE_CACHE_DETECTOR = "romeLocalStorage";
+const languageSelectionListeners = new Set<(language: SupportedLanguage) => void>();
+
+export function isSupportedLanguage(language: unknown): language is SupportedLanguage {
+  return (
+    typeof language === "string" && (SUPPORTED_LANGUAGES as readonly string[]).includes(language)
+  );
+}
+
+export function getExplicitAppLanguage(): SupportedLanguage | null {
+  const language = readStored(EXPLICIT_LANGUAGE_KEY);
+  return isSupportedLanguage(language) ? language : null;
+}
+
+export function clearExplicitAppLanguage(): void {
+  writeStored(EXPLICIT_LANGUAGE_KEY, null);
+}
+
+export function onAppLanguageSelected(listener: (language: SupportedLanguage) => void): () => void {
+  languageSelectionListeners.add(listener);
+  return () => {
+    languageSelectionListeners.delete(listener);
+  };
+}
 
 // The locale handed to embedded apps via their bootstrap `shell.locale`. It must
 // track the *Rome* language the guardian picked (driven by the i18n detector /
@@ -37,6 +59,14 @@ export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 // Chinese while Rome is set to English. Resolves to a SUPPORTED_LANGUAGES value.
 export function getActiveLocale(): string {
   return i18n.resolvedLanguage || i18n.language || "en";
+}
+
+export function selectAppLanguage(language: string): void {
+  if (!isSupportedLanguage(language)) return;
+  writeStored(EXPLICIT_LANGUAGE_KEY, language);
+  void syncDesktopLocale(language);
+  void i18n.changeLanguage(language);
+  for (const listener of languageSelectionListeners) listener(language);
 }
 
 // Native-script labels for the picker.
@@ -64,11 +94,8 @@ export const resources = {
     activity: enActivity,
     routines: enRoutines,
     chat: enChat,
-    envoys: enEnvoys,
-    people: enPeople,
     apps: enApps,
     files: enFiles,
-    inbox: enInbox,
     onboard: enOnboard,
   },
   "zh-CN": {
@@ -78,17 +105,21 @@ export const resources = {
     activity: zhActivity,
     routines: zhRoutines,
     chat: zhChat,
-    envoys: zhEnvoys,
-    people: zhPeople,
     apps: zhApps,
     files: zhFiles,
-    inbox: zhInbox,
     onboard: zhOnboard,
   },
 } as const;
 
+const detector = new LanguageDetector();
+detector.addDetector({
+  name: LANGUAGE_CACHE_DETECTOR,
+  lookup: () => readStored(LANGUAGE_CACHE_KEY) ?? undefined,
+  cacheUserLanguage: (language) => writeStored(LANGUAGE_CACHE_KEY, language),
+});
+
 i18n
-  .use(LanguageDetector)
+  .use(detector)
   .use(initReactI18next)
   .init({
     resources,
@@ -98,12 +129,9 @@ i18n
     ns: Object.keys(resources.en),
     interpolation: { escapeValue: false },
     detection: {
-      // Explicit user choice (cached under rome.lang) always wins; without one,
-      // the primary browser/OS language decides — Chinese systems get zh-CN,
-      // every other system gets English.
-      order: ["localStorage", "navigator"],
-      lookupLocalStorage: "rome.lang",
-      caches: ["localStorage"],
+      // Reuse the last displayed language so a reload starts in the same language.
+      order: [LANGUAGE_CACHE_DETECTOR, "navigator"],
+      caches: [LANGUAGE_CACHE_DETECTOR],
       convertDetectedLanguage: normalizeDetectedLanguage,
     },
     returnNull: false,

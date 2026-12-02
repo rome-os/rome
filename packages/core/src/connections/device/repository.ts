@@ -1,5 +1,5 @@
 // The device connections' one way into the database. Concept:
-// docs/domains/connections.md#device-connection.
+// docs/design/connections.md.
 
 import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
 import type { DrizzleDb } from "../../db/index.js";

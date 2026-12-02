@@ -192,6 +192,33 @@ describe("createChannelsService", () => {
     );
   });
 
+  it("reads by message id and until a time only from a store read live", async () => {
+    const copy = rs.fn(async () => [line("m", 1_000)]);
+    const live = rs.fn(async () => [line("m", 1_000)]);
+    const { channelsService } = service([
+      { name: "whatsapp", messages: { query: copy, byAccount: null } },
+      { name: "discord", messages: { query: live, byAccount: null, live: true } },
+    ]);
+    const chatId = "c1" as ChatId;
+
+    await expect(channelsService.query("whatsapp", { chatId, olderThan: "m" })).rejects.toThrow(
+      'Channel "whatsapp" reads no messages by message id or until a time',
+    );
+    await expect(channelsService.query("whatsapp", { until: new Date(5) })).rejects.toThrow(
+      "by message id or until a time",
+    );
+    expect(copy).not.toHaveBeenCalled();
+
+    await channelsService.query("discord", { chatId, newerThan: "9", until: new Date(5) });
+    expect(live).toHaveBeenCalledWith({ chatId, newerThan: "9", until: new Date(5) });
+    await expect(channelsService.query("discord", { olderThan: "9" })).rejects.toThrow(
+      "A query by message id names a chat",
+    );
+    await expect(
+      channelsService.query("discord", { chatId, olderThan: "9", newerThan: "1" }),
+    ).rejects.toThrow("not both");
+  });
+
   it("puts a cursor on each message and resumes after one", async () => {
     const query = rs.fn(async () => [line("m2", 2_000), line("m1", 1_000)]);
     const { channelsService } = service([
@@ -307,6 +334,114 @@ describe("ChannelsService — by account", () => {
     expect(query).toHaveBeenCalledTimes(2);
     expect(byValue?.account).toEqual(TG);
     expect(byName?.account).toEqual(TG);
+  });
+});
+
+describe("ChannelsService — chats", () => {
+  const SLACK = { platform: "slack", id: "T1/B1" };
+  const accounts: RomeAccounts = {
+    accountOf: (id) => (id === "slack-1" ? SLACK : null),
+    holderOf: (account) => (account.id === SLACK.id ? "slack-1" : null),
+  };
+
+  function listing(listConversations: (input: object) => Promise<unknown>) {
+    const talkers: Record<string, object> = {
+      "slack-1": { send: async () => RECEIPT, directory: { listConversations } },
+      "discord-1": { send: async () => RECEIPT },
+    };
+    const all = Object.entries({ "slack-1": "slack_app", "discord-1": "discord" }).map(
+      ([id, kind]) =>
+        ({
+          id,
+          connectionKind: kind,
+          withTalker: (call: (live: object) => unknown) => call(talkers[id] as object),
+          status: () => ({ chat: { state: "unlocked" } }),
+        }) as unknown as Connection,
+    );
+    return createChannelsService({
+      channels: () => [] as unknown as Channels,
+      registry: { all: () => all },
+      channelOf: kindChannelOf,
+      accounts,
+    });
+  }
+
+  it("answers the account's own connection's page, with its cursor", async () => {
+    const listConversations = rs.fn(async () => ({
+      conversations: [
+        {
+          ref: { connectionId: "slack-1", chatId: "C1" },
+          connectionKind: "slack_app",
+          service: "slack_app",
+          kind: "channel",
+          displayName: "#news",
+        },
+      ],
+      nextCursor: "1",
+    }));
+    const channelsService = listing(listConversations);
+
+    const page = await channelsService.chats?.(SLACK, { query: "ne", cursor: "0", limit: 5_000 });
+
+    expect(listConversations).toHaveBeenCalledWith({
+      limit: 200,
+      includeTopics: false,
+      query: "ne",
+      cursor: "0",
+    });
+    expect(page).toEqual({
+      chats: [{ chatId: "C1", name: "#news", kind: "channel" }],
+      nextCursor: "1",
+    });
+  });
+
+  it("lists threads, archived ones too, each naming its chat", async () => {
+    const listConversations = rs.fn(async () => ({
+      conversations: [
+        {
+          ref: { connectionId: "slack-1", chatId: "C1" },
+          connectionKind: "slack_app",
+          service: "slack_app",
+          kind: "channel",
+          displayName: "#news",
+        },
+        {
+          ref: { connectionId: "slack-1", chatId: "T1" },
+          connectionKind: "slack_app",
+          service: "slack_app",
+          kind: "topic",
+          displayName: "launch",
+          parent: { connectionId: "slack-1", chatId: "C1" },
+          archived: true,
+        },
+      ],
+    }));
+    const channelsService = listing(listConversations);
+
+    const page = await channelsService.chats?.(SLACK, { includeArchivedThreads: true });
+
+    expect(listConversations).toHaveBeenCalledWith({
+      limit: 100,
+      includeTopics: true,
+      includeArchived: true,
+    });
+    expect(page).toEqual({
+      chats: [
+        { chatId: "C1", name: "#news", kind: "channel" },
+        { chatId: "T1", name: "launch", kind: "topic", parent: "C1", archived: true },
+      ],
+    });
+  });
+
+  it("rejects with the platform's refusal rather than an empty page", async () => {
+    const channelsService = listing(async () => {
+      throw new Error("Ask the guardian to approve the app again");
+    });
+
+    await expect(channelsService.chats?.(SLACK)).rejects.toThrow("approve the app again");
+    await expect(channelsService.chats?.("discord")).rejects.toThrow(
+      'Channel "discord" lists no chats',
+    );
   });
 });
 

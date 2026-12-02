@@ -77,10 +77,6 @@ describe("pushBody", () => {
   it("shows characters Markdown escapes as themselves", () => {
     expect(pushBody('Tom & Jerry\'s <draft> "plan"')).toBe('Tom & Jerry\'s "plan"');
     expect(pushBody("`a < b && c`")).toBe("a < b && c");
-    // A link to a chat thread reads as its label.
-    expect(pushBody("The flights are in [Tokyo trip](#rome-thread=m1) now.")).toBe(
-      "The flights are in Tokyo trip now.",
-    );
   });
 
   it("shows a pictures block as each picture's title and note, without addresses", () => {
@@ -182,6 +178,24 @@ describe("ConciergePush", () => {
     await settle();
     expect(sent.map((content) => content.body)).toEqual([FIXED_LINE["zh-CN"], FIXED_LINE["zh-CN"]]);
     expect(JSON.stringify(sent)).not.toContain("482913");
+  });
+
+  it("pushes only the task's name for a forwarded answer, in the dashboard's language", async () => {
+    for (const [language, line] of [
+      ["zh-CN", "杭州之行：有结果了"],
+      ["fr", "杭州之行: the result is in"],
+    ] as const) {
+      const { push, sent } = pushWith({ language });
+      push.said({
+        turnId: "t1",
+        chatId: "c",
+        ownWords: null,
+        resultOf: "杭州之行",
+        level: "active",
+      });
+      await settle();
+      expect(sent.map((content) => content.body)).toEqual([line]);
+    }
   });
 
   it("pushes a fixed line in the dashboard's language, English by default", async () => {

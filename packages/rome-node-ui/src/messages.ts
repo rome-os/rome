@@ -9,17 +9,7 @@ export interface NodeUiMessages {
   /** The Gateway connections that need attention. A healthy one shows no text. */
   gateway: Record<Extract<NodeConnectionStatus, "retrying" | "revoked" | "superseded">, string>;
   title: string;
-  linkDevice: string;
-  linkDialog: {
-    title: string;
-    commandHelp: string;
-    access: string;
-    instructions: string;
-    close: string;
-  };
   status: Record<NodeDeviceStatus, string>;
-  revokedDevices: string;
-  noDevices: string;
   statsUnavailable: string;
   card: {
     /** The name of a device's curve. */
@@ -62,12 +52,8 @@ export interface NodeUiMessages {
     /** The remove dialog's first line, then one point per consequence. */
     removeLead: string;
     removeActive: string[];
-    removeRevoked: string[];
     removeOnCloud: string;
-    errors: Record<
-      "device_not_found" | "invalid_device_name" | "revocation_pending" | "unavailable",
-      string
-    >;
+    errors: Record<"device_not_found" | "invalid_device_name" | "unavailable", string>;
   };
   detail: {
     commandsInDay: Plural;
@@ -120,28 +106,15 @@ const en: NodeUiMessages = {
   },
   gateway: {
     retrying: "Reconnecting to Gateway",
-    revoked: "Gateway access revoked",
+    revoked: "Removed from your account",
     superseded: "Gateway connection replaced",
   },
   title: "Devices",
-  linkDevice: "Link device",
-  linkDialog: {
-    title: "Link a computer",
-    commandHelp:
-      "With Rome Node installed, run this in a terminal on the computer you want Rome to use, not on the Rome server.",
-    access:
-      "Approve access in the browser with the same Rome Cloud account. This allows Rome to run programs as your OS user. Keep the terminal open; Ctrl+C disconnects.",
-    instructions: "Installation and connection guide",
-    close: "Close",
-  },
   status: {
     connected: "Connected",
     not_connected: "Not connected",
     unknown: "Unknown",
-    revoked: "Access revoked",
   },
-  revokedDevices: "Revoked",
-  noDevices: "No computers are linked to this account.",
   statsUnavailable: "Restart the device service to show command counts.",
   card: {
     chart: { one: "{count} command in 24 h", other: "{count} commands in 24 h" },
@@ -165,7 +138,7 @@ const en: NodeUiMessages = {
     disabled: "Turned off",
   },
   manage: {
-    auditLog: "Computer use log",
+    auditLog: "Computer Use Log",
     menu: "Device actions",
     rename: "Rename",
     renameTitle: "Rename device",
@@ -184,13 +157,10 @@ const en: NodeUiMessages = {
       "Your agent can't use {name} anymore.",
       "To add it back, reconnect it. It returns as a new device.",
     ],
-    removeRevoked: ["{name} is already revoked, so only its record is deleted."],
     removeOnCloud: "Remove on Rome Cloud",
     errors: {
       device_not_found: "Rome Cloud has no such device in your account.",
       invalid_device_name: "Use 1 to 80 characters without control characters.",
-      revocation_pending:
-        "The device is revoked, but Rome Cloud has not confirmed it yet. It stays under Revoked; remove it again in a moment.",
       unavailable: "Rome Cloud could not be reached. Try again.",
     },
   },
@@ -254,28 +224,15 @@ const zhCN: NodeUiMessages = {
   },
   gateway: {
     retrying: "正在重连 Gateway",
-    revoked: "Gateway 授权已撤销",
+    revoked: "已从账号移除",
     superseded: "Gateway 连接已被替换",
   },
   title: "设备",
-  linkDevice: "关联设备",
-  linkDialog: {
-    title: "关联电脑",
-    commandHelp:
-      "安装 Rome Node 后，在需要让 Rome 使用的电脑终端中运行此命令，而不是在 Rome 服务器上运行。",
-    access:
-      "在浏览器中使用同一个 Rome Cloud 账户批准访问。这允许 Rome 以当前系统用户身份运行程序。请保持终端开启；按 Ctrl+C 断开连接。",
-    instructions: "安装与连接指南",
-    close: "关闭",
-  },
   status: {
     connected: "已连接",
     not_connected: "未连接",
     unknown: "未知",
-    revoked: "授权已撤销",
   },
-  revokedDevices: "已撤销",
-  noDevices: "此账户尚未关联电脑。",
   statsUnavailable: "重启设备服务后即可显示命令统计。",
   card: {
     chart: { one: "24 小时 {count} 条命令", other: "24 小时 {count} 条命令" },
@@ -298,7 +255,7 @@ const zhCN: NodeUiMessages = {
     disabled: "已关闭",
   },
   manage: {
-    auditLog: "电脑操作记录",
+    auditLog: "Computer Use 日志",
     menu: "设备操作",
     rename: "重命名",
     renameTitle: "重命名设备",
@@ -317,13 +274,10 @@ const zhCN: NodeUiMessages = {
       "你的 Agent 将不能再使用 {name}。",
       "要加回来，需要重新连接，它会作为一台新设备出现。",
     ],
-    removeRevoked: ["{name} 的授权已撤销，这里只删除它的记录。"],
     removeOnCloud: "在 Rome Cloud 上移除",
     errors: {
       device_not_found: "你的账号中没有这台设备。",
       invalid_device_name: "请使用 1 到 80 个字符，不含控制字符。",
-      revocation_pending:
-        "设备已撤销授权，但 Rome Cloud 还没确认，暂时留在“已撤销”中。请稍后再移除一次。",
       unavailable: "无法连接 Rome Cloud，请重试。",
     },
   },
@@ -374,9 +328,227 @@ const zhCN: NodeUiMessages = {
   },
 };
 
-/** Chinese for any `zh` locale, English otherwise. */
+const zhHant: NodeUiMessages = {
+  link: {
+    connecting: "正在連線至裝置服務…",
+    not_running: "裝置服務未執行，因此沒有記錄活動。",
+    not_configured: "尚未設定裝置存取，因此沒有記錄活動。",
+    incompatible: "裝置服務的版本較舊。重新啟動後即可顯示活動。",
+    disconnected: "裝置服務已停止。正在重新連線…",
+  },
+  gateway: {
+    retrying: "正在重新連線至 Gateway",
+    revoked: "已從帳號移除",
+    superseded: "Gateway 連線已被取代",
+  },
+  title: "裝置",
+  status: { connected: "已連線", not_connected: "未連線", unknown: "未知" },
+  statsUnavailable: "重新啟動裝置服務後即可顯示指令統計。",
+  card: {
+    chart: { one: "24 小時 {count} 條指令", other: "24 小時 {count} 條指令" },
+    auditUnavailable: "這台電腦的稽核記錄無法使用，因此會拒絕遠端操作。請在該電腦上查看。",
+  },
+  chart: {
+    label: "最近 24 小時每 10 分鐘的指令數",
+    dayAgo: "−24 小時",
+    halfDayAgo: "−12 小時",
+    now: "現在",
+    readout: "{from}–{to} · {count}",
+    failed: "{count} 失敗",
+    noResult: "{count} 無結果",
+    running: "{count} 執行中",
+  },
+  back: "裝置",
+  thisDevice: { label: "本機", connecting: "連線中", disabled: "已關閉" },
+  manage: {
+    auditLog: "Computer Use 記錄",
+    menu: "裝置操作",
+    rename: "重新命名",
+    renameTitle: "重新命名裝置",
+    nameLabel: "名稱",
+    nameHint: "最多 80 個字元。裝置 ID 維持不變。",
+    save: "儲存",
+    cancel: "取消",
+    connect: "連線",
+    disconnect: "中斷連線",
+    disconnectTitle: "要中斷與 {name} 的連線嗎？",
+    disconnectSelf: "這是本機。你可以隨時在這裡重新連線。",
+    remove: "移除",
+    removeTitle: "要移除 {name} 嗎？",
+    removeLead: "這項操作無法復原。",
+    removeActive: [
+      "你的 Agent 將無法再使用 {name}。",
+      "重新連線即可將它加回。它會以新裝置的身分出現。",
+    ],
+    removeOnCloud: "在 Rome Cloud 上移除",
+    errors: {
+      device_not_found: "你的帳號沒有這台裝置。",
+      invalid_device_name: "請輸入 1 到 80 個字元，且勿包含控制字元。",
+      unavailable: "無法連線至 Rome Cloud，請再試一次。",
+    },
+  },
+  detail: {
+    commandsInDay: { one: "條指令（最近 24 小時）", other: "條指令（最近 24 小時）" },
+    average: "平均每分鐘 {rate} 條",
+    peakAt: "峰值 {count}，{time}",
+    failedShare: "{rate} 失敗",
+    resultFilter: "結果",
+    search: "搜尋指令",
+    searchPlaceholder: "搜尋指令和資料夾",
+    searchHint: "請至少輸入三個字元以搜尋。",
+    count: { one: "{count} 條指令", other: "{count} 條指令" },
+    window: "{from}–{to}",
+    clearWindow: "顯示完整 24 小時",
+    columns: { time: "時間", command: "指令", duration: "耗時", result: "結果" },
+    today: "今天",
+    yesterday: "昨天",
+    loading: "正在載入指令…",
+    empty: "沒有符合的指令。",
+    loadMore: "載入較早的記錄",
+    select: "選取指令以查看詳細資料。",
+    close: "關閉",
+  },
+  result: {
+    all: "全部",
+    running: "執行中",
+    succeeded: "成功",
+    failed: "失敗",
+    no_result: "無結果",
+  },
+  exitCode: "結束代碼 {code}",
+  command: {
+    copy: "複製指令",
+    copied: "已複製",
+    started: "開始時間",
+    duration: "耗時",
+    exit: "結束代碼",
+    signal: "訊號",
+    error: "錯誤",
+    output: "輸出",
+    errors: "錯誤輸出",
+    shell: "Shell",
+    cwd: "資料夾",
+    action: "操作",
+    transfer: "複製檔案",
+    truncated: "較長的文字會縮短顯示。全文仍保留在活動記錄中。",
+  },
+};
+
+const ja: NodeUiMessages = {
+  link: {
+    connecting: "デバイスサービスに接続中…",
+    not_running: "デバイスサービスが停止しているため、アクティビティは記録されません。",
+    not_configured: "デバイスへのアクセスが未設定のため、アクティビティは記録されません。",
+    incompatible:
+      "デバイスサービスのバージョンが古くなっています。再起動するとアクティビティが表示されます。",
+    disconnected: "デバイスサービスが停止しました。再接続中…",
+  },
+  gateway: {
+    retrying: "Gateway に再接続中",
+    revoked: "アカウントから削除済み",
+    superseded: "Gateway 接続が置き換えられました",
+  },
+  title: "デバイス",
+  status: { connected: "接続済み", not_connected: "未接続", unknown: "不明" },
+  statsUnavailable: "デバイスサービスを再起動するとコマンド数が表示されます。",
+  card: {
+    chart: { one: "24 時間で {count} 件のコマンド", other: "24 時間で {count} 件のコマンド" },
+    auditUnavailable:
+      "このコンピュータは監査ログを使用できないため、リモート操作を拒否します。該当するコンピュータでログを確認してください。",
+  },
+  chart: {
+    label: "過去 24 時間の 10 分ごとのコマンド数",
+    dayAgo: "−24 時間",
+    halfDayAgo: "−12 時間",
+    now: "現在",
+    readout: "{from}–{to} · {count}",
+    failed: "{count} 件失敗",
+    noResult: "{count} 件結果なし",
+    running: "{count} 件実行中",
+  },
+  back: "デバイス",
+  thisDevice: { label: "このデバイス", connecting: "接続中", disabled: "オフ" },
+  manage: {
+    auditLog: "Computer Use ログ",
+    menu: "デバイスの操作",
+    rename: "名前を変更",
+    renameTitle: "デバイスの名前を変更",
+    nameLabel: "名前",
+    nameHint: "80 文字以内。デバイス ID はそのままです。",
+    save: "保存",
+    cancel: "キャンセル",
+    connect: "接続",
+    disconnect: "接続を解除",
+    disconnectTitle: "{name} の接続を解除しますか？",
+    disconnectSelf: "このコンピュータは、いつでもここから再接続できます。",
+    remove: "削除",
+    removeTitle: "{name} を削除しますか？",
+    removeLead: "この操作は取り消せません。",
+    removeActive: [
+      "エージェントは {name} を使用できなくなります。",
+      "再接続すると、新しいデバイスとして追加されます。",
+    ],
+    removeOnCloud: "Rome Cloud で削除",
+    errors: {
+      device_not_found: "このデバイスはあなたのアカウントにありません。",
+      invalid_device_name: "制御文字を含まない 1〜80 文字で入力してください。",
+      unavailable: "Rome Cloud に接続できませんでした。もう一度お試しください。",
+    },
+  },
+  detail: {
+    commandsInDay: { one: "件のコマンド（過去 24 時間）", other: "件のコマンド（過去 24 時間）" },
+    average: "平均 {rate} 件/分",
+    peakAt: "最多 {count} 件（{time}）",
+    failedShare: "{rate} が失敗",
+    resultFilter: "結果",
+    search: "コマンドを検索",
+    searchPlaceholder: "コマンドとフォルダを検索",
+    searchHint: "検索するには 3 文字以上入力してください。",
+    count: { one: "{count} 件のコマンド", other: "{count} 件のコマンド" },
+    window: "{from}–{to}",
+    clearWindow: "24 時間すべてを表示",
+    columns: { time: "時刻", command: "コマンド", duration: "所要時間", result: "結果" },
+    today: "今日",
+    yesterday: "昨日",
+    loading: "コマンドを読み込み中…",
+    empty: "一致するコマンドはありません。",
+    loadMore: "以前の記録を読み込む",
+    select: "コマンドを選択すると詳細が表示されます。",
+    close: "閉じる",
+  },
+  result: {
+    all: "すべて",
+    running: "実行中",
+    succeeded: "成功",
+    failed: "失敗",
+    no_result: "結果なし",
+  },
+  exitCode: "終了コード {code}",
+  command: {
+    copy: "コマンドをコピー",
+    copied: "コピーしました",
+    started: "開始時刻",
+    duration: "所要時間",
+    exit: "終了コード",
+    signal: "シグナル",
+    error: "エラー",
+    output: "出力",
+    errors: "エラー出力",
+    shell: "シェル",
+    cwd: "ディレクトリ",
+    action: "操作",
+    transfer: "ファイルをコピー",
+    truncated: "長いテキストは一部のみ表示されます。全文はアクティビティログに残ります。",
+  },
+};
+
 export function messagesFor(locale: string | undefined): NodeUiMessages {
-  return locale?.toLowerCase().startsWith("zh") ? zhCN : en;
+  const [language, variant] = locale?.toLowerCase().split("-") ?? [];
+  if (language === "ja") return ja;
+  if (language === "zh") {
+    return variant && ["hant", "tw", "hk", "mo"].includes(variant) ? zhHant : zhCN;
+  }
+  return en;
 }
 
 /** Fills `{name}` placeholders. format("Exit {code}", { code: 1 }) returns "Exit 1". */

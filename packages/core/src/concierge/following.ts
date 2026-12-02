@@ -1,9 +1,9 @@
 // What the Concierge follows for the guardian. What can be followed belongs to
 // the connections: the connector app answers which services it connects and,
 // for each one it can watch, its status, kinds and options
-// (`connector_watch_sources`), subscribes at the source
-// (`connector_watch_ensure`), and puts each raw event in the common shape
-// (`connector_watch_normalize`). Core never names a source. It keeps the
+// (`connector:connector_watch_sources`), subscribes at the source
+// (`connector:connector_watch_ensure`), and puts each raw event in the common shape
+// (`connector:connector_watch_normalize`). Core never names a source. It keeps the
 // follows and one event-bus routine per raw event a follow listens on. Events
 // are batched, triaged by the `concierge-triage` agent (triage.ts), and what
 // triage kept reaches the Concierge as quiet system turns: important ones after
@@ -36,6 +36,9 @@ import type {
 import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import type { RoutineEngine } from "../routines/engine.js";
+// Digest keys are `concierge-digest:<HH:mm>`; follow keys are
+// `concierge-follow:<source>:<target>:<eventName>`.
+import { DIGEST_KEY_PREFIX, FOLLOW_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { createLogger } from "../logger.js";
 import {
@@ -73,8 +76,6 @@ const log = createLogger("concierge-following");
 export const CONCIERGE_FOLLOW_ACTION = "core:concierge_follow_event";
 /** The action each digest routine fires. */
 export const CONCIERGE_DIGEST_ACTION = "core:concierge_digest";
-/** Routine keys of the digest: `concierge-digest:<HH:mm>`. */
-const DIGEST_KEY_PREFIX = "concierge-digest:";
 /** Delivered items are kept this long, so triage knows what was told. */
 const KEEP_DELIVERED_MS = 30 * 24 * 60 * 60_000;
 /** What triage reads of what was told: this far back, and at most this many lines. */
@@ -94,8 +95,6 @@ export const CONCIERGE_FOLLOWING_ACTIONS = {
   list: "core:concierge_following_list",
   configure: "core:concierge_following_configure",
 } as const;
-/** Routine keys of follows: `concierge-follow:<source>:<target>:<eventName>`. */
-const ROUTINE_KEY_PREFIX = "concierge-follow:";
 /** The guardian setting that holds the rules and the follows. */
 export const CONCIERGE_FOLLOWING_SETTING_KEY = "conciergeFollowing";
 /** Who claims a shared subscription, for the connector's release (rome-os/rome#1658). */
@@ -276,10 +275,14 @@ export interface ConciergeFollowingDeps {
   callingChat?: () => string | null;
 }
 
-/** The chat whose turn runs the current action, read from the action's context. */
+/**
+ * The chat whose turn runs the current action, read from the action's
+ * context: a dashboard chat by its thread, a chat on a connection by its id.
+ */
 function callingChatOfAction(): string | null {
   const context = actionExecutionContext.getStore()?.channelContext;
-  return context?.channel === "webchat" && context.threadId ? context.threadId : null;
+  if (context?.channel === "webchat") return context.threadId || null;
+  return context?.romeSessionId ?? null;
 }
 
 /**
@@ -474,7 +477,7 @@ const RECONCILE_DELAY_MS = 60_000;
 const RECONCILE_INTERVAL_MS = 6 * 60 * 60_000;
 
 const routineKey = (source: string, target: string, eventName: string) =>
-  `${ROUTINE_KEY_PREFIX}${source}:${target}:${eventName}`;
+  `${FOLLOW_KEY_PREFIX}${source}:${target}:${eventName}`;
 
 const failure = (name: string, outcome: ActionOutcome) =>
   outcome.error ?? `${name} returned ${outcome.status}`;
@@ -616,12 +619,20 @@ export function startConciergeFollowing(
     return quietWindowEnd(at, quietHours, await timezoneOf(owner, stored));
   };
 
-  /** A Concierge chat as a list shows it; one that is gone or archived reads as its owner's main chat. */
+  /** A chat a follow reports to, a live Concierge chat or a chat on a connection, or null. */
+  const reportChat = async (chatId: string): Promise<ConciergeChatRef | null> => {
+    const live = await service.conciergeChat(chatId);
+    if (live) return live;
+    const there = await service.connectionChat(chatId);
+    return there ? { id: there.id, name: there.name, main: false } : null;
+  };
+
+  /** A chat a follow reports to as a list shows it; one that is gone or archived reads as its owner's main chat. */
   const chatRefOf = async (
     chatId: string | null,
     owner: ConciergeOwner,
   ): Promise<ConciergeChatRef> => {
-    const live = chatId ? await service.conciergeChat(chatId) : null;
+    const live = chatId ? await reportChat(chatId) : null;
     if (live) return live;
     const main = mainChatIdOf(owner);
     return (await service.conciergeChat(main)) ?? { id: main, name: MAIN_CHAT_NAME, main: true };
@@ -629,10 +640,11 @@ export function startConciergeFollowing(
 
   /**
    * The stored form of a chat a change names, which must be one of `owner`'s
-   * Concierge chats: null for the guardian's main chat. Throws for any other chat.
+   * Concierge chats or a chat on a connection: null for the guardian's main
+   * chat. Throws for any other chat.
    */
   const storedChatOf = async (chatId: string, owner: ConciergeOwner): Promise<string | null> => {
-    const chat = await service.conciergeChat(chatId);
+    const chat = await reportChat(chatId);
     if (!chat || (await service.ownerOfChat(chatId)) !== owner) {
       throw new Error(`No Concierge chat ${chatId}. Name one the following list shows.`);
     }
@@ -646,14 +658,13 @@ export function startConciergeFollowing(
   ): Promise<string | null> => {
     if (asked) return storedChatOf(asked, owner);
     const calling = callingChat();
-    const chat = calling ? await service.conciergeChat(calling) : null;
+    const chat = calling ? await reportChat(calling) : null;
     if (chat && (await service.ownerOfChat(chat.id)) === owner) return storedChatId(chat.id);
     return storedChatId(mainChatIdOf(owner));
   };
 
   const delivery = new ImportantDelivery({
     now,
-    isServed: (owner) => service.isServed(owner),
     quietUntil,
     owed: () => deps.items.owedToConcierge(),
     // One turn per Concierge chat, each counted against the hourly cap.
@@ -707,15 +718,7 @@ export function startConciergeFollowing(
       const owner = event.owner ?? GUARDIAN_OWNER;
       byOwner.set(owner, [...(byOwner.get(owner) ?? []), event]);
     }
-    for (const [owner, ownerEvents] of byOwner) {
-      // A dashboard admin dropped from the allow-list keeps their follows,
-      // but their events are not triaged or kept until they are back.
-      if (!(await service.isServed(owner))) {
-        log.info("following skipped an owner no longer served", { events: ownerEvents.length });
-        continue;
-      }
-      await triageFor(owner, ownerEvents);
-    }
+    for (const [owner, ownerEvents] of byOwner) await triageFor(owner, ownerEvents);
     await delivery.deliver();
   };
 
@@ -829,7 +832,6 @@ export function startConciergeFollowing(
    * its end, so one chat's failure leaves only its own owed.
    */
   const deliverDigest = async (owner: ConciergeOwner): Promise<{ items: number }> => {
-    if (!(await service.isServed(owner))) return { items: 0 };
     const owed = await deps.items.owedToDigest(owner);
     const at = guardianNow(now(), await timezoneOf(owner));
     const kindLabel = kindLabelsOf(await readSources().catch(() => [] as WatchSource[]));
@@ -912,7 +914,7 @@ export function startConciergeFollowing(
   /** Follow routines made before they kept no payload stop keeping it. */
   const keepNoPayloads = async () => {
     for (const routine of await deps.routines.listRoutines()) {
-      if (!routine.key?.startsWith(ROUTINE_KEY_PREFIX) || routine.keepTriggerPayload === false) {
+      if (!routine.key?.startsWith(FOLLOW_KEY_PREFIX) || routine.keepTriggerPayload === false) {
         continue;
       }
       await deps.routines.update(routine.id, { keepTriggerPayload: false });
@@ -1018,7 +1020,7 @@ export function startConciergeFollowing(
         });
       }
     }
-    const prefix = `${ROUTINE_KEY_PREFIX}${follow.source}:${follow.target}:`;
+    const prefix = `${FOLLOW_KEY_PREFIX}${follow.source}:${follow.target}:`;
     for (const routine of await deps.routines.listRoutines()) {
       if (!routine.key?.startsWith(prefix)) continue;
       if (!wanted.has(routine.key.slice(prefix.length))) await removeRoutine(routine.id);
@@ -1331,7 +1333,7 @@ export function startConciergeFollowing(
         const source = (await readSources().catch(() => [])).find((s) => s.source === sourceName);
         if (source) await syncRoutines(source, { source: sourceName, target: followed }, others);
       } else {
-        const prefix = `${ROUTINE_KEY_PREFIX}${sourceName}:${followed}:`;
+        const prefix = `${FOLLOW_KEY_PREFIX}${sourceName}:${followed}:`;
         for (const routine of await deps.routines.listRoutines()) {
           if (!routine.key?.startsWith(prefix)) continue;
           await removeRoutine(routine.id);
@@ -1483,6 +1485,20 @@ export function startConciergeFollowing(
       const known = sourcesCache?.watch ?? [];
       const fresh = sourcesCache !== null && now() - sourcesCache.at < SOURCES_TTL_MS;
       const { digestTimes } = rulesOf(stored, owner);
+      // When the owner's next digest comes: the soonest of their digest routines.
+      const digestKeys = new Set(
+        digestTimes.map((localTime) =>
+          owner === GUARDIAN_OWNER
+            ? `${DIGEST_KEY_PREFIX}${localTime}`
+            : `${DIGEST_KEY_PREFIX}${mainChatIdOf(owner)}:${localTime}`,
+        ),
+      );
+      let nextAt: number | null = null;
+      for (const routine of await deps.routines.listRoutines()) {
+        if (!routine.enabled || !routine.key || !digestKeys.has(routine.key)) continue;
+        const at = routine.nextRunAt?.getTime();
+        if (at !== undefined && (nextAt === null || at < nextAt)) nextAt = at;
+      }
       const items: TaskListFollowItem[] = [];
       for (const follow of followsOf(stored, owner)) {
         if ((await chatRefOf(follow.chat, owner)).id !== chatId) continue;
@@ -1499,6 +1515,7 @@ export function startConciergeFollowing(
               ? toDto(source, follow, { id: chatId, name: "", main: false }).state
               : "unavailable",
           digestTimes,
+          nextAt,
           ...(follow.createdAt !== undefined ? { createdAt: follow.createdAt } : {}),
         });
       }

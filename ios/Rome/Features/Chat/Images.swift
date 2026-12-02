@@ -108,6 +108,15 @@ enum ImageSource: Hashable, Sendable {
     }
 }
 
+extension ImageSource {
+    /// A file of the instance's asset store (`/api/assets/<id>.<ext>`): it
+    /// never changes at its name, so it may be kept on disk.
+    var isStoredAsset: Bool {
+        if case .instance(let path, _) = self { return path.hasPrefix("/assets/") }
+        return false
+    }
+}
+
 /// Bytes of an image, from the instance or the open web.
 enum ImageFetch {
     /// The query of an instance asset URL with `w=width` added; any other URL, or
@@ -215,6 +224,15 @@ struct MarkdownImageView: View {
     /// offers (`?w=900`), so keep the two in step.
     nonisolated static let pixels: CGFloat = 900
 
+    init(source: ImageSource, alt: String, src: String = "", onOpen: @escaping () -> Void) {
+        self.source = source
+        self.alt = alt
+        self.src = src
+        self.onOpen = onOpen
+        // Already in memory, it shows in the first frame, with no spinner.
+        _image = State(initialValue: StoredImageCache.shared.image(StoredImageCache.shared.key("md|\(source)")))
+    }
+
     var body: some View {
         Group {
             if source == .rejected {
@@ -255,28 +273,25 @@ struct MarkdownImageView: View {
     }
 
     private func load() async {
-        let key = StoredImageCache.shared.key("md|\(source)")
-        if let cached = StoredImageCache.shared.image(key) {
-            image = cached
-            return
-        }
         do {
             // A thumbnail of the size it shows at, not the original. The viewer fetches the original.
-            let data = try await ImageFetch.data(source, assetLoader: assetLoader, apiLoader: apiLoader, width: Int(Self.pixels))
-            let decoded = await Task.detached(priority: .userInitiated) {
-                ImageCompressor.thumbnail(from: data, maxPixel: Self.pixels)
-            }.value
-            guard let decoded else {
-                // Not an image, such as a page or an error in JSON.
-                imageLog.error("reply image is not an image: \(src, privacy: .public) as \(String(describing: source), privacy: .public), \(data.count) bytes")
-                throw APIError.decoding
+            image = try await StoredImageCache.shared.load(
+                "md|\(source)", maxPixel: Self.pixels, onDisk: source.isStoredAsset
+            ) {
+                try await ImageFetch.data(
+                    source, assetLoader: assetLoader, apiLoader: apiLoader, width: Int(Self.pixels)
+                )
             }
-            StoredImageCache.shared.store(decoded, for: key)
-            image = decoded
         } catch is CancellationError {
         } catch {
             if !Task.isCancelled {
-                if (error as? APIError) != .decoding {
+                if (error as? APIError) == .decoding {
+                    // Not an image, such as a page or an error in JSON.
+                    let described = String(describing: source)
+                    imageLog.error(
+                        "reply image is not an image: \(src, privacy: .public) as \(described, privacy: .public)"
+                    )
+                } else {
                     imageLog.error("reply image failed: \(src, privacy: .public) as \(String(describing: source), privacy: .public): \(String(describing: error), privacy: .public)")
                 }
                 failed = true
@@ -306,6 +321,25 @@ struct ImageFailedTile: View {
 }
 
 // MARK: - Viewer
+
+/// The page the viewer opens at, presented as the cover's item. A start kept
+/// in state of its own reaches the cover's closure only when the presenting
+/// view draws again, so a tap that sets both opened the first page.
+struct PhotoViewerStart: Identifiable, Equatable {
+    let index: Int
+    var id: Int { index }
+
+    /// The page of the image with `id`, or nil when the gallery has none.
+    init?(id: String, in gallery: [ViewerImage]) {
+        guard let index = gallery.firstIndex(where: { $0.id == id }) else { return nil }
+        self.index = index
+    }
+
+    /// The page of the Markdown image at `position`, else the first.
+    init(position: Int, in gallery: [ViewerImage]) {
+        index = gallery.firstIndex { $0.matches(position: position) } ?? 0
+    }
+}
 
 /// The images of one message, full screen on black: pinch or double-tap to
 /// zoom, swipe sideways between them, swipe down to close, share at the top.
@@ -371,7 +405,10 @@ struct PhotoViewer: View {
             .opacity(dragY == 0 ? 1 : 0)
         }
         .statusBarHidden()
-        .preferredColorScheme(.dark)
+        // Dark inside the viewer only: `preferredColorScheme` reached the
+        // chat behind the cover as it opened, and the bubbles drawn then
+        // stayed dark after it closed.
+        .environment(\.colorScheme, .dark)
         .accessibilityAction(.escape) { dismiss() }
         .sheet(item: $sharing) { shared in
             ActivitySheet(items: [shared.url])
@@ -465,16 +502,84 @@ private struct ViewerPage: View {
         do {
             let data = try await image.data(assetLoader: assetLoader, apiLoader: apiLoader)
             let decoded = await Task.detached(priority: .userInitiated) {
-                ImageCompressor.thumbnail(from: data, maxPixel: max(600, longEdge))
+                ViewerDecoder.image(from: data, maxPixel: max(600, longEdge))
             }.value
             guard let decoded else { throw APIError.network }
-            full = UIImage(cgImage: decoded)
+            full = decoded
             onLoad(data)
         } catch is CancellationError {
         } catch {
             if !Task.isCancelled { failed = true }
         }
     }
+}
+
+/// The viewer's decode of an image file: a GIF of several frames as an
+/// animated image, anything else as its first frame, each frame at most
+/// `maxPixel` on the long edge. A GIF past the caps shows still.
+enum ViewerDecoder {
+    /// More frames than this shows still.
+    static let maxFrames = 300
+    /// Decoded pixels across all frames, 4 bytes each: about 64 MB. The
+    /// paged `TabView` keeps the pages it has shown, so a neighbour's frames
+    /// stay in memory beside the current one's.
+    static let maxPixels = 16_000_000
+
+    nonisolated static func image(from data: Data, maxPixel: CGFloat, maxFrames: Int = maxFrames, maxPixels: Int = maxPixels) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let first = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        let isGIF = (CGImageSourceGetType(source) as String?) == UTType.gif.identifier
+        guard isGIF, count > 1, count <= maxFrames, first.width * first.height * count <= maxPixels else {
+            return UIImage(cgImage: first)
+        }
+        var frames: [CGImage] = [first]
+        var delays: [Double] = [delay(source, at: 0)]
+        for index in 1..<count {
+            guard let frame = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { continue }
+            frames.append(frame)
+            delays.append(delay(source, at: index))
+        }
+        guard frames.count > 1 else { return UIImage(cgImage: first) }
+        return animated(frames.map { UIImage(cgImage: $0) }, delays: delays)
+    }
+
+    /// A frame's delay in seconds. Like browsers, a delay of 10 ms or less
+    /// plays at 100 ms: many GIFs say 0 and mean "the default".
+    nonisolated static func delay(_ source: CGImageSource, at index: Int) -> Double {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        let value = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double).flatMap { $0 > 0 ? $0 : nil }
+            ?? gif?[kCGImagePropertyGIFDelayTime] as? Double
+            ?? 0
+        return value <= 0.011 ? 0.1 : value
+    }
+
+    /// `UIImage.animatedImage` shows every frame for the same time, so a
+    /// frame repeats to hold its own delay, in steps of the delays' greatest
+    /// common divisor (in centiseconds, as a GIF stores them). Repeats share
+    /// the frame's pixels. Past a sane number of steps, frames play evenly.
+    nonisolated static func animated(_ frames: [UIImage], delays: [Double]) -> UIImage? {
+        let centis = delays.map { max(1, Int(($0 * 100).rounded())) }
+        let total = Double(centis.reduce(0, +)) / 100
+        let step = centis.reduce(0) { gcd($0, $1) }
+        let steps = centis.reduce(0) { $0 + $1 / step }
+        guard steps <= 2_000 else { return UIImage.animatedImage(with: frames, duration: total) }
+        var sequence: [UIImage] = []
+        sequence.reserveCapacity(steps)
+        for (frame, centi) in zip(frames, centis) {
+            sequence += Array(repeating: frame, count: centi / step)
+        }
+        return UIImage.animatedImage(with: sequence, duration: total)
+    }
+
+    private nonisolated static func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
 }
 
 /// Pinch and double-tap zoom on an image, the system way.

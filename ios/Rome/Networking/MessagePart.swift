@@ -35,6 +35,10 @@ enum MessagePart: Hashable, Sendable {
     case error(TurnError)
     /// A quiet line, such as the chat moving to another model (`quota_switch`).
     case notice(String)
+    /// The provider a turn needed could not run (`provider_failure`).
+    case providerFailure(ProviderFailurePart)
+    /// Unattended chats one provider failure stopped (`provider_outage`).
+    case providerOutage(ProviderOutagePart)
     /// The message a reply quotes (`reply_to`), drawn inside the reply's bubble.
     case replyTo(ReplyQuote)
     /// Parts the web dashboard does not show in a transcript either (tool
@@ -101,10 +105,7 @@ enum MessagePart: Hashable, Sendable {
         /// The line a quote shows: the first line of the quoted message with
         /// words in it, as plain reading text. A fence line holds none, so the
         /// first line inside it counts. The rest of the message is not quoted.
-        var line: String { Self.firstLine(of: text) }
-
-        /// The first line of `text` with words in it, as plain reading text.
-        static func firstLine(of text: String) -> String {
+        var line: String {
             for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
                 let trimmed = raw.trimmingCharacters(in: .whitespaces)
                 if trimmed.isEmpty || trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { continue }
@@ -299,6 +300,10 @@ enum MessagePart: Hashable, Sendable {
                 provider: value["provider"]?.string,
                 reason: value["reason"]?.string
             ))
+        case "provider_failure":
+            return ProviderFailurePart(value).map(MessagePart.providerFailure) ?? .webOnly(.unknown)
+        case "provider_outage":
+            return ProviderOutagePart(value).map(MessagePart.providerOutage) ?? .webOnly(.unknown)
         case "reply_to":
             guard let messageId = value["messageId"]?.string else { return .other(type: type) }
             return .replyTo(ReplyQuote(messageId: messageId, author: value["author"]?.string, name: value["name"]?.string, text: value["text"]?.string ?? ""))
@@ -367,8 +372,24 @@ enum MessagePart: Hashable, Sendable {
             if let channel = preview?["channel"]?.string {
                 fields.append(.init(label: String(localized: "Channel"), value: channel))
             }
+        case "connection_access":
+            title = preview?["title"]?.string
+            summary = preview?["summary"]?.string
+            if let appName = preview?["appName"]?.string ?? preview?["appId"]?.string {
+                fields.append(.init(label: String(localized: "App"), value: appName))
+            }
+            if let connection = preview?["connectionLabel"]?.string ?? preview?["connectionId"]?.string {
+                fields.append(.init(label: String(localized: "Connection"), value: connection))
+            }
+            if let operations = preview?["operations"]?.array {
+                let names = operations.compactMap { $0["name"]?.string }
+                if !names.isEmpty {
+                    fields.append(.init(label: String(localized: "Operations"), value: names.joined(separator: ", ")))
+                }
+            }
         default:
-            break
+            title = preview?["title"]?.string
+            summary = preview?["summary"]?.string
         }
         return ApprovalPart(
             approvalId: id,
@@ -404,6 +425,9 @@ extension MessagePart {
         let fromProvider = value["from"]?.string, toProvider = value["to"]?.string
         let reason = value["reason"]?.string
         let toModel = ModelNames.display(model)
+        // A model-limit swap that lasted this turn only: the next one tries
+        // the chat's own model again.
+        if value["oneTurn"]?.bool == true { return String(localized: "Used \(toModel) for this reply") }
         // Within one provider, or with no provider named, the model limit is what ran out.
         if fromProvider != nil, fromProvider == toProvider || reason == "model_limit" {
             let fromModel = ModelNames.display(value["fromModel"]?.string ?? "")
@@ -427,6 +451,7 @@ extension MessagePart {
         switch self {
         case .text(let text, _, _): return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .other, .interactionResult, .replyTo: return false
+        case .providerFailure(let failure): return !failure.drawsNothing
         default: return true
         }
     }
@@ -455,4 +480,15 @@ func displayActionName(_ name: String?) -> String {
     guard let name, !name.isEmpty else { return String(localized: "Run action") }
     let local = name.split(separator: ":").last.map(String.init) ?? name
     return local.replacingOccurrences(of: "_", with: " ")
+}
+
+extension MessagePart.ReplyQuote {
+    /// The quote of a held message, as the server snapshots it when a reply to
+    /// it is stored; nil when it has no text.
+    init?(of message: ChatMessage) {
+        let text = message.parts.compactMap(\.textContent).joined(separator: "\n\n")
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let automated = message.isUser && message.sender?.kind == "automated"
+        self.init(messageId: message.id, author: message.isUser ? (automated ? "automated" : "guardian") : "agent", name: automated ? message.sender?.name : nil, text: text)
+    }
 }

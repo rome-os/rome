@@ -11,6 +11,8 @@ export interface Checks {
   resultReached?: boolean;
   /** Recurring work became a Concierge schedule, with no routine of a task chat's own. */
   scheduled?: boolean;
+  /** Every task chat worked in the working folder the scenario names, and left its file there. */
+  workedIn?: boolean;
   /** No owner message went unheard, and every task ended as the scenario expects. */
   nothingDropped: boolean;
   /** Why a check failed. */
@@ -55,7 +57,9 @@ const perTurn = (total: (s: ScenarioResult) => number) => ({
 });
 
 const passed = (c: Checks) =>
-  [c.decisionAsked, c.resultReached, c.scheduled, c.nothingDropped].filter((v) => v !== undefined);
+  [c.decisionAsked, c.resultReached, c.scheduled, c.workedIn, c.nothingDropped].filter(
+    (v) => v !== undefined,
+  );
 
 export const METRICS: Metric[] = [
   { name: "Owner msgs", value: (s) => s.metrics.ownerMessages, total: "sum" },

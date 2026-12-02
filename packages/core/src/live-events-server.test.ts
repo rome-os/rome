@@ -11,7 +11,7 @@ import type { AppCatalog } from "./apps/catalog.js";
 import type { CatalogEvent, SubscriberHandler } from "./apps/state.js";
 import { subscribeCatalogChanges } from "./api/routes/apps.js";
 import { createWebchatRuntime, type WebchatRuntime } from "./api/routes/webchat.js";
-import { CONCIERGE_AGENT_ID, canOpenChat } from "./concierge/service.js";
+import { CONCIERGE_AGENT_ID } from "./concierge/service.js";
 import { guardianAuth } from "./db/schema.js";
 import { createSession, createVisitorSession } from "./access/auth.js";
 import { DashboardAccessState } from "./access/dashboard-access-state.js";
@@ -176,9 +176,7 @@ describe("live events WebSocket", () => {
     };
     const sources: LiveEventSources = {
       subscribeChatStatus: (emit) => track(runtime.subscribeStatusEvents(emit)),
-      hasChatSession: async (sessionId, owner) =>
-        (await runtime.hasStoredSession(sessionId)) &&
-        (await canOpenChat((id) => deps.webchatRepo.getSession(id), sessionId, owner)),
+      hasChatSession: (sessionId) => runtime.hasStoredSession(sessionId),
       subscribeChatSession: (sessionId, emit) =>
         track(runtime.subscribeSessionEvents(sessionId, emit)),
       subscribeAppCatalog: (emit) => track(subscribeCatalogChanges(catalog, emit)),
@@ -192,11 +190,13 @@ describe("live events WebSocket", () => {
         return track(() => {});
       },
       // The guardian's main chat is the only Concierge chat there is.
-      hasChatTasks: async (chatId, owner) => chatId === "concierge" && owner === "guardian",
-      subscribeChatTasks: (chatId, _owner, emit) => {
-        emit("tasks_changed", { chatId });
-        return track(() => {});
-      },
+      chatTasks: async (chatId) =>
+        chatId === "concierge"
+          ? (emit) => {
+              emit("tasks_changed", { chatId });
+              return track(() => {});
+            }
+          : null,
     };
     server = createServer();
     dashboardAccess = new DashboardAccessState();
@@ -264,7 +264,7 @@ describe("live events WebSocket", () => {
     expect(await upgradeStatus(port, {})).toBe(101);
   });
 
-  it("gives a dashboard admin every topic but the app catalog", async () => {
+  it("gives a dashboard admin every topic, the app catalog included", async () => {
     const proxied = {
       "x-forwarded-for": "203.0.113.1",
       "x-forwarded-host": "rome.example",
@@ -295,17 +295,11 @@ describe("live events WebSocket", () => {
     });
     await client.subscribe("chat.status");
     await client.subscribe("chat.session:sess-a");
-    client.send({ type: "subscribe", topic: "apps.catalog" });
-    expect(await client.next((m) => m.type === "error")).toEqual({
-      type: "error",
-      topic: "apps.catalog",
-      message: "Forbidden",
-    });
-    expect(activeSubscriptions).toBe(2);
-    expect(catalogHandlers.size).toBe(0);
+    await client.subscribe("apps.catalog");
+    expect(catalogHandlers.size).toBe(1);
   });
 
-  it("gives a visitor their own Concierge rows and hides the guardian's Concierge chat", async () => {
+  it("opens the guardian's Concierge chat to a member, and tells them of their own activity", async () => {
     const client = await connect({
       "x-forwarded-for": "203.0.113.1",
       "x-forwarded-host": "rome.example",
@@ -328,31 +322,27 @@ describe("live events WebSocket", () => {
       );
     await conciergeChat("concierge", null);
     await conciergeChat("visitor-main", "visitor:account-1");
-    client.send({ type: "subscribe", topic: "chat.session:concierge" });
-    expect(
-      await client.next((m) => m.type === "error" && m.topic === "chat.session:concierge"),
-    ).toMatchObject({ message: "Not found" });
+    await client.subscribe("chat.session:concierge");
     await client.subscribe("chat.session:visitor-main");
 
-    // concierge.activity tells the visitor about their own chats only.
+    // concierge.activity tells a person about their own chats only.
     await client.subscribe("concierge.activity");
     expect(
       await client.next((m) => m.type === "event" && m.topic === "concierge.activity"),
     ).toMatchObject({ event: "concierge_activity", data: { chatId: "visitor-main" } });
   });
 
-  it("serves a Concierge chat's task list topic to its owner only", async () => {
-    const guardian = await connect();
-    await guardian.subscribe("chat.tasks:concierge");
-    expect(
-      await guardian.next((m) => m.type === "event" && m.topic === "chat.tasks:concierge"),
-    ).toMatchObject({ event: "tasks_changed", data: { chatId: "concierge" } });
-
-    const visitor = await connect(visitorHeaders());
-    visitor.send({ type: "subscribe", topic: "chat.tasks:concierge" });
-    expect(
-      await visitor.next((m) => m.type === "error" && m.topic === "chat.tasks:concierge"),
-    ).toMatchObject({ message: "Not found" });
+  it("serves a Concierge chat's task list topic to every member", async () => {
+    for (const client of [await connect(), await connect(visitorHeaders())]) {
+      await client.subscribe("chat.tasks:concierge");
+      expect(
+        await client.next((m) => m.type === "event" && m.topic === "chat.tasks:concierge"),
+      ).toMatchObject({ event: "tasks_changed", data: { chatId: "concierge" } });
+      client.send({ type: "subscribe", topic: "chat.tasks:gone" });
+      expect(
+        await client.next((m) => m.type === "error" && m.topic === "chat.tasks:gone"),
+      ).toMatchObject({ message: "Not found" });
+    }
   });
 
   it("answers the retired concierge.tasks topic as unknown and keeps the socket", async () => {
@@ -362,36 +352,6 @@ describe("live events WebSocket", () => {
       await client.next((m) => m.type === "error" && m.topic === "concierge.tasks"),
     ).toMatchObject({ message: "Unknown topic" });
     await client.subscribe("chat.status");
-  });
-
-  it("stops serving a visitor dropped from the allow-list: no new topics, then no socket", async () => {
-    rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      await deps.webchatRepo.createSession("sess-a", "A");
-      const client = await connect({
-        "x-forwarded-for": "203.0.113.1",
-        "x-forwarded-host": "rome.example",
-        "x-forwarded-proto": "http",
-        cookie: `rome_visitor=${createVisitorSession("account-1", "visitor@example.com")}`,
-        origin: "http://rome.example",
-      });
-      await client.subscribe("chat.status");
-
-      dashboardAccess.setCloudEmailAccess([]);
-      client.send({ type: "subscribe", topic: "chat.session:sess-a" });
-      expect(await client.next((m) => m.type === "error")).toEqual({
-        type: "error",
-        topic: "chat.session:sess-a",
-        message: "Forbidden",
-      });
-
-      const closed = new Promise<number>((resolve) => client.ws.once("close", resolve));
-      rs.advanceTimersByTime(25_000);
-      expect(await closed).toBe(1008);
-      await rs.waitFor(() => expect(activeSubscriptions).toBe(0));
-    } finally {
-      rs.useRealTimers();
-    }
   });
 
   it("acknowledges chat.status before replaying the running snapshot, then streams changes", async () => {
@@ -506,16 +466,6 @@ describe("live events WebSocket", () => {
     phone.send({ type: "activity", state: "active" });
     await phone.subscribe("chat.status");
     expect(dashboardActivity.isActive("guardian")).toBe(false);
-  });
-
-  it("ignores an active signal from a visitor dropped from the allow-list", async () => {
-    const visitor = await connect(visitorHeaders());
-    dashboardAccess.setCloudEmailAccess([]);
-    visitor.send({ type: "activity", state: "active" });
-    // An error answers the refused subscribe, after the signal before it ran.
-    visitor.send({ type: "subscribe", topic: "chat.status" });
-    await visitor.next((m) => m.type === "error");
-    expect(dashboardActivity.isActive("visitor:account-1")).toBe(false);
   });
 
   it("forwards session events for the subscribed session only, until unsubscribed", async () => {

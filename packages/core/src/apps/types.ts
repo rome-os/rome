@@ -23,6 +23,13 @@ export interface RomeAppArtifactEntry {
 
 export interface RomeAppWebDeclaration {
   manifest: string;
+  /**
+   * Declares that the app accepts text shared to it. Rome opens the app's
+   * full-screen page at `path` (default `/`) with the text in `?text=`, and
+   * publishes it as the `share_target` of the app's web manifest. `width` and
+   * `height` are the window size the page is designed for, in points.
+   */
+  shareTarget?: { path?: string; width?: number; height?: number };
 }
 
 export interface RomeAppApiDeclaration {
@@ -121,7 +128,7 @@ export interface RomeAppSuggestedChannelBinding {
 /**
  * An event type family the app delivers on the bus. Core uses it so a wait on
  * one of these events (`defer` with `event`) also subscribes at the provider,
- * and so `search_event_catalog` lists the types before they are first emitted.
+ * and so `system:search_event_catalog` lists the types before they are first emitted.
  */
 export interface RomeAppEventSource {
   /** Event-name glob with one `*`, e.g. `provider:event:github.*`. */

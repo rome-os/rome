@@ -1,4 +1,4 @@
-// Connection caller and builder contracts. Vocabulary: docs/domains/connections.md.
+// Connection caller and builder contracts. Vocabulary: docs/design/connections.md.
 //
 // The runtime never inspects the contents of a credential's `material` (only
 // the `expiresAt` envelope).
@@ -7,6 +7,7 @@ import type {
   ChannelMessage,
   ChatDescriptor,
   ChatId,
+  ChatSettingsControl,
   MessageReceipt,
   OutgoingMessage,
   ChannelActivity,
@@ -15,14 +16,16 @@ import type {
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { CredentialRejected, Disconnected } from "./errors.js";
+import type { Message } from "./message.js";
+import type { KindChatRules } from "../chat-settings/rules.js";
 
 // ── Talk ─────────────────────────────────────────────────────────────────────
 // A Connection's conversational surface, as its builder implements it
 // (`Talker`). Only the channel ports (chats/connected-accounts/connection-ports.ts) reach it,
 // through `Connection.withTalker`: apps reach channels through the channels
 // service (actions) or a hook's `channels`. A talker delivers each message as
-// the channel's own record: a `ChannelMessage` naming the channel it backs,
-// with direction `inbound`.
+// a Connections `Message` (message.ts): the platform's facts, with no
+// addressing. The ports turn it into the `ChannelMessage` apps receive.
 
 /** The conversations a Connection can see, for conversation settings. */
 export interface TalkDirectory {
@@ -31,16 +34,101 @@ export interface TalkDirectory {
     cursor?: string;
     limit: number;
     includeTopics?: boolean;
+    /** Also the threads the platform has archived, read from the platform.
+     *  Implies `includeTopics`. A read that fails rejects. */
+    includeArchived?: boolean;
   }): Promise<{ conversations: ChatDescriptor[]; nextCursor?: string }>;
+}
+
+/** What one read of a chat's history asks the platform for. Every bound is
+ *  optional, and `limit` is already defaulted and capped. */
+export interface TalkHistoryRead {
+  /** Only messages said at or after this instant. */
+  since?: Date;
+  /** Only messages said at or before this instant. */
+  until?: Date;
+  /** Only messages said before the one with this platform id. */
+  olderThan?: string;
+  /** Only messages said after the one with this platform id: the `limit`
+   *  right after it. Not with `olderThan`. */
+  newerThan?: string;
+  limit: number;
+}
+
+/** A chat's history as the platform keeps it, read live, so it holds
+ *  messages Rome never heard. */
+export interface TalkHistory {
+  /** The chat's messages within the bounds, newest first, at most `limit`.
+   *  Rejects with an error naming the chat when the account may not read it. */
+  read(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]>;
+}
+
+/** Showing a chat that a message is being written: a typing indicator that
+ *  lapses on its own after a few seconds, so a caller shows it again while the
+ *  writing lasts. Core drives it by the same rule as the dashboard's typing
+ *  dots (core/message-writing.ts). */
+export interface TalkTyping {
+  show(chatId: ChatId): Promise<void>;
+}
+
+/** Reacting to a message in a chat with an emoji, as the account. */
+export interface TalkReactions {
+  add(chatId: ChatId, messageId: string, emoji: string): Promise<void>;
+  /** Takes the account's own reaction `emoji` off the message. One that is
+   *  not there counts as taken off. */
+  remove(chatId: ChatId, messageId: string, emoji: string): Promise<void>;
+}
+
+/** Messages to one account of the platform, which no other account reads. */
+export interface TalkPrivateMessaging {
+  /**
+   * Delivers `text` to account `accountId` so that no other account can read
+   * it. `chatId` is the chat the text answers, and `accountId` is the sender
+   * id the kind reports on a delivered `Message`. The kind chooses where the
+   * platform shows it. `options.replyToMessageId` names the message the text
+   * answers, as `OutgoingMessage.replyToMessageId` does, so a kind that shows
+   * the text in the chat shows it beside that message, in its thread when it
+   * is in one. Resolves once the platform took the message, and rejects with
+   * {@link PrivateMessageRefused} when the platform cannot show that account
+   * a private message.
+   */
+  sendOnlyTo(
+    chatId: ChatId,
+    accountId: string,
+    text: string,
+    options?: PrivateMessageOptions,
+  ): Promise<void>;
+}
+
+/** Where a private message sits among the chat's messages. */
+export interface PrivateMessageOptions {
+  /** The message the private message answers, one of the kind's message ids. */
+  replyToMessageId?: string;
+}
+
+/** The platform cannot show the account a private message, as when it takes
+ *  no direct messages or is not in the chat. Nothing was delivered. */
+export class PrivateMessageRefused extends Error {
+  readonly accountId: string;
+
+  constructor(accountId: string, reason: string, options?: { cause?: unknown }) {
+    super(`cannot send account ${accountId} a private message: ${reason}`, options);
+    this.name = "PrivateMessageRefused";
+    this.accountId = accountId;
+  }
 }
 
 export interface TalkFeatureMap {
   inboundMedia: ChannelInboundMedia;
   activity: ChannelActivity;
+  typing: TalkTyping;
+  reactions: TalkReactions;
   directory: TalkDirectory;
+  history: TalkHistory;
   /** A talker answers only `chatFor`. The channel port adds the deprecated
    *  `conversationFor` for callers. */
   directMessaging: Pick<ChannelDirectMessaging, "chatFor">;
+  privateMessaging: TalkPrivateMessaging;
 }
 
 export type TalkFeatureName = keyof TalkFeatureMap;
@@ -81,6 +169,7 @@ export interface OperationDescriptor {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  validateInput?(input: unknown): boolean;
   outputSchema?: Record<string, unknown>;
   /**
    * Opts this operation into the restricted App SDK broker. An absent value
@@ -88,6 +177,8 @@ export interface OperationDescriptor {
    */
   appAccess?: {
     sideEffects: "read-only" | "write";
+    requiredScopes?: string[];
+    requiredScopeGroups?: string[][];
     /** Safe fields Core may show when a guardian approves this operation. A
      * write operation must declare this contract before an App can use it. */
     approvalPreview?: {
@@ -139,7 +230,7 @@ export interface GuardianInteraction {
       label: string;
       secret: boolean;
       format?: "line" | "multiline" | "file";
-      options?: string[];
+      options?: Array<string | { value: string; label: string }>;
     }>;
   }): Promise<Record<string, string>>;
 }
@@ -178,7 +269,7 @@ export interface AuthScheme {
    * the generic setup surface (`POST
    * /api/connections/:id/grants/:name/setup`) drives it: a server-owned
    * coroutine that prompts/shows/redirects and returns a terminal grant
-   * (credential + profile + optional guardian mapping). Absent for grants with
+   * (credential + profile + an optional joined write). Absent for grants with
    * no dashboard setup (headless imports, OAuth redirect routes). Kept
    * `unknown`-free by importing the setup type lazily to avoid a cycle: see
    * `./setup/types.ts`.
@@ -196,8 +287,8 @@ export interface AuthScheme {
 }
 
 /** A live capability can remain unlocked while its provider transport is
- * temporarily impaired (for example, WeChat's one-hour stale-session
- * cooldown). This is runtime-only health: it must not mutate grant custody or
+ * temporarily impaired (for example, LinkedIn polls that keep failing while
+ * the session stays signed in). This is runtime-only health: it must not mutate grant custody or
  * remove the caller-facing capability handle. */
 export interface CapabilityDegradation {
   reason: string;
@@ -214,7 +305,7 @@ export type CapabilityStatus =
 /**
  * Whether the platform accepts the connection's grant. A broken connection
  * keeps its account and that account's agent until the guardian gives access
- * again (docs/domains/connections.md).
+ * again (docs/design/connections.md).
  */
 export type ConnectionState = "working" | "broken";
 
@@ -246,7 +337,7 @@ export interface Connection {
   withTalker<T>(call: (talker: Omit<Talker, "start" | "stop">) => T): T | undefined;
   /** Hears each message the live talker delivers until chat relocks, or null
    *  while chat is locked. */
-  hearTalker(handler: (message: ChannelMessage) => Promise<void>): (() => void) | null;
+  hearTalker(handler: (message: Message) => Promise<void>): (() => void) | null;
   /** A typed handle iff unlocked, else null — presence IS the runtime check. */
   get act(): Act | null;
   get watch(): Watch | null;
@@ -266,9 +357,73 @@ export interface RuntimeKit {
   // kit.webhook() lands in phase 6 — do not add it now.
 }
 
+/** How long a delivered message may wait to be recorded before its
+ *  delivery rejects, so the platform can deliver it again. A chat records its
+ *  messages one at a time, so a message waits behind its chat's earlier ones. */
+export const DELIVERY_ACCEPT_TIMEOUT_MS = 2 * 60_000;
+
+/** A delivery that a consumer refused to accept for now, though nothing is
+ *  wrong with the message or its handler: the platform can deliver it again.
+ *  Each kind of refusal is logged where it happens, so it is not a handler
+ *  error (Talker.start). */
+export class DeliveryRefused extends Error {}
+
+/** A delivery's rejection when nothing records its message: recording
+ *  stopped before the message was on record, or nobody records the channel
+ *  now, as during a hook swap or while no app's message hook is loaded. A
+ *  connection can let its platform deliver the message again without treating
+ *  the refusal as a fault, and the message stays with the platform until
+ *  recording is back. */
+export class RecordingStopped extends DeliveryRefused {
+  constructor() {
+    super("dropped before it was recorded: recording stopped");
+    this.name = "RecordingStopped";
+  }
+}
+
+/** A delivery's rejection when its message was not recorded within
+ *  {@link DELIVERY_ACCEPT_TIMEOUT_MS}, as behind a busy chat. The platform can
+ *  deliver it again, and Chats records it once. */
+export class NotRecordedInTime extends DeliveryRefused {
+  constructor(timeoutMs: number) {
+    super(`not recorded within ${timeoutMs}ms`);
+    this.name = "NotRecordedInTime";
+  }
+}
+
 /** Builder-side Talk implementation. Long-lived; faults are REPORTED not thrown. */
 export interface Talker extends TalkFeatures {
-  start(deliver: (msg: ChannelMessage) => void, fault: (err: StreamFault) => void): void;
+  /**
+   * Starts the transport, which calls `deliver` for each message heard.
+   *
+   * Order, per chat: `deliver` is called for a chat's messages in the order
+   * the platform gave them, even when one needs a lookup first, such as a
+   * reply's author. Core keeps the order `deliver` is called in, so a
+   * Talker that calls it late for a slow message reorders the chat for good.
+   * Different chats may deliver in any order. A `KeyedMutex` keyed by chat,
+   * held from the platform's event to `deliver`, keeps the rule; the adapter
+   * conformance suite checks it.
+   *
+   * Acceptance: a Talker that declares {@link Talker.awaitsAcceptance} gets
+   * from `deliver` a promise that settles once the message's consumers have
+   * accepted it. For Chats that means recorded in its chat, or found on
+   * record already. It rejects when a consumer did not accept it: dropped
+   * before it was recorded, failed, or not recorded within
+   * {@link DELIVERY_ACCEPT_TIMEOUT_MS}. A message Rome decides to leave out,
+   * such as one with nothing to answer or from a sender admission refuses,
+   * counts as accepted. Any other Talker gets nothing back, so forwarding
+   * `deliver` from a receive loop never makes the loop wait on recording.
+   * Either way `deliver` returns at once, and awaiting the promise never
+   * holds up the next `deliver`: the order is the order of the calls
+   * (docs/design/connections.md).
+   */
+  start(deliver: (msg: Message) => void | Promise<void>, fault: (err: StreamFault) => void): void;
+  /** Contract: a Talker that sets this tells its platform it has a message
+   *  only after that message's delivery has resolved, and never after one
+   *  that rejected, so the platform delivers it again. Only then does
+   *  `deliver` return the acceptance promise (`start`). Absent means it does
+   *  not wait. */
+  readonly awaitsAcceptance?: boolean;
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
    *  drain before the process exits; relock teardown does NOT await it. */
@@ -314,6 +469,12 @@ export interface GrantCustody {
   clear(): Promise<void>;
 }
 
+/** The chat settings a kind's adapter reads and writes for its own chats,
+ *  as in-chat commands do, and tells of the chats it sees. */
+export type ChatSettingsPort = ChatSettingsControl & {
+  observe?(descriptor: ChatDescriptor): void;
+};
+
 /** A connection kind declaration. */
 export interface ConnectionDescriptor {
   connectionKind: string;
@@ -324,8 +485,11 @@ export interface ConnectionDescriptor {
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
   grant: GrantName;
+  appAccessGuidance?(
+    profile?: ProfileRecord,
+  ): import("@rome/api-types/app-connection-access").AppAccessProviderGuidance;
   /** How the guardian gives access. A connection holds one grant
-   *  (docs/domains/connections.md#grant). */
+   *  (docs/design/connections.md). */
   auth: AuthScheme;
   /** Revive a grant's stored opaque profile record: re-parse it with this
    *  connection kind's own schema, then map it through the connection kind's pure display
@@ -333,15 +497,41 @@ export interface ConnectionDescriptor {
    *  rather than displaying sparsely. Generic readers consume only the returned
    *  display object; raw records never cross to generic surfaces. */
   reviveProfile?(record: ProfileRecord): ProfileDisplay;
+  /** Which field of the revived profile a mention of the account shows:
+   *  the handle unless the kind says otherwise, as Feishu does, whose handle
+   *  is its application id. */
+  mentionedBy?: "handle" | "displayName";
   /** Grant-state-driven custody of out-of-process artifacts (token files, shell
    *  auth). Omitted by connection kinds with no such artifact — most descriptors. */
   custody?: GrantCustody;
+  /**
+   * Take back at the platform what the grant gave, when the guardian
+   * disconnects: revoke a token, release a binding. It runs before the
+   * connection is deleted, with the grant's material and profile, and only for
+   * a disconnect the guardian asked for, never when a grant degrades or a fix
+   * ends a connection. A rejection does not stop the disconnect: the
+   * connection still ends, and the reason comes back to the guardian, since
+   * the access may still be live at the platform. Run again after a failure,
+   * it must finish what is left. Omitted by kinds with nothing to take back.
+   * `signal` aborts when the disconnect stops waiting, after which the
+   * connection is gone and may be connected again, so the kind must change
+   * nothing more at the platform.
+   */
+  onDisconnect?(
+    grant: { material: SecretRecord; profile: ProfileRecord },
+    opts: { signal: AbortSignal },
+  ): Promise<void>;
   /** True when the guardian can add another account of this connection kind, each
    *  with its own Connection and channel. A connection kind that keeps its stores or
    *  adapter state under one channel, or is a single presence by nature
    *  (webchat, email), leaves it unset. Vocabulary:
    *  docs/domains/chats.md#account. */
   severalAccounts?: boolean;
+  /** True when agents act on the platform with this kind's grant alone,
+   *  through the connector's proxy, though the kind has no actor: `act` is
+   *  then unlocked while every grant is authorized (connections/acts-with-grant.ts).
+   *  Absent means they do not. */
+  actsWithGrant?: boolean;
   /** The platform's own id for the account a grant's profile names (a bot id,
    *  an app id, an inbox address), or null when the profile names none. It reads
    *  the one field rather than parsing the strict profile schema, so a stored
@@ -349,7 +539,7 @@ export interface ConnectionDescriptor {
    *  The ledger stores it on the grant with the account's platform. Grant
    *  refuses an account another live grant reaches on that platform, whatever
    *  its connection kind, and a fix that reaches another account
-   *  (docs/domains/connections.md#connection). A connection kind that leaves it
+   *  (docs/design/connections.md). A connection kind that leaves it
    *  unset, or a profile it answers null for, is never refused. */
   accountIdOf?(profile: ProfileRecord): string | null;
   /** The kind of link an agent has to this kind's accounts: `own_account` for
@@ -358,6 +548,18 @@ export interface ConnectionDescriptor {
    *  that says which kinds take an agent. Vocabulary:
    *  docs/domains/chats.md#connected-account. */
   link?: AccountLink;
+  /** True when a newly connected own account of this kind starts with the
+   *  Concierge as its agent, so it answers from its first message. Absent, it
+   *  starts with none until the guardian links one. */
+  startsWithConcierge?: boolean;
+  /** The chat rules the kind's chats offer the guardian, and the values it
+   *  fixes for the rules it does not offer. Core owns the rules and runs
+   *  them. A kind that hears messages declares it: one that leaves it unset
+   *  runs as Core's undeclared rules, the session reset alone with every
+   *  message waking the agent. A kind that offers nothing, as an official app,
+   *  declares `{ offers: [] }`, so every rule runs at its default.
+   *  Vocabulary: docs/domains/chats.md#chat-rule. */
+  chatRules?: KindChatRules;
   capabilities: Partial<{
     talker: {
       build(cred: Credential, kit: RuntimeKit): Talker;
@@ -370,6 +572,10 @@ export interface ConnectionDescriptor {
        *  the talker does: webchat's talker is wired to `deliver`, but its turns
        *  start from its own route. Absent means the deliveries back it. */
       receives?: boolean;
+      /** True when the talker reads a chat's history from the platform
+       *  (`TalkHistory`), so the channel it backs has a `messages` port read
+       *  live. Absent means it does not, and the channel reads no messages. */
+      reads?: boolean;
       /** True when the surface that delivers this channel's next human turn
        *  renders interactive cards, so an agent may pause on one for a reply.
        *  Absent means it does not, and a card falls back to prose. */

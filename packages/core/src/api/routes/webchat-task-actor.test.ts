@@ -10,7 +10,7 @@ const visitor: SessionActor = { kind: "visitor", accountId: "v", email: "v@examp
 const speaker = { platform: "webchat", id: "core:concierge" };
 const body = { text: "inspect metadata, not a data request" };
 
-function harness(owner = "guardian", audience: "private" | "shared" = "private") {
+function harness(owner = "guardian") {
   let active = true;
   const inputs = new Map<string, { inputState: InputStatusEvent["state"]; turnId?: string }>();
   const rows = new Map([
@@ -103,13 +103,14 @@ function harness(owner = "guardian", audience: "private" | "shared" = "private")
   };
   const deps = {
     webchatRepo: repo,
+    voidAccountCodesIn: async () => undefined,
     appCatalog: { get: () => undefined },
     agentLoader: { find: () => agent, list: () => [agent] },
     agentTurnStreamRegistry: { onSessionChange: () => () => {}, listBySession: () => [] },
     agentSessionManager: { open },
     skillCatalog: { find: () => undefined, list: () => [] },
     settingsRepo: { get: async () => undefined },
-    peopleRepo: { byBondLevel: async () => [] },
+    guardianPerson: async () => null,
     sessionOpeningFor: () => ({}),
     concierge: {
       deps: {
@@ -143,7 +144,6 @@ function harness(owner = "guardian", audience: "private" | "shared" = "private")
           chatId: "source",
           turnId: "source-turn",
           actor,
-          audience,
           isCurrent: () => active,
         },
         "target",
@@ -171,26 +171,6 @@ describe("webchat task actor admission without a database or provider", () => {
     );
   });
 
-  for (const [audience, actor, owner] of [
-    ["private", guardian, "guardian"],
-    ["shared", visitor, "visitor:v"],
-  ] as const) {
-    it(`keeps the ${audience} ${actor.kind} source audience as the task's parent boundary`, async () => {
-      const s = harness(owner, audience);
-      expect(await s.send(actor)).toMatchObject({ ok: true });
-      expect(s.submit).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ actor, parentAudience: audience }),
-      );
-    });
-  }
-
-  it("refuses a guardian handoff from a shared source audience", async () => {
-    const s = harness("guardian", "shared");
-    await expect(s.send()).rejects.toThrow("Task input attribution is unavailable");
-    expect(s.submit).not.toHaveBeenCalled();
-  });
-
   it("keeps the task's asking device while admitting its verified actor", async () => {
     const s = harness();
     s.repo.askingDeviceOf.mockResolvedValue("synthetic-device");
@@ -199,7 +179,6 @@ describe("webchat task actor admission without a database or provider", () => {
       expect.anything(),
       expect.objectContaining({
         actor: guardian,
-        parentAudience: "private",
         threadContext: expect.objectContaining({ askingDeviceId: "synthetic-device" }),
       }),
     );
@@ -272,28 +251,24 @@ describe("webchat task actor admission without a database or provider", () => {
     }
   });
 
-  for (const change of ["owner", "archive"] as const) {
-    it(`rechecks ${change} after the model session opens`, async () => {
-      const s = harness();
-      s.open.mockImplementation(async () => {
-        const row = s.rows.get("target")!;
-        if (change === "owner") row.ownerKey = "visitor:other";
-        else Object.assign(row, { archivedAt: new Date() });
-        return {
-          sessionId: "agent-session",
-          key: { agentName: "core:main", channelThreadKey: "webchat:target" },
-          submit: s.submit,
-          release: s.release,
-        };
-      });
-      expect(await s.send()).toMatchObject({ ok: false });
-      expect(s.submit).not.toHaveBeenCalled();
-      expect(s.updateUserInput).toHaveBeenCalledWith(
-        "target",
-        expect.objectContaining({ state: "failed" }),
-      );
+  it("rechecks the task chat after the model session opens", async () => {
+    const s = harness();
+    s.open.mockImplementation(async () => {
+      Object.assign(s.rows.get("target")!, { archivedAt: new Date() });
+      return {
+        sessionId: "agent-session",
+        key: { agentName: "core:main", channelThreadKey: "webchat:target" },
+        submit: s.submit,
+        release: s.release,
+      };
     });
-  }
+    expect(await s.send()).toMatchObject({ ok: false });
+    expect(s.submit).not.toHaveBeenCalled();
+    expect(s.updateUserInput).toHaveBeenCalledWith(
+      "target",
+      expect.objectContaining({ state: "failed" }),
+    );
+  });
 
   it("marks a recorded attributed input failed after a generic open error, without resending", async () => {
     const s = harness();
@@ -373,14 +348,19 @@ describe("webchat task actor admission without a database or provider", () => {
     );
   });
 
-  it("refuses a forged actor in an external HTTP body", async () => {
-    const s = harness();
-    const response = await s.routes.request("/chat/sessions/target/turns", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...body, actor: guardian, taskActor: guardian }),
-    });
+  it("ignores a forged actor in an external HTTP body", async () => {
+    const s = harness("visitor:v");
+    const response = await runWithSessionActor(visitor, () =>
+      s.routes.request("/chat/sessions/target/turns", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...body, actor: guardian, taskActor: guardian, sender: guardian }),
+      }),
+    );
     expect(response.status).toBe(200);
-    expect(s.submit.mock.calls[0]![1]).not.toHaveProperty("actor");
+    expect(s.submit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actor: visitor }),
+    );
   });
 });

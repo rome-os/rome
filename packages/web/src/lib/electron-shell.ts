@@ -26,6 +26,22 @@ export function isElectronShell(): boolean {
   return typeof window !== "undefined" && window.rome !== undefined;
 }
 
+type DesktopLocaleSetter = (tag: string | null) => Promise<void>;
+
+function desktopLocaleSetter(): DesktopLocaleSetter | undefined {
+  if (!isElectronShell()) return;
+  const setter = (window.rome as { setAppLocale?: DesktopLocaleSetter } | null)?.setAppLocale;
+  if (typeof setter === "function") return setter;
+}
+
+export async function syncDesktopLocale(tag: string | null): Promise<void> {
+  try {
+    await desktopLocaleSetter()?.(tag);
+  } catch {
+    // The dashboard still works if its host does not accept locale updates.
+  }
+}
+
 /**
  * Whether the page may use the microphone where it runs: always in a browser,
  * and in the Mac app only when the app says it gives the microphone to the
@@ -66,6 +82,33 @@ export function desktopDevice(): DesktopDeviceBridge | null {
     typeof device.setEnabled === "function" &&
     typeof device.onStatus === "function"
     ? (device as DesktopDeviceBridge)
+    : null;
+}
+
+/** The Mac app's way to put a Rome app on the Desktop as an app of its own. */
+export interface DesktopAppsBridge {
+  /** Resolves with where the app now is. The Mac app reads its name and icon from this Rome. */
+  addToDesktop(appId: string): Promise<{ path: string }>;
+}
+
+/** The Mac app's Desktop apps, or null in a browser or an app without them. */
+export function desktopApps(): DesktopAppsBridge | null {
+  if (!isElectronShell()) return null;
+  const apps = (window.rome as { apps?: Partial<DesktopAppsBridge> }).apps;
+  return typeof apps?.addToDesktop === "function" ? (apps as DesktopAppsBridge) : null;
+}
+
+/**
+ * The Mac app's share shortcut: makes its key open this app, beside the
+ * pointer, with the text selected in any app. Null in a browser or an app
+ * without it. Resolves with the key as macOS prints it.
+ */
+export function desktopShareShortcut(): ((appId: string) => Promise<{ shortcut: string }>) | null {
+  if (!isElectronShell()) return null;
+  const apps = (window.rome as { apps?: { useWithShareShortcut?: unknown } }).apps;
+  const use = apps?.useWithShareShortcut;
+  return typeof use === "function"
+    ? (use as (appId: string) => Promise<{ shortcut: string }>)
     : null;
 }
 

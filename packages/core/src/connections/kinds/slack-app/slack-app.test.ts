@@ -1,0 +1,1603 @@
+import type { ChannelMessage } from "@rome-os/app-runtime";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { eq } from "drizzle-orm";
+import { depositSignature, SLACK_DEPOSIT_HEADER, SLACK_SIGNATURE_HEADER } from "./deposit.js";
+import { type MailboxFrame, SlackAppAdapter } from "./slack-app.js";
+import { createSlackAppWebApi, ROME_CLOUD_UNAVAILABLE, type SlackAppWebApi } from "./web-api.js";
+import { slackMessage, type SlackWireMessage } from "./message.js";
+import { isSlackCredentialError, SlackApiError } from "../slack/slack.js";
+import { SlackReadGate } from "./read-gate.js";
+import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
+import type { Message } from "../../message.js";
+import { RecordingStopped } from "../../types.js";
+
+/**
+ * Rome's side of a delivery, as Chats takes it: a message is on record once
+ * by its id, and a delivery settles once it is. `refusing` makes deliveries
+ * reject, as a record that fails or comes too late does.
+ */
+function fakeChats() {
+  const recorded = new Set<string>();
+  const delivered: ChannelMessage[] = [];
+  const senders: Message["sender"][] = [];
+  const chats = {
+    delivered,
+    senders,
+    refusing: false,
+    accept: async (message: Message): Promise<void> => {
+      if (chats.refusing) throw new Error("not recorded within 120000ms");
+      if (recorded.has(message.id)) return;
+      recorded.add(message.id);
+      senders.push(message.sender);
+      // What apps receive, so the tests read the fields an app reads.
+      delivered.push(channelMessageOf(message, "slack_app"));
+    },
+  };
+  return chats;
+}
+
+const TEAM = "T_A";
+const BOT = "U_BOT";
+const DEPOSIT_KEY = "deposit-key-a";
+/** How short a real wait may measure: Node's timers and `Date.now()` count
+ *  whole milliseconds, so a 300 ms sleep can read as 299. */
+const TIMER_SLACK_MS = 5;
+
+function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
+  return {
+    postMessage: rs.fn(async () => ({ ts: "2.0" })),
+    openDirectMessage: rs.fn(async () => "D_NEW"),
+    addReaction: rs.fn(async () => {}),
+    removeReaction: rs.fn(async () => {}),
+    postEphemeral: rs.fn(async () => {}),
+    userName: rs.fn(async () => ({ displayName: "Ouou", username: "ouou", teamId: TEAM })),
+    conversationHistory: rs.fn(async () => ({ messages: [], hasMore: false })),
+    conversationReplies: rs.fn(async () => ({ messages: [] })),
+    memberChannels: rs.fn(async () => ({ channels: [] })),
+    ...overrides,
+  };
+}
+
+function dmEvent(i: number, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "event_callback",
+    team_id: TEAM,
+    api_app_id: "A_ROME",
+    event_id: `Ev${i}`,
+    event: {
+      type: "message",
+      channel_type: "im",
+      channel: "D_GUARDIAN",
+      user: "U_GUARDIAN",
+      text: `message ${i}`,
+      ts: `1700000000.${String(i).padStart(6, "0")}`,
+    },
+    ...overrides,
+  };
+}
+
+/** A frame as the Slack gateway Worker deposits it, signed with `depositKey`. */
+function frame(payload: unknown, depositKey = DEPOSIT_KEY): MailboxFrame {
+  const body = new TextEncoder().encode(JSON.stringify(payload));
+  return {
+    headers: {
+      "content-type": "application/json",
+      [SLACK_DEPOSIT_HEADER]: "1",
+      [SLACK_SIGNATURE_HEADER]: depositSignature(body, depositKey),
+    },
+    body,
+  };
+}
+
+type OnFrame = (frame: MailboxFrame) => Promise<{ status: number }>;
+
+/**
+ * A relay mailbox: frames deposited while nothing drains it wait, and opening
+ * a drain replays every frame not yet acknowledged, in order. A frame whose
+ * delivery answered 2xx or a terminal 4xx is acknowledged.
+ */
+function fakeMailbox() {
+  const queue: MailboxFrame[] = [];
+  let onFrame: OnFrame | null = null;
+  const statuses: number[] = [];
+  const pump = async () => {
+    while (onFrame && queue.length > 0) {
+      const { status } = await onFrame(queue[0]);
+      statuses.push(status);
+      if (status >= 500) return;
+      queue.shift();
+    }
+  };
+  const open = (handler: OnFrame) => {
+    onFrame = handler;
+    void pump();
+    return {
+      stop: () => {
+        onFrame = null;
+      },
+      attempts: 4,
+    };
+  };
+  return {
+    open,
+    statuses,
+    async deposit(...frames: MailboxFrame[]) {
+      queue.push(...frames);
+      await pump();
+    },
+    /** Deposit without draining: the instance is stopped. */
+    hold(...frames: MailboxFrame[]) {
+      queue.push(...frames);
+    },
+    async settle() {
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+  };
+}
+
+function adapter(
+  mailbox: ReturnType<typeof fakeMailbox>,
+  api = fakeApi(),
+  options: {
+    chats?: ReturnType<typeof fakeChats>;
+    readGate?: SlackReadGate;
+    bound?: () => Promise<boolean>;
+  } = {},
+) {
+  const chats = options.chats ?? fakeChats();
+  const faults: string[] = [];
+  const a = new SlackAppAdapter({
+    channel: "slack_app",
+    teamId: TEAM,
+    botUserId: BOT,
+    depositKey: DEPOSIT_KEY,
+    api,
+    bound: options.bound ?? (async () => true),
+    deliveryAttempts: 4,
+    onFault: ({ kind }) => faults.push(kind),
+    ...(options.readGate ? { readGate: options.readGate } : {}),
+  });
+  a.onInbound(chats.accept);
+  // The instance's drain hands frames to the connection while it runs.
+  const start = a.start.bind(a);
+  const stop = a.stop.bind(a);
+  let drain: { stop(): void } | null = null;
+  a.start = () => {
+    start();
+    drain = mailbox.open((f) => a.handleFrame(f));
+  };
+  a.stop = () => {
+    drain?.stop();
+    drain = null;
+    stop();
+  };
+  return { adapter: a, delivered: chats.delivered, faults, api, chats };
+}
+
+describe("Slack app direct messages (R4)", () => {
+  it("delivers 20 of 20 direct messages once each, in the direct message they came from", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    for (let i = 0; i < 20; i++) await mailbox.deposit(frame(dmEvent(i)));
+    // Slack retries and the relay redelivers: every event arrives again.
+    for (let i = 0; i < 20; i++) await mailbox.deposit(frame(dmEvent(i)));
+
+    expect(delivered).toHaveLength(20);
+    expect(new Set(delivered.map((m) => m.messageId)).size).toBe(20);
+    for (const message of delivered) {
+      expect(message).toMatchObject({
+        channel: "slack_app",
+        chatId: "D_GUARDIAN",
+        senderId: "T_A/U_GUARDIAN",
+        senderDisplayName: "Ouou",
+        thread: { kind: "dm" },
+        addressing: "direct",
+      });
+    }
+  });
+
+  it("reacts with Slack's name for the emoji, to the message's own timestamp", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, api } = adapter(mailbox);
+    await a.start();
+    await a.react("C_TEAM" as never, "1700000000.000100:1700000000.000200", "👍");
+    expect(api.addReaction).toHaveBeenCalledWith(
+      TEAM,
+      { channel: "C_TEAM", timestamp: "1700000000.000200", name: "+1" },
+      expect.anything(),
+    );
+    await expect(a.react("D_GUARDIAN" as never, "1.0", "🦄")).rejects.toThrow("no emoji name");
+    await expect(a.react("D_GUARDIAN" as never, "not-a-ts", "👍")).rejects.toThrow(
+      "not a Slack message id",
+    );
+  });
+
+  it("replies in the same direct message through Slack's Web API", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, api } = adapter(mailbox);
+    await a.start();
+    const receipt = await a.send("D_GUARDIAN" as never, { text: "hello" } as never);
+    expect(api.postMessage).toHaveBeenCalledWith(
+      TEAM,
+      { channel: "D_GUARDIAN", markdown: "hello", threadTs: undefined },
+      expect.anything(),
+    );
+    expect(receipt).toMatchObject({ chatId: "D_GUARDIAN", messageId: "2.0" });
+  });
+
+  it("hears nothing but direct messages someone said", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(
+      frame({ ...base, event_id: "E1", event: { ...base.event, user: BOT } }),
+      frame({ ...base, event_id: "E3", event: { ...base.event, subtype: "message_changed" } }),
+      frame({ ...base, event_id: "E5", event: { ...base.event, type: "app_mention" } }),
+    );
+    expect(delivered).toHaveLength(0);
+  });
+
+  it("hands over an author from another workspace under that workspace", async () => {
+    const mailbox = fakeMailbox();
+    const userName = rs
+      .fn<SlackAppWebApi["userName"]>()
+      .mockResolvedValue({ displayName: "Ouou", username: "ouou" });
+    const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(
+      frame({ ...base, event_id: "E1", event: { ...base.event, user_team: "T_OTHER" } }),
+    );
+    userName.mockResolvedValue({ displayName: "Ann", username: "ann", teamId: "T_EXTERNAL" });
+    const second = dmEvent(2, {});
+    await mailbox.deposit(
+      frame({
+        ...second,
+        event: { ...second.event, user: "U_ANN", team: TEAM, source_team: "T_EXTERNAL" },
+      }),
+    );
+    expect(delivered.map((m) => m.senderId)).toEqual(["T_OTHER/U_GUARDIAN", "T_EXTERNAL/U_ANN"]);
+  });
+
+  it("asks Slack's directory again when its answer named no workspace", async () => {
+    const mailbox = fakeMailbox();
+    const userName = rs
+      .fn<SlackAppWebApi["userName"]>()
+      .mockResolvedValueOnce({ displayName: "Ouou", username: "ouou" })
+      .mockResolvedValue({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" });
+    const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(
+      frame({ ...base, event_id: "E1", event: { ...base.event, user_team: "E_ORG" } }),
+    );
+    await mailbox.deposit();
+    expect(mailbox.statuses).toEqual([500, 200]);
+    expect(delivered.map((m) => m.senderId)).toEqual(["T_GRID/U_GUARDIAN"]);
+  });
+
+  it("names a Grid member of the app's workspace there, whatever their home workspace", async () => {
+    const mailbox = fakeMailbox();
+    const api = fakeApi({
+      userName: rs.fn(async () => ({
+        displayName: "Ouou",
+        username: "ouou",
+        teamId: "T_HOME",
+        teams: ["T_HOME", TEAM],
+      })),
+    });
+    const { adapter: a, delivered } = adapter(mailbox, api);
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(
+      frame({ ...base, event_id: "E1" }),
+      frame({ ...dmEvent(2), event: { ...dmEvent(2).event, user_team: "T_POSTED_IN" } }),
+    );
+    expect(delivered.map((m) => m.senderId)).toEqual(["T_A/U_GUARDIAN", "T_POSTED_IN/U_GUARDIAN"]);
+  });
+
+  it("holds a message that names another workspace but not its author's", async () => {
+    const mailbox = fakeMailbox();
+    const userName = rs.fn(async () => ({ displayName: "Ouou", username: "ouou" }));
+    const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(
+      frame({ ...base, event: { ...base.event, team: TEAM, source_team: "T_EXTERNAL" } }),
+    );
+    expect(delivered).toHaveLength(0);
+    expect(mailbox.statuses).toEqual([500]);
+  });
+
+  it("names an author Slack places only in an Enterprise Grid org under their own workspace", async () => {
+    const mailbox = fakeMailbox();
+    const api = fakeApi({
+      userName: rs.fn(async () => ({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" })),
+    });
+    const { adapter: a, delivered } = adapter(mailbox, api);
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(
+      frame({ ...base, event_id: "E1", event: { ...base.event, user_team: "E_ORG" } }),
+    );
+    expect(delivered.map((m) => m.senderId)).toEqual(["T_GRID/U_GUARDIAN"]);
+  });
+
+  it("holds a message from an Enterprise Grid author until Slack's directory names their workspace", async () => {
+    const mailbox = fakeMailbox();
+    const userName = rs
+      .fn<SlackAppWebApi["userName"]>()
+      .mockRejectedValueOnce(new Error("users.info timed out"))
+      .mockResolvedValue({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" });
+    const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
+    await a.start();
+    const base = dmEvent(1);
+    const held = frame({ ...base, event_id: "E1", event: { ...base.event, user_team: "E_ORG" } });
+    await mailbox.deposit(held);
+    expect(delivered).toHaveLength(0);
+    await mailbox.deposit();
+    expect(mailbox.statuses).toEqual([500, 200]);
+    expect(delivered.map((m) => m.senderId)).toEqual(["T_GRID/U_GUARDIAN"]);
+  });
+
+  it("reports a removed app as a refused credential once Rome Cloud let go of the workspace", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, faults } = adapter(mailbox, fakeApi(), { bound: async () => false });
+    await a.start();
+    await mailbox.deposit(frame({ ...dmEvent(1), event: { type: "app_uninstalled" } }));
+    expect(faults).toEqual(["credential"]);
+  });
+
+  it("reports the connection down when Rome Cloud cannot say whether it still holds the workspace", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, faults } = adapter(mailbox, fakeApi(), {
+      bound: async () => {
+        throw new Error("unreachable");
+      },
+    });
+    await a.start();
+    await mailbox.deposit(
+      frame({ ...dmEvent(1), event: { type: "tokens_revoked", tokens: { bot: [BOT] } } }),
+    );
+    expect(faults).toEqual(["transport"]);
+  });
+
+  it("keeps a connection whose workspace outlived a removal that waited in the mailbox, and hears what follows", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, faults, delivered } = adapter(mailbox);
+    await a.start();
+    await mailbox.deposit(
+      frame({ ...dmEvent(1), event_id: "Ev_old1", event: { type: "app_uninstalled" } }),
+      frame({
+        ...dmEvent(2),
+        event_id: "Ev_old2",
+        event: { type: "tokens_revoked", tokens: { bot: [BOT] } },
+      }),
+      frame(dmEvent(3)),
+    );
+    expect(faults).toEqual([]);
+    // The direct message after a repair is heard, as the first one after it.
+    expect(delivered.map((m) => m.text)).toEqual(["message 3"]);
+  });
+});
+
+function mentionEvent(i: number, event: Record<string, unknown> = {}) {
+  return {
+    type: "event_callback",
+    team_id: TEAM,
+    api_app_id: "A_ROME",
+    event_id: `EvM${i}`,
+    event: {
+      type: "app_mention",
+      channel_type: "channel",
+      channel: "C_TEAM",
+      user: "U_MEMBER",
+      text: `<@${BOT}> question ${i}`,
+      ts: `1700000100.${String(i).padStart(6, "0")}`,
+      ...event,
+    },
+  };
+}
+
+describe("Slack app mentions in a group (R5)", () => {
+  it("hands over 10 of 10 mentions once each, as a mention in the group", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    for (let i = 0; i < 10; i++) await mailbox.deposit(frame(mentionEvent(i)));
+    for (let i = 0; i < 10; i++) await mailbox.deposit(frame(mentionEvent(i)));
+
+    expect(delivered).toHaveLength(10);
+    expect(new Set(delivered.map((m) => m.messageId)).size).toBe(10);
+    for (const [i, message] of delivered.entries()) {
+      expect(message).toMatchObject({
+        chatId: "C_TEAM",
+        senderId: "T_A/U_MEMBER",
+        text: `question ${i}`,
+        thread: { kind: "group" },
+        addressing: "mention",
+      });
+    }
+  });
+
+  it("replies in a thread under the mention", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered, api } = adapter(mailbox);
+    await a.start();
+    await mailbox.deposit(frame(mentionEvent(1)));
+    const mention = delivered[0];
+
+    await a.send(mention.chatId, { text: "answer", replyToMessageId: mention.messageId } as never);
+    expect(api.postMessage).toHaveBeenCalledWith(
+      TEAM,
+      { channel: "C_TEAM", markdown: "answer", threadTs: "1700000100.000001" },
+      expect.anything(),
+    );
+  });
+
+  it("answers a mention inside an existing thread in that thread", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered, api } = adapter(mailbox);
+    await a.start();
+    await mailbox.deposit(frame(mentionEvent(2, { thread_ts: "1700000050.000000" })));
+    const mention = delivered[0];
+    expect(mention.replyTo).toEqual({ messageId: "1700000050.000000" });
+
+    await a.send(mention.chatId, { text: "answer", replyToMessageId: mention.messageId } as never);
+    expect(api.postMessage).toHaveBeenCalledWith(
+      TEAM,
+      { channel: "C_TEAM", markdown: "answer", threadTs: "1700000050.000000" },
+      expect.anything(),
+    );
+  });
+
+  it("hears a message that is only its mention, in the group and in a thread", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    await mailbox.deposit(
+      frame(mentionEvent(1, { text: `<@${BOT}>` })),
+      frame(mentionEvent(2, { text: ` <@${BOT}> `, thread_ts: "1700000100.000001" })),
+    );
+    expect(delivered.map((m) => m.text)).toEqual(["@Rome", "@Rome"]);
+  });
+
+  it("does not answer or hand over a group message that does not mention it", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    const unmentioned = mentionEvent(3, { type: "message", text: "lunch?" });
+    await mailbox.deposit(frame(unmentioned));
+
+    expect(mailbox.statuses).toEqual([200]);
+    expect(delivered).toHaveLength(0);
+  });
+});
+
+describe("Slack app events for its own posts", () => {
+  it("hands over no event for its own post in a direct message, and sends nothing", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered, api } = adapter(mailbox);
+    await a.start();
+    const own = dmEvent(5, {});
+    await mailbox.deposit(
+      frame({ ...own, event: { ...own.event, user: BOT, bot_id: "B_ROME", text: "Rome's reply" } }),
+    );
+
+    expect(mailbox.statuses).toEqual([200]);
+    expect(delivered).toHaveLength(0);
+    expect(api.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("drops its own post in a group, and still hears another bot that mentions it", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, chats } = adapter(mailbox);
+    await a.start();
+    await mailbox.deposit(
+      frame(mentionEvent(7, { user: BOT, bot_id: "B_ROME" })),
+      frame(mentionEvent(8, { user: "U_OTHER_BOT", bot_id: "B_OTHER" })),
+      frame(mentionEvent(9)),
+    );
+    expect(chats.senders).toMatchObject([
+      { accountId: "T_A/U_OTHER_BOT", viaApp: true },
+      { accountId: expect.not.stringContaining("BOT") },
+    ]);
+    expect(chats.senders[1]).not.toHaveProperty("viaApp");
+  });
+
+  it("hears a workflow's mention, which Slack sends as a bot_message with no user", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    const event = mentionEvent(9, { subtype: "bot_message", bot_id: "B_WORKFLOW" });
+    delete (event.event as { user?: string }).user;
+    await mailbox.deposit(frame(event));
+    expect(delivered.map((m) => m.senderId)).toEqual(["T_A/B_WORKFLOW"]);
+  });
+});
+
+describe("Slack app while the instance is stopped (R6)", () => {
+  it("answers each of 20 messages sent during a stop once, after restart", async () => {
+    const mailbox = fakeMailbox();
+    const first = adapter(mailbox);
+    await first.adapter.start();
+    await first.adapter.stop();
+
+    for (let i = 0; i < 20; i++) mailbox.hold(frame(dmEvent(i)));
+    // A Slack retry of the same events lands in the mailbox too.
+    for (let i = 0; i < 5; i++) mailbox.hold(frame(dmEvent(i)));
+
+    const restarted = adapter(mailbox);
+    await restarted.adapter.start();
+    await mailbox.settle();
+    expect(restarted.delivered.map((m) => m.text)).toEqual(
+      Array.from({ length: 20 }, (_, i) => `message ${i}`),
+    );
+  });
+});
+
+describe("Slack app acknowledging its mailbox", () => {
+  it("tells the mailbox a message arrived only once Chats has it on record", async () => {
+    const mailbox = fakeMailbox();
+    const chats = fakeChats();
+    chats.refusing = true;
+    const { adapter: a, delivered, faults } = adapter(mailbox, fakeApi(), { chats });
+    await a.start();
+
+    await mailbox.deposit(frame(dmEvent(1)));
+    expect(mailbox.statuses).toEqual([500]);
+    expect(delivered).toHaveLength(0);
+    // The drain stops retrying a frame after a few tries, so the connection is
+    // reported down and starts again with a fresh drain.
+    expect(faults).toEqual(["transport"]);
+
+    // The mailbox kept the frame and delivers it again.
+    chats.refusing = false;
+    await mailbox.deposit();
+    expect(mailbox.statuses).toEqual([500, 200]);
+    expect(delivered.map((m) => m.text)).toEqual(["message 1"]);
+  });
+
+  it("lets the mailbox deliver again a message refused while recording stopped, without reporting the connection down", async () => {
+    const mailbox = fakeMailbox();
+    const chats = fakeChats();
+    const { adapter: a, delivered, faults } = adapter(mailbox, fakeApi(), { chats });
+    let swapping = true;
+    a.onInbound(async (message) => {
+      if (swapping) throw new RecordingStopped();
+      await chats.accept(message);
+    });
+    await a.start();
+
+    await mailbox.deposit(frame(dmEvent(1)));
+    expect(mailbox.statuses).toEqual([500]);
+    expect(faults).toEqual([]);
+
+    swapping = false;
+    await mailbox.deposit();
+    expect(mailbox.statuses).toEqual([500, 200]);
+    expect(delivered.map((m) => m.text)).toEqual(["message 1"]);
+  });
+
+  it("reports the connection down when recording stays stopped past the drain's retries", async () => {
+    const mailbox = fakeMailbox();
+    const chats = fakeChats();
+    const { adapter: a, delivered, faults } = adapter(mailbox, fakeApi(), { chats });
+    let swapping = true;
+    a.onInbound(async (message) => {
+      if (swapping) throw new RecordingStopped();
+      await chats.accept(message);
+    });
+    await a.start();
+
+    await mailbox.deposit(frame(dmEvent(1)));
+    await mailbox.deposit();
+    await mailbox.deposit();
+    expect(faults).toEqual([]);
+    // The drain's fourth and last delivery before it would hold the frame.
+    await mailbox.deposit();
+    expect(mailbox.statuses).toEqual([500, 500, 500, 500]);
+    expect(faults).toEqual(["transport"]);
+
+    // The runtime starts the connection again, with a fresh drain.
+    await a.stop();
+    swapping = false;
+    await a.start();
+    await mailbox.settle();
+    expect(mailbox.statuses).toEqual([500, 500, 500, 500, 200]);
+    expect(delivered.map((m) => m.text)).toEqual(["message 1"]);
+  });
+
+  it("answers the mailbox only after the delivery settles", async () => {
+    const mailbox = fakeMailbox();
+    let settle = () => {};
+    const { adapter: a } = adapter(mailbox);
+    a.onInbound(
+      () =>
+        new Promise<void>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    await a.start();
+    const answered = a.handleFrame(frame(dmEvent(1)));
+    let status: number | undefined;
+    void answered.then((answer) => {
+      status = answer.status;
+    });
+    await mailbox.settle();
+    expect(status).toBeUndefined();
+    settle();
+    await expect(answered).resolves.toEqual({ status: 200 });
+  });
+
+  it("hands a message Slack delivers again to Chats, which has it once", async () => {
+    const mailbox = fakeMailbox();
+    const chats = fakeChats();
+    const first = adapter(mailbox, fakeApi(), { chats });
+    await first.adapter.start();
+    await mailbox.deposit(frame(dmEvent(1)));
+    await first.adapter.stop();
+
+    const restarted = adapter(mailbox, fakeApi(), { chats });
+    await restarted.adapter.start();
+    await mailbox.deposit(frame(dmEvent(1)));
+    expect(mailbox.statuses).toEqual([200, 200]);
+    expect(chats.delivered.map((m) => m.text)).toEqual(["message 1"]);
+  });
+});
+
+describe("Slack app frames the Worker did not deposit for this Rome (R7)", () => {
+  it("drops 10 of 10 frames not signed with this Rome's deposit key", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    for (let i = 0; i < 10; i++) await mailbox.deposit(frame(dmEvent(i), `wrong-${i}`));
+    expect(delivered).toHaveLength(0);
+    expect(mailbox.statuses).toEqual(Array(10).fill(401));
+  });
+
+  it("drops 20 of 20 frames of another workspace", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    for (let i = 0; i < 10; i++) {
+      // Signed with another Rome's key, for its workspace.
+      await mailbox.deposit(frame({ ...dmEvent(i), team_id: "T_B" }, "deposit-key-b"));
+      // Signed with this Rome's key, for a workspace this connection does not hold.
+      await mailbox.deposit(frame({ ...dmEvent(100 + i), team_id: "T_B" }));
+    }
+    expect(delivered).toHaveLength(0);
+    expect(mailbox.statuses).toEqual(Array(10).fill([401, 400]).flat());
+  });
+
+  it("drops a frame with no signature", async () => {
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox);
+    await a.start();
+    const signed = frame(dmEvent(1));
+    await mailbox.deposit({ headers: { [SLACK_DEPOSIT_HEADER]: "1" }, body: signed.body });
+    expect(mailbox.statuses).toEqual([401]);
+    expect(delivered).toHaveLength(0);
+  });
+});
+
+describe("Slack app Web API", () => {
+  it("sends every method to the Worker, naming the workspace, with the instance's token and no Slack token", async () => {
+    const calls: Array<{ url: string; headers: Headers; body: unknown }> = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body: JSON.parse(String(init?.body)),
+      });
+      return Response.json({ ok: true, ts: "1.0", channel: { id: "D1" }, user: { name: "n" } });
+    }) as typeof fetch;
+    const api = createSlackAppWebApi(
+      "http://slack-gateway.test:8787/ignored",
+      fetchImpl,
+      async () => "instance-jwt",
+    );
+    await api.postMessage(TEAM, { channel: "D1", markdown: "hi" });
+    await api.openDirectMessage(TEAM, "U1");
+    await api.userName(TEAM, "U1");
+    await api.conversationHistory(TEAM, { channel: "C1", limit: 15 });
+    await api.conversationReplies(TEAM, { channel: "C1", ts: "1.0", limit: 15 });
+    await api.memberChannels(TEAM, { limit: 200 });
+    expect(calls.map((call) => call.url)).toEqual(
+      [
+        "chat.postMessage",
+        "conversations.open",
+        "users.info",
+        "conversations.history",
+        "conversations.replies",
+        "users.conversations",
+      ].map((method) => `http://slack-gateway.test:8787/v1/slack/${method}`),
+    );
+    for (const call of calls) {
+      expect(call.headers.get("authorization")).toBe("Bearer instance-jwt");
+      expect(call.headers.get("x-slack-team")).toBe(TEAM);
+    }
+    expect(calls[0]?.body).toEqual({ channel: "D1", markdown_text: "hi" });
+  });
+
+  it("reads a workspace the Worker no longer holds for this Rome as a refused credential", async () => {
+    const api = createSlackAppWebApi(
+      "http://slack-gateway.test",
+      (async () =>
+        Response.json({ error: "not_bound" }, { status: 403 })) as unknown as typeof fetch,
+      async () => "instance-jwt",
+    );
+    const refused = await api
+      .postMessage(TEAM, { channel: "D1", markdown: "hi" })
+      .catch((error: unknown) => error);
+    expect(isSlackCredentialError(refused)).toBe(true);
+  });
+
+  it("reads this Rome not signed in to Rome Cloud as a passing fault, never a refused Slack credential", async () => {
+    const send = (fetchImpl: typeof fetch, bearer: () => Promise<string | null>) =>
+      createSlackAppWebApi("http://slack-gateway.test", fetchImpl, bearer)
+        .postMessage(TEAM, { channel: "D1", markdown: "hi" })
+        .catch((error: unknown) => error);
+    const calls: unknown[] = [];
+    const noBearer = await send(
+      (async () => {
+        calls.push(1);
+        return Response.json({ ok: true });
+      }) as unknown as typeof fetch,
+      async () => null,
+    );
+    const workerRefused = await send(
+      (async () =>
+        Response.json({ error: "unauthorized" }, { status: 401 })) as unknown as typeof fetch,
+      async () => "instance-jwt",
+    );
+    for (const refused of [noBearer, workerRefused]) {
+      expect(refused).toMatchObject({ code: ROME_CLOUD_UNAVAILABLE });
+      expect(isSlackCredentialError(refused)).toBe(false);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("passes on Slack's own refusal", async () => {
+    const api = createSlackAppWebApi(
+      "http://slack-gateway.test",
+      (async () =>
+        Response.json({ ok: false, error: "channel_not_found" })) as unknown as typeof fetch,
+      async () => "instance-jwt",
+    );
+    await expect(
+      api.postMessage(TEAM, { channel: "C_GONE", markdown: "hi" }),
+    ).rejects.toMatchObject({ code: "channel_not_found" });
+  });
+});
+
+describe("Slack app messages only one member sees", () => {
+  it("asks the Worker for chat.postEphemeral naming the chat, the thread and the member", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+      return Response.json({ ok: true, message_ts: "1.0" });
+    }) as typeof fetch;
+    const api = createSlackAppWebApi("http://slack-gateway.test", fetchImpl, async () => "jwt");
+
+    await api.postEphemeral(TEAM, {
+      channel: "C1",
+      user: "U_ALICE",
+      markdown: "Sign in here",
+      threadTs: "1700000000.000001",
+    });
+
+    expect(calls).toEqual([
+      {
+        url: "http://slack-gateway.test/v1/slack/chat.postEphemeral",
+        body: {
+          channel: "C1",
+          user: "U_ALICE",
+          markdown_text: "Sign in here",
+          thread_ts: "1700000000.000001",
+        },
+      },
+    ]);
+  });
+
+  it("posts it in the thread of the message it answers, to the member the sender id names, and nothing in the chat", async () => {
+    const api = fakeApi();
+    const { adapter: a } = adapter(fakeMailbox(), api);
+    await a.start();
+
+    await a.sendOnlyTo("C1" as never, `${TEAM}/U_ALICE`, "Sign in here", {
+      replyToMessageId: "1700000000.000001:1700000000.000002",
+    });
+
+    expect(api.postEphemeral).toHaveBeenCalledWith(
+      TEAM,
+      {
+        channel: "C1",
+        user: "U_ALICE",
+        markdown: "Sign in here",
+        threadTs: "1700000000.000001",
+      },
+      expect.anything(),
+    );
+    expect(api.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("posts an answer to a message at the top of the chat in the chat, starting no thread", async () => {
+    const api = fakeApi();
+    const { adapter: a } = adapter(fakeMailbox(), api);
+    await a.start();
+
+    await a.sendOnlyTo("C1" as never, `${TEAM}/U_ALICE`, "Sign in here", {
+      replyToMessageId: "1700000000.000001",
+    });
+
+    expect(api.postEphemeral).toHaveBeenCalledWith(
+      TEAM,
+      { channel: "C1", user: "U_ALICE", markdown: "Sign in here", threadTs: undefined },
+      expect.anything(),
+    );
+  });
+
+  it("refuses a member who is not in the chat as a refused private message", async () => {
+    const api = fakeApi({
+      postEphemeral: rs.fn(async () => {
+        throw new SlackApiError("user_not_in_channel");
+      }),
+    });
+    const { adapter: a } = adapter(fakeMailbox(), api);
+    await a.start();
+
+    await expect(
+      a.sendOnlyTo("C1" as never, `${TEAM}/U_ALICE`, "Sign in here"),
+    ).rejects.toMatchObject({ name: "PrivateMessageRefused", accountId: `${TEAM}/U_ALICE` });
+    expect(api.postMessage).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Slack's side of one direct message: every message said there, whether or
+ * not the instance heard it, answered as conversations.history pages are,
+ * newest first, at most `limit` before `latest`.
+ */
+function fakeSlackHistory() {
+  const said: SlackWireMessage[] = [];
+  const calls: Array<{ channel: string; latest?: string }> = [];
+  const conversationHistory = rs.fn(
+    async (_teamId: string, input: { channel: string; latest?: string; limit: number }) => {
+      calls.push({ channel: input.channel, ...(input.latest ? { latest: input.latest } : {}) });
+      const older = said
+        .filter((m) => input.latest === undefined || Number(m.ts) < Number(input.latest))
+        .sort((a, b) => Number(b.ts) - Number(a.ts));
+      return { messages: older.slice(0, input.limit), hasMore: older.length > input.limit };
+    },
+  );
+  return {
+    calls,
+    said,
+    conversationHistory,
+    /** A message said in Slack, by the member or by Rome's bot. */
+    say(i: number, by: "member" | "bot" = "member", ts?: string): SlackWireMessage {
+      const message = {
+        ts: ts ?? `1700000000.${String(i).padStart(6, "0")}`,
+        user: by === "bot" ? BOT : "U_GUARDIAN",
+        ...(by === "bot" ? { bot_id: "B_ROME" } : {}),
+        text: `message ${i}`,
+      };
+      said.push(message);
+      return message;
+    },
+  };
+}
+
+/** A gate that never waits, so a test reads as often as it likes. */
+function openGate(): SlackReadGate {
+  return new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 });
+}
+
+function historyAdapter(
+  mailbox: ReturnType<typeof fakeMailbox>,
+  slack: ReturnType<typeof fakeSlackHistory>,
+  options: { gate?: SlackReadGate; userName?: SlackAppWebApi["userName"] } = {},
+) {
+  const api = fakeApi({
+    conversationHistory: slack.conversationHistory,
+    ...(options.userName ? { userName: options.userName } : {}),
+  });
+  return adapter(mailbox, api, {
+    readGate: options.gate ?? openGate(),
+  });
+}
+
+const texts = (messages: ChannelMessage[]) => messages.map((m) => m.text);
+
+describe("Slack app reads a direct message (R13)", () => {
+  it("reads a Grid member under the workspace they were heard under", async () => {
+    const slack = fakeSlackHistory();
+    slack.say(1);
+    const userName = rs.fn(async () => ({
+      displayName: "Ouou",
+      username: "ouou",
+      teamId: "T_HOME",
+      teams: ["T_HOME", TEAM],
+    }));
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(frame({ ...base, event: { ...base.event, user_team: "T_HOME" } }));
+
+    const read = await a.readHistory("D_GUARDIAN" as never, { limit: 10 });
+    expect([...delivered, ...read].map((m) => m.senderId)).toEqual([
+      "T_HOME/U_GUARDIAN",
+      "T_HOME/U_GUARDIAN",
+    ]);
+  });
+
+  it("names an author from another workspace the same when read as when heard, while the directory fails", async () => {
+    const slack = fakeSlackHistory();
+    Object.assign(slack.say(1), { user: "U_EXTERNAL" });
+    const userName = rs.fn<SlackAppWebApi["userName"]>().mockRejectedValue(new Error("timed out"));
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(
+      frame({ ...base, event: { ...base.event, user: "U_EXTERNAL", user_team: "T_OTHER" } }),
+    );
+
+    const read = await a.readHistory("D_GUARDIAN" as never, { limit: 10 });
+    expect([...delivered, ...read].map((m) => m.senderId)).toEqual([
+      "T_OTHER/U_EXTERNAL",
+      "T_OTHER/U_EXTERNAL",
+    ]);
+  });
+
+  it("names an author from another workspace the same when read as when heard", async () => {
+    const slack = fakeSlackHistory();
+    Object.assign(slack.say(1), { user: "U_EXTERNAL" });
+    const userName = rs.fn(async () => ({
+      displayName: "Ann",
+      username: "ann",
+      teamId: "T_OTHER",
+    }));
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
+    await a.start();
+    const base = dmEvent(1);
+    await mailbox.deposit(
+      frame({ ...base, event: { ...base.event, user: "U_EXTERNAL", user_team: "T_OTHER" } }),
+    );
+
+    const read = await a.readHistory("D_GUARDIAN" as never, { limit: 10 });
+    expect([...delivered, ...read].map((m) => m.senderId)).toEqual([
+      "T_OTHER/U_EXTERNAL",
+      "T_OTHER/U_EXTERNAL",
+    ]);
+  });
+
+  it("reads Rome's own post in the app's workspace when Slack names only an org on it", async () => {
+    const slack = fakeSlackHistory();
+    Object.assign(slack.say(1, "bot"), { user_team: "E_ORG" });
+    const { adapter: a } = historyAdapter(fakeMailbox(), slack);
+    await a.start();
+
+    const read = await a.readHistory("D_GUARDIAN" as never, { limit: 10 });
+    expect(read.map((m) => m.senderId)).toEqual(["T_A/U_BOT"]);
+  });
+
+  it("reads from Slack on every read, since the connection keeps no copy of the chat", async () => {
+    const slack = fakeSlackHistory();
+    for (let i = 1; i <= 10; i++) slack.say(i, i % 2 === 0 ? "bot" : "member");
+    const mailbox = fakeMailbox();
+    const { adapter: a } = historyAdapter(mailbox, slack);
+    await a.start();
+
+    const first = await a.readHistory("D_GUARDIAN" as never, { limit: 10 });
+    expect(texts(first)).toEqual([10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((i) => `message ${i}`));
+    expect(first[0]).toMatchObject({ direction: "outbound", senderId: "T_A/U_BOT" });
+    expect(first[1]).toMatchObject({
+      direction: "inbound",
+      senderId: "T_A/U_GUARDIAN",
+      senderDisplayName: "Ouou",
+      thread: { kind: "dm" },
+    });
+    expect(slack.calls).toHaveLength(1);
+
+    const again = await a.readHistory("D_GUARDIAN" as never, { limit: 10 });
+    expect(again).toEqual(first);
+    expect(slack.calls).toHaveLength(2);
+  });
+
+  it("pages back from the oldest message a read answered", async () => {
+    const slack = fakeSlackHistory();
+    for (let i = 1; i <= 12; i++) slack.say(i, i % 3 === 0 ? "bot" : "member");
+    const mailbox = fakeMailbox();
+    const { adapter: a } = historyAdapter(mailbox, slack);
+    await a.start();
+    const older = await a.readHistory("D_GUARDIAN" as never, {
+      olderThan: "1700000000.000007",
+      limit: 3,
+    });
+    expect(texts(older)).toEqual(["message 6", "message 5", "message 4"]);
+  });
+
+  it("answers a read without the names Slack is slow to give, asking once per author", async () => {
+    rs.useFakeTimers();
+    try {
+      const slack = fakeSlackHistory();
+      for (let i = 1; i <= 7; i++) slack.say(i);
+      const userName = rs.fn(() => new Promise<never>(() => {}));
+      const { adapter: a } = adapter(
+        fakeMailbox(),
+        fakeApi({ conversationHistory: slack.conversationHistory, userName }),
+        { readGate: openGate() },
+      );
+      await a.start();
+      const reading = a.readHistory("D_GUARDIAN" as never, { limit: 7 });
+      await rs.advanceTimersByTimeAsync(3_000);
+      const read = await reading;
+      expect(read).toHaveLength(7);
+      expect(read[0]?.senderDisplayName).toBeUndefined();
+      expect(userName).toHaveBeenCalledTimes(1);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("says where to read on when a page holds only messages it does not read", async () => {
+    const slack = fakeSlackHistory();
+    const mailbox = fakeMailbox();
+    const { adapter: a } = historyAdapter(mailbox, slack);
+    await a.start();
+    slack.say(1);
+    // Sixteen joins above it: a page of 15 keeps none.
+    for (let i = 2; i <= 17; i++) {
+      (slack.say(i) as { subtype?: string }).subtype = "channel_join";
+    }
+
+    await expect(a.readHistory("D_GUARDIAN" as never, { limit: 15 })).rejects.toThrow(
+      "Read on with olderThan=1700000000.000003",
+    );
+  });
+
+  it("counts toward a forward read's limit only messages within its time bound", async () => {
+    const slack = fakeSlackHistory();
+    const mailbox = fakeMailbox();
+    const { adapter: a } = historyAdapter(mailbox, slack);
+    await a.start();
+    const said = Array.from({ length: 10 }, (_, i) =>
+      slack.say(i + 1, "member", `${1700000000 + i + 1}.000000`),
+    );
+    for (let i = 1; i <= 10; i++) {
+      const event = dmEvent(i);
+      await mailbox.deposit(frame({ ...event, event: { ...event.event, ts: said[i - 1].ts } }));
+    }
+
+    const read = await a.readHistory("D_GUARDIAN" as never, {
+      newerThan: said[0].ts,
+      since: new Date((1700000000 + 5) * 1000),
+      limit: 2,
+    });
+    expect(texts(read)).toEqual(["message 6", "message 5"]);
+  });
+
+  it("reads forward when one page reaches the read's time bound", async () => {
+    const slack = fakeSlackHistory();
+    const mailbox = fakeMailbox();
+    const { adapter: a } = historyAdapter(mailbox, slack);
+    await a.start();
+    const said = Array.from({ length: 30 }, (_, i) =>
+      slack.say(i + 1, "member", `${1700000000 + i + 1}.000000`),
+    );
+
+    const read = await a.readHistory("D_GUARDIAN" as never, {
+      newerThan: said[0].ts,
+      since: new Date((1700000000 + 25) * 1000),
+      limit: 2,
+    });
+    expect(texts(read)).toEqual(["message 26", "message 25"]);
+  });
+
+  it("reads on from a broadcast reply's id, which names its thread too", async () => {
+    const slack = fakeSlackHistory();
+    const mailbox = fakeMailbox();
+    const { adapter: a } = historyAdapter(mailbox, slack);
+    await a.start();
+    const said = Array.from({ length: 5 }, (_, i) => slack.say(i + 1));
+    Object.assign(said[2], { subtype: "thread_broadcast", thread_ts: said[0].ts });
+
+    const all = await a.readHistory("D_GUARDIAN" as never, { limit: 10 });
+    const broadcast = all.find((message) => message.text === "message 3");
+    expect(broadcast?.messageId).toBe(`${said[0].ts}:${said[2].ts}`);
+
+    const older = await a.readHistory("D_GUARDIAN" as never, {
+      olderThan: broadcast?.messageId,
+      limit: 10,
+    });
+    expect(texts(older)).toEqual(["message 2", "message 1"]);
+    const newer = await a.readHistory("D_GUARDIAN" as never, {
+      newerThan: broadcast?.messageId,
+      limit: 10,
+    });
+    expect(texts(newer)).toEqual(["message 5", "message 4"]);
+  });
+
+  it("reads below its own upper bound when a newer message was heard", async () => {
+    const slack = fakeSlackHistory();
+    const mailbox = fakeMailbox();
+    const { adapter: a } = historyAdapter(mailbox, slack);
+    await a.start();
+    // One message a second, the newest heard live with nothing known before it.
+    for (let i = 1; i <= 20; i++) slack.say(i, "member", `${1700000000 + i}.000000`);
+    await mailbox.deposit(
+      frame({ ...dmEvent(20), event: { ...dmEvent(20).event, ts: "1700000020.000000" } }),
+    );
+
+    const read = await a.readHistory("D_GUARDIAN" as never, {
+      until: new Date(1_700_000_005_000),
+      limit: 3,
+    });
+    expect(texts(read)).toEqual(["message 5", "message 4", "message 3"]);
+  });
+
+  it("refuses a read of a chat the app may not read, naming it", async () => {
+    const mailbox = fakeMailbox();
+    const api = fakeApi({
+      conversationHistory: rs.fn(async () => {
+        throw new SlackApiError("missing_scope");
+      }),
+    });
+    const { adapter: a } = adapter(mailbox, api, { readGate: openGate() });
+    await a.start();
+    await expect(a.readHistory("D_GONE" as never, { limit: 5 })).rejects.toThrow(
+      /may not read chat D_GONE \(missing_scope\)/,
+    );
+  });
+});
+
+describe("Slack app reads take turns with Slack's allowance (R13)", () => {
+  it("shares one Slack request between two reads of the same chat", async () => {
+    const slack = fakeSlackHistory();
+    slack.say(1);
+    const mailbox = fakeMailbox();
+    const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
+    const { adapter: a } = historyAdapter(mailbox, slack, { gate });
+    await a.start();
+
+    const [one, two] = await Promise.all([
+      a.readHistory("D_GUARDIAN" as never, { limit: 5 }),
+      a.readHistory("D_GUARDIAN" as never, { limit: 5 }),
+    ]);
+    expect(one).toEqual(two);
+    expect(slack.calls).toHaveLength(1);
+  });
+
+  it("holds a read up to a minute for Slack's next turn, hearing messages meanwhile, and refuses one that would wait longer", async () => {
+    const slack = fakeSlackHistory();
+    slack.say(1);
+    const mailbox = fakeMailbox();
+    let release: () => void = () => {};
+    const waits: number[] = [];
+    const gate = new SlackReadGate({
+      intervalMs: 60_000,
+      maxWaitMs: 60_000,
+      now: () => 0,
+      sleep: (ms) => {
+        waits.push(ms);
+        return new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    const { adapter: a, delivered } = historyAdapter(mailbox, slack, { gate });
+    await a.start();
+    await a.readHistory("D_GUARDIAN" as never, { limit: 5 });
+
+    const waiting = a.readHistory("D_GUARDIAN" as never, {
+      olderThan: "1700000000.000050",
+      limit: 5,
+    });
+    await mailbox.settle();
+    expect(waits).toEqual([60_000]);
+    await expect(a.readHistory("D_OTHER" as never, { limit: 5 })).rejects.toThrow(
+      /Try again in 120 seconds/,
+    );
+
+    // A message arrives while the read waits, and is handed over once.
+    slack.say(2);
+    await mailbox.deposit(frame(dmEvent(2)));
+    expect(texts(delivered)).toEqual(["message 2"]);
+
+    release();
+    expect(texts(await waiting)).toEqual(["message 2", "message 1"]);
+    expect(texts(delivered)).toEqual(["message 2"]);
+  });
+});
+
+describe("Slack app reads Slack refused as too soon", () => {
+  it("waits out Slack's Retry-After and asks again, and starts the next turn from Slack's answer", async () => {
+    const asked: number[] = [];
+    let refuse = true;
+    const fetchImpl = (async () => {
+      asked.push(Date.now());
+      if (refuse) {
+        refuse = false;
+        return new Response(null, { status: 429, headers: { "retry-after": "1" } });
+      }
+      return Response.json({ ok: true, messages: [{ ts: "1.0", text: "root", user: "U1" }] });
+    }) as unknown as typeof fetch;
+    const api = createSlackAppWebApi(
+      "http://fake-slack.test",
+      fetchImpl,
+      async () => "instance-jwt",
+    );
+    const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 60_000 });
+    const replies = (ts: string) =>
+      gate.run(`replies:C1:${ts}`, () =>
+        api.conversationReplies("t", { channel: "C1", ts, limit: 15 }),
+      );
+
+    const [first, second] = await Promise.all([replies("1.0"), replies("2.0")]);
+    expect(first.messages.map((m) => m.text)).toEqual(["root"]);
+    expect(second.messages).toHaveLength(1);
+    expect(asked).toHaveLength(3);
+    // Retry-After held the first read a second before it asked again.
+    expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(1_000 - TIMER_SLACK_MS);
+    // The second thread's turn began when Slack answered, not when the
+    // first read started.
+    expect(asked[2] - asked[1]).toBeGreaterThanOrEqual(300 - TIMER_SLACK_MS);
+  });
+
+  it("answers a read that waited its full turn behind one still in flight", async () => {
+    const asked: number[] = [];
+    const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 300 });
+    const slow = () =>
+      new Promise<string>((resolve) => {
+        asked.push(Date.now());
+        setTimeout(() => resolve("page"), 100);
+      });
+
+    const first = gate.run("a", slow);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = gate.run("b", slow);
+
+    await expect(Promise.all([first, second])).resolves.toEqual(["page", "page"]);
+    // The second asked a full turn after Slack answered the first.
+    expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(400 - TIMER_SLACK_MS);
+  });
+
+  it("refuses a read whose Retry-After would take it past its limit, without asking Slack again", async () => {
+    const asked: number[] = [];
+    const fetchImpl = (async () => {
+      asked.push(Date.now());
+      return new Response(null, { status: 429, headers: { "retry-after": "20" } });
+    }) as unknown as typeof fetch;
+    const api = createSlackAppWebApi(
+      "http://fake-slack.test",
+      fetchImpl,
+      async () => "instance-jwt",
+    );
+    const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 500 });
+
+    await expect(
+      gate.run("replies:C1:1.0", () =>
+        api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 }),
+      ),
+    ).rejects.toThrow(/Try again in 20 seconds/);
+    expect(asked).toHaveLength(1);
+  });
+});
+
+describe("Slack app in the channels it is a member of", () => {
+  const NEWS = { id: "C_NEWS", name: "news", isPrivate: false };
+  const OPS = { id: "G_OPS", name: "ops", isPrivate: true };
+
+  function channelApi(overrides: Partial<SlackAppWebApi> = {}) {
+    const history = fakeSlackHistory();
+    return fakeApi({
+      memberChannels: rs.fn(async () => ({ channels: [OPS, NEWS] })),
+      conversationHistory: history.conversationHistory,
+      ...overrides,
+    });
+  }
+
+  it("sends to a channel by the name people use for it", async () => {
+    const api = channelApi();
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    const receipt = await a.send("#news" as never, { text: "hello" });
+    await a.send("#News:1700000000.000001" as never, { text: "in thread" });
+
+    expect(api.postMessage).toHaveBeenNthCalledWith(
+      1,
+      TEAM,
+      { channel: "C_NEWS", markdown: "hello", threadTs: undefined },
+      expect.anything(),
+    );
+    expect(api.postMessage).toHaveBeenNthCalledWith(
+      2,
+      TEAM,
+      { channel: "C_NEWS", markdown: "in thread", threadTs: "1700000000.000001" },
+      expect.anything(),
+    );
+    expect(receipt.chatId).toBe("C_NEWS");
+    // Each send by name reads the listing again.
+    expect(api.memberChannels).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends by a name to the channel that holds it now, after a rename gave it to another", async () => {
+    let channels = [OPS, NEWS];
+    const api = channelApi({ memberChannels: rs.fn(async () => ({ channels })) });
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+    await a.send("#news" as never, { text: "first" });
+
+    // #news is renamed #general, and #ops takes the name #news.
+    channels = [
+      { ...NEWS, name: "general" },
+      { ...OPS, name: "news" },
+    ];
+    await a.send("#news" as never, { text: "second" });
+
+    expect(api.postMessage).toHaveBeenNthCalledWith(
+      2,
+      TEAM,
+      { channel: "G_OPS", markdown: "second", threadTs: undefined },
+      expect.anything(),
+    );
+  });
+
+  it("refuses a name no channel it is a member of has, saying so", async () => {
+    const api = channelApi();
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    await expect(a.send("#random" as never, { text: "hi" })).rejects.toThrow(
+      "Rome's Slack app is not a member of a channel named #random",
+    );
+    expect(api.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("reads a channel it is a member of from Slack, newest first, by name or id", async () => {
+    const said: SlackWireMessage[] = [1, 2, 3].map((i) => ({
+      ts: `1700000000.00000${i}`,
+      user: "U_MEMBER",
+      text: `news ${i}`,
+    }));
+    const api = channelApi({
+      conversationHistory: rs.fn(async () => ({ messages: [...said].reverse(), hasMore: false })),
+    });
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    const byName = await a.readHistory("#news" as never, { limit: 10 });
+
+    expect(texts(byName)).toEqual(["news 3", "news 2", "news 1"]);
+    expect(byName[0]).toMatchObject({ chatId: "C_NEWS", thread: { kind: "group" } });
+    expect(api.conversationHistory).toHaveBeenCalledWith(
+      TEAM,
+      expect.objectContaining({ channel: "C_NEWS" }),
+      expect.anything(),
+    );
+  });
+
+  it("reads a thread from Slack's replies, its root included, newest first", async () => {
+    const api = channelApi({
+      conversationReplies: rs.fn(async () => ({
+        messages: [
+          {
+            ts: "1700000000.000001",
+            user: "U_MEMBER",
+            text: "root",
+            thread_ts: "1700000000.000001",
+          },
+          {
+            ts: "1700000000.000002",
+            user: "U_GUARDIAN",
+            text: "reply",
+            thread_ts: "1700000000.000001",
+          },
+          { ts: "1700000000.000003", user: BOT, text: "rome says", thread_ts: "1700000000.000001" },
+        ],
+      })),
+    });
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    const thread = await a.readHistory("C_NEWS:1700000000.000001" as never, { limit: 10 });
+    const older = await a.readHistory("C_NEWS:1700000000.000001" as never, {
+      olderThan: "1700000000.000001:1700000000.000003",
+      limit: 10,
+    });
+
+    expect(texts(thread)).toEqual(["rome says", "reply", "root"]);
+    expect(thread[0]).toMatchObject({ direction: "outbound" });
+    expect(thread[1]?.messageId).toBe("1700000000.000001:1700000000.000002");
+    expect(texts(older)).toEqual(["reply", "root"]);
+  });
+
+  it("reads a thread longer than Slack's page of 15 on from newerThan, each page asking Slack from there", async () => {
+    const root = "1700000000.000100";
+    // 20 replies after the root: Slack answers 15 a page, oldest first, from
+    // `oldest` when it names one.
+    const all = Array.from({ length: 21 }, (_, i) => ({
+      ts: `1700000000.${String(100 + i).padStart(6, "0")}`,
+      user: "U_MEMBER",
+      text: `message ${i}`,
+      thread_ts: root,
+    }));
+    const conversationReplies = rs.fn(
+      async (_token: string, input: { oldest?: string; limit: number }) => {
+        const after = all.filter((wire) => !input.oldest || wire.ts > input.oldest);
+        // Slack always answers the root first.
+        const page = [all[0], ...after.filter((wire) => wire.ts !== root)].slice(0, input.limit);
+        return {
+          messages: page as typeof all,
+          ...(after.length > input.limit ? { nextCursor: "more" } : {}),
+        };
+      },
+    );
+    const api = channelApi({ conversationReplies });
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    const first = await a.readHistory(`C_NEWS:${root}` as never, { limit: 100 });
+    const newest = first[0]?.messageId as string;
+    const second = await a.readHistory(`C_NEWS:${root}` as never, {
+      newerThan: newest,
+      limit: 100,
+    });
+    const last = await a.readHistory(`C_NEWS:${root}` as never, {
+      newerThan: second[0]?.messageId as string,
+      limit: 100,
+    });
+    const fromStart = await a.readHistory(`C_NEWS:${root}` as never, { limit: 3 });
+    // A read on from a message, bounded above too, still answers the messages
+    // just after it, so reading on from its newest skips none.
+    const onUntil = await a.readHistory(`C_NEWS:${root}` as never, {
+      newerThan: root,
+      until: new Date(1_800_000_000_000),
+      limit: 3,
+    });
+
+    expect(texts(first)).toHaveLength(15);
+    expect(texts(first).at(-1)).toBe("message 0");
+    expect(texts(second)).toEqual(
+      [
+        "message 15",
+        "message 16",
+        "message 17",
+        "message 18",
+        "message 19",
+        "message 20",
+      ].reverse(),
+    );
+    expect(last).toEqual([]);
+    expect(conversationReplies).toHaveBeenNthCalledWith(
+      2,
+      TEAM,
+      expect.objectContaining({ oldest: "1700000000.000114" }),
+      expect.anything(),
+    );
+    // With no bound, a thread is read from its start, as Slack reads it.
+    expect(texts(fromStart)).toEqual(["message 2", "message 1", "message 0"]);
+    expect(texts(onUntil)).toEqual(["message 3", "message 2", "message 1"]);
+  });
+
+  it("says where to read on when a page of a thread held nothing Rome reads, rather than end the thread", async () => {
+    const root = "1700000000.000100";
+    const files = Array.from({ length: 15 }, (_, i) => ({
+      ts: `1700000000.${String(101 + i).padStart(6, "0")}`,
+      user: "U_MEMBER",
+      text: "",
+      subtype: "file_share",
+      thread_ts: root,
+    }));
+    const api = channelApi({
+      conversationReplies: rs.fn(async () => ({ messages: files, nextCursor: "more" })),
+    });
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    await expect(
+      a.readHistory(`C_NEWS:${root}` as never, { newerThan: root, limit: 100 }),
+    ).rejects.toThrow("Read on with newerThan=1700000000.000115");
+  });
+
+  it("reads a thread in the same minute as a page of history, since Slack paces each method on its own", async () => {
+    const root = "1700000000.000005";
+    const api = channelApi({
+      conversationHistory: rs.fn(async () => ({
+        messages: [{ ts: "1700000000.000004", user: "U_MEMBER", text: "in the channel" }],
+        hasMore: false,
+      })),
+      conversationReplies: rs.fn(async () => ({
+        messages: [{ ts: root, user: "U_MEMBER", text: "root", thread_ts: root }],
+      })),
+    });
+    const pace = () => new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 0 });
+    const a = new SlackAppAdapter({
+      channel: "slack_app",
+      teamId: TEAM,
+      botUserId: BOT,
+      depositKey: DEPOSIT_KEY,
+      api,
+      bound: async () => true,
+      deliveryAttempts: 4,
+      readGate: pace(),
+      repliesGate: pace(),
+    });
+    await a.start();
+
+    const history = await a.readHistory("C_NEWS" as never, { limit: 10 });
+    const thread = await a.readHistory(`C_NEWS:${root}` as never, { limit: 10 });
+
+    expect(texts(history)).toEqual(["in the channel"]);
+    expect(texts(thread)).toEqual(["root"]);
+  });
+
+  it("reads a thread and a page of history ending at its root as two calls to Slack", async () => {
+    const root = "1700000000.000005";
+    const api = channelApi({
+      conversationHistory: rs.fn(async () => ({
+        messages: [{ ts: "1700000000.000004", user: "U_MEMBER", text: "before the root" }],
+        hasMore: false,
+      })),
+      conversationReplies: rs.fn(async () => ({
+        messages: [{ ts: root, user: "U_MEMBER", text: "root", thread_ts: root }],
+      })),
+    });
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    const [thread, history] = await Promise.all([
+      a.readHistory(`C_NEWS:${root}` as never, { limit: 10 }),
+      a.readHistory("C_NEWS" as never, { olderThan: root, limit: 10 }),
+    ]);
+
+    expect(texts(thread)).toEqual(["root"]);
+    expect(texts(history)).toEqual(["before the root"]);
+    expect(api.conversationReplies).toHaveBeenCalledTimes(1);
+    expect(api.conversationHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps direct messages and mentions working in a workspace connected with the old scopes, and asks for approval for the rest", async () => {
+    const missing = async () => {
+      throw new SlackApiError("missing_scope");
+    };
+    const api = channelApi({ memberChannels: rs.fn(missing), conversationHistory: rs.fn(missing) });
+    const { adapter: a, delivered } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    await a.handleFrame(frame(dmEvent(1)));
+    await a.handleFrame(frame(mentionEvent(2)));
+    await a.send("D_GUARDIAN" as never, { text: "still here" });
+
+    expect(texts(delivered)).toEqual(["message 1", "question 2"]);
+    expect(api.postMessage).toHaveBeenCalledTimes(1);
+    await expect(a.send("#news" as never, { text: "hi" })).rejects.toThrow(
+      "approve the app again from Slack in Settings › Connections",
+    );
+    await expect(a.readHistory("C_NEWS" as never, { limit: 5 })).rejects.toThrow(
+      "approve the app again from Slack in Settings › Connections",
+    );
+    await expect(a.channels()).rejects.toThrow("approve the app again");
+  });
+
+  it("refuses a read of a channel it is not a member of, saying how to add it", async () => {
+    const api = channelApi({
+      conversationHistory: rs.fn(async () => {
+        throw new SlackApiError("not_in_channel");
+      }),
+    });
+    const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
+    await a.start();
+
+    await expect(a.readHistory("C_ELSE" as never, { limit: 5 })).rejects.toThrow(
+      "Rome's Slack app is not a member of chat C_ELSE",
+    );
+  });
+});

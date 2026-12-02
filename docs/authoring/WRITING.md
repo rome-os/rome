@@ -129,14 +129,16 @@ A project-specific term earns admission only with a one-line separation from its
 
 If a concept has a canonical home, link to it instead of re-explaining it.
 
-> Prefer: "messages are triaged by the [sentinel](../concepts/messaging.md#sentinel)."
-> Over: restating what the sentinel is, then using it.
+> Prefer: "a message wakes the agent past the [wake gate](../domains/participation.md#wake-gate)."
+> Over: restating what the wake gate is, then using it.
 
 ## Checking
 
 `pnpm lint:prose` runs [Vale](https://vale.sh) over `docs/` and over the comments in `.ts` and `.tsx` sources. The rules it can decide live in [`.vale/styles/Rome`](../../.vale/styles/Rome), one file per section above. The rest — one name per thing, one meaning per word, the mechanism over a picture of it, the literal phrase over the metaphor, one topic per paragraph — stay with the reader.
 
 Four words on the lists above are deliberately absent from the gate: *begin*, *initiate*, *acquire*, and *robust*. Each carries a technical sense a word list cannot tell from the prose one, so checking them would report more wrong answers than right ones. Apply them by reading.
+
+The semicolon rule is absent from the gate too. Checking it reported more noise than signal, so apply it by reading.
 
 Comments follow the same word lists as docs, and three rules are lifted for them. [comments.md](comments.md) admits the history phrasings in present-tense prose, and the bans on semicolons and contractions cover `docs/` only.
 

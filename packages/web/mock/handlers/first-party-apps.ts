@@ -4,12 +4,10 @@ import type { InstalledAppCard } from "@rome/api-types/apps";
 // Imported from each app's tree rather than copied, so an icon change in
 // rome_apps/ reaches the mock without a second edit.
 import assistantIcon from "../../../../rome_apps/assistant/assets/icon.svg";
-import briefingIcon from "../../../../rome_apps/briefing/src/assets/icon.svg";
 import browserAutomationIcon from "../../../../rome_apps/browser-automation/assets/icon.svg";
 import codingIcon from "../../../../rome_apps/coding/assets/icon.svg";
 import connectorIcon from "../../../../rome_apps/connector/assets/icon.svg";
 import dreamIcon from "../../../../rome_apps/dream/assets/icon.svg";
-import inboxIcon from "../../../../rome_apps/inbox/assets/icon.svg";
 import showcasesIcon from "../../../../rome_apps/showcases/src/assets/icon.svg";
 import skillsIcon from "../../../../rome_apps/skills/assets/icon.svg";
 import systemIcon from "../../../../rome_apps/system/assets/icon.svg";
@@ -30,15 +28,6 @@ const definitions = [
     hasFrontend: false,
     iconUrl: assistantIcon,
     hideInLauncher: true,
-  },
-  {
-    id: "briefing",
-    displayName: "Briefing",
-    version: "0.3.0",
-    description:
-      "Scheduled morning and evening briefings that fold in your calendar, recent messages, and the findings of recurring scouting tasks run by the assistant.",
-    hasFrontend: true,
-    iconUrl: briefingIcon,
   },
   {
     id: "browser-automation",
@@ -73,7 +62,7 @@ const definitions = [
   {
     id: "dream",
     displayName: "Dream",
-    version: "0.4.0",
+    version: "0.6.1",
     description:
       "Periodic self-review agent that summarizes recent conversations and updates memory",
     hasFrontend: true,
@@ -81,17 +70,9 @@ const definitions = [
     hideInLauncher: true,
   },
   {
-    id: "inbox",
-    displayName: "Inbox",
-    version: "0.2.13",
-    description: "Incoming-message triage, routing, and channel hooks",
-    hasFrontend: true,
-    iconUrl: inboxIcon,
-  },
-  {
     id: "showcases",
     displayName: "Showcases",
-    version: "0.1.0",
+    version: "0.1.1",
     description: "Import, view, export, and share static Rome agent trace showcases.",
     hasFrontend: true,
     iconUrl: showcasesIcon,

@@ -151,7 +151,6 @@ afterEach(() => {
 const devices: NodeDevice[] = [
   { id: "dev-1", name: "Workstation", platform: "linux", status: "connected" },
   { id: "dev-2", name: "Laptop", platform: "darwin", status: "not_connected" },
-  { id: "dev-3", name: "Old phone", platform: "ios", status: "revoked" },
 ];
 
 function navigation(): NodeNavigation & { navigate: ReturnType<typeof rs.fn> } {
@@ -176,10 +175,6 @@ describe("NodeDevices", () => {
     expect(within(cards[1]!).getByRole("img", { name: "0 commands in 24 h" })).toBeTruthy();
     await userEvent.click(screen.getByText("Workstation"));
     expect(nav.navigate).toHaveBeenCalledWith("/devices/dev-1");
-    // The revoked device waits behind a toggle.
-    expect(screen.queryByText("Old phone")).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: /Revoked/ }));
-    expect(screen.getByText("Old phone")).toBeTruthy();
   });
 
   it("says on a device's card when its audit log is unavailable", async () => {
@@ -320,23 +315,71 @@ describe("NodeDevices", () => {
 
   it("waits for the host's devices", async () => {
     serve([]);
+    const setup = {
+      action: <button type="button">Custom link</button>,
+      empty: <p>No devices yet</p>,
+    };
     const { rerender } = render(
-      <NodeDevices url="ws://rome.test/ws/node" devices={[]} navigation={navigation()} loading />,
+      <NodeDevices
+        url="ws://rome.test/ws/node"
+        devices={[]}
+        navigation={navigation()}
+        setup={setup}
+        loading
+      />,
     );
     await waitFor(() => expect(FakeSocket.instances[0]?.sent.length).toBeGreaterThan(1));
-    expect(screen.queryByText("No computers are linked to this account.")).toBeNull();
+    expect(screen.queryByText("No devices yet")).toBeNull();
     rerender(
-      <NodeDevices url="ws://rome.test/ws/node" devices={devices} navigation={navigation()} />,
+      <NodeDevices
+        url="ws://rome.test/ws/node"
+        devices={devices}
+        navigation={navigation()}
+        setup={setup}
+      />,
     );
     expect(await screen.findByText("Workstation")).toBeTruthy();
   });
 
-  it("opens the link instructions", async () => {
+  it("uses the host's setup slot for empty state and header actions", () => {
     serve([]);
-    render(<NodeDevices url="ws://rome.test/ws/node" devices={[]} navigation={navigation()} />);
-    await userEvent.click(screen.getByRole("button", { name: "Link device" }));
-    expect(await screen.findByRole("dialog", { name: "Link a computer" })).toBeTruthy();
-    expect(screen.getByText("rome-node connect")).toBeTruthy();
+    const setup = {
+      action: <button type="button">Custom link</button>,
+      empty: <section aria-label="Custom setup">Setup cards</section>,
+    };
+    const { rerender } = render(
+      <NodeDevices
+        url="ws://rome.test/ws/node"
+        devices={[]}
+        navigation={navigation()}
+        setup={setup}
+        loading
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Custom link" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Custom setup" })).toBeNull();
+
+    rerender(
+      <NodeDevices
+        url="ws://rome.test/ws/node"
+        devices={[]}
+        navigation={navigation()}
+        setup={setup}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Custom setup" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Custom link" })).toBeNull();
+
+    rerender(
+      <NodeDevices
+        url="ws://rome.test/ws/node"
+        devices={devices}
+        navigation={navigation()}
+        setup={setup}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Custom link" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Custom setup" })).toBeNull();
   });
 });
 
@@ -406,7 +449,7 @@ describe("this device", () => {
     await userEvent.click(
       within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: "Device actions" }),
     );
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Computer use log" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Computer Use Log" }));
     expect(openAuditLog).toHaveBeenCalledTimes(1);
     unmount();
     render(
@@ -422,7 +465,7 @@ describe("this device", () => {
       within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: "Device actions" }),
     );
     await screen.findByRole("menuitem", { name: "Disconnect" });
-    expect(screen.queryByRole("menuitem", { name: "Computer use log" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Computer Use Log" })).toBeNull();
   });
 
   it("puts it first even when other devices are busier", async () => {
@@ -617,17 +660,15 @@ describe("device menu", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("offers a revoked device only removal and explains a pending revocation", async () => {
+  it("keeps the remove dialog open and shows the error when the removal fails", async () => {
     const actions = manage();
-    actions.remove.mockResolvedValue("revocation_pending");
-    page(devices[2]!, actions);
+    actions.remove.mockResolvedValue("device_not_found");
+    page(devices[1]!, actions);
     await open();
-    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
     await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
-    const dialog = await screen.findByRole("dialog", { name: "Remove Old phone?" });
-    expect(within(dialog).getByText(/already revoked/)).toBeTruthy();
+    const dialog = await screen.findByRole("dialog", { name: "Remove Laptop?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    expect(await within(dialog).findByText(/It stays under Revoked/)).toBeTruthy();
+    expect(await within(dialog).findByText(/has no such device in your account/)).toBeTruthy();
   });
 
   it("puts a menu on each card, over its link", async () => {

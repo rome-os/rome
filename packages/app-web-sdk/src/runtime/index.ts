@@ -631,10 +631,11 @@ export type NavigateRomePayload =
   | { readonly path: "memory"; readonly file?: string }
   | { readonly path: "apps" }
   | { readonly path: "apps"; readonly appId: string; readonly subPath?: string }
-  | { readonly path: "people" }
   | { readonly path: "projects" }
   | { readonly path: "routines" }
-  | { readonly path: "desktop" };
+  | { readonly path: "desktop" }
+  /** @deprecated People was removed, so this opens the home page; nothing replaces it. */
+  | { readonly path: "people" };
 
 /**
  * Send the host to a Rome-owned route. Implemented as a CustomEvent on the
@@ -705,14 +706,14 @@ function resolveHostNavigatePath(payload: NavigateRomePayload): string {
             .join("/")}`
         : `/apps/${encodeURIComponent(payload.appId)}`;
     }
-    case "people":
-      return "/people";
     case "projects":
       return "/projects";
     case "routines":
       return "/routines";
     case "desktop":
       return "/desktop";
+    case "people":
+      return "/";
     default: {
       // Exhaustiveness check — adding a new variant above without a case
       // here is a TypeScript error at this assignment, not a runtime

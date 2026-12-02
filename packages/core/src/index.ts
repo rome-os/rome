@@ -1,22 +1,44 @@
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
 import { STICKY_HEADERS } from "./core/sticky-headers.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
-import { conciergeOpenTasks, conciergeOwnerLabel } from "./concierge/open-tasks.js";
-import { appGuardianProfile } from "./app-host/guardian-profile.js";
-import { startUsageLimitContinuation } from "./webchat/usage-limit-continuation.js";
+import { conciergeOpenTasks } from "./concierge/open-tasks.js";
+import {
+  startUsageLimitContinuation,
+  usageLimitContinuationTakes,
+} from "./webchat/usage-limit-continuation.js";
+import { webchatSessionKey } from "./core/agent-session-key.js";
+import { createChatProviders, type ChatProviders } from "./webchat/chat-providers.js";
+import { createProviderFailures } from "./webchat/provider-failures.js";
 import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
 import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
 import { SessionRecords } from "./sessions/session-records.js";
 import { romeToolPorts } from "./core/rome-tool-ports.js";
 import { createNodeDevicesService } from "./desktops/node-devices.js";
-import type { Admission } from "./chats/connected-accounts/admission.js";
-import { createGuardianLinkAdmission, GuardianLinkCodes } from "./people/guardian-link-code.js";
-import { createAgentsGuardianLink } from "./people/agents-guardian.js";
+import type { Admission, MessageEntry } from "./chats/connected-accounts/admission.js";
+import {
+  accountCodeAdmission,
+  accountCodeReadBack,
+  accountCodesVoidedIn,
+} from "./chats/connected-accounts/account-code-admission.js";
+import { accountCodeContext } from "./identity/application/account-codes.js";
+import { botsOfPersons } from "./identity/bots-of-persons.js";
+import { createIdentity } from "./identity/identity.js";
+import { ownAgentAccount } from "./access/application/own-agent-account.js";
+import { TraceArchivesRepository } from "./db/repositories/trace-archives.js";
+import { TraceArchiver } from "./webchat/trace-archive.js";
+import { TraceArchiveStorage } from "./webchat/trace-archive-storage.js";
+import { ChatOutputsRepository } from "./chats/outputs/repository.js";
+import {
+  startTraceArchiveMaintenance,
+  vacuumTraceDatabase,
+} from "./webchat/trace-archive-maintenance.js";
 import { dirname, join } from "node:path";
 import { fork } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { loadConfig } from "./config.js";
 import { createVoiceInputSource } from "./voice-input/index.js";
+import { createRomeCloudSpeechCredentials } from "./voice-output/rome-cloud-speech-credentials.js";
+import { createSpeakerSource } from "./voice-output/speaker-source.js";
 import { resolveCloudAuthEnabled } from "./access/cloud-auth-gate.js";
 import { createLogger } from "./logger.js";
 import {
@@ -35,6 +57,7 @@ import { assembleDiagnosticBundle } from "./instance/diagnostics.js";
 import { NotifyClient } from "./instance/notify-client.js";
 import { CloudProfileClient } from "./instance/cloud-profile.js";
 import { getGuardianAuthState, recordResolvedAccount } from "./access/guardian-auth-state.js";
+import { guardianAuth } from "./db/schema.js";
 import { systemClock } from "./lib/clock.js";
 import { provisionRelayMailboxAtBoot } from "./relay/mailbox.js";
 import { createRomeCloudAgentsClient } from "./connections/integrations/rome-cloud-agents.js";
@@ -52,6 +75,7 @@ import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attrib
 import { UsageRecorder } from "./usage/recorder.js";
 import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
 import { type SessionActor, withoutSessionActor } from "./access/session-actor.js";
+import type { TeamActor } from "./access/team.js";
 import { reportBootVersion, commitBootVersion } from "./instance/boot-version-report.js";
 import { getBuildInfo } from "./build-info.js";
 import { containerUptimeMs } from "./instance/runtime.js";
@@ -73,11 +97,18 @@ import {
   legacyChatIdSettingsChange,
   legacyChatIdStop,
 } from "./apps/legacy-chat-id.js";
-import type { Channel, ChannelsService, ChatStopHandler } from "@rome-os/app-runtime";
+import type {
+  Channel,
+  ChannelMessage,
+  ChannelsService,
+  ChatId,
+  ChatStopHandler,
+} from "@rome-os/app-runtime";
+import { isSendRefused } from "@rome-os/app-runtime";
 import { conciergeChatGuard } from "./concierge/automated-input.js";
 import { resolveAutomatedSender } from "./api/routes/chat-senders.js";
 import { actionExecutionContext } from "./apps/actions/context.js";
-import { isConciergeChat } from "./webchat/privacy.js";
+import { CONCIERGE_AGENT_ID, isConciergeChat } from "./webchat/privacy.js";
 
 const log = createLogger("startup");
 
@@ -106,9 +137,6 @@ async function flushTelemetryThenExit(exitCode: number): Promise<never> {
 }
 import { getDb, type DrizzleDb } from "./db/index.js";
 import { runMigrations } from "./db/migrate.js";
-import { PeopleRepository } from "./db/repositories/people.js";
-import { appPersonMapping } from "./people/app-person-mapping.js";
-import { appPeople } from "./people/app-people.js";
 import { LinkedInStoreRepository } from "./db/repositories/linkedin-store.js";
 import { WhatsAppStoreRepository } from "./db/repositories/whatsapp-store.js";
 import { LinkedInAccounts } from "./chats/accounts/linkedin.js";
@@ -126,17 +154,13 @@ import {
   channelList,
   joinLaterChannel,
 } from "./chats/connected-accounts/connected-account-list.js";
-import {
-  refuseAnotherOwnersChat,
-  WEBCHAT_CHANNEL,
-  WEBCHAT_SURFACE,
-  webchatChannel,
-} from "./webchat/dashboard-account.js";
+import { WEBCHAT_CHANNEL, WEBCHAT_SURFACE, webchatChannel } from "./webchat/dashboard-account.js";
 import { ownPlatforms } from "./webchat/send.js";
 import { claimChannels, recordChannelAccounts } from "./wiring/boot.js";
 import { backfillLegacyChats, backfillLegacyChatsIn } from "./db/chats-backfill.js";
 import { backfillQuestionCards } from "./webchat/question-card-backfill.js";
 import { domainOf, domainOfGrant } from "./connections/platform.js";
+import { runningSendersOn } from "./connections/send.js";
 import {
   AccountListening,
   accountAgentResolver,
@@ -144,18 +168,24 @@ import {
   byChannel,
 } from "./chats/connected-accounts/account-agents.js";
 import { romeAccounts } from "./chats/connected-accounts/rome-accounts.js";
-import { recordedChannelOf } from "./chats/connected-accounts/connection-ports.js";
+import {
+  type ConnectionPortsDeps,
+  recordedChannelOf,
+} from "./chats/connected-accounts/connection-ports.js";
 import { ChannelRecordsRepository } from "./db/repositories/channel-records.js";
 import { ConnectedAccountsRepository } from "./db/repositories/connected-accounts.js";
+import { accountEntry } from "./access/application/account-entry.js";
+import { backfillMembers } from "./access/application/backfill-members.js";
+import { ownAccountConnected } from "./access/application/own-account-connect.js";
+import {
+  guardianWithAccounts,
+  logStepFailure,
+  memberContext,
+} from "./access/application/members.js";
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
 import { createAgentNames } from "./chats/accounts/agent-names.js";
-import {
-  WechatUserReader,
-  WechatUserRuntime,
-} from "./connections/kinds/wechat-user/wechat-user.js";
-import { WechatApp } from "./connections/kinds/wechat-user/wechat-app.js";
 import { SentinelLogRepository } from "./db/repositories/sentinel-log.js";
 import { ApprovalsRepository } from "./apps/repositories/approvals.js";
 import { SettingsRepository } from "./db/repositories/settings.js";
@@ -191,6 +221,8 @@ import { ActionWorkerCoordinator } from "./apps/actions/action-subprocess.js";
 import { endInterruptedRuns } from "./apps/actions/restart-recovery.js";
 import { WorkerRpcServer } from "./apps/actions/worker-rpc.js";
 import { setWorkerRpcInProcessDispatcher } from "./apps/actions/worker-rpc-client.js";
+import { connectionTyping, observeTurnWith } from "./core/connection-typing.js";
+import { ConnectionStatusMarks } from "./concierge/connection-status.js";
 import { AgentRunner } from "./core/agent-runner.js";
 import type { ChatResetPolicy } from "./core/chat-reset-policy.js";
 import {
@@ -201,6 +233,14 @@ import {
   createModelAccounts,
   createModelResolver,
   createTierModelsSetting,
+  createDefaultProviders,
+  createDefaultProviderSetting,
+  followingSelection,
+  isModelSelectionId,
+  runsOnRomeCredits,
+  MODEL_SELECTIONS,
+  type DefaultProvider,
+  type ModelResolutionErrorPayload,
   DrizzleSessionRepository,
   codexLoginKind,
   SharedCodexAccountService,
@@ -220,13 +260,15 @@ import {
 } from "./core/session-opening.js";
 import { chatPromptFacts } from "./core/chat-prompt-facts.js";
 import { ROME_AGENT_TRAITS } from "./concierge/agent-traits.js";
-import { registerAgentNameAction } from "./people/agent-name.js";
-import { registerReadPersonAction } from "./people/read-person.js";
+import { registerAgentNameAction } from "./app-host/agent-name-action.js";
+import { agentToolNames, registerAgentTools } from "./wiring/agent-tools.js";
+import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
-import { placeAudience } from "./core/place-audience.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
+import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
+import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -236,9 +278,10 @@ import { ConciergeService, GUARDIAN_LANGUAGE_SETTING_KEY } from "./concierge/ser
 import { chatsTaskChatMessages } from "./concierge/task-chat.js";
 import { openChannelChat } from "./connections/open-chat.js";
 import { VisitorProfilesRepository } from "./access/visitor-profiles.js";
-import { createConciergeOwners } from "./concierge/owners.js";
+import { createConciergeOwners, recipientOf } from "./concierge/owners.js";
 import { privateChildren, privateOwnerOf } from "./webchat/privacy.js";
-import { ownerOfChat } from "./webchat/owner.js";
+import { ownerOf, ownerOfChat } from "./webchat/owner.js";
+import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
 import { continuationActor } from "./webchat/continuation-actor.js";
 import { TaskChecks } from "./concierge/task-checks.js";
@@ -248,14 +291,16 @@ import { ConciergeTasks } from "./concierge/tasks.js";
 import { ConciergeTasksRepository } from "./db/repositories/concierge-tasks.js";
 import { buildConciergeTools } from "./concierge/tools.js";
 import { taskChatInstructions } from "./concierge/conclusion.js";
+import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
 import { listConnectionViews } from "./api/routes/connections.js";
+import { requestRomeCloudAccount } from "./api/routes/setups.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
 import { createAppStartedDispatcher } from "./apps/app-started.js";
 import { AgentSessionBridge } from "./core/agent-session-bridge.js";
-import { stopActiveConversationTurn, stopSenderPlatform } from "./core/chat-stop.js";
+import { stopActiveConversationTurn } from "./core/chat-stop.js";
 import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { EventBus } from "./events/event-bus.js";
@@ -265,11 +310,12 @@ import { RoutinesRepository } from "./db/repositories/routines.js";
 import { RoutineRunsRepository } from "./db/repositories/routine-runs.js";
 import { RoutineEngine } from "./routines/engine.js";
 import { routineWorkerCalls } from "./app-host/routine-calls.js";
-import { appRoutinePauser } from "./routines/app-routine-pauser.js";
+import { appRoutinePauser, deleteRoutinesOfRemovedApps } from "./routines/app-routine-pauser.js";
 import { instanceWorkerCalls } from "./app-host/instance-calls.js";
 import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
+import { mailWorkerCalls } from "./app-host/mail-calls.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
 import { EventCatalog } from "./event-catalog.js";
 import {
@@ -279,8 +325,8 @@ import {
 import type { Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
+import { computerConsentCatalogEntry, ComputerConsentWatcher } from "./events/computer-consent.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
-import { linkGuardianToAccount } from "./people/guardian-mapping.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
 import { startApi, type ApiHandle, type ApiDeps } from "./api/index.js";
 import { ReleaseNotes } from "./instance/system-upgrade/release-notes.js";
@@ -302,7 +348,11 @@ import { callerNotifyService } from "./app-host/caller-notify.js";
 import { ApprovalHandler, executionRequester } from "./apps/actions/approval-handler.js";
 import { createBackendTurnRunner } from "./app-host/backend-turn.js";
 import { emitAgentMessage } from "./apps/actions/runtime-events.js";
-import { PolicyEngine } from "./core/policy-engine.js";
+import { entrance as entranceOf } from "./participation/entrance.js";
+import { unknownSenders } from "./participation/unknown-senders.js";
+import { answerUnknownSenders } from "./chats/connected-accounts/unknown-sender-answer.js";
+import { wakeGateLoader } from "./participation/wake-gate/index.js";
+import { ownAccountNames } from "./connections/own-account-name.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "./profile-memory.js";
 import { ensureProfileExampleAppsSeeded } from "./profile-example-apps.js";
 import type { EmailAdapter, EmailSettings } from "./connections/kinds/email/email.js";
@@ -327,18 +377,27 @@ import {
   ensureProfileDevAppsDirInitialized,
   getProfileAppActionSchemaCachePath,
   getProfileAppsLockfilePath,
+  getProfileDir,
   getProfileInstalledAppsDir,
   getProjectRoot,
   getReleaseNotesCacheDir,
 } from "./paths.js";
+import { LOCAL_TELEMETRY_FILE } from "./local-telemetry/index.js";
 import { createAppActionsSubscriber, registerAppActions } from "./app-host/app-actions-wiring.js";
 import { ChannelMessageHooks } from "./app-host/channel-message-hooks.js";
-import { bypassesInbox } from "./app-host/inbox-bypass.js";
+import { enteredChannels } from "./app-host/entered-channels.js";
+import { deprecatedRunsOwnTurns } from "./app-host/deprecated-runs-own-turns.js";
+import {
+  ANSWER_MESSAGE_ACTION,
+  answerArgs,
+  answerMessageAction,
+  answerRunContext,
+} from "./chats/answering/answer-action.js";
+import { ConnectionMessages } from "./chats/answering/listener.js";
 import {
   createCodexImageGenerationProvider,
   createImageGenerationService,
 } from "./capabilities/image-generation/index.js";
-import { STRANGER_PERSON_ID } from "./constants.js";
 import {
   buildRuntimeStatusEntries,
   createRuntimeStatusSubscriber,
@@ -350,6 +409,11 @@ import { createAppStoreService } from "./apps/store-service.js";
 import { AppLifecycleService } from "./apps/lifecycle-service.js";
 import { createAppRuntimeRepositories } from "./app-host/repositories.js";
 import {
+  deprecatedGuardianProfile,
+  deprecatedPolicyEngine,
+  deprecatedPortsFor,
+} from "./app-host/deprecated-app-ports.js";
+import {
   ARTIFACT_LEGACY_BINDINGS_SETTING,
   isCoreMainAgentId,
   parseLegacyArtifactBindings,
@@ -357,12 +421,28 @@ import {
 import { ConnectionRegistry, DrizzleConnectionsRepository } from "./connections/index.js";
 import { startExpiringCredentialRenewal } from "./connections/expiring-renewal.js";
 import { SetupManager } from "./connections/setup/manager.js";
-import { AGENTS_KIND } from "./connections/integrations/agents.js";
+import { AGENTS_KIND, ownAccountAgentOf } from "./connections/integrations/agents.js";
 import { autoConnectEmail } from "./connections/integrations/email.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
-import { ChatSettingsRepository, ChatSettingsService } from "./chat-settings/index.js";
+import type { KindMount } from "./connections/kind-mount.js";
+import { feishu } from "./connections/kinds/feishu/index.js";
+import { linkedin } from "./connections/kinds/linkedin/index.js";
+import {
+  deliverDiscordFrame,
+  discordApp,
+  isDiscordFrame,
+  romeCloudDiscordApp,
+} from "./connections/kinds/discord-app/index.js";
+import {
+  ChatSettingsRepository,
+  ChatSettingsService,
+  chatCommands,
+  heardUnlessSwitchedOff,
+  settingsKindOf,
+} from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
 import {
+  APP_CONNECTION_READ_APPROVAL_ACTION,
   APP_CONNECTION_WRITE_ACTION,
   APP_CONNECTION_RETENTION_MS,
   AppConnectionBroker,
@@ -373,10 +453,20 @@ import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
 import { createAppOgImageSubscriber } from "./apps/og/subscriber.js";
 import { createOgImageStore } from "./apps/og/store.js";
-import type { ResolvedApp } from "./apps/state.js";
+import { isResolvedApp, type ResolvedApp } from "./apps/state.js";
 import type { RomeAppRuntimeServices } from "./apps/context.js";
 import { AppApiDispatcher } from "./app-host/api.js";
-import { RelayDrainer, buildRelayReplayRequest } from "./relay/drainer.js";
+import {
+  DELIVERY_ATTEMPTS,
+  RelayDrainer,
+  buildRelayReplayRequest,
+  type RelayDrain,
+} from "./relay/drainer.js";
+import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
+import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
+import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
+import { deliverSlackFrame, SlackSetupHolds } from "./connections/kinds/slack-app/drain.js";
+import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
   RELAY_SETTING_KEY,
   deriveDepositUrl,
@@ -392,7 +482,11 @@ import {
 } from "./favors/index.js";
 import { ChatEvents as ChatsEvents } from "./chats/storage/events.js";
 import { chatsWiring } from "./chats-wiring.js";
-import { inboundRecording } from "./connections/inbound-recording.js";
+import {
+  HEARD_FOR_MS,
+  type InboundRecording,
+  inboundRecording,
+} from "./connections/inbound-recording.js";
 import { messagesSaid } from "./sessions/messages-said.js";
 import { ChatsWebChatRepository } from "./webchat/chats-webchat-repository.js";
 import type { MessagePageCursor } from "./webchat/repository.js";
@@ -441,22 +535,21 @@ async function main() {
   );
   const connectedAccounts = new ConnectedAccountsRepository(db);
   // Read on each call, so the registry built below answers it.
+  // The kind of connection decides each account's agent: the Concierge for a
+  // kind that asks for it, such as Rome's Slack app, and main for every other
+  // (docs/architecture/channels.md#an-accounts-agent).
   const accountAgents = {
     kindOf: (connectionId: string) => connectionKindOf(connectionRegistry)(connectionId),
-    linkOf: (kind: string) => accountLinkOf(connectionRegistry)(kind),
-    accounts: connectedAccounts,
+    agentOfKind: (kind: string) => agentOfKindIn(connectionRegistry)(kind),
   };
-  // Rome listens to an account of a linkable connection kind only while it has an
-  // agent: each inbound port reads this by connection, and a link tells it.
-  const accountListening = new AccountListening(accountAgents);
+  // Rome listens to every account, since each one has its kind's agent.
+  const accountListening = new AccountListening();
   // The connection kind a channel name belongs to. Whatever is keyed by connection kind, such
   // as a descriptor or a channel policy, reads it.
   const connectionKindOfChannel = (name: string) => channelRecords.connectionKindOf(name);
   // The platform a channel's accounts live on, for a row that still names a
-  // channel. People keys its links by platform, and reads every such row
-  // through this.
+  // channel.
   const platformOfChannel = (name: string) => channelRecords.platformOfChannel(name);
-  const peopleRepo = new PeopleRepository(db);
   const whatsAppStoreRepo = new WhatsAppStoreRepository(db);
   const whatsAppAccounts = new WhatsAppAccounts(whatsAppStoreRepo);
   const linkedInStoreRepo = new LinkedInStoreRepository(db);
@@ -472,14 +565,6 @@ async function main() {
     accountProfiles.refresh(platformOf("linkedin"), linkedInAccounts);
   refreshWhatsAppProfiles();
   refreshLinkedInProfiles();
-  // The personal WeChat account contributes a people-timeline source only when
-  // the connection is enabled; its store is the client's own database, read live.
-  // The channel list and the Connection's Talk share this one client runtime.
-  const wechatUserRuntime = config.wechatUserEnabled ? new WechatUserRuntime() : undefined;
-  const wechatUserReader = wechatUserRuntime ? new WechatUserReader(wechatUserRuntime) : undefined;
-  // The WeChat app on its own desktop, opened from /desktop/wechat. It drives
-  // the same client, and needs no connection.
-  const wechatApp = wechatUserRuntime ? new WechatApp(wechatUserRuntime) : null;
   const approvalsRepo = new ApprovalsRepository(db);
   const settingsRepo = new SettingsRepository(db);
   const computerUse = new ComputerUseService(settingsRepo);
@@ -551,8 +636,6 @@ async function main() {
   if (endedTurns.length > 0) {
     log.warn("Ended turns a stopped Rome process left running", { turns: endedTurns.length });
   }
-  // `routineEngine` is built further down; the closure only runs on a profile
-  // write, which happens after boot.
   const appSpeakers = {
     chats: chatsWired.chats,
     adapters: chatsWired.adapters,
@@ -580,7 +663,9 @@ async function main() {
         open: (input) => openChannelChat({ records: sessionRecords, speakers: appSpeakers }, input),
       },
     },
-    guardianProfile: appGuardianProfile({
+    // `routineEngine` is built further down; the closure only runs on a
+    // profile write, which happens after boot.
+    guardianProfile: deprecatedGuardianProfile({
       db,
       settingsRepo,
       reactivateFloating: () => routineEngine.reactivateFloating(),
@@ -591,29 +676,10 @@ async function main() {
   const executionJournalRepo = new ExecutionJournalRepository(db);
   const appConnectionAccessRepo = new AppConnectionAccessRepository(db);
   const webhookInvocationsRepo = new WebhookInvocationsRepository(db);
-  // Made here so the Concierge can tell whether a visitor is still served,
-  // and who can read a dashboard chat; it is loaded with the other access
-  // settings further down.
+  // Made here so the Concierge can tell whether a visitor is still served; it
+  // is loaded from the members further down, after their backfill.
   const dashboardAccessState = new DashboardAccessState();
-  // Who can read a chat, for every audience check (docs/domains/participation.md#audience).
-  const chatAudience = placeAudience({
-    connectionKindOf: connectionKindOfChannel,
-    dashboardChat: (chatId) => webchatRepo.getSession(chatId),
-    visitorsAllowed: () => dashboardAccessState.hasCloudEmailAccess(),
-    // Main reads who sent a message itself, never the bond a caller names.
-    senderBondLevel: async (context) =>
-      context.channelUserId
-        ? (
-            await peopleRepo.byAccount({
-              platform: platformOfChannel(context.channel),
-              id: context.channelUserId,
-            })
-          )?.bondLevel
-        : undefined,
-  });
-  const routinesRepo = new RoutinesRepository(db, (chatId) =>
-    chatAudience({ channel: "webchat", threadId: chatId }),
-  );
+  const routinesRepo = new RoutinesRepository(db);
   const personalDataRepo = new PersonalDataRepository(db, PERSONAL_DATA_SOURCES);
   const deviceConnectionsRepo = new DeviceConnectionsRepository(db);
   // Which device connection answers a live read for a turn: one choice for
@@ -653,7 +719,7 @@ async function main() {
           if (!talks(record.connectionKind)) return;
           const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
           channelRecords.claim(tx, claimed, record.createdAt);
-          connectedAccounts.add(tx, record.id);
+          connectedAccounts.add(tx, record.id, accountAgents.agentOfKind(record.connectionKind));
           rememberOwnAccountProfile(
             accountProfilesRepo,
             tx,
@@ -669,7 +735,11 @@ async function main() {
         case "fixed":
           if (!talks(connection.connectionKind) || !event.account) return;
           channelRecords.ensureAccount(tx, connection, event.account, new Date());
-          connectedAccounts.add(tx, connection.id);
+          connectedAccounts.add(
+            tx,
+            connection.id,
+            accountAgents.agentOfKind(connection.connectionKind),
+          );
           rememberOwnAccountProfile(
             accountProfilesRepo,
             tx,
@@ -695,27 +765,51 @@ async function main() {
     },
   });
   const channelOf = recordedChannelOf(channelRecords, talks);
-  const linkAgentToGuardian = createAgentsGuardianLink({
-    peopleRepo,
-    settingsRepo,
-    platform: AGENTS_KIND,
+  const giveOwnAgent = ownAgentAccount(db, AGENTS_KIND);
+  // What people say or press on a connection passes this before it starts
+  // anything (docs/domains/participation.md#entry).
+  const entrance = entranceOf<TeamActor>({
+    enter: accountEntry({ db }),
   });
-  const guardianLinkCodes = new GuardianLinkCodes();
-  const linkCodeAdmission = createGuardianLinkAdmission({
-    codes: guardianLinkCodes,
-    peopleRepo,
+  const readBotsOfPersons = botsOfPersons(createIdentity(db));
+  // The platform a message's sender is on. A grant that recorded no account
+  // still names its platform by its channel.
+  const senderPlatformOf = (connectionId: string, message: ChannelMessage): string =>
+    accounts.accountOf(connectionId)?.platform ?? platformOfChannel(message.channel);
+  const accountCodes = accountCodeContext(db);
+  const heardAccountCode = accountCodeAdmission({
+    codes: accountCodes,
+    linkOf: accountLinkOf(connectionRegistry),
     registry: connectionRegistry,
-    accountOf: (connectionId) => accounts.accountOf(connectionId),
+    platformOf: senderPlatformOf,
   });
-  // Every sender is admitted: Rome never asks a sender to pair
-  // (docs/domains/people.md#stranger). Only the guardian's link code is taken
-  // out of the chat.
+  // A code any channel's history read finds, from the platform or from a copy
+  // Rome mirrors, is voided before the page is handed on, as admission voids
+  // one heard live.
+  const readBack = accountCodeReadBack({ codes: accountCodes });
+  // Read at each message, once the chat settings below exist.
+  const heardInChat = heardUnlessSwitchedOff({
+    settings: { get: (ref) => chatSettings.get(ref) },
+    rulesOf: (connectionKind) => connectionRegistry.getDescriptor(connectionKind)?.chatRules,
+  });
+  // Every sender is admitted: Rome never asks a sender to pair. Only an account code is taken out of
+  // the chat, and every message said in a chat switched off but a stop said to
+  // Rome.
   const admit: Admission = async (connectionId, connectionKind, message) => {
     // Before the inbox resolves the sender, so the first message already
     // reads as the guardian's.
-    if (connectionKind === AGENTS_KIND) await linkAgentToGuardian(message);
-    return linkCodeAdmission(connectionId, connectionKind, message);
+    const ownAgent = connectionKind === AGENTS_KIND ? ownAccountAgentOf(message) : null;
+    if (ownAgent) giveOwnAgent(ownAgent);
+    await readBotsOfPersons(senderPlatformOf(connectionId, message), message);
+    // A code said in a chat switched off is still voided.
+    if (!(await heardAccountCode(connectionId, connectionKind, message))) return false;
+    return heardInChat(connectionId, connectionKind, message);
   };
+  const entryOf: MessageEntry = (connectionId, message) =>
+    entrance.message({
+      platform: senderPlatformOf(connectionId, message),
+      id: message.senderId,
+    });
   // How app actions — here and, over RPC, in workers — send and read on
   // channels by name. The channel list is built further down, and the connection kind
   // answers from the Connections alone until then (startup hooks, approvals).
@@ -735,7 +829,7 @@ async function main() {
     accounts,
   });
   const approvalCardChannels = recordedCardChannels(channelsService, () => recordedChannels);
-  // The agents this Rome can message, one read for the People page and for
+  // The agents this Rome can message, one read for their accounts and for
   // sending by name.
   const listedAgents = externalAgents({
     client: createRomeCloudAgentsClient(),
@@ -743,12 +837,12 @@ async function main() {
   });
   const agentNameResolver = createAgentNames(listedAgents);
   // Grant setups: in-memory session store keyed per grant,
-  // sharing the registry (descriptor lookup + terminal write) and the person
-  // mapping repo (guardian-link auto-mapping). Drives the generic setup
+  // sharing the registry (descriptor lookup + terminal write). A connect signed
+  // in as the guardian's own account gives it to the guardian. Drives the generic setup
   // routes; created here so descriptors registered later expose their setup.
   const setupManager = new SetupManager({
     registry: connectionRegistry,
-    peopleRepo,
+    participant: ownAccountConnected(),
   });
   // Descriptors are registered LATER (before registry.load(), just above the
   // Talk runtime) so their factories can be threaded the runtime
@@ -789,6 +883,10 @@ async function main() {
         },
       },
     }),
+    deleteRoutines: async (appId) => {
+      const { deleted } = await routinesRepo.deleteManagedRoutines([appId]);
+      for (const id of deleted) await deactivateRoutine?.(id);
+    },
   });
   const appStore = createAppStoreService({ appCatalog });
 
@@ -902,6 +1000,21 @@ async function main() {
     appCatalog,
     projectRoot: getProjectRoot(),
   });
+  // Uninstall deletes an app's managed routines. Apps removed before that rule
+  // existed, or routines kept for an active run, are deleted here.
+  try {
+    const removed = await deleteRoutinesOfRemovedApps({
+      repository: routinesRepo,
+      readLockfileEntry: (appId) => appManager.readLockfileEntry(appId),
+    });
+    if (removed.deleted + removed.kept > 0) {
+      appsLog.info("deleted routines of removed apps", removed);
+    }
+  } catch (err) {
+    appsLog.warn("could not delete routines of removed apps", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
   const coreRequiredAppIds = await deriveCoreRequiredApps({ projectRoot: getProjectRoot() });
   assertCoreRequiredAppsPacked(coreRequiredAppIds, firstPartyBoot.firstPartyAppIds);
   appsLog.info("first-party apps converged at boot", {
@@ -927,6 +1040,13 @@ async function main() {
   if (renamedAgents.sessions + renamedAgents.chats > 0) {
     appsLog.info("old agent names renamed", renamedAgents);
   }
+  // Routines saved before action names carried their app fire by the full ID.
+  const renamedRoutines = await routinesRepo.deprecatedQualifyActionNames(
+    artifactIdentity.legacyBindings.action,
+  );
+  if (renamedRoutines > 0) {
+    appsLog.info("old action names on routines renamed", { routines: renamedRoutines });
+  }
 
   // Set once the email adapter is created (further down). Lets the main-agent
   // runtime context surface Rome's own provisioned inbox address, which is read
@@ -941,8 +1061,6 @@ async function main() {
       publicOrigin: () => getConfiguredInstanceOrigin() ?? undefined,
     }),
   });
-
-  const policyEngine = new PolicyEngine(policiesRepo, settingsRepo, connectionKindOfChannel);
 
   // The worker cap bounds memory, so its default follows the instance's
   // memory: the fixed 8 was tight on 4 GB and idle on 16 GB. The limit comes
@@ -968,7 +1086,7 @@ async function main() {
       // Coordination roots run in main only when the lockfile marks their app
       // first-party; the action's own manifest is never trusted for this.
       isFirstPartyAction: (actionName) => isFirstPartyAction(appCatalog, actionName),
-      placeAudience: chatAudience,
+      mainActions: agentToolNames,
       actionWorkerFork: (entryPath, options) => fork(entryPath, [], options),
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
     },
@@ -977,13 +1095,27 @@ async function main() {
     connectionRegistry,
     appConnectionAccessRepo,
     actionEngine,
-    { isReady: () => appConnectionAccessReady },
+    {
+      isReady: () => appConnectionAccessReady,
+      lookupApp: (appId) => {
+        const view = appCatalog.get(appId);
+        return isResolvedApp(view)
+          ? { id: view.appId, displayName: view.displayName, enabled: view.enabled }
+          : null;
+      },
+      findApproval: (approvalId) => approvalsRepo.findById(approvalId),
+    },
   );
   appConnections.registerActions(actionRegistry);
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const activeAppConnectionApprovalInvocationIds = (
-    await approvalsRepo.findActiveActionArgs(APP_CONNECTION_WRITE_ACTION)
-  ).flatMap((args) => (typeof args.invocationId === "string" ? [args.invocationId] : []));
+    await Promise.all([
+      approvalsRepo.findActiveActionArgs(APP_CONNECTION_WRITE_ACTION),
+      approvalsRepo.findActiveActionArgs(APP_CONNECTION_READ_APPROVAL_ACTION),
+    ])
+  )
+    .flat()
+    .flatMap((args) => (typeof args.invocationId === "string" ? [args.invocationId] : []));
   const recoveredAppConnectionInvocations =
     await appConnectionAccessRepo.recoverInterruptedInvocations(
       activeAppConnectionApprovalInvocationIds,
@@ -1022,10 +1154,49 @@ async function main() {
     startRefresh: false,
     log: createLogger("model-accounts"),
   });
-  const stopCodexLoginChoice = startCodexLoginChoice({
+  // Codex runs on Rome credits only while no AI account is logged in, and
+  // then the credits are a provider the default can be.
+  const codexLoginChoice = startCodexLoginChoice({
     accounts: modelAccounts,
     logins: codexAccountService,
     log: createLogger("codex-login"),
+  });
+  const stopCodexLoginChoice = () => codexLoginChoice.stop();
+  // Wired once the chats' sessions exist, before Rome serves a request.
+  let chatProviders: ChatProviders = {
+    ready: async () => {},
+    release: async () => {},
+    pick: async () => {},
+    beforeDefaultChange: async () => {},
+    heldProvider: () => undefined,
+    keep: async () => null,
+    follow: async () => null,
+    followingCount: async () => 0,
+  };
+  const defaultProviders = createDefaultProviders({
+    setting: createDefaultProviderSetting(settingsRepo),
+    accounts: modelAccounts,
+    providers: ["anthropic", "openai"],
+    creditsEnabled: () => codexLoginChoice.creditsEnabled(),
+    // The last logout hands the default to credits only when they can be spent.
+    creditsUsable: () => codexLoginChoice.creditsUsable(),
+    // An upgrade keeps the Concierge where it runs: the provider of the model
+    // Rome chose for the guardian's main chat, when it has one.
+    seed: async () => {
+      const chatId = await concierge.findChatId();
+      const chat = chatId ? await webchatRepo.getSession(chatId) : null;
+      const stored = chat?.largeModelSelection;
+      if (chat?.largeModelSelectionBy !== "auto" || !isModelSelectionId(stored)) return null;
+      const provider = MODEL_SELECTIONS[stored].providerId;
+      return provider === "anthropic" || provider === "openai" ? provider : null;
+    },
+    // A change of the default keeps the chats where they are, or lets them
+    // move, before any chat can run on it.
+    beforeChange: (change) => chatProviders.beforeDefaultChange(change),
+    log: createLogger("default-provider"),
+  });
+  codexLoginChoice.onCreditsChanged(() => {
+    void defaultProviders.reconcile().catch(() => undefined);
   });
   const anthropicProvider = new AnthropicProvider({ settingsRepo, account: claudeAccount });
   const codexProvider = new CodexAppServerProvider({
@@ -1039,6 +1210,7 @@ async function main() {
     providers: [anthropicProvider, codexProvider],
     tierModels: createTierModelsSetting(settingsRepo),
     codexLogins: codexAccountService,
+    defaults: defaultProviders,
     log: createLogger("model-resolver"),
   });
   const conversationTitleGenerator = createConversationTitleGenerator(modelResolver);
@@ -1051,6 +1223,8 @@ async function main() {
     favorService,
     appConnections,
   };
+  // Read on each hook load, so the `agentRunner` filled in below counts too.
+  lifecycleAppRuntimeServices.forApp = deprecatedPortsFor(lifecycleAppRuntimeServices);
   const appTurnHooks = new AppTurnHooks({ appRuntimeServices: lifecycleAppRuntimeServices });
   // Rome's own listeners hear each turn before the app hooks do.
   const turnListeners = new TurnListeners(appTurnHooks);
@@ -1086,14 +1260,17 @@ async function main() {
   );
   routineEngine.registerProvider("schedule", scheduleTriggerProvider);
 
-  // Registry of event types producer apps can emit; empty until a producer
-  // registers, read by routine creation.
+  // Core can watch a consent request before any Mac has emitted its first change.
   const eventCatalog = new EventCatalog();
+  eventCatalog.register(computerConsentCatalogEntry);
 
   // In-memory event bus (data plane): apps publish into it via the
   // `events.publish` RPC; the event-bus trigger provider reads from it.
   const eventBus = new EventBus();
-  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(eventBus, routinesRepo));
+  routineEngine.registerProvider(
+    "event-bus",
+    new EventBusTriggerProvider(eventBus, routinesRepo, new ComputerConsentWatcher(nodeDevices)),
+  );
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -1140,7 +1317,7 @@ async function main() {
 
   // Graceful upgrades: owns the consent countdown (hub + timers, main-process
   // only) and runs the nightly probe + Rome Cloud-relayed cutover. The
-  // `system_upgrade` action reaches it directly here and over WorkerRPC from a
+  // `system:system_upgrade` action reaches it directly here and over WorkerRPC from a
   // worker; the API routes mount the hub for SSE status + the now/defer verbs.
   const systemUpgradeService = new SystemUpgradeService({
     countdownMs: config.systemUpgradeCountdownMinutes * 60_000,
@@ -1170,13 +1347,6 @@ async function main() {
     stopActiveConversationTurn(input, {
       chatTurns,
       sessions: { turn: (id) => agentSessionManager.turn(id) },
-      isGuardian: async (service, senderId) => {
-        const platform = stopSenderPlatform(input.ref, service, {
-          accountOf: (connectionId) => accounts.accountOf(connectionId),
-          platformOfChannel,
-        });
-        return (await peopleRepo.byAccount({ platform, id: senderId }))?.bondLevel === "guardian";
-      },
     });
   const romeCloudAccess = (): RomeCloudAccess | null => {
     const credentialId = instanceCredentialId();
@@ -1209,15 +1379,24 @@ async function main() {
     outbox: usageOutboxRepo,
     attribution: usageAttribution,
     credential: () => {
-      const access = romeCloudAccess();
-      return access ? credentialFingerprint(access.credentialId) : null;
+      const cloudAccess = romeCloudAccess();
+      return cloudAccess ? credentialFingerprint(cloudAccess.credentialId) : null;
     },
   });
+  // Speech credentials for voice conversation mode. Only the speaker source
+  // asks for one, when a conversation starts. At boot this reports the usage
+  // of speech sessions an earlier run left, if any.
+  const speechCredentials = createRomeCloudSpeechCredentials({
+    romeCloud: romeCloudAccess,
+    settings: settingsRepo,
+    usage: usageRecorder,
+  });
+  void speechCredentials.report();
   // Real push sender in the main process (holds the durable instance token);
   // the worker injects NotifyServiceProxy and the WorkerRpcServer below routes
   // `notify.send` back to this same instance. The Concierge pushes through it too.
   const notifyClient = new NotifyClient();
-  // A chat private to one person rings them when an action in it notifies.
+  // A chat private to one person rings them when a turn that acts for no one notifies.
   const privateOwnerOfChat = async (chatId: string) =>
     privateOwnerOf(await webchatRepo.getSession(chatId));
   // Concierge (rome-os/rome#1344). Its backend turns run through the runner
@@ -1246,17 +1425,64 @@ async function main() {
     ownerOf: async (taskId) => (await conciergeTasksRepo.getWithChat(taskId))?.owner ?? null,
   });
   const conciergeTasksRepo = new ConciergeTasksRepository(db);
+  // The connection behind a channel, for what its talker offers that no
+  // channel port carries: typing by the dashboard's rule, and reactions.
+  const connectionOfChannel = (channel: string) => {
+    const id = channelRecords.byId(channel)?.connectionId;
+    return id ? connectionRegistry.all().find((connection) => connection.id === id) : undefined;
+  };
   const concierge: ConciergeService = new ConciergeService({
     skillCatalog,
     settingsRepo,
+    // Checks a device folder a topic chat's Settings add as a working folder.
+    devices: nodeDevices,
+    reactInChat: async (chat, messageId, emoji) => {
+      const added = connectionOfChannel(chat.channel)?.withTalker((talker) =>
+        talker.reactions?.add(chat.threadId as ChatId, messageId, emoji),
+      );
+      if (!added) throw new Error("This chat's account takes no reaction.");
+      await added;
+    },
+    // What the Concierge says in a chat on a connection goes to the platform
+    // through the chat's speaker, which records it.
+    sayInChat: async (chat, { text, replyTo, turnId }) => {
+      const channel = channels.find((candidate) => candidate.name === chat.channel);
+      if (!channel) throw new Error(`Channel "${chat.channel}" cannot send`);
+      const say = (quoting: string | undefined) =>
+        chatsWired.replies.send(
+          chat.id,
+          channel,
+          { text, ...(quoting ? { replyTo: { key: quoting } } : {}) },
+          { turnId, agent: CONCIERGE_AGENT_ID },
+        );
+      let said: Awaited<ReturnType<typeof say>>;
+      try {
+        said = await say(replyTo);
+      } catch (error) {
+        // A platform that cannot quote that message takes it unquoted.
+        if (!replyTo || !isSendRefused(error) || error.reason !== "reply_unaddressable") {
+          throw error;
+        }
+        said = await say(undefined);
+      }
+      if (!said) throw new Error("This chat stands nowhere a message can be said.");
+      return said.sent;
+    },
+    // Who answers a chat on a connection, as Rome routes it: the
+    // account's agent (a task started there reports there when it is the
+    // Concierge).
+    channelAgentOf: byChannel(channelRecords, accountAgentResolver(accountAgents, agentLoader)),
     owners: createConciergeOwners({
       settingsRepo,
       visitorProfiles: new VisitorProfilesRepository(db),
-      dashboardAccess: dashboardAccessState,
+      guardianEmail: async () =>
+        (await db.select({ email: guardianAuth.email }).from(guardianAuth).limit(1))[0]?.email,
     }),
     webchatRepo,
     sessionRepository,
     accounts: modelAccounts,
+    defaults: defaultProviders,
+    held: (chatId) => chatProviders.heldProvider(webchatSessionKey(chatId)) !== undefined,
     // Task chats are read from Chats, where their lines are now said.
     messages: chatsTaskChatMessages(db),
     agentSessionManager: { find: (continuityKey) => agentSessionManager.find(continuityKey) },
@@ -1279,6 +1505,26 @@ async function main() {
     phoneWatching,
     dashboardActivity,
   });
+  // A chat on a connection shows a message's status as the account's own
+  // reaction on it, since the platform draws none (docs/domains/chats.md#status).
+  const connectionStatus = new ConnectionStatusMarks({
+    chatOf: (chatId) => concierge.connectionChat(chatId),
+    add: async (chat, messageKey, emoji) => {
+      const added = connectionOfChannel(chat.channel)?.withTalker((talker) =>
+        talker.reactions?.add(chat.threadId as ChatId, messageKey, emoji),
+      );
+      if (added) await added;
+    },
+    remove: async (chat, messageKey, emoji) => {
+      const removed = connectionOfChannel(chat.channel)?.withTalker((talker) =>
+        talker.reactions?.remove(chat.threadId as ChatId, messageKey, emoji),
+      );
+      if (removed) await removed;
+    },
+  });
+  concierge.onMessageStatus((event) => {
+    void connectionStatus.statusChanged(event.sessionId, event.messageId, event.status);
+  });
   const channelSurface: ChannelSurfaces = (channel) => {
     if (channel === WEBCHAT_CHANNEL) return WEBCHAT_SURFACE;
     const talker = connectionRegistry.getDescriptor(connectionKindOfChannel(channel))?.capabilities
@@ -1288,12 +1534,16 @@ async function main() {
   const openingFor = sessionOpeningFor({
     channelSurface,
     connectionKindOfChannel,
-    placeAudience: chatAudience,
   });
   const agentSessionManager = createSessions(
     {
       agentLoader,
       sessionRepository,
+      // Rome credits are the instance's choice: while they run, every chat runs on them.
+      onRomeCredits: () =>
+        runsOnRomeCredits(defaultProviders.current(), defaultProviders.signedIn()),
+      // A conversation the guardian left on a provider when the default changed stays there.
+      heldProvider: (key) => chatProviders.heldProvider(key),
       systemPrompts,
       modelResolver,
       networkMcpServers: () => capabilityDiscovery.getCdpMcpServers(),
@@ -1308,13 +1558,35 @@ async function main() {
         labels: chatsWired.labels,
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
         channelSurface,
+        // A new session reads the chat's latest messages from where the chat
+        // lives, and only from a platform that answers them live, bounded at
+        // `until`. A store a personal account syncs, such as WhatsApp's, also
+        // holds what the guardian said before Rome was connected, and refuses
+        // `until` (app-host/accounts-service.ts), so it reads none.
+        latest: (place, { limit, until, olderThan, newerThan }) =>
+          channelsService.query(place.channel, {
+            chatId: place.threadId as ChatId,
+            until,
+            ...(olderThan === undefined ? {} : { olderThan }),
+            ...(newerThan === undefined ? {} : { newerThan }),
+            limit,
+          }),
       }),
       subagentCalls,
       subagentSessions: (manager, parentLink, inherited) =>
         subagentSessions(manager, parentLink, webchatRepo, inherited),
       turnMiddleware,
-      sessionSettings: new ChatSessionSettings({ webchatRepo }),
+      sessionSettings: new ChatSessionSettings({
+        webchatRepo,
+        follow: (saved) =>
+          followingSelection(
+            saved,
+            defaultProviders.current(),
+            modelAccounts.read().openai?.account,
+          ),
+      }),
       chatInstructions: taskChatInstructions({ webchatRepo }),
+      ownAccountName: ownAccountNames(connectionRegistry),
       sessionTracing: romeSessionTracing,
       turnUsage: new TurnUsageReporter({ usage: usageRecorder, apps: appCatalog }),
       folders: agentFolders(),
@@ -1323,7 +1595,6 @@ async function main() {
         actionRegistry,
         actionEngine,
         webchatRepo,
-        placeAudience: chatAudience,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
         taskOwner: async (taskId) =>
@@ -1334,10 +1605,6 @@ async function main() {
           return typeof stored === "string" ? stored : null;
         },
         deviceState: (kind, turn) => deviceKindState(deviceLiveRoutes.forKind(kind, turn), turn),
-        // The turn's audience, narrowed by the chat's as it stands now, so a
-        // chat that opens to visitors after the turn started is no longer private.
-        privateTurn: async (turn) =>
-          turn.audience() === "private" && (await chatAudience(turn.threadContext())) === "private",
       }),
       // A session an approval waits to resume mid-turn stays until it ends.
       heldMidTurn: (sessionId) => approvalsRepo.holdsSession(sessionId),
@@ -1354,24 +1621,69 @@ async function main() {
         ),
         fallbackTimeoutMs: config.sessionHandoffFallbackTimeoutSeconds * 1_000,
         modelResolver,
-        page: async (chatId, turns, before) => {
+        page: async (chatId, limit, before) => {
           const page = await webchatRepo.getMessagesPage(chatId, {
-            limit: turns,
+            limit,
             before: before as MessagePageCursor | undefined,
           });
-          return { rows: page.rows, next: page.nextCursor };
+          const said = page.rows.flatMap((row) => (row.role === "trace" ? [] : [row.id]));
+          const [actors, accounts] = await Promise.all([
+            webchatRepo.getUserMessageActors(
+              chatId,
+              page.rows.flatMap((row) => (row.role === "user" ? [row.id] : [])),
+            ),
+            webchatRepo.getMessageAccounts(chatId, said),
+          ]);
+          // A chat on a connection names each sender as the agent reads them
+          // there, never the guardian for everyone.
+          const who = await chatsWired.labels.whoOf([...accounts.values()]);
+          const rows = page.rows.map((row) => {
+            const account = accounts.get(row.id);
+            const label = account ? who.get(account) : undefined;
+            return { ...row, actor: actors.get(row.id), ...(label ? { who: label } : {}) };
+          });
+          return { rows, next: page.nextCursor };
         },
         openTasks: (chatId) => conciergeOpenTasks(concierge, chatId),
-        ownerLabel: (chatId) => conciergeOwnerLabel(concierge, chatId),
         tidying: (chatId, work) => concierge.activity?.tidying(chatId, work) ?? work(),
       }),
     },
     { keepAliveAcrossTurns: true, idleTtlMs: 15_000 },
   );
+  chatProviders = createChatProviders({
+    webchatRepo,
+    accounts: modelAccounts,
+    settings: settingsRepo,
+    currentDefault: () => defaultProviders.current(),
+    ranSince: (since) => sessionRepository.continuityKeysSince(since),
+    selectModel: (chatId, agentName, selection) =>
+      agentSessionManager
+        .find({ agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) })
+        ?.selectModel(selection),
+    lastModel: async (chatId, agentName) => {
+      const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
+      const session = await sessionRepository.current(webchatSessionKey(chatId), agent);
+      return session?.provider && session.model
+        ? { providerId: session.provider, model: session.model }
+        : null;
+    },
+    agentTier: (agentName) => agentLoader.find(agentName ?? "main")?.definition.tier,
+  });
+  await chatProviders.ready();
   const actionWorkerCoordinator = new ActionWorkerCoordinator(actionEngine);
   actionEngine.setActionWorkerCoordinator(actionWorkerCoordinator);
   const chatResetPolicy: ChatResetPolicy = async (chat) =>
     (await chatSettings.get(chat)).effective.session.reset;
+  // Whether an agent's text stays private: the Concierge's does everywhere,
+  // and it speaks through `say` (docs/architecture/concierge.md).
+  const isTextPrivate = (agentName: string) => {
+    const agent = agentLoader.find(agentName);
+    return (
+      agent !== undefined &&
+      resolveAgentPolicy({ name: agent.localName, policy: agent.definition.policy }).finalText ===
+        "private"
+    );
+  };
   const agentSessionBridge = new AgentSessionBridge(
     agentSessionManager,
     webchatRepo,
@@ -1382,6 +1694,21 @@ async function main() {
     chatResetPolicy,
     openingFor,
     (chat, turn) => chatTurns.start(chat, turn),
+    observeTurnWith(
+      // A connected chat's typing indicator, by the dashboard's typing-dots rule.
+      connectionTyping({
+        typingOf: (channel) => {
+          const connection = connectionOfChannel(channel);
+          if (!connection?.withTalker((talker) => talker.typing !== undefined)) return null;
+          return (chatId) =>
+            connection.withTalker((talker) => talker.typing?.show(chatId as ChatId)) ??
+            Promise.resolve();
+        },
+      }),
+      // The status of the message a Concierge turn there works on.
+      (turn) => concierge.observeConnectionTurn(turn),
+    ),
+    isTextPrivate,
   );
   actionEngine.setAgentSessionBridge(agentSessionBridge);
 
@@ -1409,7 +1736,7 @@ async function main() {
           // No person asked for the review, so it runs outside the finished
           // turn's request scope and carries no actor.
           withoutSessionActor(() =>
-            actionEngine.run("skill_review", {}, { initiator: SKILL_REVIEW_INITIATOR }),
+            actionEngine.run("dream:skill_review", {}, { initiator: SKILL_REVIEW_INITIATOR }),
           ).catch((err) => {
             log.warn("skill review failed", { error: String(err) });
           });
@@ -1434,7 +1761,7 @@ async function main() {
 
   const backendTurnRunner = createBackendTurnRunner({
     resolveTurn: (params) => concierge.resolveTurn(params),
-    beforeTurn: ({ threadId }) => concierge.switchIfExhausted(threadId),
+    beforeTurn: ({ threadId }) => concierge.followDefault(threadId),
     agentRunner,
     // `channels` is built once every descriptor is registered, further down;
     // no backend turn runs before boot completes.
@@ -1444,16 +1771,148 @@ async function main() {
       resolveWebchatContinuationDeviceFolder(channel, threadId, webchatRepo),
     chats: appRuntimeRepositories.chats!,
     replies: chatsWired.replies,
-    isTextPrivate: (agentName) => {
-      const agent = agentLoader.find(agentName);
-      return (
-        agent !== undefined &&
-        resolveAgentPolicy({ name: agent.localName, policy: agent.definition.policy }).finalText ===
-          "private"
-      );
+    isTextPrivate,
+  });
+
+  // A provider that cannot run shows a card in the chat, and for unattended
+  // chats one notice per incident in the Concierge main chat. Nothing moves a
+  // chat to another provider on its own.
+  const selectChatModel = (chatId: string, agentName: string | null, selection: string | null) => {
+    if (selection !== null && !isModelSelectionId(selection)) return;
+    agentSessionManager
+      .find({ agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) })
+      ?.selectModel(selection);
+  };
+  const providerFailures = createProviderFailures({
+    accounts: modelAccounts,
+    defaults: defaultProviders,
+    chats: chatProviders,
+    swapModel: (chatId, agentName, failure) =>
+      concierge.switchForModelLimit(chatId, failure, agentName),
+    creditsUsable: () => codexLoginChoice.creditsUsable(),
+    held: (chatId) => chatProviders.heldProvider(webchatSessionKey(chatId)) !== undefined,
+    // A recovery turn acts for the chat's owner, as a continuation does for its turn's.
+    actorOf: async (chatId) => {
+      const chat = await webchatRepo.getSession(chatId);
+      return chat ? actorOfOwner(db, ownerOf(chat)) : undefined;
+    },
+    // A newer message in the chat answers instead of a card's resumed turn.
+    movedOnSince: (chatId, since) => webchatRepo.chatMovedOnSince(chatId, since),
+    // A card still the chat's newest message is rewritten in place on a repeat refusal.
+    newestMessageId: async (chatId) => {
+      const { rows } = await webchatRepo.getMessagesPage(chatId, { limit: 1 });
+      return rows.filter((row) => row.role !== "trace").at(-1)?.id ?? null;
+    },
+    // A quota card promises only what the usage-limit continuation will do.
+    continuesAfterLimit: (chatId, until) =>
+      usageLimitContinuationTakes(webchatRepo, chatId, Date.parse(until), modelAccounts.read()),
+    selectModel: selectChatModel,
+    canonicalAgent: (agentName) => agentLoader.find(agentName)?.name ?? agentName,
+    webchatRepo,
+    settings: settingsRepo,
+    mainChatId: (owner) => concierge.findChatId(owner),
+    // A refused send names the agent as the chat does ("main"), its session
+    // by the canonical id ("core:main").
+    runtimeOf: async (chatId, agentName) =>
+      (
+        await sessionRepository.current(
+          webchatSessionKey(chatId),
+          agentLoader.find(agentName)?.name ?? agentName,
+        )
+      )?.id ??
+      // A chat whose first turn never ran has no session yet: open it as
+      // its first message would have.
+      (await concierge.dashboard.chats.openSession(chatId).catch(() => null)),
+    runner: backendTurnRunner,
+    notify: {
+      send: ({ owner, ...content }) => {
+        const recipient = recipientOf(owner);
+        return notifyClient.send({ ...content, ...(recipient === undefined ? {} : { recipient }) });
+      },
+    },
+  });
+  const stopProviderFailureTurns = turnListeners.listen({
+    // A live session refused on its model before the turn began: the same
+    // card as a send refused before any session opened.
+    couldNotStart: (event) => {
+      const thread = event.turn.threadContext;
+      const code = event.failure?.code;
+      if (event.turn.parent || thread?.channel !== "webchat" || !thread.threadId) return;
+      if (
+        code !== "model_provider_unavailable" &&
+        code !== "no_model_provider_available" &&
+        code !== "model_unavailable"
+      )
+        return;
+      void providerFailures
+        .failed(
+          {
+            chatId: thread.threadId,
+            agentName: event.turn.agentName,
+            sessionId: event.turn.sessionId,
+            turnId: event.turn.turnId,
+            failure: {
+              kind: "resolution",
+              payload: {
+                error: event.error,
+                code,
+                ...(event.failure?.provider
+                  ? { provider: event.failure.provider as "anthropic" | "openai" }
+                  : {}),
+                ...(event.failure?.reason ? { reason: event.failure.reason } : {}),
+                ...(event.failure?.usageLimitUntil
+                  ? { usageLimitUntil: event.failure.usageLimitUntil }
+                  : {}),
+              } as ModelResolutionErrorPayload,
+            },
+          },
+          { final: true },
+        )
+        .catch((error: unknown) =>
+          log.warn("provider failure handling failed", { error: String(error) }),
+        );
+    },
+    ended: (event) => {
+      const thread = event.turn.threadContext;
+      if (event.turn.parent || thread?.channel !== "webchat" || !thread.threadId) return;
+      if (event.status === "completed") {
+        // Only a turn that answered a person, not a system or backend turn,
+        // supersedes a recovery still waiting to run.
+        const answers =
+          webchatRepo.getTurnPromptSenders({
+            sessionId: thread.threadId,
+            turnId: event.turn.turnId,
+          }).length > 0;
+        void providerFailures.succeeded(thread.threadId, answers).catch(() => undefined);
+        return;
+      }
+      // A turn that did not run to its end leaves its recovery unfinished.
+      if (event.status === "interrupted" || event.status === "stopped") {
+        providerFailures.interrupted(thread.threadId);
+      }
+      if (event.status !== "error" || !event.output.failure) return;
+      void providerFailures
+        .failed({
+          chatId: thread.threadId,
+          agentName: event.turn.agentName,
+          sessionId: event.turn.sessionId,
+          turnId: event.turn.turnId,
+          failure: { kind: "turn", failure: event.output.failure },
+        })
+        .catch((error: unknown) =>
+          log.warn("provider failure handling failed", { error: String(error) }),
+        );
     },
   });
 
+  registerGmailActions(actionRegistry, connectionRegistry, {
+    claimApprovedSend: (id, argsHash) =>
+      approvalsRepo.claimApprovedEffect(id, GMAIL_SEND_ACTION, argsHash),
+  });
+  registerOutlookActions(actionRegistry, connectionRegistry, {
+    claimApprovedSend: (id, argsHash) =>
+      approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
+  });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
@@ -1465,14 +1924,34 @@ async function main() {
     run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
   });
   registerTaskRunAction(actionRegistry, concierge);
-  registerReadPersonAction(actionRegistry, {
-    people: peopleRepo,
-    ownerOfChat: (chatId) => concierge.ownerOfChat(chatId),
+  registerAgentTools(actionRegistry, {
+    // The Routines page's records, and the rules a changed routine meets as a new one does.
+    routines: {
+      routines: routinesRepo,
+      engine: routineEngine,
+      routineRuns: routineRunsRepo,
+      actionExecutions: actionExecutionsRepo,
+      actionRegistry,
+      agentRunner,
+      resolveOneOffDate: (trigger: Trigger) =>
+        resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
+      hasTriggerType: (type) => routineEngine.hasProvider(type),
+    },
+    // The service the Devices page calls, and what each device reported.
+    devices: {
+      devices: nodeDevices,
+      connections: deviceConnectionsRepo,
+      run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
+    },
+    // The projection `GET /connections` serves, and the Connections page's disconnect.
+    connections: {
+      connections: () => listConnectionViews({ connectionRegistry, setupManager, db }),
+      registry: connectionRegistry,
+    },
+    // The copy of this instance's telemetry that every Rome process writes.
+    telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },
   });
-  const agentNameEvents = registerAgentNameAction(actionRegistry, {
-    settingsRepo,
-    ownerOfChat: (chatId) => concierge.ownerOfChat(chatId),
-  });
+  const agentNameEvents = registerAgentNameAction(actionRegistry, { settingsRepo });
   // The messages the stopped process left open settle before any turn runs.
   const settledMarks = await settleMarksAfterRestart(
     concierge.deps.tasks.repo,
@@ -1484,7 +1963,14 @@ async function main() {
       messages: settledMarks,
     });
   }
-  startConciergeEvents(concierge, turnListeners);
+  startConciergeEvents(concierge, turnListeners, {
+    // What the Concierge's own retry or model move could not get past shows a card.
+    unrecovered: (failed) =>
+      providerFailures.failed(
+        { ...failed, failure: { kind: "turn", failure: failed.failure } },
+        { final: true },
+      ),
+  });
   // The Concierge reaches the connector's watch actions as itself.
   startConciergeFollowing(concierge, {
     timezoneMoved: (owner, timezone) => taskSchedules.rezone(owner, timezone),
@@ -1539,12 +2025,16 @@ async function main() {
   // What apps get of the chat settings, with the chat ids an app built for
   // SDK 0.7 reads.
   const appChatSettings = legacyChatIdSettings(chatSettings);
+  const wakeGateFor = wakeGateLoader({
+    chatSettings: (chat) => appChatSettings.get(chat),
+    policies: () => policiesRepo.findAll(),
+    connectionKindOf: connectionKindOfChannel,
+  });
   // Only the Concierge writes in a Concierge chat. An app's action sending
   // there, as a task chat's agent or a routine may, wakes the Concierge with
   // a quiet system turn instead (docs/architecture/concierge.md).
   const intoConciergeChat = conciergeChatGuard({
     isConciergeChat: async (chatId) => isConciergeChat(await webchatRepo.getSession(chatId)),
-    refuseAnotherOwnersChat: (chatId) => refuseAnotherOwnersChat(webchatRepo, chatId),
     senderOf: async (agentName) =>
       (agentName
         ? await resolveAutomatedSender({ agentLoader, appCatalog, settingsRepo }, agentName)
@@ -1563,8 +2053,18 @@ async function main() {
         actionExecutionContext.getStore()?.agentName,
       )) ?? channelsService.send(target, chatId, message),
   });
+  const routineCreation = routineCreationService({
+    routinesRepo,
+    routineEngine,
+    actionRegistry,
+    agentRunner,
+    resolveOneOffDate: (trigger: Trigger) =>
+      resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
+    hasTriggerType: (type) => routineEngine.hasProvider(type),
+  });
   const appActionDeps = {
     agentRunner,
+    routineCreation,
     resolveOneOffDate: (trigger: Trigger) =>
       resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
     resolveArtifactReference,
@@ -1573,11 +2073,13 @@ async function main() {
     // Apps built before the chat rename read `conversationSettings`.
     conversationSettings: appChatSettings,
     capabilityDiscovery,
-    personMappingRepo: appPersonMapping(peopleRepo, platformOfChannel),
-    people: appPeople(peopleRepo),
     sentinelLogRepo,
     approvalsRepo,
-    policyEngine,
+    policyEngine: deprecatedPolicyEngine({
+      policies: () => policiesRepo.findAll(),
+      connectionKindOf: connectionKindOfChannel,
+    }),
+    wakeGateFor,
     routinesRepo,
     routineEngine,
     // Real coordinators in the main process; workers inject the matching proxies
@@ -1588,10 +2090,10 @@ async function main() {
     appStore,
     appManager: appLifecycle,
     // Real service in the main process; the worker injects SystemUpgradeServiceProxy
-    // so the routine-fired `system_upgrade` action reaches the same hub either way.
+    // so the routine-fired `system:system_upgrade` action reaches the same hub either way.
     systemUpgrade: systemUpgradeService,
     // Inbound email entry point. Resolved per call (the email channel can be
-    // enabled at runtime) so `email_inbound` reaches the live port whether it
+    // enabled at runtime) so `system:email_inbound` reaches the live port whether it
     // runs in the main process or a worker (where it gets the RPC proxy instead).
     emailInbound: {
       async ingest(rawBody: string, signature: string): Promise<EmailInboundResult> {
@@ -1607,8 +2109,7 @@ async function main() {
     actionRegistry,
     emitAgentMessage,
     resolveProfilePath: resolveProfileMemoryPath,
-    strangerPersonId: STRANGER_PERSON_ID,
-    // The `resume_session` action's orchestrator. Real runner in main;
+    // The `system:resume_session` action's orchestrator. Real runner in main;
     // the worker gets a BackendTurnRunnerProxy.
     backendTurnRunner,
     // Real push sender in main, to the person the calling chat serves; the
@@ -1707,7 +2208,16 @@ async function main() {
       depositUrl: deriveDepositUrl(config.relay.drainUrl),
     } satisfies RelayDrainSetting);
   }
-  const relayDrains = await resolveRelayDrains(settingsRepo, appCatalog);
+  // Rome's Slack app deposits into this mailbox too, so while it runs the
+  // mailbox is drained even when no installed app takes its webhooks; a
+  // webhook drained with no app to take it is then dropped
+  // (relay/mailbox-claims.ts). Claims come once talkers start, which is after
+  // the drainer exists, so the reload is bound below.
+  let refreshRelayDrains: () => void = () => {};
+  const mailboxClaims = new MailboxClaims(() => refreshRelayDrains());
+  const resolveDrains = (): Promise<RelayDrain[]> =>
+    resolveRelayDrains(settingsRepo, appCatalog, mailboxClaims);
+  const relayDrains = await resolveDrains();
   const relayDispatcher = new AppApiDispatcher(appCatalog, {
     db,
     actionEngine,
@@ -1716,7 +2226,23 @@ async function main() {
     favorService,
     appConnections,
   });
+  // Rome's Discord bot deposits into the instance's own mailbox, marked by its
+  // header: those frames go to its connection, never to the app the mailbox
+  // otherwise serves (connections/kinds/discord-app/drain.ts).
+  const slackSetupHolds = new SlackSetupHolds();
   const relayDrainer = new RelayDrainer(relayDrains, async (drain, event) => {
+    if (isSlackFrame(event.headers)) {
+      return deliverSlackFrame(
+        connectionRegistry,
+        { headers: event.headers, body: event.body },
+        slackSetupHolds,
+      );
+    }
+    if (isDiscordFrame(event.headers)) return deliverDiscordFrame(connectionRegistry, event);
+    if (!drain.targetAppId) {
+      log.warn("relay webhook dropped: no installed app takes it");
+      return { status: 404 };
+    }
     const res = await relayDispatcher.dispatch(
       drain.targetAppId,
       buildRelayReplayRequest(drain, event),
@@ -1818,21 +2344,8 @@ async function main() {
     appStartedDispatcher.flush(appCatalog);
   });
 
-  /** The app that declares `message_handler`: Inbox. */
-  const messageHandlerOwner = () =>
-    appCatalog.listArtifacts("action").find((artifact) => artifact.publicName === "message_handler")
-      ?.ownerId ?? "inbox";
-  if (!actionRegistry.has("message_handler")) {
-    markAppFailed(
-      "message-handler:missing",
-      messageHandlerOwner(),
-      'Required action "message_handler" is not registered',
-    );
-    log.warn("message_handler action is unavailable; inbound channel messages will be ignored");
-  }
-
   // NO channel adapter is constructed here. Every Talk channel
-  // (telegram, whatsapp, discord, wechat, feishu, email, telegram_user)
+  // (telegram, whatsapp, discord, feishu, email, telegram_user)
   // is a ConnectionDescriptor and exposes its provider-neutral Talk capability
   // to the channel ports. Webchat is Rome's own channel, built above.
   //
@@ -1846,40 +2359,43 @@ async function main() {
   const { RomeCloudMailProvider } = await import("./connections/kinds/email/rome-cloud-mail.js");
   const mailProvider = new RomeCloudMailProvider();
   registerBuiltinConnections(connectionRegistry, {
+    // Rome's own Slack app: the Slack gateway Worker holds the app and its
+    // tokens, Rome Cloud signs the link that adds it, and its events arrive
+    // in this instance's own relay mailbox (drained below).
+    slackApp: {
+      api: createSlackAppWebApi(config.slackGatewayUrl),
+      cloud: romeCloudSlackApp(config.slackGatewayUrl),
+      depositUrl: async () => {
+        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+      },
+      deliveryAttempts: DELIVERY_ATTEMPTS,
+      claimMailbox: () => mailboxClaims.claim(),
+      // A setup's hold ends with the setup; frames held behind it then reach
+      // its connection or are dropped.
+      holdSlackFrames: () => slackSetupHolds.hold(),
+    },
     settingsRepo,
     chatSettings,
-    chatStop,
-    peopleRepo,
     whatsAppSyncSink: refreshingAfter(
       whatsAppStoreRepo,
       ["upsertContacts", "upsertChats"],
       refreshWhatsAppProfiles,
     ),
-    linkedInSyncSink: refreshingAfter(
-      linkedInStoreRepo,
-      [
-        "replaceThreadParticipantMembership",
-        "upsertParticipantProfile",
-        "backfillParticipantsFromMessages",
-      ],
-      refreshLinkedInProfiles,
-    ),
-    linkedinPoll: {
-      minIntervalMs: config.linkedinPollMinMinutes * 60_000,
-      maxIntervalMs: config.linkedinPollMaxMinutes * 60_000,
-    },
-    listAgents: () => agentLoader.list().map((agent) => agent.name),
-    hasAgent: (name) => agentLoader.find(name) !== undefined,
-    accountAgentOf: (connectionId) => accountAgentOf(connectionId) ?? null,
-    unsafeTestOnlyBypassesInbox: (agent) => bypassesInbox(agentLoader.find(agent)),
-    // Auto-map the guardian onto their own WhatsApp account on connect.
-    onWhatsAppGuardianConnected: (selfJid) => {
-      linkGuardianToAccount(peopleRepo, "whatsapp", selfJid).catch((err) => {
-        log.error("failed to auto-map guardian on WhatsApp connect", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-    },
+    // A Discord bot's slash commands read and change its chats' rules.
+    discordCommandsOf: (connectionId) =>
+      entrance.commands(
+        "discord",
+        chatCommands({
+          connectionId,
+          service: "discord",
+          settings: chatSettings,
+          chatStop,
+          listAgents: () => agentLoader.list().map((agent) => agent.name),
+          hasAgent: (name) => agentLoader.find(name) !== undefined,
+          accountAgent: () => accountAgentOf(connectionId) ?? null,
+        }),
+      ),
     mailProvider,
     // Keep the system prompt's "our own inbox address" ref pointed at the
     // current email epoch (birth, relock/re-authorize, Disconnected rebuild).
@@ -1889,25 +2405,67 @@ async function main() {
     // The Rome Cloud-OAuth grant setups (github/slack/google) read/write the
     // oauth_pending_attempts table for the begin-redirect + return-leg redeem.
     db,
-    // The personal WeChat connection is opt-in: its runtime exists only when
-    // config `wechatUserEnabled` is on, and its presence registers the
-    // connection. Its key recovery runs a local debugger in this container.
-    ...(wechatUserRuntime ? { wechatUserRuntime } : {}),
   });
+  // The kinds of connection laid out under connections/kinds/. Leaving a kind
+  // out is deleting its line.
+  const connectionKinds: KindMount[] = [
+    feishu({
+      chatSettings,
+      pressed: (presser, answer) => entrance.press(presser, (by) => answer(settingsKindOf(by))),
+      listAgents: () => agentLoader.list().map((agent) => agent.name),
+      accountAgentOf: (connectionId) => accountAgentOf(connectionId) ?? null,
+      hasAgent: (name) => agentLoader.find(name) !== undefined,
+    }),
+    discordApp({
+      cloud: romeCloudDiscordApp(),
+      depositUrl: async () => {
+        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+      },
+      nameOf: async (userId) =>
+        (await createIdentity(db).personOf({ platform: "discord", accountId: userId }))?.name ??
+        undefined,
+      requester: requestRomeCloudAccount,
+    }),
+    linkedin({
+      syncSink: refreshingAfter(
+        linkedInStoreRepo,
+        [
+          "replaceThreadParticipantMembership",
+          "upsertParticipantProfile",
+          "backfillParticipantsFromMessages",
+        ],
+        refreshLinkedInProfiles,
+      ),
+      minIntervalMs: config.linkedinPollMinMinutes * 60_000,
+      maxIntervalMs: config.linkedinPollMaxMinutes * 60_000,
+    }),
+  ];
+  for (const kind of connectionKinds) {
+    if (kind.descriptor) connectionRegistry.register(kind.descriptor);
+  }
+  // A delivery settles once Chats has the message on record (Talker.start).
+  // The recorder is built from the channels below, so the ports reach it
+  // through this late binding; before it exists, nothing is recorded, and a
+  // delivery counts as accepted once handed over.
+  let recorderOfDeliveries: Pick<InboundRecording, "accepted"> | undefined;
+  const accepted: ConnectionPortsDeps["accepted"] = (channel, ref) =>
+    recorderOfDeliveries?.accepted(channel, ref) ?? Promise.resolve();
   // Built after every descriptor is registered: each connection kind with a Talk backs
   // its channel's send and inbound ports.
   const channels = channelList({
     db,
     whatsAppAccounts,
     linkedInAccounts,
-    ...(wechatUserReader ? { wechatUserReader } : {}),
     connections: {
       registry: connectionRegistry,
       admit,
+      entry: entryOf,
       channelOf,
       listening: accountListening,
       accountOf: (connectionId) => accounts.accountOf(connectionId),
       heard: (message) => accountProfiles.heard(message),
+      accepted,
     },
     connectionAccounts: {
       [AGENTS_KIND]: agentsAccounts(listedAgents),
@@ -1925,6 +2483,7 @@ async function main() {
       )
       .map((record) => ({ name: record.id, connectionKind: record.connectionKind })),
     own: [webchat],
+    readBack,
   });
   builtChannels = channels;
   recordedChannels.push(...chatsWired.recordedSends(channels));
@@ -1952,9 +2511,30 @@ async function main() {
       events: chatsEvents,
       adapters: chatsWired.adapters,
       listens: (connectionId) => accountListening.listens(connectionId),
+      // Recorded before its MessageSaid is raised, so held out of catch-up
+      // from its record until Agents, MessageSaid's first listener, has
+      // taken its own hold, which it does synchronously.
+      hold: (messageId) => {
+        chatsWired.links.wakeUndecided(messageId);
+        return () => chatsWired.links.wakeDecided(messageId);
+      },
+      onRecord: unknownSenders({
+        heardForMs: HEARD_FOR_MS,
+        tell: answerUnknownSenders({
+          registry: connectionRegistry,
+          publicOrigin: () => getConfiguredInstanceOrigin(),
+        }),
+        isRomes: (account) =>
+          connectedAccounts.get({ platform: account.platform, accountId: account.id }) !== null,
+        isOwnAccount: (connectionId) => {
+          const kind = connectionKindOf(connectionRegistry)(connectionId);
+          return kind !== null && accountLinkOf(connectionRegistry)(kind) === "own_account";
+        },
+      }),
     },
     hookChannels,
   );
+  recorderOfDeliveries = inboundRecorder;
   // Agents hears each recorded message first, so its wake is held out of
   // catch-up before anything reads it.
   const hookMessagesSaid = messagesSaid({
@@ -1963,13 +2543,35 @@ async function main() {
     recording: inboundRecorder,
     events: chatsEvents,
     wakes: chatsWired.links,
-    labels: chatsWired.labels,
   });
+  // A hook may also hear a channel itself. The host appends to this list too.
+  const hookHeardChannels = enteredChannels(hookChannels);
   const hookChatStop = legacyChatIdStop(chatStop);
+  // Rome answers every message said on a connection itself.
+  const connectionChats = appRuntimeRepositories.chats;
+  if (!connectionChats) throw new Error("Rome cannot answer connection messages without Chats");
+  actionRegistry.register(
+    answerMessageAction({
+      agentRunner,
+      wakeGateFor,
+      chats: connectionChats,
+      resolveProfilePath: resolveProfileMemoryPath,
+    }),
+  );
+  const connectionMessages = new ConnectionMessages({
+    answer: (request) =>
+      actionEngine.run(ANSWER_MESSAGE_ACTION, answerArgs(request), answerRunContext(request)),
+    chatSettings: appChatSettings,
+    chatStop: hookChatStop,
+    channels: hookHeardChannels,
+    messagesSaid: hookMessagesSaid,
+    accountAgentOf: hookAgentOf,
+    runsOwnTurns: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
+    wakeGateFor,
+  });
+  await connectionMessages.register();
   // Every app that declares a channel-message hook hears through its own,
-  // each created with the same deps. The app that owns `message_handler`
-  // (Inbox) loads its hook only while that action is registered, as its hook
-  // dispatches turns to it.
+  // each created with the same deps.
   const clearHookFailure = (appId: string) => {
     runtimeStatusFailures.clearSources((source) => source === `channel-message:init:${appId}`);
     refreshRuntimeAppStatus();
@@ -1981,13 +2583,14 @@ async function main() {
       chatSettings: appChatSettings,
       conversationSettings: appChatSettings,
       chatStop: hookChatStop,
-      channels: hookChannels,
+      channels: hookHeardChannels,
       messagesSaid: hookMessagesSaid,
       accountAgentOf: hookAgentOf,
       linkedAgentOf: hookAgentOf,
-      unsafeTestOnlyBypassesInbox: (agent) => bypassesInbox(agentLoader.find(agent)),
+      // The SDK keeps the name it shipped with; it means `deprecatedRunsOwnTurns`.
+      unsafeTestOnlyBypassesInbox: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
+      wakeGateFor,
     },
-    mayLoad: (appId) => appId !== messageHandlerOwner() || actionRegistry.has("message_handler"),
     onFailed: (appId, error) => markAppFailed(`channel-message:init:${appId}`, appId, error),
     onLoaded: (appId) => clearHookFailure(appId),
     onReset: (appId) => clearHookFailure(appId),
@@ -1997,12 +2600,8 @@ async function main() {
   // new account first unlocks Talk, reaches the hooks again, through
   // `addChannels`.
   await messageHooks.start();
-  if (messageHooks.size === 0) {
-    log.warn("channel-message hook is unavailable; inbound channel messages will be ignored");
-  }
   // Installing, removing, enabling or disabling an app starts or stops its
-  // hook alone. Runs after the action loader's subscriber, so Inbox's
-  // `message_handler` is registered by the time its hook asks.
+  // hook alone.
   // The status file was written earlier in the same change, so what a hook
   // change reports is written after it.
   const persistHookStatus = async () => {
@@ -2027,10 +2626,13 @@ async function main() {
       {
         registry: connectionRegistry,
         admit,
+        entry: entryOf,
+        readBack,
         channelOf,
         listening: accountListening,
         accountOf: (connectionId) => accounts.accountOf(connectionId),
         heard: (message) => accountProfiles.heard(message),
+        accepted,
         channels,
       },
       connection,
@@ -2040,10 +2642,12 @@ async function main() {
     const added = legacyChatIdChannels(
       chatsWired.recordedSends(withInboundSpans([channel], "channel-message")),
     );
-    hookChannels.push(...added);
     inboundRecorder.addChannels(added);
     // Subscribe before the new talker starts.
-    void messageHooks.addChannels(added);
+    const heard = enteredChannels(added);
+    hookHeardChannels.push(...heard);
+    void connectionMessages.addChannels(heard);
+    void messageHooks.addChannels(heard);
   });
 
   // Hydrate connection/grant state without starting provider transports, so
@@ -2085,6 +2689,16 @@ async function main() {
   // Question cards stored before cards were described as data get their
   // description (src/webchat/question-card-backfill.ts).
   backfillQuestionCards(db);
+  // The members learn the guardian's seat, and on the first run the invited
+  // emails, before the dashboard snapshot below is loaded from them. A failure
+  // is logged and Rome starts, so the guardian can still sign in. Until a run
+  // or a save of the invited emails succeeds, Rome Cloud is not sent the list,
+  // and when an older build saved a list the run did not read, no member gets
+  // in (src/access/application/backfill-members.ts). The run is retried only at
+  // the next start.
+  await backfillMembers(db).catch((err: unknown) => {
+    log.error("members backfill failed", { error: err instanceof Error ? err.name : "unknown" });
+  });
   connectionRegistry.startCapabilities();
   // Renew hourly OAuth tokens (Shopify) before they lapse: nothing reports a
   // token the connector reads from its custody file as rejected.
@@ -2116,16 +2730,28 @@ async function main() {
   // upgrading the app that declares api.relayWebhook changes which app/path the
   // drain resolves to. Without this the drainer would keep replaying to the old
   // target (or loop on 5xx after the consumer disappears) until a manual save.
+  // A connection claiming or releasing the mailbox changes it the same way.
   let activeRelayDrains = relayDrains;
+  let relayReload: Promise<void> = Promise.resolve();
+  const reloadRelayDrains = (cause: string) => {
+    relayReload = relayReload
+      .then(async () => {
+        const next = await resolveDrains();
+        if (relayDrainsEqual(activeRelayDrains, next)) return;
+        activeRelayDrains = next;
+        await relayDrainer.reload(next);
+        log.info(`relay drains reloaded after ${cause}`, {
+          targets: next.map((d) => `${d.targetAppId}/${d.targetPath.join("/")}`),
+        });
+      })
+      .catch((err) => log.error("relay drains not reloaded", { error: String(err) }));
+    return relayReload;
+  };
   appCatalog.subscribe(async function relayDrainSubscriber() {
-    const next = await resolveRelayDrains(settingsRepo, appCatalog);
-    if (relayDrainsEqual(activeRelayDrains, next)) return;
-    activeRelayDrains = next;
-    await relayDrainer.reload(next);
-    log.info("relay drains reloaded after catalog change", {
-      targets: next.map((d) => `${d.targetAppId}/${d.targetPath.join("/")}`),
-    });
+    await reloadRelayDrains("catalog change");
   });
+  refreshRelayDrains = () => void reloadRelayDrains("a mailbox claim changed");
+  if (mailboxClaims.any) refreshRelayDrains();
 
   const workerRpcServer = new WorkerRpcServer(
     {
@@ -2134,11 +2760,17 @@ async function main() {
       appStore,
       hasRegisteredAction: (name) => actionRegistry.has(name),
       isExplicitAction: (name) => actionRegistry.isExplicit(name),
+      canonicalActionName: (name) => actionRegistry.getCanonicalName(name),
       validateActionArgs: (name, args) => actionRegistry.validateArgs(name, args),
       sendApprovalCard: (approval) => sendApprovalCard(approvalCardChannels, approval),
     },
     {
-      ...routineWorkerCalls({ routinesRepo, routineEngine }),
+      ...routineWorkerCalls({
+        routinesRepo,
+        routineEngine,
+        routineCreation,
+      }),
+      ...mailWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
         appIdForAction: (actionName) => {
@@ -2206,14 +2838,14 @@ async function main() {
       error: err instanceof Error ? err.message : String(err),
     });
   }
-  const dashboardAccessStore = new DashboardAccessStore(settingsRepo);
+  const dashboardAccessStore = new DashboardAccessStore(settingsRepo, db);
   const visitorAllowListSync = new VisitorAllowListSync({
     raiseRevisionPast: (floor) => dashboardAccessStore.raisePast(floor),
   });
   try {
     await dashboardAccessState.load(db);
   } catch (err) {
-    log.warn("Failed to load dashboardAccess settings; starting with empty allow-list", {
+    log.warn("Failed to load the members' emails; starting with an empty allow-list", {
       error: err instanceof Error ? err.message : String(err),
     });
   }
@@ -2277,7 +2909,6 @@ async function main() {
       agentNameEvents,
       personalData: personalDataRepo,
       deviceConnections: deviceConnectionsRepo,
-      placeAudience: chatAudience,
       appConnectionAccessRepo,
       concierge,
       feedback: feedbackClient,
@@ -2289,16 +2920,16 @@ async function main() {
       chatSettings,
       actionEngine,
       actionLoader,
-      peopleRepo,
-      guardianLinkCodes,
+      guardianPerson: async () => (await guardianWithAccounts(memberContext(db)))?.person ?? null,
       channels,
       platformOfChannel,
       recordedOn: (platform: string) => channelRecords.namesOn(platform),
-      sendersOn: (platform: string) => channelRecords.sendersOn(platform),
+      sendersOn: runningSendersOn(channelRecords, connectionRegistry),
       accountOf: (channel: string) => channelRecords.accountOf(channel),
       accountNames,
       assistants: listedAgents,
       webchatRepo,
+      voidAccountCodesIn: accountCodesVoidedIn({ codes: accountCodes }),
       recording: {
         adapters: chatsWired.adapters,
         chats: chatsWired.chats,
@@ -2322,13 +2953,12 @@ async function main() {
       appStore,
       actionRegistry,
       agentLoader,
-      accountListening,
       skillCatalog,
       ogImageStore,
       db,
       settingsRepo,
       computerUse,
-      wechatApp,
+      connectionKinds,
       appKeysRepo,
       appKeyInjector,
       refreshAppRuntime: refreshAppRuntimeEnv,
@@ -2345,6 +2975,10 @@ async function main() {
       modelAccounts,
       codexAccountService,
       claudeAccount,
+      defaultProviders,
+      providerFailures,
+      chatProviders,
+      romeCreditsUsable: () => codexLoginChoice.creditsUsable(),
       romeCreditsProxy: romeCreditsProxyRoutes(config.internalApi.host),
       permissions,
       dashboardAccessState,
@@ -2352,11 +2986,13 @@ async function main() {
         romeCloud: romeCloudAccess,
       }),
       transcriptionUsage: usageRecorder,
+      speaker: createSpeakerSource({ credentials: speechCredentials }),
       dashboardAccessStore,
       visitorAllowListSync,
       phoneWatching,
       dashboardActivity,
       relayDrainer,
+      mailboxClaims,
       bootVersionReport,
       favorService,
       appConnections,
@@ -2370,6 +3006,12 @@ async function main() {
       connectionRegistry,
       setupManager,
     };
+    // Each feature serves both of its interfaces from one value: leaving one
+    // out of this list leaves it out of Rome.
+    apiDeps.features = [];
+    for (const feature of apiDeps.features) {
+      for (const action of feature.actions) actionRegistry.register(action);
+    }
     internalApi = await startApi(config.internalApi, apiDeps);
   } catch (err) {
     log.warn("Failed to start internal API", {
@@ -2404,7 +3046,7 @@ async function main() {
         }
       },
       provisionNodeCaller,
-      () => provisionRelayMailboxAtBoot({ settingsRepo, appCatalog, relayDrainer }),
+      () => provisionRelayMailboxAtBoot({ settingsRepo, appCatalog, relayDrainer, mailboxClaims }),
       () => favorDispatchRunner.runOnce(),
       () => syncStoredVisitorAllowList(dashboardAccessStore, visitorAllowListSync),
     ];
@@ -2427,12 +3069,12 @@ async function main() {
   // scheduler ignores it for floating and uses the live guardian zone.
   // Idempotent: a disabled routine still suppresses a duplicate on the next boot.
   const existingRoutines = await routinesRepo.findAll();
-  const hasSystemUpgrade = existingRoutines.some((r) => r.actionName === "system_upgrade");
+  const hasSystemUpgrade = existingRoutines.some((r) => r.actionName === "system:system_upgrade");
   if (!hasSystemUpgrade) {
     const tzid = await resolveGuardianTimezone(settingsRepo);
     try {
       const result = await actionEngine.run(
-        "create_routine",
+        "system:create_routine",
         {
           name: "system_upgrade",
           trigger: {
@@ -2442,7 +3084,7 @@ async function main() {
             localTime: "03:00",
             rrule: "FREQ=DAILY",
           },
-          actionName: "system_upgrade",
+          actionName: "system:system_upgrade",
           args: {},
         },
         { initiator: "startup:system-events" },
@@ -2451,7 +3093,7 @@ async function main() {
         throw new Error(result.error);
       }
       if (result.status === "pending_approval") {
-        throw new Error('Action "create_routine" unexpectedly requested approval');
+        throw new Error('Action "system:create_routine" unexpectedly requested approval');
       }
       log.info("system upgrade probe scheduled daily at 03:00", { tzid });
     } catch (err) {
@@ -2476,6 +3118,45 @@ async function main() {
       });
     }
   }
+
+  let traceArchiveIdentity:
+    | { accountId: string; instanceId: string; credential: string | null }
+    | undefined;
+  const traceArchivesRepo = new TraceArchivesRepository(db);
+  const chatOutputsRepo = new ChatOutputsRepository(db);
+  const traceArchiver = new TraceArchiver({
+    repo: traceArchivesRepo,
+    storage: new TraceArchiveStorage({
+      linked: isInstanceLinked,
+      bearer: cloudBearer,
+      origin: getRomeCloudOrigin,
+    }),
+    // An older chat reads its Outputs back from tool blocks that pruning removes.
+    beforePrune: async (sessionId) => {
+      const since = chatOutputsRepo.recordingSince();
+      if (chatOutputsRepo.needingBackfill([sessionId], since).length === 0) return;
+      chatOutputsRepo.backfill(sessionId, await webchatRepo.getMessages(sessionId), since);
+    },
+    onPass: (stats) => settingsRepo.set("traceArchiveStatus", stats),
+    identity: () =>
+      traceArchiveIdentity?.credential === instanceCredentialId() && traceArchiveIdentity
+        ? { accountId: traceArchiveIdentity.accountId, instanceId: traceArchiveIdentity.instanceId }
+        : undefined,
+    isRunning: (sessionId) =>
+      (internalApi?.hasActiveTurns(sessionId) ?? false) ||
+      agentTurnStreamRegistry.listBySession(sessionId).length > 0,
+  });
+  const stopTraceArchiveMaintenance = startTraceArchiveMaintenance({
+    archiver: traceArchiver,
+    vacuum: async () => {
+      const timezone = await resolveGuardianTimezone(settingsRepo);
+      vacuumTraceDatabase(traceArchivesRepo, {
+        timezone,
+        turnRunning:
+          (internalApi?.hasActiveTurns() ?? false) || agentTurnStreamRegistry.hasActiveTurns(),
+      });
+    },
+  });
 
   await runJournalCleanup();
   const journalCleanupInterval = setInterval(runJournalCleanup, 6 * 3600000);
@@ -2550,8 +3231,12 @@ async function main() {
     runner: backendTurnRunner,
     actorOf: continuationActorOf,
     // A Concierge turn a limit stopped shows its messages failed; run again,
-    // they work again until the continuation ends.
-    onContinue: (turn) => concierge.deps.tasks.repo.reopenTurn(turn.sessionId, turn.turnId),
+    // they work again until the continuation ends. A provider card in the
+    // chat settles once the continued turn succeeds.
+    onContinue: (turn) => {
+      providerFailures.continuing(turn.sessionId);
+      return concierge.deps.tasks.repo.reopenTurn(turn.sessionId, turn.turnId);
+    },
   });
 
   // Best-effort instance-identity check. Fire-and-forget: announces
@@ -2566,9 +3251,19 @@ async function main() {
   void logInstanceIdentityAtBoot(settingsRepo, getBuildInfo().version)
     .then(async (identity) => {
       await recordResolvedAccount(db, identity);
+      // The seat may have gained or changed its email, and the dashboard
+      // snapshot holds it.
+      await dashboardAccessState
+        .load(db)
+        .catch(logStepFailure("dashboard snapshot not reloaded after the seat changed"));
       // Signer mode links the instance during this check, so provisioning waits for it.
       await provisionAfterLink();
       if (identity.status !== "ok") return;
+      traceArchiveIdentity = {
+        accountId: identity.identity.accountId,
+        instanceId: identity.identity.instanceId,
+        credential: instanceCredentialId(),
+      };
       if (!(await getGuardianAuthState(db)).exists) return;
       await connectEmailWithoutClick("boot");
     })
@@ -2621,6 +3316,9 @@ async function main() {
     shuttingDown = true;
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
+    await stopTraceArchiveMaintenance();
+    routineEngine.stop();
+    shutdownLog.info("routine engine stopped");
     nodeDevices.close();
 
     if (internalApi) {
@@ -2651,6 +3349,7 @@ async function main() {
     await computerUse.stop();
     shutdownLog.info("instance identity heartbeat stopped");
 
+    speechCredentials.stop();
     try {
       await usageRecorder.flush();
       await usageReporter.stop();
@@ -2663,6 +3362,8 @@ async function main() {
     shutdownLog.info("capability discovery stopped");
 
     stopUsageLimitContinuation();
+    stopProviderFailureTurns();
+    providerFailures.stop();
     stopCodexLoginChoice();
     unsubscribeInstanceLinked();
     visitorAllowListSync.stop();
@@ -2683,9 +3384,6 @@ async function main() {
 
     favorDispatchRunner.stop();
     shutdownLog.info("favor dispatch runner stopped");
-
-    routineEngine.stop();
-    shutdownLog.info("routine engine stopped");
 
     const delegatedCancelled = actionWorkerCoordinator.cancelAll();
     shutdownLog.info("delegated action workers cancellation requested", {

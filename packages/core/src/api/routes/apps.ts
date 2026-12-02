@@ -38,9 +38,11 @@ import { GUARDIAN_ONLY, type Permission } from "../../access/permissions.js";
 import { resolveGuardianSession } from "../../access/guardian-session.js";
 import type { LiveEventEmit } from "../../lib/live-event.js";
 import { resolveVisitorSession } from "../../access/visitor-session.js";
+import { mayEnter } from "../../access/entry.js";
 import type { ApiDeps } from "../deps.js";
 import { APP_MANAGER_ERROR_STATUS } from "@rome/api-types/app-manager-errors";
 import { getEmbeddedAppHref, getFullAppHref } from "../../apps/app-routes.js";
+import { appShareTargetRoute } from "../app-home-screen.js";
 
 function getErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Unexpected error";
@@ -119,6 +121,8 @@ function toInstalledAppCard(
     hasFrontend,
     href: isActive && hasFrontend ? getEmbeddedAppHref(view.appId) : null,
     fullHref: isActive && hasFrontend ? getFullAppHref(view.appId) : null,
+    acceptsSharedText:
+      hasFrontend && resolved !== null && appShareTargetRoute(view.appId, resolved) !== null,
     capabilities: [
       formatCount(resolved?.artifacts.agent.length ?? 0, "agent"),
       formatCount(resolved?.artifacts.action.length ?? 0, "action"),
@@ -329,7 +333,6 @@ function assertAppIdIsNotSystem(c: Context, appId: string, verbMessage: string) 
 
 export function appsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
-
   // Registered before the `:appId` GET so a human reader can see the static
   // segment wins without having to trust Hono's router precedence.
   app.get("/apps/updates", async (c) => {
@@ -347,14 +350,7 @@ export function appsRoutes(deps: ApiDeps): Hono {
   //
   // Registered before the `:appId` GET so the static segment wins, reserving
   // "events" as an app id — same trick as `/apps/updates` above.
-  //
-  // Guardian-only on purpose: app existence and change-timing must never leak
-  // to visitors or anonymous callers, so the gate runs before the stream opens.
   app.get("/apps/events", async (c) => {
-    const guardian = await resolveGuardianSession(c, deps.db);
-    if (!guardian) {
-      return c.json({ error: "Not authenticated" }, 401);
-    }
     return streamSSE(c, async (sse) => {
       let close!: () => void;
       let finished = false;
@@ -498,7 +494,11 @@ export function appsRoutes(deps: ApiDeps): Hono {
     const viewer = resolveVisitorSession(c);
     const guardianAccessAllowed = guardianSession !== null;
     const dashboardAccessAllowed =
-      viewer !== null && deps.dashboardAccessState.isCloudEmailAllowed(viewer.email);
+      viewer !== null &&
+      (await mayEnter(
+        { kind: "visitor", accountId: viewer.accountId, email: viewer.email },
+        deps.dashboardAccessState,
+      )) !== null;
     const callerAccessAllowed =
       accessMode !== "cloud-email" ||
       guardianAccessAllowed ||

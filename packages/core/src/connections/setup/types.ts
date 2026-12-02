@@ -1,4 +1,4 @@
-// Connection setup contracts. Vocabulary: docs/domains/connections.md.
+// Connection setup contracts. Vocabulary: docs/design/connections.md.
 //
 // A setup is a server-owned coroutine that walks a guardian through
 // connecting one grant of one connection kind. Builders write linear async code
@@ -15,7 +15,11 @@
 // dashboard, a chat-driven grant — can narrate any setup from the payload
 // alone. Custom per-`(connectionKind, state)` components override RENDERING only.
 
+import type { DrizzleTx } from "../../db/index.js";
 import type { Credential, ProfileRecord } from "../types.js";
+
+/** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */
+export type SetupFormFieldOption = string | { value: string; label: string };
 
 /**
  * One field the guardian fills in a `prompt`. Structurally identical to the
@@ -26,15 +30,19 @@ export interface SetupFormField {
   /** The answer key this field lands under in the returned record. */
   name: string;
   label: string;
+  /** Optional helper text displayed beneath this field's control. */
+  description?: string;
   /** Credentials default to secret; a plain identifier passes `secret: false`. */
   secret: boolean;
   format?: "line" | "multiline" | "file";
   /** Presented as a select when set. */
-  options?: string[];
+  options?: SetupFormFieldOption[];
 }
 
 /** A labeled external link inside a view (e.g. "Open the Developer Portal"). */
 export interface SetupViewLink {
+  /** Optional stable key so localized clients can translate the link label. */
+  id?: string;
   label: string;
   url: string;
 }
@@ -52,6 +60,8 @@ export interface SetupViewStep {
  *  (create the bot, copy the token) next to the field — the standard renderer
  *  shows the numbered steps and links above the inputs. */
 export interface SetupForm {
+  /** Optional stable identifier so localized clients can translate the form copy. */
+  id?: string;
   instructions?: string;
   /** A numbered how-to shown above the fields (e.g. the BotFather walkthrough). */
   steps?: SetupViewStep[];
@@ -70,14 +80,21 @@ export interface SetupForm {
  * progress/working flavor (rendered while the coroutine awaits an external
  * event inside `ctx.step`).
  */
+/** A view body paragraph: plain text, or a stable `id` + fallback `text` for localized clients. */
+export type SetupViewBodyItem = string | { id: string; text: string };
+
 export interface SetupView {
+  /** Optional stable identifier so localized clients can translate the view copy. */
+  id?: string;
+  /** Interpolation values accompanying `id` for localized clients (e.g. `{ appId }`). */
+  params?: Record<string, string>;
   title?: string;
   /** Paragraphs of plain structured text. */
-  body?: string[];
+  body?: SetupViewBodyItem[];
   links?: SetupViewLink[];
   steps?: SetupViewStep[];
   /** A QR code for the guardian to scan, as a `data:` image URL. First-class
-   *  because QR grant recurs across connection kinds (WeChat, WhatsApp): the server
+   *  because QR grant recurs across connection kinds (WhatsApp, Feishu): the server
    *  renders the image once and every surface — dashboard `<img>`, a chat
    *  message — presents it without its own QR encoder. The raw content string
    *  rides along in `links` so a surface that prefers a tappable link has it. */
@@ -89,9 +106,9 @@ export interface SetupView {
 /**
  * The one durable outcome a setup coroutine returns — the terminal
  * grant. The runtime performs a SINGLE ledger write from it (credential +
- * profile), plus an optional guardian channel mapping, only once the coroutine
- * returns; nothing half-granted is ever observable. Abandoning or cancelling a
- * setup runs no write at all.
+ * profile), plus whatever a {@link ConnectParticipant} joins to it, only once
+ * the coroutine returns; nothing half-granted is ever observable. Abandoning or
+ * cancelling a setup runs no write at all.
  */
 export interface SetupGrant {
   /** The proven credential for this grant. */
@@ -99,15 +116,11 @@ export interface SetupGrant {
   /** The non-secret grant outcome written in the same update as the
    *  credential. Omit when there is no identity to record. */
   profile?: ProfileRecord;
-  /** The guardian's own identity on this connection kind's channel to auto-map in the
-   *  same terminal write (e.g. Discord's verified author id). Omit for connection kinds
-   *  with no guardian-link step. */
-  guardianChannelUserId?: string;
-  /** True when `guardianChannelUserId` is one more of the guardian's accounts
-   *  rather than a newer id for one they hold, so the mapping only ever adds a
-   *  link. A signed-in account is one: the guardian may hold several on a
-   *  platform, and re-pointing their only link there would take one away. */
-  addsGuardianAccount?: boolean;
+  /** The platform account that gave Rome this access, as the platform
+   *  reported it. Omit when the platform did not say. The account becomes the
+   *  guardian's only when its id equals `accountIdOf(profile)`, as for a
+   *  connection signed in as the guardian's own account. */
+  connectedBy?: ConnectedBy;
   /** The success view the standard "done" renderer presents. */
   summary?: SetupView;
 }
@@ -177,6 +190,9 @@ export interface SetupContext {
    *  always creates a new account offers only the existing one's credentials
    *  here. */
   readonly renewing?: boolean;
+  /** The Rome Cloud account of the person who started the setup, when they
+   *  signed in through Rome Cloud. Absent for a setup no such person started. */
+  readonly startedBy?: string;
 }
 
 /**
@@ -191,4 +207,37 @@ export type SetupFn = (interact: SetupInteraction, ctx: SetupContext) => Promise
 export interface SetupCommitted {
   connectionId: string;
   ended?: string;
+}
+
+/**
+ * The platform account that gave Rome a connection's access: the signed-in
+ * account for a user session, the person who approved the app for an app. A
+ * kind reports it in the form its `accountIdOf` records, so a connection
+ * signed in as the guardian's own account names one account in both.
+ */
+interface ConnectedBy {
+  /** The platform's own id for the account, in the form the kind records it. */
+  id: string;
+}
+
+/** A connect signed in as the account that gave Rome the access: the account
+ *  the connection reaches is the one that connected it, as for a signed-in
+ *  WhatsApp or Telegram account, and unlike a bot or an app. */
+export interface OwnAccountConnect {
+  /** The platform of the connection's kind. */
+  platform: string;
+  /** The platform's own id for that account. */
+  accountId: string;
+}
+
+/**
+ * A write outside Connections that joins an own-account connect's
+ * transaction, so it and the credential commit together or not at all.
+ *
+ * `prepare` runs before the transaction opens and may read. The write it
+ * returns runs inside the transaction and must be synchronous. A throw from
+ * either fails the connect and leaves nothing written.
+ */
+export interface ConnectParticipant {
+  prepare(connect: OwnAccountConnect): Promise<((tx: DrizzleTx) => void) | undefined>;
 }

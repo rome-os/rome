@@ -84,14 +84,13 @@ describe("slotCardCopy", () => {
       ["telegram", slot("bot"), false],
       ["telegram", slot("session"), false],
       ["whatsapp", slot("bot"), false],
-      ["wechat", slot("bot"), false],
       ["discord", slot("bot", { identity: "@dbot" }), true],
       ["discord", slot("bot"), false],
       ["feishu", slot("bot"), false],
       ["email", slot("bot"), false],
       ["github", slot("user"), false],
       ["google", slot("user"), false],
-      ["slack", slot("user"), false],
+      ["shopify", slot("user"), false],
       ["composio", slot("user"), false],
     ];
     for (const [service, s, known] of cases) {

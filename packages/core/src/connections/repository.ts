@@ -1,4 +1,4 @@
-// Where connections are kept. Vocabulary: docs/domains/connections.md.
+// Where connections are kept. Vocabulary: docs/design/connections.md.
 
 import type { DrizzleTx, SqliteExec } from "../db/index.js";
 import type { GrantAccount, GrantRecord, GrantValue } from "./grant.js";

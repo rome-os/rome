@@ -13,7 +13,7 @@ import type {
   AutocompleteInteraction,
 } from "discord.js";
 import { randomBytes } from "node:crypto";
-import { SendRefused, chatStopReceipt, isStopCommand } from "@rome-os/app-runtime";
+import { SendRefused, isStopCommand } from "@rome-os/app-runtime";
 import type {
   APIRequest,
   RateLimitData,
@@ -21,8 +21,8 @@ import type {
   ResponseLike,
   RESTOptions,
 } from "discord.js";
-import { isCoreMainAgentId } from "../../../apps/artifact-id.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
+import { KeyedMutex } from "../../../lib/keyed-mutex.js";
 import {
   filterConnectionApiResponseHeaders,
   isProtectedConnectionApiRequestHeader,
@@ -35,10 +35,7 @@ import type {
   ChatId,
   ChatSettingsControl,
   ChatSettingsSnapshot,
-  ChatStopHandler,
-  MessageAddressing,
   MessageReceipt,
-  PersonRecord,
 } from "@rome-os/app-runtime";
 import type { Attachment, OutgoingMessage, OutgoingAttachment } from "../../../types.js";
 import { createLogger } from "../../../logger.js";
@@ -50,59 +47,32 @@ import {
 } from "../../outbound/send-refusals.js";
 import { saveUrlAttachments } from "../../inbound/attachment-files.js";
 import { createReadStream } from "node:fs";
-import { basename, extname } from "node:path";
+import { basename } from "node:path";
 import {
   DISCORD_API_VERSION,
   DISCORD_BROKER_RESPONSE_LIMIT_BYTES,
   normalizeDiscordEndpoint,
 } from "@rome/api-types/discord-broker";
-import {
-  answeringAgentOf,
-  describeAnsweringAgent,
-  storedAgentChoice,
-} from "../../../chats/connected-accounts/account-agents.js";
-import { preserveMentionOnlyText } from "../../../participation/mention-only.js";
-import { isLinkCodeMessage } from "../../../people/guardian-link-code.js";
+import { archivedDiscordThreads } from "./discord-threads.js";
+import { PrivateMessageRefused, type TalkHistoryRead } from "../../types.js";
+import { type DiscordGet, readDiscordHistory, type WireChannel } from "./discord-history.js";
+import { botReadsHistory } from "./discord-permissions.js";
+import { discordAttachment } from "./discord-attachment.js";
+import type * as connections from "../../message.js";
+import type { Command, CommandSpec, Commands } from "../../command.js";
 
 // discord.js loads when a Discord connection first needs it, not with every boot.
 const discordJs = requireOnFirstUse<typeof import("discord.js")>("discord.js");
-
-/**
- * The human-readable attachment name as the uploader saw it. Discord sanitizes
- * filenames that contain non-ASCII characters (e.g. "腾讯会议录制转写文件.txt"
- * becomes "580f8fdeeb994c86.txt") and preserves the original — minus extension —
- * in the `title` field. Reconstruct the display name from `title` + the cleaned
- * extension; fall back to `filename` when no title is present.
- */
-function discordAttachmentName(filename: string, title?: string | null): string {
-  if (!title) return filename;
-  const ext = extname(filename);
-  return ext && !title.toLowerCase().endsWith(ext.toLowerCase()) ? `${title}${ext}` : title;
-}
 
 const log = createLogger("discord");
 
 type SendableChannel = TextChannel | DMChannel | NewsChannel | ThreadChannel;
 
-interface DiscordChannelConfig {
-  channelName?: string;
-  mode?: "allow" | "ignore";
-  requireMention?: boolean;
-  allowBots?: "none" | "mentions" | "all";
-  ignoreNoMention?: boolean;
-  autoThread?: boolean;
-  /**
-   * Name of the agent to route messages from this channel to on the trusted
-   * path. When unset (default), messages go to the main agent — the historical
-   * behaviour. When set, the inbox message handler invokes the named agent
-   * instead, falling back to "main" with a warning if the agent is no longer
-   * loaded (e.g. its app was uninstalled). Untrusted messages still go through
-   * sentinel regardless of this setting.
-   */
-  agentName?: string;
-  updatedAt?: string;
-  updatedBy?: string;
-}
+/** The chat settings the bot reads: which chats it sees, by their names and
+ *  the channel a thread was opened under, and where a chat's replies go. */
+type DiscordChatSettings = Pick<ChatSettingsControl, "get"> & {
+  observe?(descriptor: ChatDescriptor): void;
+};
 
 /**
  * Return the referenced message only for an actual Discord reply.
@@ -127,119 +97,53 @@ function isThreadType(type: ChannelType): boolean {
   );
 }
 
-export function buildDiscordSlashCommands() {
-  const stop = new (discordJs().SlashCommandBuilder)()
-    .setName("stop")
-    .setDescription("Stop the active Rome response in this conversation");
-
-  const channel = new (discordJs().SlashCommandBuilder)()
-    .setName("channel")
-    .setDescription("Configure Rome Bot behavior for this channel")
-    .addSubcommand((sub) =>
-      sub.setName("ignore").setDescription("Permanently silence the bot in this channel"),
-    )
-    .addSubcommand((sub) =>
-      sub.setName("allow").setDescription("Restore bot responses in this channel (clear ignore)"),
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName("mention")
-        .setDescription("Toggle @mention requirement")
-        .addStringOption((opt) =>
-          opt
-            .setName("setting")
-            .setDescription("on = require @mention (default), off = respond freely")
-            .setRequired(true)
-            .addChoices({ name: "on", value: "on" }, { name: "off", value: "off" }),
-        ),
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName("bots")
-        .setDescription("Control how the bot handles messages from other bots")
-        .addStringOption((opt) =>
-          opt
-            .setName("mode")
-            .setDescription(
-              "none = ignore bots, mentions = only if bot is @mentioned, all = always",
-            )
-            .setRequired(true)
-            .addChoices(
-              { name: "none", value: "none" },
-              { name: "mentions", value: "mentions" },
-              { name: "all", value: "all" },
-            ),
-        ),
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName("quiet")
-        .setDescription("Toggle quiet mode: ignore messages that @mention others")
-        .addStringOption((opt) =>
-          opt
-            .setName("setting")
-            .setDescription(
-              "on = stay silent when others are @mentioned (default), off = always respond",
-            )
-            .setRequired(true)
-            .addChoices({ name: "on", value: "on" }, { name: "off", value: "off" }),
-        ),
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName("thread")
-        .setDescription("Toggle auto-thread for bot replies")
-        .addStringOption((opt) =>
-          opt
-            .setName("setting")
-            .setDescription("on = reply in a thread (default), off = reply inline")
-            .setRequired(true)
-            .addChoices({ name: "on", value: "on" }, { name: "off", value: "off" }),
-        ),
-    )
-    .addSubcommandGroup((group) =>
-      group
-        .setName("agent")
-        .setDescription("Route this channel to a specific agent (default = main)")
-        .addSubcommand((sub) =>
-          sub
-            .setName("set")
-            .setDescription("Bind this channel to the named agent")
-            .addStringOption((opt) =>
-              opt
-                .setName("name")
-                .setDescription("Agent name (e.g. main, or an agent shipped by an installed app)")
-                .setRequired(true)
-                // Enables Discord's typeahead UI: as the guardian types, the
-                // client calls our autocomplete handler (see the
-                // `interactionCreate` listener) and renders the choices we
-                // return. They can still hit Tab/Enter on a custom value if
-                // they really want — the slash handler still validates the
-                // final string against the catalog.
-                .setAutocomplete(true),
-            ),
-        )
-        .addSubcommand((sub) =>
-          sub.setName("clear").setDescription("Stop routing to a custom agent — fall back to main"),
-        ),
-    )
-    .addSubcommand((sub) =>
-      sub.setName("reset").setDescription("Clear all overrides for this channel, restore defaults"),
-    )
-    .addSubcommand((sub) =>
-      sub.setName("status").setDescription("Show current configuration for this channel"),
-    );
-
-  const bot = new (discordJs().SlashCommandBuilder)()
-    .setName("bot")
-    .setDescription("Global Rome Bot status and management")
-    .addSubcommand((sub) => sub.setName("status").setDescription("Show all channel overrides"));
-
-  const help = new (discordJs().SlashCommandBuilder)()
-    .setName("help")
-    .setDescription("Show available Rome Bot commands");
-
-  return [stop.toJSON(), channel.toJSON(), bot.toJSON(), help.toJSON()];
+/** `list` as Discord's slash commands, in the shape its API registers. A
+ *  command's subcommands that have subcommands of their own are groups. */
+export function discordSlashCommands(list: readonly CommandSpec[]) {
+  type Builder = {
+    addStringOption(build: (option: StringOption) => StringOption): Builder;
+  };
+  type StringOption = import("discord.js").SlashCommandStringOption;
+  const withOptions = <B extends Builder>(builder: B, spec: CommandSpec): B => {
+    for (const option of spec.options ?? []) {
+      builder.addStringOption((built) => {
+        built
+          .setName(option.name)
+          .setDescription(option.description)
+          .setRequired(option.required ?? false);
+        if (option.choices) {
+          built.addChoices(...option.choices.map((choice) => ({ name: choice, value: choice })));
+        }
+        if (option.suggested) built.setAutocomplete(true);
+        return built;
+      });
+    }
+    return builder;
+  };
+  return list.map((spec) => {
+    const command = new (discordJs().SlashCommandBuilder)()
+      .setName(spec.name)
+      .setDescription(spec.description);
+    for (const sub of spec.subcommands ?? []) {
+      if (sub.subcommands) {
+        command.addSubcommandGroup((group) => {
+          group.setName(sub.name).setDescription(sub.description);
+          for (const leaf of sub.subcommands ?? []) {
+            group.addSubcommand((built) =>
+              withOptions(built.setName(leaf.name).setDescription(leaf.description), leaf),
+            );
+          }
+          return group;
+        });
+      } else {
+        command.addSubcommand((built) =>
+          withOptions(built.setName(sub.name).setDescription(sub.description), sub),
+        );
+      }
+    }
+    withOptions(command as unknown as Builder, spec);
+    return command.toJSON();
+  });
 }
 
 export function normalizeDiscordMessageText(content: string, botId?: string): string {
@@ -247,19 +151,33 @@ export function normalizeDiscordMessageText(content: string, botId?: string): st
   return content.replace(new RegExp(`<@!?${botId}>`, "g"), "").trim();
 }
 
+const USER_MENTION = /<@!?([^\s>&]+)>/g;
+
 /**
- * Builds the agent-facing text for an inbound message: the bot mention is
- * stripped from prose, and a message that was only the mention keeps it as
- * `@<bot name>`. Only a typed `<@id>` token counts; a reply that merely pings
- * the bot puts it in `message.mentions` without any token, and stays as-is.
+ * The text of an inbound message as a person sees it: each user mention
+ * shows as `@name`, Rome's own accounts included, so the text is the same
+ * whichever of Rome's accounts heard it. A mention whose name the message
+ * does not carry stays as typed. A `/stop` after mentions alone reads as the
+ * bare command, so its rule matches it; whom it addresses is Participation's
+ * to work out from the mentions.
  */
 export function discordInboundText(
   content: string,
-  bot?: { id: string; displayName?: string },
+  nameOf: (userId: string) => string | undefined,
 ): string {
-  const text = normalizeDiscordMessageText(content, bot?.id);
-  const typedMention = bot ? new RegExp(`<@!?${bot.id}>`).test(content) : false;
-  return preserveMentionOnlyText(text, typedMention, bot?.displayName);
+  const command = withoutMentions(content);
+  if (isStopCommand(command)) return "/stop";
+  return content
+    .replace(USER_MENTION, (token, id: string) => {
+      const name = nameOf(id)?.trim();
+      return name ? `@${name}` : token;
+    })
+    .trim();
+}
+
+/** The message with its user mentions removed, as a command reads it. */
+function withoutMentions(content: string): string {
+  return content.replace(USER_MENTION, "").trim();
 }
 
 /** A guild channel as surfaced to callers resolving a "#name" → snowflake. */
@@ -270,6 +188,8 @@ export interface GuildChannelInfo {
   guildName: string;
   type: "text" | "news" | "thread" | "forum";
   parentId?: string;
+  /** True for a thread Discord has archived. */
+  archived?: boolean;
 }
 
 /**
@@ -279,7 +199,12 @@ export interface GuildChannelInfo {
  * hand-written structural cast silently rot.
  */
 export interface DiscordAdapterLike {
+  /** Whether the gateway has logged in, so the chats it names are all of them. */
+  isReady(): boolean;
+  /** Whether the bot may see a chat the gateway names. */
+  sees(chat: GuildChannelInfo): boolean;
   listGuildChannels(): GuildChannelInfo[];
+  listArchivedThreads(): Promise<GuildChannelInfo[]>;
   executeApiRequest(request: ConnectionApiRequest): Promise<ConnectionApiResult>;
 }
 
@@ -317,33 +242,20 @@ function projectDiscordBody(
 }
 
 /**
- * The Discord bot transport. Inbound gateway messages arrive as the channel's
- * own record, a `ChannelMessage` whose `raw` is the discord.js `Message`, so
- * the Connection integration delivers them as they are.
+ * The Discord bot transport. Inbound gateway messages arrive as a Connections
+ * message whose `raw` is the discord.js `Message`, so the Connection
+ * integration delivers them as they are.
  */
 export class DiscordAdapter {
   private client: Client;
-  private handler?: (msg: ChannelMessage) => Promise<void>;
-  private chatSettings?: ChatSettingsControl & {
-    observe?(descriptor: ChatDescriptor): void;
-  };
+  private handler?: (msg: connections.Message) => Promise<void>;
+  /** Holds each chat's messages in arrival order until they are delivered. */
+  private readonly hearing = new KeyedMutex();
+  private chatSettings?: DiscordChatSettings;
   private connectionId?: string;
   private slashCommandsRegistered = false;
-  /**
-   * Returns the names of all agents currently loaded in the catalog. Used by
-   * `/channel agent set <name>` to validate the guardian's input and reject
-   * typos with a helpful list. Optional: when omitted, the validation step is
-   * skipped (the message handler still falls back to main if the agent
-   * disappears later).
-   */
-  private listAgents?: () => string[];
-  private accountAgent?: () => string | null | undefined;
-  private unsafeTestOnlyHearEveryMessage?: () => boolean;
-  private hasAgent?: (name: string) => boolean;
-  private resolveDiscordPerson?: (
-    channelUserId: string,
-  ) => Promise<Pick<PersonRecord, "id" | "bondLevel"> | null>;
-  private chatStop?: ChatStopHandler;
+  /** The commands this bot offers as slash commands, and who answers them. */
+  private commands?: Commands;
 
   /**
    * Reports terminal gateway faults so the grant-epoch lifecycle can react:
@@ -358,29 +270,16 @@ export class DiscordAdapter {
   private readonly rest: REST;
   /** Broker requests that must not survive this credential-owning epoch. */
   private readonly activeApiRequestControllers = new Set<AbortController>();
+  /** Set by `stop`: this epoch's credential sends no further reads. */
+  private stopped = false;
 
   constructor(config: {
     botToken: string;
     connectionId?: string;
-    chatSettings?: ChatSettingsControl & {
-      observe?(descriptor: ChatDescriptor): void;
-    };
-    listAgents?: () => string[];
-    /** The agent linked to this adapter's channel, as `accountAgentResolver`
-     *  answers it. Absent, the channel reads as one that takes no link. */
-    accountAgent?: () => string | null | undefined;
-    /** A test-only back door: true while the account's agent keeps the Inbox
-     *  app off it, and its app hears every message. Then no chat setting
-     *  drops a message: not a chat switched off, the reply rule, a mention of
-     *  someone else, or another bot's message. */
-    unsafeTestOnlyHearEveryMessage?: () => boolean;
-    /** Whether an agent is loaded, aliases included. Absent, every agent
-     *  counts as loaded. */
-    hasAgent?: (name: string) => boolean;
-    resolveDiscordPerson?: (
-      channelUserId: string,
-    ) => Promise<Pick<PersonRecord, "id" | "bondLevel"> | null>;
-    chatStop?: ChatStopHandler;
+    chatSettings?: DiscordChatSettings;
+    /** The commands to offer as slash commands. Absent, the bot offers
+     *  none. */
+    commands?: Commands;
     onGatewayFault?: (fault: { kind: "credential" | "transport"; cause: unknown }) => void;
     /** Where the gateway client and the broker send REST requests. Defaults to
      *  Discord's API; tests point it at a local peer. */
@@ -388,12 +287,7 @@ export class DiscordAdapter {
   }) {
     this.connectionId = config.connectionId;
     this.chatSettings = config.chatSettings;
-    this.listAgents = config.listAgents;
-    this.accountAgent = config.accountAgent;
-    this.unsafeTestOnlyHearEveryMessage = config.unsafeTestOnlyHearEveryMessage;
-    this.hasAgent = config.hasAgent;
-    this.resolveDiscordPerson = config.resolveDiscordPerson;
-    this.chatStop = config.chatStop;
+    this.commands = config.commands;
     this.onGatewayFault = config.onGatewayFault;
     this.client = new (discordJs().Client)({
       intents: [
@@ -416,6 +310,12 @@ export class DiscordAdapter {
 
   private _botToken: string;
 
+  /** Whether the gateway has logged in, so `listGuildChannels` names every
+   *  chat the bot sees rather than none. */
+  isReady(): boolean {
+    return this.client.isReady();
+  }
+
   /**
    * Enumerate text-capable channels across all guilds the bot is in, so an
    * caller (via Talk's `directory` feature) can resolve a
@@ -432,7 +332,12 @@ export class DiscordAdapter {
         let kind: "text" | "news" | "thread" | "forum" | null = null;
         if (channel.type === discordJs().ChannelType.GuildText) kind = "text";
         else if (channel.type === discordJs().ChannelType.GuildAnnouncement) kind = "news";
-        else if (channel.type === discordJs().ChannelType.GuildForum) kind = "forum";
+        // A media chat holds posts as a forum does, so it lists as one.
+        else if (
+          channel.type === discordJs().ChannelType.GuildForum ||
+          channel.type === discordJs().ChannelType.GuildMedia
+        )
+          kind = "forum";
         else if (isThreadType(channel.type)) kind = "thread";
         if (!kind) continue;
         out.push({
@@ -445,10 +350,88 @@ export class DiscordAdapter {
             "parentId" in channel && typeof channel.parentId === "string"
               ? channel.parentId
               : undefined,
+          // The gateway keeps a thread it saw archived in its cache.
+          ...(channel.isThread() && channel.archived ? { archived: true } : {}),
         });
       }
     }
     return out;
+  }
+
+  /**
+   * The threads Discord has archived in every chat the bot sees, read from
+   * Discord: public ones, and private ones the bot has joined. The gateway
+   * names only active threads. A chat whose archive the bot may not see
+   * contributes none; any other failure rejects, naming the chat.
+   */
+  async listArchivedThreads(): Promise<GuildChannelInfo[]> {
+    // A chat the bot may not read answers 403, which Discord counts toward
+    // banning the bot's address, so only chats it may read are asked.
+    const chats = this.listGuildChannels().filter(
+      (channel) => channel.type !== "thread" && this.readsArchiveOf(channel),
+    );
+    const byId = new Map(chats.map((chat) => [chat.id, chat]));
+    // The scan must not outlive this credential's epoch: `stop` aborts it,
+    // and no request is sent once it has.
+    const { get, done } = this.epochGet("Discord connection stopped during the listing");
+    let threads: Awaited<ReturnType<typeof archivedDiscordThreads>>;
+    try {
+      threads = await archivedDiscordThreads(
+        get,
+        chats.map((chat) => ({ id: chat.id, holdsPrivateThreads: chat.type === "text" })),
+      );
+    } finally {
+      // A failed listing leaves the other readers mid-chat: they stop too.
+      done();
+    }
+    return threads.flatMap((thread) => {
+      const chat = byId.get(thread.parentId);
+      if (!chat) return [];
+      return [
+        {
+          id: thread.id,
+          name: thread.name,
+          guildId: chat.guildId,
+          guildName: chat.guildName,
+          type: "thread" as const,
+          parentId: chat.id,
+          archived: true,
+        },
+      ];
+    });
+  }
+
+  /** Whether the gateway says the bot may see `chat`. The gateway names
+   *  chats the bot cannot see too. A chat it cannot tell about counts as seen. */
+  sees(chat: GuildChannelInfo): boolean {
+    return this.holds(chat, [discordJs().PermissionFlagsBits.ViewChannel]);
+  }
+
+  /** Whether the gateway says the bot may read `chat`'s history. A chat it
+   *  cannot tell about is asked, and a 403 then skips it. */
+  private readsArchiveOf(chat: GuildChannelInfo): boolean {
+    const flags = discordJs().PermissionFlagsBits;
+    return this.holds(chat, [flags.ViewChannel, flags.ReadMessageHistory]);
+  }
+
+  private holds(chat: GuildChannelInfo, permissions: bigint[]): boolean {
+    const guild = this.client.guilds.cache.get(chat.guildId);
+    const channel = guild?.channels.cache.get(chat.id);
+    const me = guild?.members.me;
+    if (!channel || !me) return true;
+    // discord.js types this as never null, yet a thread whose parent has left
+    // the cache answers null: a chat it cannot tell about counts as seen.
+    const granted: ReturnType<typeof me.permissionsIn> | null = me.permissionsIn(channel);
+    if (!granted) return true;
+    // A private thread's permissions are its parent's, yet only its members
+    // and those who manage threads see it.
+    if (
+      channel.type === discordJs().ChannelType.PrivateThread &&
+      !channel.joined &&
+      !granted.has(discordJs().PermissionFlagsBits.ManageThreads)
+    )
+      return false;
+    return granted.has(permissions);
   }
 
   /** Execute a provider-relative request through the epoch-owned discord.js
@@ -623,34 +606,20 @@ export class DiscordAdapter {
     };
   }
 
-  private async settingsForMessage(message: Message): Promise<ChatSettingsSnapshot | null> {
-    if (!this.chatSettings) return null;
+  /** Tells the chat settings which chat `message` was said in, with its name
+   *  and the channel a thread was opened under, so its settings read as that
+   *  chat's. */
+  private observeChat(message: Message): void {
+    if (!this.chatSettings) return;
     const parentId =
       message.channel && "isThread" in message.channel && message.channel.isThread()
         ? message.channel.parentId
         : null;
     const displayName = "name" in message.channel ? (message.channel.name ?? undefined) : undefined;
     const containerName = message.guild?.name;
-    const descriptor = this.descriptor(message.channelId, displayName, parentId, containerName);
-    this.chatSettings.observe?.(descriptor);
-    return this.chatSettings.get(descriptor.ref);
-  }
-
-  private legacyConfig(snapshot: ChatSettingsSnapshot | null): DiscordChannelConfig {
-    if (!snapshot) return {};
-    return {
-      mode: snapshot.effective.enabled ? "allow" : "ignore",
-      requireMention: snapshot.effective.activation.mode === "mention",
-      allowBots:
-        snapshot.effective.activation.botMessages === "ignore"
-          ? "none"
-          : snapshot.effective.activation.botMessages,
-      ignoreNoMention: snapshot.effective.activation.whenOthersMentioned === "ignore",
-      autoThread: snapshot.effective.replies.placement === "thread",
-      agentName: snapshot.effective.routing.agentName ?? undefined,
-      updatedAt: snapshot.updatedAt,
-      updatedBy: snapshot.updatedBy?.displayName ?? snapshot.updatedBy?.id,
-    };
+    this.chatSettings.observe?.(
+      this.descriptor(message.channelId, displayName, parentId, containerName),
+    );
   }
 
   async start(): Promise<void> {
@@ -687,11 +656,12 @@ export class DiscordAdapter {
         guilds: client.guilds.cache.map((g) => g.name),
       });
 
-      // Register slash commands globally.
+      // Register slash commands globally. A bot given no commands registers
+      // none, which takes down any it offered before.
       if (!this.slashCommandsRegistered) {
         this.slashCommandsRegistered = true;
         try {
-          const commands = buildDiscordSlashCommands();
+          const commands = discordSlashCommands(this.commands?.list ?? []);
           await this.rest.put(discordJs().Routes.applicationCommands(client.user.id), {
             body: commands,
           });
@@ -706,6 +676,7 @@ export class DiscordAdapter {
     });
 
     this.client.on("interactionCreate", async (interaction) => {
+      if (!this.commands) return;
       if (interaction.isAutocomplete()) {
         await this.handleAutocomplete(interaction);
         return;
@@ -730,168 +701,70 @@ export class DiscordAdapter {
       )._add({ id: channelId, type: discordJs().ChannelType.DM, recipients: [data.author] });
     });
 
-    this.client.on("messageCreate", async (message: Message) => {
-      if (!this.handler) return;
-
-      // ── Layer 1: Hard filter ──────────────────────────────────────────────
-      if (!message.author) return;
-      if (message.system) return;
-      // Self-messages: check after we know the client is ready
-      if (this.client.user && message.author.id === this.client.user.id) return;
-
-      const isDm =
-        message.channel.type === discordJs().ChannelType.DM ||
-        message.channel.type === discordJs().ChannelType.GroupDM;
-
-      const isThread = isThreadType(message.channel.type);
-
-      // A link code said in a guild channel must void the code, so it skips
-      // the filters below. Admission voids it and keeps it from every agent.
-      if (!isDm && isLinkCodeMessage(message.content)) {
-        await this.dispatchMessage(message, isDm, isThread, "ambient");
-        return;
-      }
-
-      // A test-only back door: the account's app hears every message, so no
-      // chat setting drops one. Another bot's message is heard but never
-      // addresses Rome, so two bots cannot answer each other forever. A
-      // webhook linked to a person speaks for that person: the chief of
-      // staff's test team posts through webhooks, and a webhook cannot read
-      // a reply, so it cannot keep that exchange going.
-      if (this.unsafeTestOnlyHearEveryMessage?.()) {
-        const addressing: MessageAddressing = isDm
-          ? "direct"
-          : message.author.bot && !(await this.isPersonsWebhook(message))
-            ? "ambient"
-            : await this.addressingOf(message);
-        await this.dispatchMessage(message, isDm, isThread, addressing);
-        return;
-      }
-
-      const cfg = this.legacyConfig(await this.settingsForMessage(message));
-      const botId = this.client.user?.id;
-
-      // ── Layer 2: Bot filter ───────────────────────────────────────────────
-      if (message.author.bot) {
-        const allowBots = cfg.allowBots ?? "none";
-        if (allowBots === "none") {
-          log.debug("ignoring bot message (allowBots=none)", { from: message.author.id });
-          return;
-        }
-        if (allowBots === "mentions") {
-          const botId = this.client.user?.id;
-          if (!botId || !message.mentions.users.has(botId)) {
-            log.debug("ignoring bot message not mentioning us (allowBots=mentions)", {
-              from: message.author.id,
-            });
-            return;
-          }
-        }
-        // allowBots === "all" → fall through
-      }
-
-      // ── Layer 3: Intent recognition ───────────────────────────────────────
-      const ignoreNoMention = cfg.ignoreNoMention ?? true;
-      if (!isDm && ignoreNoMention && message.mentions.users.size > 0) {
-        const botId = this.client.user?.id;
-        if (!botId || !message.mentions.users.has(botId)) {
-          log.debug("ignoring message that @mentions others but not bot", {
-            from: message.author.id,
-            channelId: message.channelId,
-          });
-          return;
-        }
-      }
-
-      // ── DM shortcut: always respond ───────────────────────────────────────
-      if (isDm) {
-        await this.dispatchMessage(message, isDm, isThread, "direct");
-        return;
-      }
-
-      const addressing = await this.addressingOf(message);
-      const directedStop =
-        addressing !== "ambient" &&
-        isStopCommand(normalizeDiscordMessageText(message.content, botId));
-
-      // ── Layer 4: Channel permission ───────────────────────────────────────
-      if (cfg.mode === "ignore" && !directedStop) {
-        log.debug("ignoring message in channel with mode=ignore", {
-          channelId: message.channelId,
-        });
-        return;
-      }
-
-      // ── Layer 5: Mention check ────────────────────────────────────────────
-      // Threads the bot itself started (e.g. auto-thread replies) are treated
-      // as ongoing conversations and skip the mention requirement. Threads
-      // created by other users still need an @mention or a reply-to-bot.
-      const requireMention = cfg.requireMention ?? true;
-      if (requireMention && addressing === "ambient") {
-        log.debug("ignoring guild message not directed at bot", {
-          from: message.author.id,
-          channelId: message.channelId,
-          isThread,
-        });
-        return;
-      }
-
-      await this.dispatchMessage(message, isDm, isThread, addressing);
-    });
+    // The gateway calls this for each message without waiting on the last,
+    // and hearing one can wait on Discord (a reply's author, a webhook's
+    // person). Messages of one chat are heard one after another, so a slow
+    // lookup never lets a later message overtake an earlier one.
+    this.client.on("messageCreate", (message: Message) =>
+      this.hearing
+        .runExclusive(message.channelId, () => this.hear(message))
+        .catch((err: unknown) => {
+          log.error("could not hear a message", { chatId: message.channelId, error: String(err) });
+        }),
+    );
 
     await this.client.login(this._botToken);
     log.info("bot logged in", { username: this.client.user?.tag });
   }
 
-  /** Whether the message came through a webhook that is linked to a person. */
-  private async isPersonsWebhook(message: Message): Promise<boolean> {
-    if (!message.webhookId || !this.resolveDiscordPerson) return false;
-    try {
-      return (await this.resolveDiscordPerson(message.author.id)) !== null;
-    } catch {
-      return false;
-    }
-  }
-
-  /** How a guild message addresses Rome's bot: a mention, a reply to it, a
-   *  message in a thread the bot started, or none of them. */
-  private async addressingOf(message: Message): Promise<MessageAddressing> {
-    const botId = this.client.user?.id;
-    if (botId && message.mentions.users.has(botId)) return "mention";
-    if (botId && message.reference?.messageId) {
-      try {
-        const refMsg = await message.channel.messages.fetch(message.reference.messageId);
-        if (refMsg.author.id === botId) return "reply";
-      } catch {
-        // A missing reference cannot prove that this message addresses Rome.
-      }
-    }
-    const isOwnThread =
-      isThreadType(message.channel.type) &&
-      !!botId &&
-      "ownerId" in message.channel &&
-      (message.channel as ThreadChannel).ownerId === botId;
-    return isOwnThread ? "bot_thread" : "ambient";
-  }
-
-  private async dispatchMessage(
-    message: Message,
-    isDm: boolean,
-    isThread: boolean,
-    addressing: MessageAddressing,
-  ): Promise<void> {
+  /** Hears one message from the gateway and hands it over. Whether Rome
+   *  keeps it, in a chat switched off too, is Rome's call. */
+  private async hear(message: Message): Promise<void> {
     if (!this.handler) return;
 
-    // Strip the bot @mention from message text so the agent sees clean input
-    const botUser = this.client.user;
+    if (!message.author) return;
+    if (message.system) return;
+    // Self-messages: check after we know the client is ready
+    if (this.client.user && message.author.id === this.client.user.id) return;
+
+    const isDm =
+      message.channel.type === discordJs().ChannelType.DM ||
+      message.channel.type === discordJs().ChannelType.GroupDM;
+    const isThread = isThreadType(message.channel.type);
+
+    this.observeChat(message);
+    await this.dispatchMessage(message, isDm, isThread);
+  }
+
+  /** Who said the message `message` replies to, when Discord can fetch it.
+   *  A missing message leaves it unknown. */
+  private async repliedToAuthor(message: Message): Promise<string | undefined> {
+    const reference = resolveDiscordReplyToMessageId(message);
+    if (!reference) return undefined;
+    try {
+      return (await message.channel.messages.fetch(reference)).author.id;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Who started the thread `message` was said in, when it was said in one. */
+  private threadStarter(message: Message): string | undefined {
+    if (!isThreadType(message.channel.type) || !("ownerId" in message.channel)) return undefined;
+    return (message.channel as ThreadChannel).ownerId ?? undefined;
+  }
+
+  private async dispatchMessage(message: Message, isDm: boolean, isThread: boolean): Promise<void> {
+    if (!this.handler) return;
+    const botId = this.client.user?.id;
+    if (!botId) return;
+
     const text = discordInboundText(
       message.content,
-      botUser
-        ? {
-            id: botUser.id,
-            displayName: message.guild?.members.me?.displayName ?? botUser.displayName,
-          }
-        : undefined,
+      (id) =>
+        // The account's own name, not a server nickname, so it reads the
+        // same in every server and matches the name the agent is told.
+        message.mentions.users.get(id)?.displayName ?? message.mentions.users.get(id)?.username,
     );
 
     let threadName: string | undefined;
@@ -902,34 +775,53 @@ export class DiscordAdapter {
     const parentId =
       isThread && message.channel.isThread() ? (message.channel.parentId ?? null) : null;
     const replyToMessageId = resolveDiscordReplyToMessageId(message);
+    // Who said the quoted message is a platform fact Discord gives only by
+    // fetching it, and a direct message needs none.
+    const repliedTo = !isDm && replyToMessageId ? await this.repliedToAuthor(message) : undefined;
+    const startedBy = parentId ? this.threadStarter(message) : undefined;
+    const isBot = message.author.bot;
 
-    const msg: ChannelMessage = {
-      channel: "discord",
-      direction: "inbound",
-      messageId: message.id,
-      chatId: message.channelId as ChatId,
-      ...(parentId ? { parentChatId: parentId as ChatId } : {}),
-      senderId: message.author.id,
-      senderDisplayName:
-        message.member?.displayName ?? message.author.displayName ?? message.author.username,
-      ...(message.author.username ? { senderUsername: message.author.username } : {}),
-      text,
-      attachments: this.extractAttachments(message),
-      timestamp: message.createdAt,
-      ...(replyToMessageId ? { replyTo: { messageId: replyToMessageId } } : {}),
-      addressing,
-      // A native thread is a topic under the channel it was opened in.
-      thread: {
-        kind: isDm ? "dm" : parentId ? "topic" : "group",
+    const msg: connections.Message = {
+      id: message.id,
+      where: {
+        chatId: message.channelId as ChatId,
+        kind: isDm ? "direct" : "group",
         ...(threadName ? { name: threadName } : {}),
+        // A native thread is a chat of its own, opened under a channel.
+        ...(parentId
+          ? {
+              thread: {
+                parentChatId: parentId as ChatId,
+                ...(startedBy ? { startedBy } : {}),
+              },
+            }
+          : {}),
       },
+      sender: {
+        accountId: message.author.id,
+        name: message.member?.displayName ?? message.author.displayName ?? message.author.username,
+        ...(message.author.username ? { handle: message.author.username } : {}),
+        ...(isBot ? { isBot: true } : {}),
+      },
+      content: { text, attachments: this.extractAttachments(message) },
+      receivedBy: botId,
+      // Users only: @everyone, @here and roles mention no one account.
+      mentions: [...message.mentions.users.keys()],
+      ...(replyToMessageId
+        ? {
+            replyTo: {
+              messageId: replyToMessageId,
+              ...(repliedTo ? { senderAccountId: repliedTo } : {}),
+            },
+          }
+        : {}),
+      saidAt: message.createdAt,
       raw: message,
     };
 
     log.info("message received", {
-      from: msg.senderId,
-      chatId: msg.chatId,
-      threadKind: msg.thread?.kind,
+      from: msg.sender.accountId,
+      chatId: msg.where.chatId,
       isDm,
       isThread,
     });
@@ -938,288 +830,21 @@ export class DiscordAdapter {
       await this.handler!(msg);
     } catch (err) {
       log.error("message handler error", {
-        messageId: msg.messageId,
+        messageId: msg.id,
         error: err instanceof Error ? err.message : String(err),
       });
     }
   }
 
+  /** Reports a slash command someone ran and answers it, so that only they
+   *  see the answer. */
   private async handleSlashCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+    const commands = this.commands;
+    if (!commands) return;
     await interaction.deferReply({ ephemeral: true });
-
     try {
-      const cmd = interaction.commandName;
-      if (cmd === "stop") {
-        if (!this.chatStop || !this.connectionId) {
-          await interaction.editReply({ content: "Stop is unavailable for this connection." });
-          return;
-        }
-        const result = await this.chatStop({
-          ref: {
-            connectionId: this.connectionId,
-            chatId: interaction.channelId as ChatId,
-          },
-          service: "discord",
-          senderId: interaction.user.id,
-        });
-        await interaction.editReply({ content: chatStopReceipt(result.status) });
-        return;
-      }
-
-      if (!(await this.canConfigure(interaction.user.id, interaction.commandName))) {
-        await interaction.editReply({
-          content: "Only the linked guardian can configure this Discord conversation.",
-        });
-        return;
-      }
-      const subGroup = interaction.options.getSubcommandGroup(false);
-      const sub = interaction.options.getSubcommand(false);
-
-      if (cmd === "help") {
-        await interaction.editReply({
-          content: [
-            "**Rome Bot Commands**",
-            "",
-            "Channel configuration (run inside the target channel):",
-            "  `/channel ignore` — silence the bot in this channel",
-            "  `/channel allow` — restore bot responses (clear ignore)",
-            "  `/channel mention off|on` — disable/enable @mention requirement",
-            "  `/channel bots none|mentions|all` — how to handle messages from other bots",
-            "  `/channel quiet on|off` — stay silent when others are @mentioned",
-            "  `/channel thread off|on` — disable/enable auto-thread for replies",
-            "  `/channel agent set <name>` — route this channel to a specific agent, or pin it to main (default: the account's agent)",
-            "  `/channel agent clear` — clear the agent binding for this channel",
-            "  `/channel reset` — clear all overrides for this channel",
-            "  `/channel status` — show current channel configuration",
-            "",
-            "Global overview:",
-            "  `/bot status` — list all channel overrides",
-            "  `/stop` — stop the active Rome response in this conversation",
-            "",
-            "Tip: you can also tell the bot what you want in plain language",
-          ].join("\n"),
-        });
-        return;
-      }
-
-      if (cmd === "bot" && sub === "status") {
-        const entries =
-          this.chatSettings && this.connectionId
-            ? (
-                await this.chatSettings.list({
-                  connectionId: this.connectionId,
-                  limit: 100,
-                })
-              ).items.filter((item) => Object.keys(item.snapshot.overrides).length > 0)
-            : [];
-        await interaction.editReply({
-          content:
-            entries.length === 0
-              ? "**Rome Bot Status**\n\nAll conversations use defaults."
-              : `**Rome Bot Status**\n\n${entries.length} conversation(s) have explicit overrides. Manage them in Settings → Channels.`,
-        });
-        return;
-      }
-
-      if (cmd === "channel") {
-        const channelId = interaction.channelId;
-        const parentId =
-          interaction.channel && "isThread" in interaction.channel && interaction.channel.isThread()
-            ? (interaction.channel.parentId ?? null)
-            : null;
-        const channelName =
-          interaction.channel && "name" in interaction.channel
-            ? (interaction.channel.name as string)
-            : undefined;
-        const mention = `${channelName ? `#${channelName}` : `<#${channelId}>`}`;
-        const answering = (choice: string | undefined) =>
-          answeringAgentOf(
-            this.accountAgent?.(),
-            choice,
-            interaction.guildId ? "group" : "private",
-            this.hasAgent,
-          );
-
-        if (sub === "status") {
-          const snapshot = await this.getConversationSettings(
-            channelId,
-            channelName,
-            parentId,
-            interaction.guild?.name,
-          );
-          const cfg = this.legacyConfig(snapshot);
-          const agent = answering(snapshot ? storedAgentChoice(snapshot) : undefined);
-          const agentLine = `agent: ${describeAnsweringAgent(agent)}${
-            snapshot?.inheritedFrom ? " (inherited)" : ""
-          }`;
-          const lines = [
-            `mode: ${cfg.mode}`,
-            `requireMention: ${cfg.requireMention}`,
-            `allowBots: ${cfg.allowBots}`,
-            `ignoreNoMention: ${cfg.ignoreNoMention}`,
-            `autoThread: ${cfg.autoThread}`,
-            agentLine,
-          ];
-          const updatedInfo = cfg.updatedAt
-            ? `\nLast updated: ${cfg.updatedAt.slice(0, 10)} by ${cfg.updatedBy ?? "unknown"}`
-            : "";
-          await interaction.editReply({
-            content: `**${mention} configuration**\n\n${lines.join("\n")}${updatedInfo}`,
-          });
-          return;
-        }
-
-        if (parentId) {
-          await interaction.editReply({
-            content: `This thread follows the settings for parent <#${parentId}>. Run the command in the parent channel to change them.`,
-          });
-          return;
-        }
-
-        if (sub === "reset") {
-          await this.updateChannelConfig(
-            channelId,
-            null,
-            channelName,
-            parentId,
-            interaction.guild?.name,
-          );
-          await interaction.editReply({
-            content: `✓ ${mention} configuration cleared\nRestored all defaults (require @mention, ignore other bots, auto-thread on)`,
-          });
-          return;
-        }
-
-        const now = new Date().toISOString();
-        const audit = { channelName, updatedAt: now, updatedBy: "slash" };
-
-        if (sub === "ignore") {
-          await this.updateChannelConfig(channelId, { mode: "ignore", ...audit });
-          await interaction.editReply({
-            content: `✓ ${mention} is now ignored\nThe bot will not respond here, even if @mentioned\nUse \`/channel allow\` to undo`,
-          });
-          return;
-        }
-
-        if (sub === "allow") {
-          // Clear mode; if nothing meaningful remains the record is auto-deleted
-          await this.updateChannelConfig(channelId, { mode: undefined, ...audit });
-          await interaction.editReply({
-            content: `✓ ${mention} ignore cleared — bot will respond again`,
-          });
-          return;
-        }
-
-        if (sub === "mention") {
-          const setting = interaction.options.getString("setting", true);
-          // "on" restores default → remove the override
-          await this.updateChannelConfig(channelId, {
-            requireMention: setting === "off" ? false : undefined,
-            ...audit,
-          });
-          const msg =
-            setting === "off"
-              ? `✓ ${mention} @mention requirement disabled\nThe bot will respond to all messages here\n⚠ Use with caution in high-traffic channels`
-              : `✓ ${mention} @mention requirement enabled (default restored)`;
-          await interaction.editReply({ content: msg });
-          return;
-        }
-
-        if (sub === "bots") {
-          const mode = interaction.options.getString("mode", true) as "none" | "mentions" | "all";
-          // "none" is the default → remove the override
-          await this.updateChannelConfig(channelId, {
-            allowBots: mode === "none" ? undefined : mode,
-            ...audit,
-          });
-          await interaction.editReply({
-            content: `✓ ${mention} bot filter set to "${mode}"`,
-          });
-          return;
-        }
-
-        if (sub === "quiet") {
-          const setting = interaction.options.getString("setting", true);
-          // "on" is the default → remove the override
-          await this.updateChannelConfig(channelId, {
-            ignoreNoMention: setting === "off" ? false : undefined,
-            ...audit,
-          });
-          const msg =
-            setting === "off"
-              ? `✓ ${mention} quiet mode disabled\nThe bot will respond even when others are @mentioned\n⚠ Not recommended in multi-user channels`
-              : `✓ ${mention} quiet mode enabled (stays silent when others are @mentioned)`;
-          await interaction.editReply({ content: msg });
-          return;
-        }
-
-        if (sub === "thread") {
-          const setting = interaction.options.getString("setting", true);
-          // "on" is the default → remove the override
-          await this.updateChannelConfig(channelId, {
-            autoThread: setting === "off" ? false : undefined,
-            ...audit,
-          });
-          const msg =
-            setting === "off"
-              ? `✓ ${mention} auto-thread disabled\nThe bot will reply directly in the channel`
-              : `✓ ${mention} auto-thread enabled (default restored)`;
-          await interaction.editReply({ content: msg });
-          return;
-        }
-
-        if (subGroup === "agent") {
-          if (sub === "clear") {
-            await this.updateChannelConfig(channelId, { agentName: undefined, ...audit });
-            await interaction.editReply({
-              content: `✓ ${mention} agent binding removed — ${answersLine(answering(undefined))}`,
-            });
-            return;
-          }
-
-          if (sub === "set") {
-            const name = interaction.options.getString("name", true).trim();
-            if (!name) {
-              await interaction.editReply({
-                content: `Agent name is required. Try \`/channel agent clear\` to remove the binding.`,
-              });
-              return;
-            }
-            // `set main` pins the channel to main, so it stops following the
-            // account's agent. `clear` is how it follows the link again.
-            if (isCoreMainAgentId(name)) {
-              await this.updateChannelConfig(channelId, { agentName: "main", ...audit });
-              await interaction.editReply({
-                content: `✓ ${mention} pinned to main — ${answersLine(answering("main"))}
-Use \`/channel agent clear\` to undo.`,
-              });
-              return;
-            }
-            const available = this.listAgents?.();
-            if (available && !available.includes(name)) {
-              const sample = available.slice(0, 20).sort().join(", ");
-              await interaction.editReply({
-                content:
-                  `✗ Agent \`${name}\` is not loaded.\n` +
-                  `Available agents: ${sample || "(none)"}`,
-              });
-              return;
-            }
-            await this.updateChannelConfig(channelId, { agentName: name, ...audit });
-            const agent = answering(name);
-            await interaction.editReply({
-              content:
-                (agent === name
-                  ? `✓ ${mention} now routes to agent \`${name}\`\n`
-                  : `✓ ${mention} stored agent \`${name}\`, but ${answersLine(agent)}\n`) +
-                `Use \`/channel agent clear\` to undo.`,
-            });
-            return;
-          }
-        }
-      }
-
-      await interaction.editReply({ content: "Unknown command" });
+      const command = await this.commandOf(interaction);
+      await interaction.editReply({ content: await commands.ran(command) });
     } catch (err) {
       log.error("slash command error", {
         command: interaction.commandName,
@@ -1235,79 +860,23 @@ Use \`/channel agent clear\` to undo.`,
     }
   }
 
-  private async canConfigure(discordUserId: string, command: string): Promise<boolean> {
-    let person: Pick<PersonRecord, "id" | "bondLevel"> | null = null;
-    let authorizationResult = "unlinked";
-
-    try {
-      if (this.resolveDiscordPerson) {
-        person = await this.resolveDiscordPerson(discordUserId);
-        authorizationResult = person ? "bond_level_not_guardian" : "unlinked";
-      } else {
-        authorizationResult = "resolver_unavailable";
-      }
-    } catch {
-      authorizationResult = "resolution_failed";
-      log.warn("discord configuration command authorization rejected", {
-        connectionId: this.connectionId ?? null,
-        discordUserId,
-        command,
-        authorized: false,
-        decision: "deny",
-        authorizationResult,
-      });
-      return false;
-    }
-
-    if (person?.bondLevel === "guardian") return true;
-
-    log.warn("discord configuration command authorization rejected", {
-      connectionId: this.connectionId ?? null,
-      discordUserId,
-      command,
-      authorized: false,
-      decision: "deny",
-      authorizationResult,
-      personId: person?.id ?? null,
-      bondLevel: person?.bondLevel ?? null,
-    });
-    return false;
-  }
-
   /**
-   * Discord typeahead for slash-command string options that have
-   * `.setAutocomplete(true)`. Currently only `/channel agent set <name>` opts
-   * in: as the guardian types, we return the catalog of loaded agent names
-   * filtered by what's already in the input. Returning the full list when the
-   * input is empty doubles as a discovery affordance.
-   *
-   * Failures (Discord ack timeout, listAgents throwing) are swallowed — the
-   * worst case is the user sees no suggestions and falls back to typing the
-   * name themselves, which the slash handler still validates.
+   * Discord's typeahead for an option that asks for suggestions while it is
+   * typed. A failure (Discord's acknowledgement timing out, or no
+   * suggestions) shows none, and the person types the value themselves.
    */
   private async handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
+    const commands = this.commands;
+    if (!commands) return;
     try {
-      if (interaction.commandName !== "channel") return;
-      const subGroup = interaction.options.getSubcommandGroup(false);
-      const sub = interaction.options.getSubcommand(false);
       const focused = interaction.options.getFocused(true);
-      if (subGroup !== "agent" || sub !== "set" || focused.name !== "name") return;
-      if (!(await this.canConfigure(interaction.user.id, interaction.commandName))) {
-        await interaction.respond([]);
-        return;
-      }
-
-      const all = this.listAgents?.() ?? [];
-      // Hide "main" from typeahead — it's the default; if the guardian wants
-      // to clear the binding they have `/channel agent clear` for that.
-      const candidates = all.filter((name) => !isCoreMainAgentId(name));
-
-      const query = focused.value?.toString().toLowerCase() ?? "";
-      const matches = (
-        query ? candidates.filter((name) => name.toLowerCase().includes(query)) : candidates
-      ).slice(0, 25); // Discord caps autocomplete responses at 25 choices.
-
-      await interaction.respond(matches.map((name) => ({ name, value: name })));
+      const suggestions = await commands.suggest(
+        await this.commandOf(interaction),
+        focused.name,
+        focused.value?.toString() ?? "",
+      );
+      // Discord shows at most 25.
+      await interaction.respond(suggestions.slice(0, 25).map((value) => ({ name: value, value })));
     } catch (err) {
       log.warn("autocomplete handler failed", {
         command: interaction.commandName,
@@ -1321,70 +890,49 @@ Use \`/channel agent clear\` to undo.`,
     }
   }
 
-  /**
-   * Merge a patch into the channel's DB-fresh config and write back.
-   * - null → delete the channel's config entirely (used by /channel reset)
-   * - patch → merged with the current DB state; undefined values remove the key;
-   *   if no real config keys remain after merge the record is auto-deleted
-   */
-  private async updateChannelConfig(
-    channelId: string,
-    patch: Partial<DiscordChannelConfig> | null,
-    channelName?: string,
-    parentId?: string | null,
-    containerName?: string,
-  ): Promise<void> {
-    if (!this.chatSettings) return;
-    const snapshot = await this.getConversationSettings(
-      channelId,
-      channelName,
-      parentId,
-      containerName,
-    );
-    if (!snapshot) return;
-    if (patch === null) {
-      await this.chatSettings.reset({
-        ref: snapshot.conversation.ref,
-        actor: { kind: "guardian", id: "discord-slash" },
-      });
-      return;
+  /** `interaction` as the command it reports. The chat it was run in is
+   *  observed first, so its settings read as that chat's. */
+  private async commandOf(
+    interaction: ChatInputCommandInteraction | AutocompleteInteraction,
+  ): Promise<Command> {
+    const channel =
+      interaction.channel ??
+      (await this.client.channels.fetch(interaction.channelId ?? "").catch(() => null));
+    const parentId = channel?.isThread() ? channel.parentId : null;
+    const name = channel && "name" in channel ? (channel.name ?? undefined) : undefined;
+    const chatId = interaction.channelId as ChatId;
+    if (this.chatSettings && this.connectionId) {
+      this.chatSettings.observe?.(this.descriptor(chatId, name, parentId, interaction.guild?.name));
     }
-
-    const set: import("@rome-os/app-runtime").PartialChatSettings = {};
-    const clear: import("@rome-os/app-runtime").ChatSettingField[] = [];
-    const owns = (key: keyof DiscordChannelConfig) => Object.hasOwn(patch, key);
-    if (owns("mode")) {
-      if (patch.mode === "ignore") set.enabled = false;
-      else clear.push("enabled");
-    }
-    if (owns("requireMention")) {
-      if (patch.requireMention === false) (set.activation ??= {}).mode = "all";
-      else clear.push("activation.mode");
-    }
-    if (owns("allowBots")) {
-      if (patch.allowBots && patch.allowBots !== "none") {
-        (set.activation ??= {}).botMessages = patch.allowBots;
-      } else clear.push("activation.botMessages");
-    }
-    if (owns("ignoreNoMention")) {
-      if (patch.ignoreNoMention === false) {
-        (set.activation ??= {}).whenOthersMentioned = "respond";
-      } else clear.push("activation.whenOthersMentioned");
-    }
-    if (owns("autoThread")) {
-      if (patch.autoThread === false) (set.replies ??= {}).placement = "inline";
-      else clear.push("replies.placement");
-    }
-    if (owns("agentName")) {
-      if (patch.agentName) (set.routing ??= {}).agentName = patch.agentName;
-      else clear.push("routing.agentName");
-    }
-    await this.chatSettings.update({
-      ref: snapshot.conversation.ref,
-      set,
-      clear,
-      actor: { kind: "guardian", id: "discord-slash" },
-    });
+    const path = [interaction.commandName];
+    const options: Record<string, string> = {};
+    const { Subcommand, SubcommandGroup } = discordJs().ApplicationCommandOptionType;
+    const read = (data: readonly import("discord.js").CommandInteractionOption[]) => {
+      for (const option of data) {
+        if (option.type === Subcommand || option.type === SubcommandGroup) {
+          path.push(option.name);
+          read(option.options ?? []);
+        } else if (option.value !== undefined) {
+          options[option.name] = String(option.value);
+        }
+      }
+    };
+    read(interaction.options.data);
+    return {
+      where: {
+        chatId,
+        kind: interaction.guildId ? "group" : "direct",
+        ...(name ? { name } : {}),
+        ...(parentId ? { thread: { parentChatId: parentId as ChatId } } : {}),
+      },
+      sender: {
+        accountId: interaction.user.id,
+        name: interaction.user.displayName ?? interaction.user.username,
+      },
+      receivedBy: this.client.user?.id ?? interaction.applicationId,
+      path,
+      options,
+    };
   }
 
   private async getConversationSettings(
@@ -1408,6 +956,7 @@ Use \`/channel agent clear\` to undo.`,
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     // Epoch teardown must synchronously invalidate work still queued behind a
     // rate-limit bucket; otherwise it could later dispatch with this manager's
     // retained, now-stale credential.
@@ -1427,8 +976,137 @@ Use \`/channel agent clear\` to undo.`,
     return this.directConversationFor(address);
   }
 
+  /** `chatId`'s history as Discord keeps it, read live through REST
+   *  (discord-history.ts). A DM is read by its own chat id, the one its
+   *  messages carry. */
+  async readHistory(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]> {
+    // A read must not outlive this credential's epoch: `stop` aborts it, and
+    // no request is sent once it has.
+    const { get, signal, done } = this.epochGet("Discord connection stopped during the read");
+    try {
+      return await this.readHistoryWith(get, chatId, read, signal);
+    } finally {
+      // Whatever ended the read, nothing it started sends on.
+      done();
+    }
+  }
+
+  /** A GET bound to this credential's epoch: `stop` aborts it, after which it
+   *  sends nothing and rejects with `stoppedMessage`. A 401 is reported as a
+   *  rejected credential. `done` ends it, aborting whatever is still in
+   *  flight. Throws once the connection has stopped. */
+  private epochGet(stoppedMessage: string): {
+    get: DiscordGet;
+    signal: AbortSignal;
+    done: () => void;
+  } {
+    if (this.stopped) throw new Error("Discord connection has stopped");
+    const controller = new AbortController();
+    this.activeApiRequestControllers.add(controller);
+    const aborted = new Promise<never>((_resolve, reject) => {
+      controller.signal.addEventListener("abort", () => reject(new Error(stoppedMessage)), {
+        once: true,
+      });
+    });
+    void aborted.catch(() => undefined);
+    const get: DiscordGet = async (route, query) => {
+      if (controller.signal.aborted) return aborted;
+      const request = this.rest
+        .get(route, { ...(query ? { query } : {}), signal: controller.signal })
+        .catch((err: unknown) => {
+          this.reportRejectedCredential(err);
+          throw err;
+        });
+      // discord.js does not observe the signal while it waits on a bucket.
+      void request.catch(() => undefined);
+      return Promise.race([request, aborted]);
+    };
+    const done = () => {
+      controller.abort();
+      this.activeApiRequestControllers.delete(controller);
+    };
+    return { get, signal: controller.signal, done };
+  }
+
+  private async readHistoryWith(
+    get: DiscordGet,
+    chatId: ChatId,
+    read: TalkHistoryRead,
+    signal: AbortSignal,
+  ): Promise<ChannelMessage[]> {
+    const botUser = this.client.user;
+    const botId = botUser?.id ?? ((await get(discordJs().Routes.user())) as { id: string }).id;
+    return readDiscordHistory(
+      {
+        get,
+        botId,
+        textOf: discordInboundText,
+        readsHistoryIn: (chat) => this.readsHistoryIn(get, chat, botId, signal),
+        nicknameOf: (guildId, userId) =>
+          this.client.guilds.cache.get(guildId)?.members.cache.get(userId)?.nickname ?? undefined,
+      },
+      chatId,
+      read,
+    );
+  }
+
+  /** Whether the bot holds Read Message History in a guild chat or thread,
+   *  read from Discord now through the read's own `get`, so the read's
+   *  cancellation covers it (discord-permissions.ts). Discord refusing the
+   *  chat answers no; a failure that says nothing about access answers null. */
+  private async readsHistoryIn(
+    get: DiscordGet,
+    chat: WireChannel,
+    botId: string,
+    signal: AbortSignal,
+  ): Promise<boolean | null> {
+    try {
+      return await botReadsHistory(get, chat, botId);
+    } catch (err) {
+      const status = (err as { status?: unknown } | null)?.status;
+      // A stopped read, and a 401 (already reported by `get`), end the read.
+      if (signal.aborted || status === 401) throw err;
+      if (status === 403 || status === 404) return false;
+      return null;
+    }
+  }
+
+  /** Reports a 401 from Discord as a rejected credential, as the broker does,
+   *  and says whether it was one. */
+  private reportRejectedCredential(err: unknown): boolean {
+    if ((err as { status?: unknown } | null)?.status !== 401) return false;
+    this.onGatewayFault?.({
+      kind: "credential",
+      cause: new Error("Discord REST API rejected the bot credential"),
+    });
+    return true;
+  }
+
   async directConversationFor(channelUserId: string): Promise<string> {
-    return (await this.client.users.createDM(channelUserId)).id;
+    return (await this.directMessageWith(channelUserId)).id;
+  }
+
+  /** The bot's direct message with user `userId`, opened or found. */
+  private directMessageWith(userId: string) {
+    return this.client.users.createDM(userId);
+  }
+
+  /** Sends `text` to user `accountId` in their direct message with the bot.
+   *  A bot can show one member a message in a shared chat only to answer a
+   *  command, so the direct message is the private place. A user whose
+   *  direct messages are closed to the bot, who shares no server with it, or
+   *  who is another bot or unknown to Discord, reads as
+   *  {@link PrivateMessageRefused}, whether Discord refuses to open the
+   *  direct message or to send to it. */
+  async sendOnlyTo(accountId: string, text: string): Promise<void> {
+    try {
+      const dm = await this.directMessageWith(accountId);
+      for (const chunk of splitMessage(text.trim())) await dm.send({ content: chunk });
+    } catch (err) {
+      const refused = err instanceof discordJs().DiscordAPIError && dmRefusal(Number(err.code));
+      if (refused) throw new PrivateMessageRefused(accountId, refused, { cause: err });
+      throw err;
+    }
   }
 
   async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
@@ -1556,7 +1234,7 @@ Use \`/channel agent clear\` to undo.`,
     return thread;
   }
 
-  onInbound(handler: (msg: ChannelMessage) => Promise<void>): void {
+  onInbound(handler: (msg: connections.Message) => Promise<void>): void {
     this.handler = handler;
   }
 
@@ -1578,28 +1256,7 @@ Use \`/channel agent clear\` to undo.`,
   }
 
   private extractAttachments(message: Message): Attachment[] {
-    const attachments: Attachment[] = [];
-    for (const att of message.attachments.values()) {
-      const mimeType = att.contentType ?? undefined;
-      const fileName = att.name
-        ? discordAttachmentName(att.name, att.title)
-        : (att.title ?? undefined);
-      if (mimeType?.startsWith("image/")) {
-        attachments.push({ type: "image", url: att.url, fileName });
-      } else if (mimeType?.startsWith("video/")) {
-        attachments.push({ type: "video", url: att.url, mimeType, fileName });
-      } else if (mimeType?.startsWith("audio/")) {
-        attachments.push({ type: "audio", url: att.url, mimeType, fileName });
-      } else {
-        attachments.push({
-          type: "document",
-          url: att.url,
-          mimeType,
-          fileName,
-        });
-      }
-    }
-    return attachments;
+    return [...message.attachments.values()].map(discordAttachment);
   }
 
   private async sendAttachment(
@@ -1657,17 +1314,30 @@ const ALL_MENTIONS = {
   parse: ["users", "roles", "everyone"] as ("users" | "roles" | "everyone")[],
 };
 
+/** Why Discord refused to open or send to a direct message with the user,
+ *  when error `code` is about the user; otherwise undefined. Opening one
+ *  with another bot answers 50007. */
+function dmRefusal(code: number): string | undefined {
+  const codes = discordJs().RESTJSONErrorCodes;
+  switch (code) {
+    case codes.CannotSendMessagesToThisUser:
+      return "they take no direct messages from the bot";
+    case codes.CannotSendMessagesToThisUserDueToHavingNoMutualGuilds:
+      return "they share no server with the bot";
+    case codes.UnknownUser:
+      return "Discord knows no such user";
+    case codes.InvalidRecipients:
+      return "Discord takes no direct message with them";
+    default:
+      return undefined;
+  }
+}
+
 /** A Discord message id: a snowflake, a decimal number. */
 const DISCORD_SNOWFLAKE = /^\d{1,20}$/;
 
-function answersLine(agent: string | null): string {
-  return agent
-    ? `messages now route to ${agent}`
-    : "no agent answers here: this account has no agent, or it is not loaded";
-}
-
 /** Breaks at newlines where possible. */
-function splitMessage(text: string, maxLength = 2000): string[] {
+export function splitMessage(text: string, maxLength = 2000): string[] {
   if (text.length <= maxLength) return [text];
 
   const chunks: string[] = [];

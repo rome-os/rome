@@ -23,6 +23,8 @@ export interface DriveOptions {
   log: (line: string) => void;
   /** The reasoning effort each owner message asks for; the stack's setting when absent. */
   effort?: string;
+  /** Whether the chat has a Tasks panel to wait on; false for a plain dashboard chat. */
+  tasks?: boolean;
 }
 
 export interface DriveResult {
@@ -120,7 +122,10 @@ export async function drive(
     while (Date.now() < deadline) {
       const messages = await api.messages(chatId);
       await answerCards(messages);
-      const [turns, current] = await Promise.all([api.turns(chatId), api.tasks(chatId)]);
+      const [turns, current] = await Promise.all([
+        api.turns(chatId),
+        options.tasks === false ? [] : api.tasks(chatId),
+      ]);
       tasks = current;
       for (const task of tasks) {
         if (task.endReason === "no_response" && !endedNoResponse.has(task.id)) {

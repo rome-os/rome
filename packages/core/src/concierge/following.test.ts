@@ -202,10 +202,13 @@ function setup(
   const chatOwners = new Map<string, string>();
   /** The task notes each chat's digest would list, until a digest that lists them runs to its end. */
   const taskNotes = new Map<string, DigestTaskNotes>();
-  /** Dashboard admins dropped from the allow-list. */
-  const dropped = new Set<string>();
   /** The chat whose turn calls the follow actions. */
   const calling = { chat: null as string | null };
+  /** Chats on a connection where the Concierge answers, such as a Discord channel. */
+  const connectionChats = new Map<
+    string,
+    { id: string; channel: string; threadId: string; name: string }
+  >();
   /** The chat each Concierge turn ran in, in order. */
   const turnChats: string[] = [];
   const routines = new Map<string, Routine>();
@@ -378,10 +381,12 @@ function setup(
   const service = {
     findChatId: async (owner = GUARDIAN_OWNER) => mainChatIdOf(owner),
     ownerOfChat,
-    isServed: async (owner: string) => !dropped.has(owner),
     conciergeChat: async (id: string) => liveChats.get(id) ?? null,
+    connectionChat: async (id: string) => connectionChats.get(id) ?? null,
     deliveryChat: async (id: string | null | undefined, owner?: string) =>
-      id && liveChats.has(id) ? id : mainChatIdOf(owner ?? (await ownerOfChat(id))),
+      id && (liveChats.has(id) || connectionChats.has(id))
+        ? id
+        : mainChatIdOf(owner ?? (await ownerOfChat(id))),
     runSystemTurn: async (
       chatId: string,
       prompt: string,
@@ -427,9 +432,9 @@ function setup(
     omitted,
     items,
     liveChats,
+    connectionChats,
     chatOwners,
     taskNotes,
-    dropped,
     calling,
     turnChats,
     following: () => following!,
@@ -1360,6 +1365,24 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
+  it("reports a follow set in a chat on a connection to that chat", async () => {
+    const s = setup();
+    s.connectionChats.set("discord-900", {
+      id: "discord-900",
+      channel: "discord_app",
+      threadId: "900",
+      name: "#team",
+    });
+    s.calling.chat = "discord-900";
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    expect(await chatOf(s, "acme/widgets")).toEqual({
+      id: "discord-900",
+      name: "#team",
+      main: false,
+    });
+    s.stop();
+  });
+
   it("keeps a follow's chat when another chat follows it again, and says where it reports", async () => {
     const s = setup();
     s.calling.chat = "calendar";
@@ -1505,9 +1528,7 @@ describe("follows in several Concierge chats", () => {
     /** A no-response note for task `id` in a chat's next digest. */
     const noResponseNote = (id: string): DigestTaskNotes => ({
       text: `<task_review>\n<ended_no_response task="${id}" title="Flights"/>\n</task_review>`,
-      passive: [],
       noResponse: [id],
-      unstarted: [],
     });
 
     it("gives a chat with only task notes a digest turn that lists them", async () => {
@@ -1897,33 +1918,6 @@ describe("follows in several Concierge chats", () => {
     expect(s.turnChats).toEqual([annMain]);
     expect((await s.items.owedToDigest(ANN)).map((i) => i.chatId)).toEqual([annMain]);
     expect(await s.items.owedToDigest()).toEqual([]);
-    s.stop();
-  });
-
-  it("serves a visitor dropped from the allow-list nothing, and resumes once they are back", async () => {
-    rs.useFakeTimers();
-    const s = withAnn(setup({ triage: { e1: "important", e2: "important", e3: "digest" } }));
-    s.calling.chat = annMain;
-    await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
-    s.calling.chat = null;
-    s.dropped.add(ANN);
-    await fire(s, "e1");
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    // Not triaged, not kept, not told, and nothing waits in their digest.
-    expect(s.triaged.flat()).toEqual([]);
-    expect(s.turnChats).toEqual([]);
-    expect(await s.items.owedToDigest(ANN)).toEqual([]);
-    await s.action("core:concierge_digest").execute({ owner: ANN }, {} as never);
-    expect(s.turnChats).toEqual([]);
-    // Their follow stays, and the next event after they are back is told.
-    const watch = (await s.following().list(ANN)).connectors.find((c) => c.service === "github")
-      ?.capabilities.watch;
-    expect(watch?.follows?.map((f) => f.target)).toEqual(["acme/widgets"]);
-    s.dropped.delete(ANN);
-    await fire(s, "e2");
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    expect(s.turnChats).toEqual([annMain]);
-    expect(s.turns.at(-1)).toContain("line for e2");
     s.stop();
   });
 

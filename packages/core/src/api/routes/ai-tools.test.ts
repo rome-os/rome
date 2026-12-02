@@ -10,6 +10,8 @@ import { ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING } from "../../agent/index.js";
 import { settings } from "../../db/schema.js";
 import { setInstanceTokenInMemory } from "../../instance/instance-identity.js";
 import { reportOf } from "../../test/kit/model-accounts.js";
+import { runWithSessionActor } from "../../access/session-actor.js";
+import { asGuardian } from "../../test/signed-in.js";
 
 const {
   isAnthropicAuthRevokedMock,
@@ -738,5 +740,51 @@ describe("Rome credits API", () => {
     );
     const { status } = await get("/ai-tools/rome-credits");
     expect(status).toBe(503);
+  });
+});
+
+describe("a card's switch and Continue, and the notices", () => {
+  it("answers a member, whoever's chat the card is in", async () => {
+    const testDb = createTestDb();
+    try {
+      const deps = await buildTestDeps(testDb.db);
+      const switchCard = rs.fn(async () => {});
+      const continueCard = rs.fn(async () => {});
+      const app = asGuardian(
+        new Hono().route(
+          "/",
+          aiToolsRoutes({
+            ...deps,
+            providerFailures: {
+              cards: async () => [{ messageId: "m1", chatId: "task" }],
+              outages: async () => [
+                { id: "o1", noticeChatId: "concierge", chats: [{ chatId: "task" }] },
+              ],
+              switchCard,
+              continueCard,
+            } as never,
+          }),
+        ),
+      );
+      const visitor = { kind: "visitor" as const, accountId: "acct-v", email: "v@example.com" };
+      const post = (path: string, body: unknown) =>
+        runWithSessionActor(visitor, () =>
+          app.request(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        );
+      const change = { kind: "provider", provider: "openai" };
+      expect((await post("/ai-tools/provider-failures/m1/switch", change)).status).toBe(200);
+      expect((await post("/ai-tools/provider-failures/m1/continue", {})).status).toBe(200);
+      const listed = await runWithSessionActor(visitor, () =>
+        app.request("/ai-tools/provider-outages"),
+      );
+      expect((await listed.json()).outages).toMatchObject([{ id: "o1", chatIds: ["task"] }]);
+      expect(continueCard).toHaveBeenCalledWith("m1");
+    } finally {
+      testDb.close();
+    }
   });
 });

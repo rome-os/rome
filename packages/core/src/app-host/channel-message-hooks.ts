@@ -5,6 +5,7 @@ import type { ChannelMessageHook } from "../apps/hooks/types.js";
 import type { ArtifactRef } from "../apps/state.js";
 import { createLogger, type Logger } from "../logger.js";
 import { createChannelMessageHook } from "./app-actions-wiring.js";
+import type { WakeGateFor } from "../participation/wake-gate/index.js";
 
 const log = createLogger("channel-message-hooks");
 
@@ -13,9 +14,8 @@ const HOOK_NAME = "channel-message";
 export interface ChannelMessageHooksOptions {
   catalog: Pick<AppCatalog, "listArtifacts">;
   /** What every app's hook is created with. */
-  deps: ChannelMessageHookDeps;
-  /** Whether an app's hook may load now. Absent, every app's may. */
-  mayLoad?: (appId: string) => boolean;
+  /** The SDK's hook deps, and the wake gate the SDK does not describe yet. */
+  deps: ChannelMessageHookDeps & { wakeGateFor: WakeGateFor };
   /** An app's hook failed to load or to register, and is not live. */
   onFailed: (appId: string, error: string) => void;
   /** An app's hook loaded and registered. */
@@ -169,14 +169,11 @@ export class ChannelMessageHooks {
     }
   }
 
-  /** Each app's `channel-message` hook that may load now. */
+  /** Each app's `channel-message` hook. */
   private artifacts(): ArtifactRef[] {
     return this.options.catalog
       .listArtifacts("hook")
-      .filter(
-        (artifact) =>
-          artifact.publicName === HOOK_NAME && (this.options.mayLoad?.(artifact.ownerId) ?? true),
-      );
+      .filter((artifact) => artifact.publicName === HOOK_NAME);
   }
 
   private async open(artifact: ArtifactRef): Promise<void> {

@@ -1,5 +1,4 @@
 import { romeToolPorts } from "../core/rome-tool-ports.js";
-import { appGuardianProfile } from "../app-host/guardian-profile.js";
 import { AgentRecordedSessions } from "../sessions/agent-recorded-sessions.js";
 import { createLogger } from "../logger.js";
 import { sessionOpeningFor } from "../core/session-opening.js";
@@ -17,6 +16,8 @@ import {
 } from "./db.js";
 import * as schema from "../db/schema.js";
 import type { DrizzleDb } from "../db/index.js";
+import type * as connections from "../connections/message.js";
+import { legacyMessage } from "../connections/test-fixtures.js";
 import { givenGrant } from "../connections/connection.js";
 import type { GrantValue } from "../connections/grant.js";
 import type { Credential } from "../connections/types.js";
@@ -61,6 +62,8 @@ import { systemClock } from "../lib/clock.js";
 import { EventCatalog } from "../event-catalog.js";
 import { Permissions } from "../access/permissions.js";
 import { loadAppPermissions } from "../apps/app-permissions.js";
+import { COOKIE_NAME, createSession } from "../access/auth.js";
+import { sessionActorMiddleware } from "../access/session-actor.js";
 import { DashboardAccessState } from "../access/dashboard-access-state.js";
 import { DashboardAccessStore } from "../access/dashboard-access-store.js";
 import { VisitorAllowListSync } from "../access/visitor-allowlist-sync.js";
@@ -80,8 +83,6 @@ import type {
 import type { Talker } from "../connections/types.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { AppConnectionAccessRepository } from "../connections/app-connection-access.js";
-import { PeopleRepository } from "../db/repositories/people.js";
-import { GuardianLinkCodes } from "../people/guardian-link-code.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { LinkedInStoreRepository } from "../db/repositories/linkedin-store.js";
 import { WhatsAppStoreRepository } from "../db/repositories/whatsapp-store.js";
@@ -102,6 +103,9 @@ import { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { ConnectionKindOfChannel } from "../db/repositories/channel-records.js";
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { AccountLinkOf } from "../chats/connected-accounts/account-links.js";
+import { accountCodesVoidedIn } from "../chats/connected-accounts/account-code-admission.js";
+import { accountCodeContext } from "../identity/application/account-codes.js";
+import { guardianWithAccounts, memberContext } from "../access/application/members.js";
 import { SettingsRepository } from "../db/repositories/settings.js";
 import { AppKeysRepository } from "../apps/repositories/app-keys.js";
 import { AppKeyInjector } from "../apps/app-keys/injector.js";
@@ -230,7 +234,7 @@ export interface SentMessage {
 export class FakeTransport {
   /** Every message sent and accepted, oldest first. */
   readonly sentMessages: SentMessage[] = [];
-  private readonly listeners = new Set<(message: ChannelMessage) => Promise<void>>();
+  private readonly listeners = new Set<(message: connections.Message) => Promise<void>>();
 
   constructor(readonly channel = "test") {}
 
@@ -242,7 +246,7 @@ export class FakeTransport {
   }
 
   /** What the Connection's talker delivers through. */
-  listen(listener: (message: ChannelMessage) => Promise<void>): () => void {
+  listen(listener: (message: connections.Message) => Promise<void>): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -255,7 +259,9 @@ export class FakeTransport {
    */
   async receive(overrides: Partial<ChannelMessage> = {}): Promise<ChannelMessage> {
     const message = buildMessage({ channel: this.channel, ...overrides });
-    await Promise.all([...this.listeners].map((listener) => listener(message)));
+    // The talker hands over the Connections message apps receive this as.
+    const heard = legacyMessage(message);
+    await Promise.all([...this.listeners].map((listener) => listener(heard)));
     return message;
   }
 }
@@ -287,7 +293,7 @@ export function createTestConnections(
       id,
       connectionKind,
       withTalker: (call: (talker: TestTalker) => unknown) => call(live),
-      hearTalker: (handler: (message: ChannelMessage) => Promise<void>) =>
+      hearTalker: (handler: (message: connections.Message) => Promise<void>) =>
         transport.listen(handler),
       isUnlocked: (capability: string) => capability === "chat",
       status: () => ({ chat: { state: "unlocked" } }),
@@ -334,7 +340,7 @@ function talkerOver(transport: FakeTransport): TestTalker {
   };
 }
 
-/** An address book with nobody in it, for a rig that reads no People. */
+/** An address book with nobody in it. */
 export const noAccounts: Accounts = {
   listAccounts: async () => ({ accounts: [] }),
   resolve: async () => null,
@@ -342,7 +348,7 @@ export const noAccounts: Accounts = {
 
 /** The harness's channel list over `connections`, built by the production
  *  `channelList`. A test that fakes a talker rebuilds the list with it. */
-export function testChannels(
+function testChannels(
   deps: Pick<TestDeps, "db" | "whatsAppAccounts" | "linkedInAccounts">,
   connections: TestConnections,
 ): Channels {
@@ -526,7 +532,6 @@ export async function buildTestDeps(
   }
 
   const appConnectionAccessRepo = new AppConnectionAccessRepository(db);
-  const peopleRepo = new PeopleRepository(db);
   const channelRecords = new ChannelRecordsRepository(db, testAccountLinkOf);
   const whatsAppStoreRepo = new WhatsAppStoreRepository(db);
   const whatsAppAccounts = new WhatsAppAccounts(whatsAppStoreRepo);
@@ -575,11 +580,6 @@ export async function buildTestDeps(
       adapters: chatsWired.adapters,
       speakers: chatsWired.speakers,
     },
-    guardianProfile: appGuardianProfile({
-      db,
-      settingsRepo,
-      reactivateFloating: () => routineEngine.reactivateFloating(),
-    }),
   });
   const actionExecutionsRepo = new ActionExecutionsRepository(db);
   const executionJournalRepo = new ExecutionJournalRepository(db);
@@ -762,7 +762,7 @@ export async function buildTestDeps(
   const dashboardAccessState = new DashboardAccessState();
   await dashboardAccessState.load(db);
   // Not linked, so a test that saves the allow-list never reaches the network.
-  const dashboardAccessStore = new DashboardAccessStore(settingsRepo);
+  const dashboardAccessStore = new DashboardAccessStore(settingsRepo, db);
   const visitorAllowListSync = new VisitorAllowListSync({
     getEnrollmentId: () => null,
     onLinkChanged: () => () => {},
@@ -784,8 +784,7 @@ export async function buildTestDeps(
     db,
     appConnectionAccessRepo,
     sessionRepository,
-    peopleRepo,
-    guardianLinkCodes: new GuardianLinkCodes(),
+    guardianPerson: async () => (await guardianWithAccounts(memberContext(db)))?.person ?? null,
     whatsAppStoreRepo,
     whatsAppAccounts,
     linkedInStoreRepo,
@@ -811,6 +810,7 @@ export async function buildTestDeps(
     appRuntimeRepositories,
     policiesRepo,
     webchatRepo,
+    voidAccountCodesIn: accountCodesVoidedIn({ codes: accountCodeContext(db) }),
     chats: chatsWired.chats,
     messages: chatsWired.messages,
     recording: {
@@ -826,7 +826,6 @@ export async function buildTestDeps(
     routineRunsRepo,
     personalData: new PersonalDataRepository(db, PERSONAL_DATA_SOURCES),
     deviceConnections: new DeviceConnectionsRepository(db),
-    placeAudience: async () => "shared",
     routineEngine,
     eventCatalog: new EventCatalog(),
     appCatalog,
@@ -837,14 +836,13 @@ export async function buildTestDeps(
     actionRegistry,
     agentLoader,
     agentsByName: () => agentsByLegacyName(agentLoader.list(), artifactIdentity.legacyBindings),
-    accountListening: { changed: () => {} },
     skillCatalog,
     appsRoot: join(appDomainRoot, "apps"),
     agentSessionManager,
     sessionOpeningFor: sessionOpeningFor({ channelSurface: testChannelSurface }),
     conversationTitleGenerator: {
       async generate(firstMessage) {
-        return normalizeConversationTitle(firstMessage) ?? "New Chat";
+        return normalizeConversationTitle(firstMessage) ?? "New chat";
       },
     },
     agentRunner,
@@ -865,13 +863,14 @@ export async function buildTestDeps(
       listDevices: async () => ({ devices: [] }),
       renameDevice: async () => ({ ok: true }),
       removeDevice: async () => ({ ok: true }),
+      runAction: async () => ({ ok: false, code: "target_unavailable", message: "offline" }),
       getStatus: async () => ({
         connection: "not_configured",
         checkedAt: new Date().toISOString(),
         devices: [],
       }),
     },
-    wechatApp: null,
+    connectionKinds: [],
     computerUse: {
       getStatus: async () => ({
         daemon: { status: "unavailable", version: null },
@@ -1230,6 +1229,7 @@ export async function createAppLifecycleHarness(
       ...(options.romeCloudListings ? { romeCloudListings: options.romeCloudListings } : {}),
     };
     const router = new Hono();
+    router.use("*", sessionActorMiddleware(db));
     router.route("/", appsRoutes(apiDeps));
 
     return {
@@ -1248,7 +1248,9 @@ export async function createAppLifecycleHarness(
 
   async function honoFetch(path: string, init: RequestInit = {}): Promise<Response> {
     const url = new URL(`http://app-e2e.test${path.startsWith("/") ? path : `/${path}`}`);
-    return runtime.router.fetch(new Request(url, init));
+    const request = new Request(url, init);
+    request.headers.set("cookie", `${COOKIE_NAME}=${createSession("guardian")}`);
+    return runtime.router.fetch(request);
   }
 
   function hasAction(name: string): boolean {
@@ -1305,47 +1307,6 @@ export async function createAppLifecycleHarness(
     restart,
     cleanup,
   } as AppLifecycleHarness;
-}
-
-/**
- * Make each named channel one of the guardian's own connected accounts: a
- * channel record that knows its account, a live grant reaching that account,
- * and a link from it to the guardian. A person's page reads and sends only
- * over the guardian's own accounts, so a test of that page names the channels
- * it reads through here. `guardianId` is the seeded guardian's.
- */
-export function ownedByGuardian(
-  db: DrizzleDb,
-  peopleRepo: PeopleRepository,
-  guardianId: string,
-  owned: readonly { channel: string; platform: string }[],
-): void {
-  for (const { channel, platform } of owned) {
-    const account = { platform, id: `guardian-on-${channel}` };
-    db.insert(schema.channels)
-      .values({
-        id: channel,
-        connectionKind: channel,
-        platform,
-        platformAccountId: account.id,
-        connectionId: null,
-        createdAt: new Date(0),
-      })
-      .onConflictDoUpdate({
-        target: schema.channels.id,
-        set: { platformAccountId: account.id },
-      })
-      .run();
-    db.insert(schema.connectionGrants)
-      .values({
-        custody: `test:guardian:${channel}`,
-        state: "authorized",
-        platform,
-        accountId: account.id,
-      })
-      .run();
-    peopleRepo.linkStated(account, guardianId);
-  }
 }
 
 /** A grant, as a fix or a connect leaves it, that reaches the account

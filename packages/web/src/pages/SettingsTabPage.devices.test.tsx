@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { ROME_NODE_DOCKER_COMPOSE } from "@/components/device-connection-cards";
 import i18n from "@/i18n";
 import type { DesktopDeviceStatus } from "@/lib/electron-shell";
 import DeviceActivityPage from "./DeviceActivityPage";
@@ -48,15 +49,12 @@ it("lists devices independently of the settings request", async () => {
     devices: [
       { id: "one", name: "MacBook", platform: "macos", status: "connected" },
       { id: "two", name: "Desktop", platform: "linux", status: "not_connected" },
-      { id: "three", name: "Old computer", platform: "windows", status: "revoked" },
     ],
   }));
   expect(await screen.findByText("Linux · Not connected")).toBeTruthy();
   expect(screen.getByRole("link", { name: /Desktop/ }).getAttribute("href")).toBe(
     "/settings/devices/two",
   );
-  // A revoked device waits behind its toggle.
-  expect(screen.queryByText("Old computer")).toBeNull();
 });
 
 it("shows a device that could not be checked as unknown", async () => {
@@ -94,7 +92,7 @@ it("holds the devices page in place while the first read is pending", async () =
   expect(await screen.findByRole("button", { name: "Link device" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Devices" })).toBeTruthy();
   // The service-recovery page waits for an answer that says the service needs it.
-  expect(screen.queryByRole("heading", { name: "Connect a computer" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Connect a device" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
 });
 
@@ -152,17 +150,91 @@ it("drops the device list when the service stops and does not start it on its ow
   ).toBe(true);
 });
 
-it("offers computer setup for an idle running service without an error", async () => {
+it("shows device guides including the container Compose config and docs link in the empty list", async () => {
   renderDevices(() => ({
     connection: "stopped",
     checkedAt: new Date().toISOString(),
     devices: [],
   }));
-  expect(await screen.findByText("No computers are linked to this account.")).toBeTruthy();
-  await userEvent.click(screen.getByRole("button", { name: "Link device" }));
-  expect(await screen.findByText("rome-node connect")).toBeTruthy();
+  const setup = within(await screen.findByRole("region", { name: "Connect a device" }));
+  expect(setup.getByRole("heading", { name: "App" })).toBeTruthy();
+  expect(setup.getByRole("link", { name: "Download Rome" })).toBeTruthy();
+  expect(setup.getByRole("heading", { name: "Rome Node CLI" })).toBeTruthy();
+  expect(setup.getByText("rome-node connect")).toBeTruthy();
+  expect(setup.getByRole("heading", { name: "Rome Node container" })).toBeTruthy();
+  expect(setup.queryByText("Coming soon")).toBeNull();
+  const composeCode = setup.getByText(/ghcr\.io\/rome-os\/rome-node:latest/);
+  expect(composeCode.textContent).toBe(ROME_NODE_DOCKER_COMPOSE);
+  expect(composeCode.closest("pre")?.className).toContain("select-text");
+  expect(setup.getByRole("button", { name: "Copy Compose" })).toBeTruthy();
+  const docsLink = setup.getByRole("link", { name: "Docker deployment guide" });
+  expect(docsLink.getAttribute("href")).toBe(
+    "https://github.com/rome-os/rome/blob/main/docs/rome-node.md#run-rome-node-with-docker",
+  );
+  expect(docsLink.getAttribute("target")).toBe("_blank");
+  expect(screen.queryByRole("button", { name: "Link device" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Start service" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("opens each setup guide from Link device, copies Compose, and returns focus on Escape", async () => {
+  renderDevices(() => ({
+    connection: "online",
+    checkedAt: new Date().toISOString(),
+    devices: [{ id: "mac", name: "MacBook", platform: "macos", status: "connected" }],
+  }));
+  const user = userEvent.setup();
+  const writeText = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await screen.findByRole("link", { name: /MacBook/ });
+  const trigger = screen.getByRole("button", { name: "Link device" });
+  const callsBefore = rs.mocked(fetch).mock.calls.length;
+  const choices = [
+    ["App", "Download Rome"],
+    ["Rome Node CLI", "rome-node connect"],
+    ["Rome Node container", "Docker deployment guide"],
+  ] as const;
+  for (const [name, text] of choices) {
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name }));
+    const dialog = await screen.findByRole("dialog", { name });
+    expect(within(dialog).getByText(text)).toBeTruthy();
+    if (name === "Rome Node container") {
+      expect(within(dialog).queryByText("Coming soon")).toBeNull();
+      const composeCode = within(dialog).getByText(/ghcr\.io\/rome-os\/rome-node:latest/);
+      expect(composeCode.textContent).toBe(ROME_NODE_DOCKER_COMPOSE);
+      await user.click(within(dialog).getByRole("button", { name: "Copy Compose" }));
+      expect(writeText).toHaveBeenCalledWith(ROME_NODE_DOCKER_COMPOSE);
+      expect(await within(dialog).findByRole("button", { name: "Copied" })).toBeTruthy();
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      expect(
+        within(dialog).getByRole("link", { name: "Docker deployment guide" }).getAttribute("href"),
+      ).toBe(
+        "https://github.com/rome-os/rome/blob/main/docs/rome-node.md#run-rome-node-with-docker",
+      );
+    }
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  }
+  expect(rs.mocked(fetch)).toHaveBeenCalledTimes(callsBefore);
+});
+
+it("keeps Compose selectable and alerts when the browser refuses clipboard access", async () => {
+  renderDevices(() => ({
+    connection: "stopped",
+    checkedAt: new Date().toISOString(),
+    devices: [],
+  }));
+  const user = userEvent.setup();
+  rs.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+  const setup = within(await screen.findByRole("region", { name: "Connect a device" }));
+  await user.click(setup.getByRole("button", { name: "Copy Compose" }));
+  expect((await setup.findByRole("alert")).textContent).toBe(
+    "Could not copy. Select the configuration instead",
+  );
+  expect(setup.getByRole("button", { name: "Copy Compose" })).toBeTruthy();
+  const composeCode = setup.getByText(/ghcr\.io\/rome-os\/rome-node:latest/);
+  expect(composeCode.textContent).toBe(ROME_NODE_DOCKER_COMPOSE);
+  expect(composeCode.closest("pre")?.className).toContain("select-text");
 });
 
 it("starts only on explicit click and refreshes server truth after success", async () => {
@@ -185,8 +257,9 @@ it("starts only on explicit click and refreshes server truth after success", asy
     }),
     start,
   );
-  const button = await screen.findByRole("button", { name: "Start service" });
-  expect(screen.getByRole("heading", { name: "Connect a computer" })).toBeTruthy();
+  const connection = within(await screen.findByRole("region", { name: "Rome connection" }));
+  const button = connection.getByRole("button", { name: "Start service" });
+  expect(screen.getByRole("heading", { name: "Connect a device" })).toBeTruthy();
   expect(start).not.toHaveBeenCalled();
   await userEvent.click(button);
   const pending = await screen.findByRole("button", { name: "Starting…" });
@@ -194,7 +267,8 @@ it("starts only on explicit click and refreshes server truth after success", asy
   await userEvent.click(pending);
   expect(start).toHaveBeenCalledTimes(1);
   finish();
-  expect(await screen.findByText("No computers are linked to this account.")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("Service not running")).toBeNull());
+  expect(screen.getByRole("heading", { name: "Connect a device" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Start service" })).toBeNull();
 });
 
@@ -223,7 +297,7 @@ it.each([
   expect(start).toHaveBeenCalledTimes(1);
 });
 
-it("localizes the service recovery and computer setup in Chinese", async () => {
+it("localizes the service recovery and device setup in Chinese", async () => {
   await i18n.changeLanguage("zh-CN");
   try {
     renderDevices(() => ({
@@ -231,9 +305,17 @@ it("localizes the service recovery and computer setup in Chinese", async () => {
       checkedAt: new Date().toISOString(),
       devices: [],
     }));
-    expect(await screen.findByRole("button", { name: "启动服务" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "连接电脑" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "安装与连接指南" })).toBeTruthy();
+    const connection = within(await screen.findByRole("region", { name: "Rome 连接" }));
+    expect(connection.getByRole("button", { name: "启动服务" })).toBeTruthy();
+    const setup = within(screen.getByRole("region", { name: "连接设备" }));
+    expect(setup.getByRole("heading", { name: "应用" })).toBeTruthy();
+    expect(setup.getByRole("link", { name: "下载 Rome" })).toBeTruthy();
+    expect(setup.getByRole("heading", { name: "Rome Node CLI" })).toBeTruthy();
+    expect(setup.getByRole("link", { name: "安装与连接指南" })).toBeTruthy();
+    expect(setup.getByRole("heading", { name: "Rome Node 容器" })).toBeTruthy();
+    expect(setup.queryByText("即将推出")).toBeNull();
+    expect(setup.getByRole("button", { name: "复制 Compose" })).toBeTruthy();
+    expect(setup.getByRole("link", { name: "Docker 部署说明" })).toBeTruthy();
   } finally {
     cleanup();
     await i18n.changeLanguage("en");
@@ -372,19 +454,19 @@ describe("managing a device from its page", () => {
     expect(requests).toEqual([{ method: "DELETE", url: "/api/devices/one", body: undefined }]);
   });
 
-  it("keeps the dialog open while the revocation is unconfirmed", async () => {
+  it("keeps the dialog open and shows the error when the removal fails", async () => {
     renderDevice(
-      { status: "revoked" },
+      { status: "connected" },
       () =>
-        new Response(JSON.stringify({ error: "revocation_pending" }), {
-          status: 409,
+        new Response(JSON.stringify({ error: "device_not_found" }), {
+          status: 404,
           headers: { "Content-Type": "application/json" },
         }),
     );
     await menu("Remove");
     const dialog = await screen.findByRole("dialog", { name: "Remove MacBook?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    expect(await within(dialog).findByText(/has not confirmed it yet/)).toBeTruthy();
+    expect(await within(dialog).findByText(/has no such device in your account/)).toBeTruthy();
     expect(screen.queryByText("Devices list")).toBeNull();
   });
 });

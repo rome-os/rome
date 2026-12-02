@@ -1,10 +1,12 @@
 import { isWidgetAppPath } from "@rome-os/app-runtime";
 import { Hono } from "hono";
-import { currentChatOwner } from "../../access/session-actor.js";
+import { currentChatOwner, currentSessionActor, memberEmail } from "../../access/session-actor.js";
 import type { WebChatRepository } from "../../webchat/repository.js";
-import { canOpenChat } from "../../webchat/privacy.js";
+import { privateOwnerOf } from "../../webchat/privacy.js";
 import { getExternalRequestOrigin } from "../../lib/request-origin.js";
+import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { deviceConnectPath } from "../../connections/connect-card.js";
+import type { SetupStartOutcome } from "../../connections/setup/start.js";
 import { ASKING_DEVICE_HEADER, createLiveRoutes } from "../../connections/device/live-route.js";
 import type { DeviceConnection } from "../../connections/device/repository.js";
 import { DECLINED_LOCATION, sharedLocationAnswer } from "../../webchat/location-card.js";
@@ -29,8 +31,20 @@ interface CoreIo {
   origin: string;
   /** The props core stored with the widget, which a client cannot change. */
   props: Record<string, unknown>;
-  /** Who can read the widget's chat now, read when the event arrives. */
-  chatAudience(): Promise<"private" | "shared">;
+  /** Starts a connection's setup, as the Connections page's Connect does. */
+  startSetup(request: SetupStartRequest): Promise<SetupStartOutcome>;
+  /** Whether the event came from this instance's own pages, which the setup
+   *  route asks of a request too. */
+  sameOrigin: boolean;
+  /** The email of a member who sent the event; none for the guardian. */
+  memberEmail: () => Promise<string | undefined>;
+}
+
+/** What a setup start names: as `POST /api/connections/:idOrKind/grants/:grant/setup` takes it. */
+export interface SetupStartRequest {
+  idOrKind: string;
+  grant: string;
+  force?: boolean;
 }
 
 type CoreHandler = (context: Record<string, unknown>, io: CoreIo) => Promise<CoreReply>;
@@ -38,7 +52,10 @@ type CoreHandler = (context: Record<string, unknown>, io: CoreIo) => Promise<Cor
 /** A connection as `GET /api/connections` lists it, in the fields the connect
  *  card reads. */
 interface ConnectionStatus {
+  /** Null for a kind the guardian never connected. */
+  id: string | null;
   connectionKind: string;
+  grants: Record<string, unknown>;
   kindLabel?: string;
   state: "working" | "broken" | null;
   connect: { url: string | null; available: boolean; unavailableReason: string | null } | null;
@@ -68,10 +85,28 @@ async function deviceKindState(kind: string, io: CoreIo) {
 }
 
 /**
+ * The setup the Connections page's button starts for a kind that does not
+ * work: Reconnect on a broken connection, which starts afresh, else Connect on
+ * the kind, or on the one connection it lists. Null when no listing names a grant.
+ */
+function setupTarget(ofKind: readonly ConnectionStatus[]): SetupStartRequest | null {
+  const chosen =
+    ofKind.find((c) => c.state === "broken") ?? ofKind.find((c) => c.id === null) ?? ofKind[0];
+  const grant = chosen ? Object.keys(chosen.grants ?? {})[0] : undefined;
+  if (!chosen || !grant) return null;
+  return {
+    idOrKind: chosen.id ?? chosen.connectionKind,
+    grant,
+    force: chosen.state === "broken",
+  };
+}
+
+/**
  * The widgets core owns, by kind, and how each handles its events. The question
  * card's Send answers the agent with what was picked and typed, and its Dismiss
- * declines. The connect card's Connect opens the connection kind's
- * authorization page, or answers at once when the connection is working; its
+ * declines. The connect card's Connect starts the setup the Connections page
+ * starts and opens its authorization page, or answers at once when the
+ * connection is working; its
  * Check answers once the connection is working; its Dismiss declines. For a
  * device kind, Connect opens the device's page, which the device's own app
  * turns into its flow, and Check reads the device connections. Core
@@ -102,7 +137,36 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
           `${kind} can't be connected from the chat on this instance.`;
         return Response.json({ error: reason }, { status: 409 });
       }
-      return { open: connect.url };
+      // Shopify asks which store on its own install page, which the
+      // Connections page's Connect opens too.
+      if (kind === "shopify") return { open: connect.url };
+      if (!io.sameOrigin) {
+        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+      }
+      const target = setupTarget(ofKind);
+      if (!target) {
+        return Response.json(
+          { error: `Connect ${kind} in Settings › Connections.` },
+          { status: 409 },
+        );
+      }
+      const outcome = await io.startSetup(target);
+      if (outcome.status === "refused") {
+        return Response.json({ error: outcome.error }, { status: outcome.code });
+      }
+      const { state } = outcome.started;
+      if (state.status === "awaiting-redirect") return { open: state.url };
+      if (state.status === "done") return { answer: { kind, status: "connected" } };
+      const label = ofKind[0]?.kindLabel ?? kind;
+      return Response.json(
+        {
+          error:
+            state.status === "failed"
+              ? state.reason
+              : `Finish connecting ${label} in Settings › Connections.`,
+        },
+        { status: 409 },
+      );
     },
     check: async (context, io) => {
       const kind = String(io.props.kind ?? context.kind ?? "");
@@ -134,14 +198,15 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     [SHARE_LOCATION_EVENT]: async (context, io) => {
       const shared = sharedLocationAnswer(context);
       if (!shared) return Response.json({ error: "No location was sent." }, { status: 400 });
-      // The chat may have become shared since the card was shown, as when
-      // visitors were let in: then the position reaches nobody, and the card
-      // is answered as declined.
-      if ((await io.chatAudience()) !== "private") return { answer: DECLINED_LOCATION };
-      // A share the client sent by itself is marked so only on a card core
-      // marked for it; a client cannot mark any other.
-      const auto = context.auto === true && typeof io.props.autoShareToken === "string";
-      return { answer: auto ? { ...shared, auto: true } : shared };
+      // Only a press shares. A client built when cards could share by
+      // themselves may still send one; it records nothing, and the client
+      // shows Share and Not now.
+      if (context.auto === true) {
+        return Response.json({ error: "Only a press shares a location." }, { status: 409 });
+      }
+      // A share is the location of whoever pressed it.
+      const email = await io.memberEmail();
+      return { answer: { ...shared, ...(email ? { sharedBy: email } : {}) } };
     },
     [DECLINE_LOCATION_EVENT]: async () => ({ answer: DECLINED_LOCATION }),
   },
@@ -202,18 +267,20 @@ export interface WidgetEventDeps {
   /** Hands a request to Rome's own API, as if the caller had sent it there.
    *  `env` is the incoming request's, so the caller resolves the same way. */
   forward: (request: Request, env: unknown) => Response | Promise<Response>;
-  /** Whose chats the caller may open. */
+  /** Whose share-location cards the caller answers. */
   callerOwner?: () => Promise<string | null>;
-  /** Who can read a dashboard chat now. Absent, every chat reads as shared,
-   *  so no location is accepted. */
-  chatAudience?: (chatId: string) => Promise<"private" | "shared">;
+  /** A member caller's email, which a location they share is recorded under. */
+  callerEmail?: () => Promise<string | undefined>;
+  /** Starts a connection's setup: the operation behind the Connections page's
+   *  Connect. Absent, the connect card's Connect starts none and says so. */
+  startSetup?: (request: SetupStartRequest) => Promise<SetupStartOutcome>;
 }
 
 /**
  * Where a client (the web dashboard or the iOS app) sends every event a widget
  * fires. A widget is a message of its own, so its id is the message's id.
- * Core finds it, checks that the caller may open its chat and that the widget
- * declares the event, then hands the event to the widget's owner: an app's
+ * Core finds it, checks that the widget declares the event, then hands the
+ * event to the widget's owner: an app's
  * widget calls the app at `/api/apps/<app id>/<event>`; a widget core owns,
  * such as the question card, is handled here, and its answer becomes a turn in
  * the chat. The client only sends the event; it never decides what it means.
@@ -221,6 +288,7 @@ export interface WidgetEventDeps {
 export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
   const app = new Hono();
   const callerOwner = deps.callerOwner ?? currentChatOwner;
+  const callerEmail = deps.callerEmail ?? (async () => memberEmail(await currentSessionActor()));
   /** The cards whose answer is on its way to their chat. */
   const answering = new Set<string>();
 
@@ -234,20 +302,18 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
     const name = typeof body?.name === "string" ? body.name : "";
     const context = isObject(body?.context) ? body.context : {};
 
-    // The route checks the chat itself: it is under no chat's path, so no
-    // other route's guard runs before it. Not found, to anyone who may not open it.
-    // The chat and the widget come from one row, so the chat checked is the
-    // chat whose widget is pressed.
     const message = await deps.webchatRepo.widgetMessage(widgetId);
-    const owner = await callerOwner();
-    if (
-      !message ||
-      !(await canOpenChat((id) => deps.webchatRepo.getSession(id), message.chatId, owner))
-    ) {
-      return c.json({ error: "No widget with this id" }, 404);
-    }
+    if (!message) return c.json({ error: "No widget with this id" }, 404);
     const widget = readWidget(message.chatId, message.content);
     if (!widget) return c.json({ error: "No widget with this id" }, 404);
+    // A share-location card stays its chat's owner's: the position it takes is
+    // read as theirs, and a client may answer it without being asked.
+    if (widget.componentId === LOCATION_CARD_ID) {
+      const owner = privateOwnerOf(await deps.webchatRepo.getSession(message.chatId));
+      if (owner !== null && owner !== (await callerOwner())) {
+        return c.json({ error: "No widget with this id" }, 404);
+      }
+    }
     const unshown =
       widget.appId === "core" && CORE_UNSHOWN_EVENTS[widget.componentId ?? ""]?.includes(name);
     if (!eventNames(widget.components).has(name) && !unshown) {
@@ -293,7 +359,12 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
       const reply = await handle(context, {
         origin,
         props: widget.props,
-        chatAudience: async () => (await deps.chatAudience?.(message.chatId)) ?? "shared",
+        startSetup: async (request) =>
+          deps.startSetup
+            ? deps.startSetup(request)
+            : { status: "refused", code: 409, error: "Connect it in Settings › Connections." },
+        sameOrigin: isSameOriginMutationRequest(c.req.raw),
+        memberEmail: callerEmail,
         connections: async () => {
           const res = await deps.forward(
             new Request(new URL("/api/connections", c.req.url), { headers }),

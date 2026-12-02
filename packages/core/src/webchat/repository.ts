@@ -1,8 +1,9 @@
-import type { DeviceFolder } from "@rome/api-types/devices";
+import { canonicalModelSelection } from "@rome/api-types/models";
+import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
 import type { TranscriptPart } from "@rome/api-types/chat";
-import type { MessageReactionEvent } from "@rome/api-types/concierge";
-import { canOpenSql, privateChildren } from "./privacy.js";
+import type { MessageReactionEvent, WorkingFolder } from "@rome/api-types/concierge";
+import { PRIVATE_CHILD_TRIGGER_KIND, privateChildren, shownSql } from "./privacy.js";
 import {
   ChatOutputsRepository,
   OutputCalls,
@@ -19,6 +20,7 @@ import {
   gt,
   gte,
   inArray,
+  ne,
   notInArray,
   isNotNull,
   isNull,
@@ -30,6 +32,7 @@ import {
 } from "drizzle-orm";
 import {
   approvals,
+  ARCHIVE_KEEP_BLOCK_TYPES,
   sharedChats,
   webchatProjects,
   romeSessions,
@@ -39,8 +42,10 @@ import {
   sessions,
   webchatTurnFeedback,
   webchatWorkspaceLayouts,
+  type ModelSelectionBy,
 } from "../db/schema.js";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
+import { traceSessionActivitySql } from "../db/repositories/trace-activity.js";
 import {
   channelChatId,
   isWebchatChat,
@@ -96,9 +101,6 @@ export interface StoredWebchatMessage {
   chatThreadId?: string | null;
   /** The emoji the message was reacted to with (docs/domains/chats.md#reaction), when it has one. */
   reaction?: string | null;
-  /** Whether the chat's owner has seen the message
-   *  (docs/domains/chats.md#chat-thread). Absent for a line kept outside Chats. */
-  read?: boolean;
   createdAt: Date;
 }
 
@@ -117,6 +119,14 @@ export interface StoredSharedChatSummary {
   id: string;
   title: string;
   createdAt: Date;
+}
+
+/** A live share with the chat it was made from, for the owner's list of all their links. */
+export interface StoredOwnerSharedChat extends StoredSharedChatSummary {
+  sessionId: string;
+  chatName: string;
+  chatAgentName: string | null;
+  chatOwnerKey: string | null;
 }
 
 export interface StoredWebchatHistoryMessage extends StoredWebchatMessage {
@@ -306,105 +316,80 @@ interface TraceReadOptions {
   messageIds?: readonly string[];
 }
 
-/** Where a message page ends: the oldest turn group (or lone message) it holds. */
+/**
+ * Where a message page ends: the oldest message it holds, by the position the
+ * transcript draws it at, which is when it was said, then the order it was
+ * recorded in.
+ */
 export interface MessagePageCursor {
-  /** `created_at` (epoch seconds) of the group's earliest row. */
-  startedAt: number;
-  /** The group's `turn_id`, or the row id for a message without a turn. */
-  key: string;
+  /** `created_at` of the message, in epoch seconds. */
+  at: number;
+  /** The order the message was recorded in. */
+  seq: number;
 }
 
 export interface MessagePageOptions {
-  /** Turn groups per page. Rows without a turn each count as one group. */
+  /** Messages per page. A turn's trace rows ride along and are not counted. */
   limit: number;
-  /** Return only groups strictly older than this cursor. */
+  /** Return only messages strictly older than this cursor. */
   before?: MessagePageCursor | null;
   /**
-   * A message the page must reach: the page holds every group down to the one
-   * with this message, and a few older ones, so one read lands on it however
-   * far back it is. A message the chat does not hold changes nothing.
+   * A message the page must reach: the page holds every message down to it,
+   * and a few older ones, so one read lands on it however far back it is. A
+   * message the chat does not hold changes nothing.
    */
   through?: string;
 }
 
-/** How many groups older than a `through` message a page holds, so it opens with some context. */
-export const THROUGH_CONTEXT_GROUPS = 2;
-
-/** How many main-line messages older than a `through` message's root a Concierge page holds. */
-export const THROUGH_CONTEXT_MESSAGES = 2;
-
-/** Where a Concierge page ends: the oldest main-line message it holds. */
-export interface ConciergePageCursor {
-  /** `said_at` (epoch seconds) of the message. */
-  saidAt: number;
-  /** The message's key. */
-  key: string;
-}
-
-export interface ConciergePageOptions {
-  /** Main-line messages per page. A reply never counts. */
+/** Which part of a reply chain a thread page holds, around or beside a message. */
+export interface ThreadPageOptions {
+  /** Messages per side of the anchor, or on the one side asked for. */
   limit: number;
-  /** Return only main-line messages strictly older than this cursor. */
-  before?: ConciergePageCursor | null;
-  /**
-   * A message the page must reach, a reply or a main-line message: the page
-   * holds every main-line message down to its thread's root, and
-   * {@link THROUGH_CONTEXT_MESSAGES} older ones. A message the chat does not
-   * hold changes nothing.
-   */
-  through?: string;
+  /** Return only chain messages strictly older than this message id. */
+  before?: string;
+  /** Return only chain messages strictly newer than this message id. */
+  after?: string;
 }
 
-/** A message of a chat's transcript, as a client reads it. */
-type StoredChatLine = StoredWebchatMessage & {
-  inputState: import("@rome-os/app-runtime").AgentInputState | null;
-};
+/**
+ * A page of one reply chain, oldest first, with the trace rows of its
+ * messages' turns placed as in {@link MessagePageOptions}'s pages. `hasOlder`
+ * and `hasNewer` count within the chain. Or why there is none: the message
+ * is none of the session's, or a cursor is in another chain.
+ */
+export type ThreadPageResult =
+  | {
+      rows: Awaited<ReturnType<WebChatRepository["getMessages"]>>;
+      hasOlder: boolean;
+      hasNewer: boolean;
+    }
+  | { error: "message_not_found" | "not_in_thread" };
 
-/** A main-line message with a summary of the thread it roots. */
-export interface ConciergeMainLine {
-  message: StoredChatLine;
-  /** Null when no reply counts. */
-  thread: {
-    /** Replies the reader's stack counts: a user or assistant message no automation said. */
-    replyCount: number;
-    /** Counted replies the chat's owner did not say and has not seen. */
-    unreadCount: number;
-    /** The newest counted reply. */
-    latestReply: StoredChatLine;
-    /**
-     * Every message whose root is the message, deeper replies too, in the
-     * order they were said. Only a thread read by itself has it.
-     */
-    replies?: StoredChatLine[];
-  } | null;
+/**
+ * `rows` of a page, which stand in the order they were said, with a trace that
+ * is older than every message on the page moved to stand right after the
+ * oldest message. A page then starts with a message, so a client can place it
+ * by that message alone.
+ */
+export function pageStartingWithAMessage<T extends { role: string }>(rows: T[]): T[] {
+  const first = rows.findIndex((row) => row.role !== "trace");
+  if (first <= 0) return rows;
+  return [rows[first] as T, ...rows.slice(0, first), ...rows.slice(first + 1)];
 }
 
-/** A thread with unread replies whose root is not on the page. */
-export interface ConciergeOutside {
-  /** The key of the thread's root. */
-  root: string;
-  replyCount: number;
-  unreadCount: number;
-  /** The newest of the unread replies. */
-  latestUnread: StoredChatLine;
-}
-
-export interface ConciergePage {
-  /** Oldest first. */
-  mainLine: ConciergeMainLine[];
-  /** Only on the newest page, oldest waiting first. */
-  outside: ConciergeOutside[];
-  /** The trace rows of the turns of every message above, in the order they were said. */
-  traces: StoredChatLine[];
-  nextCursor: ConciergePageCursor | null;
-}
+/** How many messages older than a `through` message a page holds, so it opens with some context. */
+export const THROUGH_CONTEXT_MESSAGES = 5;
 
 function traceReadFields(archivedSessionIds: string[]) {
-  const archived = archivedSessionIds.length
+  const idle = archivedSessionIds.length
     ? sql<boolean>`${romeAgentMessages.role} = 'trace' AND ${inArray(romeAgentMessages.sessionId, archivedSessionIds)}`.mapWith(
         Boolean,
       )
     : sql<boolean>`0`.mapWith(Boolean);
+  const archived =
+    sql<boolean>`${romeAgentMessages.role} = 'trace' AND (${idle} OR ${romeAgentMessages.traceArchiveId} IS NOT NULL)`.mapWith(
+      Boolean,
+    );
   return {
     id: romeAgentMessages.id,
     traceArchived: archived,
@@ -440,6 +425,8 @@ const sessionSelectFields = {
   projectPath: romeSessions.projectPath,
   // The sidebar groups a device-folder chat under its folder, not its project.
   deviceFolder: romeSessions.deviceFolder,
+  // A topic chat's working folders, which its Concierge turns list.
+  workingFolders: romeSessions.workingFolders,
   agentName: romeSessions.agentName,
   // Read to keep a Concierge or task chat from everyone but its owner.
   ownerKey: romeSessions.ownerKey,
@@ -461,9 +448,9 @@ const sessionSelectFields = {
 
 const sessionActivityAt = sql<number>`cast(${romeSessions.activityAt} as integer)`;
 
-/** The chats `owner` may open; no condition when the caller does not filter. */
+/** The chats a list shows `owner`; no condition when the caller does not filter. */
 const visibleTo = (owner: string | null | undefined) =>
-  owner === undefined ? undefined : canOpenSql(romeSessions, owner);
+  owner === undefined ? undefined : shownSql(romeSessions, owner);
 
 // Whether the session's latest turn ended in an error, read from the
 // `turn_end` block of its newest trace. A turn still running has no
@@ -919,6 +906,24 @@ export class WebChatRepository {
     };
   }
 
+  private messageUpdatedListeners = new Set<WebchatMessageInsertedListener>();
+
+  /**
+   * Told when a stored message's content is rewritten in place, as a provider
+   * failure card is when it settles, with the message as it now reads. Not
+   * told of new messages.
+   */
+  onMessageUpdated(listener: WebchatMessageInsertedListener): () => void {
+    this.messageUpdatedListeners.add(listener);
+    return () => {
+      this.messageUpdatedListeners.delete(listener);
+    };
+  }
+
+  protected emitMessageUpdated(message: StoredWebchatMessage): void {
+    for (const listener of this.messageUpdatedListeners) listener(message);
+  }
+
   protected emitMessageInserted(message: StoredWebchatMessage): void {
     for (const listener of this.messageInsertedListeners) {
       listener(message);
@@ -950,55 +955,6 @@ export class WebChatRepository {
     _reaction: string | null,
   ): Promise<boolean> {
     return false;
-  }
-
-  /**
-   * The messages of the chat thread of the message keyed `key` in chat
-   * `sessionId`, which may be any message of it, in the order they were said. Empty when the chat holds no
-   * such message or keeps no chat threads. Chat threads live in Chats, so
-   * this repository keeps none.
-   */
-  async getChatThreadMessages(
-    _sessionId: string,
-    _key: string,
-  ): Promise<
-    Array<
-      StoredWebchatMessage & { inputState: import("@rome-os/app-runtime").AgentInputState | null }
-    >
-  > {
-    return [];
-  }
-
-  /**
-   * A page of a Concierge chat by its main-line messages, with the threads
-   * they root whole. Chat threads live in Chats, so this repository holds
-   * none: an empty page.
-   */
-  async getConciergePage(
-    _sessionId: string,
-    _options: ConciergePageOptions,
-  ): Promise<ConciergePage> {
-    return { mainLine: [], outside: [], traces: [], nextCursor: null };
-  }
-
-  /** The chat thread of the message keyed `key`, as a page of its root alone. Empty here, as {@link getConciergePage}. */
-  async getConciergeThread(_sessionId: string, _key: string): Promise<ConciergePage> {
-    return { mainLine: [], outside: [], traces: [], nextCursor: null };
-  }
-
-  /** The key of the last message of the chat thread of the message keyed
-   *  `key` in chat `sessionId`, or null when the chat holds none. */
-  async lastInChatThread(_sessionId: string, _key: string): Promise<string | null> {
-    return null;
-  }
-
-  /**
-   * Mark the messages of chat `sessionId` keyed `keys` read, and answer how
-   * many were unread. A chat outside Chats keeps no read marks, so it
-   * marks none.
-   */
-  async markMessagesRead(_sessionId: string, _keys: readonly string[]): Promise<number> {
-    return 0;
   }
 
   /** Told when a session is renamed, from the dashboard or by its channel. */
@@ -1197,9 +1153,9 @@ export class WebChatRepository {
     handoffSpec: string | null = null,
     ownership: { ownerKey?: string | null; inheritOwnerFrom?: string } = {},
     // Set only here: a chat's device folder never changes after creation.
-    deviceFolder: DeviceFolder | null = null,
+    deviceFolder: StoredDeviceFolder | null = null,
     // Who chose largeModelSelection: its owner, or Rome; null when unknown.
-    largeModelSelectionBy: "owner" | "auto" | null = "owner",
+    largeModelSelectionBy: ModelSelectionBy | null = "owner",
   ) {
     const now = new Date();
     if (projectPath?.trim()) {
@@ -1217,7 +1173,8 @@ export class WebChatRepository {
       projectName,
       projectPath,
       deviceFolder,
-      largeModelSelection: largeModelSelection ?? null,
+      largeModelSelection:
+        canonicalModelSelection(largeModelSelection) ?? largeModelSelection ?? null,
       largeModelSelectionBy: largeModelSelection ? largeModelSelectionBy : null,
       agentName,
       type: storedSessionType(type),
@@ -1394,12 +1351,20 @@ export class WebChatRepository {
     return row?.ownerKey ?? null;
   }
 
-  /** Attributes a person-created fork and its opening input without changing agent context. */
+  /**
+   * Attributes a person-created fork and its opening input without changing
+   * agent context. A fork of a Concierge or task chat keeps that chat's owner.
+   */
   async attributePersonFork(sessionId: string, turnId: string, actor: SessionActor | undefined) {
     await this.db.transaction((tx) => {
       tx.update(romeSessions)
         .set({ ownerKey: sessionOwnerKey(actor) })
-        .where(eq(romeSessions.id, sessionId))
+        .where(
+          and(
+            eq(romeSessions.id, sessionId),
+            sql`coalesce(${romeSessions.triggerKind}, '') <> ${PRIVATE_CHILD_TRIGGER_KIND}`,
+          ),
+        )
         .run();
       tx.update(romeAgentMessages)
         .set({ actor: actor ?? null })
@@ -1546,7 +1511,7 @@ export class WebChatRepository {
   }
 
   /** Omit ownerKey to list all owners. NULL matches none, and the guardian includes NULL-owned sessions. */
-  /** `visibleTo` keeps only the chats that owner may open. */
+  /** `visibleTo` keeps only the chats a list shows that owner. */
   async listSessions(
     status: "active" | "archived" | "all" = "active",
     ownerKey?: string | null,
@@ -1593,7 +1558,7 @@ export class WebChatRepository {
    * text. Returns at most one match per session — its most recent matching
    * message — ordered by message recency, capped at `sessionLimit` sessions.
    */
-  /** `visibleTo` keeps only the chats that owner may open, before the limit. */
+  /** `visibleTo` keeps only the chats a list shows that owner, before the limit. */
   async searchSessionMessages(
     query: string,
     options: { sessionLimit?: number; visibleTo?: string | null } = {},
@@ -1920,6 +1885,33 @@ export class WebChatRepository {
     return row?.askingDeviceId ?? null;
   }
 
+  /**
+   * Replaces a topic chat's working folders; an empty list stores none. With
+   * `ifCurrent`, only while the stored list is still that one, as it was
+   * read: the check and the write are one statement, so a change made in
+   * between is never overwritten. Answers whether it wrote.
+   */
+  async setWorkingFolders(
+    id: string,
+    folders: readonly WorkingFolder[],
+    ifCurrent?: readonly WorkingFolder[],
+  ): Promise<boolean> {
+    const current =
+      ifCurrent === undefined
+        ? undefined
+        : ifCurrent.length === 0
+          ? isNull(romeSessions.workingFolders)
+          : // Stored as JSON.stringify writes it, and a list read back
+            // stringifies to the same text.
+            sql`${romeSessions.workingFolders} = ${JSON.stringify(ifCurrent)}`;
+    const rows = await this.db
+      .update(romeSessions)
+      .set({ workingFolders: folders.length > 0 ? [...folders] : null })
+      .where(and(eq(romeSessions.id, id), current))
+      .returning({ id: romeSessions.id });
+    return rows.length > 0;
+  }
+
   /** Keeps the device a task chat's live reads ask; null asks none in particular. */
   async setAskingDevice(id: string, deviceId: string | null): Promise<void> {
     await this.db
@@ -1972,16 +1964,113 @@ export class WebChatRepository {
       .where(eq(romeSessions.id, id));
   }
 
-  /** Stores the chat's model, with who chose it: its owner, or Rome. */
+  /**
+   * Stores the chat's model, with who chose it: its owner, or Rome. `kept` is
+   * Rome's choice that a change of the default does not move: the chat stays
+   * on that model's provider (docs/domains/agents.md#pinned-chat).
+   */
   async updateSessionLargeModelSelection(
     id: string,
     largeModelSelection: string | null,
-    by: "owner" | "auto",
+    by: ModelSelectionBy,
   ) {
     await this.db
       .update(romeSessions)
-      .set({ largeModelSelection, largeModelSelectionBy: largeModelSelection ? by : null })
+      .set({
+        largeModelSelection: canonicalModelSelection(largeModelSelection) ?? largeModelSelection,
+        largeModelSelectionBy: largeModelSelection ? by : null,
+      })
       .where(eq(romeSessions.id, id));
+  }
+
+  /**
+   * The top-level dashboard chats that follow the default provider and have
+   * said something: no model stored, or one Rome chose. A change of the
+   * default moves them, unless the guardian keeps them where they are.
+   */
+  async followingChats(): Promise<Array<{ id: string; largeModelSelection: string | null }>> {
+    return await this.db
+      .select({ id: romeSessions.id, largeModelSelection: romeSessions.largeModelSelection })
+      .from(romeSessions)
+      .where(
+        and(
+          isWebchatChat,
+          isNull(romeSessions.parentSessionId),
+          or(
+            isNull(romeSessions.largeModelSelection),
+            eq(romeSessions.largeModelSelectionBy, "auto"),
+          ),
+          // Qualified by hand: inside the subquery an interpolated column
+          // renders unqualified and would name the message's own id.
+          sql`exists (select 1 from ${romeAgentMessages} m where m.session_id = "rome_sessions"."id")`,
+        ),
+      );
+  }
+
+  /**
+   * The chats among `ids` that exist, with the model each stored and who
+   * chose it, in one read.
+   */
+  async modelSelectionsOf(ids: readonly string[]): Promise<
+    Map<
+      string,
+      {
+        agentName: string | null;
+        largeModelSelection: string | null;
+        largeModelSelectionBy: ModelSelectionBy | null;
+      }
+    >
+  > {
+    const out = new Map<
+      string,
+      {
+        agentName: string | null;
+        largeModelSelection: string | null;
+        largeModelSelectionBy: ModelSelectionBy | null;
+      }
+    >();
+    if (ids.length === 0) return out;
+    const rows = await this.db
+      .select({
+        id: romeSessions.id,
+        agentName: romeSessions.agentName,
+        largeModelSelection: romeSessions.largeModelSelection,
+        largeModelSelectionBy: romeSessions.largeModelSelectionBy,
+      })
+      .from(romeSessions)
+      .where(inArray(romeSessions.id, [...new Set(ids)]));
+    for (const { id, ...row } of rows) out.set(id, row);
+    return out;
+  }
+
+  /**
+   * The kept chats: a change of the default that moves existing chats lets
+   * them follow it again.
+   */
+  async keptChats(): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: romeSessions.id })
+      .from(romeSessions)
+      .where(eq(romeSessions.largeModelSelectionBy, "kept"));
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * Lets every kept chat follow the default again, from its next run. Returns
+   * the chats it released.
+   */
+  async releaseKeptChats(): Promise<
+    Array<{ id: string; agentName: string | null; largeModelSelection: string | null }>
+  > {
+    return await this.db
+      .update(romeSessions)
+      .set({ largeModelSelectionBy: "auto" })
+      .where(eq(romeSessions.largeModelSelectionBy, "kept"))
+      .returning({
+        id: romeSessions.id,
+        agentName: romeSessions.agentName,
+        largeModelSelection: romeSessions.largeModelSelection,
+      });
   }
 
   /** The effort a message to the chat runs at when it names none; null takes the dashboard's. */
@@ -2541,14 +2630,16 @@ export class WebChatRepository {
     });
   }
 
-  async updateMessageContent(id: string, content: string) {
+  /** Rewrites a message's content. False when no message has the id: nothing was written. */
+  async updateMessageContent(id: string, content: string): Promise<boolean> {
     assertWidgetAloneInContent(content);
     const rows = await this.db
       .select({ role: romeAgentMessages.role })
       .from(romeAgentMessages)
       .where(eq(romeAgentMessages.id, id))
       .limit(1);
-    const accounting = rows[0] ? traceAccountingColumns(rows[0].role, content) : null;
+    if (!rows[0]) return false;
+    const accounting = traceAccountingColumns(rows[0].role, content);
 
     await this.db
       .update(romeAgentMessages)
@@ -2561,6 +2652,7 @@ export class WebChatRepository {
         outputTokens: accounting?.hasAccounting ? accounting.outputTokens : null,
       })
       .where(eq(romeAgentMessages.id, id));
+    return true;
   }
 
   async getMessages(sessionId: string) {
@@ -2568,123 +2660,95 @@ export class WebChatRepository {
   }
 
   /**
-   * The newest `limit` turn groups of a session, in the order `getMessages`
-   * returns them, plus the cursor for the page of older groups (null when none
-   * remain). A group is every row of a turn, so a page never splits a turn's
-   * user, assistant, and trace rows. Groups order by (earliest `created_at`,
-   * key) and the cursor is a position in that order, so pages stay disjoint
-   * while rows arrive.
+   * The newest `limit` messages of a session, before `options.before`, in the
+   * order `getMessages` returns them, plus the cursor for the older ones (null
+   * when none remain). The trace rows of the turns those messages belong to
+   * come with them, in the order they were said, and do not count toward the
+   * limit, so a turn's trace shows on every page that holds one of its
+   * messages. A trace older than the page's oldest message stands right after
+   * it ({@link pageStartingWithAMessage}). Pages are disjoint while
+   * messages arrive, because the cursor is a position in the order they are
+   * said in.
    */
   async getMessagesPage(sessionId: string, options: MessagePageOptions) {
     const before = options.before;
     const limit = options.through
-      ? Math.max(options.limit, await this.groupsThrough(sessionId, before, options.through))
+      ? Math.max(options.limit, await this.messagesThrough(sessionId, before, options.through))
       : options.limit;
-    const groups = await this.db.all<{ key: string; startedAt: number }>(sql`
-      SELECT key, startedAt FROM (
-        SELECT COALESCE(${romeAgentMessages.turnId}, ${romeAgentMessages.id}) AS key,
-               MIN(${romeAgentMessages.createdAt}) AS startedAt
-        FROM ${romeAgentMessages}
-        WHERE ${romeAgentMessages.sessionId} = ${sessionId}
-        GROUP BY key
-      )
-      ${before ? sql`WHERE (startedAt, key) < (${before.startedAt}, ${before.key})` : sql``}
-      ORDER BY startedAt DESC, key DESC
+    const position = sql`(${romeAgentMessages.createdAt}, rowid)`;
+    const found = await this.db.all<{ at: number; seq: number; turn_id: string | null }>(sql`
+      SELECT created_at AS at, rowid AS seq, turn_id
+      FROM ${romeAgentMessages}
+      WHERE session_id = ${sessionId} AND role != 'trace'
+      ${before ? sql`AND ${position} < (${before.at}, ${before.seq})` : sql``}
+      ORDER BY created_at DESC, rowid DESC
       LIMIT ${limit + 1}
     `);
-    const pageGroups = groups.slice(0, limit);
-    if (pageGroups.length === 0) return { rows: [], nextCursor: null };
-    const keys = pageGroups.map((group) => group.key);
-    const rows = await this.selectMessages(
-      and(
-        eq(romeAgentMessages.sessionId, sessionId),
-        or(inArray(romeAgentMessages.turnId, keys), inArray(romeAgentMessages.id, keys)),
+    const page = found.slice(0, limit);
+    const oldest = page[page.length - 1];
+    if (!oldest) return { rows: [], nextCursor: null };
+    const turnIds = [
+      ...new Set(page.flatMap((message) => (message.turn_id ? [message.turn_id] : []))),
+    ];
+    const rows = pageStartingWithAMessage(
+      await this.selectMessages(
+        and(
+          eq(romeAgentMessages.sessionId, sessionId),
+          or(
+            and(
+              ne(romeAgentMessages.role, "trace"),
+              sql`${position} >= (${oldest.at}, ${oldest.seq})`,
+              before ? sql`${position} < (${before.at}, ${before.seq})` : undefined,
+            ),
+            turnIds.length > 0
+              ? and(eq(romeAgentMessages.role, "trace"), inArray(romeAgentMessages.turnId, turnIds))
+              : undefined,
+          ),
+        ),
       ),
     );
-    const oldest = pageGroups[pageGroups.length - 1];
     return {
       rows,
       nextCursor:
-        groups.length > limit && oldest
-          ? ({ startedAt: oldest.startedAt, key: oldest.key } satisfies MessagePageCursor)
+        found.length > limit
+          ? ({ at: oldest.at, seq: oldest.seq } satisfies MessagePageCursor)
           : null,
     };
   }
 
+  /** The chain of message `messageId` as a page. A session in no chat has no chains. */
+  async getThreadPage(
+    _sessionId: string,
+    _messageId: string,
+    _options: ThreadPageOptions,
+  ): Promise<ThreadPageResult> {
+    return { error: "message_not_found" };
+  }
+
   /**
-   * How many groups a page from `before` must hold to reach the group of
-   * message `through`, with {@link THROUGH_CONTEXT_GROUPS} older ones. Zero
-   * when the chat does not hold that message, or it is not older than `before`.
+   * How many messages a page from `before` must hold to reach message
+   * `through`, with {@link THROUGH_CONTEXT_MESSAGES} older ones. Zero when the
+   * chat does not hold that message, or it is not older than `before`.
    */
-  protected async groupsThrough(
+  protected async messagesThrough(
     sessionId: string,
     before: MessagePageCursor | null | undefined,
     through: string,
   ): Promise<number> {
     const [row] = await this.db.all<{ n: number }>(sql`
-      WITH g AS (
-        SELECT COALESCE(${romeAgentMessages.turnId}, ${romeAgentMessages.id}) AS key,
-               MIN(${romeAgentMessages.createdAt}) AS startedAt
-        FROM ${romeAgentMessages}
-        WHERE ${romeAgentMessages.sessionId} = ${sessionId}
-        GROUP BY key
-      ),
-      t AS (
-        SELECT g.key, g.startedAt FROM g
-        WHERE g.key = (
-          SELECT COALESCE(${romeAgentMessages.turnId}, ${romeAgentMessages.id})
-          FROM ${romeAgentMessages}
-          WHERE ${romeAgentMessages.sessionId} = ${sessionId} AND ${romeAgentMessages.id} = ${through}
-        )
-      )
-      SELECT count(*) AS n FROM g, t
-      WHERE (g.startedAt, g.key) >= (t.startedAt, t.key)
-      ${before ? sql`AND (g.startedAt, g.key) < (${before.startedAt}, ${before.key})` : sql``}
+      SELECT count(*) AS n FROM rome_agent_messages m,
+        (SELECT created_at, rowid AS seq FROM rome_agent_messages
+          WHERE session_id = ${sessionId} AND id = ${through} AND role != 'trace') t
+      WHERE m.session_id = ${sessionId} AND m.role != 'trace'
+        AND (m.created_at, m.rowid) >= (t.created_at, t.seq)
+        ${before ? sql`AND (m.created_at, m.rowid) < (${before.at}, ${before.seq})` : sql``}
     `);
     const n = row?.n ?? 0;
-    return n === 0 ? 0 : n + THROUGH_CONTEXT_GROUPS;
-  }
-
-  /**
-   * The assistant messages of chat `sessionId` that hold a task chat part,
-   * in the order they were said: where a task's card can show. From `since`
-   * on, when given.
-   */
-  async taskChatPartMessages(
-    sessionId: string,
-    since?: Date,
-  ): Promise<Array<{ id: string; content: string; createdAt: Date }>> {
-    // A turn starts where its first row does, its user and trace rows
-    // included: the start is read over all of them, not only the cards kept,
-    // so two turns whose cards share a second keep the transcript's order.
-    const turnStart = sql`(
-      SELECT MIN(t.created_at) FROM rome_agent_messages t
-      WHERE t.session_id = ${romeAgentMessages.sessionId}
-        AND COALESCE(t.turn_id, t.id) = COALESCE(${romeAgentMessages.turnId}, ${romeAgentMessages.id})
-    )`;
-    return this.db
-      .select({
-        id: romeAgentMessages.id,
-        content: romeAgentMessages.content,
-        createdAt: romeAgentMessages.createdAt,
-      })
-      .from(romeAgentMessages)
-      .where(
-        and(
-          eq(romeAgentMessages.sessionId, sessionId),
-          eq(romeAgentMessages.role, "assistant"),
-          like(romeAgentMessages.content, '%"task_chat"%'),
-          since ? gte(romeAgentMessages.createdAt, since) : undefined,
-        ),
-      )
-      .orderBy(turnStart, asc(romeAgentMessages.turnId), asc(romeAgentMessages.createdAt));
+    return n === 0 ? 0 : n + THROUGH_CONTEXT_MESSAGES;
   }
 
   private selectMessages(where: SQL | undefined) {
-    // Partitioning by turn (not raw createdAt) keeps a turn's user/assistant/
-    // trace rows contiguous even when a later turn's user row is inserted
-    // before an earlier turn's reply; within a group, user sorts before
-    // assistant/trace because handleChatSend inserts it first.
+    // In the order the rows were said, whichever turn they belong to.
     return this.db
       .select({
         id: romeAgentMessages.id,
@@ -2700,14 +2764,15 @@ export class WebChatRepository {
       })
       .from(romeAgentMessages)
       .where(where)
-      .orderBy(
-        sql`MIN(${romeAgentMessages.createdAt}) OVER (PARTITION BY COALESCE(${romeAgentMessages.turnId}, ${romeAgentMessages.id}))`,
-        asc(romeAgentMessages.turnId),
-        asc(romeAgentMessages.createdAt),
-      );
+      .orderBy(asc(romeAgentMessages.createdAt), sql`rowid`);
   }
 
-  async getUserMessageSources(sessionId: string): Promise<Map<string, string>> {
+  /** The sender id of each user message in a session, or of each of `ids`, for messages that
+   * recorded one. */
+  async getUserMessageSources(
+    sessionId: string,
+    ids?: readonly string[],
+  ): Promise<Map<string, string>> {
     const rows = await this.db
       .select({ id: romeAgentMessages.id, senderId: romeAgentMessages.senderId })
       .from(romeAgentMessages)
@@ -2716,14 +2781,18 @@ export class WebChatRepository {
           eq(romeAgentMessages.sessionId, sessionId),
           eq(romeAgentMessages.role, "user"),
           isNotNull(romeAgentMessages.senderId),
+          ids ? inArray(romeAgentMessages.id, [...ids]) : undefined,
         ),
       );
     return new Map(rows.flatMap((row) => (row.senderId ? [[row.id, row.senderId] as const] : [])));
   }
 
-  /** The person who sent each user message in a session, for messages that
+  /** The person who sent each user message in a session, or each of `ids`, for messages that
    * recorded one. */
-  async getUserMessageActors(sessionId: string): Promise<Map<string, SessionActor>> {
+  async getUserMessageActors(
+    sessionId: string,
+    ids?: readonly string[],
+  ): Promise<Map<string, SessionActor>> {
     const rows = await this.db
       .select({ id: romeAgentMessages.id, actor: romeAgentMessages.actor })
       .from(romeAgentMessages)
@@ -2732,9 +2801,20 @@ export class WebChatRepository {
           eq(romeAgentMessages.sessionId, sessionId),
           eq(romeAgentMessages.role, "user"),
           isNotNull(romeAgentMessages.actor),
+          ids ? inArray(romeAgentMessages.id, [...ids]) : undefined,
         ),
       );
     return new Map(rows.flatMap((row) => (row.actor ? [[row.id, row.actor] as const] : [])));
+  }
+
+  /** The account that said each message of a session, or each of `ids`, in a
+   * chat on a connection: none of Rome's own. A session kept outside Chats
+   * records no account. */
+  async getMessageAccounts(
+    _sessionId: string,
+    _ids?: readonly string[],
+  ): Promise<Map<string, Account>> {
+    return new Map();
   }
 
   /** One user or assistant row of the session, with the actor that sent it, or null when the
@@ -2825,24 +2905,9 @@ export class WebChatRepository {
     cutoff = sessionTraceCutoff(),
   ): Promise<string[]> {
     if (sessionIds.length === 0) return [];
-    const rows = await this.db.all<{ sessionId: string; lastMessageAt: number }>(sql`
-      WITH RECURSIVE ancestors(session_id, ancestor_id, parent_id) AS (
-        SELECT id, id, parent_session_id FROM ${romeSessions}
-        WHERE ${inArray(romeSessions.id, [...new Set(sessionIds)])}
-        UNION
-        SELECT ancestors.session_id, parent.id, parent.parent_session_id
-        FROM ancestors JOIN ${romeSessions} AS parent ON parent.id = ancestors.parent_id
-      ),
-      activity AS MATERIALIZED (
-        SELECT session_id, max(created_at) AS last_message_at FROM ${romeAgentMessages}
-        WHERE session_id IN (SELECT ancestor_id FROM ancestors)
-          AND ${inArray(romeAgentMessages.role, TRACE_ACTIVITY_ROLES)}
-        GROUP BY session_id
-      )
-      SELECT ancestors.session_id AS sessionId, max(activity.last_message_at) AS lastMessageAt
-      FROM ancestors JOIN activity ON activity.session_id = ancestors.ancestor_id
-      GROUP BY ancestors.session_id
-    `);
+    const rows = await this.db.all<{ sessionId: string; lastMessageAt: number }>(
+      traceSessionActivitySql(sessionIds),
+    );
     return rows
       .filter((row) => isSessionTraceArchived(new Date(row.lastMessageAt * 1000), cutoff))
       .map((row) => row.sessionId);
@@ -2866,12 +2931,15 @@ export class WebChatRepository {
       );
     if (stubs.length === 0 || archivedSessionIds.length > 0) return stubs.map(traceContentResult);
 
+    if (!stubs.some((stub) => !stub.traceArchived)) return stubs.map(traceContentResult);
     const blockRows = await this.db
       .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
       .from(romeAgentTraceBlocks)
+      .innerJoin(romeAgentMessages, eq(romeAgentMessages.id, romeAgentTraceBlocks.messageId))
       .where(
         and(
           eq(romeAgentTraceBlocks.sessionId, sessionId),
+          isNull(romeAgentMessages.traceArchiveId),
           onlyIds ? inArray(romeAgentTraceBlocks.messageId, [...onlyIds]) : undefined,
         ),
       )
@@ -2889,13 +2957,28 @@ export class WebChatRepository {
     }
     return stubs.map((stub) => ({
       ...traceContentResult(stub),
-      content: mergeTraceContent(stub.content, blocksByMessage.get(stub.id) ?? []),
+      content: stub.traceArchived
+        ? "[]"
+        : mergeTraceContent(stub.content, blocksByMessage.get(stub.id) ?? []),
     }));
   }
 
   async getTraceContentsByTurns(
     refs: readonly { sessionId: string; turnId: string }[],
     options: TraceReadOptions = {},
+  ) {
+    return this.readTraceTurns(refs, options);
+  }
+
+  /** Accounting/lifecycle only: retained blocks are never a displayable trace. Includes archived turns. */
+  async getTraceAccountingByTurns(refs: readonly { sessionId: string; turnId: string }[]) {
+    return this.readTraceTurns(refs, {}, true);
+  }
+
+  private async readTraceTurns(
+    refs: readonly { sessionId: string; turnId: string }[],
+    options: TraceReadOptions,
+    accountingOnly = false,
   ) {
     const traceTurnKey = (sessionId: string, turnId: string): string =>
       JSON.stringify([sessionId, turnId]);
@@ -2910,7 +2993,9 @@ export class WebChatRepository {
         ? await this.getTraceArchivedSessionIds(requestedSessionIds, options.sessionActivityCutoff)
         : [],
     );
-    const sessionIds = requestedSessionIds.filter((id) => !archivedSessionIds.has(id));
+    const sessionIds = accountingOnly
+      ? requestedSessionIds
+      : requestedSessionIds.filter((id) => !archivedSessionIds.has(id));
     if (sessionIds.length === 0) return [];
     const turnIds = [...new Set(uniqueRefs.map((ref) => ref.turnId))];
 
@@ -2927,6 +3012,7 @@ export class WebChatRepository {
           eq(romeAgentMessages.role, "trace"),
           inArray(romeAgentMessages.sessionId, sessionIds),
           inArray(romeAgentMessages.turnId, turnIds),
+          accountingOnly ? undefined : isNull(romeAgentMessages.traceArchiveId),
         ),
       )
       .orderBy(
@@ -2944,9 +3030,17 @@ export class WebChatRepository {
       .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
       .from(romeAgentTraceBlocks)
       .where(
-        inArray(
-          romeAgentTraceBlocks.messageId,
-          stubs.map((stub) => stub.id),
+        and(
+          inArray(
+            romeAgentTraceBlocks.messageId,
+            stubs.map((stub) => stub.id),
+          ),
+          accountingOnly
+            ? inArray(
+                sql`json_extract(${romeAgentTraceBlocks.content}, '$.type')`,
+                ARCHIVE_KEEP_BLOCK_TYPES,
+              )
+            : undefined,
         ),
       )
       .orderBy(asc(romeAgentTraceBlocks.messageId), asc(romeAgentTraceBlocks.seq));
@@ -3204,16 +3298,6 @@ export class WebChatRepository {
     return row ? { chatId: row.sessionId, content: row.content } : null;
   }
 
-  /** The chat a stored message belongs to, or null. */
-  async sessionIdOfMessage(messageId: string): Promise<string | null> {
-    const [row] = await this.db
-      .select({ sessionId: romeAgentMessages.sessionId })
-      .from(romeAgentMessages)
-      .where(eq(romeAgentMessages.id, messageId))
-      .limit(1);
-    return row?.sessionId ?? null;
-  }
-
   async hasTurnInSession(sessionId: string, turnId: string): Promise<boolean> {
     const rows = await this.db
       .select({ id: romeAgentMessages.id })
@@ -3297,6 +3381,7 @@ export class WebChatRepository {
       .where(eq(romeAgentMessages.id, id));
     const stub = rows[0];
     if (!stub) return null;
+    if (stub.traceArchived) return traceContentResult(stub);
     return {
       ...traceContentResult(stub),
       content: mergeTraceContent(stub.content, await this.getTraceBlockContents(id)),
@@ -3387,6 +3472,35 @@ export class WebChatRepository {
       .from(sharedChats)
       .where(and(eq(sharedChats.sessionId, sessionId), isNull(sharedChats.revokedAt)))
       .orderBy(desc(sharedChats.createdAt));
+  }
+
+  /**
+   * Every live share of the chats `ownerKey` owns, newest first. A chat with
+   * no owner is the guardian's; a null owner (no one signed in) owns none.
+   */
+  async listSharedChatsByOwner(ownerKey: string | null): Promise<StoredOwnerSharedChat[]> {
+    if (ownerKey === null) return [];
+    return this.db
+      .select({
+        id: sharedChats.id,
+        title: sharedChats.title,
+        createdAt: sharedChats.createdAt,
+        sessionId: sharedChats.sessionId,
+        chatName: romeSessions.name,
+        chatAgentName: romeSessions.agentName,
+        chatOwnerKey: romeSessions.ownerKey,
+      })
+      .from(sharedChats)
+      .innerJoin(romeSessions, eq(romeSessions.id, sharedChats.sessionId))
+      .where(
+        and(
+          isNull(sharedChats.revokedAt),
+          ownerKey === "guardian"
+            ? or(eq(romeSessions.ownerKey, ownerKey), isNull(romeSessions.ownerKey))
+            : eq(romeSessions.ownerKey, ownerKey),
+        ),
+      )
+      .orderBy(desc(sharedChats.createdAt), desc(sharedChats.id));
   }
 
   /** Soft-delete (revoke) a share. Returns true if a live row was revoked. */

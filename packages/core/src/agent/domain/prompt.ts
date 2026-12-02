@@ -131,6 +131,9 @@ export function buildWorkspaceContextSection(
 export function buildThreadContextBlock(
   threadContext: ThreadContext | undefined | null,
   project: { path: string | undefined; relativePath: string | null },
+  /** The name of Rome's account the agent speaks as in this chat. On a
+   *  platform that shows mentions by name, a mention of it reads `@<name>`. */
+  accountName?: string | null,
 ): string | null {
   if (!threadContext) return null;
 
@@ -145,6 +148,9 @@ export function buildThreadContextBlock(
   }
   if (threadContext.threadName?.trim()) {
     lines.push(`thread name: ${xmlEscape(threadContext.threadName.trim())}`);
+  }
+  if (accountName?.trim()) {
+    lines.push(`your account here: ${xmlEscape(accountName.trim())}`);
   }
 
   lines.push(
@@ -199,23 +205,50 @@ export function buildContinuationBlock(input: {
   return `${open}\n${lines.join("\n")}\n</continuation>`;
 }
 
+/** The rules file a stored device folder carries, read once when its chat was created. */
+interface DeviceFolderRulesLike {
+  file: string;
+  text: string;
+}
+
+function rulesOf(folder: object): DeviceFolderRulesLike | null {
+  const rules = (folder as { rules?: unknown }).rules;
+  if (!rules || typeof rules !== "object") return null;
+  const { file, text } = rules as Record<string, unknown>;
+  return typeof file === "string" && typeof text === "string" ? { file, text } : null;
+}
+
 /**
  * Render the chat's device folder as a `<device_folder>` block. Unlike
  * `<thread_context>`, AgentSession prepends it to EVERY user message, so the
  * agent still knows where to work after context compaction drops the first
- * message. Returns null when the chat has no device folder.
+ * message. With `withRules`, the block also carries the folder's root rules
+ * file (AGENTS.md, else CLAUDE.md), which the agent would follow if it ran on
+ * the device: once per thread, as a local cwd's file loads once. Returns null
+ * when the chat has no device folder.
  */
 export function buildDeviceFolderBlock(
   threadContext: ThreadContext | undefined | null,
+  options: { withRules?: boolean } = {},
 ): string | null {
   const folder = threadContext?.deviceFolder;
   if (!folder) return null;
   const device = [folder.deviceId, folder.platform].filter(Boolean).join(", ");
+  const rules = options.withRules ? rulesOf(folder) : null;
   return [
     "<device_folder>",
     `Work in folder "${xmlEscape(folder.path)}" on Rome node device "${xmlEscape(folder.deviceName)}" (id ${xmlEscape(device)}).` +
       " Your local working directory is NOT this folder.",
     `Run programs there with \`rome-node device run ${xmlEscape(folder.deviceId)} exec\` and cwd set to that folder.`,
+    `To show a file from there in chat, copy it under your projects folder with \`rome-node cp ${xmlEscape(folder.deviceId)}:<path> <local path>\`, then call \`core:show_file\` on the copy.`,
+    ...(rules
+      ? [
+          `The folder's ${xmlEscape(rules.file)} holds its rules for agents. Follow them as you would a local one. Before working in a subfolder, read that subfolder's AGENTS.md or CLAUDE.md on the device if it has one.`,
+          `<rules file="${xmlAttr(rules.file)}">`,
+          xmlEscape(rules.text.trimEnd()),
+          "</rules>",
+        ]
+      : []),
     "</device_folder>",
   ].join("\n");
 }

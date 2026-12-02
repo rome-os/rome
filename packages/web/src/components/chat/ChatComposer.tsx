@@ -1,3 +1,4 @@
+import { canonicalModelSelection } from "@rome/api-types/models";
 import {
   forwardRef,
   memo,
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { extractFilesFromClipboard } from "@/lib/clipboard-files";
 import { ChatApiError, createProject as apiCreateProject, saveSetting } from "@/lib/chat-api";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
-import { usePeople } from "@/hooks/use-people";
+import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { useChatLocations } from "@/hooks/use-chat-locations";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
@@ -41,7 +42,6 @@ import { ErrorEventView } from "./entries/ErrorEventView";
 import { AgentMentionChip } from "./composer/AgentMentionChip";
 import { useChatDraft } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
-import { ImpersonationMenu } from "./composer/ImpersonationMenu";
 import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
 import { PendingUploadsList } from "./composer/PendingUploadsList";
 import { usePendingAttachments } from "./composer/use-pending-attachments";
@@ -71,16 +71,17 @@ import {
   clearNewChatDraft,
   currentAuthEpoch,
   loadNewChatDraft,
+  type NewChatDraft,
   saveNewChatDraft,
 } from "@/lib/new-chat-draft-storage";
 import { randomUUID } from "@/lib/random-uuid";
 import { chatSearchShortcutForPlatform } from "@/lib/chat-search-shortcut";
 import type { DraftDeviceFolder } from "@/lib/device-folder";
+import type { DictationStop } from "@/lib/voice-input/dictation";
 
 export interface ChatComposerSnapshot {
   text: string;
   uploads: PendingUpload[];
-  personaId?: string;
   largeModelSelection?: string;
   reasoningEffort: ReasoningEffort;
   projectPath: string;
@@ -100,8 +101,6 @@ export interface ChatComposerSnapshot {
   // The message this turn replies to, sent as `replyToMessageId` (and
   // `replyQuote` for a selection).
   replyTo?: ReplyTarget;
-  // The root of the chat thread the chat is focused on, sent as `chatThread`.
-  chatThread?: string;
 }
 
 export interface ChatComposerSendControls {
@@ -125,24 +124,24 @@ export interface ChatComposerHandle {
   /**
    * Send a turn immediately with the given text, bypassing the textarea state.
    * Used by "start"-mode quick entries: it synthesizes a snapshot from the
-   * provided text plus the composer's *current* selections (model / persona /
+   * provided text plus the composer's *current* selections (model /
    * project / reasoning / skill) so a programmatic send is as faithful as a
    * user-typed one. No-op while the composer is busy or the turn is empty.
    */
   submit: (text: string, opts?: { skillName?: string }) => void;
   /**
-   * Read the per-turn metadata (persona / reasoning) the composer would
-   * currently send. Used by non-composer submit paths (e.g. inline app
-   * component results) to align with what onSend would emit, so server doesn't
-   * silently fall back to guardian persona or stored reasoning effort.
+   * Read the per-turn metadata (reasoning) the composer would currently send.
+   * Used by non-composer submit paths (e.g. inline app component results) to
+   * align with what onSend would emit, so server doesn't silently fall back to
+   * the stored reasoning effort.
    */
   getMetadataSnapshot: () => {
-    personaId?: string;
     reasoningEffort: ReasoningEffort;
   };
   /**
    * Stops listening, as the voice control's stop does, and keeps the heard
-   * text in the field. For a host about to hide the composer.
+   * text in the field. Ends a voice conversation too. For a host about to
+   * hide the composer.
    */
   stopVoiceInput: () => void;
 }
@@ -197,7 +196,7 @@ export interface ChatComposerProps {
   boxClassName?: string;
   // A box for plain text only, for a chat whose other end is not one of Rome's
   // agents (an assistant's chat): no attachments, reasoning effort,
-  // impersonation, workspace chips or `/` skills, none of which reach it.
+  // workspace chips or `/` skills, none of which reach it.
   textOnly?: boolean;
   // Replaces the default placeholder.
   placeholder?: string;
@@ -325,15 +324,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   );
 
   const { data: settings } = useSettings();
-  const { data: peopleData } = usePeople();
+  const signedInProviders = useSignedInProviders();
   const invalidateSettings = useInvalidateSettings();
-  const people = peopleData ?? [];
   const modelSelectorEnabled = settings?.enableModelSelector === true;
-  const impersonationEnabled = settings?.enableImpersonation === true;
   const toolbarRail = useHorizontalScrollRail(
-    `${showProjectSelector}:${impersonationEnabled}:${showModelSelector && modelSelectorEnabled}`,
+    `${showProjectSelector}:${showModelSelector && modelSelectorEnabled}`,
   );
-  const guardianName = (settings?.guardianName as string | undefined) ?? "";
   // Persisted preferences are seeded from settings on first load, then owned
   // locally so the picker reflects the user's in-session choice immediately
   // (the save round-trip + invalidation lands afterwards).
@@ -343,22 +339,14 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;
     const stored = settings.webchatLargeModel;
-    if (typeof stored === "string" && LARGE_MODEL_OPTIONS.some((option) => option.id === stored)) {
-      setLargeModelSelection(stored);
+    if (typeof stored === "string") {
+      setLargeModelSelection(canonicalModelSelection(stored) ?? stored);
     }
     if (isReasoningEffort(settings.webchatReasoningEffort)) {
       setReasoningEffort(settings.webchatReasoningEffort);
     }
     seededFromSettingsRef.current = true;
   }, [settings]);
-  const [selectedPersonId, setSelectedPersonId] = useState<string>(
-    () => storedDraft?.personaId ?? "",
-  );
-
-  const personaId =
-    selectedPersonId && (impersonationEnabled || !settings) ? selectedPersonId : undefined;
-
-  const [impersonationMenuOpen, setImpersonationMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false);
 
@@ -399,6 +387,28 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const [connectOnCreate, setConnectOnCreate] = useState(false);
   const [pendingConnectPath, setPendingConnectPath] = useState<string | null>(null);
 
+  const newChatDraft = useCallback(
+    (text: string): NewChatDraft => ({
+      version: 1,
+      text,
+      projectPath: draftProjectName,
+      agentMention: draftAgentMention,
+      skill: draftSkill,
+      ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
+    }),
+    [draftProjectName, draftDeviceFolder, draftAgentMention, draftSkill],
+  );
+  const { keep: keepChatDraft } = draft;
+  const keepDraft = useCallback(
+    (text: string, stop?: DictationStop) => {
+      keepChatDraft(text, stop);
+      if (persistNewChatDraft && !sessionCreatedRef.current) {
+        saveNewChatDraft(newChatDraft(text), authEpoch);
+      }
+    },
+    [keepChatDraft, persistNewChatDraft, newChatDraft, authEpoch],
+  );
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const voice = useVoiceInput({
     textareaRef,
@@ -406,7 +416,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     setValue: setInputText,
     notice: draft.notice,
     setNotice: draft.setNotice,
-    keepNotice: draft.keepNotice,
+    keepDraft,
     onSend: () => void runSendRef.current(),
   });
   const runSendRef = useRef<() => Promise<void>>(async () => {});
@@ -472,7 +482,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     if (!locked) return;
     closeMentionPicker();
     skillPicker.close();
-    setImpersonationMenuOpen(false);
     setModelMenuOpen(false);
     setReasoningMenuOpen(false);
     setDraftProjectMenuOpen(false);
@@ -495,48 +504,22 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     if (initialAgentMention && !agentMentionLocked) setDraftAgentMention(initialAgentMention);
   }, [initialAgentMention, agentMentionLocked]);
 
+  const previewText = voice.preview?.value;
   useEffect(() => {
     if (!persistNewChatDraft || sessionCreatedRef.current) return;
     if (skipNextDraftSaveRef.current) {
       skipNextDraftSaveRef.current = false;
       return;
     }
-    saveNewChatDraft(
-      {
-        version: 1,
-        text: inputText,
-        projectPath: draftProjectName,
-        agentMention: draftAgentMention,
-        skill: draftSkill,
-        personaId: selectedPersonId,
-        ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
-      },
-      authEpoch,
-    );
-  }, [
-    persistNewChatDraft,
-    authEpoch,
-    inputText,
-    draftProjectName,
-    draftDeviceFolder,
-    draftAgentMention,
-    draftSkill,
-    selectedPersonId,
-  ]);
+    // While voice input is on, the draft's text is the field's with the heard words in.
+    saveNewChatDraft(newChatDraft(previewText ?? inputText), authEpoch);
+  }, [persistNewChatDraft, authEpoch, inputText, previewText, newChatDraft]);
 
   useLayoutEffect(() => {
     if (!persistNewChatDraft) return;
     const el = textareaRef.current;
     if (el) el.setSelectionRange(el.value.length, el.value.length);
   }, []);
-
-  // If impersonation gets disabled mid-session, drop any selection so the
-  // composer doesn't carry a hidden persona id.
-  useEffect(() => {
-    if (!settings || impersonationEnabled) return;
-    setSelectedPersonId("");
-    setImpersonationMenuOpen(false);
-  }, [settings, impersonationEnabled]);
 
   // Only a draft's first send carries the pick; an open chat has stored it.
   const draftModelSelection =
@@ -645,7 +628,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         const snapshot: ChatComposerSnapshot = {
           text: trimmed,
           uploads: pendingUploads,
-          personaId,
           largeModelSelection: draftModelSelection,
           reasoningEffort,
           projectPath: draftProjectName,
@@ -661,7 +643,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           });
       },
       getMetadataSnapshot: () => ({
-        personaId,
         reasoningEffort,
       }),
       stopVoiceInput: voice.stop,
@@ -671,7 +652,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       addPendingFiles,
       removeSentUploads,
       textareaMaxHeight,
-      personaId,
       reasoningEffort,
       draftSkill,
       pendingUploads,
@@ -720,7 +700,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const snapshot: ChatComposerSnapshot = {
       text,
       uploads,
-      personaId,
       largeModelSelection: draftModelSelection,
       reasoningEffort,
       projectPath: draftProjectName,
@@ -768,11 +747,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       failedSendRef.current = { inputId, text, uploads, skill };
       // Before the returns below: the field may be gone, but the chat keeps it.
       if (clearsOptimistically) sendEnded(persistNewChatDraft ? rawText : text, false);
-      if (
-        persistNewChatDraft &&
-        (!textareaRef.current || (clearsOptimistically && textareaRef.current.value))
-      )
-        return;
+      // Words dictated while the send was pending are newer than what failed,
+      // though they are not in the field's value until listening ends.
+      const newer = Boolean(textareaRef.current?.value) || voiceActiveRef.current;
+      if (persistNewChatDraft && (!textareaRef.current || (clearsOptimistically && newer))) return;
       // A failed turn in an adopted session belongs there, not in New chat.
       if (persistNewChatDraft && !sessionCreatedRef.current) {
         saveNewChatDraft(
@@ -782,14 +760,21 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
             projectPath: draftProjectName,
             agentMention: draftAgentMention,
             skill,
-            personaId: selectedPersonId,
             ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
           },
           authEpoch,
         );
       }
       if (clearsOptimistically) {
-        setInputText(persistNewChatDraft ? rawText : text);
+        // Text typed while the send was pending survives a failure; only an
+        // empty field takes the failed text back.
+        setInputText((current) =>
+          current === "" && !voiceActiveRef.current
+            ? persistNewChatDraft
+              ? rawText
+              : text
+            : current,
+        );
         setPendingUploads(uploads);
         setDraftSkill(skill);
         if (snapshot.replyTo) replyDraft?.restore(snapshot.replyTo);
@@ -806,7 +791,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     setPendingUploads,
     removeSentUploads,
     draftSkill,
-    personaId,
     draftModelSelection,
     reasoningEffort,
     draftProjectName,
@@ -894,24 +878,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       else void runSend();
     }
   };
-
-  const impersonationOptions = useMemo(
-    () => people.filter((p) => p.bondLevel !== "guardian"),
-    [people],
-  );
-  const selectedPerson = useMemo(
-    () => impersonationOptions.find((p) => p.id === selectedPersonId) ?? null,
-    [impersonationOptions, selectedPersonId],
-  );
-  const guardianLabel = guardianName
-    ? t("impersonation.guardianWithName", { name: guardianName })
-    : t("impersonation.guardianFallback");
-  const selectedPersonLabel = selectedPerson
-    ? t("impersonation.personLabel", {
-        name: selectedPerson.displayName,
-        bondLevel: selectedPerson.bondLevel,
-      })
-    : guardianLabel;
 
   const draftProject = projectCatalog?.projects.find((p) => p.name === draftProjectName);
   const draftProjectLabel = draftProject
@@ -1066,11 +1032,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                       />
                     }
                   />
-                  <VoiceInputSpokenText
-                    textareaRef={textareaRef}
-                    value={inputText}
-                    spoken={voice.spoken}
-                  />
+                  <VoiceInputSpokenText textareaRef={textareaRef} preview={voice.preview} />
                 </div>
               }
             />
@@ -1148,23 +1110,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 onClose={() => setPendingConnectPath(null)}
               />
             ) : null}
-            {impersonationEnabled && !textOnly && (
-              <ImpersonationMenu
-                disabled={uploadInFlight}
-                open={impersonationMenuOpen}
-                onOpenChange={(next) => {
-                  if (!uploadInFlightRef.current) setImpersonationMenuOpen(next);
-                }}
-                selectedPersonId={selectedPersonId}
-                onSelectPersonId={(id) => {
-                  if (!uploadInFlightRef.current) setSelectedPersonId(id);
-                }}
-                options={impersonationOptions}
-                selectedPerson={selectedPerson}
-                selectedPersonLabel={selectedPersonLabel}
-                guardianLabel={guardianLabel}
-              />
-            )}
             {textOnly ? null : (
               <Button
                 type="button"
@@ -1190,6 +1135,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                     : void updateLargeModelSelection(next)
                 }
                 disabled={uploadInFlight}
+                signedIn={signedInProviders}
               />
             )}
             {textOnly ? null : (

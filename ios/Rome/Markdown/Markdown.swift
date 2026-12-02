@@ -124,7 +124,7 @@ enum MarkdownParser {
 
             if var lines = code {
                 if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                    blocks.append(fenced(language: codeLanguage, lines: lines, closed: true))
+                    blocks += fenced(language: codeLanguage, lines: lines, closed: true)
                     code = nil
                     codeLanguage = nil
                 } else {
@@ -218,7 +218,7 @@ enum MarkdownParser {
             paragraph.append(line)
         }
         if let lines = code {
-            blocks.append(fenced(language: codeLanguage, lines: lines, closed: false))
+            blocks += fenced(language: codeLanguage, lines: lines, closed: false)
         }
         flushAll()
         return blocks
@@ -227,9 +227,9 @@ enum MarkdownParser {
     /// A fenced block: a picture set when it is a `pictures` fence with a safe
     /// picture on at least one line, else code. `language` is the whole info
     /// string. `closed` is false for a fence the text ends inside.
-    static func fenced(language: String?, lines: [String], closed: Bool) -> MarkdownBlock {
+    static func fenced(language: String?, lines: [String], closed: Bool) -> [MarkdownBlock] {
         pictureSet(language: language, lines: lines, closed: closed)
-            ?? .code(language: language, text: lines.joined(separator: "\n"))
+            ?? [.code(language: language, text: lines.joined(separator: "\n"))]
     }
 
     /// The picture set a `pictures` fence holds, or nil when the fence is
@@ -237,12 +237,15 @@ enum MarkdownParser {
     /// image, then its note; any other line is skipped. An address the app
     /// would not load is skipped too, by the rules of `ImageSource`. The last
     /// line of a fence still open may be half written, so it waits.
-    static func pictureSet(language: String?, lines: [String], closed: Bool) -> MarkdownBlock? {
+    /// An SVG line becomes a file link, with its note, in a paragraph after
+    /// the set: the phone cannot draw one as a picture.
+    static func pictureSet(language: String?, lines: [String], closed: Bool) -> [MarkdownBlock]? {
         let words = (language ?? "").split(whereSeparator: \.isWhitespace).map { String($0) }
         guard words.first == "pictures" else { return nil }
         let layout: PictureLayout = words.count > 1 && words[1] == "list" ? .list : .grid
         let complete = closed ? lines : Array(lines.dropLast())
         var items: [PictureItem] = []
+        var links: [String] = []
         for line in complete {
             let text = line.trimmingCharacters(in: .whitespaces) as NSString
             guard let match = imagePattern.firstMatch(in: text as String, range: NSRange(location: 0, length: text.length)),
@@ -250,12 +253,36 @@ enum MarkdownParser {
             else { continue }
             let src = text.substring(with: match.range(at: 2))
             guard ImageSource(src: src) != .rejected else { continue }
+            let note = text.substring(from: match.range.location + match.range.length).trimmingCharacters(in: .whitespaces)
+            if let link = svgLink(label: text.substring(with: match.range(at: 1)), src: src) {
+                links.append(note.isEmpty ? link : link + " " + note)
+                continue
+            }
             items.append(PictureItem(
                 alt: unescapedLabel(text.substring(with: match.range(at: 1))).trimmingCharacters(in: .whitespaces),
                 src: src,
-                note: text.substring(from: match.range.location + match.range.length).trimmingCharacters(in: .whitespaces)))
+                note: note))
         }
-        return items.isEmpty ? nil : .pictures(layout: layout, items: items)
+        var blocks: [MarkdownBlock] = items.isEmpty ? [] : [.pictures(layout: layout, items: items)]
+        if !links.isEmpty { blocks.append(.paragraph(links.joined(separator: "\n"))) }
+        return blocks.isEmpty ? nil : blocks
+    }
+
+    /// The file link an image of an SVG shows as, `[label](src)`, or nil for
+    /// any other image: ImageIO cannot draw an SVG, and a tap opens it the way
+    /// any linked file opens. `label` is the image's written label; an empty
+    /// one gives the file's name.
+    static func svgLink(label: String, src: String) -> String? {
+        let path = src.prefix { $0 != "?" && $0 != "#" }
+        guard path.lowercased().hasSuffix(".svg") else { return nil }
+        guard label.trimmingCharacters(in: .whitespaces).isEmpty else { return "[\(label)](\(src))" }
+        let last = String(path.split(separator: "/").last ?? "")
+        let name = last.removingPercentEncoding ?? last
+        let escaped = name.reduce(into: "") { result, character in
+            if "[]\\".contains(character) { result.append("\\") }
+            result.append(character)
+        }
+        return "[\(escaped)](\(src))"
     }
 
     /// A Markdown image. The label may hold backslash escapes (`\[1\]`), and the
@@ -286,21 +313,34 @@ enum MarkdownParser {
 
     /// A paragraph's text with its Markdown images as blocks of their own.
     /// Only image syntax counts: a plain link to an image file stays a link.
+    /// An image of an SVG stays in the text as a link to the file (`svgLink`).
     static func splitImages(_ text: String) -> [MarkdownBlock] {
         let nsText = text as NSString
         let matches = imagePattern.matches(in: text, range: NSRange(location: 0, length: nsText.length))
         guard !matches.isEmpty else { return [.paragraph(text)] }
         var blocks: [MarkdownBlock] = []
+        // The text since the last image block, SVG links included.
+        var pending = ""
+        func flush() {
+            let trimmed = pending.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { blocks.append(.paragraph(trimmed)) }
+            pending = ""
+        }
         var cursor = 0
         for match in matches {
-            let before = nsText.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !before.isEmpty { blocks.append(.paragraph(before)) }
-            blocks.append(.image(alt: unescapedLabel(nsText.substring(with: match.range(at: 1))), src: nsText.substring(with: match.range(at: 2))))
+            pending += nsText.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
             cursor = match.range.location + match.range.length
+            let label = nsText.substring(with: match.range(at: 1))
+            let src = nsText.substring(with: match.range(at: 2))
+            if let link = svgLink(label: label, src: src) {
+                pending += link
+                continue
+            }
+            flush()
+            blocks.append(.image(alt: unescapedLabel(label), src: src))
         }
-        let after = nsText.substring(from: cursor).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !after.isEmpty { blocks.append(.paragraph(after)) }
+        pending += nsText.substring(from: cursor)
+        flush()
         return blocks
     }
 
@@ -410,30 +450,61 @@ enum MarkdownParser {
         return result
     }
 
-    /// Inline Markdown in a Concierge chat's message, where a link to a chat
-    /// thread, `[name](#rome-thread=ID)`, is a small "# name" chip with the
-    /// thread's own name when the chat knows it, else the link's text. The
-    /// chip opens the thread when `threads` says it can, and is plain otherwise.
-    /// A link whose root does not decode is a plain link.
+    /// A paragraph's text where each link to a task chat, `[name](#rome-task=ID)`,
+    /// is a chip: the task chat's status mark and its current name on one
+    /// rounded faint fill (`Palette.taskChip`), the link's text only while the
+    /// name is unknown. A task chat the chat does not know reads as plain text
+    /// (docs/domains/chats.md#task-link). The text's own background can neither
+    /// round nor hold an image, so `TaskChipRenderer` draws the fill behind the
+    /// chip's runs; on iOS 17, which has no text renderer, the mark sits just
+    /// before the tinted name.
     @MainActor
-    static func inline(_ text: String, linksAsText: Bool, threads: ThreadLinkContext?) -> AttributedString {
-        var result = inline(text, linksAsText: linksAsText)
-        guard !linksAsText, text.contains(ThreadLink.prefix) else { return result }
-        var chips: [(range: Range<AttributedString.Index>, root: String)] = []
-        for run in result.runs {
-            if let url = run.link, let root = ThreadLink.root(of: url) { chips.append((run.range, root)) }
+    static func text(_ source: String, linksAsText: Bool, tasks: TaskLinkStore?, marks: TaskMarkStyle) -> Text {
+        let styled = inline(source, linksAsText: linksAsText)
+        guard !linksAsText, let tasks, source.contains(TaskLink.prefix) else { return Text(styled) }
+        var out: Text?
+        var plain = AttributedString()
+        // The last character drawn: a chip takes a space before it only after text.
+        var previous: Character?
+        func flush() {
+            guard !plain.characters.isEmpty else { return }
+            previous = plain.characters.last
+            out = out.map { $0 + Text(plain) } ?? Text(plain)
+            plain = AttributedString()
         }
-        for chip in chips.reversed() {
-            let written = String(result[chip.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = threads?.title(chip.root) ?? (written.isEmpty ? String(localized: "Thread") : written)
-            // Non-breaking spaces pad the chip; the run's own background is its shape.
-            var label = AttributedString("\u{00A0}# \(name)\u{00A0}")
-            label.foregroundColor = Palette.fg
-            label.backgroundColor = Palette.fill
-            if threads?.canOpen(chip.root) == true { label.link = ThreadLink.url(root: chip.root) }
-            result.replaceSubrange(chip.range, with: label)
+        for run in styled.runs {
+            guard let url = run.link, let id = TaskLink.chatId(of: url) else {
+                plain.append(styled[run.range])
+                continue
+            }
+            flush()
+            let written = String(styled[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            let chip = chip(id: id, written: written, tasks: tasks, marks: marks, spaced: TaskLink.spacesChip(after: previous))
+            previous = "\u{00A0}"
+            out = out.map { $0 + chip } ?? chip
         }
-        return result
+        flush()
+        return out ?? Text(styled)
+    }
+
+    @MainActor
+    private static func chip(id: String, written: String, tasks: TaskLinkStore, marks: TaskMarkStyle, spaced: Bool) -> Text {
+        guard let info = tasks.info[id] else {
+            // Not read yet, or none of this chat's: the link's own text.
+            return Text(AttributedString(written.isEmpty ? String(localized: "Task") : written))
+        }
+        var name = AttributedString("\u{00A0}\(info.name.isEmpty ? written : info.name)\u{00A0}")
+        name.foregroundColor = Palette.fg
+        name.link = TaskLink.url(chatId: id)
+        let chip: Text
+        if #available(iOS 18.0, *) {
+            // A no-break space before the mark pads the fill as the one after the name does.
+            chip = (Text(verbatim: "\u{00A0}") + marks.mark(info) + Text(name)).customAttribute(TaskChipRun(id: id))
+        } else {
+            name.backgroundColor = Palette.taskChip
+            chip = marks.mark(info) + Text(name)
+        }
+        return spaced ? Text(verbatim: " ") + chip : chip
     }
 
     /// The blocks with each image and picture set drawn as its description,
@@ -458,7 +529,7 @@ enum MarkdownParser {
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
-        let marked = CJKEmphasis.mark(text)
+        let marked = CJKEmphasis.mark(LinkTargets.bracketed(text))
         var result = (try? AttributedString(markdown: marked, options: options)) ?? AttributedString(marked)
         CJKEmphasis.apply(&result)
         for run in result.runs {
@@ -477,6 +548,101 @@ enum MarkdownParser {
         String(inline(text).characters)
             .replacingOccurrences(of: "#", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Link targets with spaces. CommonMark ends a bare link target at its first
+/// space, so `[f](/projects/my report.md)` is no link and shows as written,
+/// and agents write them anyway. Each such target is wrapped in `<…>`, the
+/// form that may hold spaces, before the text is parsed. A code span keeps
+/// what it holds; code blocks never reach inline parsing.
+enum LinkTargets {
+    static func bracketed(_ text: String) -> String {
+        guard text.contains("](") else { return text }
+        let chars = Array(text)
+        var out: [Character] = []
+        out.reserveCapacity(chars.count + 8)
+        var index = 0
+        while index < chars.count {
+            let character = chars[index]
+            if character == "\\" {
+                out.append(contentsOf: chars[index..<min(index + 2, chars.count)])
+                index += 2
+            } else if character == "`" {
+                let end = codeSpanEnd(chars, at: index)
+                out.append(contentsOf: chars[index..<end])
+                index = end
+            } else if character == "]", index + 1 < chars.count, chars[index + 1] == "(",
+                      let found = spacedTarget(chars, from: index + 2) {
+                out.append(contentsOf: "](" + found.target + ")")
+                index = found.close + 1
+            } else {
+                out.append(character)
+                index += 1
+            }
+        }
+        return String(out)
+    }
+
+    /// Where the code span opening at `index` ends: past its closing run of
+    /// as many backticks, or past the opening run when none closes it.
+    private static func codeSpanEnd(_ chars: [Character], at index: Int) -> Int {
+        var ticks = 0
+        while index + ticks < chars.count, chars[index + ticks] == "`" { ticks += 1 }
+        var close = index + ticks
+        while close < chars.count {
+            guard chars[close] == "`" else {
+                close += 1
+                continue
+            }
+            var count = 0
+            while close + count < chars.count, chars[close + count] == "`" { count += 1 }
+            if count == ticks { return close + count }
+            close += count
+        }
+        return index + ticks
+    }
+
+    /// The link destination starting at `start`, rewritten as `<target>` and
+    /// its title, when its target holds a space and no angle brackets; and the
+    /// index of its closing parenthesis. Nil leaves it as written.
+    private static func spacedTarget(_ chars: [Character], from start: Int) -> (target: String, close: Int)? {
+        var depth = 0
+        var end = start
+        while end < chars.count {
+            let character = chars[end]
+            if character == "\n" { return nil }
+            if character == "\\" {
+                end += 2
+                continue
+            }
+            // A quoted title after a blank may hold parentheses of its own.
+            if character == "\"" || character == "'", end > start, chars[end - 1].isWhitespace,
+               let close = chars[(end + 1)...].firstIndex(where: { $0 == character || $0 == "\n" }), chars[close] == character {
+                end = close + 1
+                continue
+            }
+            if character == "(" { depth += 1 }
+            if character == ")" {
+                if depth == 0 { break }
+                depth -= 1
+            }
+            end += 1
+        }
+        guard end < chars.count else { return nil }
+        let destination = String(chars[start..<end]).trimmingCharacters(in: .whitespaces)
+        guard !destination.hasPrefix("<"), destination.contains(where: \.isWhitespace) else { return nil }
+        var target = destination
+        var title = ""
+        // A title: `"…"`, `'…'` or `(…)` after the target.
+        for (open, close) in [("\"", "\""), ("'", "'"), ("(", ")")] where destination.hasSuffix(close) {
+            guard let start = destination.dropLast().range(of: " " + open, options: .backwards) else { continue }
+            target = String(destination[..<start.lowerBound]).trimmingCharacters(in: .whitespaces)
+            title = String(destination[start.lowerBound...])
+            break
+        }
+        guard !target.isEmpty, target.contains(where: \.isWhitespace), !target.contains("<"), !target.contains(">") else { return nil }
+        return ("<" + target + ">" + title, end)
     }
 }
 
@@ -657,19 +823,77 @@ struct MarkdownText: View {
     /// Draws links as their text and images as their description, so the
     /// Markdown opens and loads nothing, as a chat card's must not.
     var textOnly = false
+    /// Select mode (`TextSelection`): the text blocks are drawn as text views
+    /// that select in part, the rest as they are.
+    var selectable = false
+    /// In select mode, where the long press that opened it was, in the
+    /// window: the paragraph under it opens selected.
+    var selectFrom: CGPoint? = nil
+    /// In select mode, where a fold hides the text, down from its top.
+    var foldBottom: CGFloat? = nil
 
     private var blocks: [MarkdownBlock] {
         let parsed = MarkdownParser.parse(source)
         return textOnly ? MarkdownParser.withoutImages(parsed) : parsed
     }
-    @State private var showViewer = false
-    @State private var viewerStart = 0
+    /// The blocks select mode lays one text view over, a run at a time; the
+    /// rest, code included, keep their place in it by their drawn height.
+    static func isText(_ block: MarkdownBlock) -> Bool {
+        switch block {
+        case .paragraph, .heading, .list, .quote: true
+        case .code, .rule, .image, .table, .pictures: false
+        }
+    }
+
+    /// Whether select mode has text to select in `block`: words, or code.
+    static func selects(_ block: MarkdownBlock) -> Bool {
+        func words(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        switch block {
+        case .paragraph(let text), .heading(_, let text), .quote(let text), .code(_, let text): return words(text)
+        case .list(_, _, let items): return items.contains { words($0.text) || $0.children.contains(where: selects) }
+        case .rule, .image, .table, .pictures: return false
+        }
+    }
+
+    /// Whether Markdown `source` has text select mode can select: a message
+    /// of only pictures, a table or a rule has none.
+    static func hasSelectableText(_ source: String) -> Bool {
+        MarkdownParser.parse(source).contains(where: selects)
+    }
+
+    /// Where select mode opens in the block at `position`: whether it is the
+    /// message's first or last selectable text, and the fold.
+    private func selectionStart(at position: Int) -> SelectionStart {
+        // The text views select mode lays out: text, and code.
+        let selectable = blocks.map { block -> Bool in
+            if case .code = block { return true }
+            return Self.isText(block)
+        }
+        return SelectionStart(point: selectFrom,
+                              first: !selectable[..<position].contains(true),
+                              last: !selectable[(position + 1)...].contains(true),
+                              foldBottom: foldBottom)
+    }
+
+    private var selectableStyle: SelectableTextStyle {
+        SelectableTextStyle(fontSize: fontSize, lineSpacing: lineSpacing, color: UIColor(color), dynamicTypeSize: dynamicTypeSize, displayScale: displayScale)
+    }
+
+    /// The drawn height of each block select mode does not select, by place.
+    @State private var blockHeights: [Int: CGFloat] = [:]
+    @State private var viewer: PhotoViewerStart?
     @Environment(\.instanceOrigin) private var origin
     @Environment(\.chatLinkOpener) private var linkOpener
-    @Environment(\.threadLinks) private var threadLinks
+    @Environment(\.taskLinks) private var taskLinks
+    @Environment(\.openTaskChat) private var openTaskChat
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.displayScale) private var displayScale
 
     /// The message's images, for paging in the viewer.
-    private var gallery: [ViewerImage] {
+    private var gallery: [ViewerImage] { Self.gallery(blocks, origin: origin) }
+
+    /// The images of `blocks` in order, as the viewer pages through them.
+    static func gallery(_ blocks: [MarkdownBlock], origin: URL?) -> [ViewerImage] {
         blocks.enumerated().flatMap { position, block -> [ViewerImage] in
             switch block {
             case .image(let alt, let src):
@@ -678,7 +902,7 @@ struct MarkdownText: View {
             case .pictures(_, let items):
                 return items.enumerated().compactMap { index, item -> ViewerImage? in
                     let source = ImageSource(src: item.src, origin: origin)
-                    return source == .rejected ? nil : ViewerImage.markdown(source, alt: item.alt, src: item.src, position: Self.pictureKey(block: position, item: index))
+                    return source == .rejected ? nil : ViewerImage.markdown(source, alt: item.alt, src: item.src, position: pictureKey(block: position, item: index))
                 }
             default:
                 return []
@@ -688,30 +912,78 @@ struct MarkdownText: View {
 
     /// The viewer position of a set's picture. Negative, so it never meets the
     /// block position of an image.
-    private static func pictureKey(block: Int, item: Int) -> Int {
+    static func pictureKey(block: Int, item: Int) -> Int {
         -(block * 1_000 + item) - 1
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: SelectableText.blockSpacing) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { position, block in
-                view(for: block, at: position)
+                if Self.isText(block) {
+                    view(for: block, at: position)
+                } else {
+                    // A block outside the overlay's runs of text (code, a
+                    // picture): its height, as drawn, holds its place there.
+                    view(for: block, at: position)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { blockHeights[position] = $0 }
+                }
             }
         }
+        // Select mode lays text views over the text, which select it but
+        // draw none of it: the text on screen is the same before, during and
+        // after, so nothing moves as select mode starts or ends.
+        .overlay(alignment: .topLeading) {
+            if selectable {
+                VStack(alignment: .leading, spacing: SelectableText.blockSpacing) {
+                    selectableBlocks
+                }
+            }
+        }
+        // Each text view finds the fold in it from its place in here.
+        .coordinateSpace(.named(SelectableBlockView.space))
         .foregroundStyle(color)
         .tint(Palette.primaryText)
         // Links in the text: the shell's opener, else the system's.
-        .environment(\.openURL, OpenURLAction { [threadLinks] url in
+        .environment(\.openURL, OpenURLAction { url in
             if textOnly { return .discarded }
-            // A chip for a chat thread opens it; the Concierge's link to one is no page.
-            if let root = ThreadLink.root(of: url) {
-                threadLinks?.open(root)
+            // A chip for a task chat opens it; the Concierge's link to one is no page.
+            if let id = TaskLink.chatId(of: url) {
+                openTaskChat?.run((chatId: id, title: taskLinks?.info[id]?.name ?? ""))
                 return .handled
             }
             return linkOpener?.run(url) ?? .systemAction
         })
-        .fullScreenCover(isPresented: $showViewer) {
-            PhotoViewer(images: gallery, start: viewerStart)
+        // The task chats this text names are read for their chips.
+        .task(id: source) {
+            guard let taskLinks else { return }
+            let ids = TaskLink.ids(in: source)
+            if !ids.isEmpty { taskLinks.register(ids) }
+        }
+        .fullScreenCover(item: $viewer) { start in
+            PhotoViewer(images: gallery, start: start.index)
+        }
+    }
+
+    /// The blocks in select mode, laid over the text: each run of text one
+    /// text view whose glyphs are clear, and the rest their place. A code
+    /// block's text view is in its own scroll (`view(for:at:)`).
+    @ViewBuilder
+    private var selectableBlocks: some View {
+        let segments = SelectableText.segments(blocks, style: selectableStyle, tasks: textOnly ? nil : taskLinks)
+        let first = segments.firstIndex { if case .block = $0 { false } else { true } }
+        let last = segments.lastIndex { if case .block = $0 { false } else { true } }
+        ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+            switch segment {
+            case .text(let run):
+                // Its quote bars and list markers are SwiftUI's, below.
+                SelectableBlockView(text: SelectableText.invisible(run.text), start: SelectionStart(point: selectFrom, first: index == first, last: index == last, foldBottom: foldBottom))
+                    .padding(.top, SelectableText.topSpace(run.text))
+            case .code(let position, _), .block(let position, _):
+                // Its place only, as tall as the block drawn below, which
+                // keeps its own state (a picture loading or failed): a new
+                // copy of it here could take another height.
+                Color.clear.frame(height: blockHeights[position] ?? 0)
+            }
         }
     }
 
@@ -719,22 +991,19 @@ struct MarkdownText: View {
     private func view(for block: MarkdownBlock, at position: Int) -> some View {
         switch block {
         case .paragraph(let text):
-            Text(MarkdownParser.inline(text, linksAsText: textOnly, threads: threadLinks))
-                .romeFont(fontSize)
-                .lineSpacing(lineSpacing)
-                .fixedSize(horizontal: false, vertical: true)
+            MarkdownParagraph(source: text, linksAsText: textOnly, tasks: taskLinks, fontSize: fontSize, lineSpacing: lineSpacing)
         case .heading(let level, let text):
-            Text(MarkdownParser.inline(text, linksAsText: textOnly, threads: threadLinks))
+            Text(MarkdownParser.inline(text, linksAsText: textOnly))
                 .romeFont(level <= 1 ? fontSize + 4 : (level == 2 ? fontSize + 2 : fontSize), .semibold)
                 .lineSpacing(3)
                 .padding(.top, 2)
                 .fixedSize(horizontal: false, vertical: true)
         case .list(let ordered, let start, let items):
-            MarkdownList(ordered: ordered, start: start, items: items, fontSize: fontSize, lineSpacing: lineSpacing, linksAsText: textOnly)
+            MarkdownList(ordered: ordered, start: start, items: items, fontSize: fontSize, lineSpacing: lineSpacing, linksAsText: textOnly, tasks: taskLinks)
         case .quote(let text):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Palette.sub.opacity(0.5)).frame(width: 3)
-                Text(MarkdownParser.inline(text, linksAsText: textOnly, threads: threadLinks))
+                Text(MarkdownParser.inline(text, linksAsText: textOnly))
                     .romeFont(fontSize)
                     .foregroundStyle(Palette.sub)
                     .lineSpacing(lineSpacing)
@@ -746,6 +1015,14 @@ struct MarkdownText: View {
                     .romeFont(13, design: .monospaced)
                     .lineSpacing(4)
                     .textSelection(.enabled)
+                    // Select mode's text view lies over the code inside its
+                    // scroll, so the code stays where it was scrolled to.
+                    .overlay(alignment: .topLeading) {
+                        if selectable {
+                            SelectableBlockView(text: SelectableText.invisible(SelectableText.code(text, style: selectableStyle)),
+                                                wraps: false, start: selectionStart(at: position))
+                        }
+                    }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
             }
@@ -754,17 +1031,66 @@ struct MarkdownText: View {
             Rectangle().fill(Palette.hair).frame(height: 1).padding(.vertical, 4)
         case .image(let alt, let src):
             MarkdownImageView(source: ImageSource(src: src, origin: origin), alt: alt, src: src) {
-                viewerStart = gallery.firstIndex { $0.matches(position: position) } ?? 0
-                showViewer = true
+                viewer = PhotoViewerStart(position: position, in: gallery)
             }
         case .table(let header, let alignments, let rows):
             MarkdownTable(header: header, alignments: alignments, rows: rows, fontSize: fontSize - 1, linksAsText: textOnly)
         case .pictures(let layout, let items):
             MarkdownPictureSet(layout: layout, items: items, fontSize: fontSize) { index in
-                viewerStart = gallery.firstIndex { $0.matches(position: Self.pictureKey(block: position, item: index)) } ?? 0
-                showViewer = true
+                viewer = PhotoViewerStart(position: Self.pictureKey(block: position, item: index), in: gallery)
             }
         }
+    }
+}
+
+/// A paragraph of Markdown text with its task link chips. While a chip in it
+/// is active, the paragraph is drawn again for each frame of the running ring;
+/// with none active, off screen or under Reduce Motion, it is drawn once and
+/// the ring stands still.
+struct MarkdownParagraph: View {
+    let source: String
+    let linksAsText: Bool
+    let tasks: TaskLinkStore?
+    let fontSize: CGFloat
+    let lineSpacing: CGFloat
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.offScreen) private var offScreen
+
+    var body: some View {
+        if spins {
+            TimelineView(.animation(minimumInterval: TaskMarkRing.frameInterval, paused: offScreen)) { context in
+                let _ = PerfProbe.count("taskRingTick")
+                paragraph(frame: TaskMarkRing.frame(at: context.date))
+            }
+        } else {
+            paragraph(frame: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func paragraph(frame: Int) -> some View {
+        let marks = TaskMarkStyle.forText(fontSize, dynamicTypeSize, frame: frame)
+        let text = MarkdownParser.text(source, linksAsText: linksAsText, tasks: tasks, marks: marks)
+            .romeFont(fontSize)
+            .lineSpacing(lineSpacing)
+            .fixedSize(horizontal: false, vertical: true)
+        if #available(iOS 18.0, *), hasChips {
+            text.textRenderer(TaskChipRenderer())
+        } else {
+            text
+        }
+    }
+
+    /// Whether this paragraph may draw a chip; the rest keep the plain text drawing.
+    private var hasChips: Bool {
+        !linksAsText && tasks != nil && source.contains(TaskLink.prefix)
+    }
+
+    /// Whether a chip in this paragraph is active and its ring may turn.
+    private var spins: Bool {
+        guard !linksAsText, !reduceMotion, let tasks else { return false }
+        return TaskLink.ids(in: source).contains { tasks.info[$0]?.tone == .running }
     }
 }
 
@@ -777,7 +1103,7 @@ struct MarkdownList: View {
     let fontSize: CGFloat
     let lineSpacing: CGFloat
     var linksAsText = false
-    @Environment(\.threadLinks) private var threadLinks
+    var tasks: TaskLinkStore?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -788,13 +1114,10 @@ struct MarkdownList: View {
                         .foregroundStyle(Palette.sub)
                         .frame(minWidth: 12, alignment: .trailing)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(MarkdownParser.inline(item.text, linksAsText: linksAsText, threads: threadLinks))
-                            .romeFont(fontSize)
-                            .lineSpacing(lineSpacing)
-                            .fixedSize(horizontal: false, vertical: true)
+                        MarkdownParagraph(source: item.text, linksAsText: linksAsText, tasks: tasks, fontSize: fontSize, lineSpacing: lineSpacing)
                         ForEach(Array(item.children.enumerated()), id: \.offset) { _, child in
                             if case .list(let ordered, let start, let items) = child {
-                                MarkdownList(ordered: ordered, start: start, items: items, fontSize: fontSize, lineSpacing: lineSpacing, linksAsText: linksAsText)
+                                MarkdownList(ordered: ordered, start: start, items: items, fontSize: fontSize, lineSpacing: lineSpacing, linksAsText: linksAsText, tasks: tasks)
                             }
                         }
                     }
@@ -812,7 +1135,6 @@ struct MarkdownTable: View {
     let rows: [[String]]
     var fontSize: CGFloat = 15
     var linksAsText = false
-    @Environment(\.threadLinks) private var threadLinks
 
     /// The widest a column grows before its cells wrap.
     static let maxColumn: CGFloat = 220
@@ -850,7 +1172,7 @@ struct MarkdownTable: View {
         let alignment = column < alignments.count ? alignments[column] : .leading
         let frame: Alignment = alignment == .center ? .center : alignment == .trailing ? .trailing : .leading
         return CappedWidth(max: Self.maxColumn) {
-            Text(MarkdownParser.inline(text, linksAsText: linksAsText, threads: threadLinks))
+            Text(MarkdownParser.inline(text, linksAsText: linksAsText))
                 .romeFont(fontSize, weight)
                 .lineSpacing(3)
                 .multilineTextAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)

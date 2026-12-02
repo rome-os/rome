@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog } from "electron";
+import { BrowserWindow, dialog, ipcMain } from "electron";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import type { CloudInstance } from "@rome-os/libs/native-auth";
@@ -6,7 +6,12 @@ import type { CloudAccount } from "./cloud/account";
 import type { DeviceStatus } from "./cloud/device-host";
 import { getDb } from "./db/database";
 import { settings } from "./db/schema";
-import { handleFromAppOrInstance, handleTrusted } from "./ipc-trust";
+import { handleFromAppOrInstance, handleTrusted, isInstanceSender } from "./ipc-trust";
+import type { AppShims } from "./app-shims";
+import type { ShareShortcut } from "./share-shortcut";
+import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
+import { requireAppId } from "./app-shims/identity";
+import type { SettingsAccess } from "./app-shims/store";
 import type { RuntimeController } from "./runtime/controller";
 import { pickFolder } from "./pick-folder";
 import { legacyRuntimeDir } from "./runtime/legacy";
@@ -21,13 +26,17 @@ interface IpcHandlerOptions {
   openSettingsWindow: () => void;
   openAuditWindow: () => void;
   cloudAccount: CloudAccount;
+  signOut(): Promise<void>;
   /** This computer as a device of the signed-in account. */
   device: {
     status(): DeviceStatus;
     start(): Promise<void>;
-    stop(): Promise<void>;
     setEnabled(enabled: boolean): Promise<void>;
   };
+  /** Rome apps on this Mac's Desktop; absent where the app can't make them. */
+  apps?: AppShims;
+  /** The key that sends the selection to an app; absent off macOS. */
+  shareShortcut?: ShareShortcut;
 }
 
 interface CloudState {
@@ -62,6 +71,9 @@ function writeSetting(key: string, value: string): void {
     })
     .run();
 }
+
+/** The settings table, for modules that keep their own keys in it. */
+export const desktopSettings: SettingsAccess = { read: readSetting, write: writeSetting };
 
 export function readRuntimeTarget(): RuntimeTarget {
   return parseRuntimeTarget(readSetting(RUNTIME_TARGET_KEY));
@@ -163,6 +175,40 @@ export function registerIpcHandlers(
     ),
   );
 
+  // The open Rome's dashboard puts one of its apps on the Desktop. The app is
+  // read from that Rome, so the page names only which one.
+  const dashboardOrigin = (): string | null => {
+    if (!runtime.isReady()) return null;
+    try {
+      return new URL(runtime.getDashboardUrl()).origin;
+    } catch {
+      return null;
+    }
+  };
+  const { apps } = options;
+  if (apps) {
+    ipcMain.handle("apps:addToDesktop", (event, appId) => {
+      const origin = dashboardOrigin();
+      if (!origin || !isInstanceSender(event, origin)) {
+        throw new Error("apps:addToDesktop is not available to this page");
+      }
+      return apps.addToDesktop(origin, requireAppId(appId));
+    });
+  }
+
+  // The same page makes one of its apps the one the share shortcut opens.
+  const shareShortcut = options.shareShortcut;
+  if (shareShortcut) {
+    ipcMain.handle("apps:useWithShareShortcut", async (event, appId) => {
+      const origin = dashboardOrigin();
+      if (!origin || !isInstanceSender(event, origin)) {
+        throw new Error("apps:useWithShareShortcut is not available to this page");
+      }
+      await shareShortcut.use(origin, requireAppId(appId));
+      return { shortcut: SHARE_SHORTCUT_LABEL };
+    });
+  }
+
   handleTrusted("cloud:signIn", async () => {
     await cloudAccount.signIn();
     void options.device.start();
@@ -174,8 +220,7 @@ export function registerIpcHandlers(
   });
 
   handleTrusted("cloud:signOut", async () => {
-    await options.device.stop();
-    await controller.signOut();
+    await options.signOut();
     return cloudState();
   });
 

@@ -1,14 +1,14 @@
 // The Email descriptor. Email is push-driven (no live transport
-// loop), so its fault mapping is exercised through the two out-of-band signals
+// loop), so its fault mapping is exercised through the out-of-band signal
 // documented in email.ts:
 //   1. descriptor shape — one `inbox` grant, a talker needing it.
 //   2. registry-level: import unlocks talk; send()/ingestInbound() round-trip
+import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
 //      through the wrapped EmailAdapter.
-//   3. fault mapping: ingestInbound's bad_signature verdict → CredentialRejected
-//      { grant: "inbox" }; adapter.start() rejecting (Rome Cloud outage) →
+//   3. fault mapping: ingestInbound's bad_signature verdict is no fault; adapter.start() rejecting (Rome Cloud outage) →
 //      Disconnected.
 //   4. end-to-end over the real ConnectionRegistry: a bad-signature deposit
-//      degrades the inbox grant (renew-once via setup-driven "needs-fix").
+//      leaves the inbox grant and the connection as they were.
 
 import type { ChannelMessage } from "@rome-os/app-runtime";
 import { createHmac } from "node:crypto";
@@ -23,7 +23,6 @@ import type {
   SendMailInput,
   SendMailResult,
 } from "../kinds/email/rome-cloud-mail.js";
-import type { PeopleRepository } from "../../db/repositories/people.js";
 import type { SettingsRepository } from "../../db/repositories/settings.js";
 import type { EmailInboundResult } from "../kinds/email/email-control.js";
 import { createTestDb } from "../../test/db.js";
@@ -128,16 +127,6 @@ function makeSettingsRepo(
   } as SettingsRepository & { store: Record<string, unknown> };
 }
 
-/** A person-mapping fake: no guardian person exists, so linkGuardianToAccount is a
- *  no-op — keeps start() off any write path in the descriptor tests. */
-function makePersonMappingRepo(): PeopleRepository {
-  return {
-    byAccount: async () => null,
-    isDismissed: async () => false,
-    byBondLevel: async () => [],
-  } as unknown as PeopleRepository;
-}
-
 function makeDeps(
   provider: MailProvider,
   overrides: Partial<EmailDescriptorDeps> = {},
@@ -145,7 +134,6 @@ function makeDeps(
   return {
     provider,
     settingsRepo: makeSettingsRepo(),
-    peopleRepo: makePersonMappingRepo(),
     // Never hit the real whoami during tests; guardian stays unresolved
     // unless a test's settings row carries it.
     ownerEmailResolver: async () => undefined,
@@ -226,7 +214,7 @@ function buildTalker(
 }
 
 describe("email Talker fault mapping", () => {
-  it("maps ingestInbound's bad_signature verdict to CredentialRejected{ grant: 'inbox' }", async () => {
+  it("refuses a deposit whose signature does not verify, without a fault", async () => {
     const provider = makeProvider();
     const h = buildTalker(provider);
     h.start();
@@ -235,9 +223,7 @@ describe("email Talker fault mapping", () => {
     const result = await h.ingest(raw, "not-the-right-signature");
 
     expect(result).toEqual({ status: "rejected", reason: "bad_signature" });
-    expect(h.faults).toHaveLength(1);
-    expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("inbox");
+    expect(h.faults).toEqual([]);
   });
 
   it("does not fault on a well-signed, well-formed deposit", async () => {
@@ -301,7 +287,7 @@ describe("email Talker fault mapping", () => {
     });
     const received: ChannelMessage[] = [];
     talker.start(
-      (msg) => received.push(msg),
+      (msg) => void received.push(channelMessageOf(msg, "email")),
       () => {},
     );
 
@@ -354,7 +340,7 @@ function buildDeliveringTalker(provider: MailProvider): {
   });
   const delivered: ChannelMessage[] = [];
   talker.start(
-    (msg) => delivered.push(msg),
+    (msg) => void delivered.push(channelMessageOf(msg, "email")),
     () => {},
   );
   return {
@@ -389,7 +375,7 @@ describe("email inbound delivery", () => {
     attachments: [{ blobId: "att_1", name: "doc.pdf", size: 3, type: "application/pdf" }],
   });
 
-  it("delivers the transport's ChannelMessage as it is, field for field", async () => {
+  it("delivers the transport's message as apps receive it, field for field", async () => {
     const h = buildDeliveringTalker(makeProvider());
 
     await h.ingest(event);
@@ -472,7 +458,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: ChannelMessage[] = [];
     conn.hearTalker(async (msg) => {
-      received.push(msg);
+      received.push(channelMessageOf(msg, "email"));
       return;
     });
 
@@ -486,7 +472,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
     expect(received).toHaveLength(1);
   });
 
-  it("degrades the inbox grant after a bad-signature deposit (setup-driven renew ⇒ fix)", async () => {
+  it("keeps the inbox grant and the connection after a deposit whose signature does not verify", async () => {
     const provider = makeProvider();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeEmailDescriptor(makeDeps(provider)));
@@ -500,8 +486,12 @@ describe("email descriptor over a real ConnectionRegistry", () => {
     expect(result).toEqual({ status: "rejected", reason: "bad_signature" });
     await flush();
 
-    expect(conn.isUnlocked("chat")).toBe(false);
-    expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["inbox"] });
-    expect(conn.auth.grants().inbox).toBe("degraded");
+    expect(conn.status().chat).toEqual({ state: "unlocked" });
+    expect(conn.auth.grants().inbox).toBe("authorized");
+
+    const next = (await registry.ingest(conn.id, { rawBody: raw, signature: sign(raw) })) as {
+      status: string;
+    };
+    expect(next.status).toBe("dispatched");
   });
 });

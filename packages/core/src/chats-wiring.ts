@@ -16,7 +16,7 @@ import { EMAIL_PLATFORM, emailChatAdapter } from "./connections/email-chat-adapt
 import { recordedSends } from "./connections/recorded-sends.js";
 import { SpeakerMessages } from "./connections/speaker-messages.js";
 import type { DrizzleDb } from "./db/index.js";
-import { PeopleRepository } from "./db/repositories/people.js";
+import { memberContext, memberOfAccount } from "./access/application/members.js";
 import { SpeakerReplies } from "./sessions/speaker-replies.js";
 import { Speakers } from "./sessions/speakers.js";
 import { TurnLinks } from "./sessions/turn-links.js";
@@ -65,7 +65,10 @@ export function chatsWiring(db: DrizzleDb, deps: ChatsWiringDeps) {
   });
   const speakerMessages = new SpeakerMessages({ speakers, messages, adapters });
   const reads = new ChatReadModel(db, { messages, links });
-  const labels = new SenderLabels(new PeopleRepository(db));
+  const members = memberContext(db);
+  const labels = new SenderLabels((account) =>
+    memberOfAccount(members, { platform: account.platform, accountId: account.id }),
+  );
   return {
     chats,
     messages,

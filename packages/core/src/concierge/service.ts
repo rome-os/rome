@@ -1,4 +1,4 @@
-import type { SystemInputSource } from "@rome/api-types/trace-segments";
+import type { AgentPlan, SystemInputSource } from "@rome/api-types/trace-segments";
 import { automatedInputLabel } from "./automated-input.js";
 // Concierge: texting-style chats that hand work to task chats. One Concierge
 // talks in a main chat and in any topic chats its owner starts, all sharing one
@@ -12,14 +12,18 @@ import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatRef,
   type MessageStatusEvent,
+  type TopicChatSettings,
+  type WorkingFolder,
 } from "@rome/api-types/concierge";
 import type { Account, AgentTurnFailure, BackendTurnParams } from "@rome-os/app-runtime";
-import type { MessageRepository } from "../chats/message-repository.js";
 import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
 import { webchatSessionKey } from "../core/agent-session-key.js";
-import type { SettingsRepository } from "../db/repositories/settings.js";
+import {
+  GUARDIAN_LANGUAGE_SETTING_KEY,
+  type SettingsRepository,
+} from "../db/repositories/settings.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { SkillCatalog } from "../agent/index.js";
@@ -27,25 +31,40 @@ import { resolveWebchatLargeModelSelection } from "../core/model-selector.js";
 import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
 import {
-  codexStrongSelection,
+  followingSelection,
+  isModelSelectionId,
   MODEL_SELECTIONS,
+  providerOfDefault,
+  runsOnRomeCredits,
   selectionOfStrength,
+  type DefaultProviders,
   type ModelStrength,
   sameProviderTarget,
-  soleProviderAtUsageLimit,
-  usageSwitchTarget,
   type ModelAccounts,
   type ModelSelectionId,
   type SessionRepository,
 } from "../agent/index.js";
 import { v7 as uuidv7 } from "uuid";
 import { createLogger } from "../logger.js";
+import type { DeviceFolderDevices } from "../webchat/device-folder.js";
+import {
+  applyFolderChanges,
+  checkWorkingFolders,
+  type WorkingFolderChecks,
+  removalKeys,
+  sameLocations,
+  workingFoldersBlock,
+} from "./working-folders.js";
+import {
+  CONVERSATION_TITLE_MAX_LENGTH,
+  conversationTitleLength,
+} from "../core/conversation-title.js";
 import type { ConciergeFollowing } from "./following.js";
 import type { TaskEventCoalescer } from "./task-events.js";
 import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
 import type { TaskSchedules } from "./task-schedule.js";
-import { taskChatPlace } from "./task-chat.js";
+import { type TaskChatMessages, taskChatPlace } from "./task-chat.js";
 import type { TaskChecks } from "./task-checks.js";
 import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
@@ -54,39 +73,24 @@ import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, storedChatId } from "../w
 import { isMainConciergeChat, MAIN_CHAT_NAME, mainChatIdOf } from "./main-chat.js";
 import type { ChatCardSettledEvent, InputsSettledEvent } from "@rome/api-types/chat";
 import { openCards, settledCard, type TaskCardSources } from "./task-cards.js";
-import { defaultReplyTarget } from "./reply-target.js";
 import {
   CONCIERGE_AGENT_ID,
-  canOpenChat,
   isConciergeAgent,
   isConciergeChat,
   privateOwnerOf,
   TASK_CHAT_TRIGGER_KIND,
 } from "../webchat/privacy.js";
-import { ALL_OWNERS_SERVED, type ConciergeOwners, type OwnerProfile } from "./owners.js";
+import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owners.js";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
-
-import { ambiguousQuota, type FailoverReason } from "../agent/index.js";
-
-/** The models a Concierge chat started on before it ran on the strongest. */
-const OLD_DEFAULTS: ReadonlySet<ModelSelectionId> = new Set([
-  "claude-sonnet",
-  "gpt-6-luna",
-  "gpt-5-6-terra",
-]);
 
 const log = createLogger("concierge");
 
 /** What a digest adds about a chat's tasks, and which notes it lists. */
 export interface DigestTaskNotes {
   text: string;
-  /** Tasks whose scheduled run finished with nothing to say. */
-  passive: string[];
   /** Tasks that ended for no response. */
   noResponse: string[];
-  /** Rows a day old with no task chat started and nothing scheduled. */
-  unstarted: string[];
 }
 
 /** How long a stopped task's failed approval turn-down waits to be tried again, doubling up to the most. */
@@ -121,21 +125,29 @@ function parseStoppedRuns(value: unknown): StoppedRun[] {
 /** A task checked this many times and still waiting is flagged in the digest. */
 export const POSTPONED_CHECKS = 3;
 
-export { CONCIERGE_CHAT_ID };
+export { CONCIERGE_CHAT_ID, GUARDIAN_LANGUAGE_SETTING_KEY };
 export {
   CONCIERGE_AGENT_ID,
-  canOpenChat,
   isConciergeAgent,
   isConciergeChat,
   isMainConciergeChat,
   privateOwnerOf,
   TASK_CHAT_TRIGGER_KIND,
 };
-/** The dashboard language the guardian picked: `en` or `zh-CN`. */
-export const GUARDIAN_LANGUAGE_SETTING_KEY = "guardianLanguage";
 /** Concierge's own account on the dashboard, which says what it sends into a
  *  task chat. */
 export const CONCIERGE_ACCOUNT: Account = { platform: DASHBOARD_PLATFORM, id: CONCIERGE_AGENT_ID };
+
+/** Why a topic chat's settings were not changed: `invalid` for a value the caller can fix. */
+export class TopicChatSettingsError extends Error {
+  constructor(
+    message: string,
+    readonly code: "not_found" | "archived" | "invalid" | "conflict",
+  ) {
+    super(message);
+    this.name = "TopicChatSettingsError";
+  }
+}
 
 /** How a Concierge chat was retired. */
 export type RetiredHow = "archived" | "deleted";
@@ -157,7 +169,7 @@ export function conciergeChatLine(chat: ConciergeChatRef): string {
   return `<concierge_chat id="${attr(chat.id)}" name="${attr(chat.name)}" main="${chat.main}"/>`;
 }
 
-/** The line naming the person a Concierge chat serves. */
+/** The line naming the person whose a Concierge chat is. */
 export function conciergeOwnerLine(owner: OwnerProfile): string {
   const fields = [
     `role="${owner.role}"`,
@@ -182,6 +194,8 @@ export interface TaskChats {
       model?: ModelSelectionId;
       /** The effort its messages run at when they name none. */
       reasoningEffort?: "low" | "high";
+      /** A folder on a device to work in, instead of a project. */
+      deviceFolder?: { deviceId: string; path: string };
     },
     ownerKey: string,
   ): Promise<string>;
@@ -195,6 +209,8 @@ export interface TaskChats {
   isBusy(chatId: string): boolean;
   /** The tool the chat's running turn is in now, as the trace names it, or null. */
   openTool(chatId: string): string | null;
+  /** The plan of the chat's running turn, as its Plan card shows it, or null for none. */
+  turnPlan(chatId: string): AgentPlan | null;
   /**
    * Calls `listener` with the chat's id whenever it starts or stops running
    * a turn, or its running turn enters or leaves a tool; the latter alone
@@ -227,10 +243,12 @@ export interface ConciergeDeps {
     WebChatRepository,
     | "createSession"
     | "getSession"
+    | "chatOfSession"
     | "listSessions"
     | "updateSessionName"
     | "updateSessionLargeModelSelection"
     | "getTurnChatMessages"
+    | "getTraceContentByTurn"
     | "getReplyTarget"
     | "addBackendMessage"
     | "setMessageReaction"
@@ -241,22 +259,51 @@ export interface ConciergeDeps {
     | "awaitingGuardianSince"
     | "openWaitsOf"
     | "taskCardsOf"
+    | "widgetMessage"
     | "ownerSpokeAt"
     | "archiveSessionIn"
+    | "unarchiveSession"
     | "deleteSessionIn"
     | "deleteSession"
-    | "taskChatPartMessages"
+    | "setWorkingFolders"
   >;
+  /** The device connection, which checks a topic chat's new device working
+   *  folder. Absent, none can be added. */
+  devices?: DeviceFolderDevices;
   /** The todo list. */
   tasks: ConciergeTasks;
   /** The checks scheduled with `defer`. Absent, no task is ever later. */
   checks?: TaskChecks;
   /** Each task's repeating schedule. Absent, no task has one. */
   schedules?: TaskSchedules;
-  approvals: Pick<ApprovalsRepository, "onCreated" | "onResolved">;
-  messages: Pick<MessageRepository, "recent" | "before">;
+  approvals: Pick<ApprovalsRepository, "onCreated" | "onResolved" | "findById">;
+  messages: TaskChatMessages;
   sessionRepository: Pick<SessionRepository, "current">;
+  /** The agent that answers on a channel: the agent of the account the
+   *  channel is, as Rome routes it. A chat on a connection stores no
+   *  agent of its own. Absent, a chat's stored agent is read. */
+  channelAgentOf?: (channel: string) => string | null | undefined;
+  /** Reacts to message `messageId` of a chat on a connection with `emoji`, as
+   *  the account. Rejects when the chat's platform takes no reaction. Absent,
+   *  no chat on a connection takes one. */
+  reactInChat?: (
+    chat: { channel: string; threadId: string },
+    messageId: string,
+    emoji: string,
+  ) => Promise<void>;
+  /** Says a message of turn `turnId` in a chat on a connection: to the
+   *  platform, quoting the message keyed `replyTo` when given, and recorded in
+   *  the chat. Answers the platform's key for it. Absent, nothing can be said
+   *  in a chat on a connection. */
+  sayInChat?: (
+    chat: { id: string; channel: string; threadId: string },
+    message: { text: string; replyTo?: string; turnId: string },
+  ) => Promise<string>;
   accounts: Pick<ModelAccounts, "read">;
+  /** The default provider. Absent, none is set, and chats keep their models. */
+  defaults?: Pick<DefaultProviders, "current"> & Partial<Pick<DefaultProviders, "signedIn">>;
+  /** Whether a chat is held on a provider, off Rome credits. Absent, none is. */
+  held?: (chatId: string) => boolean;
   agentSessionManager: Pick<Sessions, "find">;
   /** Runs a system turn in a chat and waits for it to end. A quiet turn
    *  shows the guardian no sign that it runs, until the agent speaks. */
@@ -299,11 +346,6 @@ export interface SystemTurnOptions {
 }
 
 /**
- * The task a `defer` wake-up is for, from the `task_id` of the `<defer_note>`
- * line Rome writes ahead of the note (routines/defer.ts). Only the first such
- * line counts: what the note itself says names nothing.
- */
-/**
  * The check a `defer` wake-up is, named as Rome's headline right above its
  * `<defer_note>` line names it ("⏰ Time's up: <name>"), or null for a turn
  * that is no wake-up.
@@ -324,9 +366,15 @@ function checkSourceOf(prompt: string): { inputSource?: SystemInputSource; input
   return { inputSource, inputLabel: automatedInputLabel(inputSource) };
 }
 
+/**
+ * The task a `defer` wake-up is for, from the `chat_id` of the `<defer_note>`
+ * line Rome writes ahead of the note (routines/defer.ts): the task is its task
+ * chat. Only the first such line counts: what the note itself says names
+ * nothing.
+ */
 function deferTaskIds(prompt: string): string[] {
   const header = prompt.match(/^<defer_note [^\n]*$/m)?.[0];
-  const id = header?.match(/\btask_id="([^"]+)"/)?.[1];
+  const id = header?.match(/\bchat_id="([^"]+)"/)?.[1];
   return id ? [id.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&amp;", "&")] : [];
 }
 
@@ -450,7 +498,7 @@ export class ConciergeService {
     const id = mainChatIdOf(owner);
     const existing = await this.deps.webchatRepo.getSession(id);
     if (existing) {
-      if (!existing.largeModelSelection) {
+      if (!existing.largeModelSelection && !this.deps.held?.(id)) {
         const picked = this.pickModel();
         if (picked) {
           await this.deps.webchatRepo.updateSessionLargeModelSelection(id, picked, "auto");
@@ -525,26 +573,180 @@ export class ConciergeService {
     );
   }
 
-  /** Who each owner is, and whether Rome still serves them. */
+  /** Who each owner is. */
   get owners(): ConciergeOwners {
-    return this.deps.owners ?? ALL_OWNERS_SERVED;
-  }
-
-  /** Whether Rome serves `owner`'s Concierge now: the guardian always, a dashboard admin while on the allow-list. */
-  isServed(owner: ConciergeOwner): Promise<boolean> {
-    return this.owners.isServed(owner);
+    return this.deps.owners ?? OWNERS_BY_ROLE;
   }
 
   /**
    * What every turn in a Concierge chat opens with: the chat it runs in, and
-   * the person it serves, who may not be the guardian.
+   * the person whose chat it is, who may not be the guardian.
    */
   async turnHeader(chat: ConciergeChatRef): Promise<string> {
     // A chat whose owner cannot be found serves no one: never the guardian by default.
     const ownerKey = await this.ownerOfChat(chat.id);
     if (ownerKey === null) throw new Error(`No Concierge chat ${chat.id}`);
     const owner = await this.owners.profileOf(ownerKey);
-    return `${conciergeChatLine(chat)}\n${conciergeOwnerLine(owner)}`;
+    const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
+    // A topic chat's working folders, where its tasks can work: the main chat
+    // has none.
+    if (!chat.main) {
+      const stored = await this.deps.webchatRepo.getSession(chat.id);
+      lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
+    }
+    return lines.join("\n");
+  }
+
+  /**
+   * Topic chat `chatId`'s settings, as its Settings dialog shows them, when
+   * it is `owner`'s; null for any other chat, the main chat included.
+   */
+  async topicChatSettings(
+    chatId: string,
+    owner: ConciergeOwner,
+  ): Promise<(TopicChatSettings & { archived: boolean }) | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat || !isConciergeChat(chat) || this.isMainChat(chat) || ownerOf(chat) !== owner) {
+      return null;
+    }
+    return {
+      name: chat.name,
+      workingFolders: chat.workingFolders ?? [],
+      archived: !!chat.archivedAt,
+    };
+  }
+
+  /**
+   * Changes topic chat `chatId`'s settings, as its Settings dialog and the
+   * Concierge's `topic_update` both do: fields left out stay, and
+   * `workingFolders` replaces the whole list, as the Settings dialog sends
+   * it. `addWorkingFolders` and `removeWorkingFolders` change the list as it
+   * is stored when they are written, as the Concierge's topic_update sends
+   * them, so a folder added meanwhile elsewhere stays. Everything is checked
+   * before anything is written, so a refusal changes nothing. An archived
+   * topic chat is changed once it is unarchived. Answers the settings as they
+   * now are.
+   */
+  async updateTopicChatSettings(
+    chatId: string,
+    owner: ConciergeOwner,
+    update: {
+      name?: unknown;
+      workingFolders?: unknown;
+      expectedWorkingFolders?: unknown;
+      addWorkingFolders?: unknown;
+      removeWorkingFolders?: unknown;
+    },
+  ): Promise<TopicChatSettings> {
+    const settings = await this.topicChatSettings(chatId, owner);
+    if (!settings) throw new TopicChatSettingsError(`No topic chat ${chatId}`, "not_found");
+    if (settings.archived) {
+      throw new TopicChatSettingsError(
+        "This topic chat is archived. Unarchive it to change its settings.",
+        "archived",
+      );
+    }
+    // A client that read the list before someone else changed it would
+    // overwrite that change: it reads the list again instead.
+    if (
+      update.expectedWorkingFolders !== undefined &&
+      !sameLocations(update.expectedWorkingFolders, settings.workingFolders)
+    ) {
+      throw new TopicChatSettingsError(
+        "The working folders changed since they were read. Read them again.",
+        "conflict",
+      );
+    }
+    let name: string | undefined;
+    if (update.name !== undefined) {
+      if (typeof update.name !== "string" || !update.name.trim()) {
+        throw new TopicChatSettingsError("name must not be empty", "invalid");
+      }
+      name = update.name.trim();
+      if (conversationTitleLength(name) > CONVERSATION_TITLE_MAX_LENGTH) {
+        throw new TopicChatSettingsError(
+          `name is too long: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters`,
+          "invalid",
+        );
+      }
+    }
+    const changes =
+      update.addWorkingFolders !== undefined || update.removeWorkingFolders !== undefined;
+    if (changes && update.workingFolders !== undefined) {
+      throw new TopicChatSettingsError(
+        "Pass workingFolders or the folders to add and remove, not both",
+        "invalid",
+      );
+    }
+    const check = (input: unknown) =>
+      checkWorkingFolders(input, settings.workingFolders, this.workingFolderChecks());
+    let workingFolders: WorkingFolder[] | undefined;
+    let added: WorkingFolder[] = [];
+    let removed: string[] = [];
+    try {
+      if (update.workingFolders !== undefined) workingFolders = await check(update.workingFolders);
+      if (update.addWorkingFolders !== undefined) {
+        added = await check(update.addWorkingFolders);
+      }
+      if (update.removeWorkingFolders !== undefined) {
+        removed = removalKeys(update.removeWorkingFolders);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new TopicChatSettingsError(
+        changes ? message.replace(/^workingFolders\[/, "addWorkingFolders[") : message,
+        "invalid",
+      );
+    }
+    if (changes) {
+      const missing = applyFolderChanges(settings.workingFolders, added, removed).missing;
+      if (missing.length > 0) {
+        throw new TopicChatSettingsError(
+          `Not in the list, so nothing to remove: ${missing.join(", ")}`,
+          "invalid",
+        );
+      }
+      // Applied to the list as it is stored when written: a change made
+      // meanwhile fails the conditional write, and the changes go again on
+      // the list as it now is.
+      let stored = settings.workingFolders;
+      for (let attempt = 0; ; attempt++) {
+        const next = applyFolderChanges(stored, added, removed).next;
+        if (await this.deps.webchatRepo.setWorkingFolders(chatId, next, stored)) {
+          workingFolders = next;
+          break;
+        }
+        if (attempt >= 4) {
+          throw new TopicChatSettingsError(
+            "The working folders kept changing. Try again.",
+            "conflict",
+          );
+        }
+        stored = (await this.deps.webchatRepo.getSession(chatId))?.workingFolders ?? [];
+      }
+    } else if (workingFolders !== undefined) {
+      // A change made while the folders were checked, which can wait on a
+      // device, fails this write instead of being overwritten by it.
+      const wrote = await this.deps.webchatRepo.setWorkingFolders(
+        chatId,
+        workingFolders,
+        update.expectedWorkingFolders === undefined ? undefined : settings.workingFolders,
+      );
+      if (wrote === false) {
+        throw new TopicChatSettingsError(
+          "The working folders changed since they were read. Read them again.",
+          "conflict",
+        );
+      }
+    }
+    // Renamed once the folders are written, so a refused save changes nothing.
+    if (name !== undefined && name !== settings.name) {
+      await this.deps.webchatRepo.updateSessionName(chatId, name);
+    }
+    return {
+      name: name ?? settings.name,
+      workingFolders: workingFolders ?? settings.workingFolders,
+    };
   }
 
   /**
@@ -581,12 +783,18 @@ export class ConciergeService {
   }
 
   /**
-   * Whether `chatId` is a topic chat of `owner`, archived or not: what its
-   * archive, unarchive or delete asks about.
+   * Whose topic chat `chatId` is, archived or not, or null when it is none:
+   * what its archive, unarchive or delete asks about.
    */
-  async isTopicChatOf(chatId: string, owner: ConciergeOwner): Promise<boolean> {
+  async ownerOfTopicChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return !!chat && isConciergeChat(chat) && !this.isMainChat(chat) && ownerOf(chat) === owner;
+    return chat && isConciergeChat(chat) && !this.isMainChat(chat) ? ownerOf(chat) : null;
+  }
+
+  /** Whose Concierge chat `chatId` is, or null when it is none or archived. */
+  async ownerOfLiveChat(chatId: string): Promise<ConciergeOwner | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    return chat && isConciergeChat(chat) && !chat.archivedAt ? ownerOf(chat) : null;
   }
 
   /** A Concierge chat that is not archived, as a list shows it, or null. */
@@ -608,7 +816,43 @@ export class ConciergeService {
     owner: ConciergeOwner,
   ): Promise<string | null> {
     if (chatId && (await this.conciergeChat(chatId))) return chatId;
+    // A task started in a chat on one of Rome's connected accounts reports
+    // there while that chat is live, whichever member started it.
+    if (chatId && (await this.connectionChat(chatId))) return chatId;
     return this.findChatId(owner);
+  }
+
+  /**
+   * Chat `chatId` when it is a chat on one of Rome's connected accounts where
+   * the Concierge answers, such as a Discord or Slack DM, channel or thread:
+   * the channel it is on, the platform's id for it and its name. Null for
+   * any other chat, and for one that is gone.
+   */
+  async connectionChat(
+    chatId: string,
+  ): Promise<{ id: string; channel: string; threadId: string; name: string } | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (
+      !chat ||
+      chat.type !== "channel" ||
+      // A dashboard chat is a channel row too, on the webchat channel.
+      chat.sourceChannel === "webchat" ||
+      chat.archivedAt ||
+      !chat.sourceChannel ||
+      !chat.sourceThreadId
+    ) {
+      return null;
+    }
+    // A chat on a connection records no agent: the account's agent answers it,
+    // as Rome routes each message.
+    const agent = this.deps.channelAgentOf?.(chat.sourceChannel) ?? chat.agentName;
+    if (!agent || !isConciergeAgent(agent)) return null;
+    return {
+      id: chat.id,
+      channel: chat.sourceChannel,
+      threadId: chat.sourceThreadId,
+      name: chat.name,
+    };
   }
 
   /** An owner's Concierge chats: the main chat first, then the topic chats, oldest first. */
@@ -624,11 +868,26 @@ export class ConciergeService {
   /**
    * Starts a topic chat of `owner` on the model their main chat uses, and
    * answers it. With no name it is untitled (an empty name), and its first
-   * message names it.
+   * message names it. `workingFolders`, as a new chat's blank page picks them,
+   * are checked as its Settings dialog checks them before the chat is made,
+   * so a refused folder starts no chat.
    */
-  async startTopicChat(owner: ConciergeOwner, name?: string): Promise<ConciergeChatRef> {
+  async startTopicChat(
+    owner: ConciergeOwner,
+    name?: string,
+    workingFolders?: unknown,
+  ): Promise<ConciergeChatRef> {
     const trimmed = name?.trim() ?? "";
     if (name !== undefined && !trimmed) throw new Error("A topic chat needs a name");
+    let folders: WorkingFolder[] = [];
+    if (workingFolders !== undefined) {
+      try {
+        folders = await checkWorkingFolders(workingFolders, [], this.workingFolderChecks());
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new TopicChatSettingsError(message, "invalid");
+      }
+    }
     const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
     const id = uuidv7();
     await this.deps.webchatRepo.createSession(
@@ -646,8 +905,18 @@ export class ConciergeService {
       // A topic chat takes the main chat's model as its owner or Rome chose it.
       main?.largeModelSelection ? (main.largeModelSelectionBy ?? null) : "auto",
     );
+    if (folders.length > 0) await this.deps.webchatRepo.setWorkingFolders(id, folders);
     log.info("concierge topic chat started", { chatId: id });
     return { id, name: trimmed, main: false };
+  }
+
+  /** What checking a topic chat's working folders needs. */
+  private workingFolderChecks(): WorkingFolderChecks {
+    return {
+      projectPaths: async () =>
+        (await this.deps.webchatRepo.listProjects()).map((project) => project.path),
+      ...(this.deps.devices ? { devices: this.deps.devices } : {}),
+    };
   }
 
   /**
@@ -662,7 +931,7 @@ export class ConciergeService {
     owner: ConciergeOwner,
   ): Promise<{
     follows: { source: string; label: string; target: string }[];
-    openTasks: { id: string; title: string; sessionId: string | null }[];
+    openTasks: { id: string; title: string }[];
     movedFollows: { source: string; label: string; target: string }[];
   }> {
     const follows = (await this.attachedFollowing?.followsOfChat(chatId, owner)) ?? [];
@@ -672,23 +941,25 @@ export class ConciergeService {
         storedChatId(mainChatIdOf(owner)),
         owner,
       )) ?? [];
-    const rows = (await this.deps.tasks.repo.listForConciergeChat(chatId, owner, new Date())).map(
+    // Every row since the start, ended or not: a row's ended mark can be
+    // stale, and the read keeps activity to the second, so the status below
+    // is what tells an open task from an ended one.
+    const rows = (await this.deps.tasks.repo.listForConciergeChat(chatId, owner, new Date(0))).map(
       (task) => task.row,
     );
     const status = await this.deps.tasks.statusOf(rows);
     const openTasks = rows
       .filter((row) => status.get(row.id)?.status !== "ended")
-      .map(({ id, title, sessionId }) => ({ id, title, sessionId }));
+      .map(({ id, title }) => ({ id, title }));
     return { follows, openTasks, movedFollows };
   }
 
   /**
    * Ends the follows and stops the open tasks of topic chat `chatId`, before
    * {@link retireChat} runs, so it finds nothing to move and posts no notice.
-   * A task with a task chat ends as archiving that chat ends it, once its
-   * running work is interrupted; one with none is stopped and its row
-   * archived. Either way no row lands on the main chat's panel, and no news
-   * of it reaches the main chat, which never knew it. One that fails to end,
+   * A task ends as archiving its task chat ends it, once its running work is
+   * interrupted, so no row lands on the main chat's panel, and no news of it
+   * reaches the main chat, which never knew it. One that fails to end,
    * a turn that cannot be interrupted included, is logged and left open for
    * `retireChat` to move.
    */
@@ -710,19 +981,11 @@ export class ConciergeService {
     for (const task of openTasks) {
       try {
         // Work that cannot be stopped keeps its task open, to move.
-        if (task.sessionId) {
-          for (const turnId of this.attached?.chats.activeTurns(task.sessionId) ?? []) {
-            await this.attached?.chats.interruptTurn(turnId);
-          }
+        for (const turnId of this.attached?.chats.activeTurns(task.id) ?? []) {
+          await this.attached?.chats.interruptTurn(turnId);
         }
         this.taskEvents?.silence([task.id]);
-        const ended = task.sessionId ? await this.endTaskChat(task.sessionId, "archived") : null;
-        if (!ended) {
-          // Stopped as its owner's Stop does, without telling the Concierge.
-          await this.deps.tasks.repo.stop(task.id, "guardian");
-          await this.cancelChecks(task.id);
-          await this.deps.tasks.repo.archive(task.id);
-        }
+        await this.endTaskChat(task.id, "archived");
       } catch (error) {
         failed("task", error);
       }
@@ -812,142 +1075,147 @@ export class ConciergeService {
     );
   }
 
-  // The YAML tier prefers Codex whenever it is signed in, so the choice is
-  // stored on the chat: the strongest model of Claude, else of Codex. Opus
+  // The Concierge runs the default provider's strongest model, stored on the
+  // chat as Rome's choice, so it follows the default when that changes. Opus
   // answers a simple turn as fast as Sonnet, since its thinking adapts to the
   // question (docs/concierge-eval.md#baseline). An Anthropic-compatible
   // provider serves its own models through the tier mappings, so it keeps the
-  // tier's choice, as does a chat that neither provider can serve.
+  // tier's choice, as does a Rome with no default yet.
   private pickModel(): ModelSelectionId | null {
+    const provider = this.defaultModelProvider();
+    if (!provider) return null;
     const { anthropic: claude, openai: codex } = this.deps.accounts.read();
-    if (claude?.state === "available" && claude.account.authMethod !== "stored-compatible") {
-      return "claude-opus-5-5";
-    }
-    if (codex?.state === "available") return codexStrongSelection(codex.account);
-    return null;
+    if (provider === "anthropic" && claude?.account.authMethod === "stored-compatible") return null;
+    return selectionOfStrength(provider, "strong", codex?.account);
+  }
+
+  /** The provider the default runs on, or null when none is set. */
+  private defaultModelProvider(): "anthropic" | "openai" | null {
+    const current = this.deps.defaults?.current() ?? null;
+    return current ? providerOfDefault(current) : null;
   }
 
   /**
-   * The model of `strength` for a task chat that Concierge chat `chatId`
-   * starts: on the Concierge chat's own provider, so the task runs on the
-   * account the Concierge does. Null when that chat has no provider of its own.
+   * The model of `strength` for a task chat a Concierge chat starts: on the
+   * default provider, stored as Rome's choice, so the task follows the
+   * default like any chat. Null with no default.
    */
-  async taskModel(chatId: string, strength: ModelStrength): Promise<ModelSelectionId | null> {
-    const stored = (await this.deps.webchatRepo.getSession(chatId))?.largeModelSelection;
-    const own = stored ? MODEL_SELECTIONS[stored as ModelSelectionId]?.providerId : undefined;
-    const picked = own === "anthropic" || own === "openai" ? null : this.pickModel();
-    const provider = picked ? MODEL_SELECTIONS[picked].providerId : own;
-    if (provider !== "anthropic" && provider !== "openai") return null;
+  async taskModel(_chatId: string, strength: ModelStrength): Promise<ModelSelectionId | null> {
+    const provider = this.defaultModelProvider();
+    if (!provider) return null;
     return selectionOfStrength(provider, strength, this.deps.accounts.read().openai?.account);
   }
 
-  /** Checks raw subscription availability before a turn in any Concierge chat. */
-  async switchIfExhausted(chatId: string) {
-    await this.adoptStrongDefault(chatId);
-    return this.move(chatId);
+  /**
+   * Before a turn in chat `chatId`: a model Rome chose for it follows the
+   * default provider at the same strength. A saved choice with no recorded
+   * provenance stays on its original target. Returns
+   * the provider the chat moved from and to, or null when it stayed.
+   */
+  async followDefault(
+    chatId: string,
+  ): Promise<{ from: "anthropic" | "openai"; to: "anthropic" | "openai" } | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    const stored = chat?.largeModelSelection;
+    if (!chat || chat.largeModelSelectionBy !== "auto" || !isModelSelectionId(stored)) return null;
+    const next = followingSelection(
+      stored,
+      this.deps.defaults?.current() ?? null,
+      this.deps.accounts.read().openai?.account,
+    );
+    if (next === stored) return null;
+    await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
+    const agentName = chat.agentName ?? CONCIERGE_AGENT_ID;
+    this.deps.agentSessionManager
+      .find({ agentName, channelThreadKey: webchatSessionKey(chatId) })
+      ?.selectModel(next);
+    const from = MODEL_SELECTIONS[stored].providerId;
+    const to = MODEL_SELECTIONS[next].providerId;
+    log.info("chat follows the default provider", { chatId, from: stored, to: next });
+    return from === to ||
+      (from !== "anthropic" && from !== "openai") ||
+      (to !== "anthropic" && to !== "openai")
+      ? null
+      : { from, to };
   }
 
   /**
-   * Moves a chat Rome put on an older default (Sonnet, Luna or Terra) before
-   * it kept who chose a chat's model to the strong model of the same
-   * provider, once. A model its owner picked, or one Rome chose since, stays.
+   * A chat whose model hit a limit of its own runs its next turn on another
+   * model of the same provider, with a note, and only that turn: the turn
+   * after it tries its own model again. The other model is never stored as the
+   * chat's. It never moves to another provider, and never off a model its
+   * owner picked: that chat shows a card instead. Null when it cannot move,
+   * as when the chat has no live session to run the turn in.
    */
-  private async adoptStrongDefault(chatId: string): Promise<void> {
+  async switchForModelLimit(chatId: string, failure: AgentTurnFailure, agentName?: string) {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    const stored = chat?.largeModelSelection as ModelSelectionId | null | undefined;
-    // Only a Concierge chat: in any other chat, task chats included, a
-    // stored Sonnet or Luna may be its owner's pick or a task's fast model.
-    if (!chat || !isConciergeChat(chat)) return;
-    if (!stored || chat.largeModelSelectionBy || !OLD_DEFAULTS.has(stored)) return;
-    const provider = MODEL_SELECTIONS[stored].providerId;
-    if (provider !== "anthropic" && provider !== "openai") return;
-    const strong = selectionOfStrength(
-      provider,
-      "strong",
-      this.deps.accounts.read().openai?.account,
-    );
-    await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, strong, "auto");
-    if (strong !== stored)
-      log.info("concierge chat moved to its strong model", { chatId, from: stored, to: strong });
-  }
-
-  async switchForFailure(
-    chatId: string,
-    failure: AgentTurnFailure,
-    reason: FailoverReason,
-    crossOnly = false,
-  ) {
-    return this.move(chatId, failure, reason, crossOnly);
-  }
-
-  private async move(
-    chatId: string,
-    failure?: AgentTurnFailure,
-    reason?: FailoverReason,
-    crossOnly = false,
-  ) {
-    const chat = await this.deps.webchatRepo.getSession(chatId);
-    if (!chat || !isConciergeChat(chat)) return null;
-    const key = { agentName: CONCIERGE_AGENT_ID, channelThreadKey: webchatSessionKey(chatId) };
-    const selected = resolveWebchatLargeModelSelection(chat.largeModelSelection);
+    if (!chat) return null;
+    const ownerPicked =
+      chat.largeModelSelectionBy === "owner" ||
+      (chat.largeModelSelection !== null && chat.largeModelSelectionBy === null);
+    if (ownerPicked) return null;
+    const key = {
+      agentName:
+        agentName ?? (isConciergeChat(chat) ? CONCIERGE_AGENT_ID : (chat.agentName ?? "main")),
+      channelThreadKey: webchatSessionKey(chatId),
+    };
+    const session = this.deps.agentSessionManager.find(key);
+    if (!session?.selectModelForOneTurn) return null;
+    // On Rome credits every chat runs its model's strength on Codex, whatever
+    // provider its stored model names. They run only while no account is
+    // logged in, and never for a chat held on the guardian's own account.
+    const current = this.deps.defaults?.current() ?? null;
+    const credits =
+      (this.deps.defaults?.signedIn
+        ? runsOnRomeCredits(current, this.deps.defaults.signedIn())
+        : current === "rome_credits") && this.deps.held?.(chatId) !== true;
+    const stored = resolveWebchatLargeModelSelection(chat.largeModelSelection);
+    const selected = credits && stored?.providerId !== "openai" ? null : stored;
     const runtime = selected
       ? null
       : await this.deps.sessionRepository.current(key.channelThreadKey, key.agentName);
-    const state = this.deps.accounts.read();
-    // An Auto chat whose first turn failed has no recorded provider yet.
-    const from =
-      selected?.providerId ??
-      runtime?.provider ??
-      failure?.provider ??
-      soleProviderAtUsageLimit(state);
+    const from = credits
+      ? "openai"
+      : (selected?.providerId ?? runtime?.provider ?? failure.provider);
     if (from !== "openai" && from !== "anthropic") return null;
-    if (failure && failure.provider !== from) return null;
-    const source = state[from];
+    if (failure.provider && failure.provider !== from) return null;
+    const read = this.deps.accounts.read();
     // An account billed per use has no subscription to switch from.
-    if (source?.account.usageLimited === false) return null;
-    reason ??=
-      source?.state === "usage_limit_reached"
-        ? "quota"
-        : // Codex runs on Rome credits while the ChatGPT account is out, so that alone is no failure.
-          (from === "anthropic" && source?.state === "unauthorized") || source?.state === "expired"
-          ? "login"
-          : undefined;
-    if (!reason) return null;
-    const fromModel = selected?.model ?? runtime?.model ?? "";
-    const same =
-      !crossOnly &&
-      (reason === "model_limit" || (reason === "quota" && ambiguousQuota(failure?.message ?? "")))
-        ? sameProviderTarget(state, from, fromModel)
-        : null;
-    const cross = usageSwitchTarget(state, from, true);
-    const candidates = reason === "model_limit" ? [same, cross] : [cross, same];
+    if (read[from]?.account.usageLimited === false) return null;
+    // The turn reached the provider, which refused one model only: the account
+    // runs, whatever an older read of it says.
+    const report = read[from];
+    const state = report ? { ...read, [from]: { ...report, state: "available" as const } } : read;
+    // A chat whose turns never ran records no model: it asked for the
+    // provider's strong one, as every chat that follows the default does.
+    const fromModel =
+      selected?.model ??
+      (runtime?.provider === from ? runtime.model : undefined) ??
+      MODEL_SELECTIONS[selectionOfStrength(from, "strong", report?.account)].model;
     // A model each Concierge chat left, so one chat's move never blocks another's.
     const modelKey = (model: string) => `${chatId}\u0000${model.replace(/\[.*\]$/, "")}`;
-    const target = candidates.find(
-      (candidate) =>
-        candidate &&
-        (this.leftModels.get(modelKey(MODEL_SELECTIONS[candidate.selectionId].model)) ?? 0) <=
-          Date.now(),
-    );
-    if (!target) return null;
-    await this.deps.webchatRepo.updateSessionLargeModelSelection(
-      chatId,
-      target.selectionId,
-      "auto",
-    );
-    this.deps.agentSessionManager.find(key)?.selectModel(target.selectionId);
+    const target = sameProviderTarget(state, from, fromModel);
+    if (
+      !target ||
+      (this.leftModels.get(modelKey(MODEL_SELECTIONS[target.selectionId].model)) ?? 0) > Date.now()
+    )
+      return null;
+    // Nothing is stored: the session's pin keeps its own model, so the turn
+    // after the swap resolves that one again.
+    session.selectModelForOneTurn(target.selectionId);
     this.leftModels.set(modelKey(fromModel), Date.now() + 10 * 60_000);
     await this.deps.webchatRepo.addBackendMessage(chatId, uuidv7(), [
       {
         type: "quota_switch",
         from,
         to: target.provider,
-        reason,
+        reason: "model_limit",
         fromModel,
         model: MODEL_SELECTIONS[target.selectionId].model,
+        oneTurn: true,
       },
     ]);
-    return { from, to: target.provider, selectionId: target.selectionId, reason };
+    return { from, to: target.provider, selectionId: target.selectionId };
   }
 
   /** The runtime session id of a Concierge chat, or null before its first turn. */
@@ -1048,7 +1316,7 @@ export class ConciergeService {
   private async runtimeOf(chatId: string): Promise<string | null> {
     const existing = await this.runtimeSessionId(chatId);
     if (existing || !this.attached) return existing;
-    await this.switchIfExhausted(chatId);
+    await this.followDefault(chatId);
     return this.attached.chats.openSession(chatId);
   }
 
@@ -1072,6 +1340,8 @@ export class ConciergeService {
     prompt: string,
     options: SystemTurnOptions = {},
   ): Promise<"completed" | "stopped" | "interrupted" | "failed"> {
+    const onConnection = await this.connectionChat(chatId);
+    if (onConnection) return this.connectionTurnOutcome(onConnection, prompt, options);
     const params = await this.resolveTurn({
       agentName: CONCIERGE_AGENT_ID,
       sessionId: "",
@@ -1096,6 +1366,41 @@ export class ConciergeService {
   }
 
   /**
+   * A system turn, such as a task's report, in a chat on a connected account.
+   * It runs in the chat's own session, and its text is the reply, sent to the
+   * same DM, channel or thread. A chat that never had a turn has no session,
+   * and nothing runs.
+   */
+  private async connectionTurnOutcome(
+    chat: { id: string; channel: string; threadId: string },
+    prompt: string,
+    options: SystemTurnOptions,
+  ): Promise<"completed" | "stopped" | "interrupted" | "failed"> {
+    const stored = await this.deps.sessionRepository.current(
+      `${chat.channel}:${chat.threadId}`,
+      CONCIERGE_AGENT_ID,
+    );
+    if (!stored) return "failed";
+    const taskIds = options.taskIds ?? [];
+    const reportedTask = await this.reportedTaskOf(taskIds, chat.id);
+    const params: ResolvedTurn = {
+      agentName: CONCIERGE_AGENT_ID,
+      sessionId: stored.id,
+      channel: chat.channel,
+      threadId: chat.threadId,
+      prompt,
+      ...(options.taskIds ? { taskIds: options.taskIds } : {}),
+      ...(reportedTask ? { reportedTask } : {}),
+    };
+    const outcome = (await this.deps.runBackendTurn(params, options)) ?? "failed";
+    if (outcome === "interrupted") {
+      const carried = await this.ownTasks(taskIds, chat.id);
+      if (carried.length > 0) this.carriedReports.set(chat.id, carried);
+    }
+    return outcome;
+  }
+
+  /**
    * Task `taskId`'s result was said, as by `say` naming it. Saying it settles
    * nothing: the news stays until a report that carried it runs to its end.
    * Only a Stop of that report turn reads it, so the result is not shown as
@@ -1108,6 +1413,56 @@ export class ConciergeService {
   /** The message Concierge turn `turnId` said as `key` already, if it did. */
   saidInTurn(turnId: string, key: string): string | undefined {
     return this.saidByKey.get(turnId)?.get(key);
+  }
+
+  /**
+   * The events of a Concierge turn a message started in a chat on a
+   * connection, as the dashboard's route takes a Concierge chat's turn: it
+   * takes the message, and its working tool calls show it working
+   * (docs/domains/chats.md#status). Null for any other turn.
+   */
+  observeConnectionTurn(turn: {
+    agentName: string;
+    turnId: string;
+    channel?: string;
+    chatId?: string;
+    messageKey?: string;
+  }): {
+    event(msg: { type: string; tool?: string; id?: string; toolUseId?: string }): void;
+    end(): void;
+  } | null {
+    const { chatId, messageKey, turnId } = turn;
+    if (
+      !isConciergeAgent(turn.agentName) ||
+      !turn.channel ||
+      turn.channel === "webchat" ||
+      !chatId ||
+      !messageKey
+    ) {
+      return null;
+    }
+    this.messageStatus.taken(chatId, messageKey, turnId);
+    void this.deps.tasks.repo.takeMessage(turnId, { chatId, messageKey }).catch((error: unknown) =>
+      log.warn("failed to record the message a turn took", {
+        chatId,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return {
+      event: (msg) => {
+        if (msg.type === "tool_use" && msg.tool && msg.id) {
+          void this.messageStatus.toolCalled(chatId, turnId, msg.tool, msg.id);
+        } else if (msg.type === "tool_result" && msg.toolUseId) {
+          this.messageStatus.toolEnded(chatId, turnId, msg.toolUseId);
+        }
+      },
+      end: () => {},
+    };
+  }
+
+  /** Whether Concierge turn `turnId` has said any message yet. */
+  saidAnyInTurn(turnId: string): boolean {
+    return (this.saidByKey.get(turnId)?.size ?? 0) > 0;
   }
 
   /** Concierge turn `turnId` said message `id` as `key`; forgotten once the turn ends. */
@@ -1161,9 +1516,9 @@ export class ConciergeService {
 
   /**
    * Says a card the Concierge shows, which replies as its messages do: to the
-   * message `named`, else to the turn's default (reply-target.ts). A name that
-   * is no message of the chat is dropped, not refused: the guardian was shown
-   * the card already. A card is a message of its own, so it carries no quote.
+   * message `named`, if it names one. A name that is no message of the chat is
+   * dropped, not refused: the guardian was shown the card already. A card is a
+   * message of its own, so it carries no quote.
    */
   async addCard(
     chatId: string,
@@ -1173,13 +1528,11 @@ export class ConciergeService {
   ): Promise<string> {
     const { webchatRepo } = this.deps;
     const target = named ? await webchatRepo.getReplyTarget(chatId, named) : null;
-    const key = target ? undefined : await defaultReplyTarget(this, chatId, turnId);
-    const replyTo = target ?? (key ? await webchatRepo.getReplyTarget(chatId, key) : null);
     const { id } = await webchatRepo.addBackendMessage(
       chatId,
       turnId,
       [part],
-      replyTo ? { replyTo: replyTo.id } : {},
+      target ? { replyTo: target.id } : {},
     );
     return id;
   }
@@ -1286,9 +1639,10 @@ export class ConciergeService {
 
   /**
    * Archives or deletes dashboard chat `chatId`. A task chat's task stops
-   * with it: its running work is interrupted, and its row is stopped and
-   * archived in the same transaction as the chat (docs/domains/chats.md#task-chat).
-   * Answers the row's id, or null when the chat links no row of its owner.
+   * with it: its running work is interrupted, and its row is stopped in the
+   * same transaction as the chat is archived, or goes with the chat when it is
+   * deleted (docs/domains/chats.md#task-chat). Answers the task's id, or null
+   * when the chat is no task chat of its owner.
    */
   async endTaskChat(chatId: string, end: "archived" | "deleted"): Promise<string | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
@@ -1320,7 +1674,7 @@ export class ConciergeService {
       open,
     );
     // A task that ends with its chat has nothing left to check on.
-    if (row) await this.cancelChecks(row.id);
+    if (row) await this.cancelChecksOf(row.id, row.ownerKey);
     if (row && end === "archived" && this.attached) {
       const { chats } = this.attached;
       for (const turnId of chats.activeTurns(chatId)) {
@@ -1378,11 +1732,8 @@ export class ConciergeService {
   /**
    * What a digest of Concierge chat `chatId` adds about its tasks: each task
    * still waiting on a check it scheduled `POSTPONED_CHECKS` times or more,
-   * so the Concierge asks the guardian rather than check again, each
-   * scheduled run that finished with nothing to say, each task that ended
-   * for no response, and each row left a day with no task chat started and
-   * nothing scheduled, so the Concierge asks the guardian about it. Each of
-   * the last two is listed once. `text` is empty when there is nothing to say.
+   * so the Concierge asks the guardian rather than check again, and each
+   * task that ended for no response, listed once. `text` is empty when there is nothing to say.
    * Read only: {@link markTaskNotesListed} settles them once the digest's
    * turn ran to its end, so a failed digest leaves them for the next one.
    */
@@ -1404,13 +1755,6 @@ export class ConciergeService {
           ]
         : [];
     });
-    // A scheduled run that finished with nothing to say goes here, not in a turn of its own.
-    const passive = this.taskEvents?.passiveOf(ids) ?? [];
-    for (const row of rows) {
-      if (passive.includes(row.id)) {
-        lines.push(`<ran_on_schedule task="${attr(row.id)}" title="${attr(row.title)}"/>`);
-      }
-    }
     // Each task that ended for no response is listed once, so it can be resumed.
     const noResponse = await this.deps.tasks.repo.noResponseUnlisted(ids);
     for (const row of rows) {
@@ -1418,38 +1762,15 @@ export class ConciergeService {
         lines.push(`<ended_no_response task="${attr(row.id)}" title="${attr(row.title)}"/>`);
       }
     }
-    // A row the Concierge wrote and never started stays later: after a day
-    // with nothing scheduled, the guardian is asked about it, once.
-    const dayAgo = Date.now() - this.deps.tasks.waitExpiry;
-    const unstarted = later
-      .filter(
-        (row) =>
-          !row.linkedAt &&
-          !row.sessionId &&
-          !row.lastOutcome &&
-          !row.unstartedListedAt &&
-          status.get(row.id)?.laterAt === null &&
-          row.updatedAt.getTime() <= dayAgo,
-      )
-      .map((row) => row.id);
-    for (const row of rows) {
-      if (unstarted.includes(row.id)) {
-        lines.push(`<not_started task="${attr(row.id)}" title="${attr(row.title)}"/>`);
-      }
-    }
     return {
       text: lines.length > 0 ? `<task_review>\n${lines.join("\n")}\n</task_review>` : "",
-      passive,
       noResponse,
-      unstarted,
     };
   }
 
   /** Settles the notes a digest listed, once its turn ran to its end. */
   async markTaskNotesListed(notes: DigestTaskNotes): Promise<void> {
-    this.taskEvents?.settlePassive(notes.passive);
     await this.deps.tasks.repo.markNoResponseListed(notes.noResponse);
-    await this.deps.tasks.repo.markUnstartedListed(notes.unstarted);
   }
 
   /**
@@ -1458,10 +1779,33 @@ export class ConciergeService {
    * told to the Concierge quietly. Answers how many turns it stopped.
    */
   async stopTask(taskId: string, by: "concierge" | "guardian"): Promise<number> {
-    await this.deps.tasks.repo.stop(taskId, by);
+    await this.deps.tasks.repo.stop(taskId);
+    return this.endTaskWork(taskId, by === "guardian" ? "stopped_by_owner" : null);
+  }
+
+  /**
+   * Its owner marked task `taskId` done from the task list: it ends done, and
+   * otherwise as a Stop ends it. Its running work stops, its checks are
+   * cancelled, and the Concierge hears of it quietly. Answers whether it was
+   * marked; one already ended is not.
+   */
+  async markTaskDone(taskId: string): Promise<boolean> {
+    if (!(await this.deps.tasks.repo.markDone(taskId))) return false;
+    await this.endTaskWork(taskId, "done_by_owner");
+    return true;
+  }
+
+  /**
+   * The rest of ending task `taskId`: its checks are cancelled, the Concierge
+   * hears `told` quietly when there is one, its chat's turns stop, and what
+   * they asked for is turned down. Answers how many turns it stopped.
+   */
+  private async endTaskWork(
+    taskId: string,
+    told: "stopped_by_owner" | "done_by_owner" | null,
+  ): Promise<number> {
     await this.cancelChecks(taskId);
-    if (by === "guardian")
-      this.taskEvents?.mark({ taskId, kind: "stopped_by_owner", urgent: false });
+    if (told) this.taskEvents?.mark({ taskId, kind: told, urgent: false });
     const chatId = (await this.deps.tasks.repo.get(taskId))?.sessionId;
     if (!chatId) return 0;
     const turns = this.attached?.chats.activeTurns(chatId) ?? [];
@@ -1633,7 +1977,12 @@ export class ConciergeService {
   async cancelChecks(taskId: string): Promise<void> {
     const row = await this.deps.tasks.repo.get(taskId);
     if (!row) return;
-    await this.deps.checks?.cancelFor(taskId, ownerOf(row)).catch((error: unknown) =>
+    await this.cancelChecksOf(taskId, ownerOf(row));
+  }
+
+  /** {@link cancelChecks} for a task whose owner is known, so a task chat just deleted still cancels. */
+  async cancelChecksOf(taskId: string, owner: string): Promise<void> {
+    await this.deps.checks?.cancelFor(taskId, owner).catch((error: unknown) =>
       log.warn("failed to cancel a task's checks", {
         taskId,
         error: error instanceof Error ? error.message : String(error),
@@ -1646,9 +1995,6 @@ export class ConciergeService {
       }),
     );
   }
-
-  /** Task chats whose scheduled run in flight reports only when it matters. */
-  private readonly quietRuns = new Set<string>();
 
   /**
    * A scheduled run of task `taskId` fired at `firedAt`: its brief goes
@@ -1675,7 +2021,6 @@ export class ConciergeService {
       return "no_chat";
     }
     const chatId = row.sessionId;
-    if (schedule.report === "when_it_matters") this.quietRuns.add(chatId);
     // No one is asking from a device in a scheduled run, and a device id saved
     // by an earlier handoff ends at the next sign-in: the run's live reads
     // take a working device instead. A later handoff from a device sets it again.
@@ -1686,18 +2031,9 @@ export class ConciergeService {
       CONCIERGE_ACCOUNT,
     );
     if (!sent.ok) {
-      this.quietRuns.delete(chatId);
       throw new Error("error" in sent ? sent.error : "The task chat cannot take the scheduled run");
     }
     return "sent";
-  }
-
-  /**
-   * Whether the turn that just ended in task chat `chatId` was a scheduled
-   * run that reports only when it matters. Read once per run.
-   */
-  takeQuietRun(chatId: string): boolean {
-    return this.quietRuns.delete(chatId);
   }
 
   /**
@@ -1744,15 +2080,9 @@ export class ConciergeService {
     }
   }
 
-  /** Unarchived task chat `chatId` brings back the row archiving it archived; the task stays stopped. */
+  /** Unarchived task chat `chatId` is listed again, and stays stopped when it was. */
   async restoreTaskChat(chatId: string): Promise<void> {
-    const chat = await this.deps.webchatRepo.getSession(chatId);
-    if (chat) await this.deps.tasks.repo.restoreWithChat(chatId, ownerOf(chat));
-  }
-
-  /** A task chat was deleted. Its row stays, unlinked; the Concierge hears of it quietly. */
-  chatDeleted(taskId: string): void {
-    this.taskEvents?.mark({ taskId, kind: "chat_deleted", urgent: false });
+    await this.deps.tasks.repo.reannounce(chatId);
   }
 
   /** Where a turn that failed before it started is told, once {@link startConciergeEvents} runs. */

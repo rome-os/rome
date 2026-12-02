@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
-import { widgetEventRoutes } from "./widget-events.js";
+import type { SetupStartOutcome } from "../../connections/setup/start.js";
+import { type SetupStartRequest, widgetEventRoutes } from "./widget-events.js";
 import { connectCardUi } from "../../connections/connect-card.js";
 
 const button = (id: string, name: string, context?: unknown) => ({
@@ -42,16 +43,24 @@ interface Row {
   content: unknown[];
 }
 
-/** The route with its messages, its chats (`private` = the guardian's own), and a caller. */
+/** The route with its messages, its chats, and a caller. */
 function setup(
   rows: Record<string, Row>,
   caller: string | null = "guardian",
   appReply: unknown = { ok: true },
   connections: unknown[] = [],
   deviceConnections: unknown[] = [],
-  audience: "private" | "shared" = "private",
   storedDevice: string | null = null,
+  setupState: SetupStartOutcome = {
+    status: "started",
+    started: {
+      cid: "cid-1",
+      reattached: false,
+      state: { status: "awaiting-redirect", url: "https://cloud.example/authorize?state=s1" },
+    },
+  },
 ) {
+  const setups: SetupStartRequest[] = [];
   const forwarded: {
     url: string;
     body: unknown;
@@ -59,7 +68,6 @@ function setup(
     device?: string | null;
   }[] = [];
   const app = widgetEventRoutes({
-    chatAudience: async () => audience,
     webchatRepo: {
       askingDeviceOf: async () => storedDevice,
       widgetMessage: async (id) =>
@@ -82,6 +90,11 @@ function setup(
           : { id, agentName: null, ownerKey: null, triggerKind: null }) as never,
     },
     callerOwner: async () => caller,
+    callerEmail: async () => (caller?.startsWith("visitor:") ? "member@example.test" : undefined),
+    startSetup: async (request) => {
+      setups.push(request);
+      return setupState;
+    },
     forward: async (request) => {
       if (request.method === "GET" && new URL(request.url).pathname === "/api/connections") {
         return Response.json({ connections });
@@ -105,10 +118,16 @@ function setup(
   const fire = (widgetId: string, body: unknown, headers: Record<string, string> = {}) =>
     app.request(`/chat/widgets/${widgetId}/events`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: "rome_session=x", ...headers },
+      headers: {
+        "content-type": "application/json",
+        cookie: "rome_session=x",
+        // As a browser on this instance's own page sends it.
+        "sec-fetch-site": "same-origin",
+        ...headers,
+      },
       body: JSON.stringify(body),
     });
-  return { fire, forwarded };
+  return { fire, forwarded, setups };
 }
 
 describe("an event on a widget", () => {
@@ -128,13 +147,13 @@ describe("an event on a widget", () => {
     await fire("m2", {
       name: "rome:answer",
       context: { answers: [{ values: ["Warm"], text: "" }] },
-      turn: { personaId: "p1" },
+      turn: { reasoningEffort: "high" },
     });
     expect(forwarded).toEqual([
       {
         url: "/api/chat/sessions/c1/turns",
         body: {
-          personaId: "p1",
+          reasoningEffort: "high",
           parts: [
             {
               type: "interaction_result",
@@ -413,13 +432,13 @@ describe("an event on a widget", () => {
     expect(forwarded.map((f) => f.url)).toEqual(["/api/apps/todos/delete"]);
   });
 
-  it("is not found to a caller who may not open its chat, checked by the route itself", async () => {
+  it("is any member's to fire, in a Concierge chat someone else owns", async () => {
     const { fire, forwarded } = setup(
       { m1: { chatId: "private", content: [mealWidget("w1", "meals", "water")] } },
       "visitor:someone",
     );
-    expect((await fire("m1", { name: "water" })).status).toBe(404);
-    expect(forwarded).toEqual([]);
+    expect((await fire("m1", { name: "water" })).status).toBe(200);
+    expect(forwarded.map((f) => f.url)).toEqual(["/api/apps/meals/water"]);
   });
 
   it("is not found when the message holds no widget, or more than one part", async () => {
@@ -496,29 +515,6 @@ describe("an event on a widget, over the dashboard's own storage", () => {
       testDb.close();
     }
   });
-
-  it("leaves a trace found by its own id when a dashboard line takes that id as its key", async () => {
-    const { createTestDb } = await import("../../test/helpers.js");
-    const { TurnLinks } = await import("../../sessions/turn-links.js");
-    const { ChatsWebChatRepository } = await import("../../webchat/chats-webchat-repository.js");
-    const testDb = createTestDb();
-    try {
-      const repo = new ChatsWebChatRepository(testDb.db, { links: new TurnLinks(testDb.db) });
-      await repo.createSession("private", "Private");
-      await repo.createSession("mine", "Mine");
-      await repo.addMessage("trace-1", "private", "trace", "[]");
-      // A client picks a user line's key, so it can pick a trace's id.
-      await repo.addMessage(
-        "trace-1",
-        "mine",
-        "user",
-        JSON.stringify([{ type: "text", content: "hi" }]),
-      );
-      expect(await repo.sessionIdOfMessage("trace-1")).toBe("private");
-    } finally {
-      testDb.close();
-    }
-  });
 });
 
 describe("an event on the connect card core owns", () => {
@@ -539,25 +535,97 @@ describe("an event on the connect card core owns", () => {
       },
     },
   };
-  const github = (state: string | null, connect: unknown) => [
-    { connectionKind: "github", state, connect },
+  const github = (state: string | null, connect: unknown, id: string | null = null) => [
+    { id, connectionKind: "github", grants: { user: "unauthorized" }, state, connect },
   ];
   const link = {
-    url: "https://cloud.example/oauth/github",
+    url: "/api/oauth/github/start",
     available: true,
     unavailableReason: null,
   };
+  const redirect = (url: string): SetupStartOutcome => ({
+    status: "started",
+    started: { cid: "cid-1", reattached: false, state: { status: "awaiting-redirect", url } },
+  });
 
-  it("opens the kind's authorization page on Connect, and answers nothing yet", async () => {
-    const { fire, forwarded } = setup(
+  it("starts the setup the Connections page's Connect starts, and opens its authorization page", async () => {
+    const { fire, forwarded, setups } = setup(
       { m: { chatId: "c1", content: [connectCard] } },
       "guardian",
       undefined,
       github(null, link),
     );
     const res = await fire("m", { name: "connect", context: { kind: "github" } });
-    expect(await res.json()).toEqual({ open: "https://cloud.example/oauth/github" });
+    expect(await res.json()).toEqual({ open: "https://cloud.example/authorize?state=s1" });
+    expect(setups).toEqual([{ idOrKind: "github", grant: "user", force: false }]);
     expect(forwarded).toEqual([]);
+  });
+
+  it("starts no setup for a Connect from another site, as the setup route refuses one", async () => {
+    const { fire, setups } = setup(
+      { m: { chatId: "c1", content: [connectCard] } },
+      "guardian",
+      undefined,
+      github(null, link),
+    );
+    const res = await fire(
+      "m",
+      { name: "connect", context: { kind: "github" } },
+      { "sec-fetch-site": "same-site" },
+    );
+    expect(res.status).toBe(403);
+    expect(setups).toEqual([]);
+  });
+
+  it("starts afresh into a broken connection, as the page's Reconnect does", async () => {
+    const { fire, setups } = setup(
+      { m: { chatId: "c1", content: [connectCard] } },
+      "guardian",
+      undefined,
+      github("broken", link, "conn-1"),
+    );
+    await fire("m", { name: "connect", context: { kind: "github" } });
+    expect(setups).toEqual([{ idOrKind: "conn-1", grant: "user", force: true }]);
+  });
+
+  it("opens Shopify's install page, as the page does, and starts no setup", async () => {
+    const install = {
+      url: "https://apps.shopify.com/rome",
+      available: true,
+      unavailableReason: null,
+    };
+    const { fire, setups } = setup(
+      { m: { chatId: "c1", content: [connectCard] } },
+      "guardian",
+      undefined,
+      [
+        {
+          id: null,
+          connectionKind: "shopify",
+          grants: { store: "unauthorized" },
+          state: null,
+          connect: install,
+        },
+      ],
+    );
+    const res = await fire("m", { name: "connect", context: { kind: "shopify" } });
+    expect(await res.json()).toEqual({ open: "https://apps.shopify.com/rome" });
+    expect(setups).toEqual([]);
+  });
+
+  it("refuses Connect with the setup's reason when it does not start", async () => {
+    const { fire } = setup(
+      { m: { chatId: "c1", content: [connectCard] } },
+      "guardian",
+      undefined,
+      github(null, link),
+      [],
+      null,
+      { status: "refused", code: 404, error: "No setup for this grant." },
+    );
+    const res = await fire("m", { name: "connect", context: { kind: "github" } });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "No setup for this grant." });
   });
 
   it("turns a link to a dashboard page into a link on the caller's origin", async () => {
@@ -565,7 +633,10 @@ describe("an event on the connect card core owns", () => {
       { m: { chatId: "c1", content: [connectCard] } },
       "guardian",
       undefined,
-      github(null, { url: "/settings/connections", available: true, unavailableReason: null }),
+      github(null, link),
+      [],
+      null,
+      redirect("/settings/connections"),
     );
     const res = await fire("m", { name: "connect", context: { kind: "github" } });
     expect(await res.json()).toEqual({ open: "http://localhost/settings/connections" });
@@ -576,7 +647,10 @@ describe("an event on the connect card core owns", () => {
       { m: { chatId: "c1", content: [connectCard] } },
       "guardian",
       undefined,
-      github(null, { url: "/settings/connections", available: true, unavailableReason: null }),
+      github(null, link),
+      [],
+      null,
+      redirect("/settings/connections"),
     );
     const res = await fire(
       "m",
@@ -747,7 +821,6 @@ describe("an event on the connect card for a device kind", () => {
         undefined,
         [],
         rows,
-        "private",
         storedDevice,
       );
       await fire("m", { name: "check", context }, headers);
@@ -823,6 +896,12 @@ describe("an event on the share-location card core owns", () => {
   };
 
   it("answers the agent with the position the client read on Share", async () => {
+    const theirs = setup({ m: { chatId: "private", content: [locationCard] } }, "visitor:v");
+    expect((await theirs.fire("m", { name: "share-location", context: position })).status).toBe(
+      404,
+    );
+    expect(theirs.forwarded).toEqual([]);
+
     const { fire, forwarded } = setup({ m: { chatId: "c1", content: [locationCard] } });
     const res = await fire("m", { name: "share-location", context: position });
     expect(await res.json()).toMatchObject({ answered: true });
@@ -874,41 +953,31 @@ describe("an event on the share-location card core owns", () => {
     expect(forwarded).toEqual([]);
   });
 
-  it("marks a share the client sent by itself only on a card core marked for it", async () => {
-    const marked = {
+  it("records only a press, as the location of whoever pressed", async () => {
+    // A card from when it could share by itself still carries its token.
+    const old = {
       ...locationCard,
       render: { ...locationCard.render, props: { reason: "r", autoShareToken: "t" } },
     };
-    const auto = setup({ m: { chatId: "c1", content: [marked] } });
-    await auto.fire("m", { name: "share-location", context: { ...position, auto: true } });
-    expect(
-      (auto.forwarded[0]?.body as { parts: { output: Record<string, unknown> }[] }).parts[0]
-        ?.output,
-    ).toMatchObject({ status: "shared", auto: true });
-    // An unmarked card's share says nothing of how it was sent, whatever the client claims.
-    const plain = setup({ m: { chatId: "c1", content: [locationCard] } });
-    await plain.fire("m", { name: "share-location", context: { ...position, auto: true } });
-    expect(
-      (plain.forwarded[0]?.body as { parts: { output: Record<string, unknown> }[] }).parts[0]
-        ?.output,
-    ).not.toHaveProperty("auto");
-  });
-
-  it("answers as declined, with no position, once the chat is no longer private", async () => {
-    // Visitors were let in while the card waited, so the chat is now shared.
-    const { fire, forwarded } = setup(
-      { m: { chatId: "c1", content: [locationCard] } },
-      "guardian",
-      undefined,
-      [],
-      [],
-      "shared",
-    );
-    const res = await fire("m", { name: "share-location", context: position });
-    expect(await res.json()).toMatchObject({ answered: true });
-    const output = (forwarded[0]?.body as { parts: { output: unknown }[] }).parts[0]?.output;
-    expect(output).toMatchObject({ status: "declined", dismissed: true });
-    expect(JSON.stringify(forwarded)).not.toContain(String(position.latitude));
+    const output = (s: ReturnType<typeof setup>) =>
+      (s.forwarded[0]?.body as { parts: { output: Record<string, unknown> }[] }).parts[0]?.output;
+    // A client that answers by itself starts nothing, the guardian's included.
+    const guardian = setup({ m: { chatId: "c1", content: [old] } });
+    const res = await guardian.fire("m", {
+      name: "share-location",
+      context: { ...position, auto: true },
+    });
+    expect(res.status).toBe(409);
+    expect(guardian.forwarded).toEqual([]);
+    // A press then still answers it.
+    await guardian.fire("m", { name: "share-location", context: position });
+    expect(output(guardian)).toMatchObject({ status: "shared" });
+    expect(output(guardian)).not.toHaveProperty("auto");
+    expect(output(guardian)).not.toHaveProperty("sharedBy");
+    // A member's press is their own location.
+    const member = setup({ m: { chatId: "c1", content: [locationCard] } }, "visitor:v");
+    await member.fire("m", { name: "share-location", context: position });
+    expect(output(member)).toMatchObject({ status: "shared", sharedBy: "member@example.test" });
   });
 
   it("lets the first of two clients answer, and refuses the other", async () => {
@@ -927,7 +996,6 @@ describe("an event on the share-location card core owns", () => {
         getSession: (async (id: string) => ({ id, ownerKey: null })) as never,
       },
       callerOwner: async () => "guardian",
-      chatAudience: async () => "private",
       forward: async (request) => {
         turns.push(await request.json());
         await held;

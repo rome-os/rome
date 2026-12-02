@@ -172,8 +172,8 @@ const namesIn = (region: HTMLElement) =>
     .queryAllByRole("button", { name: /^(Open|Connect) / })
     .map((card) => card.getAttribute("aria-label"));
 
-describe("App document access visibility", () => {
-  it("hides Feishu-only controls without a configured bot and shows them when one exists", () => {
+describe("Connection app access visibility", () => {
+  it("keeps app access off the connections list even with a configured bot", () => {
     const view = renderSection([
       ...minimalConnections(),
       connection({ connectionKind: "feishu", id: null }),
@@ -188,7 +188,10 @@ describe("App document access visibility", () => {
         async () => null,
       ),
     );
-    expect(screen.getByRole("button", { name: "App document access" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "App document access" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "App Connection Access & Audit" })).toBeNull();
+    const requests = rs.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url));
+    expect(requests.some((url) => url.startsWith("/api/app-connection-access"))).toBe(false);
   });
 });
 
@@ -252,17 +255,17 @@ describe("ConnectionsSection — cards", () => {
     expect(row.querySelector("svg.lucide-triangle-alert")).toBeTruthy();
   });
 
-  it("a stale WeChat runtime reads Working with an attention dot while its grant remains authorized", () => {
+  it("a stale LinkedIn runtime reads Working with an attention dot while its grant remains authorized", () => {
     renderSection([
       ...minimalConnections(),
       connection({
-        connectionKind: "wechat",
-        grants: { account: "authorized" },
+        connectionKind: "linkedin",
+        grants: { session: "authorized" },
         capabilities: {
           chat: {
             state: "unlocked",
             degradation: {
-              reason: "WeChat reported a stale session.",
+              reason: "LinkedIn reported a stale session.",
               retryAt: "2026-07-20T12:00:00.000Z",
             },
           },
@@ -272,7 +275,7 @@ describe("ConnectionsSection — cards", () => {
       }),
     ]);
 
-    const row = within(connectedList()).getByRole("button", { name: "Open WeChat" });
+    const row = within(connectedList()).getByRole("button", { name: "Open LinkedIn" });
     expect(within(row).getByText("Working")).toBeTruthy();
     expect(row.querySelector("span[aria-hidden]")?.className).toContain("bg-warning");
   });

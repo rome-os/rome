@@ -3,12 +3,9 @@
 // none of the browser's six HTTP/1.1 connections per origin.
 // The SSE routes emit the same events for clients that cannot open the socket.
 // Upgrades skip the edge probe like `/ws/terminal`:
-// docs/architecture/access-control.md. Reach mirrors the SSE routes: the
-// guardian gets every topic, and a dashboard admin gets
-// every topic but `apps.catalog`. `concierge.activity` carries the caller's own
-// Concierge chats, `chat.tasks:<id>` only the
-// caller's own Concierge chat, and another owner's Concierge or task chat is
-// not found.
+// docs/design/access.md. Reach mirrors the SSE routes: a
+// dashboard admin gets every topic the guardian gets. `concierge.activity`
+// carries the caller's own Concierge chats.
 //
 // The wire contract lives in @rome/api-types/live-events. `subscribed` precedes
 // the snapshot `chat.status` replays too. The phone app marks its socket with
@@ -34,11 +31,11 @@ import {
   type LiveEventsServerMessage,
 } from "@rome/api-types/live-events";
 import type { DrizzleDb } from "./db/index.js";
-import type { DashboardAccessState } from "./access/dashboard-access-state.js";
+import type { DashboardAllowList, TeamActor } from "./access/team.js";
 import type { LiveEventEmit } from "./lib/live-event.js";
 import type { PhoneWatching } from "./lib/phone-watching.js";
 import type { DashboardActivity } from "./lib/dashboard-activity.js";
-import { gateUpgrade, type UpgradeCaller } from "./access/ws-guardian-gate.js";
+import { gateUpgrade } from "./access/ws-guardian-gate.js";
 import { rejectUpgrade } from "./lib/ws-upgrade.js";
 import { createLogger } from "./logger.js";
 
@@ -51,16 +48,15 @@ type Unsubscribe = () => void;
 /** The event sources behind each topic. Subscribing replays any snapshot synchronously. */
 export interface LiveEventSources {
   subscribeChatStatus(emit: LiveEventEmit): Unsubscribe;
-  /** Resolves false when the id names no stored webchat session, or one private to another owner. */
-  hasChatSession(sessionId: string, owner: string): Promise<boolean>;
+  /** Resolves false when the id names no stored webchat session. */
+  hasChatSession(sessionId: string): Promise<boolean>;
   subscribeChatSession(sessionId: string, emit: LiveEventEmit): Unsubscribe;
   subscribeAppCatalog(emit: LiveEventEmit): Unsubscribe;
   /** Emits `concierge_activity` for each of one owner's Concierge chats, then for every change. */
   subscribeConciergeActivity(owner: string, emit: LiveEventEmit): Unsubscribe;
-  /** Resolves false unless the id names one of the owner's own Concierge chats. */
-  hasChatTasks(chatId: string, owner: string): Promise<boolean>;
-  /** Emits `tasks_changed` whenever one Concierge chat's task list may have changed. */
-  subscribeChatTasks(chatId: string, owner: string, emit: LiveEventEmit): Unsubscribe;
+  /** Resolves null when the id names no Concierge chat. Subscribed, it emits
+   *  `tasks_changed` whenever that chat's task list may have changed. */
+  chatTasks(chatId: string): Promise<((emit: LiveEventEmit) => Unsubscribe) | null>;
 }
 
 export const MAX_SUBSCRIPTIONS_PER_SOCKET = 32;
@@ -69,7 +65,6 @@ const PING_INTERVAL_MS = 25_000;
 // A tab that stops reading would otherwise grow this buffer without bound. The
 // client resyncs on reconnect, so closing it loses nothing.
 const MAX_BUFFERED_BYTES = 1024 * 1024;
-const CLOSE_POLICY_VIOLATION = 1008;
 const CLOSE_TRY_AGAIN_LATER = 1013;
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -113,7 +108,7 @@ function errorMessage(err: unknown): string {
 export function attachLiveEventsServer(
   httpServer: Server,
   db: DrizzleDb,
-  dashboardAccess: Pick<DashboardAccessState, "isCloudEmailAllowed">,
+  dashboardAccess: DashboardAllowList,
   sources: LiveEventSources,
   phoneWatching?: PhoneWatching,
   dashboardActivity?: DashboardActivity,
@@ -127,9 +122,9 @@ export function attachLiveEventsServer(
     socket.on("error", () => socket.destroy());
 
     void gateUpgrade(req, socket, db, dashboardAccess)
-      .then((caller) => {
-        if (!caller || socket.destroyed) return;
-        wss.handleUpgrade(req, socket, head, (ws) => serve(ws, caller, isPhone(req)));
+      .then((actor) => {
+        if (!actor || socket.destroyed) return;
+        wss.handleUpgrade(req, socket, head, (ws) => serve(ws, actor, isPhone(req)));
       })
       .catch((err) => {
         log.error("live events upgrade failed", { error: errorMessage(err) });
@@ -138,7 +133,7 @@ export function attachLiveEventsServer(
   };
   httpServer.on("upgrade", onUpgrade);
 
-  function serve(ws: WebSocket, caller: UpgradeCaller, phone: boolean): void {
+  function serve(ws: WebSocket, actor: TeamActor, phone: boolean): void {
     // An entry exists from the subscribe message on. `unsubscribe` stays null
     // while the topic check is pending, and the identity check after it drops
     // a result whose topic was unsubscribed (or resubscribed) meanwhile.
@@ -156,26 +151,25 @@ export function attachLiveEventsServer(
     };
     const sendError = (message: string, topic?: string) => send({ type: "error", topic, message });
 
-    // A visitor dropped from the allow-list loses new subscriptions at once and
-    // the socket at the next ping, as the edge probe would refuse a new stream.
-    const visitorAllowed = () =>
-      caller.kind === "guardian" || dashboardAccess.isCloudEmailAllowed(caller.email);
-    // App existence and change timing stay guardian-only, as on `/api/apps/events`.
-    const permitted = (topic: Topic) =>
-      caller.kind === "guardian" || (topic.kind !== "apps.catalog" && visitorAllowed());
-    // Whose Concierge todo list and private chats this socket may read.
-    const owner = caller.kind === "guardian" ? "guardian" : `visitor:${caller.accountId}`;
+    // Whose Concierge activity this socket hears.
+    const owner = actor.kind === "guardian" ? "guardian" : `visitor:${actor.accountId}`;
     // A dashboard holds back only its own person's pushes; a phone's
     // activity frames count for nothing.
     const activity = phone ? undefined : dashboardActivity?.open(owner);
-    const exists = async (topic: Topic): Promise<boolean> =>
-      topic.kind === "chat.tasks"
-        ? sources.hasChatTasks(topic.sessionId, owner)
-        : topic.kind === "chat.session" || topic.kind === "chat.watch"
-          ? sources.hasChatSession(topic.sessionId, owner)
+    // How to subscribe to `topic`, or null when it names a chat that is not there.
+    const found = async (topic: Topic): Promise<((emit: LiveEventEmit) => Unsubscribe) | null> => {
+      if (topic.kind === "chat.tasks") return sources.chatTasks(topic.sessionId);
+      const there =
+        topic.kind === "chat.session" || topic.kind === "chat.watch"
+          ? await sources.hasChatSession(topic.sessionId)
           : true;
+      return there ? (emit) => open(topic, emit) : null;
+    };
 
-    const open = (topic: Topic, emit: LiveEventEmit): Unsubscribe => {
+    const open = (
+      topic: Exclude<Topic, { kind: "chat.tasks" }>,
+      emit: LiveEventEmit,
+    ): Unsubscribe => {
       switch (topic.kind) {
         case "chat.status":
           return sources.subscribeChatStatus(emit);
@@ -185,8 +179,6 @@ export function attachLiveEventsServer(
           return sources.subscribeConciergeActivity(owner, emit);
         case "chat.session":
           return sources.subscribeChatSession(topic.sessionId, emit);
-        case "chat.tasks":
-          return sources.subscribeChatTasks(topic.sessionId, owner, emit);
         case "chat.watch":
           // The chat on its person's phone: what the Concierge says there is
           // read on the phone, so it is not pushed to it. A dashboard's watch
@@ -214,22 +206,18 @@ export function attachLiveEventsServer(
         sendError("Unknown topic", name);
         return;
       }
-      if (!permitted(topic)) {
-        sendError("Forbidden", name);
-        return;
-      }
       const entry: { unsubscribe: Unsubscribe | null } = { unsubscribe: null };
       subscriptions.set(name, entry);
-      exists(topic)
-        .then((found) => {
+      found(topic)
+        .then((open) => {
           if (closed || subscriptions.get(name) !== entry) return;
-          if (!found) {
+          if (!open) {
             subscriptions.delete(name);
             sendError("Not found", name);
             return;
           }
           send({ type: "subscribed", topic: name });
-          entry.unsubscribe = open(topic, (event, data) =>
+          entry.unsubscribe = open((event, data) =>
             send({ type: "event", topic: name, event, data }),
           );
         })
@@ -261,10 +249,6 @@ export function attachLiveEventsServer(
     };
 
     const ping = setInterval(() => {
-      if (!visitorAllowed()) {
-        ws.close(CLOSE_POLICY_VIOLATION, "Forbidden");
-        return;
-      }
       if (!alive) {
         ws.terminate();
         return;
@@ -292,7 +276,7 @@ export function attachLiveEventsServer(
       if (message.type === "subscribe") subscribe(message.topic);
       else if (message.type === "unsubscribe") unsubscribe(message.topic);
       else if (message.state === "away") activity?.away();
-      else if (visitorAllowed()) activity?.active();
+      else activity?.active();
     });
     ws.on("close", teardown);
     ws.on("error", (err) => {

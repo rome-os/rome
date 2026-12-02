@@ -2,7 +2,7 @@
 //
 // WhatsApp is a Talker with a single `session` grant: a linked-device session
 // (Baileys auth state) that comes from scanning a linking QR on the phone. The
-// transport core — the inbound `ChannelMessage`, address-book sync, media
+// transport core — the inbound `Message`, address-book sync, media
 // download, the generation-gated reconnect loop — is `WhatsAppAdapter`
 // (packages/core/src/connections/kinds/whatsapp/whatsapp.ts), wrapped here. The transport already
 // speaks the channel's record, so inbound and send pass through without a
@@ -44,18 +44,16 @@ import type {
 } from "../types.js";
 import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./whatsapp-auth-state.js";
 import { addressIsConversationFeature } from "./talk-features.js";
+import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /** Runtime deps the WhatsApp adapter needs that `kit` cannot supply: the
- *  address-book store mirror and the guardian auto-map callback. Threaded in at
+ *  address-book store mirror. Threaded in at
  *  registration time from index.ts, where the repos exist — the descriptor is
  *  otherwise pure. */
 export interface WhatsAppDescriptorDeps {
   /** The address-book store mirror (waContacts/waChats/history), fed every
    *  Baileys sync event. `WhatsAppStoreRepository` is the production sink. */
   syncSink: WhatsAppSyncSink;
-  /** Auto-map the guardian onto their own WhatsApp identity on connect. Called
-   *  with the canonical self JID the adapter derives on `connection: "open"`. */
-  onGuardianConnected: (selfJid: string) => void;
   /** Injectable socket factory (tests). Defaults to the real WhatsAppAdapter. */
   createAdapter?: (authProvider: WhatsAppAuthProvider) => WhatsAppAdapter;
   /** Injectable transient pairing-socket factory for the setup (tests).
@@ -215,7 +213,7 @@ async function defaultQrDataUrl(content: string): Promise<string> {
  *      `data:` image,
  *   3. `ctx.step("paired")` — wait for the Baileys handshake to reach `open`,
  *   4. stop the transient socket, then return the terminal grant: the
- *      in-memory session material + whatsapp profile + guardian mapping.
+ *      in-memory session material + whatsapp profile, naming the paired account.
  * The runtime performs the single durable write from the returned grant;
  * cancel/abandon tears the socket down and writes nothing.
  */
@@ -258,12 +256,10 @@ export function makeWhatsAppSetup(deps: {
       return {
         credential: { material, expiresAt: "never" },
         profile,
-        guardianChannelUserId: selfJid,
+        connectedBy: { id: selfJid },
         summary: {
           title: "WhatsApp connected",
-          body: [
-            `${profile ? `+${profile.phoneNumber}` : "Your WhatsApp"} is linked and your account is mapped as guardian.`,
-          ],
+          body: [`${profile ? `+${profile.phoneNumber}` : "Your WhatsApp"} is linked.`],
         },
       };
     } finally {
@@ -298,7 +294,7 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
   const sessionScheme = whatsappSessionScheme();
   // The WhatsApp setup: show the linking QR, drive the Baileys
   // handshake over a transient in-memory socket, then land the session
-  // material + profile + guardian mapping in one terminal write.
+  // material + profile in one terminal write.
   sessionScheme.setup = makeWhatsAppSetup({ openPairing, makeQrDataUrl: deps.makeQrDataUrl });
 
   return {
@@ -307,6 +303,9 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     reviveProfile: (record) => reviveWhatsAppProfile(record),
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
     grant: "session",
+    // Today's behaviour, stated: chats wake on every message the platform
+    // delivers, and only the session reset is the guardian's to set.
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: sessionScheme,
     capabilities: {
       talker: {
@@ -322,7 +321,6 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
             saveCreds: auth.saveCreds,
           }));
           adapter.onSync(deps.syncSink);
-          adapter.onConnected(deps.onGuardianConnected);
 
           let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
           adapter.onFault((fault) => {

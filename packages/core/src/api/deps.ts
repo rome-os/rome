@@ -1,9 +1,9 @@
-import type { AgentNameEvents } from "../people/agent-name.js";
+import type { AgentNameEvents } from "../app-host/agent-name-action.js";
+import type { ChatProviders } from "../webchat/chat-providers.js";
 import type { VoiceInputSource } from "../voice-input/index.js";
+import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
 import type { DeviceConnectionsRepository } from "../connections/device/repository.js";
-import type { PlaceAudience } from "../core/place-audience.js";
-import type { GuardianLinkCodes } from "../people/guardian-link-code.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
 import type { CloudProfileService } from "../instance/cloud-profile.js";
@@ -13,7 +13,7 @@ import type { ConciergeService } from "../concierge/service.js";
 import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { AppConnectionAccessRepository } from "../connections/app-connection-access.js";
-import type { PeopleRepository } from "../db/repositories/people.js";
+import type { Person } from "../identity/identity.js";
 import type {
   Channels,
   PlatformOfChannel,
@@ -54,8 +54,16 @@ import type { ActionExecutionsRepository } from "../apps/repositories/action-exe
 import type { SessionRepository } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
 import type { AgentTurnStreamRegistry } from "../core/agent-turn-stream-registry.js";
+import type { Action } from "@rome-os/app-runtime";
 import type { Hono } from "hono";
-import type { ClaudeLogins, CodexLogins, ModelAccount, ModelAccounts } from "../agent/index.js";
+import type {
+  ClaudeLogins,
+  CodexLogins,
+  DefaultProviders,
+  ModelAccount,
+  ModelAccounts,
+} from "../agent/index.js";
+import type { ProviderFailures } from "../webchat/provider-failures.js";
 import type { Permissions } from "../access/permissions.js";
 import type { DashboardAccessState } from "../access/dashboard-access-state.js";
 import type { DashboardAccessStore } from "../access/dashboard-access-store.js";
@@ -63,22 +71,24 @@ import type { VisitorAllowListSync } from "../access/visitor-allowlist-sync.js";
 import type { PhoneWatching } from "../lib/phone-watching.js";
 import type { DashboardActivity } from "../lib/dashboard-activity.js";
 import type { RelayDrainer } from "../relay/drainer.js";
+import type { MailboxClaimed } from "../relay/settings.js";
 import type { BootVersionReport } from "../instance/boot-version-report.js";
 import type { ReleaseNotes } from "../instance/system-upgrade/release-notes.js";
 import type { SystemUpgradeService } from "../instance/system-upgrade/service.js";
 import type {
   AppRuntimeRepositories,
   ChatSettingsControl,
+  ChatSettingsPage,
   ChannelsService,
+  ListChatSettingsInput,
 } from "@rome-os/app-runtime";
 import type { FavorService } from "../favors/index.js";
 import type { ConnectionRegistry } from "../connections/index.js";
-import type { AccountListening } from "../chats/connected-accounts/account-agents.js";
 import type { SetupManager } from "../connections/setup/manager.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import type { ConversationTitleGenerator } from "../core/conversation-title.js";
 import type { ComputerUseService } from "../desktops/computer-use.js";
-import type { WechatApp } from "../connections/kinds/wechat-user/wechat-app.js";
+import type { KindMount } from "../connections/kind-mount.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 
 export interface ApiConfig {
@@ -104,15 +114,15 @@ export interface ApiDeps {
   concierge?: ConciergeService;
   /** The channels this Rome has, by name. */
   channelsService: ChannelsService;
-  chatSettings: ChatSettingsControl;
+  chatSettings: DashboardChatSettings;
   actionEngine: ActionEngine;
   actionLoader: Pick<ActionLoader, "get" | "getRegistryLoadFailures">;
   db: DrizzleDb;
   /** Shared with App lifecycle handling so access writes serialize with disable and removal. */
   appConnectionAccessRepo: AppConnectionAccessRepository;
-  peopleRepo: PeopleRepository;
-  /** The guardian's link code, shown in People (people/guardian-link-code.ts). */
-  guardianLinkCodes: GuardianLinkCodes;
+  /** The guardian's person in Identity, as Access names them, or null while
+   *  Rome has no guardian. */
+  guardianPerson: () => Promise<Person | null>;
   /** Every channel Rome reads, each carrying its address book and what was said
    *  on it. WhatsApp and LinkedIn reach the API only through here — no route
    *  reads either store directly. */
@@ -136,6 +146,10 @@ export interface ApiDeps {
    *  other Romes. */
   assistants: ExternalAgents;
   webchatRepo: WebChatRepository;
+  /** Voids every account code in a person's text before a dashboard chat
+   *  records it or hands it to an agent. No database read for a text with
+   *  none. */
+  voidAccountCodesIn: (text: string) => Promise<void>;
   /** Where a send into a place is said and put on record in Chats. */
   recording: SendRecording;
   /** The platforms Rome serves itself, each with its side of a send. The
@@ -162,8 +176,6 @@ export interface ApiDeps {
   personalData: PersonalDataRepository;
   /** What each of the guardian's devices lets Agents reach live. */
   deviceConnections: DeviceConnectionsRepository;
-  /** Who can read a place now, for checks made when an answer arrives. */
-  placeAudience: PlaceAudience;
   /** AppCatalog — sole read surface for app artifacts. */
   appCatalog: AppCatalog;
   /** The agents under every name they have had, for reading names stored before ids were canonical. */
@@ -176,10 +188,10 @@ export interface ApiDeps {
   /** Rome App Store read surface used by the dashboard and agent-facing actions. */
   appStore: AppStoreReader;
   actionRegistry: ActionRegistryImpl;
+  /** Each feature's routes and actions, built once by the wiring. A feature
+   *  left out of the list is left out of Rome. */
+  features?: readonly Feature[];
   agentLoader: AgentCatalog & Pick<AgentLoader, "getRegistryLoadFailures">;
-  /** Told of each write to an account's agent, so the account's inbound port
-   *  starts or stops listening. */
-  accountListening: Pick<AccountListening, "changed">;
   /** Live skill catalog — read by `GET /api/skills` for the Skills app and
    * the chat composer's slash-command autocomplete. `getRegistryLoadFailures`
    * surfaces app-owned skills that were declared but failed to load, so the
@@ -191,7 +203,13 @@ export interface ApiDeps {
   feedback: FeedbackRelay;
   nodeDevices: Pick<
     ReturnType<typeof createNodeDevicesService>,
-    "getStatus" | "start" | "listFiles" | "listDevices" | "renameDevice" | "removeDevice"
+    | "getStatus"
+    | "start"
+    | "listFiles"
+    | "listDevices"
+    | "renameDevice"
+    | "removeDevice"
+    | "runAction"
   >;
   /** Starts what needs a linked instance: node caller, relay mailbox, favor sync. Never rejects. */
   provisionAfterLink?: () => Promise<void>;
@@ -201,8 +219,9 @@ export interface ApiDeps {
    *  Never rejects. */
   autoConnectEmail?: () => Promise<void>;
   computerUse: Pick<ComputerUseService, "getStatus">;
-  /** The WeChat app on WeChat's own desktop. Null while WeChat is disabled. */
-  wechatApp: Pick<WechatApp, "status" | "install" | "start"> | null;
+  /** The kinds of connection the wiring mounts. A kind left out of the list
+   *  is left out of Rome. */
+  connectionKinds: readonly KindMount[];
   appKeysRepo: AppKeysRepository;
   appKeyInjector: AppKeyInjector;
   /** Makes an app-keys environment change reach already-running app code:
@@ -230,6 +249,20 @@ export interface ApiDeps {
   codexAccountService: ModelAccount & CodexLogins;
   /** The guardian's Claude account, read from the Claude CLI and Rome's stored credentials. */
   claudeAccount: ModelAccount & ClaudeLogins;
+  /** The default provider. Absent, AI Tools offers no default. */
+  defaultProviders?: DefaultProviders;
+  /** What a chat shows when its provider cannot run, and the actions on it. */
+  providerFailures?: ProviderFailures;
+  /**
+   * How many chats follow the default, for the default-change dialog; which
+   * conversations are held on a provider; and a chat's "Back to default".
+   */
+  chatProviders?: Pick<
+    ChatProviders,
+    "followingCount" | "heldProvider" | "follow" | "release" | "pick"
+  >;
+  /** Rome credits can be spent now: linked, enabled and with a balance. */
+  romeCreditsUsable?: () => boolean;
   /** Codex's loopback route to Rome credits, built by the composition root. */
   romeCreditsProxy: Hono;
   /**
@@ -251,11 +284,15 @@ export interface ApiDeps {
   phoneWatching?: PhoneWatching;
   /** Where each listening session's speech becomes text, as Rome Cloud grants it. */
   voiceInput?: VoiceInputSource;
+  /** Where voice conversation mode's speaking sessions come from. Only a conversation opens one. */
+  speaker?: SpeakerSource;
   /** Whether the guardian is at a web dashboard, from its signals on the live-events socket. */
   dashboardActivity?: DashboardActivity;
   /** Webhook relay drainer — present so the Integrations settings route can
    * hot-reload the live connection when the guardian edits relay credentials. */
   relayDrainer: RelayDrainer;
+  /** Connections running on the relay mailbox, so a reload keeps draining it for them. */
+  mailboxClaims?: MailboxClaimed;
   /** Boot-time comparison of the running release version against the one the
    * previous boot recorded — surfaced via `GET /api/build-info` so the
    * dashboard can show an "upgraded since last boot" notice. */
@@ -289,5 +326,18 @@ export interface ApiDeps {
 
 export interface ApiHandle {
   port: number;
+  hasActiveTurns(sessionId?: string): boolean;
   close(): Promise<void>;
+}
+
+/** A feature's two interfaces: routes for the dashboard and apps, actions for agents. */
+export interface Feature {
+  routes: Hono;
+  actions: readonly Action[];
+}
+
+/** The chat settings as the dashboard reads them: an app's, and a list that
+ *  can keep only the chats a guardian set a value on. */
+export interface DashboardChatSettings extends Omit<ChatSettingsControl, "list"> {
+  list(input: ListChatSettingsInput & { changed?: boolean }): Promise<ChatSettingsPage>;
 }

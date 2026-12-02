@@ -121,6 +121,10 @@ jobs:
     name: UI tests
     runs-on: macos-latest
     timeout-minutes: 60
+    env:
+      # The voice input suite is off while a run of it takes about 35 minutes; ZHA-241
+      # speeds it up. "on" brings it back, with its stand-in instance and rule 1 and 9 checks.
+      VOICE_INPUT_UI_TESTS: "off"
     defaults:
       run:
         working-directory: ios
@@ -178,8 +182,10 @@ jobs:
             exit 0
           fi
           echo "long=false" >> "$GITHUB_OUTPUT"
-          # The voice control lives in the message field, so the field's files count too.
-          voice='^(ios/Rome/Features/VoiceInput/|ios/Rome(UI)?Tests/VoiceInput|ios/RomeUITests/speech\.wav$|ios/Rome/Features/Chat/(TranscriptViews|ComposerTextView)\.swift$|\.github/workflows/ios-ci\.yml$)'
+          # The voice control lives in the message field, so the field's files count too, as
+          # does Settings' microphone row. The message bubbles sit apart from the field, so a
+          # change to them alone leaves the voice input suite to the nightly run.
+          voice='^(ios/Rome/Features/VoiceInput/|ios/Rome(UI)?Tests/VoiceInput|ios/RomeUITests/speech\.wav$|ios/Rome/Features/Chat/Composer(TextView)?\.swift$|ios/Rome/Features/Settings/MicrophoneRow\.swift$|\.github/workflows/ios-ci\.yml$)'
           if git fetch --quiet --no-tags --depth=1 origin "$BASE" 2>/dev/null &&
              git diff --name-only "$BASE" HEAD | grep -qE "$voice"; then
             echo "voice=true" >> "$GITHUB_OUTPUT"
@@ -195,7 +201,7 @@ jobs:
       # launch test runs.
       - name: Fetch the stand-in instance
         id: standin
-        if: steps.scope.outputs.voice == 'true'
+        if: steps.scope.outputs.voice == 'true' && env.VOICE_INPUT_UI_TESTS == 'on'
         run: |
           # The job runs in ios/, but the stand-in's path is from the repository root.
           set -o pipefail
@@ -219,6 +225,7 @@ jobs:
       - name: Run the UI tests
         env:
           STANDIN: ${{ steps.standin.outputs.present }}
+          SCOPE: ${{ steps.scope.outputs.voice }}
           LONG: ${{ steps.scope.outputs.long }}
         run: |
           # xcodebuild hands TEST_RUNNER_* environment variables to the tests
@@ -233,6 +240,9 @@ jobs:
                      -skip-testing:RomeUITests/VoiceInputTests/testRule5OnlyTheGuardianSends
                      -skip-testing:RomeUITests/VoiceInputTests/testRule14TheWaveformIsFlatInSilence)
             fi
+          elif [ "$SCOPE" = "true" ] && [ "$VOICE_INPUT_UI_TESTS" != "on" ]; then
+            # The voice input suite is off, so the rest of the UI suite runs without it.
+            extra=(-skip-testing:RomeUITests/VoiceInputTests)
           else
             # The launch test alone gets a second try, so a simulator hiccup does
             # not fail the job. The voice input suite gets none: its rules exist to

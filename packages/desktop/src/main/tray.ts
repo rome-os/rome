@@ -2,11 +2,17 @@ import { existsSync } from "fs";
 import { join } from "path";
 import { app, BrowserWindow, Menu, Tray, nativeImage } from "electron";
 import type { FloatingPill } from "./floating-pill";
+import type { ShareShortcut } from "./share-shortcut";
+import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import { createLogger } from "./logger";
 import { isQuitting, requestStopAndQuit } from "./lifecycle";
 import type { DeviceStatus } from "./cloud/device-host";
+import type { ComputerUsePane, createComputerUseSettings } from "./computer-use-settings";
 import type { RuntimeStatus } from "./runtime/provider";
 import type { Runtime } from "./runtime/runtime";
+
+import type { DesktopLocale, DesktopLocaleSource } from "./locale";
+import { trayMessages } from "./tray-i18n";
 
 const log = createLogger("tray");
 
@@ -56,32 +62,52 @@ function resolveTrayIcon(): Electron.NativeImage {
   return fallback;
 }
 
-export function statusLabel(status: RuntimeStatus | null): string {
-  if (!status) return "Status: Starting…";
+export function statusLabel(status: RuntimeStatus | null, locale: DesktopLocale = "en"): string {
+  const m = trayMessages[locale];
+  if (!status) return m.starting;
   switch (status.phase) {
     case "ready":
-      return "Status: Ready";
+      return m.ready;
     case "waiting_for_user":
-      return status.primaryAction === "sign_in"
-        ? "Status: Not signed in"
-        : "Status: Waiting for you";
+      return status.primaryAction === "sign_in" ? m.signedOut : m.waiting;
     case "failed":
-      return `Status: Failed${status.lastError ? ` — ${status.lastError}` : ""}`;
+      return `${m.failed}${status.lastError ? ` — ${status.lastError}` : ""}`;
     default:
-      return "Status: Connecting…";
+      return m.connecting;
   }
 }
 
 /**
- * The line for this computer: its connection, and Computer use when that is off. Null while the
- * app is signed out, which the status line above already says.
+ * The line for this computer shows its connection. Include Computer use when off if it has no
+ * submenu. The runtime status already says when the app is signed out.
  */
-export function deviceLabel(device: DeviceStatus): string | null {
+export function deviceLabel(
+  device: DeviceStatus,
+  showComputerUse = true,
+  locale: DesktopLocale = "en",
+): string | null {
   if (device.state === "off") return null;
-  const connection = { connected: "Connected", connecting: "Connecting…", offline: "Offline" }[
-    device.connection
+  const m = trayMessages[locale];
+  return `${m.device[device.connection]}${showComputerUse && !device.computerUse ? ` · ${m.computerUseOff}` : ""}`;
+}
+
+/** The tray's lines for the share shortcut: none until an app is chosen for it. */
+export function shareShortcutItems(
+  shareShortcut: Pick<ShareShortcut, "current" | "open" | "clear"> | null,
+  locale: DesktopLocale = "en",
+): Electron.MenuItemConstructorOptions[] {
+  const m = trayMessages[locale];
+  const target = shareShortcut?.current();
+  if (!shareShortcut || !target) return [];
+  return [
+    {
+      label: m.share(SHARE_SHORTCUT_LABEL, target.name),
+      submenu: [
+        { label: m.open(target.name), click: () => shareShortcut.open() },
+        { label: m.clear(SHARE_SHORTCUT_LABEL), click: () => shareShortcut.clear() },
+      ],
+    },
   ];
-  return `This Mac: ${connection}${device.computerUse ? "" : " · Computer use off"}`;
 }
 
 export interface SetupTrayOptions {
@@ -93,8 +119,12 @@ export interface SetupTrayOptions {
   runtime: Runtime;
   /** Null where the pill does not exist (every platform but macOS). */
   floatingPill: FloatingPill | null;
+  /** The key that sends the selection to an app. Omitted or null off macOS. */
+  shareShortcut?: ShareShortcut | null;
   /** This computer as a device. Without it the menu has no line for it. */
   device?: { status(): DeviceStatus; onChange(listener: () => void): void };
+  locale?: DesktopLocaleSource;
+  computerUseSettings?: ReturnType<typeof createComputerUseSettings>;
 }
 
 export function setupTray(options: SetupTrayOptions): Tray {
@@ -105,11 +135,16 @@ export function setupTray(options: SetupTrayOptions): Tray {
     openAuditLog,
     runtime,
     floatingPill,
+    shareShortcut,
     device,
+    computerUseSettings,
   } = options;
 
   tray = new Tray(resolveTrayIcon());
   tray.setToolTip("Rome");
+  let currentMenu: Menu | null = null;
+  let menuOpen = false;
+  let pendingRebuildStatus: RuntimeStatus | null | undefined;
 
   const showWindow = async (): Promise<void> => {
     if (isQuitting()) return;
@@ -124,47 +159,96 @@ export function setupTray(options: SetupTrayOptions): Tray {
 
   const rebuildMenu = (status: RuntimeStatus | null): void => {
     if (!tray) return;
+    // Replacing the native menu while it is open dismisses it on macOS.
+    if (menuOpen) {
+      pendingRebuildStatus = status;
+      return;
+    }
 
+    const locale = options.locale?.resolve() ?? "en";
+    const m = trayMessages[locale];
+    const auditItem = openAuditLog ? { label: `${m.audit}…`, click: openAuditLog } : null;
     const quitting = isQuitting();
-    const deviceLine = device ? deviceLabel(device.status()) : null;
+    const computerUse = computerUseSettings?.status();
+    const deviceLine = device ? deviceLabel(device.status(), !computerUse, locale) : null;
+    const openPrivacyPane = (pane: ComputerUsePane) => {
+      void computerUseSettings?.open(pane).catch((error) => {
+        log.warn(`Could not open macOS privacy settings (${String(error)})`);
+      });
+    };
+    const setupPermissions = () => {
+      void computerUseSettings?.setup().catch((error) => {
+        log.warn(`Could not open the Computer Use permission guide (${String(error)})`);
+      });
+    };
     const template: Electron.MenuItemConstructorOptions[] = [
       {
-        label: "Show Rome",
+        label: m.show,
         click: () => {
           void showWindow();
         },
       },
       { type: "separator" },
       {
-        label: quitting ? "Status: Quitting…" : statusLabel(status),
+        label: quitting ? m.quitting : statusLabel(status, locale),
         enabled: false,
       },
       ...(deviceLine ? [{ label: deviceLine, enabled: false }] : []),
       { type: "separator" },
       {
-        label: "Settings…",
+        label: m.settings,
         click: openSettings,
       },
-      ...(openAuditLog ? [{ label: "Computer Use Log…", click: openAuditLog }] : []),
+      ...(!computerUse && auditItem ? [auditItem] : []),
+      ...(computerUse
+        ? [
+            {
+              label: m.computerUse[computerUse.state],
+              submenu: [
+                ...(computerUse.helperPresent ? [{ label: m.setup, click: setupPermissions }] : []),
+                {
+                  label: computerUse.helperPresent ? m.installed : m.missing,
+                  enabled: false,
+                },
+                { label: m.accessibility, click: () => openPrivacyPane("accessibility") },
+                {
+                  label: m.screenRecording,
+                  click: () => openPrivacyPane("screenRecording"),
+                },
+                ...(computerUse.helperPresent
+                  ? [
+                      {
+                        label: m.reveal,
+                        click: computerUseSettings?.revealHelper,
+                      },
+                    ]
+                  : []),
+                ...(auditItem ? [{ type: "separator" as const }, auditItem] : []),
+              ],
+            },
+          ]
+        : []),
       // The floating icon is off until it is ticked here, and this is the way
       // back after its own menu has hidden it.
       ...(floatingPill
         ? [
             {
-              label: "Show floating icon",
+              label: m.floatingIcon,
               type: "checkbox" as const,
               checked: floatingPill.isEnabled(),
               click: (item: Electron.MenuItem) => floatingPill.setEnabled(item.checked),
             },
           ]
         : []),
+      // Chosen from an app's menu in Rome, so it is listed only once there is one.
+      ...shareShortcutItems(shareShortcut ?? null, locale),
       { type: "separator" },
       {
         // No accelerator: tray menus cannot register shortcuts of their own,
         // so one printed here only advertises a key. The app menu's ⌘Q is the
         // other way out. The Rome keeps running in Rome Cloud; quitting only
         // disconnects this computer.
-        label: "Quit Rome",
+        label: m.quit,
         enabled: !quitting,
         click: () => {
           requestStopAndQuit();
@@ -172,14 +256,37 @@ export function setupTray(options: SetupTrayOptions): Tray {
       },
     ];
 
-    tray.setContextMenu(Menu.buildFromTemplate(template));
+    const menu = Menu.buildFromTemplate(template);
+    currentMenu = menu;
+    menu.on("menu-will-show", () => {
+      if (menu !== currentMenu) return;
+      menuOpen = true;
+      void computerUseSettings?.refreshPermissions();
+    });
+    menu.on("menu-will-close", () => {
+      if (menu !== currentMenu) return;
+      menuOpen = false;
+      if (pendingRebuildStatus !== undefined) {
+        const pending = pendingRebuildStatus;
+        pendingRebuildStatus = undefined;
+        rebuildMenu(pending);
+      }
+    });
+    tray.setContextMenu(menu);
   };
 
   rebuildMenu(runtime.getStatus());
-  device?.onChange(() => rebuildMenu(runtime.getStatus()));
-  runtime.on("status", (status: RuntimeStatus) => rebuildMenu(status));
+  const refreshMenu = (status: RuntimeStatus | null) => {
+    rebuildMenu(status);
+    void computerUseSettings?.refreshPermissions();
+  };
+  device?.onChange(() => refreshMenu(runtime.getStatus()));
+  const offPermissions = computerUseSettings?.onChange(() => rebuildMenu(runtime.getStatus()));
+  const offLocale = options.locale?.onChange(() => refreshMenu(runtime.getStatus()));
+  runtime.on("status", refreshMenu);
+  shareShortcut?.onChange(() => refreshMenu(runtime.getStatus()));
   // Hiding the pill from its own menu has to untick the box here.
-  floatingPill?.onEnabledChange(() => rebuildMenu(runtime.getStatus()));
+  floatingPill?.onEnabledChange(() => refreshMenu(runtime.getStatus()));
 
   tray.on("click", () => {
     void showWindow();
@@ -188,6 +295,8 @@ export function setupTray(options: SetupTrayOptions): Tray {
   // Prevent the tray icon from being garbage-collected if the wrapping
   // closure ever loses its only reference.
   app.on("before-quit", () => {
+    offPermissions?.();
+    offLocale?.();
     if (tray) {
       try {
         tray.destroy();

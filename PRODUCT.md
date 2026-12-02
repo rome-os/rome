@@ -10,12 +10,12 @@ The guardian dashboard (`packages/web`) and the desktop shell are web surfaces. 
 
 ## Users
 
-**Guardian.** One Rome instance serves exactly one guardian, who owns its configuration, memory, policies, and approvals ([`docs/concepts/people.md`](docs/concepts/people.md#guardian)). Rome designs for two guardian populations, in this order:
+**Guardian.** One Rome instance serves exactly one guardian, who owns its configuration, memory, policies, and approvals ([`docs/design/access.md`](docs/design/access.md)). Rome designs for two guardian populations, in this order:
 
 1. **Technical builders first.** Developers and technical power users who self-host with Docker or run on Rome Cloud. They read code, git history, and agent traces, and they build or remix apps.
 2. **Capable non-developers next.** The product is deliberately moving toward people who delegate outcomes in plain language and rarely open code. Everyday use must not require code literacy, even where builders get deeper inspection.
 
-**Visitor.** A Rome Cloud account holder the guardian granted scoped access to, usually to open one shared app. A visitor never holds guardian privileges and does not need to understand Rome to use a shared app ([`docs/concepts/people.md`](docs/concepts/people.md#visitor)).
+**Visitor.** A Rome Cloud account holder the guardian granted scoped access to, usually to open one shared app. A visitor never holds guardian privileges and does not need to understand Rome to use a shared app ([`docs/design/access.md`](docs/design/access.md)).
 
 **App author.** Anyone who builds a Rome App with `@rome-os/app-runtime` and `@rome-os/app-web-sdk`, including the guardian, the in-Rome coding agent, and community authors publishing to the App Store.
 
@@ -42,7 +42,7 @@ Rome is open source (MIT), self-hostable or run on Rome Cloud, and exportable, s
 ## Operating Context
 
 - **Chat (webchat)** is the only interactive surface and the default entry point. Guardians also reach the agent through channels such as Telegram, Discord, and WhatsApp.
-- **Rome Apps** are the home for repeated work. "A workflow is a verb, an app is a noun." First-party apps in `rome_apps/` (assistant, briefing, browser-automation, coding, connector, dream, inbox, showcases, skills, system, workflow-studio) use the same app model as user-authored apps. [Replay](https://github.com/rome-os/rome-apps/tree/main/apps/replay) is maintained in the Rome Apps repository and installed separately.
+- **Rome Apps** are the home for repeated work. "A workflow is a verb, an app is a noun." First-party apps in `rome_apps/` (assistant, browser-automation, coding, connector, dream, inbox, showcases, skills, system, workflow-studio) use the same app model as user-authored apps. [Replay](https://github.com/rome-os/rome-apps/tree/main/apps/replay) is maintained in the Rome Apps repository and installed separately.
 - **Self-evolution loop.** The guardian describes a need, Rome writes a short spec, the guardian approves it, and Rome builds the app or workflow into the instance and keeps iterating in the same conversation.
 - **Approvals and suspensions.** Actions can pause for the guardian's decision, and the guardian answers from the dashboard or a channel.
 - **Background work.** Routines, scheduled tasks, and long-running follow-through run while the guardian is away, and results arrive as notifications, briefs, or app state.
@@ -54,7 +54,7 @@ Rome is open source (MIT), self-hostable or run on Rome Cloud, and exportable, s
 ## Capabilities and Constraints
 
 - A Rome App ships any mix of actions, agents, skills, hooks, web UI and APIs, and a database and files, declared in `app.yaml`. Together these form a capability, the unit Rome discovers and reuses. The app is that capability's human interface.
-- App web bundles mount inside a Shadow DOM in the dashboard host. Apps receive the theme layer from the host and must compile their own geometry and typography tokens ([`rome_apps/CLAUDE.md`](rome_apps/CLAUDE.md)).
+- App web bundles mount inside a Shadow DOM in the dashboard host. Apps receive the theme layer from the host and must compile their own geometry and typography tokens ([`rome_apps/AGENTS.md`](rome_apps/AGENTS.md)).
 - Apps build on the public SDKs and the shared kit `@rome-os/ui`, which are published to npm through release-please.
 - A Rome instance keeps working without Rome Cloud. It loses only centralized provisioning, third-party OAuth, and App Store installs.
 - The dashboard is guardian-only. Visitors reach only the surfaces their email is allow-listed for.

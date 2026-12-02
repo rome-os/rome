@@ -9,6 +9,7 @@ import type {
   OutgoingMessage,
 } from "@rome-os/app-runtime";
 import { createLogger } from "../../../logger.js";
+import type * as connections from "../../message.js";
 import { SendRefused } from "@rome-os/app-runtime";
 import {
   EMAIL_MESSAGE_ID,
@@ -17,8 +18,6 @@ import {
   replyToShaped,
 } from "../../outbound/send-refusals.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
-import type { PeopleRepository } from "../../../db/repositories/people.js";
-import { linkGuardianToAccount } from "../../../people/guardian-mapping.js";
 import { InboundDedup } from "../../inbound/inbound-dedup.js";
 import {
   type EmailReplyTarget,
@@ -57,8 +56,9 @@ export const EMAIL_SETTINGS_KEY = "email";
  * The provisioned inbox address + inbound HMAC secret are credential material and
  * live only on the `inbox` grant, never here. `enabled` and `guardianEmail` are
  * durable operator choices that deliberately survive a disconnect/revoke:
- * `guardianEmail` seeds the `guardian email → guardian` channel mapping and is
- * the trust anchor for the inbound gate.
+ * `guardianEmail` is the address a send to `"guardian"` goes to. It says
+ * nothing about whose mail is whose: a sign-in's email is its person's
+ * account here (docs/design/access.md).
  */
 export interface EmailSettings {
   enabled: boolean;
@@ -78,7 +78,6 @@ export interface EmailInboxCoordinates {
 export interface EmailAdapterDeps {
   provider: MailProvider;
   settingsRepo: SettingsRepository;
-  peopleRepo: PeopleRepository;
   config: EmailInboxCoordinates;
   /**
    * Resolve the account owner's (guardian's) email from Rome Cloud when none is
@@ -137,16 +136,15 @@ function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
 
 /**
  * Email as a first-class channel. Inbound is push-driven by Rome Cloud: the
- * `email_inbound` core-side action calls `ingestInbound()` with the raw relay
+ * `system:email_inbound` core-side action calls `ingestInbound()` with the raw relay
  * deposit, which this adapter verifies (HMAC), gates (authentication + From),
- * pulls the body for, and hands to `onInbound` as the channel's own record, a
- * `ChannelMessage` whose `raw` is the `RomeMailEvent`. The Connection
- * integration delivers it as it is.
+ * pulls the body for, and hands to `onInbound` as a Connections message whose
+ * `raw` is the `RomeMailEvent`. The Connection integration delivers it as it
+ * is.
  */
 export class EmailAdapter {
   private readonly provider: MailProvider;
   private readonly settingsRepo: SettingsRepository;
-  private readonly peopleRepo: PeopleRepository;
   private readonly ownerEmailResolver: () => Promise<string | undefined>;
   private readonly inboundDedup = new InboundDedup();
 
@@ -154,7 +152,7 @@ export class EmailAdapter {
   private inboundSecret: string;
   private guardianEmail: string;
 
-  private messageHandler: ((msg: ChannelMessage) => Promise<void>) | null = null;
+  private messageHandler: ((msg: connections.Message) => Promise<void>) | null = null;
 
   // The message each thread's replies target: the newest inbound, or the newest
   // message Rome sent, for a thread with no inbound. The mailbox scan applies
@@ -171,7 +169,6 @@ export class EmailAdapter {
   constructor(deps: EmailAdapterDeps) {
     this.provider = deps.provider;
     this.settingsRepo = deps.settingsRepo;
-    this.peopleRepo = deps.peopleRepo;
     this.address = deps.config.address;
     this.inboundSecret = deps.config.inboundSecret;
     // guardianEmail is durable settings config, resolved from the settings row
@@ -202,8 +199,8 @@ export class EmailAdapter {
     // No guardian address configured → fall back to the account owner's email
     // from Rome Cloud. The signed-up account email is the guardian's,
     // so this drops the manual-entry step; a dashboard-configured address always
-    // wins (we only reach here when none was set). Persist it so the mapping
-    // below and later reboots reuse it. Best-effort: a miss just leaves the gate
+    // wins (we only reach here when none was set). Persist it so later
+    // reboots reuse it. Best-effort: a miss just leaves the gate
     // closed (all inbound → sentinel), never blocks startup.
     if (!this.guardianEmail) {
       try {
@@ -228,17 +225,6 @@ export class EmailAdapter {
       }
     }
 
-    // Preset the guardian mapping so authenticated mail from the guardian's
-    // known address lands on the trusted path. The inbound gate still enforces
-    // authentication before honoring this mapping (see ingestInbound).
-    if (this.guardianEmail) {
-      await linkGuardianToAccount(this.peopleRepo, "email", this.guardianEmail).catch((err) => {
-        log.warn("failed to preset guardian email mapping", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-    }
-
     log.info("email channel started", { address: this.address });
   }
 
@@ -248,7 +234,7 @@ export class EmailAdapter {
     log.info("email channel stopped");
   }
 
-  onInbound(handler: (msg: ChannelMessage) => Promise<void>): void {
+  onInbound(handler: (msg: connections.Message) => Promise<void>): void {
     this.messageHandler = handler;
   }
 
@@ -571,9 +557,9 @@ export class EmailAdapter {
 
   /**
    * Consume one inbound relay deposit (a signed `RomeMailEvent` JSON string).
-   * Called by the `email_inbound` action after the connector transports the
+   * Called by the `system:email_inbound` action after the connector transports the
    * deposit in. Verifies the per-inbox HMAC, applies the guardian gate, pulls
-   * the body on demand, and dispatches a ChannelMessage into the standard
+   * the body on demand, and dispatches a Connections message into the standard
    * channel pipeline. Returns the disposition for logging/tests.
    */
   async ingestInbound(
@@ -625,9 +611,8 @@ export class EmailAdapter {
     // strips the `unauthenticated` label) is honored at face value. Because the
     // From header is freely forgeable, mail that fails auth is namespaced under
     // `unauthenticated:` for EVERY sender — not just the guardian — so a spoofed
-    // From can never resolve to a mapped person (guardian, inner-circle, or
-    // acquaintance) and reach the trusted path. The unmapped namespaced id falls
-    // through to the untrusted/sentinel path; `resolveRecipient` strips the
+    // From can never resolve to the guardian or a member and be let in
+    // (docs/domains/participation.md#entry). `resolveRecipient` strips the
     // prefix so a reply still addresses the real mailbox.
     const authenticated =
       event.authentication?.authenticated === true && !event.authentication.blocked;
@@ -665,17 +650,17 @@ export class EmailAdapter {
     const messageId = event.providerMessageId || uuid();
     if (parts.length > 0) this.pendingAttachments.set(messageId, parts);
 
-    const message: ChannelMessage = {
-      channel: "email",
-      direction: "inbound",
-      messageId,
-      chatId: threadId as ChatId,
-      senderId,
-      senderDisplayName: fromName,
-      text,
-      attachments,
-      timestamp: new Date(event.receivedAt ?? Date.now()),
-      thread: { kind: "dm", ...(event.subject ? { name: event.subject } : {}) },
+    const message: connections.Message = {
+      id: messageId,
+      where: {
+        chatId: threadId as ChatId,
+        kind: "direct",
+        ...(event.subject ? { name: event.subject } : {}),
+      },
+      sender: { accountId: senderId, name: fromName },
+      content: { text, attachments },
+      receivedBy: this.address,
+      saidAt: new Date(event.receivedAt ?? Date.now()),
       raw: event,
     };
 

@@ -1,10 +1,21 @@
+import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, rs } from "@rstest/core";
+
+rs.mock("electron", () => ({ shell: {} }));
 
 rs.mock("../logger", () => ({
   createLogger: () => ({ error: rs.fn(), info: rs.fn(), warn: rs.fn() }),
 }));
 
-import type { HostEvent, HostOptions, LimitedHostOptions } from "@rome-os/node-core/host";
+import {
+  createHelperPermissionCache,
+  type HostEvent,
+  type HostOptions,
+  type LimitedHostOptions,
+} from "@rome-os/node-core/host";
+import { createComputerUseSettings } from "../computer-use-settings";
 import { DeviceHost, type DeviceHostOptions, type DeviceStatus } from "./device-host";
 
 const credential = {
@@ -49,7 +60,7 @@ function host(overrides: Partial<DeviceHostOptions> = {}) {
     deviceName: "RayBook",
     credential: async () => credential,
     enabled: () => true,
-    onRevoked: rs.fn(async () => undefined),
+    signOut: rs.fn(async () => undefined),
     prepare: rs.fn(async () => undefined),
     onStatus: (status) => statuses.push(status),
     audit,
@@ -63,6 +74,67 @@ function host(overrides: Partial<DeviceHostOptions> = {}) {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("DeviceHost", () => {
+  it("shares the local permission cache and helper configuration with the full host", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rome-device-host-"));
+    const computerUseHelperPath = join(root, "Rome Computer Use.app");
+    const ensureComputerUseHelper = rs.fn(async () => {
+      await mkdir(computerUseHelperPath);
+      return true;
+    });
+    const computerUseLocale = () => "ja";
+    const probe = rs.fn(async () => false).mockResolvedValueOnce(true);
+    const permissionCache = createHelperPermissionCache({ probe });
+    const settings = createComputerUseSettings(computerUseHelperPath, () => true, {
+      permissionCache,
+    });
+    const { subject, gateway, limited, options } = host({
+      computerUseHelperPath,
+      computerUseLocale,
+      permissionCache,
+      ensureComputerUseHelper,
+      strictBundledAppPath: true,
+    });
+    try {
+      const binaryDir = join(computerUseHelperPath, "Contents/MacOS");
+      await mkdir(binaryDir, { recursive: true });
+      await writeFile(join(binaryDir, "RomeComputerUse"), "");
+      await subject.start();
+      const fullHost = gateway.calls[0];
+      expect(fullHost.computerUseHelperPath).toBe(computerUseHelperPath);
+      expect(fullHost.computerUseLocale).toBe(computerUseLocale);
+      expect(fullHost.permissionCache).toBe(permissionCache);
+      expect(fullHost.strictBundledAppPath).toBe(true);
+
+      const remoteCache = fullHost.permissionCache!;
+      await Promise.all([
+        settings.refreshPermissions(),
+        expect(remoteCache.check(computerUseHelperPath)).resolves.toBe(true),
+      ]);
+      expect(probe).toHaveBeenCalledExactlyOnceWith(computerUseHelperPath);
+      expect(settings.status().state).toBe("on");
+      settings.invalidatePermissions();
+      await expect(remoteCache.check(computerUseHelperPath)).resolves.toBe(false);
+      expect(settings.status().state).toBe("needs_permission");
+      expect(probe).toHaveBeenCalledTimes(2);
+
+      await rm(computerUseHelperPath, { recursive: true });
+      await expect(fullHost.ensureComputerUseHelper!()).resolves.toBe(true);
+      expect(ensureComputerUseHelper).toHaveBeenCalledTimes(1);
+      expect((await stat(computerUseHelperPath)).isDirectory()).toBe(true);
+      await subject.stop();
+      options.enabled = () => false;
+      await subject.start();
+      expect(limited.calls[0]).not.toHaveProperty("computerUseHelperPath");
+      expect(limited.calls[0]).not.toHaveProperty("computerUseLocale");
+      expect(limited.calls[0]).not.toHaveProperty("permissionCache");
+      expect(limited.calls[0]).not.toHaveProperty("ensureComputerUseHelper");
+      expect(limited.calls[0]).not.toHaveProperty("strictBundledAppPath");
+    } finally {
+      await subject.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("stays off without a Rome Cloud sign-in", async () => {
     const { subject, gateway, options } = host({ credential: async () => null });
     subject.start();
@@ -148,9 +220,11 @@ describe("DeviceHost", () => {
     await settle();
     limited.emit({ type: "connection", status: "revoked" });
     limited.emit({ type: "connection", status: "stopped" });
-    limited.end(new Error("Authorization revoked. Explicit authorization is required."));
+    limited.end(
+      new Error("This device was removed from your account. Connect it again to add it back."),
+    );
     await settle();
-    expect(options.onRevoked).toHaveBeenCalledTimes(1);
+    expect(options.signOut).toHaveBeenCalledTimes(1);
     expect(subject.status()).toEqual({ state: "off" });
   });
 
@@ -217,7 +291,41 @@ describe("DeviceHost", () => {
     await subject.stop();
     expect(gateway.calls[0].signal.aborted).toBe(true);
     expect(subject.status()).toEqual({ state: "off" });
-    expect(options.onRevoked).not.toHaveBeenCalled();
+    expect(options.signOut).not.toHaveBeenCalled();
+  });
+
+  it("waits for host cleanup before signing out and blocks reconnect until sign-out finishes", async () => {
+    let endHost = () => {};
+    let clearCredential = () => {};
+    const hostEnded = new Promise<void>((resolve) => {
+      endHost = resolve;
+    });
+    const clearingCredential = new Promise<void>((resolve) => {
+      clearCredential = resolve;
+    });
+    const connect = rs.fn((_options: HostOptions) => hostEnded);
+    const { subject, options } = host({
+      connect,
+      signOut: rs.fn(() => clearingCredential),
+    });
+    await subject.start();
+    const signingOut = subject.signOut();
+    expect(subject.signOut()).toBe(signingOut);
+    expect(connect.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(options.signOut).not.toHaveBeenCalled();
+
+    endHost();
+    await settle();
+    expect(options.signOut).toHaveBeenCalledTimes(1);
+    await subject.start();
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(subject.status()).toEqual({ state: "off" });
+
+    options.credential = async () => null;
+    clearCredential();
+    await signingOut;
+    await subject.start();
+    expect(connect).toHaveBeenCalledTimes(1);
   });
 
   it("signs the app out when Rome Cloud revokes the device", async () => {
@@ -227,9 +335,11 @@ describe("DeviceHost", () => {
     gateway.emit({ type: "connection", status: "revoked" });
     // The host then stops the connection, which reports "stopped" before it ends.
     gateway.emit({ type: "connection", status: "stopped" });
-    gateway.end(new Error("Authorization revoked. Explicit authorization is required."));
+    gateway.end(
+      new Error("This device was removed from your account. Connect it again to add it back."),
+    );
     await settle();
-    expect(options.onRevoked).toHaveBeenCalledTimes(1);
+    expect(options.signOut).toHaveBeenCalledTimes(1);
     expect(subject.status()).toEqual({ state: "off" });
   });
 
@@ -241,7 +351,7 @@ describe("DeviceHost", () => {
     const { subject, options } = host({ connect });
     subject.start();
     await settle();
-    expect(options.onRevoked).toHaveBeenCalledTimes(1);
+    expect(options.signOut).toHaveBeenCalledTimes(1);
     expect(subject.status()).toEqual({ state: "off" });
   });
 
@@ -252,7 +362,7 @@ describe("DeviceHost", () => {
     gateway.emit({ type: "connection", status: "superseded" });
     gateway.end(new Error("Another connection replaced this device. This process has stopped."));
     await settle();
-    expect(options.onRevoked).not.toHaveBeenCalled();
+    expect(options.signOut).not.toHaveBeenCalled();
     expect(subject.status()).toEqual({
       state: "offline",
       deviceId: credential.deviceSessionId,

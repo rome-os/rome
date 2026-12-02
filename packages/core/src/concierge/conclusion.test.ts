@@ -9,6 +9,7 @@ import {
   recurringOf,
   conclusionOf,
   taskChatInstructions,
+  answerBody,
   withoutConclusion,
   withoutMarkers,
 } from "./conclusion.js";
@@ -97,6 +98,72 @@ describe("withoutMarkers and withoutConclusion", () => {
   });
 });
 
+describe("answerBody", () => {
+  it("drops the conclusion section and the recurring line, and keeps the rest as written", () => {
+    const text = [
+      "| Day | Plan |",
+      "|---|---|",
+      "| Sat | Lake |",
+      "",
+      "```",
+      "a",
+      "",
+      "",
+      "b",
+      "```",
+      `${RECURRING_PREFIX} every day at 10:00`,
+      "",
+      CONCLUSION_OPEN,
+      "A two-day plan.",
+      CONCLUSION_CLOSE,
+    ].join("\n");
+    expect(answerBody(text)).toBe(
+      ["| Day | Plan |", "|---|---|", "| Sat | Lake |", "", "```", "a", "", "", "b", "```"].join(
+        "\n",
+      ),
+    );
+  });
+
+  it("keeps what follows the section, and drops a stray marker", () => {
+    expect(answerBody(`Body.\n${CONCLUSION_OPEN}\nGist.\n${CONCLUSION_CLOSE}\nAfter.`)).toBe(
+      "Body.\n\nAfter.",
+    );
+    expect(answerBody(`Body.\n${CONCLUSION_CLOSE}`)).toBe("Body.");
+    expect(answerBody("No section.")).toBe("No section.");
+  });
+
+  it("drops every conclusion section, not only the last", () => {
+    expect(
+      answerBody(
+        `Plan.\n\n${CONCLUSION_OPEN}\nFirst gist.\n${CONCLUSION_CLOSE}\n\nMore.\n\n${CONCLUSION_OPEN}\nSecond gist.\n${CONCLUSION_CLOSE}`,
+      ),
+    ).toBe("Plan.\n\nMore.");
+  });
+
+  it("keeps a recurring line inside a code block, and drops only the one recurringOf reads", () => {
+    const text = [
+      "```yaml",
+      `${RECURRING_PREFIX} sample`,
+      "```",
+      `${RECURRING_PREFIX} every day at 10:00`,
+      `${RECURRING_PREFIX} each Monday`,
+      CONCLUSION_OPEN,
+      "Gist.",
+      CONCLUSION_CLOSE,
+    ].join("\n");
+    expect(recurringOf(text)).toBe("every day at 10:00");
+    expect(answerBody(text)).toBe(
+      ["```yaml", `${RECURRING_PREFIX} sample`, "```", `${RECURRING_PREFIX} each Monday`].join(
+        "\n",
+      ),
+    );
+  });
+
+  it("is empty for an answer that is only its conclusion", () => {
+    expect(answerBody(`${CONCLUSION_OPEN}\nGist.\n${CONCLUSION_CLOSE}`)).toBe("");
+  });
+});
+
 describe("the instruction every task chat gets", () => {
   it("names both markers, the cap, and every turn", () => {
     expect(CONCLUSION_INSTRUCTION).toContain(CONCLUSION_OPEN);
@@ -109,17 +176,46 @@ describe("the instruction every task chat gets", () => {
     expect(CONCLUSION_INSTRUCTION).toContain("in every final answer");
     expect(CONCLUSION_INSTRUCTION).toContain("when the guardian writes to you directly");
     expect(CONCLUSION_INSTRUCTION).toContain("Never put a secret");
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "when your answer holds one, say in the conclusion that it does, without the secret",
+    );
   });
 
   it("asks for a conclusion that stands on its own, never one that points elsewhere", () => {
     expect(CONCLUSION_INSTRUCTION).toContain("three to five sentences");
     expect(CONCLUSION_INSTRUCTION).toContain("key numbers, names, dates, prices and links");
     expect(CONCLUSION_INSTRUCTION).toContain("never send them elsewhere for details");
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "tells the guardian an outcome or a short answer from this section alone",
+    );
+    expect(CONCLUSION_INSTRUCTION).not.toContain("passes this section on");
     expect(CONCLUSION_INSTRUCTION).not.toContain("one or two sentences");
   });
 
-  it("puts everything the guardian needs on a card, and keeps the conclusion to the card's gist", () => {
-    expect(CONCLUSION_INSTRUCTION).toContain("The guardian receives only the card");
+  it("writes the body for the guardian to read whole, leading with the result and no recap", () => {
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "Your final answer is written for the guardian to read whole",
+    );
+    expect(CONCLUSION_INSTRUCTION).toContain("the Concierge forwards it to them as it is");
+    expect(CONCLUSION_INSTRUCTION).toContain("Lead with the result");
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "Open it with no account of what you did and close it with no summary or recap",
+    );
+    expect(CONCLUSION_INSTRUCTION).not.toContain(
+      "The Concierge tells the guardian from this section and nothing else",
+    );
+  });
+
+  it("keeps cards to a few key numbers, and puts itineraries, steps and comparisons in the body", () => {
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "Show a card with `show_card` only for a few key numbers against their usual ranges",
+    );
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "An itinerary, steps, or options compared side by side go in the body of your answer, as a Markdown table",
+    );
+    expect(CONCLUSION_INSTRUCTION).toContain("Never point the body at a card");
+    expect(CONCLUSION_INSTRUCTION).not.toContain("three or more steps or an itinerary");
+    expect(CONCLUSION_INSTRUCTION).toContain("the guardian may receive only the card");
     expect(CONCLUSION_INSTRUCTION).toContain("as its callout");
     expect(CONCLUSION_INSTRUCTION).toContain("add nothing the card does not hold");
     expect(CONCLUSION_INSTRUCTION).not.toContain("add only what it does not hold");
@@ -134,6 +230,12 @@ describe("the instruction every task chat gets", () => {
     expect(CONCLUSION_INSTRUCTION).toContain("set up no routine or schedule yourself");
     expect(CONCLUSION_INSTRUCTION).toContain(`starting with "${RECURRING_PREFIX}"`);
     expect(CONCLUSION_INSTRUCTION).toContain("Keep it out of the conclusion");
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "Only when the guardian asks for recurring work for themselves",
+    );
+    expect(CONCLUSION_INSTRUCTION).toContain(
+      "write no such line at all, not even one that says none was asked",
+    );
     expect(CONCLUSION_INSTRUCTION).toContain(
       "Checks you defer while you work on the task are yours",
     );

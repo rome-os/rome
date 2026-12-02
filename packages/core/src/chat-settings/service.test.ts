@@ -17,15 +17,31 @@ import { placeIn } from "../chats/storage/place.js";
 import { ChatAddresses } from "../connections/chat-addresses.js";
 import { ChatSettingsRepository } from "./repository.js";
 import { ChatSettingsService } from "./service.js";
+import { type KindChatRules, WAKES_ON_EVERY_MESSAGE } from "./rules.js";
+import { DISCORD_CHAT_RULES, FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 
+/** The rules each kind declares, as its descriptor does. */
+const CHAT_RULES = {
+  discord: DISCORD_CHAT_RULES,
+  feishu: FEISHU_CHAT_RULES,
+  // A kind whose chat can be switched off and given its own agent, and that
+  // wakes on every message it hears.
+  routed: {
+    offers: ["enabled", "routing.agentName", "session.reset"],
+    fixed: WAKES_ON_EVERY_MESSAGE,
+  },
+  agents: { offers: ["session.reset"], fixed: WAKES_ON_EVERY_MESSAGE },
+} satisfies Record<string, KindChatRules>;
+
 function directoryDescriptor(
-  service: "discord" | "feishu" | "wechat" | "agents",
+  service: "discord" | "feishu" | "routed" | "agents",
   conversations: (connectionId: string) => ChatDescriptor[],
 ): ConnectionDescriptor {
   return {
     connectionKind: service,
     grant: "bot",
+    chatRules: CHAT_RULES[service],
     auth: tokenPaste({ label: "token", validate: async () => {} }),
     capabilities: {
       talker: {
@@ -74,7 +90,7 @@ function channelsOver(registry: ConnectionRegistry): () => Channels {
       if (!built.has(name))
         built.set(name, connectionPorts({ registry, channelOf: kindChannelOf }, name));
       const ports = built.get(name);
-      return ports ? [{ name, accounts: null, messages: null, ...ports }] : [];
+      return ports ? [{ name, accounts: null, ...ports }] : [];
     });
 }
 
@@ -126,10 +142,10 @@ describe("ChatSettingsService", () => {
       ]),
     );
     registry.register(directoryDescriptor("feishu", () => []));
-    registry.register(directoryDescriptor("wechat", () => []));
+    registry.register(directoryDescriptor("routed", () => []));
     const discord = await connectLive(registry, "discord");
     const feishu = await connectLive(registry, "feishu");
-    const wechat = await connectLive(registry, "wechat");
+    const routed = await connectLive(registry, "routed");
     const repository = new ChatSettingsRepository(testDb.db, testChatsWiring(testDb.db));
     const service = new ChatSettingsService({
       repository,
@@ -159,7 +175,7 @@ describe("ChatSettingsService", () => {
       changed: onChanged,
       discord,
       feishu,
-      wechat,
+      routed,
       parent,
       child: childDescriptor.ref,
       childDescriptor,
@@ -435,9 +451,11 @@ describe("ChatSettingsService", () => {
     expect(listed.items.map((item) => item.snapshot.conversation.ref.chatId)).not.toContain("dm-1");
     await expect(service.get(ref)).resolves.toMatchObject({
       supportedFields: ["session.reset"],
+      // Every message in a direct message wakes the agent, as the rules a
+      // direct message fixes say (chat-settings/rules.ts).
       effective: {
         enabled: true,
-        activation: { mode: "mention" },
+        activation: { mode: "all", botMessages: "all", whenOthersMentioned: "respond" },
         replies: { placement: "thread" },
         routing: { agentName: null },
         session: { reset: { mode: "idle", idleMinutes: 10_080 } },
@@ -523,7 +541,7 @@ describe("ChatSettingsService", () => {
   });
 
   it("validates actors, supported fields, agents, list source, and offline edits", async () => {
-    const { registry, service, discord, feishu, wechat, parent } = await setup();
+    const { registry, service, discord, feishu, routed, parent } = await setup();
 
     await expect(
       service.update({
@@ -554,23 +572,23 @@ describe("ChatSettingsService", () => {
       }),
     ).rejects.toThrow('Unsupported conversation setting "activation.botMessages"');
 
-    const wechatRef: ChatRef = {
-      connectionId: wechat.id,
-      chatId: "wechat-contact" as ChatId,
+    const routedRef: ChatRef = {
+      connectionId: routed.id,
+      chatId: "routed-contact" as ChatId,
     };
     service.observe({
-      ref: wechatRef,
-      connectionKind: "wechat",
-      service: "wechat",
+      ref: routedRef,
+      connectionKind: "routed",
+      service: "routed",
       kind: "group",
-      displayName: "WeChat conversation",
+      displayName: "Routed conversation",
     });
-    await expect(service.get(wechatRef)).resolves.toMatchObject({
+    await expect(service.get(routedRef)).resolves.toMatchObject({
       supportedFields: ["enabled", "routing.agentName", "session.reset"],
     });
     await expect(
       service.update({
-        ref: wechatRef,
+        ref: routedRef,
         set: { enabled: false, routing: { agentName: "pm-assistant" } },
         clear: [],
         actor: { kind: "guardian", id: "guardian-1" },
@@ -580,7 +598,7 @@ describe("ChatSettingsService", () => {
     });
     await expect(
       service.update({
-        ref: wechatRef,
+        ref: routedRef,
         set: { activation: { mode: "all" } },
         clear: [],
         actor: { kind: "guardian", id: "guardian-1" },
@@ -599,15 +617,21 @@ describe("ChatSettingsService", () => {
         ref: parent,
         set: { enabled: false },
         clear: [],
-        actor: { kind: "guardian" },
+        actor: { kind: "member" },
       }),
-    ).resolves.toMatchObject({ updatedBy: { kind: "guardian" } });
+    ).resolves.toMatchObject({ updatedBy: { kind: "member" } });
 
     expect(
       (await service.list()).items.find(
         (item) => item.snapshot.conversation.ref.chatId === "parent",
       )?.source,
     ).toBe("configured");
+    // Asked for changed chats, a connection lists only those a value was set on.
+    expect(
+      (await service.list({ connectionId: discord.id, changed: true })).items.map(
+        (item) => item.snapshot.conversation.ref.chatId,
+      ),
+    ).toEqual(["parent"]);
 
     await registry.stopAll();
     expect(discord.isUnlocked("chat")).toBe(false);
@@ -624,8 +648,28 @@ describe("ChatSettingsService", () => {
     );
   });
 
+  it("lists as changed only a chat that still holds a value", async () => {
+    const { service, discord, parent } = await setup();
+    const changed = async () =>
+      (await service.list({ connectionId: discord.id, changed: true })).items.map(
+        (item) => item.snapshot.conversation.ref.chatId,
+      );
+
+    await service.update({
+      ref: parent,
+      set: { enabled: false },
+      clear: [],
+      actor: { kind: "guardian" },
+    });
+    expect(await changed()).toEqual(["parent"]);
+
+    // Clearing the last value leaves the row's settings empty, not gone.
+    await service.update({ ref: parent, set: {}, clear: ["enabled"], actor: { kind: "guardian" } });
+    expect(await changed()).toEqual([]);
+  });
+
   it("hides persisted settings after their connection is removed", async () => {
-    const { registry, repository, service, discord, wechat, parent } = await setup();
+    const { registry, repository, service, discord, routed, parent } = await setup();
     await service.update({
       ref: parent,
       set: { enabled: false },
@@ -633,19 +677,19 @@ describe("ChatSettingsService", () => {
       actor: { kind: "guardian" },
     });
 
-    const wechatRef: ChatRef = {
-      connectionId: wechat.id,
-      chatId: "wechat-group" as ChatId,
+    const routedRef: ChatRef = {
+      connectionId: routed.id,
+      chatId: "routed-group" as ChatId,
     };
     service.observe({
-      ref: wechatRef,
-      connectionKind: "wechat",
-      service: "wechat",
+      ref: routedRef,
+      connectionKind: "routed",
+      service: "routed",
       kind: "group",
-      displayName: "WeChat group",
+      displayName: "Routed group",
     });
     await service.update({
-      ref: wechatRef,
+      ref: routedRef,
       set: { enabled: false },
       clear: [],
       actor: { kind: "guardian" },
@@ -654,8 +698,55 @@ describe("ChatSettingsService", () => {
     await registry.remove(discord.id);
 
     const page = await service.list();
-    expect(page.items.map((item) => item.snapshot.conversation.service)).toEqual(["wechat"]);
+    expect(page.items.map((item) => item.snapshot.conversation.service)).toEqual(["routed"]);
     expect(repository.find("discord", "parent" as ChatId)?.channelSettings).not.toBeNull();
+  });
+
+  it("hides, and keeps through a write, a value stored for a rule the kind does not offer", async () => {
+    const { registry, repository, service } = await setup();
+    registry.register(directoryDescriptor("agents", () => []));
+    const agents = await connectLive(registry, "agents");
+    const ref: ChatRef = { connectionId: agents.id, chatId: "agents-group" as ChatId };
+    const descriptor: ChatDescriptor = {
+      ref,
+      connectionKind: "agents",
+      service: "agents",
+      kind: "group",
+      displayName: "Agents group",
+    };
+    service.observe(descriptor);
+    // Written before the kind stopped offering these rules: a pin to the
+    // main agent and a reply rule.
+    repository.mutate(descriptor, "agents", {
+      settings: {
+        schemaVersion: 1,
+        overrides: { activation: { mode: "mention" }, routing: { agentName: null } },
+        updatedAt: new Date().toISOString(),
+        updatedBy: { kind: "guardian" },
+      },
+      agentName: undefined,
+      kindKnown: true,
+    });
+
+    const read = await service.get(ref);
+    expect(read.overrides).toEqual({});
+    expect(read.effective.activation.mode).toBe("all");
+    expect(read.effective.routing.agentName).toBeNull();
+
+    const written = await service.update({
+      ref,
+      set: { session: { reset: { mode: "daily", atHour: 4 } } },
+      clear: [],
+      actor: { kind: "guardian" },
+    });
+    expect(written.overrides).toEqual({ session: { reset: { mode: "daily", atHour: 4 } } });
+    expect(repository.find("agents", "agents-group" as ChatId)?.channelSettings?.overrides).toEqual(
+      {
+        activation: { mode: "mention" },
+        routing: { agentName: null },
+        session: { reset: { mode: "daily", atHour: 4 } },
+      },
+    );
   });
 
   it("reads no row for, and refuses updates on, a Connection that backs no channel", async () => {
@@ -689,24 +780,24 @@ describe("ChatSettingsService", () => {
   });
 
   it("still reads a seen conversation and its settings once its connection is removed", async () => {
-    const { registry, service, wechat } = await setup();
+    const { registry, service, routed } = await setup();
     const ref: ChatRef = {
-      connectionId: wechat.id,
-      chatId: "wechat-group" as ChatId,
+      connectionId: routed.id,
+      chatId: "routed-group" as ChatId,
     };
     service.observe({
       ref,
-      connectionKind: "wechat",
-      service: "wechat",
+      connectionKind: "routed",
+      service: "routed",
       kind: "group",
-      displayName: "WeChat group",
+      displayName: "Routed group",
     });
     await service.update({ ref, set: { enabled: false }, clear: [], actor: { kind: "guardian" } });
 
-    await registry.remove(wechat.id);
+    await registry.remove(routed.id);
 
     const snapshot = await service.get(ref);
-    expect(snapshot.conversation.displayName).toBe("WeChat group");
+    expect(snapshot.conversation.displayName).toBe("Routed group");
     expect(snapshot.effective.enabled).toBe(false);
   });
 
@@ -754,9 +845,9 @@ describe("ChatSettingsService", () => {
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
     registry.register(directoryDescriptor("feishu", () => []));
-    registry.register(directoryDescriptor("wechat", () => []));
+    registry.register(directoryDescriptor("routed", () => []));
     const sales = await connectLive(registry, "feishu");
-    const support = await connectLive(registry, "wechat");
+    const support = await connectLive(registry, "routed");
     // The account the sales channel is paired as, which a re-pairing
     // changes, and the channel it is, which a reconnect changes.
     const paired: { sales: string | null; salesChannel: string } = {

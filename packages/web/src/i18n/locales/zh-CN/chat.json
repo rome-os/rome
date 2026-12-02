@@ -65,28 +65,28 @@
     "messageDetails": "消息详情",
     "chooseFolder": "选择文件夹…",
     "removeFolder": "移除文件夹",
+    "folderThisMessage": "仅本条",
+    "draftFolders": "话题工作目录",
     "composerMenu": "添加文件或切换模型",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
     "empty": {
-      "title": "直接告诉我你想做什么",
-      "prompts": {
-        "weather": "今天天气怎么样？",
-        "reminder": "一小时后提醒我起来活动一下",
-        "email": "总结一下我的未读邮件",
-        "task": "帮我做一个简单的习惯打卡 app"
-      }
-    },
-    "topicEmpty": {
-      "title": "开一个长期话题",
-      "description": "这里的提醒和任务只出现在这个对话里。",
+      "welcome": "有什么想法？",
+      "label": "建议",
       "starters": {
-        "life": "当我的生活小助手：日程、账单、快递这些琐事都放这里",
-        "work": "帮我跟进工作上的事：项目进度、PR、会议都放这里",
-        "trip": "帮我规划下个月的旅行，相关的事都放这里"
-      },
-      "justAsk": "只是问个问题？",
-      "backToMain": "回主对话问 →"
+        "life": {
+          "label": "账单和杂事放这里",
+          "text": "把我的账单、快递和其他杂事放在这里，到期前提醒我"
+        },
+        "work": {
+          "label": "跟进工作和会议",
+          "text": "在这里跟进我的工作：项目进度、PR 和会议"
+        },
+        "trip": {
+          "label": "规划下个月的旅行",
+          "text": "帮我规划下个月的旅行，相关的事都放在这里"
+        }
+      }
     },
     "activity": {
       "idle": "空闲",
@@ -120,10 +120,10 @@
         "needs_you": "需要你",
         "active": "进行中",
         "later": "稍后",
-        "on_its_own": "自动运行",
+        "scheduled": "定时",
         "ended": "已结束"
       },
-      "empty": "这里还没有在运行的事。",
+      "empty": "还没有任务。",
       "loading": "正在加载任务",
       "loadFailed": "任务加载失败",
       "showMore": "再显示 {{count}} 条",
@@ -132,16 +132,13 @@
         "waitingApproval": "等你批准",
         "running": "运行中",
         "checksIn": "{{when}}检查",
-        "notStarted": "未开始",
-        "stopping": "正在停止…",
-        "opening": "正在打开…",
         "ended": {
           "done": "已完成",
           "failed": "失败",
           "stopped": "已停止",
           "no_response": "无回应"
         },
-        "notStartedAge": "未开始 · {{age}}创建"
+        "active": "进行中"
       },
       "schedule": {
         "daily": "每天 {{time}}",
@@ -157,7 +154,8 @@
       "follow": {
         "digest": "每天 {{times}} 汇总",
         "unavailable": "不可用",
-        "off": "已关闭"
+        "off": "已关闭",
+        "next": "下次 {{when}}"
       },
       "routine": {
         "paused": "已暂停",
@@ -165,28 +163,59 @@
         "fromTask": "来自 {{title}}"
       },
       "actions": {
-        "respond": "去处理",
-        "respondTo": "处理「{{title}}」",
+        "more": "「{{title}}」的更多操作",
         "stop": "停止",
-        "stopTask": "停止「{{title}}」",
-        "openChat": "打开「{{title}}」的聊天"
+        "markDone": "标记完成",
+        "markDoneTask": "将「{{title}}」标记完成",
+        "cancel": "取消",
+        "unfollow": "取消关注",
+        "pause": "暂停",
+        "resume": "恢复",
+        "delete": "删除"
       },
       "failed": {
-        "stop": "停止任务失败"
+        "stop": "停止任务失败",
+        "markDone": "标记完成失败",
+        "cancel": "取消提醒失败",
+        "unfollow": "取消关注失败",
+        "pause": "暂停定时任务失败",
+        "resume": "恢复定时任务失败",
+        "delete": "删除定时任务失败"
       },
-      "created": "创建于 {{when}}",
-      "endedAt": "结束于 {{when}}"
+      "endedAt": "结束于 {{when}}",
+      "needsYouDot": "有任务需要你",
+      "pending": {
+        "stopping": "正在停止…",
+        "finishing": "正在标记完成…",
+        "cancelling": "正在取消…",
+        "unfollowing": "正在取消关注…",
+        "pausing": "正在暂停…",
+        "resuming": "正在恢复…",
+        "deleting": "正在删除…"
+      },
+      "deleteRoutine": {
+        "title": "删除「{{name}}」？",
+        "description": "它将不再运行并被移除，无法撤销。"
+      },
+      "unfollowConfirm": {
+        "title": "取消关注 {{target}}？",
+        "description": "它的提醒和汇总将不再发到这里。要重新关注，请让 Concierge 帮你关注。"
+      }
     },
     "menu": {
       "tasks": "任务",
-      "outputs": "产出"
+      "outputs": "产出",
+      "needsYouDot": "有任务需要你"
     }
   },
   "reply": {
     "action": "回复",
     "dismiss": "取消回复",
     "jump": "跳到原消息",
-    "openThread": "打开对话串"
+    "closeChain": "关闭回复串",
+    "loadingChain": "正在加载回复串",
+    "loadFailed": "无法加载回复串",
+    "retry": "重试"
   },
   "senderGuardian": "守护者",
   "inputState": {
@@ -221,7 +250,6 @@
     "title": "分享对话",
     "loading": "加载中…",
     "createError": "无法创建链接。",
-    "hydrateError": "无法加载完整的对话以进行分享。",
     "selectedCount_one": "已选择 {{count}} 条消息",
     "selectedCount_other": "已选择 {{count}} 条消息",
     "createTitle": "创建分享链接",
@@ -415,11 +443,25 @@
       "rejectFallback": "拒绝失败",
       "approveStatus": "批准失败({{status}})",
       "rejectStatus": "拒绝失败({{status}})"
+    },
+    "connectionAccess": {
+      "title": "允许 {{appName}} 访问 {{connectionLabel}}",
+      "readCount": "{{count}} 项只读",
+      "writeCount": "{{count}} 项写入",
+      "writeApprovalNote": "写入操作每次仍会先请你确认",
+      "showDetails": "查看 {{count}} 项权限明细",
+      "hideDetails": "收起权限明细",
+      "readBadge": "只读",
+      "writeBadge": "写入 · 需确认",
+      "allow": "授权访问",
+      "allowed": "已授权 {{appName}} 访问 {{connectionLabel}}",
+      "rejected": "已拒绝 {{appName}} 访问 {{connectionLabel}}"
     }
   },
   "composer": {
     "placeholderDefault": "今天我能帮你做点什么?",
     "lockedByCard": "请先回答上方的卡片，再继续。",
+    "placeholderInThread": "在回复串中发送消息",
     "placeholderWithUploads": "添加消息或直接发送已上传的文件...",
     "hints": {
       "skill": "输入 / 使用技能",
@@ -519,7 +561,7 @@
     "quota": "{{from}} 额度已用完，已切换到 {{to}}",
     "login": "{{from}} 登录失败，已切换到 {{to}}",
     "temporary": "{{from}} 暂时无法使用，已切换到 {{to}}",
-    "model_limit": "{{fromModel}} 已达限制，已切换到 {{toModel}}",
+    "model_limit": "已换成 {{toModel}}，{{fromModel}} 暂时用不了",
     "notice": "已切换到 {{model}}"
   },
   "modelSelector": {
@@ -531,20 +573,7 @@
     "noMatches": "没有匹配的模型。",
     "options": {
       "auto": "自动",
-      "claudeOpus": "Claude Opus",
-      "opus55": "Opus 5.5",
-      "opus5": "Opus 5",
-      "opus46": "Opus 4.6",
-      "sonnet": "Sonnet",
-      "haiku": "Haiku",
-      "fable": "Fable",
-      "gpt6Astra": "GPT-6 Astra",
-      "gpt61Sol": "GPT-6.1 Sol",
-      "gpt6Sol": "GPT-6 Sol",
-      "gpt6Luna": "GPT-6 Luna",
-      "gpt56Sol": "GPT-5.6 Sol",
-      "gpt56Terra": "GPT-5.6 Terra",
-      "gpt56Luna": "GPT-5.6 Luna"
+      "autoFollowsDefault": "自动（默认提供方）"
     }
   },
   "reasoningEffort": {
@@ -581,16 +610,6 @@
     "pickApp": "请先选择左侧的 app。",
     "skillCount_one": "{{count}} 个技能",
     "skillCount_other": "{{count}} 个技能"
-  },
-  "impersonation": {
-    "buttonLabel": "身份扮演",
-    "menuTitle": "身份扮演",
-    "currentlySpeakingAs": "当前以 {{name}} 的身份发言。",
-    "guardianFallback": "守护者",
-    "guardianWithName": "{{name}}(守护者)",
-    "personLabel": "{{name}}({{bondLevel}})",
-    "default": "默认",
-    "noOtherUsers": "暂无其他用户。"
   },
   "project": {
     "buttonLabel": "项目",
@@ -687,16 +706,6 @@
       "prompt": "构建一个带前端设计的早间简报应用,读取我过去 24 小时的 Gmail 邮件和即将到来的 Google 日历事件。每天上午 8:00 更新仪表盘,展示最新的优先事项、紧急邮件、重要会议、截止日期和推荐的后续行动。识别最需要我关注的事项,并在每次每日更新后通过 Telegram 给我发送简短摘要。"
     }
   },
-  "thread": {
-    "back": "返回对话：{{title}}",
-    "replyPlaceholder": "回复：{{title}}",
-    "untitled": "话题",
-    "open": "打开话题：{{title}}",
-    "stack": "打开话题，最新一条：{{preview}}",
-    "stackCount_one": "{{count}} 条",
-    "stackCount_other": "{{count}} 条",
-    "newReplies": "「{{title}}」有新回复"
-  },
   "automatedInput": {
     "named": "{{kind}} · {{name}}",
     "kinds": {
@@ -732,6 +741,31 @@
     "sendMessage": "发送消息",
     "action": "动作"
   },
+  "voiceConversation": {
+    "start": "语音对话",
+    "mute": "静音",
+    "unmute": "取消静音",
+    "end": "结束",
+    "state": {
+      "listening": "在听",
+      "thinking": "在想",
+      "speaking": "在说",
+      "muted": "已静音"
+    },
+    "asking": "允许使用麦克风，就能和 Rome 语音对话",
+    "stopped": {
+      "unavailable": "现在用不了语音对话",
+      "listening-failed": "Rome 听不到，语音对话已结束",
+      "speaking-failed": "Rome 说不出来，语音对话已结束",
+      "chat-refused": "这个聊天不能语音对话",
+      "time-limit": "语音对话到了时间上限，已结束",
+      "bad-request": "出错了，语音对话已结束",
+      "microphone-blocked": "麦克风被禁用了，请在浏览器的网站设置里允许",
+      "microphone-missing": "没有找到麦克风",
+      "microphone-failed": "麦克风没能打开",
+      "connection-lost": "和 Rome 的连接断了，语音对话已结束"
+    }
+  },
   "voiceInput": {
     "start": "开始语音输入",
     "stop": "停止语音输入",
@@ -760,6 +794,62 @@
       "insufficient_credits": "Rome 额度不足，无法使用语音输入，已停止收听"
     }
   },
+  "providerFailure": {
+    "quota": "{{provider}} 用量已到上限，重置后可以继续。",
+    "quotaUntil": "{{provider}} 用量已到上限，{{date}} {{time}} 之后 Rome 会接着做。",
+    "quotaUntilToday": "{{provider}} 用量已到上限，{{time}} 之后 Rome 会接着做。",
+    "quotaUntilTomorrow": "{{provider}} 用量已到上限，明天 {{time}} 之后 Rome 会接着做。",
+    "temporary": "{{provider}} 暂时用不了。",
+    "login": "{{provider}} 需要重新登录",
+    "removed": "{{provider}} 未登录",
+    "creditsUsedUp": "Rome 额度用完了",
+    "spendCap": "{{provider}} 已达到消费上限",
+    "account": "{{provider}} 的账号目前无法运行",
+    "modelUnavailable": "{{model}} 用不了了",
+    "reasonQuota": "{{provider}} 额度用完了",
+    "reasonTemporary": "{{provider}} 暂时用不了",
+    "status": {
+      "pausedToday": "已暂停 · {{time}} 之后继续",
+      "pausedTomorrow": "已暂停 · 明天 {{time}} 之后继续",
+      "pausedOn": "已暂停 · {{date}} {{time}} 之后继续",
+      "needsYou": "需要处理",
+      "modelUnavailable": "模型不可用",
+      "paused": "已暂停",
+      "pausedUntilToday": "已暂停，到 {{time}}",
+      "pausedUntilTomorrow": "已暂停，到明天 {{time}}",
+      "pausedUntilOn": "已暂停，到 {{date}} {{time}}"
+    },
+    "logIn": "登录",
+    "switchTo": "切换到 {{target}}",
+    "useCredits": "改用 Rome 额度",
+    "alsoMakeDefault": "同时设为默认",
+    "details": "详情",
+    "switchFailed": "未能切换",
+    "switched": "已切换到 {{target}}",
+    "switchedContinued": "已切换到 {{target}}，已继续",
+    "recovered": "已恢复",
+    "recoveredContinued": "已恢复，已继续",
+    "confirm": {
+      "title": "切换到 {{provider}}？",
+      "body": "这个对话改用 {{provider}} 继续，停下的那一轮会接着跑。",
+      "bodyCredits": "所有对话都改用 Rome credits（剩余 {{balance}}），停下的那一轮会接着跑。",
+      "thisChatOnlyHelp": "只切换这个对话，其他对话保持不变。",
+      "moveExisting": "已有聊天也一起切过去",
+      "moveExistingHelp": "其他对话会在下一次回复时切到 {{provider}}。",
+      "switch": "切换",
+      "cancel": "取消",
+      "bodyCreditsAll": "所有对话都改用 Rome credits，停下的那一轮会接着跑。"
+    },
+    "continue": "继续",
+    "quotaPausedUntil": "{{provider}} 用量已到上限，{{date}} {{time}} 之后可以继续。",
+    "quotaPausedUntilToday": "{{provider}} 用量已到上限，{{time}} 之后可以继续。",
+    "quotaPausedUntilTomorrow": "{{provider}} 用量已到上限，明天 {{time}} 之后可以继续。",
+    "retry": "重试"
+  },
+  "providerOutage": {
+    "waiting_one": "{{count}} 个任务在等待",
+    "waiting_other": "{{count}} 个任务在等待"
+  },
   "outputs": {
     "title": "产出",
     "close": "关闭产出",
@@ -773,6 +863,7 @@
     "missing": "已移动或删除",
     "download": "下载",
     "noPreview": "这个文件没有预览。",
+    "openInNewTab": "在新标签页打开",
     "unavailable": "这个文件无法在这里打开。",
     "previewFailed": "无法加载文件",
     "truncated": "只显示前 {{count}} 个字符。",
@@ -780,20 +871,24 @@
     "edit": "编辑",
     "doneEditing": "完成",
     "filterLabel": "显示",
-    "noneOfType": "还没有这类产出。",
     "today": "今天",
     "earlier": "更早",
     "filters": {
       "all": "全部",
-      "document": "文档",
-      "spreadsheet": "表格",
-      "page": "页面"
+      "files": "文件",
+      "media": "媒体"
+    },
+    "filterEmpty": {
+      "files": "还没有文件。",
+      "media": "还没有图片、视频或音频。"
     },
     "types": {
       "document": "文档",
       "spreadsheet": "表格",
       "page": "页面",
       "image": "图片",
+      "audio": "音频",
+      "video": "视频",
       "code": "代码",
       "file": "文件"
     },
@@ -807,5 +902,49 @@
     "menu": "聊天菜单",
     "project": "项目 · {{name}}",
     "lastModel": "上次回答：{{model}}"
+  },
+  "taskLink": {
+    "status": {
+      "needs_you": "需要你",
+      "active": "进行中",
+      "later": "稍后",
+      "done": "已完成",
+      "failed": "失败",
+      "stopped": "已停止",
+      "no_response": "无回应"
+    },
+    "label": "{{name}},{{status}}",
+    "untitled": "任务",
+    "mainChat": "主对话",
+    "backTo": "返回{{name}}"
+  },
+  "pinnedHint": {
+    "kept": "在 {{provider}} 上",
+    "owner": "你选了 {{model}}",
+    "backToDefault": "改回默认",
+    "romeCredits": "Rome 额度",
+    "failed": "没能改回，请重试。",
+    "confirm": {
+      "title": "改回默认？",
+      "bodyKept": "这个聊天从下一次回复起，从 {{from}} 改用你的默认 {{to}}。",
+      "bodyOwner": "这个聊天从下一次回复起不再用 {{model}}，改用你的默认 {{to}}。",
+      "bodyNoDefault": "这个聊天从下一次回复起改用你的默认。",
+      "cancel": "取消"
+    }
+  },
+  "topicSettings": {
+    "title": "话题设置",
+    "name": "名称",
+    "folders": "工作目录",
+    "noFolders": "还没有工作目录。",
+    "addFolder": "添加目录",
+    "remove": "移除 {{folder}}",
+    "onDevice": "{{folder}} · {{device}}",
+    "pathOnDevice": "{{device}} 上的 {{path}}",
+    "save": "保存",
+    "cancel": "取消",
+    "changedMeanwhile": "工作目录在你编辑时被改过了。请检查后再保存。",
+    "loadFailed": "无法加载设置。",
+    "nameRequired": "请输入名称。"
   }
 }

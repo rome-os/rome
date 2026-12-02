@@ -45,6 +45,11 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
+beforeEach(() => {
+  // Keep the dated fixtures inside the week shown by the topic list.
+  rs.spyOn(Date, "now").mockReturnValue(Date.parse("2026-07-07T12:00:00Z"));
+});
+
 afterEach(() => {
   cleanup();
   rs.useRealTimers();
@@ -72,6 +77,8 @@ interface MockSession {
   pinnedAt?: string | null;
   agentName?: string;
   triggerKind?: string;
+  /** What `GET /chat/sessions/:id` adds for a task chat: the Concierge chat it reports to. */
+  taskOf?: { conciergeChatId: string; conciergeChatName: string; main: boolean };
   deviceFolder?: { deviceId: string; deviceName: string; platform: string | null; path: string };
 }
 
@@ -97,6 +104,13 @@ function mockSessions(sessions: MockSession[], settings?: Record<string, unknown
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url === "/api/settings" && settings) return Response.json(settings);
+    const one = url.match(/^\/api\/chat\/sessions\/([^/?]+)$/)?.[1];
+    if (one && method === "GET") {
+      const found = sessions.find((s) => s.id === one);
+      return found
+        ? Response.json(found)
+        : new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+    }
     if (url.startsWith("/api/chat/sessions") && method === "GET") {
       const status = new URL(url, "http://localhost").searchParams.get("status") ?? "active";
       const filtered = sessions.filter((s) => {
@@ -114,6 +128,13 @@ function mockSessions(sessions: MockSession[], settings?: Record<string, unknown
         status: 200,
         headers: { "content-type": "application/json" },
       });
+    }
+    if (/\/api\/chat\/sessions\/[^/]+\/pin$/.test(url) && method === "PATCH") {
+      const id = url.match(/\/api\/chat\/sessions\/([^/]+)\/pin$/)?.[1];
+      const body = JSON.parse(String(init?.body ?? "{}")) as { pinned?: boolean };
+      const target = sessions.find((s) => s.id === id);
+      if (target) target.pinnedAt = body.pinned ? new Date().toISOString() : null;
+      return Response.json(target ?? {});
     }
     if (/\/api\/chat\/sessions\/[^/]+\/name$/.test(url) && method === "PATCH") {
       const id = url.match(/\/api\/chat\/sessions\/([^/]+)\/name$/)?.[1];
@@ -181,7 +202,7 @@ function textIndex(container: HTMLElement, text: string): number {
 }
 
 describe("RecentChats", () => {
-  it("lists the main chat as Main chat and the task chats under Tasks in Concierge mode, with no Projects", async () => {
+  it("lists the main chat as Main chat in Concierge mode, with no Projects, no Tasks panel and no task chat", async () => {
     concierge.chatId = "concierge";
     mockSessions(
       [
@@ -191,22 +212,38 @@ describe("RecentChats", () => {
       ],
       { agentName: "Milo" },
     );
-    const user = userEvent.setup();
     renderRecentChats();
     const entry = await screen.findByRole("link", { name: "Main chat" });
     expect(entry.getAttribute("href")).toBe("/message");
-    // The Tasks panel starts folded.
-    await user.click(await screen.findByRole("button", { name: /^Tasks/ }));
-    const task = await screen.findByRole("link", { name: /Find flights/ });
-    expect(task.getAttribute("href")).toBe("/chat/task-1");
-    expect(
-      within(screen.getByRole("region", { name: /^Tasks/ })).getByRole("link", {
-        name: /Find flights/,
-      }),
-    ).toBe(task);
+    // The Tasks view is in the Concierge chat's side panel: the list has no
+    // panel, and the task chat is no chat of it.
+    expect(screen.queryByRole("button", { name: /^Tasks/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Tasks/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Find flights/ })).toBeNull();
     expect(screen.queryByRole("link", { name: "My own chat" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
     expect(screen.queryByRole("link", { name: /^(Milo|Concierge)$/ })).toBeNull();
+  });
+
+  it("marks the Concierge chat a task chat reports to while the task chat is open", async () => {
+    concierge.chatId = "concierge";
+    concierge.chats = [
+      { id: "concierge", name: "Main chat", main: true, unread: 0 },
+      { id: "topic-1", name: "Trips", main: false, unread: 0 },
+    ];
+    mockSessions([
+      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge" },
+      { ...sessionRow("topic-1", "Trips"), agentName: "core:concierge" },
+      {
+        ...sessionRow("task-1", "Find flights"),
+        triggerKind: "concierge",
+        taskOf: { conciergeChatId: "topic-1", conciergeChatName: "Trips", main: false },
+      },
+    ]);
+    renderRecentChats("/chat/task-1");
+    const topic = await screen.findByRole("link", { name: /Trips/ });
+    await waitFor(() => expect(topic.className).toContain("shadow-4"));
+    expect(screen.getByRole("link", { name: "Main chat" }).className).not.toContain("shadow-4");
   });
 
   it("lists only common and fork chats under Projects in Chat mode, and hides the Concierge section", async () => {
@@ -225,7 +262,6 @@ describe("RecentChats", () => {
     expect(screen.queryByRole("link", { name: /Find flights/ })).toBeNull();
     expect(screen.queryByRole("link", { name: "Calendar" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Main chat" })).toBeNull();
-    expect(screen.queryByRole("region", { name: /^Tasks/ })).toBeNull();
     expect(document.querySelector("hr")).toBeNull();
   });
 
@@ -377,6 +413,12 @@ describe("RecentChats", () => {
         openTasks: { id: string; title: string }[];
       } | null,
     };
+    // What the settings route holds for topic-1, and whether the next save
+    // finds the list changed since the dialog read it.
+    const settings = {
+      folders: [] as Record<string, unknown>[],
+      changedMeanwhile: false,
+    };
     const mockTopics = () =>
       rs.spyOn(globalThis, "fetch").mockImplementation((async (
         input: RequestInfo | URL,
@@ -391,6 +433,21 @@ describe("RecentChats", () => {
           return work.answer
             ? Response.json(work.answer)
             : new Response("unavailable", { status: 500 });
+        }
+        if (url === "/api/concierge/chats/topic-1/settings") {
+          if (method === "GET") {
+            return Response.json({ name: "Calendar", workingFolders: settings.folders });
+          }
+          if (settings.changedMeanwhile) {
+            // The Concierge changed the list after the dialog read it.
+            settings.changedMeanwhile = false;
+            settings.folders = [...settings.folders, { kind: "project", path: "notes" }];
+            return Response.json(
+              { error: "The working folders changed since they were read.", code: "conflict" },
+              { status: 409 },
+            );
+          }
+          return Response.json(JSON.parse(String(init?.body)));
         }
         const body =
           url === "/api/concierge/chats" && method === "POST"
@@ -412,6 +469,8 @@ describe("RecentChats", () => {
     beforeEach(() => {
       requests.length = 0;
       work.answer = { follows: [], openTasks: [] };
+      settings.folders = [{ kind: "project", path: "rome" }];
+      settings.changedMeanwhile = false;
       concierge.chatId = "concierge";
       concierge.chats = [
         { id: "concierge", name: "Concierge", main: true, unread: 0 },
@@ -424,8 +483,11 @@ describe("RecentChats", () => {
       renderRecentChats();
       const entry = await screen.findByRole("link", { name: "Calendar, 2 unread messages" });
       expect(entry.getAttribute("href")).toBe("/chat/topic-1");
-      expect(entry.firstElementChild?.querySelector("[data-concierge-unread]")).toBeTruthy();
-      expect(entry.firstElementChild?.querySelector("svg")).toBeNull();
+      // The count sits on the corner of the #, which still shows.
+      expect(entry.firstElementChild?.querySelector("[data-concierge-unread]")?.textContent).toBe(
+        "2",
+      );
+      expect(entry.firstElementChild?.querySelector("svg.lucide-hash")).toBeTruthy();
       // The main chat is the Concierge entry, not a row of its own.
       expect(screen.queryByRole("link", { name: /^Concierge, / })).toBeNull();
 
@@ -448,6 +510,66 @@ describe("RecentChats", () => {
       expect(screen.queryByRole("textbox")).toBeNull();
     });
 
+    it("removes a topic chat's working folder in Settings from its menu", async () => {
+      mockTopics();
+      const user = userEvent.setup();
+      renderRecentChats("/chat/topic-1");
+      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
+      expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+      await user.click(await screen.findByRole("button", { name: "Remove rome" }));
+      expect(screen.getByText("No working folders yet.")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(requests).toContainEqual({
+          url: "/api/concierge/chats/topic-1/settings",
+          method: "PATCH",
+          // Only the list changed: it goes whole, with the list as read.
+          body: { workingFolders: [], expectedWorkingFolders: [{ kind: "project", path: "rome" }] },
+        }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("names a device folder by its last segment and device, with the whole path as its title", async () => {
+      mockTopics();
+      settings.folders = [
+        {
+          kind: "device",
+          deviceId: "mac-1",
+          deviceName: "Mac",
+          platform: "macos",
+          path: "/Users/ray/code/rome",
+        },
+      ];
+      const user = userEvent.setup();
+      renderRecentChats("/chat/topic-1");
+      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+      const cell = await screen.findByText("rome · Mac");
+      expect(cell.getAttribute("title")).toBe("/Users/ray/code/rome on Mac");
+      expect(screen.getByRole("button", { name: "Remove rome · Mac" })).toBeTruthy();
+    });
+
+    it("shows a list the Concierge changed meanwhile instead of overwriting it", async () => {
+      mockTopics();
+      settings.changedMeanwhile = true;
+      const user = userEvent.setup();
+      renderRecentChats("/chat/topic-1");
+      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+      await user.click(await screen.findByRole("button", { name: "Remove rome" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByText(
+          "The working folders changed while this was open. Check them and save again.",
+        ),
+      ).toBeTruthy();
+      // The dialog stays open on the list as it is now.
+      expect(screen.getByRole("button", { name: "Remove rome" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Remove notes" })).toBeTruthy();
+    });
+
     it("archives an open topic chat from its menu and returns to the main chat", async () => {
       mockTopics();
       const user = userEvent.setup();
@@ -462,6 +584,93 @@ describe("RecentChats", () => {
         }),
       );
       await waitFor(() => expect(screen.getByTestId("location-path").textContent).toBe("/message"));
+    });
+  });
+
+  describe("pinning a Concierge topic chat", () => {
+    const topic = (id: string, name: string, extra: Partial<MockSession> = {}) => ({
+      ...sessionRow(id, name),
+      agentName: "core:concierge",
+      ...extra,
+    });
+
+    beforeEach(() => {
+      concierge.chatId = "concierge";
+      concierge.chats = [
+        { id: "concierge", name: "Concierge", main: true, unread: 0 },
+        { id: "topic-old", name: "Old pin", main: false, unread: 0 },
+        { id: "topic-new", name: "New pin", main: false, unread: 0 },
+        { id: "topic-busy", name: "Busy", main: false, unread: 0 },
+      ];
+    });
+
+    it("lists pinned topic chats first, the latest pin on top, each with a pin", async () => {
+      mockSessions([
+        topic("concierge", "Concierge"),
+        topic("topic-old", "Old pin", {
+          activityAt: "2026-07-01T10:00:00.000Z",
+          pinnedAt: "2026-07-02T10:00:00.000Z",
+        }),
+        topic("topic-new", "New pin", {
+          activityAt: "2026-07-01T09:00:00.000Z",
+          pinnedAt: "2026-07-03T10:00:00.000Z",
+        }),
+        // The latest activity, but not pinned: under the pins.
+        topic("topic-busy", "Busy", { activityAt: "2026-07-09T10:00:00.000Z" }),
+      ]);
+      const { container } = renderRecentChats();
+      // The pins come with the chat list, after the Concierge's own list.
+      await waitFor(() =>
+        expect(
+          screen.getByRole("link", { name: "New pin" }).querySelector("[data-topic-pinned]"),
+        ).toBeTruthy(),
+      );
+      expect(
+        screen.getByRole("link", { name: "Busy" }).querySelector("svg.lucide-hash"),
+      ).toBeTruthy();
+      expect(textIndex(container, "New pin")).toBeLessThan(textIndex(container, "Old pin"));
+      expect(textIndex(container, "Old pin")).toBeLessThan(textIndex(container, "Busy"));
+    });
+
+    it("pins and unpins a topic chat from its menu", async () => {
+      const spy = mockSessions([
+        topic("concierge", "Concierge"),
+        topic("topic-old", "Old pin", { pinnedAt: "2026-07-02T10:00:00.000Z" }),
+        topic("topic-new", "New pin"),
+        topic("topic-busy", "Busy"),
+      ]);
+      const user = userEvent.setup();
+      renderRecentChats();
+      await user.click(await screen.findByRole("button", { name: "Actions for Busy" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Pin" }));
+      await user.click(await screen.findByRole("button", { name: "Actions for Old pin" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Unpin" }));
+      const pins = spy.mock.calls
+        .filter(([url]) => String(url).endsWith("/pin"))
+        .map(([url, init]) => [String(url), JSON.parse(String(init?.body))]);
+      expect(pins).toEqual([
+        ["/api/chat/sessions/topic-busy/pin", { pinned: true }],
+        ["/api/chat/sessions/topic-old/pin", { pinned: false }],
+      ]);
+    });
+
+    it("shows an archived topic chat unpinned, with no pin in its menu", async () => {
+      localStorage.setItem("rome-recent-chats-status-filter", "archived");
+      mockSessions([
+        topic("concierge", "Concierge"),
+        topic("old-topic", "Old topic", {
+          archivedAt: "2026-07-08T12:00:00.000Z",
+          pinnedAt: "2026-07-02T10:00:00.000Z",
+        }),
+      ]);
+      const user = userEvent.setup();
+      renderRecentChats();
+      const row = await screen.findByRole("link", { name: "Old topic" });
+      expect(row.querySelector("[data-topic-pinned]")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Actions for Old topic" }));
+      await screen.findByRole("menuitem", { name: "Unarchive chat" });
+      expect(screen.queryByRole("menuitem", { name: "Pin" })).toBeNull();
+      expect(screen.queryByRole("menuitem", { name: "Unpin" })).toBeNull();
     });
   });
 
@@ -817,8 +1026,11 @@ describe("RecentChats", () => {
       mockConcierge();
       renderRecentChats();
       const entry = await screen.findByRole("link", { name: "Main chat, 3 unread messages" });
-      expect(entry.firstElementChild?.querySelector("[data-concierge-unread]")).toBeTruthy();
-      expect(entry.firstElementChild?.querySelector("svg")).toBeNull();
+      // The count sits on the corner of the logo, which still shows.
+      expect(entry.firstElementChild?.querySelector("[data-concierge-unread]")?.textContent).toBe(
+        "3",
+      );
+      expect(entry.firstElementChild?.querySelector("svg")).toBeTruthy();
     });
 
     it("says Main chat, not the name the guardian gave their agent", async () => {
@@ -863,14 +1075,14 @@ describe("RecentChats", () => {
       mockConcierge();
       renderRecentChats();
       const entry = await screen.findByRole("link", { name: "Main chat, 99+ unread messages" });
-      expect(entry.querySelector("[data-concierge-unread]")?.textContent).toContain("99+");
+      expect(entry.querySelector("[data-concierge-unread]")?.textContent).toBe("99+");
     });
 
     it("shows the unread count as its only badge", async () => {
       server.unread = 3;
       mockConcierge();
       renderRecentChats();
-      // The link's label is the unread count alone: the tasks live in the chat's Tasks panel.
+      // The link's label is the unread count alone: the tasks live in the chat's Tasks view.
       const entry = await screen.findByRole("link", { name: "Main chat, 3 unread messages" });
       expect(
         within(entry)
@@ -1910,27 +2122,11 @@ describe("RecentChats", () => {
       expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
 
       await user.click(screen.getByRole("button", { name: "Actions for Old topic" }));
+      // An archived topic chat's settings change once it is unarchived.
       expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-        "Rename",
         "Unarchive chat",
         "Delete",
       ]);
-    });
-
-    it("shows a renamed archived topic chat under its new name", async () => {
-      localStorage.setItem("rome-recent-chats-status-filter", "archived");
-      const user = userEvent.setup();
-      renderRecentChats();
-      await within(conciergeSection()).findByRole("link", { name: "Old topic" });
-      await user.click(screen.getByRole("button", { name: "Actions for Old topic" }));
-      await user.click(screen.getByRole("menuitem", { name: "Rename" }));
-      const input = await screen.findByRole("textbox", { name: "Chat name" });
-      await user.clear(input);
-      await user.type(input, "Renamed topic{Enter}");
-      expect(
-        await within(conciergeSection()).findByRole("link", { name: "Renamed topic" }),
-      ).toBeTruthy();
-      expect(screen.queryByText("Old topic")).toBeNull();
     });
 
     it("shows the main chat and every topic chat under all", async () => {
@@ -1994,6 +2190,7 @@ describe("RecentChats", () => {
       projectName: "default",
       projectPath: "default",
     }));
+    topics[0].activityAt = "2026-06-01T00:00:00Z";
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/chat/sessions")) return Response.json(topics);
@@ -2015,7 +2212,9 @@ describe("RecentChats", () => {
     }) as typeof fetch);
     FakeWebSocket.instances = [];
     renderRecentChats("/chat/open-chat", fakeSocketLiveEventsClient());
-    await screen.findByRole("link", { name: "Topic 1" });
+    await screen.findByRole("link", { name: "Topic 2" });
+    expect(screen.queryByRole("link", { name: "Topic 1" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
     let socket!: FakeWebSocket;
     act(() => {
       socket = acceptLatestSocket();
@@ -2027,6 +2226,7 @@ describe("RecentChats", () => {
       ),
     ).toEqual([]);
 
+    topics[0].activityAt = new Date(Date.now()).toISOString();
     unread["topic-1"] = 2;
     act(() =>
       socket.receive({
@@ -2037,6 +2237,7 @@ describe("RecentChats", () => {
       }),
     );
     expect(await screen.findByRole("link", { name: "Topic 1, 2 unread messages" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Older/ })).toBeNull();
   });
 
   it("keeps the open topic chat in view when it is past the first page", async () => {

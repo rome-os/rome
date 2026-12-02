@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import type { ConciergeService } from "../../concierge/service.js";
+import { type ConciergeService, TopicChatSettingsError } from "../../concierge/service.js";
 import { ConciergeTasks } from "../../concierge/tasks.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { WebChatRepository } from "../../webchat/repository.js";
@@ -17,18 +17,14 @@ import { sessionActorMiddleware } from "../../access/session-actor.js";
 import type { ApiDeps } from "../deps.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { CONCIERGE_UNREAD_CAP, conciergeRoutes } from "./concierge.js";
+import { entryStep } from "../../test/entry-step.js";
 
 const guardian = { headers: { Cookie: `${COOKIE_NAME}=${createSession("guardian-1")}` } };
 const visitorCookie = (accountId: string, email: string) => ({
   headers: { Cookie: `${VISITOR_COOKIE_NAME}=${createVisitorSession(accountId, email)}` },
 });
-/** Ann is on the dashboard allow-list; an app user is not. */
+/** Ann is on the dashboard allow-list. */
 const ann = visitorCookie("acct-ann", "ann@example.com");
-const appUser = visitorCookie("acct-app", "app@example.com");
-const dashboardAccessState = {
-  isCloudEmailAllowed: (email: string) => email === "ann@example.com",
-} as unknown as ApiDeps["dashboardAccessState"];
-
 /** The routes behind the actor middleware, as /api mounts them. */
 function mount(
   testDb: TestDb,
@@ -36,8 +32,8 @@ function mount(
   webchatRepo: ApiDeps["webchatRepo"],
 ): Hono {
   return new Hono()
-    .use("*", sessionActorMiddleware(testDb.db))
-    .route("/", conciergeRoutes({ concierge, dashboardAccessState, webchatRepo }));
+    .use("*", sessionActorMiddleware(testDb.db), entryStep(["ann@example.com"]))
+    .route("/", conciergeRoutes({ concierge, webchatRepo }));
 }
 
 describe("GET /concierge/session", () => {
@@ -116,13 +112,11 @@ describe("GET /concierge/session", () => {
     expect(body.unread).toBe(CONCIERGE_UNREAD_CAP);
   });
 
-  it("answers a dashboard admin with their own main chat, and nobody else", async () => {
+  it("answers a dashboard admin with their own main chat", async () => {
     await expect((await app().request("/concierge/session", asAnn())).json()).resolves.toEqual({
       id: "concierge-visitor-acct-ann",
       unread: 0,
     });
-    expect((await app().request("/concierge/session", appUser)).status).toBe(401);
-    expect((await app().request("/concierge/session")).status).toBe(401);
   });
 });
 
@@ -173,8 +167,7 @@ describe("/concierge/connectors", () => {
     testDb.close();
   });
 
-  it("answers the same structure the Concierge reads, for the guardian only, ", async () => {
-    expect((await app().request("/concierge/connectors")).status).toBe(401);
+  it("answers the same structure the Concierge reads", async () => {
     await expect((await app().request("/concierge/connectors", guardian)).json()).resolves.toEqual(
       listing,
     );
@@ -185,6 +178,7 @@ describe("/concierge/chats", () => {
   let testDb: TestDb;
   let webchatRepo: WebChatRepository;
   const started: Array<string | undefined> = [];
+  const folders: unknown[] = [];
 
   const app = () => {
     const concierge = {
@@ -192,8 +186,12 @@ describe("/concierge/chats", () => {
         { id: "concierge", name: "Concierge", main: true },
         { id: "topic-1", name: "Calendar", main: false },
       ],
-      startTopicChat: async (_owner: string, name?: string) => {
+      startTopicChat: async (_owner: string, name?: string, workingFolders?: unknown) => {
+        if (Array.isArray(workingFolders) && workingFolders.length > 1) {
+          throw new TopicChatSettingsError("workingFolders[1]: the device is offline", "invalid");
+        }
         started.push(name);
+        if (workingFolders !== undefined) folders.push(workingFolders);
         return { id: "topic-2", name: name?.trim() ?? "", main: false };
       },
     } as unknown as ConciergeService;
@@ -204,6 +202,7 @@ describe("/concierge/chats", () => {
     testDb = createTestDb();
     webchatRepo = new ChatsWebChatRepository(testDb.db);
     started.length = 0;
+    folders.length = 0;
   });
   afterEach(() => testDb.close());
 
@@ -244,11 +243,25 @@ describe("/concierge/chats", () => {
     expect(started).toEqual([" Trips ", undefined]);
   });
 
-  it("answers only the guardian", async () => {
-    expect((await app().request("/concierge/chats")).status).toBe(401);
-    expect((await app().request("/concierge/chats", { method: "POST", body: "{}" })).status).toBe(
-      401,
-    );
+  it("starts a topic chat with the working folders its blank page picked, and says why one is refused", async () => {
+    const post = (body: unknown) =>
+      app().request("/concierge/chats", {
+        method: "POST",
+        headers: { ...guardian.headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const picked = [{ kind: "project", path: "rome" }];
+    expect((await post({ workingFolders: picked })).status).toBe(201);
+    expect(folders).toEqual([picked]);
+    const refused = await post({
+      workingFolders: [...picked, { kind: "device", deviceId: "mac-1", path: "/code" }],
+    });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({
+      error: "workingFolders[1]: the device is offline",
+      code: "invalid",
+    });
+    expect(started).toEqual([undefined]);
   });
 });
 
@@ -266,7 +279,7 @@ describe("GET /concierge/chats/:chatId/follows-and-tasks", () => {
     mount(
       testDb,
       {
-        isTopicChatOf: async (id: string, owner: string) => topics.get(id) === owner,
+        ownerOfTopicChat: async (id: string) => topics.get(id) ?? null,
         followsAndTasksOf: async (id: string, owner: string) => {
           asked.push([id, owner]);
           return {
@@ -284,7 +297,7 @@ describe("GET /concierge/chats/:chatId/follows-and-tasks", () => {
   });
   afterEach(() => testDb.close());
 
-  it("answers the caller's own topic chat's follows, open tasks and moved follows, without the task chat", async () => {
+  it("answers a topic chat's follows, open tasks and moved follows, without the task chat", async () => {
     const res = await app().request("/concierge/chats/topic-1/follows-and-tasks", guardian);
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({
@@ -304,17 +317,94 @@ describe("GET /concierge/chats/:chatId/follows-and-tasks", () => {
     expect(asked).toEqual([["archived-topic", "guardian"]]);
   });
 
-  it("answers 404 for the main chat, another person's topic chat and a chat that is not there", async () => {
+  it("answers 404 for the main chat and a chat that is not there, and answers every member for a topic chat", async () => {
     const get = (id: string, who: object = guardian) =>
       app().request(`/concierge/chats/${id}/follows-and-tasks`, who);
     expect((await get("concierge")).status).toBe(404);
-    // Ann's chat is not the guardian's, and the guardian's is not Ann's.
-    expect((await get("ann-topic")).status).toBe(404);
-    expect((await get("topic-1", ann)).status).toBe(404);
     expect((await get("nope")).status).toBe(404);
     expect(asked).toEqual([]);
-    expect((await get("ann-topic", ann)).status).toBe(200);
+    expect((await get("ann-topic")).status).toBe(200);
+    expect((await get("topic-1", ann)).status).toBe(200);
+    // Each moves to its owner's main chat, whoever asks.
+    expect(asked).toEqual([
+      ["ann-topic", "visitor:acct-ann"],
+      ["topic-1", "guardian"],
+    ]);
     expect((await get("topic-1", { headers: {} })).status).toBe(401);
+  });
+});
+
+describe("/concierge/chats/:chatId/settings", () => {
+  let testDb: TestDb;
+  const updates: [string, string, unknown][] = [];
+  const app = () =>
+    mount(
+      testDb,
+      {
+        ownerOfTopicChat: async (id: string) =>
+          id === "topic-1" || id === "archived" ? "guardian" : null,
+        topicChatSettings: async (id: string) =>
+          id === "topic-1" || id === "archived"
+            ? {
+                name: "Rome",
+                workingFolders: [{ kind: "project", path: "rome" }],
+                archived: id === "archived",
+              }
+            : null,
+        updateTopicChatSettings: async (id: string, owner: string, update: unknown) => {
+          updates.push([id, owner, update]);
+          if (id === "archived") throw new TopicChatSettingsError("archived", "archived");
+          const { workingFolders } = update as { workingFolders?: unknown };
+          if (Array.isArray(workingFolders) && workingFolders.length > 1) {
+            throw new TopicChatSettingsError("workingFolders[1]: the device is offline", "invalid");
+          }
+          return { name: "Rome", workingFolders: workingFolders ?? [] };
+        },
+      } as unknown as ConciergeService,
+      new ChatsWebChatRepository(testDb.db),
+    );
+  const patch = (id: string, body: unknown, who: object = guardian) =>
+    app().request(`/concierge/chats/${id}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...(who as { headers: object }).headers },
+    });
+  beforeEach(() => {
+    testDb = createTestDb();
+    updates.length = 0;
+  });
+  afterEach(() => testDb.close());
+
+  it("answers a topic chat's name and working folders, and 404 for any other chat", async () => {
+    const res = await app().request("/concierge/chats/topic-1/settings", guardian);
+    await expect(res.json()).resolves.toEqual({
+      name: "Rome",
+      workingFolders: [{ kind: "project", path: "rome" }],
+    });
+    expect((await app().request("/concierge/chats/concierge/settings", guardian)).status).toBe(404);
+  });
+
+  it("changes them as the chat's owner, whoever asks, and says why a change is refused", async () => {
+    const ok = await patch("topic-1", { workingFolders: [{ kind: "project", path: "rome" }] }, ann);
+    expect(ok.status).toBe(200);
+    expect(updates[0]).toEqual([
+      "topic-1",
+      "guardian",
+      {
+        name: undefined,
+        workingFolders: [{ kind: "project", path: "rome" }],
+        expectedWorkingFolders: undefined,
+      },
+    ]);
+    const refused = await patch("topic-1", { workingFolders: [{}, {}] });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({
+      error: "workingFolders[1]: the device is offline",
+      code: "invalid",
+    });
+    expect((await patch("archived", { name: "x" })).status).toBe(409);
+    expect((await patch("concierge", { name: "x" })).status).toBe(404);
+    expect((await patch("topic-1", [1])).status).toBe(400);
   });
 });
 
@@ -352,9 +442,7 @@ describe("POST /concierge/chats/:chatId/service-connected", () => {
           rules: {},
         }),
       },
-      conciergeChat: async (id: string) =>
-        id in chatOwners ? { id, name: id, main: false } : null,
-      ownerOfChat: async (id: string) => chatOwners[id] ?? null,
+      ownerOfLiveChat: async (id: string) => chatOwners[id] ?? null,
       serviceConnected,
     } as unknown as ConciergeService;
     return mount(testDb, concierge, {} as ApiDeps["webchatRepo"]);
@@ -393,15 +481,13 @@ describe("POST /concierge/chats/:chatId/service-connected", () => {
     expect(serviceConnected).not.toHaveBeenCalled();
   });
 
-  it("404s a chat that is not a Concierge chat of the caller", async () => {
+  it("404s a chat that is no Concierge chat", async () => {
     expect((await post("gone", { service: "mail" })).status).toBe(404);
-    // Ann's own Concierge is not the guardian's chat.
-    expect((await post("concierge", { service: "mail" }, ann)).status).toBe(404);
     expect(serviceConnected).not.toHaveBeenCalled();
   });
 
-  it("answers 401 to a caller with no Concierge", async () => {
-    expect((await post("concierge", { service: "mail" }, appUser)).status).toBe(401);
-    expect(serviceConnected).not.toHaveBeenCalled();
+  it("tells a Concierge of a service any member connected in its chat", async () => {
+    expect((await post("concierge", { service: "mail" }, ann)).status).toBe(202);
+    expect(serviceConnected).toHaveBeenCalledWith("concierge", "mail");
   });
 });

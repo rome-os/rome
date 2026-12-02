@@ -15,7 +15,7 @@
  * The dashboard-side `/api/apps/<appId>/*` surface is intentionally NOT
  * consulted against `noAuth` — those always require a session.
  */
-import { afterAll, describe, expect, it } from "@rstest/core";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import jwt from "jsonwebtoken";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../index.js";
@@ -29,8 +29,9 @@ import {
 import type { ApiConfig, ApiDeps } from "../deps.js";
 import type { AppCatalog } from "../../apps/catalog.js";
 import type { AppView, ResolvedApp } from "../../apps/state.js";
-import { settings } from "../../db/schema.js";
-import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-config.js";
+import { guardianAuth, settings } from "../../db/schema.js";
+import { createCloudGuardian } from "../../access/guardian-auth-state.js";
+import { invitedEmailsSaved, memberContext } from "../../access/application/members.js";
 import { buildTestDeps, createTestDb } from "../../test/helpers.js";
 
 function buildResolvedApp(
@@ -97,12 +98,11 @@ async function stubDeps(
     list: () => Array.from(map.values()),
     subscribe: () => () => {},
   } as unknown as AppCatalog;
-  // Drive the allow-lists through persisted settings: buildTestDeps snapshots
-  // them the way the daemon does at boot, so these tests exercise the real load
-  // path instead of patching access state by hand. The DB is shared
-  // module-wide — reset the rows so each test's deps see only their own policy.
+  // Drive the allow-lists through persisted settings and members: buildTestDeps
+  // snapshots them the way the daemon does at boot, so these tests exercise the
+  // real load path instead of patching access state by hand. The DB is shared
+  // module-wide — reset them so each test's deps see only their own policy.
   testDb.db.delete(settings).where(eq(settings.key, "publicAccess")).run();
-  testDb.db.delete(settings).where(eq(settings.key, DASHBOARD_ACCESS_SETTING_KEY)).run();
   if (options.allowedApps || options.cloudEmailAccess) {
     testDb.db
       .insert(settings)
@@ -116,18 +116,7 @@ async function stubDeps(
       })
       .run();
   }
-  if (options.dashboardEmailAccess) {
-    testDb.db
-      .insert(settings)
-      .values({
-        key: DASHBOARD_ACCESS_SETTING_KEY,
-        value: {
-          cloudEmailAccess: options.dashboardEmailAccess,
-        },
-        updatedAt: new Date(),
-      })
-      .run();
-  }
+  await invitedEmailsSaved(memberContext(testDb.db), options.dashboardEmailAccess ?? []);
   return { ...(await buildTestDeps(testDb.db)), appCatalog: catalog };
 }
 
@@ -172,7 +161,7 @@ describe("/api/auth/verify", () => {
 
   it("returns 401 for private /api/* paths without a cookie", async () => {
     const host = buildHost(await stubDeps([]));
-    const res = await verifyRequest(host, "/api/people");
+    const res = await verifyRequest(host, "/api/settings");
     expect(res.status).toBe(401);
   });
 
@@ -209,12 +198,49 @@ describe("/api/auth/verify", () => {
   it("accepts a raw guardian session explicitly injected by a Native client", async () => {
     const host = buildHost(await stubDeps([]));
     const session = createGuardianSession("native-account");
-    const res = await verifyRequest(host, "/api/people", {
+    const res = await verifyRequest(host, "/api/settings", {
       cookie: `${COOKIE_NAME}=${session.token}`,
     });
 
     expect(res.status).toBe(204);
     expect(res.headers.get("X-Rome-User-Id")).toBe("native-account");
+  });
+
+  describe("with a guardian seat", () => {
+    beforeEach(() => {
+      testDb.db
+        .insert(guardianAuth)
+        .values({
+          id: "g1",
+          userId: "seat-account",
+          passwordHash: "unused",
+          onboardingComplete: true,
+          createdAt: new Date(),
+        })
+        .run();
+    });
+    afterEach(() => {
+      testDb.db.delete(guardianAuth).run();
+    });
+
+    it("proves no one by the loopback peer asking", async () => {
+      const host = buildHost(await stubDeps([]));
+      const peer = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+      const me = await host.request("/api/auth/me", {}, peer);
+      expect(await me.json()).toMatchObject({ kind: "guardian" });
+
+      const probes: Array<Record<string, string>> = [{ "X-Forwarded-Uri": "/api/settings" }, {}];
+      for (const headers of probes) {
+        const res = await host.request("/api/auth/verify", { headers }, peer);
+        expect(res.status).toBe(401);
+      }
+    });
+
+    it("names the guardian as their cookie does", async () => {
+      const host = buildHost(await stubDeps([]));
+      const res = await verifyRequest(host, "/api/settings", validCookieHeader());
+      expect(res.headers.get("X-Rome-User-Id")).toBe("u1");
+    });
   });
 
   it("returns 204 when forwardedUri targets an app declaring noAuth: true", async () => {
@@ -261,8 +287,59 @@ describe("/api/auth/verify", () => {
     expect(iconRes.status).toBe(204);
     const dispatcherRes = await verifyRequest(host, "/api/apps/public-app/anything/here");
     expect(dispatcherRes.status).toBe(204);
-    const rootRes = await verifyRequest(host, "/api/apps/public-app");
-    expect(rootRes.status).toBe(204);
+    const manifestRes = await verifyRequest(host, "/api/apps/public-app/manifest");
+    expect(manifestRes.status).toBe(204);
+  });
+
+  for (const access of ["public", "cloud-email"] as const) {
+    it(`keeps host routes private for a ${access} app, including app-scoped visitors`, async () => {
+      const host = buildHost(
+        await stubDeps([buildResolvedApp("shared-app", false)], {
+          ...(access === "public" ? { allowedApps: ["shared-app"] } : {}),
+          cloudEmailAccess: { "shared-app": ["ada@example.com"] },
+          dashboardEmailAccess: ["owner@example.com"],
+        }),
+      );
+      for (const [method, path] of [
+        ["GET", "/api/apps/shared-app"],
+        ["HEAD", "/api/apps/shared-app"],
+        ["DELETE", "/api/apps/shared-app?purge=true"],
+        ["PATCH", "/api/apps/shared-app"],
+        ["POST", "/api/apps/shared-app/publish"],
+        ["POST", "/api/apps/shared-app/%70ublish"],
+        ["GET", "/api/apps/updates"],
+        ["GET", "/api/apps/events"],
+        ["GET", "/api/app-readmes/shared-app"],
+      ]) {
+        const forwardedMethod = { "X-Forwarded-Method": method };
+        expect((await verifyRequest(host, path, forwardedMethod)).status, path).toBe(401);
+        expect(
+          (
+            await verifyRequest(host, path, {
+              ...forwardedMethod,
+              ...validVisitorCookieHeader("ada@example.com"),
+            })
+          ).status,
+          path,
+        ).toBe(403);
+        for (const headers of [
+          validCookieHeader(),
+          validVisitorCookieHeader("owner@example.com"),
+        ]) {
+          expect(
+            (await verifyRequest(host, path, { ...forwardedMethod, ...headers })).status,
+            path,
+          ).toBe(204);
+        }
+      }
+    });
+  }
+
+  it("does not treat reserved catalog paths as public app ids", async () => {
+    const host = buildHost(await stubDeps([], { allowedApps: ["updates", "events"] }));
+    for (const path of ["/api/apps/updates", "/api/apps/events"]) {
+      expect((await verifyRequest(host, path)).status).toBe(401);
+    }
   });
 
   it("returns 204 for /api/app-api/<id>/* when the app is in publicAccess.allowedApps", async () => {
@@ -376,6 +453,27 @@ describe("/api/auth/verify", () => {
       validVisitorCookieHeader("lin@example.com"),
     );
     expect(res.status).toBe(403);
+  });
+
+  it("lets in the guardian's seat email with no member invited, and refuses another email", async () => {
+    await createCloudGuardian(testDb.db, "acct-owner", "owner@example.com");
+    try {
+      const host = buildHost(await stubDeps([]));
+      const guardian = await verifyRequest(
+        host,
+        "/api/settings",
+        validVisitorCookieHeader("Owner@Example.com"),
+      );
+      expect(guardian.status).toBe(204);
+      const other = await verifyRequest(
+        host,
+        "/api/settings",
+        validVisitorCookieHeader("lin@example.com"),
+      );
+      expect(other.status).toBe(403);
+    } finally {
+      testDb.db.delete(guardianAuth).run();
+    }
   });
 
   it("lets a dashboard-allowed visitor through cloud-email app APIs", async () => {
@@ -516,13 +614,13 @@ describe("/api/auth/verify on a non-canonical forwarded path", () => {
   // Each of these is served by the router as a private route, so a decision
   // read from the raw string would wave it through without a cookie.
   const rewrittenPaths = [
-    "/webhooks/../api/people",
-    "/api/health/../people",
-    "/api/share/x/%2e%2e/%2e%2e/people",
-    "/app-assets/x/../../api/people",
-    "/apps/x/../../api/people",
-    "//api/people",
-    "/api/health#/../people",
+    "/webhooks/../api/settings",
+    "/api/health/../settings",
+    "/api/share/x/%2e%2e/%2e%2e/settings",
+    "/app-assets/x/../../api/settings",
+    "/apps/x/../../api/settings",
+    "//api/settings",
+    "/api/health#/../settings",
   ];
 
   it("rejects each one without a cookie", async () => {
@@ -545,13 +643,13 @@ describe("/api/auth/verify on a non-canonical forwarded path", () => {
     const host = buildHost(
       await stubDeps([buildResolvedApp("pub-app", false)], { allowedApps: ["pub-app"] }),
     );
-    const res = await verifyRequest(host, "/api/apps/pub-app/%2e%2e/%2e%2e/people");
+    const res = await verifyRequest(host, "/api/apps/pub-app/%2e%2e/%2e%2e/settings");
     expect(res.status).toBe(400);
   });
 
   it("decides a percent-encoded private path as the route it decodes to", async () => {
     const host = buildHost(await stubDeps([]));
-    for (const uri of ["/%61pi/people", "/api/%70eople"]) {
+    for (const uri of ["/%61pi/settings", "/api/%73ettings"]) {
       const res = await verifyRequest(host, uri);
       expect(res.status, uri).toBe(401);
     }
@@ -571,7 +669,7 @@ describe("/api/auth/verify on a non-canonical forwarded path", () => {
 
   it("keeps a guardian cookie working on canonical private paths", async () => {
     const host = buildHost(await stubDeps([]));
-    const res = await verifyRequest(host, "/api/people", validCookieHeader());
+    const res = await verifyRequest(host, "/api/settings", validCookieHeader());
     expect(res.status).toBe(204);
   });
 });

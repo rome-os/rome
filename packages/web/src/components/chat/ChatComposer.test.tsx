@@ -5,7 +5,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { normalizeBondLevel, type PeopleList, type PersonResource } from "@rome/api-types/people";
 import {
   loadNewChatDraft,
   saveNewChatDraft,
@@ -56,26 +55,10 @@ function stubCoarsePointer(matches: boolean) {
   );
 }
 
-function person(id: string, displayName: string, bondLevel: string): PersonResource {
-  return { id, displayName, bondLevel, accounts: [], messageCount: 0, latest: null };
-}
-
-/** A `GET /api/people` body, with the counts the route derives from the rows. */
-function peopleList(people: PersonResource[]): PeopleList {
-  const counts = { all: 0, guardian: 0, "inner-circle": 0, acquaintance: 0, other: 0 };
-  for (const row of people) {
-    counts[normalizeBondLevel(row.bondLevel)] += 1;
-    counts.all += 1;
-  }
-  return { people, counts };
-}
-
 interface RenderComposerOptions {
   composerRef?: Ref<ChatComposerHandle>;
   settings?: Record<string, unknown>;
   settingsPromise?: Promise<Record<string, unknown>>;
-  /** What `GET /api/people` answers. Defaults to a listing with nobody in it. */
-  people?: PersonResource[];
 }
 
 /** Answers the requests a mounted composer makes. */
@@ -86,7 +69,6 @@ function mockComposerFetch(options: RenderComposerOptions = {}) {
       const settings = options.settingsPromise ? await options.settingsPromise : options.settings;
       return Response.json({ guardianName: "Ada", ...settings });
     }
-    if (url === "/api/people") return Response.json(peopleList(options.people ?? []));
     if (url === "/api/chat/locations") {
       return Response.json({
         projects: {
@@ -123,21 +105,21 @@ function renderComposer(props: Partial<ChatComposerProps>, options: RenderCompos
 
   const fetchSpy = mockComposerFetch(options);
 
+  const tree = (next: Partial<ChatComposerProps>) => (
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <ChatComposer onSend={rs.fn()} {...next} ref={options.composerRef} />
+      </QueryClientProvider>
+    </MemoryRouter>
+  );
+  const view = render(tree(props));
   return {
     fetchSpy,
-    ...render(
-      <MemoryRouter>
-        <QueryClientProvider client={queryClient}>
-          <ChatComposer onSend={rs.fn()} {...props} ref={options.composerRef} />
-        </QueryClientProvider>
-      </MemoryRouter>,
-    ),
+    ...view,
+    rerenderWith: (next: Partial<ChatComposerProps>) => view.rerender(tree(next)),
   };
 }
 
-// The people the composer offers to speak as. The listing is the curated
-// people read (`GET /api/people`); the guardian is dropped because speaking as
-// the guardian is what the composer already does by default.
 describe("text-only composer", () => {
   afterEach(() => {
     cleanup();
@@ -160,6 +142,21 @@ describe("text-only composer", () => {
 });
 
 describe("placeholder hints", () => {
+  it("restores its original placeholder without replacing the input or changing its draft", () => {
+    const { rerenderWith } = renderComposer({});
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const original = box.placeholder;
+    fireEvent.input(box, { target: { value: "Saved normal draft" } });
+    rerenderWith({ placeholder: "Message in thread" });
+    expect(screen.getByPlaceholderText("Message in thread")).toBe(box);
+    expect(box.value).toBe("Saved normal draft");
+    expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
+    rerenderWith({});
+    expect(screen.getByRole("textbox")).toBe(box);
+    expect(box.placeholder).toBe(original);
+    expect(box.value).toBe("Saved normal draft");
+  });
+
   it("shows a different hint after each send", async () => {
     stubCoarsePointer(false);
     rs.spyOn(Math, "random").mockReturnValue(0);
@@ -180,44 +177,6 @@ describe("placeholder hints", () => {
     expect(
       await screen.findByPlaceholderText("Send anytime, even while the agent is working"),
     ).toBeTruthy();
-  });
-});
-
-describe("composer mention list", () => {
-  const GUARDIAN = person("mock-guardian", "Mock Guardian", "guardian");
-  const RAY = person("ray-oster", "Ray Oster", "inner-circle");
-  const SAM = person("sam-okafor", "Sam Okafor", "colleague");
-
-  it("renders its people from GET /api/people", async () => {
-    const { fetchSpy } = renderComposer(
-      {},
-      { settings: { enableImpersonation: true }, people: [GUARDIAN, RAY, SAM] },
-    );
-
-    await userEvent.click(await screen.findByRole("button", { name: "Impersonation" }));
-
-    expect(await screen.findByText("Ray Oster")).toBeTruthy();
-    expect(screen.getByText("Sam Okafor")).toBeTruthy();
-    await waitFor(() =>
-      expect(fetchSpy.mock.calls.map(([input]) => String(input))).toContain("/api/people"),
-    );
-  });
-
-  it("excludes the guardian", async () => {
-    renderComposer({}, { settings: { enableImpersonation: true }, people: [GUARDIAN, RAY] });
-
-    await userEvent.click(await screen.findByRole("button", { name: "Impersonation" }));
-
-    await screen.findByText("Ray Oster");
-    expect(screen.queryByText("Mock Guardian")).toBeNull();
-  });
-
-  it("offers nobody when the listing holds only the guardian", async () => {
-    renderComposer({}, { settings: { enableImpersonation: true }, people: [GUARDIAN] });
-
-    await userEvent.click(await screen.findByRole("button", { name: "Impersonation" }));
-
-    expect(await screen.findByText("No other users available.")).toBeTruthy();
   });
 });
 
@@ -382,11 +341,8 @@ describe("composer attachment uploads", () => {
       return sendPending;
     });
     const composerRef = createRef<ChatComposerHandle>();
-    const { container } = renderComposer(
-      { onSend, showProjectSelector: true },
-      { composerRef, settings: { enableImpersonation: true } },
-    );
-    await screen.findByRole("button", { name: "Impersonation" });
+    const { container } = renderComposer({ onSend, showProjectSelector: true }, { composerRef });
+    await screen.findByRole("button", { name: "Project" });
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
     if (!fileInput) throw new Error("file input not found");
     const first = new File([new Uint8Array(25)], "first.txt", { type: "text/plain" });
@@ -404,9 +360,6 @@ describe("composer attachment uploads", () => {
     expect((screen.getByRole("button", { name: "Project" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
-    expect(
-      (screen.getByRole("button", { name: "Impersonation" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
     // The lock is immediate; the progress bar is not — it waits out the delay
     // so short uploads stay silent.
     if (!controls) throw new Error("send controls not captured");
@@ -905,7 +858,6 @@ describe("New chat draft", () => {
     projectPath: "default",
     agentMention: null,
     skill: null,
-    personaId: "",
   };
   const draft: NewChatDraft = {
     ...empty,
@@ -913,7 +865,6 @@ describe("New chat draft", () => {
     projectPath: "research",
     agentMention: { appId: "app", agentName: "app/agent", appLabel: "App" },
     skill: { name: "skill" },
-    personaId: "person",
   };
   const input = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 
@@ -930,33 +881,12 @@ describe("New chat draft", () => {
     expect(input().value).toBe(draft.text);
     expect(input().selectionStart).toBe(draft.text.length);
     fireEvent.input(input(), { target: { value: "edited before settings" } });
-    await act(async () => resolveSettings({ enableImpersonation: true }));
+    await act(async () => resolveSettings({}));
     expect(loadNewChatDraft()).toEqual({ ...draft, text: "edited before settings" });
     first.unmount();
-    renderComposer({ persistNewChatDraft: true }, { settings: { enableImpersonation: true } });
+    renderComposer({ persistNewChatDraft: true });
     expect(input().value).toBe("edited before settings");
     expect(loadNewChatDraft()).toEqual({ ...draft, text: "edited before settings" });
-  });
-
-  it.each([
-    "send",
-    "submit",
-  ])("includes the restored persona before settings resolve (%s)", async (method) => {
-    saveNewChatDraft(draft);
-    const composerRef = createRef<ChatComposerHandle>();
-    const onSend = rs.fn().mockResolvedValue(undefined);
-    renderComposer(
-      { persistNewChatDraft: true, onSend },
-      {
-        composerRef,
-        settingsPromise: new Promise<Record<string, unknown>>(() => {}),
-      },
-    );
-    expect(composerRef.current?.getMetadataSnapshot().personaId).toBe(draft.personaId);
-    if (method === "send") fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    else act(() => composerRef.current?.submit("Quick entry"));
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0].personaId).toBe(draft.personaId);
   });
 
   it("restores a draft device folder and sends it with the first turn", async () => {
@@ -1045,10 +975,7 @@ describe("New chat draft", () => {
 
   it("does not save an old composer's edits after another tab changes auth", () => {
     saveNewChatDraft(draft);
-    const first = renderComposer(
-      { persistNewChatDraft: true },
-      { settings: { enableImpersonation: true } },
-    );
+    const first = renderComposer({ persistNewChatDraft: true });
     expect(input().value).toBe(draft.text);
     localStorage.setItem("rome:auth-epoch", "other-tab-logout");
     fireEvent.input(input(), { target: { value: "edited old user's text" } });
@@ -1091,10 +1018,7 @@ describe("New chat draft", () => {
 
   it("clears text and context storage at send start", () => {
     saveNewChatDraft(draft);
-    renderComposer(
-      { persistNewChatDraft: true, onSend: () => new Promise<void>(() => {}) },
-      { settings: { enableImpersonation: true } },
-    );
+    renderComposer({ persistNewChatDraft: true, onSend: () => new Promise<void>(() => {}) });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(input().value).toBe("");
     expect(loadNewChatDraft()).toBeNull();
@@ -1109,10 +1033,7 @@ describe("New chat draft", () => {
       if (created) controls.onSessionCreated?.();
       return Promise.reject(new Error(created ? "postTurn failed" : "createSession failed"));
     });
-    renderComposer(
-      { persistNewChatDraft: true, onSend },
-      { settings: { enableImpersonation: true } },
-    );
+    renderComposer({ persistNewChatDraft: true, onSend });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(input().value).toBe(draft.text));
     expect(loadNewChatDraft()).toEqual(created ? null : draft);
@@ -1130,7 +1051,7 @@ describe("New chat draft", () => {
             rejectSend = reject;
           }),
       },
-      { composerRef, settings: { enableImpersonation: true } },
+      { composerRef },
     );
     act(() => composerRef.current?.addFiles([new File(["fixture"], "notes.txt")]));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1142,7 +1063,7 @@ describe("New chat draft", () => {
     expect(input().value).toBe(draft.text);
     expect(input().disabled).toBe(false);
     first.unmount();
-    renderComposer({ persistNewChatDraft: true }, { settings: { enableImpersonation: true } });
+    renderComposer({ persistNewChatDraft: true });
     expect(input().value).toBe(draft.text);
     expect(screen.queryByText("notes.txt")).toBeNull();
   });
@@ -1175,33 +1096,6 @@ describe("New chat draft", () => {
     expect(loadNewChatDraft()?.text ?? null).toBe(unmounted ? "newer draft" : null);
   });
 
-  it("restores a failed create despite a context-only record from late settings", async () => {
-    saveNewChatDraft(draft);
-    let resolveSettings!: (settings: Record<string, unknown>) => void;
-    const settingsPromise = new Promise<Record<string, unknown>>((resolve) => {
-      resolveSettings = resolve;
-    });
-    let rejectCreate!: (error: Error) => void;
-    renderComposer(
-      {
-        persistNewChatDraft: true,
-        onSend: () =>
-          new Promise<void>((_resolve, reject) => {
-            rejectCreate = reject;
-          }),
-      },
-      { settingsPromise },
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(input().value).toBe("");
-    expect(loadNewChatDraft()).toBeNull();
-    await act(async () => resolveSettings({ enableImpersonation: false }));
-    await waitFor(() => expect(loadNewChatDraft()).toMatchObject({ text: "", personaId: "" }));
-    await act(async () => rejectCreate(new Error("create failed")));
-    expect(input().value).toBe(draft.text);
-    expect(loadNewChatDraft()).toMatchObject({ text: draft.text, personaId: "" });
-  });
-
   it("does not replace a newer draft on failure", async () => {
     let reject!: (error: Error) => void;
     renderComposer({
@@ -1219,7 +1113,7 @@ describe("New chat draft", () => {
     expect(loadNewChatDraft()?.text).toBe("newer");
   });
 
-  it("restores an existing-session send over newer text as on main", async () => {
+  it("keeps newer text when an existing-session send fails", async () => {
     let rejectSend!: (error: Error) => void;
     renderComposer({
       persistNewChatDraft: false,
@@ -1232,6 +1126,21 @@ describe("New chat draft", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.input(input(), { target: { value: "newer text" } });
     await act(async () => rejectSend(new Error("post failed")));
+    expect(input().value).toBe("newer text");
+  });
+
+  it("restores a failed existing-session send when no newer text replaced it", async () => {
+    let rejectSend!: (error: Error) => void;
+    renderComposer({
+      persistNewChatDraft: false,
+      onSend: () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    });
+    fireEvent.input(input(), { target: { value: "failed message" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await act(async () => rejectSend(new Error("post failed")));
     expect(input().value).toBe("failed message");
   });
 
@@ -1243,13 +1152,6 @@ describe("New chat draft", () => {
     expect(loadNewChatDraft()).toEqual(draft);
   });
 
-  it("drops a restored persona only when settings confirm impersonation is disabled", async () => {
-    saveNewChatDraft(draft);
-    renderComposer({ persistNewChatDraft: true }, { settings: { enableImpersonation: false } });
-    await waitFor(() => expect(loadNewChatDraft()?.personaId).toBe(""));
-    expect(loadNewChatDraft()?.text).toBe(draft.text);
-  });
-
   it("keeps an unrelated draft and selected skill/uploads when Rome News submits its own prompt", async () => {
     saveNewChatDraft(draft);
     const composerRef = createRef<ChatComposerHandle>();
@@ -1257,10 +1159,7 @@ describe("New chat draft", () => {
       controls.onSessionCreated?.();
       return Promise.resolve();
     });
-    renderComposer(
-      { persistNewChatDraft: true, onSend },
-      { composerRef, settings: { enableImpersonation: true } },
-    );
+    renderComposer({ persistNewChatDraft: true, onSend }, { composerRef });
     const file = new File(["fixture"], "notes.txt");
     act(() => composerRef.current?.addFiles([file]));
     await act(async () => composerRef.current?.submit("News prompt"));
@@ -1285,7 +1184,7 @@ describe("composer model picker in an open chat", () => {
       {
         onSend,
         showModelSelector: true,
-        chatModelSelection: { value: "gpt-6-luna", onChange },
+        chatModelSelection: { value: "openai/gpt-6-luna", onChange },
       },
       { settings: { enableModelSelector: true, webchatLargeModel: "claude-opus-5-5" } },
     );
@@ -1295,7 +1194,7 @@ describe("composer model picker in an open chat", () => {
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name: /Opus 5\.5/ }));
 
-    expect(onChange).toHaveBeenCalledWith("claude-opus-5-5");
+    expect(onChange).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
     // The chat stores its pick; the default for new chats is left alone.
     expect(fetchSpy.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(
       false,
@@ -1321,7 +1220,7 @@ describe("composer model picker in an open chat", () => {
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: "hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
-    expect(onSend.mock.calls[0][0].largeModelSelection).toBe("claude-opus-5-5");
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
   });
 });
 

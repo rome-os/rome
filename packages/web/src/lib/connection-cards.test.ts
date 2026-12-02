@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@rstest/core";
-import { buildConnectionCards, isConnectedCard } from "@/lib/connection-cards";
+import {
+  buildConnectionCards,
+  connectionAccountType,
+  isConnectedCard,
+} from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { stateOfGrants } from "@/test/connection-state";
@@ -76,13 +80,13 @@ describe("buildConnectionCards — runtime degradation", () => {
   it("projects an unlocked capability degradation onto its connection card", () => {
     const cards = buildConnectionCards([
       conn({
-        connectionKind: "wechat",
-        grants: { account: "authorized" },
+        connectionKind: "linkedin",
+        grants: { session: "authorized" },
         capabilities: {
           chat: {
             state: "unlocked",
             degradation: {
-              reason: "WeChat reported a stale session.",
+              reason: "LinkedIn reported a stale session.",
               retryAt: "2026-07-20T12:00:00.000Z",
             },
           },
@@ -93,7 +97,7 @@ describe("buildConnectionCards — runtime degradation", () => {
     ]);
 
     expect(cards[0].degradation).toEqual({
-      reason: "WeChat reported a stale session.",
+      reason: "LinkedIn reported a stale session.",
       retryAt: "2026-07-20T12:00:00.000Z",
     });
     expect(cards[0].slots[0].state).toBe("working");
@@ -244,32 +248,31 @@ describe("buildConnectionCards — Composio card", () => {
 
     const loggedIn = buildConnectionCards([], composio({ loggedIn: true }));
     expect(loggedIn[0].slots[0].state).toBe("working");
+    expect(loggedIn[0].slots[0].accountType).toBeUndefined();
   });
 });
 
 describe("buildConnectionCards — ordering", () => {
   it("sorts known services into the fixed order regardless of input order", () => {
     const cards = buildConnectionCards([
-      conn({ connectionKind: "slack" }),
+      conn({ connectionKind: "shopify" }),
       conn({ connectionKind: "google" }),
       conn({ connectionKind: "github" }),
       conn({ connectionKind: "email" }),
       conn({ connectionKind: "discord" }),
       conn({ connectionKind: "feishu" }),
-      conn({ connectionKind: "wechat" }),
       conn({ connectionKind: "whatsapp" }),
       conn({ connectionKind: "telegram" }),
     ]);
     expect(cards.map((c) => c.service)).toEqual([
       "telegram",
       "whatsapp",
-      "wechat",
       "discord",
       "email",
       "feishu",
       "github",
       "google",
-      "slack",
+      "shopify",
     ]);
   });
 
@@ -277,20 +280,60 @@ describe("buildConnectionCards — ordering", () => {
     const cards = buildConnectionCards(
       [
         conn({ connectionKind: "zulip" }),
-        conn({ connectionKind: "slack" }),
+        conn({ connectionKind: "shopify" }),
         conn({ connectionKind: "acme" }),
         conn({ connectionKind: "telegram" }),
       ],
       composio(),
     );
-    expect(cards.map((c) => c.service)).toEqual(["telegram", "slack", "acme", "zulip", "composio"]);
+    expect(cards.map((c) => c.service)).toEqual([
+      "telegram",
+      "shopify",
+      "acme",
+      "zulip",
+      "composio",
+    ]);
   });
 });
 
 describe("buildConnectionCards — slot mapping", () => {
+  it.each([
+    ["telegram", "bot", "bot", "bot"],
+    ["discord", "bot", "bot", "bot"],
+    ["feishu", "app", "bot", "bot"],
+    ["discord_app", "bot", "officialApp", "bot"],
+    ["slack_app", "bot", "officialApp", "bot"],
+    ["telegram_user", "session", "personal", "session"],
+    ["whatsapp", "session", "personal", "bot"],
+    ["linkedin", "session", "personal", "bot"],
+    ["github", "user", "personal", "user"],
+    ["google", "user", "personal", "user"],
+    ["microsoft", "user", "personal", "user"],
+    ["email", "inbox", "agentInbox", "bot"],
+    ["shopify", "store", "store", "user"],
+    ["agents", "cloud", "agent", "bot"],
+  ])("classifies %s.%s as %s and keeps the %s copy slot", (connectionKind, grant, accountType, key) => {
+    expect(connectionAccountType(connectionKind, grant)).toBe(accountType);
+    const [card] = buildConnectionCards([
+      conn({ connectionKind, grants: { [grant]: "authorized" } }),
+    ]);
+    expect(card.slots[0]).toMatchObject({ grant, accountType, key });
+  });
+
+  it("leaves empty and unknown grants unclassified", () => {
+    expect(connectionAccountType("composio", null)).toBeUndefined();
+    expect(connectionAccountType("composio", "")).toBeUndefined();
+    expect(connectionAccountType("unknown", "bot")).toBeUndefined();
+    expect(connectionAccountType("feishu", "bot")).toBeUndefined();
+    const [card] = buildConnectionCards([
+      conn({ connectionKind: "github", grants: { future: "authorized" } }),
+    ]);
+    expect(card.slots[0].accountType).toBeUndefined();
+    expect(card.slots[0].key).toBe("user");
+  });
+
   it("maps each channel's Talk grant onto the bot slot whatever the grant is named", () => {
     const cards = buildConnectionCards([
-      conn({ connectionKind: "wechat", grants: { account: "authorized" } }),
       conn({ connectionKind: "whatsapp", grants: { session: "unauthorized" } }),
       conn({ connectionKind: "email", grants: { inbox: "authorized" } }),
     ]);
@@ -299,16 +342,16 @@ describe("buildConnectionCards — slot mapping", () => {
       expect(card.slots[0].key, `${card.service} grant should render as bot`).toBe("bot");
     }
     // The revoke target stays the registry grant name, not the slot key.
-    expect(cards.find((c) => c.service === "wechat")?.slots[0].grant).toBe("account");
+    expect(cards.find((c) => c.service === "whatsapp")?.slots[0].grant).toBe("session");
   });
 
-  it("maps OAuth grants onto the user slot, Slack's workspace grant included", () => {
+  it("maps OAuth grants onto the user slot, Shopify's store grant included", () => {
     const cards = buildConnectionCards([
-      conn({ connectionKind: "slack", grants: { workspace: "authorized" } }),
+      conn({ connectionKind: "shopify", grants: { store: "authorized" } }),
       conn({ connectionKind: "github", grants: { user: "authorized" } }),
     ]);
-    const slack = cards.find((c) => c.service === "slack");
-    expect(slack?.slots[0]).toMatchObject({ key: "user", grant: "workspace" });
+    const shopify = cards.find((c) => c.service === "shopify");
+    expect(shopify?.slots[0]).toMatchObject({ key: "user", grant: "store" });
     expect(cards.find((c) => c.service === "github")?.slots[0].key).toBe("user");
   });
 
@@ -327,9 +370,9 @@ describe("buildConnectionCards — slot mapping", () => {
         display: { user: display({ handle: "ada", email: "ada@example.com" }) },
       }),
       conn({
-        connectionKind: "slack",
-        grants: { workspace: "authorized" },
-        display: { workspace: display({ email: "ada@example.com" }) },
+        connectionKind: "shopify",
+        grants: { store: "authorized" },
+        display: { store: display({ email: "ada@example.com" }) },
       }),
       conn({ connectionKind: "telegram", grants: { bot: "unauthorized" }, display: {} }),
     ]);
@@ -337,7 +380,7 @@ describe("buildConnectionCards — slot mapping", () => {
       cards.find((c) => c.service === service)?.slots[0].identity;
     expect(identityOf("github")).toBe("Ada");
     expect(identityOf("google")).toBe("ada");
-    expect(identityOf("slack")).toBe("ada@example.com");
+    expect(identityOf("shopify")).toBe("ada@example.com");
     expect(identityOf("telegram")).toBeNull();
   });
 
@@ -354,11 +397,11 @@ describe("buildConnectionCards — slot mapping", () => {
 });
 
 describe("buildConnectionCards — kind and labels", () => {
-  it("assigns oauth kind to github/google/slack and channel kind to the talk channels", () => {
+  it("assigns oauth kind to github/google/shopify and channel kind to the talk channels", () => {
     const cards = buildConnectionCards([
       conn({ connectionKind: "github" }),
       conn({ connectionKind: "google" }),
-      conn({ connectionKind: "slack" }),
+      conn({ connectionKind: "shopify" }),
       conn({ connectionKind: "telegram" }),
       conn({ connectionKind: "whatsapp" }),
       conn({ connectionKind: "email" }),
@@ -366,7 +409,7 @@ describe("buildConnectionCards — kind and labels", () => {
     const kindOf = (service: string) => cards.find((c) => c.service === service)?.kind;
     expect(kindOf("github")).toBe("oauth");
     expect(kindOf("google")).toBe("oauth");
-    expect(kindOf("slack")).toBe("oauth");
+    expect(kindOf("shopify")).toBe("oauth");
     expect(kindOf("telegram")).toBe("channel");
     expect(kindOf("whatsapp")).toBe("channel");
     expect(kindOf("email")).toBe("channel");
@@ -375,12 +418,12 @@ describe("buildConnectionCards — kind and labels", () => {
   it("uses brand labels for known services and capitalizes unknown ones", () => {
     const cards = buildConnectionCards([
       conn({ connectionKind: "github" }),
-      conn({ connectionKind: "wechat" }),
+      conn({ connectionKind: "whatsapp" }),
       conn({ connectionKind: "zulip" }),
     ]);
     const labelOf = (service: string) => cards.find((c) => c.service === service)?.label;
     expect(labelOf("github")).toBe("GitHub");
-    expect(labelOf("wechat")).toBe("WeChat");
+    expect(labelOf("whatsapp")).toBe("WhatsApp");
     expect(labelOf("zulip")).toBe("Zulip");
   });
 
@@ -499,7 +542,8 @@ describe("buildConnectionCards — several accounts per service", () => {
       conn({ connectionKind: "discord", id: null, channel: null, grants: { bot: "unauthorized" } }),
     ]);
     expect(cards[0].route).toBe("discord");
-    expect(cards[0].label).toBe("Discord");
+    // The bot the guardian makes; Rome's own Discord bot is "Discord".
+    expect(cards[0].label).toBe("Discord bot");
   });
 
   it("renders as before when the server omits the account fields", () => {
@@ -515,10 +559,13 @@ describe("Connected cards", () => {
   it("counts working and broken connections as connected, and placeholders as not", () => {
     const cards = buildConnectionCards([
       conn({ connectionKind: "github", grants: { user: "authorized" } }),
-      conn({ connectionKind: "slack", grants: { workspace: "degraded" } }),
+      conn({ connectionKind: "shopify", grants: { store: "degraded" } }),
       conn({ connectionKind: "google", id: null, grants: { user: "unauthorized" } }),
     ]);
-    expect(cards.filter(isConnectedCard).map((card) => card.service)).toEqual(["github", "slack"]);
+    expect(cards.filter(isConnectedCard).map((card) => card.service)).toEqual([
+      "github",
+      "shopify",
+    ]);
   });
 
   it("counts a Telegram card with only its personal account as connected", () => {

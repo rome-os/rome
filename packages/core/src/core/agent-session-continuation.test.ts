@@ -32,7 +32,14 @@ import {
   type ModelSessionParams,
   type ProviderId,
 } from "./agent-runner.js";
-import { createSessions, type AgentSession, type Sessions } from "../agent/index.js";
+import {
+  createSessions,
+  type AgentSession,
+  type ModelResolver,
+  type RenewalHandoffs,
+  type Sessions,
+} from "../agent/index.js";
+import { createRenewalHandoffs } from "./renewal-handoffs.js";
 import type { ModelSelectionId } from "../agent/index.js";
 import { createModelResolver } from "../agent/index.js";
 import { createTestSystemPrompts } from "../test/system-prompts.js";
@@ -59,6 +66,8 @@ function createProvider(id: ProviderId) {
   const opened: ModelSessionParams[] = [];
   /** How many of the next turns fail before reaching the thread. */
   const failing = { next: 0 };
+  /** How many of the next turns answer only after `ms`. */
+  const stalling = { next: 0, ms: 1_000 };
   /** Claude names a new thread only after its first assistant message. */
   const naming = { atOpen: true };
   /** A completed turn can leave no position to branch at. */
@@ -69,6 +78,10 @@ function createProvider(id: ProviderId) {
       id,
       async function* (input): AsyncIterable<AgentEvent | ModelSessionEvent> {
         calls.push(input);
+        if (stalling.next > 0) {
+          stalling.next -= 1;
+          await new Promise((resolve) => setTimeout(resolve, stalling.ms));
+        }
         if (failing.next > 0) {
           failing.next -= 1;
           yield { type: "error", error: "quota exhausted" };
@@ -101,7 +114,7 @@ function createProvider(id: ProviderId) {
     builtinTools: new Set<string>(),
     openSession,
   };
-  return { provider, openSession, calls, opened, failing, naming, positions };
+  return { provider, openSession, calls, opened, failing, stalling, naming, positions };
 }
 
 function healthyState() {
@@ -132,7 +145,15 @@ describe("continuation notice through Sessions", () => {
     rs.setSystemTime(new Date(now));
   }
 
-  function createManager(): Sessions {
+  function createManager(
+    options: {
+      state?: ReturnType<typeof healthyState>;
+      handoffs?: (resolver: ModelResolver) => RenewalHandoffs;
+      /** Codex runs on the Rome credits login, with ChatGPT the default. */
+      creditsLogin?: boolean;
+      onRomeCredits?: () => boolean;
+    } = {},
+  ): Sessions {
     const actionRegistry = new ActionRegistryImpl();
     actionRegistry.register({
       config: {
@@ -144,18 +165,24 @@ describe("continuation notice through Sessions", () => {
     } as never);
     const systemPrompts = createTestSystemPrompts();
     rs.spyOn(systemPrompts, "build").mockReturnValue("Continuation test prompt");
-    const state = healthyState();
+    const state = options.state ?? healthyState();
+    const modelResolver = createModelResolver({
+      providers: [openai.provider, anthropic.provider],
+      accounts: fakeAccounts(() => state),
+      codexLogins: loginsOn(options.creditsLogin === true),
+      ...(options.creditsLogin
+        ? { defaults: { ready: async () => {}, current: () => "openai" as const } }
+        : {}),
+    });
     const manager = createSessions(
       {
+        ...(options.handoffs ? { handoffs: options.handoffs(modelResolver) } : {}),
+        ...(options.onRomeCredits ? { onRomeCredits: options.onRomeCredits } : {}),
         agentLoader: loader,
         sessionRepository,
         sessionSettings: new ChatSessionSettings({ webchatRepo: webchatRepo }),
         systemPrompts,
-        modelResolver: createModelResolver({
-          providers: [openai.provider, anthropic.provider],
-          accounts: fakeAccounts(() => state),
-          codexLogins: loginsOn(false),
-        }),
+        modelResolver,
         networkMcpServers: () => ({}),
         skillCatalog: new SkillLoader(artifactIdentity),
         turnLifecycle: new TurnListeners(new AppTurnHooks()),
@@ -249,14 +276,14 @@ describe("continuation notice through Sessions", () => {
 
   it("moves an open chat to another provider and tells the new thread to read the earlier chat, once", async () => {
     const manager = createManager();
-    const session = await acquire(manager, "claude-sonnet");
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "Should I get a pet? A cat, but I worry about allergies.");
     await chatTurn(session, "My locker code is 4417.");
     expect(continuationOf(anthropic.calls[1]?.prompt)).toBeNull();
 
     // The guardian picks a Codex model in the open chat: the same live session
     // takes it from its next turn.
-    expect(await acquire(manager, "gpt-6-luna")).toBe(session);
+    expect(await acquire(manager, "openai/gpt-6-luna")).toBe(session);
     await chatTurn(session, "Which animal was it, and what was my worry?");
 
     expect(openai.calls.map((call) => call.model)).toEqual(["gpt-6-luna"]);
@@ -279,12 +306,141 @@ describe("continuation notice through Sessions", () => {
     });
   });
 
+  /** Rome's handoff side over this chat's stored messages. */
+  const handoffsOver =
+    (executedActions?: string, timeoutMs = 5_000) =>
+    (modelResolver: ModelResolver): RenewalHandoffs => {
+      const handoffs = createRenewalHandoffs({
+        timeoutMs,
+        fallbackTimeoutMs: 5_000,
+        modelResolver,
+        page: async (chatId, limit, before) => {
+          const page = await webchatRepo.getMessagesPage(chatId, {
+            limit,
+            before: before as never,
+          });
+          return { rows: page.rows, next: page.nextCursor };
+        },
+        openTasks: async () => null,
+      });
+      return executedActions === undefined
+        ? handoffs
+        : { ...handoffs, executedActions: async () => executedActions };
+    };
+
+  it("has the old model write a handoff when the default moves off a provider that still runs", async () => {
+    const manager = createManager({ handoffs: handoffsOver("- send_email(to: a@b.c)") });
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
+    await chatTurn(session, "My locker code is 4417.");
+    await acquire(manager, "openai/gpt-6-luna");
+    await chatTurn(session, "What is my locker code?");
+
+    // One private turn on the old thread, on the old model, asked for the note.
+    const asked = anthropic.calls.at(-1);
+    expect(asked?.prompt).toContain("<handoff_request>");
+    expect(anthropic.opened.at(-1)?.thread).toEqual({
+      kind: "resume",
+      modelThreadId: "anthropic-thread-1",
+    });
+    const prompt = openai.calls[0]?.prompt ?? "";
+    expect(prompt).toContain("<handoff>\ndone\n</handoff>");
+    expect(prompt).toContain("My locker code is 4417.");
+    expect(prompt).not.toContain("<executed_actions>");
+  });
+
+  it("carries what the latest turns did when the old provider cannot run any more", async () => {
+    const state = healthyState();
+    const manager = createManager({
+      state,
+      handoffs: handoffsOver("- send_email(to: a@b.c, subject: Rent)"),
+    });
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
+    await chatTurn(session, "Email the landlord about rent.");
+    const anthropicCalls = anthropic.calls.length;
+    state.anthropic = reportOf("usage_limit_reached");
+    await acquire(manager, "openai/gpt-6-luna");
+    await chatTurn(session, "Did that go out?");
+
+    expect(anthropic.calls).toHaveLength(anthropicCalls);
+    const prompt = openai.calls[0]?.prompt ?? "";
+    expect(prompt).toContain("<executed_actions>\n- send_email(to: a@b.c, subject: Rent)");
+    expect(prompt).toContain("Email the landlord about rent.");
+    expect(prompt).not.toContain("<handoff>");
+  });
+
+  it("spends Rome credits only while every chat runs on them, whoever opens the session", async () => {
+    const onCredits = { instance: false };
+    const manager = createManager({
+      state: { openai: reportOf("unauthorized"), anthropic: reportOf("unauthorized") },
+      creditsLogin: true,
+      onRomeCredits: () => onCredits.instance,
+    });
+    // ChatGPT is the default and logged out: the open refuses rather than spend credits.
+    await expect(acquire(manager, "openai/gpt-6-luna")).rejects.toThrow(
+      /not signed in|unavailable/i,
+    );
+    // Credits made the instance's choice, the same open runs, with no flag from the opener.
+    onCredits.instance = true;
+    const session = await acquire(manager, "openai/gpt-6-luna");
+    await chatTurn(session, "Hello on credits.");
+    expect(openai.calls.at(-1)?.prompt).toContain("Hello on credits.");
+  });
+
+  it("carries what the latest turns did when the old model's handoff fails", async () => {
+    const manager = createManager({
+      handoffs: (resolver) => ({
+        ...handoffsOver("- send_email(to: a@b.c, subject: Rent)")(resolver),
+        fallback: async () => {
+          throw new Error("The fallback handoff timed out");
+        },
+      }),
+    });
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
+    await chatTurn(session, "Email the landlord about rent.");
+    // The old provider still runs, but its private handoff turn fails.
+    anthropic.failing.next = 1;
+    await acquire(manager, "openai/gpt-6-luna");
+    await chatTurn(session, "Did that go out?");
+
+    const prompt = openai.calls[0]?.prompt ?? "";
+    expect(anthropic.calls.at(-1)?.prompt).toContain("<handoff_request>");
+    expect(prompt).toContain("<executed_actions>\n- send_email(to: a@b.c, subject: Rent)");
+    expect(prompt).toContain("Email the landlord about rent.");
+    expect(prompt).not.toContain("<handoff>");
+  });
+
+  it("moves on without the note when the old model does not write it in time", async () => {
+    const manager = createManager({
+      handoffs: (resolver) => ({
+        ...handoffsOver("- send_email(to: a@b.c, subject: Rent)", 50)(resolver),
+        fallback: async () => null,
+      }),
+    });
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
+    await chatTurn(session, "Email the landlord about rent.");
+    // The old provider runs, but its handoff turn answers long after the deadline.
+    anthropic.stalling.next = 1;
+    anthropic.stalling.ms = 2_000;
+    await acquire(manager, "openai/gpt-6-luna");
+    // Date is faked here: the wall clock tells whether the switch waited.
+    const started = performance.now();
+    await chatTurn(session, "Did that go out?");
+
+    expect(performance.now() - started).toBeLessThan(1_500);
+    expect(anthropic.calls.at(-1)?.prompt).toContain("<handoff_request>");
+    const prompt = openai.calls[0]?.prompt ?? "";
+    // What the turns did, and the chat itself, stand in for the note.
+    expect(prompt).not.toContain("<handoff>");
+    expect(prompt).toContain("<executed_actions>\n- send_email(to: a@b.c, subject: Rent)");
+    expect(prompt).toContain("Email the landlord about rent.");
+  });
+
   it("has no position to branch at until a turn runs on the new provider's thread", async () => {
     const manager = createManager();
-    const session = await acquire(manager, "claude-sonnet");
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
     openai.naming.atOpen = false;
-    await acquire(manager, "gpt-6-luna");
+    await acquire(manager, "openai/gpt-6-luna");
 
     const events: AgentEvent[] = [];
     for await (const event of session.fork!({ prompt: "side question" })) {
@@ -304,7 +460,7 @@ describe("continuation notice through Sessions", () => {
     ["left no position", () => (anthropic.positions.reported = false)],
   ])("never branches at an earlier turn when the latest one %s", async (_label, arrange) => {
     const manager = createManager();
-    const session = await acquire(manager, "claude-sonnet");
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
     arrange();
     await chatTurn(session, "second");
@@ -324,9 +480,9 @@ describe("continuation notice through Sessions", () => {
 
   it("keeps the notice due until a turn on the new thread returns a result", async () => {
     const manager = createManager();
-    const session = await acquire(manager, "claude-sonnet");
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
-    await acquire(manager, "gpt-6-luna");
+    await acquire(manager, "openai/gpt-6-luna");
     openai.failing.next = 1;
     await chatTurn(session, "where were we?");
     await chatTurn(session, "where were we?");
@@ -340,9 +496,9 @@ describe("continuation notice through Sessions", () => {
 
   it("continues the same provider's thread on another model without a notice", async () => {
     const manager = createManager();
-    const session = await acquire(manager, "claude-sonnet");
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
-    await acquire(manager, "claude-opus-5-5");
+    await acquire(manager, "anthropic/claude-opus-5-5[1m]");
     await chatTurn(session, "second");
 
     expect(anthropic.calls.map((call) => call.model)).toEqual([
@@ -361,11 +517,11 @@ describe("continuation notice through Sessions", () => {
 
   it("tells the new thread about the earlier chat when a cold open lands on another provider", async () => {
     const first = createManager();
-    const session = await acquire(first, "claude-sonnet");
+    const session = await acquire(first, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
     await first.shutdown();
 
-    const resumed = await acquire(createManager(), "gpt-6-luna");
+    const resumed = await acquire(createManager(), "openai/gpt-6-luna");
     expect(resumed.sessionId).toBe(session.sessionId);
     await chatTurn(resumed, "second");
     const notice = continuationOf(openai.calls[0]?.prompt);
@@ -375,11 +531,11 @@ describe("continuation notice through Sessions", () => {
 
   it("resumes its own thread on a cold open without a notice", async () => {
     const first = createManager();
-    const session = await acquire(first, "claude-sonnet");
+    const session = await acquire(first, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
     await first.shutdown();
 
-    const resumed = await acquire(createManager(), "claude-sonnet");
+    const resumed = await acquire(createManager(), "anthropic/claude-sonnet-5-5");
     await chatTurn(resumed, "second");
     expect(anthropic.opened[1]?.thread).toEqual({
       kind: "resume",
@@ -391,29 +547,43 @@ describe("continuation notice through Sessions", () => {
 
   it("starts a new generation (a reset) without a notice", async () => {
     const first = createManager();
-    const session = await acquire(first, "claude-sonnet");
+    const session = await acquire(first, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
     await first.shutdown();
 
     const retired = (await sessionRepository.current(key.channelThreadKey, `core:${AGENT}`))!;
     await sessionRepository.replace(retired, retired.replace());
-    await chatTurn(await acquire(createManager(), "gpt-6-luna"), "after reset");
+    await chatTurn(await acquire(createManager(), "openai/gpt-6-luna"), "after reset");
     expect(continuationOf(openai.calls[0]?.prompt)).toBeNull();
   });
 
   it("does not repeat the notice when the first chat turn has no earlier thread", async () => {
-    const session = await acquire(createManager(), "claude-sonnet");
+    const session = await acquire(createManager(), "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
     expect(continuationOf(anthropic.calls[0]?.prompt)).toBeNull();
   });
 
   it.each([
-    [true, "claude-opus-5-5", "gpt-6-1-sol", "anthropic", "openai", "concierge"],
-    [true, "gpt-6-1-sol", "claude-opus-5-5", "openai", "anthropic", "concierge"],
+    [
+      true,
+      "anthropic/claude-opus-5-5[1m]",
+      "openai/gpt-6.1-sol",
+      "anthropic",
+      "openai",
+      "concierge",
+    ],
+    [
+      true,
+      "openai/gpt-6.1-sol",
+      "anthropic/claude-opus-5-5[1m]",
+      "openai",
+      "anthropic",
+      "concierge",
+    ],
     // A topic chat is a Concierge chat like the main one.
-    [true, "claude-opus-5-5", "gpt-6-1-sol", "anthropic", "openai", "topic-1"],
-    [false, "claude-sonnet", "gpt-6-luna", "anthropic", "openai", CHAT],
-    [false, "gpt-6-luna", "claude-sonnet", "openai", "anthropic", CHAT],
+    [true, "anthropic/claude-opus-5-5[1m]", "openai/gpt-6.1-sol", "anthropic", "openai", "topic-1"],
+    [false, "anthropic/claude-sonnet-5-5", "openai/gpt-6-luna", "anthropic", "openai", CHAT],
+    [false, "openai/gpt-6-luna", "anthropic/claude-sonnet-5-5", "openai", "anthropic", CHAT],
   ] as const)("cold background resume concierge=%s %s to %s (%s to %s) in %s", async (concierge, from, to, source, target, chatId) => {
     const agentName = concierge ? "core:concierge" : AGENT;
     if (concierge) {
@@ -455,16 +625,16 @@ describe("continuation notice through Sessions", () => {
     ).events()) {
     }
     if (concierge) {
-      const raw = healthyState();
-      raw[source] = reportOf("usage_limit_reached");
-      await webchatRepo.updateSessionLargeModelSelection(chatId, from, "owner");
+      // Rome chose the model, so the chat follows the default to the other provider.
+      await webchatRepo.updateSessionLargeModelSelection(chatId, from, "auto");
       const service = new ConciergeService({
         webchatRepo,
         sessionRepository,
         agentSessionManager: manager,
-        accounts: fakeAccounts(() => raw),
+        accounts: fakeAccounts(healthyState),
+        defaults: { current: () => target },
       } as unknown as ConciergeDeps);
-      expect(await service.switchIfExhausted(chatId)).toMatchObject({ selectionId: to });
+      expect(await service.followDefault(chatId)).toEqual({ from: source, to: target });
     } else await webchatRepo.updateSessionLargeModelSelection(chatId, to, "owner");
     await manager.shutdown();
     const runner = new AgentRunner(createManager(), loader);
@@ -475,28 +645,26 @@ describe("continuation notice through Sessions", () => {
       threadContext: context,
     })) {
     }
-    const calls = (concierge ? target : source) === "openai" ? openai.calls : anthropic.calls;
+    // Both move: a model Rome chose follows the default, and an owner's pick is
+    // the chat's exact selection, which outranks the session's pin on a cold resume.
+    const calls = target === "openai" ? openai.calls : anthropic.calls;
     const prompt = calls.at(-1)?.prompt;
     expect(continuationOf(prompt)).toEqual(
-      concierge ? expect.stringContaining("system:fetch_channel_history") : null,
+      concierge ? expect.stringContaining("system:fetch_channel_history") : expect.any(String),
     );
     expect(await sessionRepository.session(session.sessionId)).toMatchObject({
-      provider: concierge ? target : source,
-      model: concierge
-        ? MODEL_SELECTIONS[to].model
-        : from === "claude-sonnet"
-          ? "claude-sonnet-5-5"
-          : from,
+      provider: target,
+      model: MODEL_SELECTIONS[to].model,
     });
   });
 
   it("clears an open chat's selection with null and keeps it with undefined", async () => {
     const manager = createManager();
-    const session = await acquire(manager, "claude-sonnet");
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
     await chatTurn(session, "first");
     await acquire(manager);
     await chatTurn(session, "second");
-    await acquire(manager, "gpt-6-luna");
+    await acquire(manager, "openai/gpt-6-luna");
     await acquire(manager, null);
     await chatTurn(session, "third");
 

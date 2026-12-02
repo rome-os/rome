@@ -1,10 +1,25 @@
+import { Hono } from "hono";
+import { DashboardAccessState } from "../../access/dashboard-access-state.js";
+import { requireEntry } from "../../access/require-entry.js";
+import {
+  runWithSessionActor,
+  type SessionActor,
+  sessionActorMiddleware,
+} from "../../access/session-actor.js";
+import { entryStep } from "../../test/entry-step.js";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
-import { COOKIE_NAME, createSession } from "../../access/auth.js";
+import {
+  COOKIE_NAME,
+  createSession,
+  createVisitorSession,
+  VISITOR_COOKIE_NAME,
+} from "../../access/auth.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { DeviceConnectionsRepository } from "../../connections/device/repository.js";
 import { deviceConnectionRoutes } from "./device-connections.js";
 
 const GUARDIAN_COOKIE = `${COOKIE_NAME}=${createSession("guardian-seat")}`;
+const ADMIN_COOKIE = `${VISITOR_COOKIE_NAME}=${createVisitorSession("ada", "ada@example.com")}`;
 const NOW = Date.parse("2026-11-14T10:20:00Z");
 
 const health = {
@@ -36,17 +51,27 @@ function report(id: string, connections: unknown[]) {
 
 describe("/device-connections routes", () => {
   let testDb: TestDb;
-  let app: ReturnType<typeof deviceConnectionRoutes>;
+  let app: Hono;
   let now = NOW;
+  let dashboardAccess: DashboardAccessState;
 
   beforeEach(() => {
     testDb = createTestDb();
     now = NOW;
-    app = deviceConnectionRoutes({
-      db: testDb.db,
-      deviceConnections: new DeviceConnectionsRepository(testDb.db),
-      now: () => now,
-    });
+    dashboardAccess = new DashboardAccessState();
+    app = new Hono()
+      .use(
+        "*",
+        sessionActorMiddleware(testDb.db),
+        requireEntry(dashboardAccess, () => false),
+      )
+      .route(
+        "/",
+        deviceConnectionRoutes({
+          deviceConnections: new DeviceConnectionsRepository(testDb.db),
+          now: () => now,
+        }),
+      );
   });
   afterEach(() => testDb.close());
 
@@ -127,13 +152,29 @@ describe("/device-connections routes", () => {
   });
 
   it("refuses a caller without the guardian's cookie session", async () => {
-    expect((await send({}, null)).status).toBe(403);
-    const loopback = deviceConnectionRoutes({
-      db: testDb.db,
-      deviceConnections: new DeviceConnectionsRepository(testDb.db),
-      guardianSession: async () => ({ userId: "guardian-seat", via: "loopback" }),
-    });
+    expect((await send({}, null)).status).toBe(401);
+    const actor: SessionActor = { kind: "guardian", userId: "guardian-seat", via: "loopback" };
+    const loopback = new Hono()
+      .use("*", (_c, next) => runWithSessionActor(actor, next), entryStep())
+      .route(
+        "/",
+        deviceConnectionRoutes({ deviceConnections: new DeviceConnectionsRepository(testDb.db) }),
+      );
     expect((await loopback.request("/device-connections")).status).toBe(403);
+  });
+
+  it("lets a dashboard admin read the guardian's devices, never report one", async () => {
+    await put(report("dev-1", [health]));
+    dashboardAccess.setCloudEmailAccess(["ada@example.com"]);
+
+    const listed = await send({}, ADMIN_COOKIE);
+    expect(listed.status).toBe(200);
+    const reported = await send(
+      { method: "PUT", body: JSON.stringify(report("dev-ada", [health])) },
+      ADMIN_COOKIE,
+    );
+    expect(reported.status).toBe(403);
+    expect((await list()).map((row) => row.id)).toEqual(["dev-1:apple_health"]);
   });
 
   it("refuses a report that is not JSON, too large, or out of shape", async () => {

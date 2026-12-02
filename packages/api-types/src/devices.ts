@@ -19,7 +19,7 @@ export const devicesStatusSchema = z.object({
       id: z.string(),
       name: z.string(),
       platform: z.string().nullable(),
-      status: z.enum(["connected", "not_connected", "unknown", "revoked"]),
+      status: z.enum(["connected", "not_connected", "unknown"]),
       /** The device's own audit log. While unavailable, the device refuses remote actions. */
       audit: z
         .object({
@@ -68,15 +68,14 @@ export type DeviceFilesErrorCode =
   | "permission_denied"
   | "unavailable";
 
-/**
- * Why renaming or removing a device failed. `revocation_pending` means the
- * device is revoked but Cloud still lists it until the Gateway confirms.
- */
-export type DeviceManageErrorCode =
-  | "device_not_found"
-  | "invalid_device_name"
-  | "revocation_pending"
-  | "unavailable";
+/** The body of a device rename (`PATCH /api/devices/:deviceId`). Rome Cloud
+ * checks the name: 1 to 80 characters, with no control characters. */
+export const deviceRenameSchema = z.object({
+  name: z.string().describe("The device's new name, 1 to 80 characters."),
+});
+
+/** Why renaming or removing a device failed. */
+export type DeviceManageErrorCode = "device_not_found" | "invalid_device_name" | "unavailable";
 
 /**
  * The folder a chat works in on a rome-node device. The name and platform are
@@ -89,3 +88,16 @@ export const deviceFolderSchema = z.object({
   path: z.string().min(1),
 });
 export type DeviceFolder = z.infer<typeof deviceFolderSchema>;
+
+/**
+ * The rules file Rome read whole from a device folder's root when the chat
+ * was created: AGENTS.md, else CLAUDE.md. The server keeps it for the agent's
+ * prompt; no API answers it.
+ */
+export interface DeviceFolderRules {
+  file: string;
+  text: string;
+}
+
+/** A chat's device folder as the server stores it. */
+export type StoredDeviceFolder = DeviceFolder & { rules?: DeviceFolderRules };

@@ -1,4 +1,4 @@
-// Connection domain events. Vocabulary: docs/domains/connections.md.
+// Connection domain events. Vocabulary: docs/design/connections.md.
 
 import type { DrizzleTx } from "../db/index.js";
 import type { GrantAccount } from "./grant.js";

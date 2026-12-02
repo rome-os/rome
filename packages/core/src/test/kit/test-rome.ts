@@ -34,7 +34,6 @@ import { ApprovalsRepository } from "../../apps/repositories/approvals.js";
 import { ExecutionJournalRepository } from "../../apps/repositories/execution-journal.js";
 import { ActionExecutionsRepository } from "../../apps/repositories/action-executions.js";
 import { SettingsRepository } from "../../db/repositories/settings.js";
-import { PeopleRepository } from "../../db/repositories/people.js";
 import { PoliciesRepository } from "../../db/repositories/policies.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { ActionEngine, type ApprovalCreatedEvent } from "../../apps/actions/engine.js";
@@ -108,7 +107,6 @@ export interface TestRomeRepos {
   executionJournal: ExecutionJournalRepository;
   actionExecutions: ActionExecutionsRepository;
   settings: SettingsRepository;
-  people: PeopleRepository;
   policies: PoliciesRepository;
 }
 
@@ -220,14 +218,12 @@ async function buildHarness(
   const db = testDb.db;
 
   const artifactIdentity = { legacyBindings: createEmptyLegacyArtifactBindings() };
-  const people = new PeopleRepository(db);
   const repos: TestRomeRepos = {
     sessions: new DrizzleSessionRepository(db),
     approvals: new ApprovalsRepository(db),
     executionJournal: new ExecutionJournalRepository(db),
     actionExecutions: new ActionExecutionsRepository(db),
     settings: new SettingsRepository(db),
-    people,
     policies: new PoliciesRepository(db),
   };
 
@@ -383,6 +379,8 @@ async function buildHarness(
           // names only the approved call is its own root, with nothing to replay.
           rootActionName: payload.actionName,
           rootArgs: payload.args,
+          rootExecutionId: randomUUID(),
+          journalSequence: 0,
           replayJournal: [],
           ...payload,
         },

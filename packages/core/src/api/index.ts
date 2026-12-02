@@ -20,12 +20,16 @@ import { attachNodeConsoleServer } from "../desktops/node-console-server.js";
 import { attachDesktopProxy } from "../desktops/desktop-proxy-server.js";
 import { attachAppWebSocket } from "./routes/app-websocket-server.js";
 import { attachVoiceInputServer, NO_VOICE_INPUT } from "../voice-input/index.js";
+import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
 import { voiceInputRoutes } from "./routes/voice-input.js";
+import { voiceConversationRoutes } from "./routes/voice-conversation.js";
+import { readSpeakingPick } from "../voice-output/speaking-settings.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { computerUseRoutes } from "./routes/computer-use.js";
-import { wechatAppRoutes } from "./routes/wechat-app.js";
 import { defaultApiCacheControl } from "./middleware/cache-control.js";
+import { requireEntry } from "../access/require-entry.js";
 import { sessionActorMiddleware } from "../access/session-actor.js";
+import { needsNoEntry } from "./ways-in.js";
 import { healthRoutes } from "./routes/health.js";
 import { aiToolsRoutes } from "./routes/ai-tools.js";
 import { actionsRoutes } from "./routes/actions.js";
@@ -35,8 +39,7 @@ import { skillsRoutes } from "./routes/skills.js";
 import { discordCliRoutes } from "./routes/discord-cli.js";
 import { chatSettingsRoutes } from "./routes/chat-settings.js";
 import { connectionsRoutes } from "./routes/connections.js";
-import { connectedAccountsRoutes } from "./routes/connected-accounts.js";
-import { setupsRoutes } from "./routes/setups.js";
+import { requestRomeCloudAccount, setupsRoutes } from "./routes/setups.js";
 import { approvalsRoutes } from "./routes/approvals.js";
 import { appApiDashboardRoutes, appApiPublicRoutes } from "./routes/app-api.js";
 import { webhookRoutes } from "./routes/webhooks.js";
@@ -44,7 +47,7 @@ import { send } from "../chats/send.js";
 import { ownPlatforms } from "../webchat/send.js";
 import { createWebchatRuntime, type WebchatRuntime } from "./routes/webchat.js";
 import { conciergeRoutes } from "./routes/concierge.js";
-import { chatTaskListRoutes, ownsConciergeChat, subscribeChatTasks } from "./routes/task-list.js";
+import { chatTaskEvents, chatTaskListRoutes } from "./routes/task-list.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { appKeysRoutes } from "./routes/app-keys.js";
 import { vaultRoutes } from "./routes/vault.js";
@@ -53,11 +56,7 @@ import { buildInfoRoutes } from "./routes/build-info.js";
 import { diagnosisRoutes } from "./routes/diagnosis.js";
 import { feedbackRoutes } from "./routes/feedback.js";
 import { systemUpgradeRoutes } from "./routes/system-upgrade.js";
-import { accountsRoutes } from "./routes/accounts.js";
-import { accountDecisionRoutes } from "./routes/account-decisions.js";
-import { peopleRoutes } from "./routes/people.js";
 import { assistantsRoutes } from "./routes/assistants.js";
-import { sentinelLogRoutes } from "./routes/sentinel-log.js";
 import { webhookInvocationsRoutes } from "./routes/webhook-invocations.js";
 import { actionExecutionsRoutes } from "./routes/action-executions.js";
 import { terminalRoutes } from "./routes/terminal.js";
@@ -76,6 +75,7 @@ import { projectsFilesRoutes } from "./routes/projects-files.js";
 import { syncRoutes } from "./routes/sync.js";
 import { publicAccessRoutes } from "./routes/public-access.js";
 import { dashboardAccessRoutes } from "./routes/dashboard-access.js";
+import { accountCodesRoutes } from "./routes/account-codes.js";
 import { desktopProxyRoutes } from "./routes/desktop-proxy.js";
 import { appAssetsRoutes } from "./routes/app-assets.js";
 import { appHomeScreenRoutes } from "./routes/app-home-screen.js";
@@ -90,12 +90,13 @@ import { sessionsRoutes } from "./routes/sessions.js";
 import { appConnectionAccessRoutes } from "./routes/app-connection-access.js";
 import { SessionQueryRepository } from "../db/repositories/session-query.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
-import { ConnectedAccountsRepository } from "../db/repositories/connected-accounts.js";
+import { agentOfKindIn } from "../concierge/on-connection.js";
 import { accountLinkOf, connectionKindOf } from "../chats/connected-accounts/account-links.js";
 import { byChannel, readAccountAgent } from "../chats/connected-accounts/account-agents.js";
 import { SessionQueryService } from "../sessions/query-service.js";
-import { canOpenChat } from "../webchat/privacy.js";
 import type { ApiConfig, ApiDeps, ApiHandle } from "./deps.js";
+import { requireConnectionRegistry, requireSetupManager } from "./helpers.js";
+import { startConnectionSetup } from "../connections/setup/start.js";
 
 const log = createLogger("api");
 
@@ -143,13 +144,9 @@ export function buildApp(
   // Home-screen manifest and icon per installed app (public).
   app.route("/", appHomeScreenRoutes(deps));
 
-  // Internal dashboard/app routes — mounted under /api. No global auth gate
-  // here on purpose: the Hono server binds to loopback (`INTERNAL_API_HOST`),
-  // so the only callers are (1) internal Rome processes inside the container
-  // and (2) Caddy after `forward_auth` clears the request at the public edge.
-  // A Rome instance is single-tenant by design, so route handlers do not need
-  // to derive a userId — the instance itself is the user. See
-  // `scripts/generate-caddyfile.ts` for the edge-side enforcement.
+  // Internal dashboard/app routes — mounted under /api. The entry step below
+  // asks who may enter once, so no route here asks again
+  // (docs/design/access.md).
   const api = new Hono();
 
   // Dynamic API responses are mutable single-tenant state; default them to
@@ -162,12 +159,16 @@ export function buildApp(
   // see access/session-actor.ts and `action_executions.actor`.
   api.use("*", sessionActorMiddleware(deps.db));
 
+  api.use("*", requireEntry(deps.dashboardAccessState, needsNoEntry));
+
   api.route("/", healthRoutes(deps));
   api.route("/", uptimeRoutes());
   api.route("/", buildInfoRoutes(deps));
   api.route("/", diagnosisRoutes(deps));
   api.route("/", computerUseRoutes(deps));
-  api.route("/", wechatAppRoutes(deps));
+  for (const kind of deps.connectionKinds) {
+    if (kind.routes) api.route("/", kind.routes);
+  }
   api.route("/", feedbackRoutes(deps));
   api.route("/", systemUpgradeRoutes(deps));
   api.route("/", authRoutes(deps));
@@ -181,11 +182,11 @@ export function buildApp(
   api.route("/", integrationsRoutes(deps));
   api.route("/", connectionsRoutes(deps));
   api.route("/", appConnectionAccessRoutes(deps));
-  api.route("/", connectedAccountsRoutes(deps));
   api.route("/", setupsRoutes(deps));
   api.route("/", desktopRoutes());
   api.route("/", publicAccessRoutes(deps));
   api.route("/", dashboardAccessRoutes(deps));
+  api.route("/", accountCodesRoutes(deps));
   api.route("/", aiToolsRoutes(deps));
   api.route("/", actionsRoutes(deps));
   api.route("/", appsRoutes(deps));
@@ -202,6 +203,7 @@ export function buildApp(
   api.route("/", approvalsRoutes(deps));
   api.route("/", settingsRoutes(deps));
   api.route("/", voiceInputRoutes(deps));
+  api.route("/", voiceConversationRoutes(deps));
   api.route("/", conciergeRoutes(deps));
   api.route("/", chatTaskListRoutes(deps));
   api.route("/", devicesRoutes(deps));
@@ -211,11 +213,8 @@ export function buildApp(
   api.route("/", vaultRoutes(deps));
   api.route("/", routinesRoutes(deps));
   api.route("/", eventCatalogRoutes(deps));
-  api.route("/", peopleRoutes(deps));
+  for (const feature of deps.features ?? []) api.route("/", feature.routes);
   api.route("/", assistantsRoutes(deps));
-  api.route("/", accountsRoutes(deps));
-  api.route("/", accountDecisionRoutes(deps));
-  api.route("/", sentinelLogRoutes(deps));
   api.route("/", webhookInvocationsRoutes(deps));
   api.route("/", actionExecutionsRoutes(deps));
   api.route("/", terminalRoutes());
@@ -230,8 +229,7 @@ export function buildApp(
   );
   const sessionAccountAgents = {
     kindOf: connectionKindOf(deps.connectionRegistry),
-    linkOf: accountLinkOf(deps.connectionRegistry),
-    accounts: new ConnectedAccountsRepository(deps.db),
+    agentOfKind: agentOfKindIn(deps.connectionRegistry),
   };
   const sessionQueries = new SessionQueryService({
     repository: new SessionQueryRepository(deps.db, "chats"),
@@ -256,7 +254,15 @@ export function buildApp(
     widgetEventRoutes({
       webchatRepo: deps.webchatRepo,
       forward: (request, env) => app.fetch(request, env),
-      chatAudience: (chatId) => deps.placeAudience({ channel: "webchat", threadId: chatId }),
+      // The setup `POST /connections/:id/grants/:name/setup` starts, so the
+      // connect card's Connect is the Connections page's.
+      startSetup: async (request) => {
+        const startedBy = await requestRomeCloudAccount();
+        return startConnectionSetup(
+          { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
+          { ...request, ...(startedBy ? { startedBy } : {}) },
+        );
+      },
     }),
   );
   // The backend-turn orchestrator is the single holder of the webchat runtime
@@ -360,6 +366,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
         log.info("api listening", { port: info.port, host: config.host });
         resolve({
           port: info.port,
+          hasActiveTurns: (sessionId) => webchatRuntime.hasActiveTurns(sessionId),
           close: async () => {
             terminalServer.close();
             liveEvents.close();
@@ -367,6 +374,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
             desktopProxy.close();
             appWebSocket.close();
             voiceInput.close();
+            voiceConversation?.close();
             await webchatRuntime.flushAll();
             // Force-close any active HTTP connections so shutdown is not
             // blocked by in-flight requests (e.g. long-lived SSE streams).
@@ -393,23 +401,22 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
         deps.dashboardAccessState,
         {
           subscribeChatStatus: (emit) => webchatRuntime.subscribeStatusEvents(emit),
-          hasChatSession: async (sessionId, owner) =>
-            (await webchatRuntime.hasStoredSession(sessionId)) &&
-            (await canOpenChat((id) => deps.webchatRepo.getSession(id), sessionId, owner)),
+          hasChatSession: (sessionId) => webchatRuntime.hasStoredSession(sessionId),
           subscribeChatSession: (sessionId, emit) =>
             webchatRuntime.subscribeSessionEvents(sessionId, emit),
           subscribeAppCatalog: (emit) => subscribeCatalogChanges(deps.appCatalog, emit),
           subscribeConciergeActivity: (owner, emit) =>
             deps.concierge?.activity?.subscribe(owner, emit) ?? (() => {}),
-          hasChatTasks: async (chatId, owner) =>
-            deps.concierge ? ownsConciergeChat(deps.concierge, chatId, owner) : false,
-          subscribeChatTasks: (chatId, owner, emit) =>
-            subscribeChatTasks(deps, chatId, owner, emit),
+          chatTasks: (chatId) => chatTaskEvents(deps, chatId),
         },
         deps.phoneWatching,
         deps.dashboardActivity,
       );
-      const nodeConsole = attachNodeConsoleServer(server as Server, deps.db);
+      const nodeConsole = attachNodeConsoleServer(
+        server as Server,
+        deps.db,
+        deps.dashboardAccessState,
+      );
       const desktopProxy = attachDesktopProxy(server as Server, deps.db, deps.dashboardAccessState);
       const appWebSocket = attachAppWebSocket(server as Server, deps);
       const voiceInput = attachVoiceInputServer(
@@ -419,6 +426,21 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
         deps.transcriptionUsage ?? null,
         deps.dashboardAccessState,
       );
+      const voiceConversation = deps.speaker
+        ? attachVoiceConversationServer(server as Server, deps.db, {
+            dashboardAccess: deps.dashboardAccessState,
+            listening: deps.voiceInput ?? NO_VOICE_INPUT,
+            speaker: deps.speaker,
+            speaking: () => readSpeakingPick(deps.settingsRepo),
+            canTalkIn: (chatId) => webchatRuntime.canSendSpoken(chatId),
+            send: (chatId, text, inputId, signal) =>
+              webchatRuntime.sendSpoken(chatId, text, signal, inputId),
+            ...(deps.phoneWatching
+              ? { follow: deps.phoneWatching.watch.bind(deps.phoneWatching) }
+              : {}),
+            usage: deps.transcriptionUsage ?? null,
+          })
+        : null;
       server.on("error", (err) => {
         log.error("api server error", { error: err.message });
         reject(err);

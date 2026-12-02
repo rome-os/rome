@@ -6,14 +6,17 @@
 // instance acknowledges it, so the talker polls and acknowledges after
 // delivering. The instance token is the credential and lives outside the
 // grant; the grant only records the agent Cloud assigned. A sender is
-// never mapped to a person here. A sender Cloud marks as in this Rome's own
-// account is linked to the guardian when its message is admitted
-// (people/agents-guardian.ts); any other sender stays unlinked, and the
-// guardian decides whether Rome may answer it. Every agent is addressed by its
-// agent id, so a rename or a reused name never moves a conversation or a
-// link. Cloud refuses a send to an agent no link allows as `not_reachable`.
+// never mapped to a person here. This connection hands on Cloud's statement
+// that a sender is in this Rome's own account, and the guardian is given that
+// account when its message is admitted
+// (access/application/own-agent-account.ts); any other sender belongs to
+// nobody, and the guardian decides whether Rome may answer it. Every agent is
+// addressed by its agent id, so a rename or a reused name never moves a
+// conversation or an account. Cloud refuses a send to an agent no link allows as `not_reachable`.
 
-import { type ChannelMessage, type ChatId, SendRefused } from "@rome-os/app-runtime";
+import { type ChannelInboundMedia, type ChatId, SendRefused } from "@rome-os/app-runtime";
+import { saveIncomingAttachmentPayloads } from "../inbound/attachment-files.js";
+import type * as connections from "../message.js";
 import { messageAsText, refuseUnshownParts } from "../outbound/send-refusals.js";
 import { z } from "zod";
 import {
@@ -38,6 +41,7 @@ import type {
   TalkFeatures,
   Talker,
 } from "../types.js";
+import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const log = createLogger("agents-channel");
 
@@ -70,32 +74,56 @@ export function reviveAgentsProfile(record: ProfileRecord): ProfileDisplay {
 }
 
 /**
- * An agent message as a channel message. The sender's agent id is the
+ * The sender's agent id when Rome Cloud says the agent is in this Rome's own
+ * Rome Cloud account, else null. Reads the envelope a message heard here
+ * carries, and decides nothing about whom the account belongs to.
+ */
+export function ownAccountAgentOf(message: { senderId: string; raw?: unknown }): string | null {
+  const from = (message.raw as Partial<AgentMessageEnvelope> | undefined)?.from;
+  return from?.sameAccount === true && from.agentId === message.senderId ? from.agentId : null;
+}
+
+/**
+ * An agent message as a Connections message. The sender's agent id is the
  * conversation. Null for a sender Cloud has since removed, which nothing can
  * answer.
  */
-export function toAgentInboundMessage(message: AgentMessageEnvelope): ChannelMessage | null {
+export function toAgentInboundMessage(message: AgentMessageEnvelope): connections.Message | null {
   const sender = message.from.agentId;
   if (!sender) return null;
-  const data =
-    message.data && Object.keys(message.data).length > 0
-      ? `\n\nData:\n\`\`\`json\n${JSON.stringify(message.data, null, 2)}\n\`\`\``
-      : "";
   return {
-    channel: AGENTS_KIND,
-    direction: "inbound",
-    messageId: message.messageId,
-    chatId: sender as ChatId,
-    senderId: sender,
-    senderDisplayName: agentLabel(message.from),
-    text: `${message.text}${data}`,
-    attachments: [],
-    timestamp: new Date(message.sentAt),
+    id: message.messageId,
+    where: { chatId: sender as ChatId, kind: "direct" },
+    sender: { accountId: sender, name: agentLabel(message.from) },
+    content: {
+      text: message.text,
+      attachments: hasData(message) ? [{ type: "document", mimeType: JSON_MIME }] : [],
+    },
+    receivedBy: message.to.agentId,
     ...(message.inReplyTo ? { replyTo: { messageId: message.inReplyTo } } : {}),
-    thread: { kind: "dm" },
+    saidAt: new Date(message.sentAt),
     raw: message,
   };
 }
+
+const JSON_MIME = "application/json";
+
+/** Whether the message carries data beside its text. */
+function hasData(message: AgentMessageEnvelope): boolean {
+  return message.data !== null && Object.keys(message.data).length > 0;
+}
+
+/** Saves a message's data as the JSON file its attachment names. */
+const inboundMedia: ChannelInboundMedia = {
+  async materialize(message) {
+    const envelope = message.raw as AgentMessageEnvelope | undefined;
+    const attachment = message.attachments.find((each) => each.mimeType === JSON_MIME);
+    if (!envelope || !attachment || !hasData(envelope)) return message.attachments;
+    return saveIncomingAttachmentPayloads(message, [
+      { attachment, data: Buffer.from(JSON.stringify(envelope.data, null, 2)) },
+    ]);
+  },
+};
 
 /** Whether Cloud refused the instance token itself, which no retry fixes: the
  *  token is unknown or revoked, or this Rome is no longer linked. */
@@ -174,7 +202,7 @@ export function createAgentsTalker(client: AgentMessagingClient): Talker {
 
   async function loop(
     current: number,
-    deliver: (msg: ChannelMessage) => void,
+    deliver: (msg: connections.Message) => void,
     fault: (err: StreamFault) => void,
   ) {
     let failures = 0;
@@ -210,7 +238,7 @@ export function createAgentsTalker(client: AgentMessagingClient): Talker {
           }
         }
         // Delivery is at most once, as for every channel; a repeat after a
-        // failed acknowledgement keeps its messageId and the inbox drops it.
+        // failed acknowledgement keeps its messageId and Rome drops it.
         await client.acknowledge(messages.map((message) => message.messageId));
         failures = 0;
         if (messages.length >= POLL_PAGE_SIZE) delay = 0;
@@ -232,10 +260,11 @@ export function createAgentsTalker(client: AgentMessagingClient): Talker {
   }
 
   // An agent's id is both how Cloud reaches it and the conversation
-  // its messages arrive in, so Rome can write to a dot first, from the People
-  // page, as well as answer one. An address that is not an agent id, such as
+  // its messages arrive in, so Rome can write to a dot first as well as answer
+  // one. An address that is not an agent id, such as
   // a link left from before agent ids, offers nothing to write to.
   const features: TalkFeatures = {
+    inboundMedia,
     directMessaging: {
       async chatFor(channelUserId) {
         const address = channelUserId.trim();
@@ -296,6 +325,9 @@ export function makeAgentsDescriptor(
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,
     grant: "cloud",
+    // Today's behaviour, stated: chats wake on every message the platform
+    // delivers, and only the session reset is the guardian's to set.
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: agentsScheme(client),
     capabilities: {
       talker: {

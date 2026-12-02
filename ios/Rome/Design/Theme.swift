@@ -11,6 +11,10 @@ enum Palette {
     static let markFill = dynamic(0xFFFFFF, 0x4B433C)
     static let bubble = dynamic(0xEBE4DA, 0x1C1916)
     static let fill = dynamic(0xEFE9E1, 0x272320)
+    /// Behind a task link's name: the text colour, faint, so it reads on any
+    /// bubble, as the web's chip does (foreground at 7%). `fill` is nearly
+    /// the Agent's bubble in light, and the chip vanished on it.
+    static let taskChip = dynamic(rgba: (0x1A130F, 0.09), (0xFFFFFF, 0.12))
     static let fillStrong = dynamic(0xE8E1D7, 0x2A2523)
     static let pressed = dynamic(0xF1ECE5, 0x221E1C)
     static let drawer = dynamic(0xECE7DF, 0x050404)
@@ -26,10 +30,15 @@ enum Palette {
 
     static let fg = dynamic(0x1A130F, 0xF4F3EF)
     static let sub = dynamic(0x7A6857, 0xB0A294)
+    /// A step fainter than `sub`: a recessive note, such as a pinned chat's hint.
+    static let faint = dynamic(0xA3968A, 0x80756B)
     static let hair = dynamic(rgba: (0x1A130F, 0.09), (0xFFFFFF, 0.08))
     static let glass = dynamic(rgba: (0xFFFFFF, 0.78), (0x1E1A17, 0.8))
     static let grabber = dynamic(rgba: (0x1A130F, 0.18), (0xFFFFFF, 0.22))
     static let scrim = dynamic(rgba: (0x1A130F, 0.25), (0x000000, 0.55))
+    /// The dim behind a half-height sheet (`SheetDim`, `SheetScrim`): the
+    /// page stays faintly there around the sheet.
+    static let sheetScrim = dynamic(rgba: (0x000000, 0.20), (0x000000, 0.45))
     /// The page pushed aside by the open drawer: a step above the page,
     /// below the agent bubble in dark.
     static let drawerPage = dynamic(0xE4DED4, 0x151210)
@@ -114,14 +123,11 @@ enum Palette {
 enum Metrics {
     static let pagePadding: CGFloat = 16
     static let bubbleRadius: CGFloat = 20
-    static let bubbleTight: CGFloat = 6
+    static let bubbleTight: CGFloat = 4
     static let cardRadius: CGFloat = 18
     static let groupRadius: CGFloat = 16
     static let bigCardRadius: CGFloat = 18
     static let bubbleMaxWidthRatio: CGFloat = 0.78
-    /// The room an agent's bubble leaves free on the right, so a long one
-    /// stops short of the column's edge. Every card stops there too.
-    static let bubbleInset: CGFloat = 64
     /// The widest a conversation runs, its page padding included. On a phone
     /// the screen is narrower; on an iPad the column stays this wide and
     /// centered, so a line never runs across the whole screen.
@@ -137,16 +143,19 @@ enum Metrics {
 }
 
 extension View {
-    /// The one width rule of a transcript: left aligned, never wider than an
-    /// agent's bubble can run, so the right edges of cards and long bubbles
-    /// line up. A light card or a bubble hugs its content inside this
-    /// width; an interactive card also asks `fillsBubbleWidth()` and takes all
-    /// of it. Bubbles and cards both go through `Metrics.bubbleInset`. A
-    /// tinted message's tint goes on before the width, so it hugs the bubble.
-    func bubbleWidth(
-        full: Bool = false, stack: ThreadStack? = nil, onOpenStack: @escaping () -> Void = {}
-    ) -> some View {
-        modifier(BubbleWidth(full: full, stack: stack, onOpenStack: onOpenStack))
+    /// The one width rule of a transcript: left aligned, up to the column's
+    /// right edge, so the right edges of cards and long bubbles line up. A
+    /// light card or a bubble hugs its content inside this width; an
+    /// interactive card also asks `fillsBubbleWidth()` and takes all of it.
+    /// A tinted message's tint goes on before the width, so it hugs the bubble.
+    func bubbleWidth() -> some View {
+        modifier(BubbleWidth())
+    }
+
+    /// Put inside a bubble's padding: text that wraps takes the whole width
+    /// it is offered, and text on one line keeps its own width.
+    func fillsWidthWhenWrapped() -> some View {
+        FillsWidthWhenWrapped { self }
     }
 
     /// Put before a card's background: the card takes the whole width
@@ -163,19 +172,31 @@ extension View {
 }
 
 private struct BubbleWidth: ViewModifier {
-    /// The chat's whole width, as an agent card takes it, rather than a bubble's.
-    let full: Bool
-    let stack: ThreadStack?
-    let onOpenStack: () -> Void
     @Environment(\.rowTinted) private var tinted
 
     func body(content: Content) -> some View {
         content
             .tinted(tinted)
-            // The thread's stack hangs under the bubble itself, whatever the row's width.
-            .threadStack(stack, onOpen: onOpenStack)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, full ? 0 : Metrics.bubbleInset)
+    }
+}
+
+/// `fillsWidthWhenWrapped()`. Text breaks between words, so wrapped text is
+/// only as wide as its longest line, which can be well short of the width it
+/// was offered. A wrapped bubble then came out narrower than a bubble whose
+/// text fits on one line.
+private struct FillsWidthWhenWrapped: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let fitted = subview.sizeThatFits(proposal)
+        // Content that already fills the width (code, a table, a picture) needs no second pass.
+        guard let width = proposal.width, width.isFinite, fitted.width < width else { return fitted }
+        let wraps = subview.sizeThatFits(.unspecified).width > width
+        return CGSize(width: wraps ? width : fitted.width, height: fitted.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: proposal.height))
     }
 }
 

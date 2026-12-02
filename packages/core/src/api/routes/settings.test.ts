@@ -5,9 +5,15 @@ import { createTestDb, buildTestDeps, type TestDb, type TestDeps } from "../../t
 import { seedBaseline } from "../../test/seeds.js";
 import { ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING } from "../../agent/index.js";
 import { GUARDIAN_TIMEZONE_SETTING_KEY } from "../../instance/timezone.js";
-import { COOKIE_NAME, createSession } from "../../access/auth.js";
+import {
+  COOKIE_NAME,
+  createSession,
+  createVisitorSession,
+  VISITOR_COOKIE_NAME,
+} from "../../access/auth.js";
 import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-config.js";
 import { APP_PERMISSIONS_SETTING_KEY } from "../../apps/app-permissions.js";
+import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
 
 const GUARDIAN_COOKIE = `${COOKIE_NAME}=${createSession("alex")}`;
 
@@ -31,6 +37,15 @@ describe("Settings API", () => {
   });
 
   afterEach(() => testDb.close());
+
+  it("writes a legacy model preference as its original fixed target and rejects unknown choices", async () => {
+    expect((await putSettings(app, { webchatLargeModel: "claude-opus" })).status).toBe(200);
+    expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-4-8[1m]");
+    expect((await putSettings(app, { webchatLargeModel: "unknown" })).status).toBe(400);
+    expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-4-8[1m]");
+    expect((await putSettings(app, { webchatLargeModel: "auto" })).status).toBe(200);
+    expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("auto");
+  });
 
   it("validates and persists the Codex credits preference and refreshes availability", async () => {
     const refresh = rs.spyOn(deps.modelAccounts, "refresh").mockResolvedValue(true);
@@ -136,6 +151,65 @@ describe("Settings API", () => {
     expect(await res.json()).toEqual({ a: 1, b: 22, c: 3 });
   });
 
+  it("backfills both language settings when the language is unset", async () => {
+    const language = { guardianLanguage: "en", guardianLanguageSource: "auto" };
+    expect((await putSettings(app, language)).status).toBe(200);
+    expect(await deps.settingsRepo.getAll()).toEqual(language);
+  });
+
+  it("preserves both language settings when delayed backfill arrives", async () => {
+    const choice = { guardianLanguage: "zh-CN", guardianLanguageSource: "explicit" };
+    expect((await putSettings(app, choice)).status).toBe(200);
+    expect(
+      (
+        await putSettings(app, {
+          guardianLanguage: "en",
+          guardianLanguageSource: "auto",
+          theme: "dark",
+        })
+      ).status,
+    ).toBe(200);
+    expect(await deps.settingsRepo.getAll()).toEqual({ ...choice, theme: "dark" });
+  });
+
+  it("treats an iOS language write without a source as explicit", async () => {
+    await putSettings(app, { guardianLanguage: "en", guardianLanguageSource: "auto" });
+    expect((await putSettings(app, { guardianLanguage: "zh-CN" })).status).toBe(200);
+    expect(await deps.settingsRepo.getAll()).toEqual({
+      guardianLanguage: "zh-CN",
+      guardianLanguageSource: "explicit",
+    });
+  });
+
+  it.each([
+    "auto",
+    "explicit",
+  ])("replaces a prior %s language with an explicit choice", async (source) => {
+    await putSettings(app, { guardianLanguage: "zh-CN", guardianLanguageSource: source });
+    const choice = { guardianLanguage: "en", guardianLanguageSource: "explicit" };
+    expect((await putSettings(app, choice)).status).toBe(200);
+    expect(await deps.settingsRepo.getAll()).toEqual(choice);
+  });
+
+  it("keeps the explicit choice when backfill and a choice arrive concurrently", async () => {
+    const choice = { guardianLanguage: "zh-CN", guardianLanguageSource: "explicit" };
+    const results = await Promise.all([
+      putSettings(app, { guardianLanguage: "en", guardianLanguageSource: "auto" }),
+      putSettings(app, choice),
+    ]);
+    expect(results.map(({ status }) => status)).toEqual([200, 200]);
+    expect(await deps.settingsRepo.getAll()).toEqual(choice);
+  });
+
+  it("ignores standalone guardianLanguageSource writes without guardianLanguage", async () => {
+    const choice = { guardianLanguage: "zh-CN", guardianLanguageSource: "explicit" };
+    expect((await putSettings(app, choice)).status).toBe(200);
+    expect((await putSettings(app, { guardianLanguageSource: "auto", theme: "dark" })).status).toBe(
+      200,
+    );
+    expect(await deps.settingsRepo.getAll()).toEqual({ ...choice, theme: "dark" });
+  });
+
   it("redacts Anthropic-compatible provider API keys from general settings reads", async () => {
     await deps.settingsRepo.set(ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING, {
       provider: "deepseek",
@@ -196,7 +270,7 @@ describe("Settings API", () => {
   });
 
   it("rejects dashboardAccess, which only PUT /dashboard-access can apply", async () => {
-    const setConfig = rs.spyOn(deps.dashboardAccessState, "setConfig");
+    const load = rs.spyOn(deps.dashboardAccessState, "load");
 
     const res = await putSettings(app, {
       [DASHBOARD_ACCESS_SETTING_KEY]: { cloudEmailAccess: ["a@example.com"] },
@@ -207,7 +281,7 @@ describe("Settings API", () => {
     expect((await res.json()).error).toContain("/api/dashboard-access");
     expect(await deps.settingsRepo.get(DASHBOARD_ACCESS_SETTING_KEY)).toBeNull();
     expect(await deps.settingsRepo.get("theme")).toBeNull();
-    expect(setConfig).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
   });
 
   it("keeps each person's Concierge state out of the generic read and write", async () => {
@@ -222,6 +296,18 @@ describe("Settings API", () => {
     expect((await res.json()).error).toContain("conciergeFollowing");
     expect(await deps.settingsRepo.get("conciergeFollowing")).toEqual({ follows: [], people: {} });
     expect(await deps.settingsRepo.get("theme")).toBe("light");
+  });
+
+  it("keeps the speech sessions and their credentials out of the generic read and write", async () => {
+    const stored = [{ sessionId: "speech-1", token: "speech-token" }];
+    await deps.settingsRepo.set(SPEECH_SESSIONS_SETTING_KEY, stored);
+    const read = await (await app.request("/settings")).text();
+    expect(read).not.toContain(SPEECH_SESSIONS_SETTING_KEY);
+    expect(read).not.toContain("speech-token");
+
+    const res = await putSettings(app, { [SPEECH_SESSIONS_SETTING_KEY]: [] });
+    expect(res.status).toBe(400);
+    expect(await deps.settingsRepo.get(SPEECH_SESSIONS_SETTING_KEY)).toEqual(stored);
   });
 
   // A guardianTimezone change must re-target floating routines.
@@ -321,6 +407,20 @@ describe("Settings API", () => {
       const reactivate = rs.spyOn(deps.routineEngine, "reactivateFloating").mockResolvedValue();
 
       const res = await postDetected("Asia/Tokyo", null);
+
+      expect(res.status).toBe(403);
+      expect(await deps.settingsRepo.get(GUARDIAN_TIMEZONE_SETTING_KEY)).toBeNull();
+      expect(reactivate).not.toHaveBeenCalled();
+    });
+
+    it("refuses a dashboard admin, whose zone is not the guardian's", async () => {
+      deps.dashboardAccessState.setCloudEmailAccess(["ada@example.com"]);
+      const reactivate = rs.spyOn(deps.routineEngine, "reactivateFloating").mockResolvedValue();
+
+      const res = await postDetected(
+        "Asia/Tokyo",
+        `${VISITOR_COOKIE_NAME}=${createVisitorSession("ada", "ada@example.com")}`,
+      );
 
       expect(res.status).toBe(403);
       expect(await deps.settingsRepo.get(GUARDIAN_TIMEZONE_SETTING_KEY)).toBeNull();

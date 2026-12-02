@@ -3,18 +3,12 @@ import { dir, file, fileBrowserHandlers, type MockFsNode } from "./file-browser"
 /**
  * The memory dir the Memory page browses — the fixture counterpart of the tree
  * core seeds from `packages/core/memory.example`, filled in as if Rome had been
- * running for a while against the People fixtures.
- *
- * The relationship profiles are the reason this exists: a person's dossier
- * links to `memory/relationship/<person-id>.md`, and that link led nowhere in
- * mock mode until this tree served it. `memoryProfilePath` below is what keeps
- * the two surfaces from disagreeing about who has a profile.
+ * running for a while.
  */
 
 /**
- * Today's journal entry, dated off the browser's clock like the People
- * fixtures' relative timestamps — a literal date would read as months stale
- * within a release.
+ * Today's journal entry, dated off the browser's clock — a literal date would
+ * read as months stale within a release.
  */
 const now = new Date();
 const year = String(now.getFullYear());
@@ -45,18 +39,6 @@ export const memoryTree: MockFsNode[] = [
   ]),
   dir("memory/relationship", [
     file(
-      "memory/relationship/BONDS.md",
-      "# Relationship Bonds\n\n" +
-        "Tier definitions live in the seeded template; this copy carries the roster.\n\n" +
-        "## Inner Circle\n\n" +
-        "- [ray-oster](ray-oster.md) — climbing partner, ten years\n" +
-        "- [nadia-petrova](nadia-petrova.md) — sister-in-law\n\n" +
-        "## Acquaintance\n\n" +
-        "- [mira-chen](mira-chen.md) — neighbour, runs the building's group chat\n\n" +
-        "## Other\n\n" +
-        "<!-- Nobody yet. -->\n",
-    ),
-    file(
       "memory/relationship/GUARDIAN.md",
       "# Guardian Profile\n\n" +
         "**Name:** Mock Guardian\n\n" +
@@ -75,11 +57,10 @@ export const memoryTree: MockFsNode[] = [
         "|-----------------|----------------------------------------|\n" +
         "| **Name**        | Mira Chen                              |\n" +
         "| **Known Since** | 2025-11                                |\n" +
-        "| **Bond Level**  | Acquaintance                           |\n" +
         "| **Relation**    | Neighbour, two floors up               |\n\n" +
-        "## Channel Mappings\n\n" +
-        "| Channel  | ID / Handle    |\n" +
-        "|----------|----------------|\n" +
+        "## Accounts\n\n" +
+        "| Platform | Account         |\n" +
+        "|----------|-----------------|\n" +
         "| WhatsApp | +1 415 555 0188 |\n\n" +
         "## Notes\n\n" +
         "Runs the building's group chat. Messages in bursts and expects a same-day reply.\n\n" +
@@ -95,9 +76,8 @@ export const memoryTree: MockFsNode[] = [
         "|-----------------|------------------------------|\n" +
         "| **Name**        | Nadia Petrova                |\n" +
         "| **Known Since** | 2019                         |\n" +
-        "| **Bond Level**  | Inner Circle                 |\n" +
         "| **Relation**    | Sister-in-law                |\n\n" +
-        "## Channel Mappings\n\n" +
+        "## Accounts\n\n" +
         "None. Everything with Nadia happens off Rome, so nothing here is\n" +
         "reachable — the profile is the only record.\n\n" +
         "## Important Dates\n\n" +
@@ -113,10 +93,9 @@ export const memoryTree: MockFsNode[] = [
         "|-----------------|--------------------------------|\n" +
         "| **Name**        | Ray Oster                      |\n" +
         "| **Known Since** | 2016                           |\n" +
-        "| **Bond Level**  | Inner Circle                   |\n" +
         "| **Relation**    | Climbing partner, ten years    |\n\n" +
-        "## Channel Mappings\n\n" +
-        "| Channel  | ID / Handle     |\n" +
+        "## Accounts\n\n" +
+        "| Platform | Account         |\n" +
         "|----------|-----------------|\n" +
         "| Telegram | 418820113       |\n" +
         "| WhatsApp | +1 415 555 0142 |\n\n" +
@@ -167,18 +146,6 @@ export const memoryTree: MockFsNode[] = [
       "- Whether Saturday's hike is on. The call comes Friday evening.\n",
   ),
 ];
-
-/**
- * Where a person's profile lives, or null when nothing has been written about
- * them — the fixture stand-in for the relationship-dir read core answers
- * `memoryPath` from. Reading it off the tree is what keeps the dossier's
- * "Memory profile" link from pointing at a file the browser cannot open.
- */
-export function memoryProfilePath(personId: string): string | null {
-  const path = `memory/relationship/${personId}.md`;
-  const relationships = memoryTree.find((node) => node.path === "memory/relationship");
-  return relationships?.children?.some((node) => node.path === path) ? path : null;
-}
 
 export const memoryFileHandlers = fileBrowserHandlers({
   apiBasePath: "/api/memory",

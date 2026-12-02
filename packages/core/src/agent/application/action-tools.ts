@@ -10,12 +10,16 @@ import {
 } from "../domain/agent-action.js";
 import type { AgentLog } from "../domain/agent-log.js";
 import type { TurnFacts } from "../domain/turn-facts.js";
-import { MAX_SEARCH_LIMIT, SEARCH_LIMIT_DESCRIPTION } from "../domain/catalog-search.js";
+import {
+  MAX_SEARCH_LIMIT,
+  SEARCH_LIMIT_DESCRIPTION,
+  SEARCH_QUERY_FORM,
+} from "../domain/catalog-search.js";
 import type { RomeTool } from "../domain/rome-tools.js";
 import type { RomeToolRunner } from "./rome-tool-runner.js";
 
-function requireAction(actionCatalog: readonly AgentAction[], actionName: string): AgentAction {
-  const action = actionCatalog.find((entry) => entry.name === actionName);
+function requireAction(actions: AgentActions, turn: TurnFacts, actionName: string): AgentAction {
+  const action = actions.find(turn, actionName);
   if (!action) {
     throw new Error(`Unknown action: ${actionName}`);
   }
@@ -51,7 +55,8 @@ export function actionTools(
     },
     {
       name: "read_action",
-      description: "Read one available action and its arguments.",
+      description:
+        "Read one available action with each argument's full description. Search results already show the arguments as a signature; read an action when that is not enough, such as an argument shown as object or unknown, or one that depends on another argument.",
       inputSchema: {
         type: "object",
         properties: {
@@ -62,19 +67,21 @@ export function actionTools(
       },
       handler: (input) =>
         run("read_action", input, async (args) =>
-          describeAction(requireAction(actions.list(turn), String(args.action_name))),
+          describeAction(requireAction(actions, turn, String(args.action_name))),
         ),
     },
     {
       name: "search_actions",
       description:
-        "Search available actions by regex against name, description, or argument guidance. Supports /pattern/flags for explicit flags.",
+        `Search available actions by name, description, or argument text. ${SEARCH_QUERY_FORM} ` +
+        "Write /pattern/flags to set flags yourself.",
       inputSchema: {
         type: "object",
         properties: {
           query: {
             type: "string",
-            description: "Regex pattern to match actions, or /pattern/flags for explicit flags.",
+            description:
+              "A JavaScript regular expression such as disconnect|unlink, or /pattern/flags.",
           },
           limit: {
             type: "integer",

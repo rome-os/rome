@@ -34,6 +34,7 @@ rs.mock("@/shell/builtin-nav", () => ({
     { id: "chat", href: "/chat", labelKey: "nav.chat", Icon: () => null },
     { id: "projects", href: "/projects", labelKey: "nav.projects", Icon: () => null },
     { id: "memory", href: "/memory", labelKey: "nav.memory", Icon: () => null },
+    { id: "assistants", href: "/assistants", labelKey: "nav.assistants", Icon: () => null },
     { id: "settings", href: "/settings", labelKey: "nav.settings", Icon: () => null },
   ],
 }));
@@ -403,8 +404,8 @@ describe("AppsIndexPage reactivity", () => {
     expect(screen.queryByText("Chat")).toBeNull();
   });
 
-  it("uses page tiles for exactly four first-party apps and keeps other app images", async () => {
-    const firstParty = ["briefing", "inbox", "showcases", "skills"];
+  it("uses page tiles for exactly two first-party apps and keeps other app images", async () => {
+    const firstParty = ["showcases", "skills"];
     mockBackend({
       installed: [
         ...firstParty.map((id) =>
@@ -425,7 +426,7 @@ describe("AppsIndexPage reactivity", () => {
       ],
     });
     renderPage();
-    await screen.findByText("briefing");
+    await screen.findByText("skills");
     const section = screen.getByRole("region", { name: "Built-in apps" });
     const memoryTile = within(section)
       .getByText("Memory")
@@ -446,7 +447,7 @@ describe("AppsIndexPage reactivity", () => {
     ).toBeTruthy();
   });
 
-  it.each(["inbox"])("keeps a disabled %s page tile muted", async (id) => {
+  it.each(["skills"])("keeps a disabled %s page tile muted", async (id) => {
     mockBackend({
       installed: [
         installedCard({
@@ -455,7 +456,7 @@ describe("AppsIndexPage reactivity", () => {
           origin: "builtin",
           status: "disabled",
           isEnabled: false,
-          iconUrl: "/inbox.svg",
+          iconUrl: "/skills.svg",
         }),
       ],
     });
@@ -909,7 +910,7 @@ describe("AppsIndexPage tile interactions", () => {
     expect(stored).toContainEqual({ type: "builtin", id: "projects" });
   });
 
-  it("omits Projects and Settings, which the sidebar and profile menu already reach", async () => {
+  it("omits Projects, Settings and Assistants, which other surfaces already reach", async () => {
     mockBackend({ installed: [] });
 
     renderPage();
@@ -917,6 +918,7 @@ describe("AppsIndexPage tile interactions", () => {
     expect(await screen.findByLabelText("Memory")).toBeTruthy();
     expect(screen.queryByLabelText("Projects")).toBeNull();
     expect(screen.queryByLabelText("Settings")).toBeNull();
+    expect(screen.queryByLabelText("Assistants")).toBeNull();
   });
 });
 

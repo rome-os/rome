@@ -4,6 +4,7 @@
 // threading — without a real Baileys socket.
 
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../chats/connected-accounts/connection-ports.js";
 import type { ChatId, ChannelMessage, MessageReceipt } from "@rome-os/app-runtime";
 import {
@@ -85,16 +86,14 @@ function makeDeps(fake: FakeWhatsAppAdapter) {
     async upsertChats() {},
     async upsertMessages() {},
   };
-  const mapped: string[] = [];
   const deps = {
     syncSink: sync,
-    onGuardianConnected: (jid: string) => mapped.push(jid),
     createAdapter: (authProvider: WhatsAppAuthProvider) => {
       fake.authProvider = authProvider;
       return fake as unknown as WhatsAppAdapter;
     },
   };
-  return { deps, mapped, sync };
+  return { deps, sync };
 }
 
 const runtimeKit = (persist: RuntimeKit["persist"] = async () => {}): RuntimeKit => ({
@@ -129,15 +128,13 @@ describe("whatsapp descriptor shape", () => {
     await expect(scheme.renew(sessionCred())).resolves.toBe("needs-fix");
   });
 
-  it("threads the store sink + guardian-map callback into the adapter", () => {
+  it("threads the store sink into the adapter", () => {
     const fake = new FakeWhatsAppAdapter();
-    const { deps, mapped, sync } = makeDeps(fake);
+    const { deps, sync } = makeDeps(fake);
     const desc = createWhatsAppDescriptor(deps);
     desc.capabilities.talker!.build(sessionCred(), runtimeKit());
 
     expect(fake.sync).toBe(sync);
-    fake.connectedCb?.("15550100@s.whatsapp.net");
-    expect(mapped).toEqual(["15550100@s.whatsapp.net"]);
   });
 
   it("forwards saveIncomingAttachments and awaits stop()", async () => {
@@ -307,17 +304,16 @@ describe("whatsapp inbound delivery", () => {
         async upsertChats() {},
         async upsertMessages() {},
       },
-      onGuardianConnected: () => {},
       createAdapter: (authProvider) => new WhatsAppAdapter({ authProvider }, socketFactory),
     }).capabilities.talker!.build(sessionCred(), runtimeKit());
     return { talker, handlers };
   }
 
-  it("delivers the transport's ChannelMessage as it is, field for field", async () => {
+  it("delivers the transport's message as apps receive it, field for field", async () => {
     const { talker, handlers } = realTalker();
     const delivered: unknown[] = [];
     talker.start(
-      (msg) => delivered.push(msg),
+      (msg) => void delivered.push(channelMessageOf(msg, "whatsapp")),
       () => {},
     );
     await rs.waitFor(() => expect(handlers.has("messages.upsert")).toBe(true));

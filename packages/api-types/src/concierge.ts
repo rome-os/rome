@@ -102,9 +102,61 @@ export interface ConciergeChatsResponse {
   chats: ConciergeChatDto[];
 }
 
+/**
+ * A topic chat's working folder: a place its tasks can work in. A Rome
+ * project is named by its path relative to the projects root; a device folder
+ * by its device and absolute path, with the device's name and platform as
+ * they were when the folder was added.
+ * docs/domains/chats.md#working-folder
+ */
+export type WorkingFolder =
+  | { kind: "project"; path: string }
+  | {
+      kind: "device";
+      deviceId: string;
+      deviceName: string;
+      platform: string | null;
+      path: string;
+    };
+
+/** A working folder as a client sends it: a project path, or a device and a path. */
+export type WorkingFolderInput =
+  | { kind: "project"; path: string }
+  | { kind: "device"; deviceId: string; path: string };
+
+/** The most working folders a topic chat holds. */
+export const WORKING_FOLDERS_MAX = 20;
+
+/** `GET` and `PATCH /api/concierge/chats/:chatId/settings`: a topic chat's settings. */
+export interface TopicChatSettings {
+  name: string;
+  workingFolders: WorkingFolder[];
+}
+
+/**
+ * `PATCH /api/concierge/chats/:chatId/settings`. Fields left out stay;
+ * `workingFolders` replaces the whole list.
+ */
+export interface TopicChatSettingsUpdate {
+  name?: string;
+  workingFolders?: WorkingFolderInput[];
+  /**
+   * The working folders as the client last read them. When the stored list
+   * differs, as after the Concierge changed it meanwhile, nothing is written
+   * and the server answers 409 with `code: "conflict"`.
+   */
+  expectedWorkingFolders?: WorkingFolderInput[];
+}
+
 /** `POST /api/concierge/chats`. Without a name the chat is untitled until its first message names it. */
 export interface ConciergeChatStartRequest {
   name?: string;
+  /**
+   * The chat's working folders, as its blank page picked them before the
+   * first message. Checked as the Settings dialog checks them: a folder that
+   * fails starts no chat, and the server answers 400 with the reason.
+   */
+  workingFolders?: WorkingFolderInput[];
 }
 
 /**
@@ -127,10 +179,6 @@ export interface ConciergeChatWorkResponse {
 /** How many days of finished task rows the Concierge reads by default. */
 export const CONCIERGE_DONE_DAYS = 7;
 
-/** The longest `summary` the Concierge writes. */
-export const CONCIERGE_TASK_SUMMARY_MAX_LENGTH = 120;
-
-/** One row of the task panel. Times are epoch milliseconds. */
 /**
  * The card or approval a task chat waits on its owner for: a card by its
  * tool use id, with the message that holds it and how it renders, or a
@@ -147,8 +195,11 @@ export type ConciergeOpenWait =
     }
   | { kind: "approval"; id: string; since: number };
 
+/** One row of the Tasks view. Times are epoch milliseconds. */
 export interface ConciergeTaskDto {
+  /** The task's id, which is its task chat's id. */
   id: string;
+  /** The task chat's current name. */
   title: string;
   /** Mapped from `status` for apps from before it. */
   state: ConciergeTaskState;
@@ -170,12 +221,8 @@ export interface ConciergeTaskDto {
   openWait?: ConciergeOpenWait | null;
   /** When the check scheduled for it is due, while one is pending, epoch milliseconds. */
   laterAt?: number | null;
-  summary: string | null;
-  waitingOn: string | null;
-  dueAt: number | null;
-  rank: number | null;
-  /** The linked task chat, with its current name, or null when the row has none. */
-  chat: { id: string; name: string } | null;
+  /** The task chat: the task is its chat, so this is its id and its current name. */
+  chat: { id: string; name: string };
   /** The Concierge chat the row came from; its results and the panel's buttons go there. */
   conciergeChat: ConciergeChatRef;
   /**

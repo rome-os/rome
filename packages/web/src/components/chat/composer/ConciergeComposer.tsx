@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -38,6 +39,7 @@ import type {
 import { ProjectSelector } from "@/components/project-selector";
 import { useChatLocations } from "@/hooks/use-chat-locations";
 import { useSettings } from "@/hooks/use-settings";
+import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
   COMMON_LARGE_MODEL_IDS,
@@ -45,7 +47,9 @@ import {
   DEFAULT_PROJECT_NAME,
   DEFAULT_REASONING_EFFORT,
   LARGE_MODEL_OPTIONS,
+  runnableLargeModelOptions,
 } from "@/lib/chat-constants";
+import { modelOptionLabel } from "@/lib/model-options";
 import { isReasoningEffort } from "@/lib/chat-helpers";
 import { extractFilesFromClipboard } from "@/lib/clipboard-files";
 import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
@@ -64,9 +68,18 @@ import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
 import { SlashSkillMenu } from "./SlashSkillMenu";
 import { useChatDraft } from "./use-chat-draft";
-import { useVoiceInput } from "./use-voice-input";
+import { useVoiceConversation } from "./use-voice-conversation";
+import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
+import { spokenInsertion, useVoiceInput } from "./use-voice-input";
 import { VoiceInputButton, VoiceInputNotice, VoiceInputWaveform } from "./VoiceInputControl";
 import { VoiceInputSpokenText } from "./VoiceInputSpokenText";
+import {
+  VoiceConversationButton,
+  VoiceConversationCapsule,
+  VoiceConversationEnd,
+  VoiceConversationMute,
+  VoiceConversationText,
+} from "./VoiceConversationControl";
 import type { ReplyTarget } from "../reply/reply-draft";
 
 const TEXTAREA_MAX_HEIGHT = 240;
@@ -86,8 +99,20 @@ export interface ConciergeComposerProps {
   streamError?: string | ChatErrorNotice | null;
   /** An open topic chat's own name, which the placeholder says it is a message "in". Unset in the main chat. */
   chatName?: string | null;
+  /** Replaces the default or topic placeholder while a chain is in focus. */
+  placeholder?: string;
   /** The chat whose draft the field keeps. */
   chatId?: string | null;
+  /** What a voice conversation has heard of the guardian and not sent yet, empty once sent. */
+  onVoiceHeard?: (text: string) => void;
+  /** A voice conversation sent the guardian's turn as the message `inputId`. */
+  onVoiceTurn?: (text: string, inputId: string) => void;
+  /** A voice conversation ended on its own, for `reason`. */
+  onVoiceStopped?: (reason: ConversationStopReason) => void;
+  /** The guardian starts a voice conversation. */
+  onVoiceStart?: () => void;
+  /** Creates the chat a draft's voice conversation talks in, and answers its id. */
+  startChat?: () => Promise<string>;
   /** The chat's own model pick. Unset hides the model row. */
   modelSelection?: { value: string; onChange: (next: string) => void };
   onSend: (
@@ -110,7 +135,13 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       onStop,
       streamError,
       chatName,
+      placeholder,
       chatId,
+      onVoiceHeard,
+      onVoiceTurn,
+      onVoiceStopped,
+      onVoiceStart,
+      startChat,
       modelSelection,
       onSend,
     },
@@ -176,10 +207,34 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       setValue: setInputText,
       notice: draft.notice,
       setNotice: draft.setNotice,
-      keepNotice: draft.keepNotice,
+      keepDraft: draft.keep,
       onSend: () => void runSendRef.current(),
     });
     const runSendRef = useRef<() => Promise<void>>(async () => {});
+    // A voice conversation with the Concierge, in this chat. Its capsule sits
+    // above the box, and its mute and end take the place of send.
+    const conversation = useVoiceConversation({
+      chatId,
+      onTurn: onVoiceTurn,
+      onStopped: onVoiceStopped,
+      startChat,
+      // Words the conversation ended before sending wait in the field, for the
+      // guardian to send or not. They are saved as the draft at once, as the
+      // field may be going away with the chat.
+      onUnsent: (text) => {
+        const next = inputText + spokenInsertion(inputText, text);
+        draft.keep(next);
+        setInputText(next);
+      },
+    });
+    // The guardian's words not sent yet, for the chat to show as they grow.
+    // Hidden while Rome's sentence shows: what is heard then may be its own voice.
+    const voiceHeard = conversation.active && !conversation.caption ? conversation.heard : "";
+    // A composer going away, as when the chat is archived, takes the words with it.
+    useEffect(() => {
+      onVoiceHeard?.(voiceHeard);
+      return () => onVoiceHeard?.("");
+    }, [voiceHeard, onVoiceHeard]);
     const voiceActiveRef = useRef(false);
     voiceActiveRef.current = voice.active;
 
@@ -202,7 +257,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         replyTo?: ReplyTarget,
         pickedFolder: FolderSelection | null = null,
         skillName?: string,
-        chatThread?: string,
       ): ChatComposerSnapshot => ({
         text: appendFolderLine(text, pickedFolder),
         uploads,
@@ -212,7 +266,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         inputId,
         replyTo,
         skillName,
-        ...(chatThread ? { chatThread } : {}),
       }),
       [reasoningEffort],
     );
@@ -237,9 +290,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       // Text alone clears at once and comes back on failure. Attachments keep
       // the text on screen until the server accepts the upload.
       voice.dismissNotice();
+      conversation.dismissStopped();
       const clearsOptimistically = uploads.length === 0;
       const replyTo = replyDraft?.target ?? undefined;
-      const chatThread = replyDraft?.thread ?? undefined;
       // The draft's change count once this send cleared it: a failed send
       // puts its reply back only if the guardian changed nothing since.
       let clearedAt: number | undefined;
@@ -251,9 +304,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         clearedAt = replyDraft?.clear();
       }
       try {
-        await invokeOnSend(
-          snapshotOf(text, uploads, inputId, replyTo, pickedFolder, skill?.name, chatThread),
-        );
+        await invokeOnSend(snapshotOf(text, uploads, inputId, replyTo, pickedFolder, skill?.name));
         failedSendRef.current = null;
         if (!clearsOptimistically) {
           replyDraft?.clear();
@@ -266,7 +317,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       } catch {
         failedSendRef.current = { inputId, text, uploads, folder: pickedFolder, skill };
         if (clearsOptimistically) {
-          setInputText(text);
+          // Text typed or dictated while the send was pending is newer than
+          // what failed. Dictated words are not in the field until listening ends.
+          setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
           sendEnded(text, false);
           setPendingUploads(uploads);
           setFolder(pickedFolder);
@@ -286,6 +339,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       snapshotOf,
       replyDraft,
       voice.active,
+      conversation.dismissStopped,
     ]);
     runSendRef.current = runSend;
 
@@ -323,10 +377,15 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             });
         },
         getMetadataSnapshot: () => ({ reasoningEffort }),
-        stopVoiceInput: voice.stop,
+        // A hidden composer hides the conversation's controls too, so it ends.
+        stopVoiceInput: () => {
+          voice.stop();
+          conversation.end();
+        },
       }),
       [
         voice.stop,
+        conversation.end,
         addPendingFiles,
         removeSentUploads,
         pendingUploads,
@@ -344,19 +403,20 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     const [showAllModels, setShowAllModels] = useState(false);
     // Like the model picker in other chats: the common models and the chat's
     // own pick first, every model after "show all".
-    const modelRows = (value: string) =>
-      showAllModels
-        ? LARGE_MODEL_OPTIONS
-        : LARGE_MODEL_OPTIONS.filter(
+    // Only models a signed-in provider can run, plus the chat's own pick.
+    const signedInProviders = useSignedInProviders();
+    const modelOptions = (value: string) => runnableLargeModelOptions(signedInProviders, value);
+    const modelRows = (value: string) => {
+      return showAllModels
+        ? modelOptions(value)
+        : modelOptions(value).filter(
             (option) => COMMON_LARGE_MODEL_IDS.includes(option.id) || option.id === value,
           );
-    const modelLabel = (id: string) =>
-      t(
-        (
-          LARGE_MODEL_OPTIONS.find((option) => option.id === id) ??
-          LARGE_MODEL_OPTIONS.find((option) => option.id === DEFAULT_LARGE_MODEL_SELECTION)!
-        ).labelKey,
-      );
+    };
+    const modelLabel = (id: string) => {
+      const option = LARGE_MODEL_OPTIONS.find((option) => option.id === id);
+      return option ? modelOptionLabel(option, t("modelSelector.options.auto")) : id;
+    };
 
     return (
       <>
@@ -370,6 +430,24 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             reason={typeof streamError === "string" ? undefined : streamError.reason}
           />
         )}
+        {conversation.active ? (
+          <>
+            <VoiceConversationCapsule
+              state={conversation.state}
+              muted={conversation.muted}
+              level={conversation.level}
+            />
+            {/* Rome's sentence while its audio plays here. The guardian's words grow in the chat. */}
+            <VoiceConversationText text={conversation.caption} />
+          </>
+        ) : null}
+        {conversation.asking || conversation.stopped ? (
+          <p role="status" className="mb-2 text-center text-ui text-muted-foreground">
+            {conversation.asking
+              ? t("voiceConversation.asking")
+              : t(`voiceConversation.stopped.${conversation.stopped}`)}
+          </p>
+        ) : null}
         <form
           data-chat-composer-box
           className={cn("relative z-10", boxClassName)}
@@ -413,6 +491,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                     )
                   }
                   title={folder.kind === "device" ? folder.folder.path : folder.path}
+                  // Unlike a topic chat's working folders, it holds for the next message only.
+                  prefix={t("concierge.folderThisMessage")}
                   removeLabel={t("concierge.removeFolder")}
                   onRemove={uploadInFlight ? undefined : () => setFolder(null)}
                 >
@@ -491,7 +571,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                         >
                           {modelRows(modelSelection.value).map((option) => (
                             <DropdownMenuRadioItem key={option.id} value={option.id}>
-                              {t(option.labelKey)}
+                              {option.id === DEFAULT_LARGE_MODEL_SELECTION
+                                ? t("modelSelector.options.autoFollowsDefault")
+                                : modelOptionLabel(option, t("modelSelector.options.auto"))}
                             </DropdownMenuRadioItem>
                           ))}
                         </DropdownMenuRadioGroup>
@@ -506,7 +588,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                           >
                             <MoreHorizontal aria-hidden />
                             {t("modelSelector.showAll", {
-                              count: LARGE_MODEL_OPTIONS.length,
+                              count: modelOptions(modelSelection.value).length,
                             })}
                           </DropdownMenuItem>
                         )}
@@ -618,11 +700,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       addPendingFiles(files);
                     }}
                     placeholder={
-                      pendingUploads.length > 0
+                      placeholder ??
+                      (pendingUploads.length > 0
                         ? t("composer.placeholderWithUploads")
-                        : replyDraft?.thread && replyDraft.threadTitle
-                          ? t("thread.replyPlaceholder", { title: replyDraft.threadTitle })
-                          : (namedPlaceholder ?? t("concierge.placeholder"))
+                        : (namedPlaceholder ?? t("concierge.placeholder")))
                     }
                     rows={1}
                     className="block w-full resize-none border-0 bg-transparent text-composer text-foreground placeholder:truncate placeholder:text-subtle-foreground focus:outline-none"
@@ -635,22 +716,35 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   />
                 }
               />
-              <VoiceInputSpokenText
-                textareaRef={textareaRef}
-                value={inputText}
-                spoken={voice.spoken}
-              />
+              <VoiceInputSpokenText textareaRef={textareaRef} preview={voice.preview} />
             </div>
             {voice.state === "listening" ? (
               <VoiceInputWaveform level={voice.level} className="flex-1 self-center" />
             ) : voice.active ? (
               <div aria-hidden className="flex-1" />
             ) : null}
-            {voice.available && (voice.active || !uploadInFlight) ? (
+            {voice.available && !conversation.active && (voice.active || !uploadInFlight) ? (
               <VoiceInputButton state={voice.state} onToggle={voice.toggle} />
             ) : null}
+            {conversation.available && !conversation.active && !voice.active && !uploadInFlight ? (
+              <VoiceConversationButton
+                onStart={() => {
+                  onVoiceStart?.();
+                  conversation.start();
+                }}
+              />
+            ) : null}
+            {conversation.active ? (
+              <>
+                <VoiceConversationMute
+                  muted={conversation.muted}
+                  onToggle={conversation.toggleMute}
+                />
+                <VoiceConversationEnd onEnd={conversation.end} />
+              </>
+            ) : null}
             {/* Hidden while voice input is on, so its square is never mistaken for voice input's. */}
-            {isStreaming && onStop && !voice.active && (
+            {isStreaming && onStop && !voice.active && !conversation.active && (
               <Button
                 type="button"
                 variant="outline"
@@ -663,7 +757,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 <span aria-hidden="true" className="inline-block size-2.5 bg-foreground" />
               </Button>
             )}
-            {uploadInFlight ? (
+            {conversation.active ? null : uploadInFlight ? (
               <Button
                 variant="secondary"
                 size="icon-sm"

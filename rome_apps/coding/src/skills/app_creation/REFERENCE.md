@@ -36,7 +36,7 @@ A complete Rome app has the following root layout (not every file is required
     │   └── index.test.ts       # Tests (recommended)
     ├── agents/<name>.yaml      # App-private agent definitions
     ├── skills/<name>/SKILL.md  # Skills the agent can pick up
-    ├── hooks/<name>/           # Channel / event hooks (e.g. channel-message)
+    ├── hooks/<name>/           # Event hooks (e.g. app-started)
     ├── api/index.ts            # Entry for /api/apps/<appId>/...
     ├── db/
     │   ├── schema.ts           # Drizzle table definitions
@@ -76,6 +76,10 @@ web:                             # Optional — enables the web UI
   manifest: web/manifest.json    # rslib output manifest
   displayName: Coding            # Title Case, like `name`
   navLabel: Coding               # Title Case, like `name`
+  # shareTarget:                 # Optional — the page takes shared text in `?text=`
+  #   path: /quick               # App route; defaults to the app's own page
+  #   width: 380                 # Optional window size the page is designed for (280–720)
+  #   height: 460                # (200–900)
 
 api:                             # Optional — enables the HTTP API
   entry: api/index               # Without extension
@@ -90,7 +94,7 @@ skills:                          # Optional — skill directories the app ships
   - skills/app_creation
 
 hooks:                           # Optional — runtime hooks
-  - hooks/channel-message
+  - hooks/app-started
 ```
 
 **Rule:** validation is strict — unknown fields in `app.yaml`, `action.yaml`,
@@ -129,7 +133,7 @@ Use these fixed ids instead of guessing the owner of a platform artifact:
 | Send a message / read channel history | `system:send_message`, `system:fetch_channel_history` |
 | Publish/search event types | `system:publish_event`, `system:search_event_catalog` |
 | Call a connected provider API | `connector:connector_proxy` |
-| Core agents | `core:main`, `core:envoy` |
+| Core agents | `core:main` |
 | General-purpose agents | `assistant:assistant`, `assistant:explore` |
 | Coding agent | `coding:coding` |
 | App authoring skills | `coding:app_creation`, `coding:workflow_creation`, `coding:app_remix`, `coding:app_verification` |
@@ -211,6 +215,9 @@ sideEffects: read-only|write # IMPORTANT: write may trigger approval policies
 `public` actions enter an agent's catalog through `actions: ["*"]` or an exact
 canonical reference. `explicit` actions require the exact reference. This field
 does not restrict routines, hooks, app APIs, or calls from another action.
+`"*"` includes Rome's own read tools, such as the people, device and routine
+lists, so name each action of an agent that visitors can reach or that reads
+untrusted input.
 
 ### `agents/<name>.yaml`
 
@@ -261,12 +268,12 @@ provider's native structured-output API. The provider returns one schema-valid
 terminal value or fails the turn.
 
 ```yaml
-name: sentinel
-description: Triages incoming messages from untrusted senders
+name: triage
+description: Triages incoming support requests
 tier: small
 permissionMode: bypassPermissions
 tools: []
-actions: ["*"]
+actions: []
 outputSchema:
   type: object
   required: [decision, reason]
@@ -286,7 +293,7 @@ While iterating `agentRunner.run()`, callers read the validated payload from
 the terminal `result`:
 
 ```ts
-for await (const msg of agentRunner.run({ agentName: "research-app:sentinel", prompt })) {
+for await (const msg of agentRunner.run({ agentName: "research-app:triage", prompt })) {
   if (msg.type === "result" && msg.structuredOutput) {
     const { decision, reason } = msg.structuredOutput as {
       decision: string;
@@ -1075,6 +1082,14 @@ use [<appName>](/apps/<appId>) to get the correct URL. DO NOT present the localh
   `navigateRome({ path: "apps", appId, subPath: "<detailId>" })`. See
   "Frontend SDK → Common helpers" above. AUTHORING.md §9 covers the design rule.
 
+### Taking shared text: `web.shareTarget`
+
+Declare `web.shareTarget` when the app does something useful with a piece of text the user is looking at elsewhere: translate it, define it, save it, reply to it. The Mac app's ⌥D shortcut then opens the page in a floating panel with the selected text, and phones list the app in their share sheet. Rome opens `/full/apps/<appId><path>?text=…`. The page:
+
+- reads `text` once on load (`new URLSearchParams(location.search).get("text")`), starts its work with it, and removes it from the URL so a reload does not repeat the work;
+- treats no `text` as an ordinary open;
+- is designed for the window it opens in. Point `path` at a compact view built for it (the answer first and large, secondary detail collapsed, a small input for the next lookup, a link to the full page) and give that view's `width` and `height`. Without a size, the Mac panel opens at 420 × 560.
+
 ### Mobile / responsive design
 
 Rome apps render inside the dashboard shell on both desktop and mobile
@@ -1240,10 +1255,8 @@ The template's `src/db/README.md` has more detail.
 
 ## Hooks
 
-A hook is a callback registered against the daemon's event loop. The
-canonical example is the `channel-message` hook: every incoming channel
-message flows through it, and the hook decides whether to dispatch the
-sentinel agent.
+A hook is a callback registered against the daemon's event loop, such as
+`app-started` at boot or `agent-turn-finished` after each agent turn.
 
 Hook directory layout:
 
@@ -1253,11 +1266,13 @@ src/hooks/<name>/
 ```
 
 The directory name is the hook type, and `app.yaml` lists the directory
-under `hooks:`. The hook types are `channel-message`, `agent-turn-started`,
+under `hooks:`. The hook types are `agent-turn-started`,
 `agent-turn-finished`, `turn-middleware`, and `app-started`. Each type's
 `createHook` deps and hook interface are exported from
-`@rome-os/app-runtime`. See the community sample repo for an inbox-style
-channel hook.
+`@rome-os/app-runtime`.
+
+Do not add a `channel-message` hook. It is deprecated: Rome answers every
+message said on a connection itself, and a later release removes the hook.
 
 ### Setting up on start: `app-started`
 

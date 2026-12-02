@@ -154,6 +154,7 @@ export async function runHostConnection(
       onFrame: (frame) => void executor.receiveFrame(frame),
       onNotification: options.onNotification,
       onStatus: (status) => {
+        if (status !== "online" && status !== "connecting") executor.disconnect();
         options.audit?.host(
           {
             event: "connection",
@@ -165,13 +166,12 @@ export async function runHostConnection(
           [active.token],
         );
         options.onEvent?.({ type: "connection", status });
-        if (status !== "online" && status !== "connecting") executor.disconnect();
         if (status === "revoked" || status === "superseded") {
           queueMicrotask(() =>
             finish(
               new Error(
                 status === "revoked"
-                  ? "Authorization revoked. Explicit authorization is required."
+                  ? "This device was removed from your account. Connect it again to add it back."
                   : "Another connection replaced this device. This process has stopped.",
               ),
             ),

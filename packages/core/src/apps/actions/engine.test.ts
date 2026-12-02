@@ -11,14 +11,20 @@ import { actionExecutionContext, type ActionExecutionStore } from "./context.js"
 import { hashArgs, replayContext, type JournalEntry } from "./replay.js";
 import { ActionRegistryImpl } from "./registry.js";
 import type { MemoryHeadroom } from "../../instance/memory-headroom.js";
-import type { Action, ActionResult } from "./types.js";
+import { type Action, type ActionResult, withApprovalPerCall } from "./types.js";
+import type { IpcRpc } from "./ipc.js";
+import type { WorkerRpcServer } from "./worker-rpc.js";
 import { callAction } from "./call-action.js";
 import { emitAgentMessage, type ActionRuntimeEvent } from "./runtime-events.js";
 import {
   getCurrentHookInvocationContext,
   runWithHookInvocationContext,
 } from "../../core/hook-recursion.js";
-import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
+import {
+  currentSessionActor,
+  runWithSessionActor,
+  type SessionActor,
+} from "../../access/session-actor.js";
 import {
   createTestRome,
   buildAction,
@@ -195,6 +201,29 @@ describe("ActionEngine", () => {
 
       await engine.stopWorkerWarmPool();
       expect(children[0].sent).toContainEqual({ type: "shutdown" });
+    });
+
+    it("serves a worker's call as no one's, whoever's work forked the worker", async () => {
+      const { children, actionWorkerFork } = installFakeChildProcessFactory();
+      const engine = new ActionEngine(new ActionRegistryImpl(), createActionEngineRepos(), {
+        processRole: "main",
+        workerWarmPoolSize: 1,
+        actionWorkerFork,
+      });
+      const servedAs: unknown[] = [];
+      engine.setWorkerRpcServer({
+        register: (rpc: IpcRpc) =>
+          rpc.handle("test.whose", async () => {
+            servedAs.push((await currentSessionActor()) ?? null);
+          }),
+      } as unknown as WorkerRpcServer);
+      const request = { type: "rpc_request", reqId: "1", method: "test.whose", params: {} };
+      runWithSessionActor({ kind: "guardian", userId: "g", via: "cookie" }, () => {
+        engine.startWorkerWarmPool();
+        children[0].emit("message", request);
+      });
+      await rs.waitFor(() => expect(servedAs).toEqual([null]));
+      await engine.stopWorkerWarmPool();
     });
 
     it("recycles idle warm workers on pool restart", async () => {
@@ -406,13 +435,15 @@ describe("ActionEngine", () => {
       const inMain = async (): Promise<ActionResult> => ({ status: "ok", data: "ran-in-main" });
 
       function engineWith(
-        actions: Action[],
+        actions: Action[] | ActionRegistryImpl,
         isFirstPartyAction?: (name: string) => boolean,
         maxWorkerProcesses = 8,
         autoRespond = true,
+        mainActions?: ReadonlySet<string>,
       ) {
-        const registry = new ActionRegistryImpl();
-        for (const action of actions) registry.register(action);
+        let registry = new ActionRegistryImpl();
+        if (actions instanceof ActionRegistryImpl) registry = actions;
+        else for (const action of actions) registry.register(action);
         const { children, actionWorkerFork } = installFakeChildProcessFactory({ autoRespond });
         const engine = new ActionEngine(registry, createActionEngineRepos(), {
           processRole: "main",
@@ -420,6 +451,7 @@ describe("ActionEngine", () => {
           maxWorkerProcesses,
           actionWorkerFork,
           isFirstPartyAction,
+          mainActions,
         });
         return { engine, children, actionWorkerFork };
       }
@@ -462,6 +494,68 @@ describe("ActionEngine", () => {
 
         children[0].completeNext();
         await expect(busy).resolves.toEqual({ status: "ok", data: "root" });
+      });
+
+      it("runs an action core registers in main alone, such as an agent tool, in main", async () => {
+        const { engine, actionWorkerFork } = engineWith(
+          [buildAction("system:pause_routine", { type: "system", execute: inMain })],
+          () => true,
+          8,
+          true,
+          new Set(["system:pause_routine"]),
+        );
+
+        await expect(engine.run("system:pause_routine", {})).resolves.toEqual({
+          status: "ok",
+          data: "ran-in-main",
+        });
+        expect(actionWorkerFork).not.toHaveBeenCalled();
+      });
+
+      it("runs core's own main action in main even when its app's first-party check fails", async () => {
+        const { engine, actionWorkerFork } = engineWith(
+          [buildAction("system:pause_routine", { type: "system", execute: inMain })],
+          () => {
+            throw new Error("lockfile unreadable");
+          },
+          8,
+          true,
+          new Set(["system:pause_routine"]),
+        );
+
+        await expect(engine.run("system:pause_routine", {})).resolves.toEqual({
+          status: "ok",
+          data: "ran-in-main",
+        });
+        expect(actionWorkerFork).not.toHaveBeenCalled();
+      });
+
+      it("forks a worker for an app's action under a main action's name", async () => {
+        const registry = new ActionRegistryImpl();
+        registry.register(
+          buildAction("system:pause_routine", { type: "system", execute: inMain }),
+          {
+            kind: "action",
+            ownerType: "app",
+            ownerId: "system",
+            publicName: "pause_routine",
+            aliases: [],
+            sourcePath: "",
+          },
+        );
+        const { engine, actionWorkerFork } = engineWith(
+          registry,
+          () => false,
+          8,
+          true,
+          new Set(["system:pause_routine"]),
+        );
+
+        await expect(engine.run("system:pause_routine", {})).resolves.toEqual({
+          status: "ok",
+          data: "system:pause_routine",
+        });
+        expect(actionWorkerFork).toHaveBeenCalledTimes(1);
       });
 
       it("forks a worker for a first-party action outside the allowlist", async () => {
@@ -1783,6 +1877,124 @@ describe("ActionEngine", () => {
       const row = await rome.repos.approvals.findById(result.approval.approvalId);
       expect(row!.status).toBe("pending");
     });
+
+    describe("an action that decides per call", () => {
+      // Asks only to remove, as the Apps page's manage tool does.
+      const manage = () => {
+        const recorded = recordingAction("manage", { requiresApproval: true });
+        const action = withApprovalPerCall({
+          ...recorded.action,
+          preview: async (args) =>
+            args.remove === true
+              ? { kind: "generic" as const, title: "Remove it", summary: "It goes." }
+              : undefined,
+        });
+        return { action, calls: recorded.calls };
+      };
+
+      it("runs a call its preview words no card for, without an approval", async () => {
+        const { action, calls } = manage();
+        await setup({ actions: [action] });
+
+        const result = await rome.actionEngine.run("manage", { remove: false });
+
+        expect(result.status).toBe("ok");
+        expect(calls).toEqual([{ remove: false }]);
+        expect(await rome.repos.approvals.findPending()).toEqual([]);
+      });
+
+      it("parks a call its preview words a card for, on that card, and does not run it", async () => {
+        const { action, calls } = manage();
+        const created: ApprovalCreatedEvent[] = [];
+        await setup({
+          actions: [action],
+          engine: { onApprovalCreated: async (event) => void created.push(event) },
+        });
+
+        const result = await rome.actionEngine.run("manage", { remove: true });
+
+        if (result.status !== "pending_approval") {
+          throw new Error(`expected pending_approval, got ${result.status}`);
+        }
+        expect(calls).toEqual([]);
+        expect(created.map((event) => event.preview)).toEqual([
+          { kind: "generic", title: "Remove it", summary: "It goes." },
+        ]);
+      });
+
+      it("runs a parked call once the guardian approves it", async () => {
+        const { action, calls } = manage();
+        await setup({ actions: [action] });
+        const first = await rome.actionEngine.run("manage", { remove: true });
+        if (first.status !== "pending_approval") {
+          throw new Error(`expected pending_approval, got ${first.status}`);
+        }
+        const approval = await rome.repos.approvals.findById(first.approval.approvalId);
+        const payload = approval!.payload as {
+          rootArgs: Record<string, unknown>;
+          rootExecutionId: string;
+          replayJournal: JournalEntry[];
+        };
+
+        const replayed = await rome.actionEngine.run("manage", payload.rootArgs, {
+          initiator: `approval:${first.approval.approvalId}`,
+          replayJournal: payload.replayJournal,
+          replayRootExecutionId: payload.rootExecutionId,
+        });
+
+        expect(replayed.status).toBe("ok");
+        expect(calls).toEqual([{ remove: true }]);
+      });
+
+      it("does not run a call whose preview throws, and asks for no approval", async () => {
+        const recorded = recordingAction("manage", { requiresApproval: true });
+        const action = withApprovalPerCall({
+          ...recorded.action,
+          preview: () => {
+            throw new Error("no such app");
+          },
+        });
+        await setup({ actions: [action] });
+
+        const result = await rome.actionEngine.run("manage", { remove: true });
+
+        expect(result).toEqual({
+          status: "error",
+          error: expect.stringContaining("manage did not run"),
+        });
+        expect(recorded.calls).toEqual([]);
+        expect(await rome.repos.approvals.findPending()).toEqual([]);
+      });
+
+      it("asks the same of a nested call", async () => {
+        const { action, calls } = manage();
+        await setup({
+          actions: [
+            action,
+            buildAction("caller", {
+              execute: async (args) => callAction("manage", args),
+            }),
+          ],
+        });
+
+        const kept = await rome.actionEngine.run("caller", { remove: false });
+        const removed = await rome.actionEngine.run("caller", { remove: true });
+
+        expect(kept.status).toBe("ok");
+        expect(removed.status).toBe("pending_approval");
+        expect(calls).toEqual([{ remove: false }]);
+      });
+    });
+
+    it("asks on every call of an action that does not decide per call, whatever its preview", async () => {
+      const recorded = recordingAction("risky", { requiresApproval: true });
+      await setup({ actions: [{ ...recorded.action, preview: async () => undefined }] });
+
+      const result = await rome.actionEngine.run("risky", {});
+
+      expect(result.status).toBe("pending_approval");
+      expect(recorded.calls).toEqual([]);
+    });
   });
 
   // run() — nested call, record mode
@@ -1943,6 +2155,58 @@ describe("ActionEngine", () => {
       });
       expect(Array.isArray(payload.replayJournal)).toBe(true);
       expect((payload.replayJournal as unknown[]).length).toBeGreaterThan(0);
+    });
+
+    it("keeps the asking turn in the approval payload, so the replay reads as that turn", async () => {
+      await setup({
+        actions: [
+          buildAction("needs_approval", { requiresApproval: true }),
+          buildAction("parent", {
+            execute: async () => {
+              await callAction("needs_approval", { target: "prod" });
+              return { status: "ok" };
+            },
+          }),
+        ],
+      });
+
+      // A summoned agent's call: a turn, but no chat.
+      const result = await rome.actionEngine.run("parent", {}, { turnId: "turn-3" });
+
+      if (result.status !== "pending_approval") {
+        throw new Error(`expected pending_approval, got ${result.status}`);
+      }
+      const row = await rome.repos.approvals.findById(result.approval.approvalId);
+      expect(row!.payload).toMatchObject({ turnId: "turn-3" });
+    });
+
+    it("runs a nested approval's preview as the asking turn", async () => {
+      const seen: Array<{ turnId?: string; actor?: string }> = [];
+      await setup({
+        actions: [
+          {
+            ...buildAction("needs_approval", { requiresApproval: true }),
+            preview: () => {
+              const store = actionExecutionContext.getStore();
+              seen.push({
+                turnId: store?.turnId,
+                actor: store?.actor?.kind,
+              });
+              return { kind: "generic" as const, title: "Nested", summary: "card" };
+            },
+          },
+          buildAction("parent", {
+            execute: async () => {
+              await callAction("needs_approval", { target: "prod" });
+              return { status: "ok" };
+            },
+          }),
+        ],
+      });
+
+      await rome.actionEngine.run("parent", {}, { turnId: "turn-3", actor: { kind: "anonymous" } });
+
+      expect(seen).toEqual([{ turnId: "turn-3", actor: "anonymous" }]);
     });
 
     it("fires onApprovalCreated with preview for a nested requiresApproval action", async () => {
@@ -2193,7 +2457,11 @@ describe("ActionEngine", () => {
         },
       ];
 
-      const result = await rome.actionEngine.run("parent", {}, { replayJournal });
+      const result = await rome.actionEngine.run(
+        "parent",
+        {},
+        { replayJournal, approvedSequence: 0 },
+      );
       if (result.status !== "ok") throw new Error(`expected ok, got ${result.status}`);
       expect(result.data).toBe("executed");
       expect(child.calls).toEqual([{ x: 1 }]);
@@ -2231,7 +2499,7 @@ describe("ActionEngine", () => {
         },
       ];
 
-      await rome.actionEngine.run("parent", {}, { replayJournal });
+      await rome.actionEngine.run("parent", {}, { replayJournal, approvedSequence: 0 });
       expect(modeAfterApproval).toBe("record");
     });
 
@@ -2268,6 +2536,7 @@ describe("ActionEngine", () => {
         {
           replayJournal,
           replayRootExecutionId: rootExecutionId,
+          approvedSequence: 0,
         },
       );
 
@@ -2278,15 +2547,9 @@ describe("ActionEngine", () => {
         status: "completed",
         result: { status: "ok", data: "done" },
       });
-      // The replayed execution is currently double-journaled: besides the
-      // in-place update above, it is re-appended as a fresh completed entry.
-      expect(journal).toHaveLength(2);
-      expect(journal[1]).toMatchObject({
-        sequence: 1,
-        actionName: "child",
-        status: "completed",
-        result: { status: "ok", data: "done" },
-      });
+      // The replayed execution updates the row it owns instead of appending a
+      // fresh completed copy that a later call could mistake for history.
+      expect(journal).toHaveLength(1);
     });
 
     it("advances replayIndex after each matched entry", async () => {
@@ -2328,7 +2591,11 @@ describe("ActionEngine", () => {
         },
       ];
 
-      const result = await rome.actionEngine.run("parent", {}, { replayJournal });
+      const result = await rome.actionEngine.run(
+        "parent",
+        {},
+        { replayJournal, approvedSequence: 1 },
+      );
       // "a" was cached (not re-executed), "b" was executed for real
       if (result.status !== "ok") throw new Error(`expected ok, got ${result.status}`);
       expect(result.data).toBe("B-fresh");
@@ -2746,7 +3013,11 @@ describe("ActionEngine", () => {
         },
       ];
 
-      const result = await rome.actionEngine.run("parent", {}, { replayJournal });
+      const result = await rome.actionEngine.run(
+        "parent",
+        {},
+        { replayJournal, approvedSequence: 1 },
+      );
       expect(result).toEqual({
         status: "ok",
         data: ["A-cached", "B", "C"],

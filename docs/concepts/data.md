@@ -2,13 +2,13 @@
 
 ## Memory
 
-The memory system provides persistent, git-tracked knowledge that survives across agent [sessions](sessions.md). It holds general memory (preferences, key facts, privacy boundaries), the agent's identity, a daily journal, relationship profiles for [persons](people.md#person), and summaries of the guardian's [projects](#projects).
+The memory system provides persistent, git-tracked knowledge that survives across agent [sessions](sessions.md). It holds general memory (preferences, key facts, privacy boundaries), the agent's identity, a daily journal, relationship profiles for [persons](../design/identity.md), and summaries of the guardian's [projects](#projects).
 
 **Contracts:**
 
-- The entire memory directory is a git repository: every change (by agents or the [guardian](people.md#guardian)) is tracked with full commit history and can be reverted.
+- The entire memory directory is a git repository: every change (by agents or the [guardian](../design/access.md)) is tracked with full commit history and can be reverted.
 - Key files load into agent context at session start. Person profiles and journal entries load on demand when relevant.
-- The agent name setting owns the `Agent Name` line in `IDENTITY.md`. When the guardian asks for a rename, the agent updates the setting and identity note together. The dashboard refreshes without a reload.
+- The agent name setting owns the `Agent Name` line in `IDENTITY.md`. When someone asks for a rename, the agent updates the setting and identity note together. The dashboard refreshes without a reload.
 - Privacy boundaries are part of memory itself: topics marked off-limits must not be remembered.
 
 **Not to be confused with:**
@@ -42,6 +42,7 @@ A file shown in a dashboard chat is a copy in the profile's `assets` folder unde
 **Contracts:**
 
 - The copy is read-only and never changes. The dashboard serves it at `/api/assets/<id>.<ext>` behind the same session check as the rest of `/api`, and the browser may cache it for a year. If the agent later overwrites the original file and shows it again, the earlier message keeps the earlier bytes.
+- Only `core:show_file` and attaching make these URLs. The route serves only the names the store gives, so a file written into `assets` by hand, or a URL made up for it, opens nothing.
 - An attached file's message links to that URL. The agent's copy of the turn also names the file's local path, so it can read the file.
 - `core:show_file` takes an absolute path to a regular file of at most 100 MB under the projects, memory or assets folder, with links resolved first. It refuses keys, credentials, `.env` files, databases and the insides of `.git`, `.ssh` and similar folders. It returns the URL and the Markdown that shows the file.
 - Only images, audio, video, and PDFs open in the browser. Every other type downloads.
@@ -50,7 +51,7 @@ A file shown in a dashboard chat is a copy in the profile's `assets` folder unde
 
 ## Routines
 
-A routine is a durable binding from a trigger to an [action](actions.md): when the trigger fires, Rome runs the named action with the routine's stored arguments. Trigger kinds are schedule, event-bus, and manual ("run now" only). Agents create routines when the guardian asks to automate or schedule something.
+A routine is a durable binding from a trigger to an [action](actions.md): when the trigger fires, Rome runs the named action with the routine's stored arguments. Trigger kinds are schedule, event-bus, and manual ("run now" only). A routine's own run cannot run a routine now, so routines cannot run each other without end. Agents create routines when the guardian asks to automate or schedule something.
 
 *Deprecated alias:* **Events** — surfaces that still say "events" for scheduled automation mean routines.
 
@@ -61,7 +62,7 @@ A routine is a durable binding from a trigger to an [action](actions.md): when t
 - Creating a routine fails when its stored arguments do not satisfy the bound action's input schema, so no routine is saved with arguments that fail on every fire.
 - A routine with an active run (executing, or parked awaiting [guardian approval](messaging.md#approvals)) cannot be deleted out from under it. The active-run check and the delete are atomic.
 - A run still executing when Rome stops is recorded as an error at the next start, so it does not block a delete. A run awaiting approval stays active.
-- An app-managed routine can only be deleted by the managing app, never by a user.
+- An app-managed routine can only be deleted by the managing app, never by a user. Uninstalling the app deletes its routines and their history. Disabling it only pauses the ones that fire its actions.
 - A schedule trigger states its timezone binding explicitly. *Floating* resolves against the guardian's current timezone, so the routine follows them when it changes. *Fixed* pins the stored zone forever.
 - A schedule that repeats every N days fires N calendar days apart, across month and year ends. The count starts on the routine's creation day, read in the zone the schedule fires in. A floating schedule reads that day in the guardian's current zone, so the first gap after the guardian changes zone can be shorter or longer than N days.
 
@@ -73,14 +74,14 @@ A routine is a durable binding from a trigger to an [action](actions.md): when t
 
 ## Personal data
 
-Personal data is data about the guardian that only they should see, which their devices push to Rome and Rome stores, such as Apple Health. It lives in the personal-data store and is read only in private turns ([audience](../domains/participation.md#audience)). Agents read it through `core:personal_data_catalog` and `core:personal_data_query`. The contracts for the ingest, the routes and the query are in [personal-data.md](../personal-data.md).
+Personal data is data about the guardian that only they should see, which their devices push to Rome and Rome stores, such as Apple Health. It lives in the personal-data store. Agents read it through `core:personal_data_catalog` and `core:personal_data_query`. The contracts for the ingest, the routes and the query are in [personal-data.md](../personal-data.md).
 
 - **Source**: where personal data comes from, such as `apple_health`. Each source declares its types in core.
 - **Origin**: the device that sent a source's data, such as the guardian's iPhone. A query reads one origin per source.
 - **Type**: one kind of reading or entry inside a source, such as `stepCount` or calendar `events`, with one shape: bucket, sample, record or entry.
 - **Sync**: one run on the device that reads changes and sends them.
 - **Ingest**: one batch as the server received it.
-- **Personal-data action**: an action that reads the store. It runs only in a private turn, and is refused in a shared one.
+- **Personal-data action**: an action that reads the store. Any turn may run it.
 
 **Contracts:**
 
@@ -88,13 +89,13 @@ Personal data is data about the guardian that only they should see, which their 
 - An ingest is idempotent per batch and per item, so a device may resend a batch after a lost answer.
 - Rome keeps personal data until the guardian deletes it. Deleting an origin removes its readings and keeps the ingest log, which holds counts and never a value.
 - Facts an agent already wrote into memory or a chat are not personal data anymore, and nothing checks where they go next.
-- A source does not need a connection. A source a device also reads live names its [device connection](../domains/connections.md#device-connection). Personal data depends on connections, never the reverse.
+- A source does not need a connection. A source a device also reads live names its [device connection](../design/connections.md). Personal data depends on connections, never the reverse.
 
 **Not to be confused with:**
 
 - **[Memory](#memory)** — memory is authored and loads into context. Personal data is measured, and an agent reads it on demand.
 - **[App data](apps.md#app-data)** — app data belongs to an app. No app owns personal data.
-- **[Device connection](../domains/connections.md#device-connection)** — a device connection reads the device live and stores nothing. Personal data is what a sync stored.
+- **[Device connection](../design/connections.md)** — a device connection reads the device live and stores nothing. Personal data is what a sync stored.
 
 ## Database
 

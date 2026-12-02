@@ -9,10 +9,10 @@
   },
   "tabs": {
     "Appearance": "Appearance",
+    "Team": "Team",
     "Connections": "Connections",
     "Favors": "Favors",
     "Trust": "Trust",
-    "Channels": "Channels",
     "AI Tools": "AI Tools",
     "Advanced": "Advanced",
     "Devices": "Devices"
@@ -53,7 +53,32 @@
     "title": "Connect {{title}}",
     "onDevice": "Connect {{title}} on {{device}}: open the Rome app there and turn it on under Settings › Connections. Then go back to the chat and say it's done.",
     "connected": "{{title}} is connected on {{device}}. Go back to the chat and say it's done.",
-    "yourDevice": "your device"
+    "yourDevice": "your device",
+    "retry": "Try again",
+    "notAComputer": "This connection turns on one capability of a device that already uses Rome. It doesn't add a computer or bring an offline one back online.",
+    "devicesLink": "Manage computers in Settings › Devices"
+  },
+  "connectAccount": {
+    "title": "Connect an account",
+    "intro": "Connect an account you message Rome from, so Rome knows its messages come from you. Get a code here, then send it to Rome from that account.",
+    "getCode": "Get a code",
+    "getNewCode": "Get a new code",
+    "asking": "Getting a code…",
+    "replaces": "A new code replaces this one, and this one stops working.",
+    "yourCode": "Your code",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyRefused": "Could not copy. Select the code instead",
+    "expiresIn": "Stops working in {{time}}",
+    "expired": "This code has expired.",
+    "stepsTitle": "Send it to Rome",
+    "stepOpen": "Open a direct message with Rome from the account you want to connect.",
+    "stepSend": "Send only the code, with nothing else in the message.",
+    "stepWait": "Wait for Rome to answer that the account is connected.",
+    "warningTitle": "This code is yours alone",
+    "warningBody": "Send it only from your own account, and share it with nobody. Whoever sends it gets your access to Rome.",
+    "errorTitle": "Could not get a code",
+    "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian to invite your email."
   },
   "connections": {
     "loading": "Loading connections",
@@ -104,7 +129,6 @@
       "endedAnother": "This is a different account, so Rome ended the connection to the earlier account and connected this one.",
       "newAccount": "New account",
       "noAgent": "None. Rome does not listen to this account.",
-      "changeInEnvoys": "Change in Envoys",
       "agentSpeaksAs": "Speaks as this account",
       "agentAnswersForYou": "Answers for you from this account",
       "noAgentTitle": "No agent",
@@ -131,6 +155,14 @@
     },
     "composio": {
       "unavailable": "Composio is not available on this host."
+    },
+    "accountTypes": {
+      "bot": "Bot",
+      "officialApp": "Official app",
+      "personal": "Personal account",
+      "agentInbox": "Agent inbox",
+      "store": "Store",
+      "agent": "Agent"
     },
     "cards": {
       "telegram": {
@@ -166,24 +198,6 @@
           }
         }
       },
-      "wechat": {
-        "bot": {
-          "title": "Your WeChat",
-          "bullets": {
-            "reply": "Reply when people message you on WeChat",
-            "start": "Start a task when a new message arrives"
-          }
-        },
-        "session": {
-          "title": "Your account",
-          "bullets": {
-            "read": "Read your own WeChat chats, groups and message history",
-            "recap": "Recap what you missed while you were away",
-            "search": "Find what someone told you, without scrolling for it"
-          },
-          "privacyNote": "Read-only — Rome never sends WeChat messages. WeChat runs on your own instance and your chats are read there; they never leave it. Disconnect anytime."
-        }
-      },
       "linkedin": {
         "bot": {
           "title": "Your LinkedIn",
@@ -206,16 +220,21 @@
           }
         }
       },
-      "slack_bot": {
+      "slack_app": {
         "bot": {
-          "titleFallback": "Your agent's Slack account",
+          "title": "Rome in your Slack",
           "bullets": {
-            "reply": "Reply when people message {{identity}} or mention it in a channel",
-            "start": "Start a task when a new message arrives"
-          },
-          "bulletsFallback": {
-            "reply": "Reply when people message this account or mention it in a channel",
-            "start": "Start a task when a new message arrives"
+            "reply": "Answer your direct messages and mentions in your Slack workspace",
+            "tasks": "Run tasks you ask for there and reply with the result"
+          }
+        }
+      },
+      "discord_app": {
+        "bot": {
+          "title": "Rome in your Discord",
+          "bullets": {
+            "reply": "Answer your direct messages, and your @mentions in your servers",
+            "tasks": "Run tasks you ask for there and reply with the result"
           }
         }
       },
@@ -265,13 +284,13 @@
           "privacyNote": "You approve access on Google; you can disconnect here anytime."
         }
       },
-      "slack": {
+      "microsoft": {
         "user": {
-          "title": "Your Slack account",
+          "title": "Your Microsoft account",
           "bullets": {
-            "work": "Send and read messages in your Slack workspace as you"
+            "work": "Read your Outlook mail, and send messages only after you approve each one"
           },
-          "privacyNote": "You approve access on Slack; you can disconnect here anytime."
+          "privacyNote": "You approve access on Microsoft; you can disconnect here anytime."
         }
       },
       "shopify": {
@@ -295,6 +314,96 @@
     "sections": {
       "connected": "Connected · {{count}}",
       "add": "Add a connection"
+    },
+    "setup": {
+      "actions": {
+        "submit": "Continue",
+        "cancel": "Cancel",
+        "retry": "Try again",
+        "continue": "Continue",
+        "connected": "Connected",
+        "failed": "Something went wrong",
+        "cancelled": "Cancelled"
+      },
+      "forms": {
+        "feishu": {
+          "mode": {
+            "fields": {
+              "mode": {
+                "label": "Setup method",
+                "description": "Choose how to connect: agent-ready scans a QR code to create Rome's app in your tenant automatically; manual pastes an existing custom app's credentials.",
+                "options": {
+                  "agent-ready": "Agent-ready (scan QR code)",
+                  "manual": "Manual (App ID & App Secret)"
+                }
+              },
+              "domain": {
+                "label": "Domain",
+                "options": {
+                  "feishu": "Feishu (China · feishu.cn)",
+                  "lark": "Lark (Global · larksuite.com)"
+                }
+              }
+            }
+          },
+          "renew": {
+            "instructions": "Select your domain and paste this app's App ID and App Secret again on the next step.",
+            "fields": {
+              "domain": {
+                "label": "Domain",
+                "options": {
+                  "feishu": "Feishu (China · feishu.cn)",
+                  "lark": "Lark (Global · larksuite.com)"
+                }
+              }
+            }
+          },
+          "credentials": {
+            "instructions": "Paste your Feishu/Lark custom-app App ID and App Secret.",
+            "fields": {
+              "appId": {
+                "label": "App ID"
+              },
+              "appSecret": {
+                "label": "App secret"
+              }
+            }
+          }
+        }
+      },
+      "views": {
+        "feishu": {
+          "preparing": {
+            "title": "Creating the agent app",
+            "body": {
+              "preparing": "Preparing the app-creation QR code…"
+            }
+          },
+          "qr": {
+            "title": "Scan to create the agent app",
+            "body": {
+              "scan": "Scan this QR code in the Feishu/Lark mobile app to create Rome's agent app in your tenant.",
+              "expires": "The QR code expires at {{expiresAt}}."
+            },
+            "links": {
+              "openCreatePage": "Open the app-creation page",
+              "qrCode": "QR code"
+            }
+          },
+          "finishing": {
+            "title": "Finishing setup",
+            "body": {
+              "finishing": "Reading the bot's name…"
+            }
+          },
+          "connected": {
+            "title": "Feishu connected",
+            "body": {
+              "ready": "App {{appId}} is live. Send the bot a private message, then approve your account in Settings → Connections or Activity."
+            }
+          }
+        }
+      }
     }
   },
   "appKeys": {
@@ -407,36 +516,9 @@
     "neverUsed": "Never used",
     "grantedUntil": "Granted until {{time}}"
   },
-  "trust": {
-    "title": "Bond Level Rules",
-    "trustedLevels": {
-      "title": "Trusted messages",
-      "description": "Messages from persons with these bond levels bypass sentinel triage."
-    },
-    "replyToLevels": {
-      "title": "Reply to messages",
-      "description": "Rome replies only to incoming messages from these bond levels."
-    },
-    "levels": {
-      "guardian": "guardian",
-      "inner-circle": "inner-circle",
-      "acquaintance": "acquaintance",
-      "other": "other"
-    }
-  },
   "channels": {
     "conversationSettings": {
-      "configure": "Configure chats",
-      "searchPlaceholder": "Search provider, workspace, or chat",
-      "allConnections": "All connections",
-      "anyStatus": "Any status",
-      "connectionFilterAria": "Filter by connection",
-      "statusFilterAria": "Filter by status",
-      "status": {
-        "online": "Online",
-        "offline": "Offline",
-        "notConnected": "Not connected"
-      },
+      "searchPlaceholder": "Search chats",
       "kinds": {
         "channel": "Channel",
         "group": "Group",
@@ -444,12 +526,8 @@
         "topic": "Topic"
       },
       "loading": "Loading chats…",
-      "emptyTitle": "No configurable chats found",
-      "emptyDescription": "Connect an account on a supported platform, or send a message so Rome can discover the chat.",
+      "emptyTitle": "Every chat follows the defaults",
       "loadMore": "Load more",
-      "overrideCount_one": "{{count}} override",
-      "overrideCount_other": "{{count}} overrides",
-      "providerDefaults": "product defaults",
       "sections": {
         "activation": "Activation",
         "replies": "Replies",
@@ -466,24 +544,23 @@
         "sessionReset": "Provider session reset"
       },
       "descriptions": {
-        "sessionReset": "Clears the agent's memory kept by the model provider"
-      },
-      "source": {
-        "overridden": "Overridden"
+        "sessionReset": "Clears the agent's memory kept by the model provider."
       },
       "options": {
-        "mention": "Only when mentioned",
         "mentions": "Only mentions",
         "all": "All",
         "ignore": "Ignore",
         "respond": "Respond",
         "thread": "Native thread",
-        "inline": "Inline"
+        "inline": "Inline",
+        "replyRule": {
+          "mention": "Only when addressed",
+          "all": "Every message"
+        }
       },
       "mainAgent": "main (default)",
       "accountAgent": "{{agent}} (this account's agent)",
-      "silentAccount": "Messages here do not reach Rome until this account has an agent.",
-      "silentAccountLink": "<account>Link one on the account</account>.",
+      "silentAccount": "Messages here do not reach Rome until this connected account has an agent.",
       "silentAccountOverride": "This chat's choice, {{agent}}, applies once one is linked.",
       "sessionReset": {
         "never": "Never",
@@ -500,7 +577,38 @@
         "utc": "UTC"
       },
       "saving": "Saving…",
-      "retry": "Retry"
+      "retry": "Retry",
+      "chatRules": {
+        "title": "Chat rules"
+      },
+      "otherChats": "Group chats by default:",
+      "addChat": "Add chat",
+      "noMatches": "No chats match",
+      "findChats": "A chat shows up here once Rome sees a message in it.",
+      "close": "Close",
+      "addDialog": {
+        "title": "Add a chat"
+      },
+      "resetToDefaults": "Reset to defaults",
+      "changed": "Changed from the default",
+      "summary": {
+        "defaults": "Follows the defaults",
+        "on": "On",
+        "off": "Off",
+        "thread": "Replies in a thread",
+        "inline": "Replies inline",
+        "agent": "Answered by {{agent}}",
+        "resetNever": "Never resets",
+        "resetDaily": "Resets daily at {{time}} UTC",
+        "resetIdle": "Resets after {{duration}} idle",
+        "minutes_one": "{{count}} minute",
+        "minutes_other": "{{count}} minutes",
+        "hours_one": "{{count}} hour",
+        "hours_other": "{{count}} hours",
+        "days_one": "{{count}} day",
+        "days_other": "{{count}} days"
+      },
+      "allListed": "Every chat here already has rules of its own."
     },
     "restartNeededFallback": "Backend unreachable — restart required to apply changes",
     "disconnectFailedFallback": "Failed to disconnect.",
@@ -512,8 +620,8 @@
       "connected": "Connected",
       "disconnected": "Disconnected",
       "configured": "Configured",
-      "awaitingVerification": "Awaiting Verification",
-      "codePending": "Code Pending"
+      "awaitingVerification": "Awaiting verification",
+      "codePending": "Code pending"
     },
     "connectedAs": "Connected as",
     "telegram": {
@@ -525,21 +633,34 @@
       "yourBot": "your agent's account",
       "waitingVerification": "Waiting for verification...",
       "codeShownEarlier": "Verification code was shown when you first connected. Disconnect and reconnect to generate a new code.",
-      "botTokenLabel": "Bot Token",
+      "botTokenLabel": "Bot token",
       "botTokenPlaceholder": "Bot token from @BotFather"
+    },
+    "discordApp": {
+      "link": "Link Discord",
+      "blurb": "Talk to Rome on Discord",
+      "add": "Add to server",
+      "remove": "Remove",
+      "removing": "Removing…",
+      "retry": "Retry",
+      "loadFailed": "Couldn't load your servers.",
+      "addFailed": "Couldn't open Discord. Try again.",
+      "removeFailed": "Couldn't remove {{name}}. Try again.",
+      "howTo": "@Rome in a channel.",
+      "servers": "Servers",
+      "empty": "Add Rome to a server to @mention it in channels.",
+      "manage": "More",
+      "disconnect": "Disconnect Discord",
+      "linkedAs": "Direct messages enabled for {{name}}"
     },
     "telegramUser": {
       "fallbackName": "Telegram user",
       "disconnectFailedFallback": "Failed to disconnect Telegram user account."
     },
-    "wechat": {
-      "title": "WeChat",
-      "guardianLinked": "Your WeChat account is linked as guardian."
-    },
     "discord": {
       "title": "Discord",
       "guardianLinked": "Your Discord account is linked as guardian.",
-      "botTokenLabel": "Bot Token",
+      "botTokenLabel": "Bot token",
       "botTokenPlaceholder": "Paste your bot token here",
       "routing": {
         "title": "Channel routing",
@@ -576,10 +697,6 @@
     "feishu": {
       "title": "Feishu",
       "guardianLinked": "Your Feishu account is linked as guardian."
-    },
-    "wechatUser": {
-      "fallbackName": "WeChat account",
-      "disconnectFailedFallback": "Failed to disconnect the WeChat account."
     }
   },
   "favors": {
@@ -588,20 +705,23 @@
     "startingPackPurchase": "Starting favor pack purchase"
   },
   "publicAccess": {
-    "title": "Access and privacy",
-    "dashboardEmails": {
-      "title": "Admins",
-      "description": "These accounts get the full dashboard.",
-      "accountCount_one": "{{count}} account",
-      "accountCount_other": "{{count}} accounts",
-      "inputLabel": "Add email address",
+    "title": "Access and privacy"
+  },
+  "team": {
+    "members": {
+      "title": "People",
+      "description": "People here can use this Rome as you do.",
+      "peopleCount_one": "{{count}} person",
+      "peopleCount_other": "{{count}} people",
+      "inputLabel": "Email of their Rome account",
       "placeholder": "name@example.com",
       "add": "Add",
-      "empty": "No accounts yet. Shared dashboard access stays off until you add one.",
+      "empty": "Only you can use this Rome until you add someone.",
       "remove": "Remove {{email}}",
       "invalidEmails": "Invalid email address: {{emails}}",
-      "savedFlash": "Admins saved",
-      "saveFailedFallback": "Failed to save admins.",
+      "savedFlash": "Team saved",
+      "saveFailedFallback": "Failed to save the team.",
+      "loadFailed": "Failed to load the team",
       "tooMany": "Up to {{limit}} emails allowed",
       "emailTooLong": "Email longer than {{limit}} characters"
     }
@@ -629,10 +749,7 @@
       "name": "Rome credits",
       "status": {
         "inUse": "In use",
-        "ready": "Ready",
-        "standby": "Standby",
         "usedUp": "Used up",
-        "usedUpWithClaude": "Used up",
         "paused": "Paused"
       },
       "ofGranted": "of {{amount}}",
@@ -658,7 +775,6 @@
       "needsReauth": "Needs re-login",
       "apiKeyActive": "API key active",
       "apiKeyNeedsUpdate": "API key needs update",
-      "comingSoon": "Coming soon",
       "signedInWith": "Signed in with <1>{{method}}</1>",
       "signedIn": "Signed in",
       "accountType": "Account type: <1>{{type}}</1>"
@@ -672,8 +788,8 @@
       "sevenDay": "7D USED",
       "resetsIn": "Resets in <1>{{time}}</1>"
     },
-    "logIn": "Log In",
-    "logOut": "Log Out",
+    "logIn": "Log in",
+    "logOut": "Log out",
     "loggingOut": "Logging out…",
     "codexLogout": {
       "title": "Log out of ChatGPT?",
@@ -693,7 +809,7 @@
     "otherProviders": {
       "title": "Other API providers",
       "experimental": "Experimental",
-      "apiKey": "API Key",
+      "apiKey": "API key",
       "apiProvidersTooltip": "MiniMax, DeepSeek, Kimi, Z.ai, and more",
       "changeProvider": "Change",
       "dialogDescription": "Takes priority over your Claude account until removed.",
@@ -702,8 +818,8 @@
       "apiKeyLabel": "API key",
       "apiKeyPlaceholderReplace": "Enter a new key to replace the saved key",
       "apiKeyPlaceholderNew": "Paste API key",
-      "saveKey": "Save Key",
-      "saveConfiguration": "Save Configuration",
+      "saveKey": "Save key",
+      "saveConfiguration": "Save configuration",
       "envHint": "{{envVar}} is sent to {{baseUrl}} for Anthropic-compatible Claude sessions.",
       "needsApiKeyUpdate": "The saved {{providerName}} API key was rejected. Save a new key to reconnect this provider.",
       "saveFailedFallback": "Failed to save provider key.",
@@ -717,7 +833,7 @@
         "title": "Custom environment",
         "inputModeLabel": "Environment input mode",
         "jsonMode": "Paste JSON",
-        "fieldsMode": "Key / Value",
+        "fieldsMode": "Key / value",
         "jsonLabel": "Custom environment JSON",
         "jsonPlaceholder": "{\n  \"env\": {\n    \"ANTHROPIC_AUTH_TOKEN\": \"...\",\n    \"ANTHROPIC_BASE_URL\": \"https://...\"\n  }\n}",
         "emptyFields": "No environment variables yet.",
@@ -738,14 +854,29 @@
           "emptyEnv": "Add at least one environment variable."
         }
       }
+    },
+    "defaultProvider": {
+      "badge": "Default",
+      "setAsDefault": "Set as default",
+      "confirmTitle": "Make {{provider}} the default?",
+      "confirmBody": "Ongoing chats switch to {{provider}} on their next reply.",
+      "confirmBodyStay": "New chats use {{provider}}. Ongoing chats stay on the provider they run on.",
+      "moveExisting": "Move existing chats too",
+      "confirm": "Make default",
+      "saveFailed": "Failed to change the default provider",
+      "removedNote": "{{to}} is now the default, because you logged out of {{from}}.",
+      "dismissNote": "Dismiss",
+      "ownerPicksKeep": "Chats where you picked a model keep it."
+    },
+    "logoutOutcome": {
+      "otherBecomesDefault": "{{provider}} becomes the default. Chats move to it on their next reply.",
+      "otherBecomesDefaultStay": "{{provider}} becomes the default for new chats. Existing chats stay on {{leaving}} and wait until you log in again.",
+      "otherExpired": "Its login has expired: log in to {{provider}} again after you log out.",
+      "creditsBecomeDefault": "Rome credits become the default. Chats move to them on their next reply.",
+      "creditsBecomeDefaultStay": "Rome credits become the default for new chats. Existing chats stay on {{leaving}} and wait until you log in again.",
+      "pause": "Chats pause until you log in again.",
+      "pauseOrCredits": "Chats pause until you log in again, or until you switch every chat to Rome credits."
     }
-  },
-  "sentinelLog": {
-    "title": "Sentinel Log",
-    "empty": "No sentinel log entries.",
-    "responsePrefix": "Response: {{response}}",
-    "markReviewed": "Mark Reviewed",
-    "reviewed": "Reviewed"
   },
   "advanced": {
     "presentationMode": {
@@ -778,10 +909,6 @@
       "title": "Model selector",
       "toggleLabel": "Enable model selector in chat"
     },
-    "impersonation": {
-      "title": "Impersonation",
-      "toggleLabel": "Enable impersonation in chat"
-    },
     "aiToolUsage": {
       "title": "AI tool usage",
       "toggleLabel": "Show Claude and ChatGPT usage"
@@ -795,8 +922,7 @@
         "notConnected": "Not connected",
         "notConfigured": "Not configured",
         "reconnecting": "Reconnecting",
-        "retrying": "Retrying delivery",
-        "blocked": "Delivery blocked"
+        "retrying": "Retrying delivery"
       },
       "notConfiguredHint": "No relay credential is stored, so incoming webhooks are not delivered to this instance.",
       "depositUrl": "Deposit URL",
@@ -806,10 +932,6 @@
       "backlog": "Backlog",
       "nextAttempt": "Next attempt",
       "failure": "Last failure",
-      "resume": "Retry now",
-      "resuming": "Retrying…",
-      "resumed": "Delivery retry resumed.",
-      "resumeFailed": "Could not resume delivery retry.",
       "copy": "Copy",
       "copied": "Copied"
     },
@@ -990,6 +1112,30 @@
         "show": "Show microphones",
         "refused": "The browser blocked the microphone, so it won't list them. Allow it in the browser's site settings."
       }
+    },
+    "voiceConversation": {
+      "title": "Voice conversation",
+      "loadFailed": "Failed to load voice conversation settings",
+      "sampleFailed": "This voice couldn't play. Try again.",
+      "playSample": "Play a sample",
+      "stopSample": "Stop the sample",
+      "loadingSample": "Loading the sample",
+      "voice": {
+        "title": "Conversation voice",
+        "description": "Rome speaks in this voice in a voice conversation, on the web and on iPhone. Picking one plays a sample."
+      },
+      "speed": {
+        "title": "Conversation speed",
+        "description": "How fast Rome speaks in a voice conversation."
+      },
+      "voices": {
+        "Iris": "Female · clear and patient",
+        "Grace": "Female · calm, unhurried American",
+        "Nina": "Female · young and upbeat, British",
+        "Adrian": "Male · deep and composed",
+        "Daniel": "Male · low, steady British baritone",
+        "Reid": "Male · low, unhurried American"
+      }
     }
   },
   "easterEgg": {
@@ -1009,7 +1155,7 @@
       "stopped": "Idle",
       "connecting": "Connecting",
       "retrying": "Reconnecting",
-      "revoked": "Access revoked",
+      "revoked": "Removed from your account",
       "superseded": "Connection replaced",
       "not_configured": "Not configured",
       "unavailable": "Unavailable",
@@ -1025,37 +1171,242 @@
     "starting": "Starting…",
     "startFailed": "Could not start the device service",
     "setup": {
-      "title": "Connect a computer",
-      "description": "Connect each computer separately.",
+      "title": "Connect a device",
+      "linkDevice": "Link device",
+      "methods": {
+        "desktop": "App",
+        "cli": "Rome Node CLI",
+        "container": "Rome Node container"
+      },
+      "desktopHelp": "Sign in to the Rome app with the same Rome Cloud account. On iOS, open Settings → Connections and turn on Live access for the features you want Rome to use.",
+      "desktopDownload": "Download Rome",
+      "containerHelp": "Run Rome Node in Docker with this Compose configuration, then open its Web UI and authorize it with the same Rome Cloud account. See the guide for initial password and LAN access.",
+      "copyCompose": "Copy Compose",
+      "copiedCompose": "Copied",
+      "copyComposeRefused": "Could not copy. Select the configuration instead",
+      "containerInstructions": "Docker deployment guide",
       "commandHelp": "With Rome Node installed, run this in a terminal on the computer you want Rome to use, not on the Rome server.",
       "access": "Approve access in the browser with the same Rome Cloud account. This allows Rome to run programs as your OS user. Keep the terminal open; Ctrl+C disconnects.",
       "instructions": "Installation and connection guide"
     }
   },
-  "appDocuments": {
-    "title": "App document access",
-    "scope": "Allow an installed app to read one document through a connected Feishu/Lark bot. This does not grant the bot permissions in Feishu.",
-    "app": "Choose an app",
-    "bot": "Choose a bot connection",
-    "loadFailed": "Could not load document access.",
-    "saveFailed": "Could not save document access.",
-    "previous": "Previous connections",
-    "next": "More connections",
-    "unsupported": "This Core does not support document reading on this connection.",
-    "disconnected": "This connection needs to be fixed before granting access.",
-    "providerScope": "Required bot permission (not checked):",
-    "feishuConsole": "Feishu app permissions",
-    "larkConsole": "Lark app permissions",
-    "providerGuidance": "An app administrator must grant and publish the required permission in the provider console. Share the document with the bot as needed. This screen does not request or change provider permissions.",
-    "document": "Document ID (not a URL)",
-    "replaceWarning": "Allows only this document for 24 hours. Replaces this app’s existing document-read rule on the selected bot. Writes are not allowed.",
-    "allow": "Allow the selected app to read this document",
-    "allDocuments": "No document restriction",
-    "active": "Active",
-    "inactive": "Expired or connection authorization changed",
-    "revoke": "Revoke this app’s access",
-    "loading": "Loading access…",
-    "saved": "Access updated",
-    "refresh": "Refresh access"
+  "connectionAppAccess": {
+    "title": "App Access",
+    "access": "Authorized apps",
+    "audit": "Activity",
+    "app": "App",
+    "appOption": "{{name}} · {{id}}",
+    "identity": "Connection identity",
+    "hasGrants": "Has grants",
+    "disabled": "Disabled",
+    "needsAttention": "Needs attention",
+    "done": "Done",
+    "addApp": "Add app",
+    "authorizeManually": "Authorize an app",
+    "manualPanelTitle": "Authorize an app",
+    "configureManually": "Customize permissions",
+    "presetLabel": "Access level",
+    "presetRead": "Read-only",
+    "presetReadAndWrite": "Read & write",
+    "presetReadHint": "Allows reading documents, Drive metadata, Wiki, Base, Sheets, Calendar, and chats.",
+    "presetReadAndWriteHint": "Includes all read-only and write operations. Every write still asks for your approval.",
+    "grantAndOpen": "Grant access",
+    "cancel": "Cancel",
+    "close": "Done",
+    "readCount": "{{count}} read",
+    "writeCount": "{{count}} write",
+    "noActiveGrants": "No active grants",
+    "emptyAuthorizedTitle": "No authorized apps yet",
+    "emptyAuthorizedDescription": "When an agent needs an app to use this connection, it will send an authorization card in chat for one-click approval.",
+    "useTemplate": "Use template",
+    "revokeAll": "Revoke all",
+    "refresh": "Refresh access",
+    "grant": "Grant",
+    "save": "Save changes",
+    "retry": "Try again",
+    "loadingApps": "Loading installed apps…",
+    "emptyApps": "No apps are installed.",
+    "emptyOperations": "This identity offers no operations to apps.",
+    "loadFailed": "Could not load app access.",
+    "saveFailed": "Could not update app access.",
+    "policyConflict": "This access policy changed elsewhere. Review the refreshed policy before saving again.",
+    "configureOperation": "Configure {{name}}",
+    "viewPermissionDocs": "Open developer documentation for {{name}}",
+    "additionalPermissionsTitle": "Additional equivalent scopes",
+    "additionalPermissions": "{{count}} more equivalent scopes: {{scopes}}",
+    "restrictedDocsShort": "{{count}} docs allowed",
+    "noAllowedDocumentsShort": "No docs allowed",
+    "documentIds": "Allowed documents",
+    "noAllowedDocuments": "The current rules allow no documents. Enter Docx IDs or links to change access.",
+    "documentHelp": "Enter Docx IDs or Feishu or Lark Docx links, separated by commas or new lines. Leave blank to allow all documents the bot can access.",
+    "invalidDocuments": "Enter up to 100 valid Docx IDs or Feishu or Lark Docx links.",
+    "accessMode": {
+      "disabled": "Disabled",
+      "allow": "Allow",
+      "ask": "Ask every time"
+    },
+    "templates": {
+      "readOnly": {
+        "title": "All read-only",
+        "description": "Allow all read-only operations"
+      },
+      "readAndWrite": {
+        "title": "Read & write (ask on write)",
+        "description": "Allow all reads; ask before every write"
+      },
+      "docsAndWiki": {
+        "title": "Docs & Wiki read-only",
+        "description": "Read documents, Drive metadata, and Wiki only"
+      }
+    },
+    "providerScopesTitle": "Provider permissions",
+    "providerScopesSubtitle": "Verify that required scopes are enabled in the provider console",
+    "providerScopesAllGranted": "All {{total}} required scopes are enabled",
+    "providerScopesMissingSummary": "{{missing}} of {{total}} required scopes missing",
+    "providerConsole": "Developer console",
+    "providerPermissions": "Permissions console",
+    "providerDocs": "Scope docs",
+    "checkScopes": "Check scopes",
+    "checkingScopes": "Checking…",
+    "checkedAt": "Checked at {{date}}",
+    "scopeGranted": "Granted",
+    "scopeMissing": "Missing",
+    "scopeOr": "or",
+    "viewScopeDetails": "View details",
+    "noRequiredScopes": "Current grants require no provider scopes to verify for this identity.",
+    "auditApp": "App",
+    "allApps": "All apps",
+    "loadingAudit": "Loading activity…",
+    "auditFailed": "Could not load the audit log.",
+    "emptyAudit": "No calls recorded.",
+    "loadMore": "Load more",
+    "auditError": "Error code · {{code}}",
+    "execution": "Execution · {{id}}",
+    "request": "Request hash · {{hash}}",
+    "revision": "Grant revision · {{revision}}",
+    "groups": {
+      "document": "Documents",
+      "drive": "Drive",
+      "wiki": "Wiki",
+      "base": "Base",
+      "sheets": "Sheets",
+      "calendar": "Calendar",
+      "im": "Chats",
+      "scopes": "Scopes",
+      "other": "Other operations"
+    },
+    "operations": {
+      "feishu_scopes_list": {
+        "title": "List bot scopes",
+        "description": "Check which Feishu scopes are enabled on this bot"
+      },
+      "feishu_document_read": {
+        "title": "Read documents",
+        "description": "Read document titles and content blocks"
+      },
+      "feishu_document_create": {
+        "title": "Create documents",
+        "description": "Create new cloud documents with optional initial content"
+      },
+      "feishu_document_update": {
+        "title": "Update documents",
+        "description": "Append to or overwrite existing cloud documents"
+      },
+      "feishu_drive_inspect": {
+        "title": "Inspect Drive metadata",
+        "description": "Resolve Feishu URLs and inspect file metadata"
+      },
+      "feishu_wiki_spaces": {
+        "title": "List Wiki spaces",
+        "description": "Browse accessible Feishu Wiki spaces"
+      },
+      "feishu_wiki_node_get": {
+        "title": "Read Wiki node",
+        "description": "Resolve a Wiki page node and its backing object"
+      },
+      "feishu_wiki_nodes_list": {
+        "title": "List Wiki pages",
+        "description": "Browse child pages within a Wiki space or node"
+      },
+      "feishu_base_get": {
+        "title": "Read Base info",
+        "description": "Inspect a Bitable app name and metadata"
+      },
+      "feishu_base_tables_list": {
+        "title": "List Base tables",
+        "description": "List tables inside a Bitable app"
+      },
+      "feishu_base_fields_list": {
+        "title": "List table fields",
+        "description": "Read column schemas for a Bitable table"
+      },
+      "feishu_base_records_list": {
+        "title": "Read table records",
+        "description": "Query rows from a Bitable table"
+      },
+      "feishu_sheets_info": {
+        "title": "Read spreadsheet info",
+        "description": "Read spreadsheet metadata and sheet list"
+      },
+      "feishu_sheets_cells_read": {
+        "title": "Read spreadsheet cells",
+        "description": "Read cell values from a spreadsheet range"
+      },
+      "feishu_calendar_events_list": {
+        "title": "List calendar events",
+        "description": "List events in a time range"
+      },
+      "feishu_calendar_event_get": {
+        "title": "Read event details",
+        "description": "Read full details for a single calendar event"
+      },
+      "feishu_calendar_events_search": {
+        "title": "Search calendar events",
+        "description": "Search calendar events by keyword"
+      },
+      "feishu_calendar_event_create": {
+        "title": "Create calendar events",
+        "description": "Create a new calendar event and optionally invite attendees"
+      },
+      "feishu_im_messages_list": {
+        "title": "Read chat messages",
+        "description": "List message history in a chat conversation"
+      }
+    },
+    "sideEffect": {
+      "read-only": "Read-only",
+      "write": "Write",
+      "unknown": "Unknown"
+    },
+    "renew": "Renew",
+    "grantStatus": {
+      "current": "Granted",
+      "authorization_required": "Connection needs authorization",
+      "replaced": "Connection authorization changed",
+      "unavailable": "Grant unavailable"
+    },
+    "identityState": {
+      "needs_authorization": "Authorize the connection before managing app access.",
+      "unhealthy": "Repair the connection before managing app access.",
+      "unsupported": "This connection identity cannot run app operations."
+    },
+    "scopeStatus": {
+      "checked": "Provider scopes checked.",
+      "unsupported": "This provider does not support scope checks.",
+      "unavailable": "The connection is unavailable for a scope check.",
+      "error": "Could not check provider scopes."
+    },
+    "outcome": {
+      "outcome_unknown": "Outcome unknown — do not retry",
+      "succeeded": "Succeeded",
+      "pending": "Awaiting approval",
+      "failed": "Failed"
+    },
+    "approval": {
+      "not_required": "No approval required",
+      "pending": "Approval pending",
+      "approved": "Approved",
+      "rejected": "Rejected"
+    }
   }
 }

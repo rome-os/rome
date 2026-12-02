@@ -19,11 +19,10 @@ const REDIRECT_ONLY = [
   "/callback",
   "/chat/concierge",
   "/activity",
-  "/people",
-  "/people/latest",
   "/events",
+  "/sessions/events",
   "/guide",
-  "/apps/inbox/:rest/*",
+  "/apps/inbox/*",
   "/full/apps/inbox/*",
 ];
 

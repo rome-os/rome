@@ -41,7 +41,6 @@ function chatSession(
   return {
     id,
     name,
-    personaId: null,
     projectName: projectPath.split("/").at(-1) ?? projectPath,
     projectPath,
     archivedAt: null,
@@ -403,8 +402,8 @@ describe("ChatSearchDialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("uses the page search icon treatment only for the four first-party apps", async () => {
-    const ids = ["briefing", "inbox", "showcases", "skills"];
+  it("uses the page search icon treatment only for the two first-party apps", async () => {
+    const ids = ["showcases", "skills"];
     mockSessionSearch(
       [],
       [],
@@ -491,23 +490,6 @@ describe("ChatSearchDialog", () => {
     expect(icon?.getAttribute("src")).toBe("/notes.svg");
     expect(icon?.getAttribute("alt")).toBe("");
     expect(options[1].textContent).toContain("N");
-  });
-
-  it("opens a registered host-owned app route", async () => {
-    mockSessionSearch(
-      [],
-      [],
-      [installedApp("inbox", "Inbox", { hasFrontend: false, href: null, fullHref: null })],
-    );
-    const user = userEvent.setup();
-    renderSearch("/chat", true);
-
-    await user.type(
-      await screen.findByRole("combobox", { name: "Search pages, apps, and chats" }),
-      "inbox",
-    );
-    await user.click(await screen.findByRole("option", { name: "Inbox" }));
-    expect(screen.getByTestId("location").textContent).toBe("/apps/inbox");
   });
 
   it("preserves hidden-sidebar mode alongside an app's existing query string", async () => {
@@ -889,7 +871,7 @@ describe("ChatSearchDialog agent messaging", () => {
     expect(requests).toHaveLength(2);
     expect(requests[0]).toMatchObject({
       url: "/api/chat/sessions",
-      body: { name: "New Chat", projectPath: "default", agentName: "research:writer" },
+      body: { name: "New chat", projectPath: "default", agentName: "research:writer" },
     });
     expect(requests[1]).toMatchObject({
       url: "/api/chat/sessions/new-chat/turns",

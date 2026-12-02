@@ -23,8 +23,8 @@ struct PendingSend: Identifiable, Hashable, Sendable {
     var files: [OutgoingFile] = []
     let createdAt: Date
     var state: State
-    /// Sent from a chat thread: a retry goes to the same thread.
-    var thread: ThreadTarget? = nil
+    /// The message it replies to: a retry replies to it too.
+    var reply: ReplyTarget? = nil
     /// Kept as a draft until the server takes it; a resend keeps none.
     var keepsDraft = true
 }
@@ -35,10 +35,16 @@ enum UserImage: Hashable, Sendable {
     case stored(UploadLines.Upload)
 }
 
-/// Where a bubble sits in its run of same-sender bubbles. It decides the
-/// small corner: the first bubble's bottom-left, the last bubble's top-left.
+/// Where a bubble sits in its run of the Concierge's bubbles that reply to the
+/// same message. It decides the small corner: the first bubble's bottom-left,
+/// the last bubble's top-left, and the gap between them.
 enum BubblePosition: Hashable, Sendable {
     case single, first, middle, last
+
+    /// Joined to the bubble above it.
+    var joinsAbove: Bool { self == .middle || self == .last }
+    /// Joined to the bubble below it.
+    var joinsBelow: Bool { self == .first || self == .middle }
 }
 
 /// One row of a transcript, ready to draw.
@@ -54,6 +60,9 @@ enum TranscriptRow: Identifiable, Hashable {
     case question(id: String, part: MessagePart.QuestionPart, sessionId: String, answered: JSONValue?)
     /// `done`: an interactive card the guardian already answered.
     case webOnly(id: String, kind: MessagePart.WebOnlyKind, done: Bool = false)
+    /// Chat's card to connect Claude or ChatGPT (`ai-tools-card`), which the
+    /// turn waits on. `done`: answered already.
+    case aiTools(id: String, toolUseId: String, sessionId: String, done: Bool)
     case routineDraft(id: String, part: MessagePart.RoutineDraftPart)
     case connect(id: String, part: MessagePart.ConnectCardPart, sessionId: String)
     /// `answered`: what answered the card, when the agent waits on it and it was.
@@ -61,6 +70,11 @@ enum TranscriptRow: Identifiable, Hashable {
     case error(id: String, error: TurnError)
     /// A quiet line between messages, such as the chat moving to another model.
     case notice(id: String, text: String)
+    /// An open provider failure card; `messageId` is the stored message its
+    /// buttons name. A settled one is a `notice`.
+    case providerFailure(id: String, part: ProviderFailurePart, messageId: String)
+    /// The main Chat's notice of unattended chats a failure stopped.
+    case providerOutage(id: String, part: ProviderOutagePart)
     case tools(id: String, traceMessageId: String, count: Int)
     /// A task's question or approval shown on its own (`show: "ask"`).
     /// `latest`: the newest card for that task chat, the only one that may
@@ -88,7 +102,7 @@ enum TranscriptRow: Identifiable, Hashable {
         switch self {
         case .separator(let id, _), .userText(let id, _, _, _), .agentText(let id, _, _, _, _),
              .taskCard(let id, _, _, _, _), .taskAsk(let id, _, _, _, _), .approval(let id, _, _), .question(let id, _, _, _),
-             .webOnly(let id, _, _), .routineDraft(let id, _), .connect(let id, _, _), .widgetUI(let id, _, _, _), .error(let id, _), .notice(let id, _), .tools(let id, _, _),
+             .webOnly(let id, _, _), .aiTools(let id, _, _, _), .routineDraft(let id, _), .connect(let id, _, _), .widgetUI(let id, _, _, _), .error(let id, _), .notice(let id, _), .providerFailure(let id, _, _), .providerOutage(let id, _), .tools(let id, _, _),
              .sourceLabel(let id, _), .sessionRenewal(let id, _, _):
             return id
         case .unreadDivider:
@@ -123,11 +137,10 @@ enum TranscriptRow: Identifiable, Hashable {
     }
 }
 
-/// Turns stored messages into rows. Messages from one sender less than five
-/// minutes apart form a group; a gap of an hour or a new day gets a
-/// time separator, which also ends the group.
+/// Turns stored messages into rows. The Concierge's messages that reply to
+/// the same message, one after the other, form a run, however far apart; a gap
+/// of an hour or a new day gets a time separator, which also ends the run.
 enum TranscriptBuilder {
-    static let groupGap: TimeInterval = 5 * 60
     static let separatorGap: TimeInterval = 60 * 60
 
     struct Options {
@@ -139,9 +152,6 @@ enum TranscriptBuilder {
         var typing = false
         /// The message the unread line goes above; it ends the run before it.
         var unreadFrom: String? = nil
-        /// The replies of a chat thread that a stack under their root stands
-        /// for: counted in everything the turns say, drawn as no row.
-        var stacked: Set<String> = []
     }
 
     static func rows(
@@ -160,6 +170,15 @@ enum TranscriptBuilder {
             let bubbleIndexes: [Int]
             /// A faint line of its own, which ends a run of bubbles.
             var notice = false
+            /// The message the Concierge's message replies to, by its quote.
+            var replyTarget: String? = nil
+
+            /// Whether this entry goes on the run `previous` is in: both the
+            /// Concierge's, replying to the same message.
+            func continues(_ previous: Entry?) -> Bool {
+                guard let previous, !guardian, !notice, !previous.guardian, !previous.notice else { return false }
+                return replyTarget != nil && replyTarget == previous.replyTarget
+            }
         }
 
         var entries: [Entry] = []
@@ -172,10 +191,17 @@ enum TranscriptBuilder {
         // The turns that answer a message the guardian wrote: one a routine,
         // an app or an agent sent in does not make its turn the guardian's.
         var guardianTurns = Set<String>()
+        // The turns a provider failure card stands for.
+        var cardedTurns = Set<String>()
         for (message, parts) in zip(messages, parsed) {
             guard let turn = message.turnId else { continue }
             if message.isUser, !Self.isAutomated(message) { guardianTurns.insert(turn) }
             if !message.isTrace, parts.contains(where: { if case .error = $0 { true } else { false } }) { storedErrors.insert(turn) }
+            // A provider failure card says why the turn did not run: no failed line, no failed send.
+            if !message.isTrace, parts.contains(where: \.isProviderFailure) {
+                storedErrors.insert(turn)
+                cardedTurns.insert(turn)
+            }
         }
         // Whether an agent message of a later turn says something a guardian
         // reads: the Chat recovered from the failure (a switch of model, a retry).
@@ -236,7 +262,6 @@ enum TranscriptBuilder {
             // rule, said on the owner's behalf or not, draws nothing. What the
             // Concierge answers it with shows as it always did.
             if options.showNotices, Self.isAutomated(message) { continue }
-            if options.stacked.contains(message.id) { continue }
             if message.isTrace {
                 var rows: [TranscriptRow] = []
                 if options.showTools, let steps = message.traceSummary?.totalSteps, steps > 0 {
@@ -257,6 +282,8 @@ enum TranscriptBuilder {
             }
             var rows: [TranscriptRow] = []
             var bubbles: [Int] = []
+            // A provider failure card takes the place of the error written beside it.
+            let carded = parsed[position].contains(where: \.isProviderFailure)
             for (index, part) in parsed[position].enumerated() {
                 let id = "\(message.id):\(index)"
                 switch part {
@@ -264,7 +291,8 @@ enum TranscriptBuilder {
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                     if message.isUser {
                         let (body, uploads) = UploadLines.split(text)
-                        rows.append(.userText(id: id, text: body, images: uploads.map(UserImage.stored), pending: PendingSend.State.stored(inputState: message.inputState)))
+                        let state = message.turnId.map(cardedTurns.contains) == true ? nil : PendingSend.State.stored(inputState: message.inputState)
+                        rows.append(.userText(id: id, text: body, images: uploads.map(UserImage.stored), pending: state))
                     } else {
                         bubbles.append(rows.count)
                         rows.append(.agentText(id: id, text: text, long: long, forwardedFrom: forwarded, position: .single))
@@ -279,6 +307,8 @@ enum TranscriptBuilder {
                     var question = question
                     question.ui?.widgetId = message.id
                     rows.append(.question(id: id, part: question, sessionId: message.sessionId, answered: answers[message.id]))
+                case .webOnly(.aiTools, let toolUseId?) where !message.isUser:
+                    rows.append(.aiTools(id: id, toolUseId: toolUseId, sessionId: message.sessionId, done: answers[message.id] != nil))
                 case .webOnly(let kind, let toolUseId):
                     rows.append(.webOnly(id: id, kind: kind, done: toolUseId != nil && answers[message.id] != nil))
                 case .routineDraft(let draft):
@@ -289,10 +319,27 @@ enum TranscriptBuilder {
                     var card = card
                     card.widgetId = message.id
                     rows.append(.widgetUI(id: id, part: card, sessionId: message.sessionId, answered: card.waits ? answers[message.id] : nil))
+                case .error where carded:
+                    continue
                 case .error(let error):
                     rows.append(.error(id: id, error: error))
                 case .notice(let text):
                     rows.append(.notice(id: id, text: text))
+                case .providerFailure(let failure) where failure.drawsNothing:
+                    continue
+                case .providerFailure(let failure):
+                    if let resolved = failure.resolved {
+                        rows.append(.notice(id: id, text: ProviderFailureCopy.resolved(resolved)))
+                    } else {
+                        rows.append(.providerFailure(id: id, part: failure, messageId: message.id))
+                    }
+                case .providerOutage(let outage):
+                    if let settled = outage.settled {
+                        // The notice's tasks ran again: whether each continued is theirs to say.
+                        rows.append(.notice(id: id, text: ProviderFailureCopy.resolved(.init(by: settled.by, provider: settled.provider, model: settled.model, continued: false))))
+                    } else {
+                        rows.append(.providerOutage(id: id, part: outage))
+                    }
                 case .interactionResult, .replyTo, .other:
                     continue
                 }
@@ -301,7 +348,8 @@ enum TranscriptBuilder {
                 rows.append(.sourceLabel(id: "source-\(message.id)", text: SourceCopy.label(source)))
             }
             if !rows.isEmpty {
-                entries.append(Entry(id: message.id, date: message.date, guardian: message.isUser, rows: rows, bubbleIndexes: bubbles))
+                let target = message.isUser ? nil : parsed[position].lazy.compactMap(\.replyQuote).first?.messageId
+                entries.append(Entry(id: message.id, date: message.date, guardian: message.isUser, rows: rows, bubbleIndexes: bubbles, replyTarget: target))
             }
         }
         // What the guardian just sent is newer than anything stored.
@@ -313,7 +361,8 @@ enum TranscriptBuilder {
             ))
         }
 
-        // Walk the entries: separators, then corner shapes for each agent run.
+        // Walk the entries: separators, then corner shapes for each run of the
+        // Concierge's messages that reply to the same message.
         var output: [TranscriptRow] = []
         var previous: Entry?
         var agentRun: [Int] = []
@@ -343,7 +392,7 @@ enum TranscriptBuilder {
             if previous == nil || gap >= separatorGap || newDay {
                 closeRun()
                 output.append(.separator(id: "sep-\(entry.id)", date: entry.date))
-            } else if entry.guardian != previous?.guardian || gap >= groupGap || entry.notice || previous?.notice == true {
+            } else if !entry.continues(previous) {
                 closeRun()
             }
             if entry.id == options.unreadFrom {
@@ -351,8 +400,8 @@ enum TranscriptBuilder {
                 output.append(.unreadDivider)
             }
             for (index, row) in entry.rows.enumerated() {
-                // Cards sit inside an agent run without breaking its corner chain:
-                // the run's first and last bubbles keep their small corners.
+                // A run's bubbles join: its first keeps a small bottom-left corner
+                // and its last a small top-left corner.
                 if entry.bubbleIndexes.contains(index) {
                     agentRun.append(output.count)
                 }
@@ -385,7 +434,7 @@ enum TranscriptBuilder {
         guard !message.isUser, !message.isTrace else { return false }
         return parts.contains { part in
             switch part {
-            case .error, .notice, .replyTo, .other, .interactionResult: return false
+            case .error, .notice, .replyTo, .other, .interactionResult, .providerFailure, .providerOutage: return false
             default: return part.isVisible
             }
         }
@@ -416,75 +465,6 @@ enum TranscriptBuilder {
         // "Didn't finish: <text>".
         let summary = trace.traceSummary
         return TurnError(text: text, code: summary?.terminalErrorCode, provider: summary?.terminalErrorProvider, reason: summary?.terminalErrorReason, didntFinish: true)
-    }
-
-    /// The thread each message of `messages` that is in a thread of more than
-    /// one is in, by message id, as the root's key. The server sends
-    /// `chatThreadId` for every message of a Concierge chat: the root's key,
-    /// the message's own when it replies to nothing. A message is in a thread
-    /// of more than one when its root is another message, or when a loaded
-    /// message says it is the root.
-    static func threadRoots(_ messages: [ChatMessage]) -> [String: String] {
-        let named = Set(messages.compactMap { $0.chatThreadId == $0.id ? nil : $0.chatThreadId })
-        var roots: [String: String] = [:]
-        for message in messages {
-            // A message that names no root of its own is its own: a root held
-            // from before its first reply says none, and the reply names it.
-            let own = message.chatThreadId ?? message.id
-            if own != message.id || named.contains(message.id) { roots[message.id] = own }
-        }
-        return roots
-    }
-
-    /// The name of each chat thread of more than one, by its root: the title
-    /// of the newest task whose start message is in it, which any of its
-    /// messages carries, else the start of the root's text when the root is
-    /// loaded.
-    static func threadTitles(_ messages: [ChatMessage], roots: [String: String]? = nil) -> [String: String] {
-        var titles: [String: String] = [:]
-        for message in messages {
-            if let root = message.chatThreadId, let title = message.chatThreadTitle, !title.isEmpty {
-                titles[root] = title
-            }
-        }
-        let named = Set((roots ?? threadRoots(messages)).values)
-        for message in messages where named.contains(message.id) && titles[message.id] == nil {
-            if let name = startOfText(message) { titles[message.id] = name }
-        }
-        return titles
-    }
-
-    /// The first line of a message's text, as plain reading text, cut short
-    /// with an ellipsis; nil when it has none.
-    static func startOfText(_ message: ChatMessage) -> String? {
-        guard let text = message.parts.lazy.compactMap(\.textContent).first else { return nil }
-        let line = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
-        let plain = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "").replacingOccurrences(of: "`", with: "")
-            .drop(while: { "#>-*+ \t".contains($0) })
-            .trimmingCharacters(in: .whitespaces)
-        guard !plain.isEmpty else { return nil }
-        return plain.count > 50 ? String(plain.prefix(49)) + "…" : plain
-    }
-
-    /// The adjacent replies of `messages`, by message id
-    /// (docs/domains/chats.md#chat-thread). A reply is adjacent when the
-    /// previous message that is drawn is its target, or answers the same
-    /// target. An adjacent reply shows no quote and nothing in its place. A
-    /// trace and a message with no words are not drawn, so they do not count,
-    /// and neither does a message in `hidden`, such as a reply a stack stands for.
-    static func adjacentReplies(_ messages: [ChatMessage], hidden: Set<String> = []) -> Set<String> {
-        var adjacent: Set<String> = []
-        var previous: (id: String, target: String?)?
-        for message in messages where !message.isTrace && !hidden.contains(message.id) {
-            let parts = message.parts
-            guard parts.contains(where: { $0.textContent != nil }) || parts.contains(where: { $0.isVisible }) else { continue }
-            let target = parts.lazy.compactMap(\.replyQuote).first?.messageId
-            if let target, let previous, previous.id == target || previous.target == target {
-                adjacent.insert(message.id)
-            }
-            previous = (message.id, target)
-        }
-        return adjacent
     }
 
     /// The lines a turn's trace summary asks for: the session it renewed.

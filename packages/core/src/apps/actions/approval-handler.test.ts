@@ -80,9 +80,12 @@ describe("delegated task approval binding", () => {
         fn: (ctx: { emit: () => void }) => Promise<void>,
       ) => fn({ emit: () => {} }),
     };
+    const journal = {
+      loadJournal: rs.fn(async () => [] as unknown[]),
+    };
     const handler = new ApprovalHandler(
       approvals as never,
-      {} as never,
+      journal as never,
       { run } as never,
       agent as never,
       backend as never,
@@ -90,7 +93,7 @@ describe("delegated task approval binding", () => {
       undefined,
       resolve,
     );
-    return { handler, run, approvals, ambient, resumed, resolve, payload };
+    return { handler, run, approvals, ambient, resumed, resolve, payload, journal };
   }
 
   it("keeps the requester, root arguments and journal instead of borrowing the approving guardian", async () => {
@@ -114,6 +117,17 @@ describe("delegated task approval binding", () => {
     ]);
   });
 
+  it("replays a chatless turn's call as that turn", async () => {
+    const s = harness();
+    const payload = s.payload as Record<string, unknown>;
+    delete payload.channelContext;
+    payload.turnId = "turn-7";
+    await runWithSessionActor(guardian, () => s.handler.onApproved("approval-1"));
+    const context = (s.run.mock.calls[0] as unknown[])[2] as Record<string, unknown>;
+    expect(context).toMatchObject({ turnId: "turn-7" });
+    expect(context).not.toHaveProperty("channelContext", expect.anything());
+  });
+
   it("does not promote an unattributed requester when the guardian approves", async () => {
     const s = harness(undefined);
     // Explicitly replace the default fixture requester with no recorded actor.
@@ -127,6 +141,45 @@ describe("delegated task approval binding", () => {
     const s = harness();
     await Promise.all([s.handler.onApproved("approval-1"), s.handler.onApproved("approval-1")]);
     expect(s.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks an approval that binds to no journal entry as failed, not executed", async () => {
+    const s = harness();
+    // Two pending entries for the same call cannot be told apart, so the
+    // payload binds nothing.
+    (s.payload as Record<string, unknown>).replayJournal = [
+      ...s.payload.replayJournal,
+      { ...s.payload.replayJournal[0], sequence: 1 },
+    ];
+    await runWithSessionActor(guardian, () => s.handler.onApproved("approval-1"));
+    expect(s.run).not.toHaveBeenCalled();
+    expect(s.approvals.markExecutionFailed).toHaveBeenCalledWith(
+      "approval-1",
+      "approval could not be bound to a journal entry",
+    );
+    expect(s.approvals.markExecuted).not.toHaveBeenCalled();
+  });
+
+  it("replays from the live journal when it holds more than the card's snapshot", async () => {
+    const s = harness();
+    const liveJournal = [
+      ...s.payload.replayJournal,
+      {
+        sequence: 1,
+        actionName: "synthetic:sibling",
+        argsHash: hashArgs({ id: 2 }),
+        args: { id: 2 },
+        result: { status: "ok" },
+        status: "completed",
+      },
+    ];
+    s.journal.loadJournal.mockResolvedValue(liveJournal);
+    await runWithSessionActor(guardian, () => s.handler.onApproved("approval-1"));
+    expect(s.run).toHaveBeenCalledWith(
+      "synthetic:root",
+      { value: "original argument" },
+      expect.objectContaining({ replayJournal: liveJournal }),
+    );
   });
 
   it("never runs a pending, unapproved call", async () => {

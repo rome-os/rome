@@ -8,6 +8,7 @@ import {
 import type { NewMessageEvent } from "telegram/events/NewMessage.js";
 import type { StringSession } from "telegram/sessions/StringSession.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
+import type * as connections from "../../message.js";
 import type { Attachment, OutgoingMessage } from "../../../types.js";
 import { createLogger } from "../../../logger.js";
 import { readFile } from "node:fs/promises";
@@ -18,6 +19,7 @@ import {
   saveIncomingAttachmentPayloads,
 } from "../../inbound/attachment-files.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
+import { splitMarkdown, TELEGRAM_TEXT_LIMIT, tablesAsLists } from "../telegram/telegram-text.js";
 
 // GramJS loads when a Telegram account first connects, not with every boot.
 const telegram = requireOnFirstUse<typeof import("telegram")>("telegram");
@@ -157,13 +159,13 @@ export class TelegramUserSessionNotAuthorizedError extends Error {
 }
 
 /**
- * The Telegram user-account transport. Inbound messages and history lines
- * arrive as the channel's own record, a `ChannelMessage` whose `raw` is the
- * GramJS `Api.Message`, so the Connection integration delivers them as they are.
+ * The Telegram user-account transport. Inbound messages arrive as a
+ * Connections message whose `raw` is the GramJS `Api.Message`, so the
+ * Connection integration delivers them as they are.
  */
 export class TelegramUserAdapter {
   private client: TelegramClient;
-  private handler?: (msg: ChannelMessage) => Promise<void>;
+  private handler?: (msg: connections.Message) => Promise<void>;
 
   constructor(private settings: TelegramUserSettings) {
     this.client = createTelegramClient(settings.apiId, settings.apiHash, settings.sessionString);
@@ -222,11 +224,19 @@ export class TelegramUserAdapter {
 
     let messageId: string | undefined;
     if (text) {
-      const sent = await this.client.sendMessage(entity, {
-        message: text,
-        replyTo,
-      });
-      messageId = String(sent.id);
+      // One message holds 4096 characters, so a longer text goes as several,
+      // the first quoting the message it replies to.
+      const chunks = splitMarkdown(
+        tablesAsLists(text),
+        (chunk) => chunk.length <= TELEGRAM_TEXT_LIMIT,
+      );
+      for (const [index, chunk] of chunks.entries()) {
+        const sent = await this.client.sendMessage(entity, {
+          message: chunk,
+          replyTo: index === 0 ? replyTo : undefined,
+        });
+        messageId ??= String(sent.id);
+      }
     }
 
     // With no text, the first attachment carries the quote.
@@ -244,7 +254,7 @@ export class TelegramUserAdapter {
     return { chatId, ...(messageId ? { messageId } : {}) };
   }
 
-  onInbound(handler: (msg: ChannelMessage) => Promise<void>): void {
+  onInbound(handler: (msg: connections.Message) => Promise<void>): void {
     this.handler = handler;
   }
 
@@ -334,7 +344,7 @@ export class TelegramUserAdapter {
     await this.handler(this.normalizeMessage(event.message));
   }
 
-  private normalizeMessage(message: Api.Message): ChannelMessage {
+  private normalizeMessage(message: Api.Message): connections.Message {
     const threadId = peerToThreadId(message.peerId);
     const fromId = message.fromId ? peerToThreadId(message.fromId) : threadId;
     const isOutgoing = message.out === true;
@@ -343,21 +353,25 @@ export class TelegramUserAdapter {
     // consumer.
     const senderDisplayName = isOutgoing ? this.settings.displayName : undefined;
     return {
-      channel: "telegram_user",
-      direction: "inbound",
-      messageId: String(message.id),
-      chatId: threadId as ChatId,
-      senderId: isOutgoing ? this.settings.userId : fromId,
-      ...(senderDisplayName ? { senderDisplayName } : {}),
-      text: message.message ?? "",
-      attachments: extractTelegramAttachments(message.media),
-      timestamp: new Date((message.date ?? Math.floor(Date.now() / 1000)) * 1000),
+      id: String(message.id),
+      // A private chat's peer is the other user; a group's or channel's is the chat.
+      where: {
+        chatId: threadId as ChatId,
+        kind: message.peerId instanceof telegram().Api.PeerUser ? "direct" : "group",
+      },
+      sender: {
+        accountId: isOutgoing ? this.settings.userId : fromId,
+        ...(senderDisplayName ? { name: senderDisplayName } : {}),
+      },
+      content: {
+        text: message.message ?? "",
+        attachments: extractTelegramAttachments(message.media),
+      },
+      receivedBy: this.settings.userId,
       ...(message.replyTo?.replyToMsgId
         ? { replyTo: { messageId: String(message.replyTo.replyToMsgId) } }
         : {}),
-      // A live message carries no dialog context, so it reads as a group even
-      // in a private chat.
-      thread: { kind: "group" },
+      saidAt: new Date((message.date ?? Math.floor(Date.now() / 1000)) * 1000),
       raw: message,
     };
   }

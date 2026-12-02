@@ -1,9 +1,24 @@
 import { basename } from "node:path";
+import { actionExecutionContext } from "../apps/actions/context.js";
 import type { ActionRegistry } from "../apps/actions/types.js";
+import { getConfiguredInstanceOrigin } from "../instance/rome-cloud-origin.js";
+import { WEBCHAT_CHANNEL } from "../webchat/dashboard-account.js";
 import { AssetSourceError, AssetTooLargeError, storeAssetFromPath } from "./store.js";
 
 // What `GET /api/assets/:name` shows inline and an `<img>` can draw.
 const PICTURE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"]);
+
+/**
+ * Where a stored asset opens from the chat that asked: its path on the
+ * dashboard, and the dashboard's public address in a chat on a connection,
+ * where a path opens nowhere.
+ */
+function assetUrlHere(path: string): string {
+  const channel = actionExecutionContext.getStore()?.channelContext?.channel;
+  if (!channel || channel === WEBCHAT_CHANNEL) return path;
+  const origin = getConfiguredInstanceOrigin();
+  return origin ? `${origin}${path}` : path;
+}
 
 function escapeMarkdownLabel(label: string): string {
   return label.replace(/[\\[\]]/g, "\\$&");
@@ -43,12 +58,13 @@ export function registerShowFileAction(actions: Pick<ActionRegistry, "register">
       }
       try {
         const stored = await storeAssetFromPath(args.path);
+        const url = assetUrlHere(stored.url);
         const label = escapeMarkdownLabel(basename(args.path));
         const extension = stored.fileName.split(".").pop() ?? "";
         const markdown = PICTURE_EXTENSIONS.has(extension)
-          ? `![${label}](${stored.url})`
-          : `[${label}](${stored.url})`;
-        return { status: "ok", data: { url: stored.url, markdown } };
+          ? `![${label}](${url})`
+          : `[${label}](${url})`;
+        return { status: "ok", data: { url, markdown } };
       } catch (error) {
         if (error instanceof AssetSourceError || error instanceof AssetTooLargeError) {
           return { status: "error", error: error.message };

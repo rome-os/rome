@@ -3,11 +3,13 @@ import {
   type ConciergeChatWorkResponse,
   type ConciergeChatStartRequest,
   type ConciergeConnectorsResponse,
+  type TopicChatSettings,
 } from "@rome/api-types/concierge";
+import { TopicChatSettingsError } from "../../concierge/service.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { currentSessionActor, sessionOwnerKey } from "../../access/session-actor.js";
+import { enteredOwnerKey } from "../../access/require-entry.js";
 import type { ApiDeps } from "../deps.js";
 
 /** The most unread messages the Concierge entry counts; the badge reads 99+ at this. */
@@ -43,33 +45,13 @@ export function streamEvents(
   });
 }
 
-/**
- * Whose Concierge the caller reaches: the guardian's, or a dashboard
- * visitor's own. Null for anyone else, app users included.
- */
-export async function conciergeCallerOwner(
-  dashboardAccessState: Pick<ApiDeps["dashboardAccessState"], "isCloudEmailAllowed">,
-): Promise<string | null> {
-  const actor = await currentSessionActor();
-  if (actor?.kind === "guardian") return sessionOwnerKey(actor);
-  if (actor?.kind === "visitor" && dashboardAccessState.isCloudEmailAllowed(actor.email)) {
-    return sessionOwnerKey(actor);
-  }
-  return null;
-}
-
-export function conciergeRoutes(
-  deps: Pick<ApiDeps, "concierge" | "dashboardAccessState" | "webchatRepo">,
-): Hono {
+export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">): Hono {
   const app = new Hono();
-
-  const callerOwner = () => conciergeCallerOwner(deps.dashboardAccessState);
 
   // The caller's main Concierge chat, created on first use, and how many
   // agent messages it got since it was last read. 404 without the Concierge service.
   app.get("/concierge/session", async (c) => {
-    const owner = await callerOwner();
-    if (!owner) return c.json({ error: "Not authenticated" }, 401);
+    const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
     if (!concierge) {
       return c.json({ error: "Concierge is not available" }, 404);
@@ -82,8 +64,7 @@ export function conciergeRoutes(
   // The caller's Concierge chats: the main chat, created on first use, then
   // the topic chats, each with its unread count. 404 without the Concierge service.
   app.get("/concierge/chats", async (c) => {
-    const owner = await callerOwner();
-    if (!owner) return c.json({ error: "Not authenticated" }, 401);
+    const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
     if (!concierge) {
       return c.json({ error: "Concierge is not available" }, 404);
@@ -101,18 +82,15 @@ export function conciergeRoutes(
     return c.json({ chats } satisfies ConciergeChatsResponse);
   });
 
-  // What archiving or deleting one of the caller's topic chats moves to the
-  // main chat: its follows and open tasks, and, while it is archived, the
+  // What archiving or deleting a topic chat moves to its owner's main chat: its follows and open tasks, and, while it is archived, the
   // follows its archive moved. An archived topic chat answers too, for its
-  // unarchive. 404 for the main chat, another person's chat and without the
-  // Concierge service.
+  // unarchive. 404 for the main chat and without the Concierge service.
   app.get("/concierge/chats/:chatId/follows-and-tasks", async (c) => {
-    const owner = await callerOwner();
-    if (!owner) return c.json({ error: "Not authenticated" }, 401);
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
     const chatId = c.req.param("chatId");
-    if (!(await concierge.isTopicChatOf(chatId, owner))) {
+    const owner = await concierge.ownerOfTopicChat(chatId);
+    if (owner === null) {
       return c.json({ error: "No such topic chat" }, 404);
     }
     const { follows, openTasks, movedFollows } = await concierge.followsAndTasksOf(chatId, owner);
@@ -123,10 +101,11 @@ export function conciergeRoutes(
     } satisfies ConciergeChatWorkResponse);
   });
 
-  // Starts a topic chat for the caller on their main chat's model. 404 without the Concierge service.
+  // Starts a topic chat for the caller on their main chat's model, with the
+  // working folders it names. 404 without the Concierge service; 400 with the
+  // reason for a folder that fails its check.
   app.post("/concierge/chats", async (c) => {
-    const owner = await callerOwner();
-    if (!owner) return c.json({ error: "Not authenticated" }, 401);
+    const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
     if (!concierge) {
       return c.json({ error: "Concierge is not available" }, 404);
@@ -138,16 +117,67 @@ export function conciergeRoutes(
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       return c.json({ error: "name must not be empty" }, 400);
     }
-    const chat = await concierge.startTopicChat(owner, body.name);
-    return c.json({ ...chat, unread: 0 }, 201);
+    // Working folders a new chat's blank page picked: each is checked as its
+    // Settings dialog checks it, and a refused one starts no chat.
+    try {
+      const chat = await concierge.startTopicChat(owner, body.name, body.workingFolders);
+      return c.json({ ...chat, unread: 0 }, 201);
+    } catch (error) {
+      if (!(error instanceof TopicChatSettingsError)) throw error;
+      return c.json({ error: error.message, code: error.code }, 400);
+    }
+  });
+
+  // A topic chat's settings: its name and working folders. Every member
+  // reads and changes them, as for the chat's follows and tasks. 404 for the
+  // main chat and without the Concierge service.
+  app.get("/concierge/chats/:chatId/settings", async (c) => {
+    const concierge = deps.concierge;
+    if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
+    const chatId = c.req.param("chatId");
+    const owner = await concierge.ownerOfTopicChat(chatId);
+    const settings = owner === null ? null : await concierge.topicChatSettings(chatId, owner);
+    if (!settings) return c.json({ error: "No such topic chat" }, 404);
+    return c.json({
+      name: settings.name,
+      workingFolders: settings.workingFolders,
+    } satisfies TopicChatSettings);
+  });
+
+  // Changes a topic chat's settings, as the Concierge's topic_update does:
+  // fields left out stay, and workingFolders replaces the whole list. 409 while
+  // it is archived, or when expectedWorkingFolders is no longer the stored
+  // list (code "conflict"); 400 with the reason for a value that fails its check.
+  app.patch("/concierge/chats/:chatId/settings", async (c) => {
+    const concierge = deps.concierge;
+    if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
+    const body = await c.req.json<unknown>().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "Expected a JSON object" }, 400);
+    }
+    const update = body as Record<string, unknown>;
+    const chatId = c.req.param("chatId");
+    const owner = await concierge.ownerOfTopicChat(chatId);
+    if (owner === null) return c.json({ error: "No such topic chat" }, 404);
+    try {
+      const settings = await concierge.updateTopicChatSettings(chatId, owner, {
+        name: update.name,
+        workingFolders: update.workingFolders,
+        expectedWorkingFolders: update.expectedWorkingFolders,
+      });
+      return c.json(settings satisfies TopicChatSettings);
+    } catch (error) {
+      if (!(error instanceof TopicChatSettingsError)) throw error;
+      const status = error.code === "not_found" ? 404 : error.code === "invalid" ? 400 : 409;
+      return c.json({ error: error.message, code: error.code }, status);
+    }
   });
 
   // The same `concierge_activity` events as the `concierge.activity` topic
   // of the live events socket, for a tab that cannot open the socket: the
-  // caller's chats only, and the gate runs before the stream opens.
+  // caller's chats only.
   app.get("/concierge/activity/events", async (c) => {
-    const owner = await callerOwner();
-    if (!owner) return c.json({ error: "Not authenticated" }, 401);
+    const owner = enteredOwnerKey(c);
     const activity = deps.concierge?.activity;
     if (!activity) {
       return c.json({ error: "Concierge is not available" }, 404);
@@ -160,8 +190,7 @@ export function conciergeRoutes(
   // list returns, read by native clients. The caller's follows and rules;
   // 404 without the Concierge service.
   const followingOf = async (c: Context) => {
-    const owner = await callerOwner();
-    if (!owner) return { error: c.json({ error: "Not authenticated" }, 401) };
+    const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
     if (!concierge) {
       return { error: c.json({ error: "Concierge is not available" }, 404) };
@@ -180,18 +209,15 @@ export function conciergeRoutes(
     }
   });
 
-  // The guardian connected a service from a connect card in one of their
-  // Concierge chats: the Concierge hears of it there, quietly, and goes on. The
+  // A member connected a service from a connect card in a Concierge chat: the Concierge hears of it there, quietly, and goes on. The
   // service must be connected as the list reads it now, so a call cannot make
   // the Concierge believe something that is not so.
   app.post("/concierge/chats/:chatId/service-connected", async (c) => {
-    const { concierge, following, owner, error } = await followingOf(c);
+    const { concierge, following, error } = await followingOf(c);
     if (error) return error;
     const chatId = c.req.param("chatId");
-    if (
-      !(await concierge.conciergeChat(chatId)) ||
-      (await concierge.ownerOfChat(chatId)) !== owner
-    ) {
+    const owner = await concierge.ownerOfLiveChat(chatId);
+    if (owner === null) {
       return c.json({ error: "No such Concierge chat" }, 404);
     }
     const body = await c.req

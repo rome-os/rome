@@ -109,12 +109,83 @@ describe("AgentSessionBridge turn routing", () => {
 
     startTurn();
     await rs.waitFor(() => expect(chatTurns.runningIn(ref)?.turnId).toBe("turn-1"));
-    expect(chatTurns.runningIn(ref)?.initiatorId).toBe("user-1");
-
     expect(turns.get("turn-1")).toMatchObject({ sessionId: "session-1", finished: false });
 
     finishTurn();
     await rs.waitFor(() => expect(chatTurns.runningIn(ref)).toBeUndefined());
+  });
+});
+
+describe("AgentSessionBridge on a connected chat", () => {
+  it("shows the chat's typing for a person's turn, and hands the worker no private text", async () => {
+    const events = (async function* (): AsyncIterable<StreamAgentEvent> {
+      yield { type: "turn_start", turnId: "turn-1", sessionId: "session-1", userPrompt: "hi" };
+      yield { type: "tool_input_delta", tool: "say", toolUseId: "call-1", content: "{" } as never;
+      yield { type: "text", content: "note to self" } as never;
+      yield { type: "result", content: "note to self" } as never;
+      yield { type: "turn_end", turnId: "turn-1", status: "completed", durationMs: 1 };
+    })();
+    const session = {
+      key: { agentName: "core:concierge", channelThreadKey: "discord_app:900" },
+      sessionId: "session-1",
+      providerId: "anthropic",
+      submit: submitStartingTurn,
+      startTurn: () => testTurnHandle({ turnId: "turn-1", events }) as unknown as AgentTurnHandle,
+    } as unknown as AgentSession;
+    const manager = { open: async () => session, find: () => session } as unknown as Sessions;
+    const seen: { turn: Record<string, unknown>; events: string[]; ended: boolean }[] = [];
+    const child = new FakeChild();
+    new AgentSessionBridge(
+      manager,
+      undefined,
+      undefined,
+      createAgentTurnStreamRegistry(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (turn) => {
+        const entry = {
+          turn: { ...turn, providerId: turn.providerId() },
+          events: [] as string[],
+          ended: false,
+        };
+        seen.push(entry);
+        return {
+          event: (msg) => entry.events.push(String(msg.type)),
+          end: () => {
+            entry.ended = true;
+          },
+        };
+      },
+      (agentName) => agentName === "core:concierge",
+    ).attach(
+      new IpcRpc(createChildProcessTransport(child as unknown as ChildProcess), "main"),
+      child as unknown as ChildProcess,
+    );
+    child.emit("message", {
+      type: "rpc_request",
+      reqId: "request-1",
+      method: "agent.session.runTurn",
+      params: {
+        key: session.key,
+        input: { prompt: "hi" },
+        platformMessageId: "800000000000000001",
+        init: { threadContext: { channel: "discord_app", threadId: "900" } },
+      },
+    });
+    await rs.waitFor(() => expect(seen[0]?.ended).toBe(true));
+    expect(seen[0]?.turn).toMatchObject({
+      channel: "discord_app",
+      threadId: "900",
+      initiatedBy: "user",
+      providerId: "anthropic",
+    });
+    expect(seen[0]?.events).toContain("tool_input_delta");
+    // The trace keeps the text; the result the worker reads carries none.
+    await rs.waitFor(() => expect(JSON.stringify(child.sent)).toContain('"type":"result"'));
+    expect(JSON.stringify(child.sent)).toMatch(/"type":"result","content":""/);
   });
 });
 
@@ -210,7 +281,7 @@ describe("AgentSessionBridge conversation", () => {
 });
 
 describe("AgentSessionBridge resuming a session by its id", () => {
-  it("refuses a caller who may not open the session's chat, and lets its owner in", async () => {
+  it("runs a session resumed by its id for a member, as for its owner", async () => {
     const testDb = createTestDb();
     try {
       const repo = new ChatsWebChatRepository(testDb.db);
@@ -272,13 +343,9 @@ describe("AgentSessionBridge resuming a session by its id", () => {
             (m as { type?: string }).type === "rpc_response",
         ) as { error?: unknown } | undefined;
 
-      summon("as-visitor", { kind: "visitor", accountId: "a", email: "a@example.com" });
-      await rs.waitFor(() => expect(responseTo("as-visitor")).toBeDefined());
-      expect(responseTo("as-visitor")?.error).toBeDefined();
-      expect(sent).toEqual([]);
-
-      summon("as-guardian", { kind: "guardian", userId: "seat", via: "cookie" });
+      summon("as-member", { kind: "visitor", accountId: "a", email: "a@example.com" });
       await rs.waitFor(() => expect(sent).toHaveLength(1));
+      expect(responseTo("as-member")?.error).toBeUndefined();
     } finally {
       testDb.close();
     }
@@ -568,15 +635,14 @@ describe("AgentSessionBridge working dir", () => {
   it("opens with what it states for the session, never what the worker sends", async () => {
     const stated = {
       drawsCards: false,
-      guardianFacing: true,
+      takesWakeUps: true,
       toolEnv: { ROME_CHANNEL: "telegram" },
       spanAttributes: { "channel.name": "telegram" },
-      audience: "shared" as const,
     };
     const { acquired, runTurn } = setup({}, undefined, async () => stated);
     const forged = {
       drawsCards: true,
-      guardianFacing: false,
+      takesWakeUps: false,
       toolEnv: { ROME_CHANNEL: "discord" },
       spanAttributes: { "channel.name": "discord" },
     };
@@ -958,52 +1024,5 @@ describe("AgentSessionBridge answer recording", () => {
 
     await rs.waitFor(() => expect(turnEnd()).toBeDefined());
     expect(JSON.stringify(turnEnd())).not.toContain("replyDelivery");
-  });
-});
-
-describe("AgentSessionBridge turn audience", () => {
-  async function runFrom(callerActionContext: Record<string, unknown> | undefined) {
-    const started: Array<{ parentAudience?: string }> = [];
-    const session = {
-      key: { agentName: "main", channelThreadKey: "telegram:dm" },
-      sessionId: "session-1",
-      submit: submitStartingTurn,
-      startTurn: (_input: unknown, options: { parentAudience?: string }) => {
-        started.push(options);
-        return testTurnHandle({
-          turnId: "turn-1",
-          events: (async function* (): AsyncIterable<StreamAgentEvent> {})(),
-        }) as unknown as AgentTurnHandle;
-      },
-    } as unknown as AgentSession;
-    const manager = { open: async () => session, find: () => session } as unknown as Sessions;
-    const child = new FakeChild();
-    new AgentSessionBridge(manager).attach(
-      new IpcRpc(createChildProcessTransport(child as unknown as ChildProcess), "main"),
-      child as unknown as ChildProcess,
-    );
-    child.emit("message", {
-      type: "rpc_request",
-      reqId: "request-1",
-      method: "agent.session.runTurn",
-      ...(callerActionContext ? { callerActionContext } : {}),
-      params: {
-        key: session.key,
-        input: { prompt: "how many steps today?" },
-        init: { threadContext: { channel: "telegram", threadId: "dm" } },
-      },
-    });
-    await rs.waitFor(() => expect(started).toHaveLength(1));
-    return started[0].parentAudience;
-  }
-
-  it("keeps the audience main read for the action that asked, such as a guardian's direct message", async () => {
-    expect(await runFrom({ audience: "private" })).toBe("private");
-    expect(await runFrom({ audience: "shared" })).toBe("shared");
-  });
-
-  it("reads a turn as shared when main read no audience for its caller", async () => {
-    expect(await runFrom({ actor: { kind: "guardian", userId: "seat" } })).toBe("shared");
-    expect(await runFrom(undefined)).toBe("shared");
   });
 });

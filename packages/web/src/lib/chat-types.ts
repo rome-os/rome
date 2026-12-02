@@ -21,8 +21,20 @@ export interface ChatErrorNotice {
 export interface ChatSession {
   id: string;
   name: string;
-  personaId: string | null;
   largeModelSelection?: string | null;
+  /** Whether the chat follows the default provider. Absent from an older server. */
+  followsDefault?: boolean;
+  /**
+   * The model the chat is pinned to while it does not follow the default: its
+   * owner's pick, or one a card or a change of the default kept. A held fork
+   * names only the provider.
+   */
+  pinnedModel?: {
+    by: "owner" | "kept";
+    providerId: string;
+    selection: string | null;
+    model: string | null;
+  } | null;
   /** Concrete model pinned by the session’s last successful turn, when known. */
   model?: string | null;
   /** Effort the session’s last successful turn ran with, in the provider’s own terms, when known. */
@@ -36,6 +48,11 @@ export interface ChatSession {
   parentSessionId?: string | null;
   /** Why the chat exists, when something other than the guardian started it, e.g. `concierge`. */
   triggerKind?: string | null;
+  /**
+   * Present on `GET /chat/sessions/:id` for a task chat: the Concierge chat it
+   * reports to, which its header links back to.
+   */
+  taskOf?: { conciergeChatId: string; conciergeChatName: string; main: boolean } | null;
   /** ISO timestamp when the chat was archived (soft-hidden), or null. */
   archivedAt?: string | null;
   /** ISO timestamp when this chat was pinned by the guardian, or null. */
@@ -163,20 +180,6 @@ export interface CreateTurnResponse {
   content?: string;
 }
 
-/**
- * What a Concierge chat knows of a chat thread without having its replies: how
- * many replies its stack counts, how many of them the owner has not seen, and
- * the newest one (docs/domains/chats.md#chat-thread).
- */
-export interface ThreadSummary {
-  replyCount: number;
-  unreadCount: number;
-  /** The newest reply that counts. */
-  latestReply: ChatMessage;
-  /** When the newest reply the owner has not seen was said, in ms; 0 when none waits. Orders the threads that wait. */
-  unreadAt: number;
-}
-
 export interface ChatMessage {
   id: string;
   sessionId: string;
@@ -189,24 +192,14 @@ export interface ChatMessage {
   traceArchived?: boolean;
   /** Who sent a user message. Absent when the message recorded no sender. */
   sender?: ChatMessageSender;
-  /** The chat thread the message is in, in a Concierge chat: the key of its
-   *  root, the first message of the reply chain. The server sends it only for
-   *  a message in a thread of more than one, and not again for a root that
-   *  gains its first reply: a root's own id names its thread then. Absent or
-   *  null for a message alone in its thread. */
-  chatThreadId?: string | null;
-  /** The thread's name, on every message of a thread of more than one: its
-   *  newest task's title, else the start of its root's text. */
-  chatThreadTitle?: string | null;
   /** The emoji the Concierge reacted to a guardian message of its chat with.
    *  Absent when it has none, and from servers before it. */
   reaction?: string | null;
-  /** Whether the owner has seen the message (docs/domains/chats.md#chat-thread).
-   *  Absent from servers before it, and then every message reads as seen. */
-  read?: boolean;
   /** Rome's status on a guardian message of a Concierge chat, shown over its
    *  reaction. Absent when it has none, and from servers before it. */
   status?: import("@rome/api-types/concierge").ConciergeMessageStatus | null;
+  /** The id of the root of the message's reply chain (its own id for a root). Absent from servers before it. */
+  chatThreadId?: string | null;
 }
 
 export interface ProjectOption {

@@ -8,9 +8,10 @@ import { type LeaveGuard, leaveEditor } from "./OutputEditor";
 import { OutputsPanel } from "./OutputsPanel";
 
 /**
- * Opens a chat's outputs: in the side pane's Outputs tab, or in a full-height
- * sheet where the pane would take the whole width. Render `sheet` once,
- * outside any menu, so it outlives what opened it.
+ * Opens a chat's outputs, or one of them in the list's place: in the side
+ * pane's Outputs tab, or in a full-height sheet where the pane would take the
+ * whole width. Render `sheet` once, outside any menu, so it outlives what
+ * opened it.
  */
 export function useOutputsPane(chatId: string | null, options: OutputsTabOptions = {}) {
   const { t } = useTranslation("chat");
@@ -55,7 +56,6 @@ export function useOutputsPane(chatId: string | null, options: OutputsTabOptions
           selectionSeq={sheet?.seq}
           onNavigate={closeNow}
           leaveGuard={leaveGuard}
-          heading={false}
           taskChats={options.taskChats}
         />
       </div>

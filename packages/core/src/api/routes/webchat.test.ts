@@ -1,3 +1,5 @@
+import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
+import { SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
 import { askQuestionToolOutput, type Question, questionCardUi } from "../../agent/index.js";
 import { connectCardUiFromProps } from "../../connections/connect-card.js";
@@ -16,12 +18,13 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { widgetEventRoutes } from "./widget-events.js";
-import { createWebchatRuntime, openToolOf } from "./webchat.js";
+import { createWebchatRuntime as createRuntime, openToolOf } from "./webchat.js";
+import { asGuardian, GUARDIAN } from "../../test/signed-in.js";
 import { Session, withoutRepeatedHeaders } from "../../agent/index.js";
 import { STICKY_HEADERS } from "../../core/sticky-headers.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { AgentInputQueue, type AgentInputReceipt, type SubmitOptions } from "../../agent/index.js";
-import { runWithSessionActor } from "../../access/session-actor.js";
+import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
 import { askingDeviceOf } from "../../connections/device/live-route.js";
 import { webchatChannel, webchatCaller } from "../../webchat/dashboard-account.js";
 import {
@@ -31,7 +34,7 @@ import {
   type TestDb,
   type TestDeps,
 } from "../../test/helpers.js";
-import { seedBaseline, type BaselineIds } from "../../test/seeds.js";
+import { seedBaseline } from "../../test/seeds.js";
 import type {
   AgentSession,
   SessionOpening,
@@ -44,22 +47,45 @@ import type {
 import type { ForkRunParams } from "../../core/types.js";
 import { ModelResolutionError } from "../../agent/index.js";
 import {
+  accountCodes,
   chatMessages,
   conciergeMessageTurns,
-  conciergeTasks,
   guardianAuth,
+  romeAgentMessages,
   romeSessions,
+  taskChats,
   webchatProjects,
 } from "../../db/schema.js";
 import { ConciergeTasks } from "../../concierge/tasks.js";
 import { TASK_CHAT_TRIGGER_KIND } from "../../concierge/service.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
+import { guardianSeatCreated, memberContext } from "../../access/application/members.js";
 import { TURN_BRANCH_PROMPT_MAX_LENGTH } from "@rome/api-types/trace-segments";
 import type { TraceSnapshot } from "@rome/api-types/trace-segments";
 import { reportOf } from "../../test/kit/model-accounts.js";
 import { WEBCHAT_REASONING_EFFORT_SETTING_KEY } from "../../core/model-selector.js";
 import { showCardTools } from "../../core/show-card-tool.js";
+import { accountCodesVoidedIn } from "../../chats/connected-accounts/account-code-admission.js";
+import { AccountCodeRepository } from "../../identity/account-code-repository.js";
+import {
+  accountCodeContext,
+  accountCodeIssued,
+  accountCodeRedeemed,
+  AccountCodeUsedError,
+} from "../../identity/application/account-codes.js";
+import { createIdentity } from "../../identity/identity.js";
+
+// The guardian's dashboard, unless a test runs a request as someone else.
+function createWebchatRuntime(...args: Parameters<typeof createRuntime>) {
+  const built = createRuntime(...args);
+  asGuardian(built.routes);
+  const { runtime } = built;
+  const { canSendSpoken, sendSpoken } = runtime;
+  runtime.canSendSpoken = (...sent) => runWithSessionActor(GUARDIAN, () => canSendSpoken(...sent));
+  runtime.sendSpoken = (...sent) => runWithSessionActor(GUARDIAN, () => sendSpoken(...sent));
+  return built;
+}
 
 /** Reads an SSE body until its text holds `needle`, and returns the text read. */
 async function readSseUntil(
@@ -107,7 +133,6 @@ describe("Webchat API", () => {
         OR id = ${where.sessionId ?? null}`);
   }
   let deps: TestDeps;
-  let baseline: BaselineIds;
   let projectsRoot: string;
 
   beforeEach(async () => {
@@ -115,7 +140,7 @@ describe("Webchat API", () => {
     process.env.ROME_PROJECTS_ROOT = projectsRoot;
     testDb = createTestDb();
     deps = await buildTestDeps(testDb.db);
-    baseline = await seedBaseline(testDb.db);
+    await seedBaseline(testDb.db);
   });
 
   afterEach(() => {
@@ -164,13 +189,12 @@ describe("Webchat API", () => {
     expect(await list({ ...visitor, email: "changed@example.com" }, "mine")).toEqual([visitorId]);
     expect(await list(otherVisitor, "mine")).toEqual([otherId]);
     expect(await list({ kind: "anonymous" }, "mine")).toEqual([]);
-    expect(await (await app.request("/chat/sessions?scope=mine")).json()).toEqual([]);
     const all = [guardianId, visitorId, otherId, "legacy"].sort();
     expect(await list(visitor)).toEqual(all);
     expect(await list(visitor, "all")).toEqual(all);
   });
 
-  it("keeps each person's Concierge and task chats from everyone else", async () => {
+  it("opens anyone's Concierge and task chats to a member, and lists their own", async () => {
     const app = createWebchatRuntime(deps).routes;
     const guardian = { kind: "guardian" as const, userId: "seat", via: "cookie" as const };
     const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
@@ -205,8 +229,7 @@ describe("Webchat API", () => {
       triggerKind: "concierge",
       triggerName: "Task",
     });
-    // A branch of the guardian's task chat, promoted to an ordinary chat: it
-    // was made private to the guardian when it was forked.
+    // A branch of the guardian's task chat, promoted to an ordinary chat.
     await deps.webchatRepo.createSession(
       "task-branch",
       "Branch",
@@ -240,26 +263,24 @@ describe("Webchat API", () => {
       path: string,
       init?: RequestInit,
     ) => (await runWithSessionActor(actor, () => app.request(path, init))).status;
-    const post = {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "hi" }),
-    };
 
-    // The visitor can neither read nor post to the guardian's Concierge or task chat.
-    for (const id of ["concierge", "guardian-task"]) {
-      expect(await status(visitor, `/chat/sessions/${id}`)).toBe(404);
-      expect(await status(visitor, `/chat/sessions/${id}/messages`)).toBe(404);
-      expect(await status(visitor, `/chat/sessions/${id}/turns`, post)).toBe(404);
-      expect(await status(visitor, `/chat/sessions/${id}/messages/read`, post)).toBe(404);
+    for (const actor of [guardian, visitor]) {
+      for (const id of ["concierge", "visitor-main", "guardian-task", "task-branch", "shared"]) {
+        expect(await status(actor, `/chat/sessions/${id}`)).toBe(200);
+        expect(await status(actor, `/chat/sessions/${id}/messages`)).toBe(200);
+      }
     }
-    // Nor the guardian the visitor's.
-    expect(await status(guardian, "/chat/sessions/visitor-main")).toBe(404);
-    expect(await status(guardian, "/chat/sessions/visitor-main/turns", post)).toBe(404);
-    // Each opens their own, and both open an ordinary chat.
-    expect(await status(visitor, "/chat/sessions/visitor-main")).toBe(200);
-    expect(await status(guardian, "/chat/sessions/concierge")).toBe(200);
-    expect(await status(visitor, "/chat/sessions/shared")).toBe(200);
+
+    // Reading another person's Concierge chat leaves what its owner has not read.
+    const marked = rs.spyOn(deps.webchatRepo, "markSessionRead");
+    for (const [actor, id] of [
+      [visitor, "concierge"],
+      [guardian, "concierge"],
+      [visitor, "shared"],
+    ] as const) {
+      expect(await status(actor, `/chat/sessions/${id}/read`, { method: "POST" })).toBe(200);
+    }
+    expect(marked.mock.calls.flat()).toEqual(["concierge", "shared"]);
 
     const listed = async (actor: typeof guardian | typeof visitor) =>
       (
@@ -271,7 +292,6 @@ describe("Webchat API", () => {
         .sort();
     expect(await listed(visitor)).toEqual(["shared", "visitor-main"]);
     expect(await listed(guardian)).toEqual(["concierge", "guardian-task", "shared", "task-branch"]);
-    expect(await status(visitor, "/chat/sessions/task-branch")).toBe(404);
   });
 
   it("fills a task card only in its owner's own Concierge chat, never in a chat others read", async () => {
@@ -296,13 +316,7 @@ describe("Webchat API", () => {
         waitExpiry: 60_000,
       }),
       onCardSettled: () => () => {},
-      deps: {
-        tasks: {
-          repo: {
-            threadTasks: async () => new Map(),
-          },
-        },
-      },
+      deps: { tasks: {} },
     } as never;
     const app = createWebchatRuntime(deps).routes;
     const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
@@ -397,62 +411,12 @@ describe("Webchat API", () => {
       turnId: "orphan-turn",
     });
     turn.finish();
-    const orphan = await runWithSessionActor(guardian, () =>
-      app.request("/chat/turns/orphan-turn/stream"),
-    );
-    expect(orphan.status).toBe(404);
-    expect(await orphan.json()).toEqual({ error: "Not found" });
-    // Search and message content share the gated patterns, and still answer.
+    expect(await status("/chat/turns/orphan-turn/stream")).toBe(404);
+    // Search and message content share the chat's patterns, and still answer.
     expect(await status("/chat/sessions/search?q=x")).toBe(200);
   });
 
-  it("refuses another person's live private turn before any of its messages is stored", async () => {
-    const app = createWebchatRuntime(deps).routes;
-    const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
-    await deps.webchatRepo.createSession(
-      "guardian-task",
-      "Task",
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      null,
-      "webchat",
-      null,
-      { ownerKey: "guardian" },
-    );
-    await deps.webchatRepo.setSessionTrigger("guardian-task", {
-      triggerKind: "concierge",
-      triggerName: "Task",
-    });
-    // A subagent of the guardian's task chat, running, with nothing stored yet.
-    await deps.webchatRepo.ensureRomeSession({
-      id: "helper",
-      type: "subagent",
-      name: "helper",
-      agentName: "researcher",
-      parentSessionId: "guardian-task",
-    });
-    const turn = deps.agentTurnStreamRegistry.register({
-      sessionId: "helper",
-      chatId: "helper",
-      turnId: "helper-turn",
-    });
-    try {
-      for (const [path, method] of [
-        ["/chat/turns/helper-turn/stream", "GET"],
-        ["/chat/turns/helper-turn/interrupt", "POST"],
-      ] as const) {
-        const res = await runWithSessionActor(visitor, () => app.request(path, { method }));
-        expect(res.status).toBe(404);
-        expect(await res.json()).toEqual({ error: "Not found" });
-      }
-    } finally {
-      turn.finish?.();
-    }
-  });
-
-  it("searches only chats the caller may open, before taking the 20 best", async () => {
+  it("searches common chats and the caller's own, before taking the 20 best", async () => {
     const app = createWebchatRuntime(deps).routes;
     const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
     const chat = async (id: string, agentName: string | null, ownerKey: string | null) => {
@@ -472,7 +436,7 @@ describe("Webchat API", () => {
         { type: "text", content: "the launch plan" },
       ]);
     };
-    // Three older ordinary chats, then 25 newer ones only the guardian may open.
+    // Three older ordinary chats, then 25 newer ones of the guardian's Concierge.
     for (let index = 0; index < 3; index++) await chat(`shared-${index}`, null, "guardian");
     for (let index = 0; index < 25; index++)
       await chat(`concierge-${index}`, "core:concierge", "guardian");
@@ -486,7 +450,7 @@ describe("Webchat API", () => {
     ]);
   });
 
-  it("keeps a Concierge chat's turns, messages and history private when reached by their own ids", async () => {
+  it("reaches anyone's message by its id, and keeps a history read to the reader's own chats", async () => {
     const app = createWebchatRuntime(deps).routes;
     const guardian = { kind: "guardian" as const, userId: "seat", via: "cookie" as const };
     const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
@@ -524,23 +488,12 @@ describe("Webchat API", () => {
     const status = async (actor: typeof guardian | typeof visitor, path: string, method = "GET") =>
       (await runWithSessionActor(actor, () => app.request(path, { method }))).status;
 
-    for (const [actor, turn, message] of [
-      [visitor, "turn-g", guardianMessage],
-      [guardian, "turn-v", visitorMessage],
-    ] as const) {
-      const stream = await runWithSessionActor(actor, () =>
-        app.request(`/chat/turns/${turn}/stream`),
-      );
-      // Refused as another person's, not merely a turn with no stream.
-      expect(stream.status).toBe(404);
-      expect(await stream.json()).toEqual({ error: "Not found" });
-      expect(await status(actor, `/chat/turns/${turn}/interrupt`, "POST")).toBe(404);
-      expect(await status(actor, `/chat/messages/${message}/content`)).toBe(404);
-      expect(await status(actor, `/sessions/messages/${message}/content`)).toBe(404);
+    for (const actor of [guardian, visitor]) {
+      for (const message of [guardianMessage, visitorMessage]) {
+        expect(await status(actor, `/chat/messages/${message}/content`)).toBe(200);
+        expect(await status(actor, `/sessions/messages/${message}/content`)).toBe(200);
+      }
     }
-    // The owner still reaches their own.
-    expect(await status(visitor, `/chat/messages/${visitorMessage}/content`)).toBe(200);
-    expect(await status(guardian, `/chat/messages/${guardianMessage}/content`)).toBe(200);
 
     // A history read made from the visitor's chat leaves the guardian's out.
     const channel = webchatChannel(deps.webchatRepo);
@@ -587,18 +540,28 @@ describe("Webchat API", () => {
     expect(await readAs(visitor, "guardian-plain")).toEqual([...plain, "visitor-main"].sort());
     expect(await readAs(guardian, "visitor-plain")).toEqual(["concierge", ...plain].sort());
     expect(await readAs(undefined, "guardian-plain")).toEqual(plain);
-    // A send goes only where its caller may write: a visitor's action cannot
-    // put a line into the guardian's Concierge chat, nor the guardian's into
-    // the visitor's, and Rome's own sends go through.
-    const send = (actor: typeof guardian | typeof visitor | undefined, from: string, to: string) =>
-      webchatCaller.run({ actor, chatId: from }, () =>
-        channel.send!.send(to as never, { text: "hi" }),
-      );
-    await expect(send(visitor, "guardian-plain", "concierge")).rejects.toThrow("No dashboard chat");
-    await expect(send(guardian, "visitor-plain", "visitor-main")).rejects.toThrow(
-      "No dashboard chat",
+    // A read of one chat, and a send into it, reach it whoever owns it.
+    const asMember = <T>(fn: () => Promise<T>) =>
+      webchatCaller.run({ actor: visitor, chatId: "guardian-plain" }, fn);
+    expect(
+      (
+        await asMember(() =>
+          channel.messages!.query({ chatId: "concierge" as never, since: new Date(0) }),
+        )
+      ).map((m) => m.text),
+    ).toEqual(["said in concierge"]);
+    await expect(
+      asMember(() => channel.send!.send("concierge" as never, { text: "hi" })),
+    ).resolves.toBeTruthy();
+    await expect(channel.send!.send("gone" as never, { text: "hi" })).rejects.toThrow(
+      "No dashboard chat gone",
     );
-    await expect(send(visitor, "visitor-plain", "visitor-main")).resolves.toBeTruthy();
+    // An app's own work, such as its endpoint for another service's webhook.
+    await expect(
+      webchatCaller.run({ actor: { kind: "anonymous" }, chatId: null }, () =>
+        channel.send!.send("concierge" as never, { text: "hi" }),
+      ),
+    ).resolves.toBeTruthy();
     await expect(channel.send!.send("concierge" as never, { text: "hi" })).resolves.toBeTruthy();
   });
 
@@ -907,7 +870,7 @@ describe("Webchat API", () => {
     deps.concierge = {
       deps: { tasks },
       conciergeChat: async () => null,
-      switchIfExhausted: async () => {},
+      followDefault: async () => {},
     } as never;
     rs.spyOn(deps.agentLoader, "find").mockImplementation((name) =>
       name === "core:concierge" ? buildAgent(name) : undefined,
@@ -1219,6 +1182,12 @@ describe("Webchat API", () => {
       ).toHaveLength(2);
 
       // The guardian's own message, as their composer sends it: said by no agent.
+      await expect(runtime.sendAsGuardian(id, "Before a guardian.")).rejects.toThrow(
+        "No guardian to send as",
+      );
+      await testDb.db
+        .insert(guardianAuth)
+        .values({ id: "seat", userId: "seat", passwordHash: "unused", createdAt: new Date() });
       await runtime.sendAsGuardian(id, "Help me follow Gmail.");
       const inputs3 = (await deps.webchatRepo.getMessages(id)).filter((m) => m.role === "user");
       expect(inputs3).toHaveLength(3);
@@ -1592,6 +1561,57 @@ describe("Webchat API", () => {
     }
   });
 
+  it("shows archived old turns and full new turns after reactivation, including raw downloads", async () => {
+    const sessionId = "reactivated-archive";
+    await deps.webchatRepo.createSession(sessionId, "Reactivated archive");
+    for (const turnId of ["old", "new"]) {
+      await deps.webchatRepo.appendTraceBlocks({
+        messageId: `archive-${turnId}`,
+        sessionId,
+        turnId,
+        startSeq: 0,
+        blocks: [
+          { type: "thinking", content: `${turnId} full trace` },
+          { type: "tool_result", toolUseId: "tool", tool: "Read", output: `${turnId} full trace` },
+          { type: "result", content: "done" },
+        ],
+      });
+    }
+    await testDb.db
+      .update(romeAgentMessages)
+      .set({ traceArchiveId: "archive" })
+      .where(eq(romeAgentMessages.id, "archive-old"));
+    const app = createWebchatRuntime(deps).routes;
+    for (const path of [
+      `/sessions/${sessionId}/messages`,
+      `/chat/sessions/${sessionId}/messages`,
+    ]) {
+      const messages = (await (await app.request(path)).json()) as Array<{
+        id: string;
+        traceArchived?: boolean;
+        traceSummary?: unknown;
+      }>;
+      expect(messages.find((m) => m.id === "archive-old")).toMatchObject({ traceArchived: true });
+      expect(messages.find((m) => m.id === "archive-old")?.traceSummary).toBeUndefined();
+      expect(messages.find((m) => m.id === "archive-new")?.traceSummary).toBeDefined();
+    }
+    for (const turn of ["old", "new"]) {
+      for (const path of [
+        `/sessions/messages/archive-${turn}/content`,
+        `/chat/messages/archive-${turn}/content`,
+        `/sessions/${sessionId}/turns/${turn}/trace`,
+        `/sessions/${sessionId}/turns/${turn}/trace.json`,
+        `/chat/sessions/${sessionId}/turns/${turn}/trace.json`,
+      ]) {
+        const response = await app.request(path);
+        expect(response.status).toBe(200);
+        const payload = await response.json();
+        if (turn === "old") expect(payload).toEqual({ trace: null, traceArchived: true });
+        else expect(JSON.stringify(payload)).toContain("new full trace");
+      }
+    }
+  });
+
   it("keeps complete cost and usage from 30-day-old descendants while their root is active", async () => {
     rs.useFakeTimers({ toFake: ["Date"] });
     rs.setSystemTime(new Date("2026-10-24T12:00:00Z"));
@@ -1747,6 +1767,18 @@ describe("Webchat API", () => {
         },
       ],
     });
+    await testDb.db
+      .update(romeAgentMessages)
+      .set({ traceArchiveId: "test-archive" })
+      .where(eq(romeAgentMessages.id, "grandchild-usage-trace"));
+    await expect(
+      readAccounting("/chat/messages/parent-usage-trace/content"),
+    ).resolves.toMatchObject({ costUsd: 1.23, includedSubagentCount: 2 });
+    const archivedGrandchild = await app.request(
+      `/sessions/${grandchildSessionId}/turns/${grandchildTurnId}/trace`,
+    );
+    expect(await archivedGrandchild.json()).toEqual({ trace: null, traceArchived: true });
+
     await expect(
       readAccounting("/chat/messages/parent-usage-trace/content?includeSubagentUsage=false"),
     ).resolves.toMatchObject({
@@ -1801,6 +1833,17 @@ describe("Webchat API", () => {
       expect(body.projects.rootPath).toBe(projectsRoot);
       expect(body.projects.projects.map((project) => project.name)).toEqual(["default"]);
       expect(body.devices).toEqual([mac]);
+    });
+
+    it("leaves out devices that offer no folders", async () => {
+      const iphone = { id: "iphone-1", name: "iPhone", platform: "ios" };
+      const unknown = { id: "old-1", name: "old", platform: null };
+      deps.nodeDevices = {
+        ...deps.nodeDevices,
+        listDevices: async () => ({ devices: [iphone, mac, unknown] }),
+      };
+      const res = await createWebchatRuntime(deps).routes.request("/chat/locations");
+      expect(await res.json()).toMatchObject({ devices: [mac] });
     });
 
     it("answers without devices when Cloud's list is unavailable", async () => {
@@ -2148,49 +2191,6 @@ describe("Webchat API", () => {
     });
   });
 
-  it("marks the messages it is given read, one chat's only, and reads each message's mark", async () => {
-    const app = createWebchatRuntime(deps).routes;
-    await deps.webchatRepo.createSession("read-chat", "Reads");
-    await deps.webchatRepo.recordUserInput("m1", "read-chat", "[]");
-    const reply = (
-      await deps.webchatRepo.addBackendMessage(
-        "read-chat",
-        "turn-1",
-        [{ type: "text", content: "Sunny" }],
-        { replyTo: "m1" },
-      )
-    ).id;
-    const mark = (id: string, body: unknown) =>
-      app.request(`/chat/sessions/${id}/messages/read`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    const readOf = async () =>
-      new Map(
-        (
-          (await (await app.request("/chat/sessions/read-chat/messages")).json()) as {
-            id: string;
-            read?: boolean;
-          }[]
-        ).map((message) => [message.id, message.read]),
-      );
-    expect(await readOf()).toEqual(
-      new Map([
-        ["m1", true],
-        [reply, false],
-      ]),
-    );
-
-    expect((await mark("read-chat", { ids: "nope" })).status).toBe(400);
-    expect((await mark("read-chat", { ids: [1] })).status).toBe(400);
-    expect((await mark("missing-chat", { ids: [reply] })).status).toBe(404);
-    const res = await mark("read-chat", { ids: [reply, "m1", "unknown"] });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ marked: 1 });
-    expect((await readOf()).get(reply)).toBe(true);
-  });
-
   it("emits a content-free OTLP event after a chat session is created", async () => {
     const exporter = new InMemoryLogRecordExporter();
     const provider = new LoggerProvider({
@@ -2224,9 +2224,6 @@ describe("Webchat API", () => {
         },
       });
       expect(creationRecords[0].attributes).not.toHaveProperty("name");
-      // No ambient session actor in this harness — the attributes must be
-      // absent, not empty, mirroring the action_executions contract.
-      expect(creationRecords[0].attributes).not.toHaveProperty("actorKind");
       expect(JSON.stringify(creationRecords[0])).not.toContain("Private title");
     } finally {
       stdoutSpy.mockRestore();
@@ -2400,7 +2397,6 @@ describe("Webchat API", () => {
         },
       });
       expect(deletionRecords[0].attributes).not.toHaveProperty("sessionName");
-      expect(deletionRecords[0].attributes).not.toHaveProperty("actorKind");
       expect(JSON.stringify(deletionRecords[0])).not.toContain("Private title");
       expect(JSON.stringify(deletionRecords[0])).not.toContain("Private message");
     } finally {
@@ -2713,7 +2709,11 @@ describe("Webchat API", () => {
       expect(await read()).toMatchObject({ model: "gpt-5.5", reasoningEffort: "xhigh" });
 
       // A stored selection does not change the key the runtime session is under.
-      await deps.webchatRepo.updateSessionLargeModelSelection(session.id, "gpt-5-6-sol", "owner");
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        session.id,
+        "openai/gpt-5.6-sol",
+        "owner",
+      );
       expect(await read()).toMatchObject({ model: "gpt-5.5", reasoningEffort: "xhigh" });
     });
   });
@@ -2798,45 +2798,21 @@ describe("Webchat API", () => {
     });
   });
 
-  it("drops requested impersonation from new sessions unless enabled", async () => {
-    const app = createWebchatRuntime(deps).routes;
-
-    const res = await app.request("/chat/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "Impersonation off",
-        personaId: baseline.persons.innerCircleId,
-      }),
-    });
-
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { id: string; personaId: string | null };
-    expect(body.personaId).toBeNull();
-
-    const session = await deps.webchatRepo.getSession(body.id);
-    expect(session?.personaId).toBeNull();
-  });
-
-  it("preserves requested impersonation for new sessions when enabled", async () => {
+  it("ignores a persona a new session names, even under the old setting", async () => {
     await deps.settingsRepo.set("enableImpersonation", true);
     const app = createWebchatRuntime(deps).routes;
 
     const res = await app.request("/chat/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "Impersonation on",
-        personaId: baseline.persons.innerCircleId,
-      }),
+      body: JSON.stringify({ name: "Persona", personaId: "a-person" }),
     });
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { id: string; personaId: string | null };
-    expect(body.personaId).toBe(baseline.persons.innerCircleId);
-
+    const body = (await res.json()) as { id: string };
+    expect(body).not.toHaveProperty("personaId");
     const session = await deps.webchatRepo.getSession(body.id);
-    expect(session?.personaId).toBe(baseline.persons.innerCircleId);
+    expect(session?.personaId).toBeNull();
   });
 
   it("passes requested reasoning effort to the agent session", async () => {
@@ -2918,23 +2894,23 @@ describe("Webchat API", () => {
         }),
       )
     ).json()) as { id: string };
-    const send = (headers: Record<string, string>, actor?: typeof guardian) => {
-      const request = () =>
+    const member = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
+    const send = (headers: Record<string, string>, actor: typeof guardian | typeof member) =>
+      runWithSessionActor(actor, () =>
         app.request(`/chat/sessions/${session.id}/turns`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...headers },
           body: JSON.stringify({ text: "battery?" }),
-        });
-      return actor ? runWithSessionActor(actor, request) : request();
-    };
+        }),
+      );
     expect((await send({ "x-rome-device": "dev-1" }, guardian)).status).toBe(200);
     expect(askingDeviceOf(sent.at(-1)?.threadContext)).toBe("dev-1");
-    // No header, a malformed one, or no guardian session: no asking device.
+    // No header, a malformed one, or another person's session: no asking device.
     await send({}, guardian);
     expect(askingDeviceOf(sent.at(-1)?.threadContext)).toBeUndefined();
     await send({ "x-rome-device": "dev 1" }, guardian);
     expect(askingDeviceOf(sent.at(-1)?.threadContext)).toBeUndefined();
-    await send({ "x-rome-device": "dev-1" });
+    await send({ "x-rome-device": "dev-1" }, member);
     expect(askingDeviceOf(sent.at(-1)?.threadContext)).toBeUndefined();
     expect(sent).toHaveLength(4);
   });
@@ -3042,7 +3018,8 @@ describe("Webchat API", () => {
         deviceFolder: unknown;
         projectPath: string;
       };
-      expect(listFiles).toHaveBeenCalledWith("mac-1", "~/code/foo");
+      // The device resolves paths against home and expands no `~`.
+      expect(listFiles).toHaveBeenCalledWith("mac-1", "code/foo");
       expect(session.deviceFolder).toEqual(expected);
       expect(session.projectPath).toBe("default");
       expect((await deps.webchatRepo.getSession(session.id))?.deviceFolder).toEqual(expected);
@@ -3115,6 +3092,66 @@ describe("Webchat API", () => {
       expect(withDefault.status).toBe(200);
     });
 
+    it("reads the folder's AGENTS.md once, for the agent and never for the client", async () => {
+      mockDevices(async () => ({
+        ok: true,
+        folder: { ...folder, entries: [{ name: "AGENTS.md", type: "file" as const }] },
+      }));
+      const runAction = rs.fn(async () => ({
+        ok: true as const,
+        result: { exitCode: 0, stdout: "Run pnpm test before you commit.\n", stderr: "" },
+      }));
+      deps.nodeDevices = { ...deps.nodeDevices, runAction };
+      const app = createWebchatRuntime(deps).routes;
+      const res = await app.request("/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceFolder: { deviceId: "mac-1", path: "~/code/foo" } }),
+      });
+      const session = (await res.json()) as { id: string; deviceFolder: unknown };
+      expect(session.deviceFolder).not.toHaveProperty("rules");
+      expect(runAction).toHaveBeenCalledTimes(1);
+      expect(runAction).toHaveBeenCalledWith("mac-1", "exec", {
+        command: "cat",
+        args: ["--", "AGENTS.md"],
+        cwd: "/Users/ray/code/foo",
+      });
+      expect((await deps.webchatRepo.getSession(session.id))?.deviceFolder?.rules).toEqual({
+        file: "AGENTS.md",
+        text: "Run pnpm test before you commit.\n",
+      });
+    });
+
+    it("starts a task chat in the project it names, with no device folder", async () => {
+      const listFiles = mockDevices(async () => ({ ok: true, folder }));
+      const { runtime } = createWebchatRuntime(deps);
+      const id = await runtime.startChat({ projectPath: "alpha" }, "guardian");
+      const session = await deps.webchatRepo.getSession(id);
+      expect(session?.projectPath).toBe("alpha");
+      expect(session?.deviceFolder ?? null).toBeNull();
+      expect(listFiles).not.toHaveBeenCalled();
+    });
+
+    it("starts a task chat in a device folder, and says why a folder cannot be used", async () => {
+      mockDevices(async (_deviceId, path) =>
+        path === "/gone" ? { ok: false, code: "offline" } : { ok: true, folder },
+      );
+      const { runtime } = createWebchatRuntime(deps);
+      const id = await runtime.startChat(
+        { deviceFolder: { deviceId: "mac-1", path: "~/code/foo" } },
+        "guardian",
+      );
+      const session = await deps.webchatRepo.getSession(id);
+      expect(session?.deviceFolder).toMatchObject({
+        deviceId: "mac-1",
+        path: "/Users/ray/code/foo",
+      });
+      expect(session?.projectPath ?? "default").toBe("default");
+      await expect(
+        runtime.startChat({ deviceFolder: { deviceId: "mac-1", path: "/gone" } }, "guardian"),
+      ).rejects.toThrow('Cannot work in "/gone" on device mac-1: the device is offline.');
+    });
+
     it("lists chats with their device folder", async () => {
       mockDevices(async () => ({ ok: true, folder }));
       const app = createWebchatRuntime(deps).routes;
@@ -3178,6 +3215,127 @@ describe("Webchat API", () => {
       }),
       error: "Selected model provider is unavailable: Claude",
     });
+  });
+
+  // A Concierge topic chat of the guardian's, where a voice conversation talks.
+  const conciergeTopic = async (id = "voice-topic") => {
+    await deps.webchatRepo.createSession(
+      id,
+      "Topic",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "core:concierge",
+      "webchat",
+      null,
+      { ownerKey: "guardian" },
+    );
+    return id;
+  };
+
+  it("hands a spoken input the turn that answers it, in a Concierge chat only", async () => {
+    const SPOKEN_INPUT = "5f0c2a8e-3b1d-4c6e-9a7f-2d4b6c8e0a1f";
+    rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await conciergeTopic();
+    expect(await runtime.canSendSpoken(id)).toBe(true);
+    const reply = await runtime.sendSpoken(id, "你好", undefined, SPOKEN_INPUT);
+    expect(reply.events).toEqual(expect.any(Function));
+    // The spoken input is stored as the message the conversation named.
+    expect(
+      (await deps.webchatRepo.getMessages(id)).filter((m) => m.role === "user").map((m) => m.id),
+    ).toEqual([SPOKEN_INPUT]);
+
+    // A task chat, or any chat but a Concierge one, takes no voice conversation.
+    const task = await runtime.startChat({}, "guardian");
+    expect(await runtime.canSendSpoken(task)).toBe(false);
+    await expect(runtime.sendSpoken(task, "你好")).rejects.toThrow("only for a Concierge chat");
+
+    await deps.webchatRepo.createSession(
+      "visitor-task",
+      "Task",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      "webchat",
+      null,
+      { ownerKey: "visitor:a" },
+    );
+    await deps.webchatRepo.setSessionTrigger("visitor-task", {
+      triggerKind: "concierge",
+      triggerName: "Task",
+    });
+    expect(await runtime.canSendSpoken("visitor-task")).toBe(false);
+    await expect(runtime.sendSpoken("visitor-task", "你好")).rejects.toThrow(
+      "only for a Concierge chat",
+    );
+    await expect(runtime.sendSpoken("no-such-chat", "你好")).rejects.toThrow("Session not found");
+    expect(await deps.webchatRepo.getMessages("visitor-task")).toEqual([]);
+  });
+
+  it("lets go of the messages gathered for a spoken input the conversation no longer waits for", async () => {
+    rs.spyOn(deps.agentLoader, "find").mockImplementation((name) =>
+      buildAgent(name, { name: "main", policy: { finalText: "private" } }),
+    );
+    const subscribe = deps.webchatRepo.onMessageInserted.bind(deps.webchatRepo);
+    let listening = 0;
+    rs.spyOn(deps.webchatRepo, "onMessageInserted").mockImplementation((listener) => {
+      listening++;
+      const unsubscribe = subscribe(listener);
+      return () => {
+        listening--;
+        unsubscribe();
+      };
+    });
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await conciergeTopic();
+    // Whatever else listens to the chat's messages.
+    const before = listening;
+    const left = new AbortController();
+    left.abort();
+    await expect(runtime.sendSpoken(id, "还在吗", left.signal)).rejects.toThrow("no longer waits");
+    expect(listening).toBe(before);
+  });
+
+  it("answers a spoken input to an agent whose text is private with the messages its turn adds", async () => {
+    rs.spyOn(deps.agentLoader, "find").mockImplementation((name) =>
+      buildAgent(name, { name: "main", policy: { finalText: "private" } }),
+    );
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await conciergeTopic();
+    expect(await runtime.canSendSpoken(id)).toBe(true);
+    const reply = await runtime.sendSpoken(id, "订好了吗");
+    const turnId = (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.turnId;
+    if (!turnId) throw new Error("expected the spoken input's turn");
+    await deps.webchatRepo.addBackendMessage(id, "another-turn", [
+      { type: "text", content: "别的" },
+    ]);
+    await deps.webchatRepo.addBackendMessage(id, turnId, [{ type: "text", content: "已订好。" }]);
+    for await (const event of reply.events()) {
+      expect(event).toEqual({ type: "said", text: "已订好。" });
+      break;
+    }
+  });
+
+  it("rejects a spoken input whose agent cannot be opened, rather than waiting for a turn", async () => {
+    deps.agentSessionManager = {
+      open: rs.fn(async () => {
+        throw new ModelResolutionError("Selected model provider is unavailable: Codex", {
+          code: "model_provider_unavailable",
+          provider: "openai",
+          reason: "not_logged_in",
+        });
+      }),
+      find: () => undefined,
+      shutdown: async () => undefined,
+    } as unknown as typeof deps.agentSessionManager;
+    rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await conciergeTopic();
+    await expect(runtime.sendSpoken(id, "你好")).rejects.toThrow("No turn started");
   });
 
   it("accepts a logged-out provider as a persisted failed turn", async () => {
@@ -3337,7 +3495,7 @@ describe("Webchat API", () => {
       "Calendar",
       undefined,
       undefined,
-      "claude-sonnet",
+      "anthropic/claude-sonnet-5-5",
       undefined,
       "core:concierge",
     );
@@ -3348,10 +3506,34 @@ describe("Webchat API", () => {
     expect(key).toEqual({ agentName: "core:concierge", channelThreadKey: "webchat:topic-1" });
     expect(recordSessionInChat).toHaveBeenCalledWith("runtime-topic", "topic-1", { replace: true });
     expect(init).toMatchObject({
-      selectionId: "claude-sonnet",
-      threadContext: { channel: "webchat", threadId: "topic-1", senderBondLevel: "guardian" },
+      selectionId: "anthropic/claude-sonnet-5-5",
+      threadContext: { channel: "webchat", threadId: "topic-1" },
     });
     expect(String(init?.contextSuffix)).toContain("## Guardian");
+  });
+
+  it("opens a background turn's runtime for the guardian's person in Identity", async () => {
+    const opened: Array<SessionOpening | undefined> = [];
+    deps.agentSessionManager = {
+      open: rs.fn(async (_key: unknown, init?: SessionOpening) => {
+        opened.push(init);
+        return { sessionId: "runtime-topic", key: {}, release: () => {} };
+      }),
+      find: () => undefined,
+      shutdown: async () => undefined,
+    } as unknown as typeof deps.agentSessionManager;
+    await deps.webchatRepo.createSession("topic-1", "Calendar");
+    await deps.webchatRepo.createSession("topic-2", "Notes");
+    const { runtime } = createWebchatRuntime(deps);
+
+    await runtime.openSession("topic-1");
+    const guardian = await guardianSeatCreated(memberContext(testDb.db), { accounts: [] });
+    await runtime.openSession("topic-2");
+
+    expect(opened.map((init) => init?.threadContext?.channelUserId)).toEqual([
+      "guardian",
+      guardian.id,
+    ]);
   });
 
   it("names an untitled topic chat from its first message, and never a named one or the main chat", async () => {
@@ -3370,7 +3552,7 @@ describe("Webchat API", () => {
       buildAgent(name, { name: "concierge", policy: { finalText: "private", autoTitle: false } }),
     );
     deps.concierge = {
-      switchIfExhausted: async () => null,
+      followDefault: async () => null,
       conciergeChat: async () => null,
       turnFailedBeforeStart: () => undefined,
     } as never;
@@ -3526,6 +3708,45 @@ describe("Webchat API", () => {
       return { events, sendMessageRun, sessionId: session.id, app };
     };
 
+    const sentSender = async () => {
+      const { sendMessageRun } = await runScriptedStream(
+        () =>
+          (async function* () {
+            yield { type: "result", content: "Done" };
+          })() as AsyncGenerator<never>,
+      );
+      const [, args, options] = sendMessageRun.mock.calls.at(-1) as unknown as [
+        string,
+        { channelUserId: string; displayName: string },
+        { channelContext: { channelUserId: string } },
+      ];
+      return {
+        channelUserId: args.channelUserId,
+        displayName: args.displayName,
+        contextUserId: options.channelContext.channelUserId,
+      };
+    };
+
+    it("names the guardian's person in Identity as the sender of their message", async () => {
+      const guardian = await guardianSeatCreated(memberContext(testDb.db), {
+        accounts: [],
+        name: "Ada Lovelace",
+      });
+      expect(await sentSender()).toEqual({
+        channelUserId: guardian.id,
+        displayName: "Ada Lovelace",
+        contextUserId: guardian.id,
+      });
+    });
+
+    it("names the sender Guardian while Rome has no guardian", async () => {
+      expect(await sentSender()).toEqual({
+        channelUserId: "guardian",
+        displayName: "Guardian",
+        contextUserId: "guardian",
+      });
+    });
+
     const assistantTexts = (events: Array<{ event: string; data: string }>) =>
       events
         .filter((e) => e.event === "assistant_text")
@@ -3583,7 +3804,7 @@ describe("Webchat API", () => {
 
       // The final reply goes through send_message with the result content.
       expect(sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({ text: "Final answer" }),
         expect.anything(),
       );
@@ -3613,7 +3834,7 @@ describe("Webchat API", () => {
                 name: "Inbox check",
                 watchLabel: "Run on demand",
                 thenSummary: "check the inbox",
-                actionName: "summon",
+                actionName: "system:summon",
                 args: { agentName: "main", prompt: "Check the inbox." },
               },
             };
@@ -3651,7 +3872,7 @@ describe("Webchat API", () => {
 
       // send_message carries only the final answer; commentary is its own message.
       expect(sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({
           parts: [{ type: "text", content: "It's sunny.", turnPhase: "final", blockIx: 1 }],
         }),
@@ -3735,7 +3956,7 @@ describe("Webchat API", () => {
       );
 
       expect(sendMessageRun).not.toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.anything(),
         expect.anything(),
       );
@@ -3764,7 +3985,7 @@ describe("Webchat API", () => {
       );
 
       expect(sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({
           parts: [
             {
@@ -3804,7 +4025,7 @@ describe("Webchat API", () => {
       );
 
       expect(sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({
           parts: [
             {
@@ -3831,7 +4052,7 @@ describe("Webchat API", () => {
       );
 
       expect(sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({
           parts: [
             {
@@ -3872,7 +4093,7 @@ describe("Webchat API", () => {
       );
       expect(assistantTexts(events)).toContainEqual({ blockIx: 0, text: "Whole block" });
       expect(sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({
           parts: [{ type: "text", content: "Whole block", turnPhase: "final", blockIx: 0 }],
         }),
@@ -3890,7 +4111,7 @@ describe("Webchat API", () => {
       );
 
       expect(sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({
           parts: [{ type: "text", content: "Same text", turnPhase: "final", blockIx: 1 }],
         }),
@@ -3907,7 +4128,7 @@ describe("Webchat API", () => {
       );
 
       expect(sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({
           parts: [{ type: "text", content: "Result only", turnPhase: "final", blockIx: 0 }],
         }),
@@ -4246,7 +4467,7 @@ describe("Webchat API", () => {
       const stream = await h.finish();
       expect(stream).toContain('"stopped":true');
       expect(h.sendMessageRun).toHaveBeenCalledWith(
-        "send_message",
+        "system:send_message",
         expect.objectContaining({ text: "Already changed the file" }),
         expect.anything(),
       );
@@ -4662,7 +4883,7 @@ describe("Webchat API", () => {
       await streamRes.text();
     }
 
-    it("keeps a deleted private chat's buffered turn from everyone but its owner", async () => {
+    it("does not find a deleted chat's buffered turn", async () => {
       mockScriptedManager();
       await deps.webchatRepo.createSession(
         "guardian-task",
@@ -4691,21 +4912,12 @@ describe("Webchat API", () => {
       await drainTurn(app, sent);
       // The chat goes while its finished turn is still buffered for replay.
       await deps.webchatRepo.deleteSession("guardian-task");
-      const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
-      const asVisitor = await runWithSessionActor(visitor, () =>
-        app.request(`/chat/turns/${turnId}/stream`),
-      );
-      expect(asVisitor.status).toBe(404);
-      expect(await asVisitor.json()).toEqual({ error: "Not found" });
-      // A turn whose chat is gone is not found to anyone, its owner included.
-      const guardian = { kind: "guardian" as const, userId: "seat", via: "cookie" as const };
-      const asGuardian = await runWithSessionActor(guardian, () =>
-        app.request(`/chat/turns/${turnId}/stream`),
-      );
-      expect(asGuardian.status).toBe(404);
+      const gone = await app.request(`/chat/turns/${turnId}/stream`);
+      expect(gone.status).toBe(404);
+      expect(await gone.json()).toEqual({ error: "Not found" });
     });
 
-    it("keeps a deleted private chat's registered fork turn from everyone, and an ordinary chat's turn open", async () => {
+    it("opens a task chat's fork turn to a member until the fork is deleted", async () => {
       await deps.webchatRepo.createSession(
         "guardian-task",
         "Task",
@@ -4736,7 +4948,7 @@ describe("Webchat API", () => {
         turnId: "fork-turn",
       });
       // A channel turn's stream names its runtime session and the ordinary
-      // chat it is recorded in, which everyone may open.
+      // chat it is recorded in.
       await deps.webchatRepo.createSession("channel-chat", "Channel chat");
       const channelTurn = deps.agentTurnStreamRegistry.register({
         sessionId: "runtime-session",
@@ -4759,7 +4971,7 @@ describe("Webchat API", () => {
       const status = async (actor: typeof visitor | typeof guardian, turnId: string) =>
         (await runWithSessionActor(actor, () => app.request(`/chat/turns/${turnId}/stream`)))
           .status;
-      expect(await status(visitor, "fork-turn")).toBe(404);
+      expect(await status(visitor, "fork-turn")).toBe(200);
       expect(await status(guardian, "fork-turn")).toBe(200);
       // The fork goes while its finished turn is still buffered for replay.
       await deps.webchatRepo.deleteSession("branch");
@@ -4773,7 +4985,7 @@ describe("Webchat API", () => {
       rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
       deps.concierge = {
         deps: { tasks: { repo: new ConciergeTasksRepository(testDb.db) } },
-        switchIfExhausted: async () => null,
+        followDefault: async () => null,
         conciergeChat: async (id: string) => ({ id, name: "Calendar", main: false }),
         turnHeader: async () =>
           '<concierge_chat id="topic-1" name="Calendar" main="false"/>\n<concierge_owner role="guardian"/>',
@@ -4802,23 +5014,24 @@ describe("Webchat API", () => {
       }
       const [first, second] = sentTurns.map((turn) => turn.prompt as string);
       expect(first).toMatch(
-        /^<concierge_chat [^\n]+\/>\n<concierge_owner [^\n]+\/>\n<workspace_context>[\s\S]+<\/workspace_context>\n<chat_thread [^\n]+\/>\n<now>Fri 20\/11\/2026 09:30 \(Europe\/Berlin\)<\/now>\n\none$/,
+        /^<concierge_chat [^\n]+\/>\n<concierge_owner [^\n]+\/>\n<workspace_context>[\s\S]+<\/workspace_context>\n<chat_thread [^\n]+\/>\n<now>Fri 20\/11\/2026 09:30 \(Europe\/Berlin\)<\/now>\n\n<current_message from="guardian">\none\n<\/current_message>$/,
       );
       // What the session sends of the second input: no unchanged header, the time kept.
       const { headers } = withoutRepeatedHeaders(first as string, STICKY_HEADERS, new Map());
       const resent = withoutRepeatedHeaders(second as string, STICKY_HEADERS, headers).prompt;
       expect(resent).not.toContain("workspace_context");
       expect(resent).not.toContain("<concierge_chat");
-      expect(resent).toMatch(/^<chat_thread [^\n]+\/>\n<now>[^\n]+<\/now>\n\ntwo$/);
+      expect(resent).toMatch(
+        /^<chat_thread [^\n]+\/>\n<now>[^\n]+<\/now>\n\n<current_message from="guardian">\ntwo\n<\/current_message>$/,
+      );
     });
 
     it("opens a Concierge chat's turn with the chat it runs in, and no other chat's", async () => {
       const { sentTurns } = mockScriptedManager();
       rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
-      const repo = new ConciergeTasksRepository(testDb.db);
       deps.concierge = {
-        deps: { tasks: { repo } },
-        switchIfExhausted: async () => null,
+        deps: { tasks: {} },
+        followDefault: async () => null,
         conciergeChat: async (id: string) =>
           id === "topic-1" ? { id, name: "Calendar", main: false } : null,
         turnHeader: async (chat: { id: string; name: string; main: boolean }) =>
@@ -4848,7 +5061,7 @@ describe("Webchat API", () => {
       // The Concierge reads which message it is, and its thread's root: a
       // message sent from the composer replies to nothing, so it is its own.
       const first = sentTurns[0]?.prompt.match(
-        /^<concierge_chat id="topic-1" name="Calendar" main="false"\/>\n<concierge_owner role="visitor" email="ann@example.com"\/>\n<chat_thread message_id="([^"]+)" root="\1"\/>\n\nhello$/,
+        /^<concierge_chat id="topic-1" name="Calendar" main="false"\/>\n<concierge_owner role="visitor" email="ann@example.com"\/>\n<chat_thread message_id="([^"]+)"\/>\n\n<current_message from="guardian">\nhello\n<\/current_message>$/,
       )?.[1] as string;
       expect(first).toBeTruthy();
       expect(sentTurns[1]?.prompt).toBe("hello");
@@ -4879,9 +5092,7 @@ describe("Webchat API", () => {
 
       // The dashboard's Reply replies to that message and shows its quote.
       await send({ text: "about that", replyToMessageId: first });
-      expect(sentTurns[2]?.prompt).toMatch(
-        new RegExp(`<chat_thread message_id="[^"]+" root="${first}"/>`),
-      );
+      expect(sentTurns[2]?.prompt).toMatch(/<chat_thread message_id="[^"]+"\/>/);
       const replied = lineOf(sentTurns[2]?.prompt);
       expect(replied).toMatchObject({ replyTo: firstLine.id, root: firstLine.id });
       expect(JSON.parse(replied.parts)).toEqual([
@@ -4889,59 +5100,80 @@ describe("Webchat API", () => {
         { type: "text", content: "about that" },
       ]);
 
-      // A task started in the thread adds nothing to the line: it names the message and its root.
-      await repo.upsertMany([
-        { title: 'Book "dinner"', state: "doing", chatId: "topic-1", sourceMessageId: first },
-      ]);
-      // A composer focused on the thread replies to its last message, and shows its quote.
-      await send({ text: "and later?", chatThread: first });
-      expect(sentTurns[3]?.prompt).toContain(
-        `<chat_thread message_id="${lineOf(sentTurns[3]?.prompt).key}" root="${first}"/>`,
-      );
-      const focused = lineOf(sentTurns[3]?.prompt);
-      expect(focused).toMatchObject({ replyTo: replied.id, root: firstLine.id });
-      expect(JSON.parse(focused.parts)).toEqual([
+      // A reply to that reply is in the same thread, and quotes it.
+      await send({ text: "and later?", replyToMessageId: replied.key });
+      const later = lineOf(sentTurns[3]?.prompt);
+      expect(later).toMatchObject({ replyTo: replied.id, root: firstLine.id });
+      expect(JSON.parse(later.parts)).toEqual([
         expect.objectContaining({ type: "reply_to", messageId: replied.key, text: "about that" }),
         { type: "text", content: "and later?" },
       ]);
 
-      // A Reply wins over the focus.
-      await send({ text: "no, that one", chatThread: first, replyToMessageId: first });
-      expect(lineOf(sentTurns[4]?.prompt)).toMatchObject({
-        replyTo: firstLine.id,
-        root: firstLine.id,
-      });
+      // A field a client from before sent for a focused composer changes nothing.
+      await send({ text: "hello again", chatThread: first });
+      expect(lineOf(sentTurns[4]?.prompt)).toMatchObject({ replyTo: null, root: null });
+    });
 
-      // A client that sends the message it tapped, not the root, gets the same thread.
-      await send({ text: "from an older build", chatThread: lineOf(sentTurns[3]?.prompt).key });
-      expect(lineOf(sentTurns[5]?.prompt)).toMatchObject({
-        replyTo: lineOf(sentTurns[4]?.prompt).id,
-        root: firstLine.id,
-      });
-
-      // A focus on no thread of the chat replies to nothing.
-      await send({ text: "hello again", chatThread: "elsewhere" });
-      expect(lineOf(sentTurns[6]?.prompt)).toMatchObject({ replyTo: null, root: null });
-
-      // A client that names the message it quotes gets exactly that one, not
-      // the thread's last: the server does not resolve the thread again.
-      await send({ text: "as shown", chatThread: first, replyToMessageId: replied.key });
-      expect(lineOf(sentTurns[7]?.prompt)).toMatchObject({
-        replyTo: replied.id,
-        root: firstLine.id,
-      });
-      expect(JSON.parse(lineOf(sentTurns[7]?.prompt).parts)).toEqual([
-        expect.objectContaining({ type: "reply_to", messageId: replied.key, text: "about that" }),
-        { type: "text", content: "as shown" },
-      ]);
+    it("names who wrote each message in a Concierge chat, whose chat it is or not", async () => {
+      const { sentTurns } = mockScriptedManager();
+      rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
+      deps.concierge = {
+        deps: { tasks: {} },
+        followDefault: async () => null,
+        conciergeChat: async (id: string) => ({ id, name: "Calendar", main: false }),
+        turnHeader: async () => "<concierge_owner/>",
+        stoppedRequestLines: async () => "",
+      } as never;
+      await deps.webchatRepo.createSession(
+        "topic-1",
+        "Calendar",
+        undefined,
+        undefined,
+        null,
+        undefined,
+        "core:concierge",
+      );
+      await deps.settingsRepo.set("guardianName", "Eric");
+      const app = createWebchatRuntime(deps).routes;
+      const send = async (actor: SessionActor, body: Record<string, unknown>) =>
+        drainTurn(
+          app,
+          await runWithSessionActor(actor, () =>
+            app.request(`/chat/sessions/topic-1/turns`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            }),
+          ),
+        );
+      const guardian = { kind: "guardian" as const, userId: "seat", via: "cookie" as const };
+      const ann = { kind: "visitor" as const, accountId: "ann", email: "ann@example.com" };
+      await send(guardian, { text: "from the owner" });
+      await send(ann, { text: "from another" });
+      const [first] = await deps.webchatRepo.getMessages("topic-1");
+      await send(ann, { text: "replying", replyToMessageId: first.id });
+      const prompts = sentTurns.map((turn) => turn.prompt as string);
+      expect(prompts[0]).toContain(
+        '<current_message from="Eric">\nfrom the owner\n</current_message>',
+      );
+      expect(prompts[1]).toContain(
+        '<current_message from="ann@example.com">\nfrom another\n</current_message>',
+      );
+      expect(prompts[2]).toMatch(
+        /<reply_context>[\s\S]+<\/reply_context>\n<current_message from="ann@example.com">\nreplying\n/,
+      );
     });
 
     it("sends a Concierge turn on the selection a background switch just stored", async () => {
       mockScriptedManager();
       rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
       deps.concierge = {
-        switchIfExhausted: async (chatId: string) => {
-          await deps.webchatRepo.updateSessionLargeModelSelection(chatId, "gpt-6-luna", "owner");
+        followDefault: async (chatId: string) => {
+          await deps.webchatRepo.updateSessionLargeModelSelection(
+            chatId,
+            "openai/gpt-6-luna",
+            "owner",
+          );
           return null;
         },
         conciergeChat: async () => null,
@@ -4951,7 +5183,7 @@ describe("Webchat API", () => {
         "Quota",
         undefined,
         undefined,
-        "claude-sonnet",
+        "anthropic/claude-sonnet-5-5",
         undefined,
         "core:concierge",
       );
@@ -4966,11 +5198,11 @@ describe("Webchat API", () => {
       expect(sent.status).toBe(200);
       expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
         expect.anything(),
-        expect.objectContaining({ selectionId: "gpt-6-luna" }),
+        expect.objectContaining({ selectionId: "openai/gpt-6-luna" }),
       );
     });
 
-    it("fails over only the Concierge pre-turn and leaves an ordinary quota failure unchanged", async () => {
+    it("moves a Concierge chat Rome chose a model for to the default before its turn, and no chat fails over on quota", async () => {
       mockScriptedManager();
       rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
       rs.spyOn(deps.modelAccounts, "read").mockReturnValue({
@@ -4980,7 +5212,8 @@ describe("Webchat API", () => {
       deps.concierge = new ConciergeService({
         ...deps,
         accounts: deps.modelAccounts,
-        tasks: { repo: { threadTasks: async () => new Map() }, onMessageStatus: () => () => {} },
+        defaults: { current: () => "openai" },
+        tasks: { onMessageStatus: () => () => {} },
       } as unknown as ConciergeDeps);
       const open = deps.agentSessionManager.open;
       deps.agentSessionManager.open = rs.fn(async (key: AgentSessionKey, init?: SessionOpening) => {
@@ -4999,9 +5232,14 @@ describe("Webchat API", () => {
           "Quota",
           undefined,
           undefined,
-          "claude-sonnet",
+          id === "concierge" ? "anthropic/claude-opus-5-5[1m]" : "anthropic/claude-sonnet-5-5",
           undefined,
           id === "concierge" ? "core:concierge" : "main",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          id === "concierge" ? "auto" : "owner",
         );
         const sent = await app.request(`/chat/sessions/${id}/turns`, {
           method: "POST",
@@ -5013,15 +5251,70 @@ describe("Webchat API", () => {
         const stream = await (await app.request(`/chat/turns/${turnId}/stream`)).text();
         if (id === "ordinary-quota") expect(stream).toContain("quota_exhausted");
         expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(
-          id === "concierge" ? "gpt-6-1-sol" : "claude-sonnet",
+          id === "concierge" ? "openai/gpt-6.1-sol" : "anthropic/claude-sonnet-5-5",
         );
         expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
           expect.anything(),
           expect.objectContaining({
-            selectionId: id === "concierge" ? "gpt-6-1-sol" : "claude-sonnet",
+            selectionId: id === "concierge" ? "openai/gpt-6.1-sol" : "anthropic/claude-sonnet-5-5",
             // A Concierge chat runs at its agent's effort, whatever the send asks.
             reasoningEffort: id === "concierge" ? undefined : "high",
           }),
+        );
+      }
+    });
+
+    it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {
+      await deps.settingsRepo.set("enableModelSelector", true);
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      const pick = (value: string) =>
+        app.request(`/chat/sessions/${id}/model`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ largeModelSelection: value }),
+        });
+      for (const value of ["claude-opus", "anthropic/claude-opus-4-8[1m]"]) {
+        expect(await (await pick(value)).json()).toMatchObject({
+          largeModelSelection: "anthropic/claude-opus-4-8[1m]",
+        });
+      }
+      expect((await pick("opus")).status).toBe(400);
+      expect((await pick("unknown")).status).toBe(400);
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "unrecognized-old-choice",
+        "owner",
+      );
+      expect(await (await app.request(`/chat/sessions/${id}`)).json()).toMatchObject({
+        largeModelSelection: "unrecognized-old-choice",
+      });
+    });
+
+    it("keeps the same qualified key through JSON creation and multipart validation", async () => {
+      await deps.settingsRepo.set("enableModelSelector", true);
+      const app = createWebchatRuntime(deps).routes;
+      const created = await app.request("/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Fixed",
+          projectPath: "default",
+          largeModelSelection: "openai/gpt-6.1-sol",
+        }),
+      });
+      expect(created.status).toBe(200);
+      const chat = (await created.json()) as { id: string; largeModelSelection: string };
+      expect(chat.largeModelSelection).toBe("openai/gpt-6.1-sol");
+      for (const value of ["", new File(["not a choice"], "model.txt")]) {
+        const body = new FormData();
+        body.set("text", "Keep my draft");
+        body.set("largeModelSelection", value);
+        expect(
+          (await app.request(`/chat/sessions/${chat.id}/turns`, { method: "POST", body })).status,
+        ).toBe(400);
+        expect((await deps.webchatRepo.getSession(chat.id))?.largeModelSelection).toBe(
+          "openai/gpt-6.1-sol",
         );
       }
     });
@@ -5049,13 +5342,15 @@ describe("Webchat API", () => {
         expect.objectContaining({ selectionId: null }),
       );
 
-      const picked = await pick("gpt-6-luna");
+      const picked = await pick("openai/gpt-6-luna");
       expect(picked.status).toBe(200);
-      await expect(picked.json()).resolves.toMatchObject({ largeModelSelection: "gpt-6-luna" });
+      await expect(picked.json()).resolves.toMatchObject({
+        largeModelSelection: "openai/gpt-6-luna",
+      });
       await drainTurn(app, await send("second"));
       expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
         expect.anything(),
-        expect.objectContaining({ selectionId: "gpt-6-luna" }),
+        expect.objectContaining({ selectionId: "openai/gpt-6-luna" }),
       );
 
       // Auto clears the pick, and the next acquire clears it on a live session.
@@ -5070,7 +5365,7 @@ describe("Webchat API", () => {
       expect((await pick("gpt-99")).status).toBe(400);
       expect((await pick(null)).status).toBe(400);
       await deps.settingsRepo.set("enableModelSelector", false);
-      expect((await pick("gpt-6-luna")).status).toBe(409);
+      expect((await pick("openai/gpt-6-luna")).status).toBe(409);
       await deps.webchatRepo.createSession("concierge", "Concierge");
       const conciergePick = await app.request("/chat/sessions/concierge/model", {
         method: "PATCH",
@@ -5079,7 +5374,7 @@ describe("Webchat API", () => {
       });
       expect(conciergePick.status).toBe(200);
       expect((await deps.webchatRepo.getSession("concierge"))?.largeModelSelection).toBe(
-        "gpt-6-luna",
+        "openai/gpt-6-luna",
       );
       expect(await deps.webchatRepo.getSession(sessionId)).toMatchObject({
         largeModelSelection: null,
@@ -6334,7 +6629,7 @@ describe("Webchat API", () => {
       const service = new ConciergeService({ webchatRepo: deps.webchatRepo } as never);
       deps.concierge = {
         deps: { tasks: { repo: new ConciergeTasksRepository(testDb.db) } },
-        switchIfExhausted: async () => null,
+        followDefault: async () => null,
         conciergeChat: async () => null,
         cardSettled: async () => {},
         addCard: service.addCard.bind(service),
@@ -6401,16 +6696,15 @@ describe("Webchat API", () => {
       const cardOf = (toolUseId: string) => rows().find((row) => row.parts.includes(toolUseId))!;
       const startRow = rows().find((row) => row.key === start.id)!;
 
-      // The owner wrote inside the thread: the card replies there, with no name.
+      // The owner wrote inside a thread: the card that names no message replies to nothing.
       await send("topic-1", { replyToMessageId: start.id });
       const inThread = cardOf("tu-1");
-      expect(inThread.replyTo).not.toBeNull();
-      expect(inThread.root).toBe(startRow.id);
+      expect([inThread.replyTo, inThread.root]).toEqual([null, null]);
       expect(JSON.parse(inThread.parts)).toEqual([
         expect.objectContaining({ type: "pending_interaction", toolUseId: "tu-1" }),
       ]);
 
-      // The owner wrote on the main line: the card replies to the message it names.
+      // The card replies to the message it names.
       ask = { toolUseId: "tu-2", replyTo: start.id };
       await send("topic-1", {});
       const named = cardOf("tu-2");
@@ -6423,6 +6717,63 @@ describe("Webchat API", () => {
       await send(plain, {});
       expect(await findCard(plain, "tu-3")).toBeDefined();
       expect([cardOf("tu-3").replyTo, cardOf("tu-3").root]).toEqual([null, null]);
+    });
+
+    it("answers a request to page a chat as a Concierge chat with not_concierge, which clients read as: page the way any chat is paged", async () => {
+      const app = createWebchatRuntime(deps).routes;
+      const sessionId = await newSession(app);
+      const res = await app.request(`/chat/sessions/${sessionId}/messages?type=concierge&limit=40`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: "not_concierge" });
+      // The same chat pages by message.
+      const page = await app.request(`/chat/sessions/${sessionId}/messages?limit=20`);
+      expect(page.status).toBe(200);
+    });
+
+    it("pages a chat by message in the order they were said, with the traces of its turns, when two turns interleave", async () => {
+      await deps.webchatRepo.createSession("paged", "Paged");
+      rs.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const say = async (
+          seconds: number,
+          id: string,
+          role: "user" | "assistant" | "trace",
+          turn: string,
+        ) => {
+          rs.setSystemTime(new Date(1_800_000_000_000 + seconds * 1_000));
+          const parts = JSON.stringify([{ type: "text", content: id }]);
+          await deps.webchatRepo.addMessage(
+            id,
+            "paged",
+            role,
+            role === "trace" ? "[]" : parts,
+            turn,
+          );
+        };
+        // Owner-A, owner-B queued behind A's turn, then A's answer and B's.
+        await say(0, "owner-a", "user", "turn-a");
+        await say(1, "owner-b", "user", "turn-b");
+        await say(2, "trace-a", "trace", "turn-a");
+        await say(3, "answer-a", "assistant", "turn-a");
+        await say(4, "answer-b", "assistant", "turn-b");
+      } finally {
+        rs.useRealTimers();
+      }
+      const app = createWebchatRuntime(deps).routes;
+      type Page = { messages: { id: string }[]; nextCursor: string | null };
+      const read = async (query: string) =>
+        (await (await app.request(`/chat/sessions/paged/messages?${query}`)).json()) as Page;
+      const ids = (page: Page) => page.messages.map((message) => message.id);
+
+      const newest = await read("limit=2");
+      expect(ids(newest)).toEqual(["answer-a", "trace-a", "answer-b"]);
+      expect(newest.nextCursor).toEqual(expect.any(String));
+      const older = await read(`limit=2&before=${newest.nextCursor}`);
+      expect(ids(older)).toEqual(["owner-a", "owner-b", "trace-a"]);
+      expect(older.nextCursor).toBeNull();
+      expect((await app.request("/chat/sessions/paged/messages?limit=2&before=abc")).status).toBe(
+        400,
+      );
     });
 
     it("does not persist an inline render whose component the app never declared (fail closed)", async () => {
@@ -6470,7 +6821,7 @@ describe("Webchat API", () => {
         tzid: "America/Los_Angeles",
         localTime: "09:00",
         rrule: "FREQ=HOURLY;INTERVAL=12",
-        actionName: "summon",
+        actionName: "system:summon",
         args: { agentName: "main", prompt: "Check feedback." },
       };
 
@@ -6543,7 +6894,7 @@ describe("Webchat API", () => {
         expect(cards[0]).toMatchObject({
           toolUseId: "tu-routine",
           routineKey: expect.stringMatching(/^chat-routine:[^:]+:tu-routine$/),
-          draft: { name: "Feedback triage", actionName: "summon" },
+          draft: { name: "Feedback triage", actionName: "system:summon" },
         });
         expect(cards[0].routineId).toBeUndefined();
       });
@@ -6778,6 +7129,10 @@ describe("Webchat API", () => {
     });
 
     it("processes written feedback in an exact fork and shows its Sessions record", async () => {
+      await testDb.db
+        .update(romeAgentMessages)
+        .set({ traceArchiveId: "archive" })
+        .where(eq(romeAgentMessages.sessionId, SESSION_ID));
       // Seed the rated exchange plus a later turn: the fork inherits the
       // source transcript at its head, so the prompt must quote the rated
       // turn's exchange verbatim rather than pointing at "the latest turn".
@@ -6913,13 +7268,44 @@ describe("Webchat API", () => {
       expect(capturedFork?.prompt).not.toContain("Now tell me about Rome.");
       expect(capturedFork?.prompt).not.toContain("Rome is the capital of Italy.");
       expect(showApp).toHaveBeenCalledWith(
-        "show_app",
+        "system:show_app",
         { appId: "sessions", route: "feedback-fork-session" },
         expect.objectContaining({
           initiator: "system:turn-feedback",
           sessionId: "feedback-fork-session",
           turnId: "feedback-fork-turn",
         }),
+      );
+    });
+
+    it("stores written feedback without forking an unknown saved model choice", async () => {
+      const runForked = rs.fn();
+      deps.agentRunner = { run: deps.agentRunner.run.bind(deps.agentRunner), runForked };
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        SESSION_ID,
+        "unknown-old-choice",
+        "owner",
+      );
+      await deps.webchatRepo.addMessage(
+        "unknown-feedback-user",
+        SESSION_ID,
+        "user",
+        JSON.stringify([{ type: "text", content: "Rated exchange" }]),
+        TURN_ID,
+      );
+      const app = createWebchatRuntime(deps).routes;
+      const response = await app.request(`/chat/sessions/${SESSION_ID}/turns/${TURN_ID}/feedback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rating: "negative", comment: "Please keep this feedback" }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        feedback: { comment: "Please keep this feedback" },
+      });
+      expect(runForked).not.toHaveBeenCalled();
+      expect((await deps.webchatRepo.getSession(SESSION_ID))?.largeModelSelection).toBe(
+        "unknown-old-choice",
       );
     });
 
@@ -7157,6 +7543,10 @@ describe("Webchat API", () => {
     });
 
     it("resumes the source, runs an exact fork, and returns the branch session id", async () => {
+      await testDb.db
+        .update(romeAgentMessages)
+        .set({ traceArchiveId: "archive" })
+        .where(eq(romeAgentMessages.sessionId, SESSION_ID));
       await deps.webchatRepo.addMessage(
         "branch-later-anchor",
         SESSION_ID,
@@ -7634,6 +8024,36 @@ describe("Webchat API", () => {
       expect((await app.request(`/chat/sessions/${LEGACY_FORK_ID}`)).status).toBe(404);
     });
 
+    it("Back to default lets a held fork chat follow the default again", async () => {
+      rs.spyOn(deps.sessionRepository, "current").mockImplementation(async (key) =>
+        key === `webchat:${FORK_ID}` ? withThread(FORK_ID) : null,
+      );
+      const held = new Set([`webchat:${FORK_ID}`, `webchat:${PROMOTED_ID}`]);
+      deps.chatProviders = {
+        heldProvider: (key) => (held.has(key) ? "anthropic" : undefined),
+        follow: async (chatId) => {
+          held.delete(`webchat:${chatId}`);
+          return null;
+        },
+        release: async () => {},
+        pick: async () => {},
+        followingCount: async () => 0,
+      };
+      const app = createWebchatRuntime(deps).routes;
+      for (const id of [FORK_ID, PROMOTED_ID]) {
+        const before = (await (await app.request(`/chat/sessions/${id}`)).json()) as {
+          followsDefault?: boolean;
+        };
+        expect(before.followsDefault).toBe(false);
+        const res = await app.request(`/chat/sessions/${id}/model/follow-default`, {
+          method: "POST",
+        });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ followsDefault: true, pinnedModel: null });
+      }
+      deps.chatProviders = undefined;
+    });
+
     it("leaves every other fork-facing route closed", async () => {
       // Legacy fork-typed rows keep the narrow surface. A branch that ships
       // today is born type "webchat" and deliberately gets every ordinary
@@ -7699,6 +8119,44 @@ describe("Webchat API", () => {
       expect(recordSessionInChat).toHaveBeenCalledWith("fork-agent-session", PROMOTED_ID, {
         replace: true,
       });
+    });
+
+    it("runs a branch's own stored selection on its next send, not the first message's", async () => {
+      await deps.settingsRepo.set("enableModelSelector", true);
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        PROMOTED_ID,
+        "openai/gpt-6-luna",
+        "kept",
+      );
+      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue(withThread(PROMOTED_ID));
+      let selectionId: unknown = "unset";
+      deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
+        selectionId = init?.selectionId;
+        return {
+          key: { agentName: "main", channelThreadKey: `webchat:${PROMOTED_ID}` },
+          sessionId: "fork-agent-session",
+          status: "idle",
+          startTurn() {
+            return testTurnHandle({
+              turnId: "follow-up-turn",
+              events: (async function* () {
+                yield { type: "result", content: "ok" };
+              })(),
+              turnContext: otelContext.active(),
+            });
+          },
+          onStatusChange: () => () => undefined,
+          stop: async () => undefined,
+          close: async () => undefined,
+        } satisfies FakeSession;
+      });
+      const app = createWebchatRuntime(deps).routes;
+      await app.request(`/chat/sessions/${PROMOTED_ID}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "and then?", largeModelSelection: "claude-opus" }),
+      });
+      expect(selectionId).toBe("openai/gpt-6-luna");
     });
 
     it("resumes a branch under its persisted key even when a selection is sent", async () => {
@@ -8060,12 +8518,7 @@ describe("Webchat API", () => {
       await events.cancel();
     });
 
-    it("names a chat thread on its messages when they arrive, and leaves a thread no task started in unnamed", async () => {
-      const repo = new ConciergeTasksRepository(testDb.db);
-      deps.concierge = {
-        deps: { tasks: new ConciergeTasks(repo) },
-        onCardSettled: () => () => {},
-      } as never;
+    it("tells the thread a message is in, and sends no thread name", async () => {
       await deps.webchatRepo.createSession(
         "topic",
         "Topic",
@@ -8075,6 +8528,7 @@ describe("Webchat API", () => {
         undefined,
         "core:concierge",
       );
+      deps.concierge = { onCardSettled: () => () => {}, deps: { tasks: {} } } as never;
       const text = (content: string) => JSON.stringify([{ type: "text", content }]);
       const reply = async (to: string, content: string) =>
         (
@@ -8085,52 +8539,23 @@ describe("Webchat API", () => {
       await deps.webchatRepo.addMessage("g1", "topic", "user", text("Weather?"), "turn-1");
       const answer = await reply("g1", "Looking it up");
       await deps.webchatRepo.addMessage("g3", "topic", "user", text("And this?"), "turn-3");
-      // A thread no task started in has a thread, and no title: a client names it.
-      const long = "Tell me a long story about a lighthouse keeper and the sea, in detail.";
-      await deps.webchatRepo.addMessage("g4", "topic", "user", text(long), "turn-4");
-      const story = await reply("g4", "Once upon a time");
-      const [tokyo] = await repo.upsertMany(
-        [{ title: "Tokyo weather", state: "doing", chatId: "topic", sourceMessageId: "g1" }],
-        new Date(1_000),
-      );
-      // Several tasks started in one thread: it takes the newest one's title.
-      await repo.upsertMany(
-        [{ title: "London weather", state: "doing", chatId: "topic", sourceMessageId: answer }],
-        new Date(2_000),
-      );
-      expect(tokyo).toBeDefined();
       const app = createWebchatRuntime(deps).routes;
 
       const listed = (await (await app.request("/chat/sessions/topic/messages")).json()) as {
         id: string;
         chatThreadId?: string | null;
-        chatThreadTitle?: string;
       }[];
       const named = (id: string) => listed.find((m) => m.id === id);
-      expect(named("g1")).toMatchObject({ chatThreadId: "g1", chatThreadTitle: "London weather" });
-      expect(named(answer)).toMatchObject({
-        chatThreadId: "g1",
-        chatThreadTitle: "London weather",
-      });
-      for (const id of ["g4", story]) {
-        expect(named(id)).toMatchObject({ chatThreadId: "g4" });
-        expect(named(id)).not.toHaveProperty("chatThreadTitle");
-      }
-      // A message alone is the root of its own thread, which no task started in.
+      expect(named("g1")).toMatchObject({ chatThreadId: "g1" });
+      expect(named(answer)).toMatchObject({ chatThreadId: "g1" });
+      // A message alone is the root of its own thread.
       expect(named("g3")).toMatchObject({ chatThreadId: "g3" });
-      expect(named("g3")).not.toHaveProperty("chatThreadTitle");
-      // The thread reads whole by its root or by any message of it, as shipped apps send the one tapped.
-      for (const key of ["g1", answer]) {
-        const thread = (await (
-          await app.request(`/chat/sessions/topic/messages?thread=${key}`)
-        ).json()) as { messages: { id: string; chatThreadId?: string | null }[] };
-        expect(thread.messages.map((m) => [m.id, m.chatThreadId])).toEqual([
-          ["g1", "g1"],
-          [answer, "g1"],
-        ]);
-      }
+      for (const message of listed) expect(message).not.toHaveProperty("chatThreadTitle");
+      // The thread is read with the chat's own pages: `thread` asks for nothing more.
+      const paged = await app.request("/chat/sessions/topic/messages?thread=g1&limit=10");
+      expect(((await paged.json()) as { messages: unknown[] }).messages).toHaveLength(3);
 
-      // A message that arrives live carries its thread and the thread's name.
+      // A message that arrives live carries its thread.
       const events = (await app.request("/chat/sessions/topic/events")).body!.getReader();
       const arrived = readSseUntil(events, "Same thread");
       const live = await reply("g1", "Same thread");
@@ -8138,25 +8563,97 @@ describe("Webchat API", () => {
       expect(told).toContain("event: message_insert");
       expect(told).toContain(`"id":"${live}"`);
       expect(told).toContain('"chatThreadId":"g1"');
-      expect(told).toContain('"chatThreadTitle":"London weather"');
-      // One that replies to nothing is the root of its own thread, which has no name.
-      const fresh = readSseUntil(events, "Fresh start");
-      const { id: freshId } = await deps.webchatRepo.addBackendMessage("topic", "turn-5", [
-        { type: "text", content: "Fresh start" },
-      ]);
-      const freshTold = await fresh;
-      expect(freshTold).toContain(`"chatThreadId":"${freshId}"`);
-      expect(freshTold).not.toContain("chatThreadTitle");
+      expect(told).not.toContain("chatThreadTitle");
       await events.cancel();
+    });
+
+    describe("reading a reply chain around a message", () => {
+      const text = (content: string) => JSON.stringify([{ type: "text", content }]);
+      type ThreadBody = {
+        messages: { id: string; chatThreadId?: string | null }[];
+        hasOlder: boolean;
+        hasNewer: boolean;
+      };
+      let answers: string[];
+
+      beforeEach(async () => {
+        deps.concierge = { onCardSettled: () => () => {}, deps: { tasks: {} } } as never;
+        await deps.webchatRepo.createSession(
+          "topic",
+          "Topic",
+          undefined,
+          undefined,
+          null,
+          undefined,
+          "core:concierge",
+        );
+        const reply = async (content: string) =>
+          (
+            await deps.webchatRepo.addBackendMessage(
+              "topic",
+              "turn-1",
+              [{ type: "text", content }],
+              {
+                replyTo: "g1",
+              },
+            )
+          ).id;
+        await deps.webchatRepo.addMessage("g1", "topic", "user", text("Weather?"), "turn-1");
+        await deps.webchatRepo.addMessage("g2", "topic", "user", text("Elsewhere"), "turn-2");
+        answers = [await reply("One"), await reply("Two"), await reply("Three")];
+      });
+
+      const read = (path: string) =>
+        createWebchatRuntime(deps).routes.request(`/chat/sessions/topic/messages/${path}`);
+
+      it("answers the chain around, before and after a message, and the chain alone", async () => {
+        const around = await read(`${answers[1]}/thread?limit=1`);
+        expect(around.status).toBe(200);
+        const body = (await around.json()) as ThreadBody;
+        expect(body.messages.map((m) => m.id)).toEqual([answers[0], answers[1], answers[2]]);
+        expect(body.messages.every((m) => m.chatThreadId === "g1")).toBe(true);
+        expect(body).toMatchObject({ hasOlder: true, hasNewer: false });
+
+        const before = (await (
+          await read(`g1/thread?limit=1&before=${answers[1]}`)
+        ).json()) as ThreadBody;
+        expect(before.messages.map((m) => m.id)).toEqual([answers[0]]);
+        expect(before).toMatchObject({ hasOlder: true, hasNewer: true });
+
+        const after = (await (
+          await read(`g1/thread?limit=5&after=${answers[0]}`)
+        ).json()) as ThreadBody;
+        expect(after.messages.map((m) => m.id)).toEqual([answers[1], answers[2]]);
+        expect(after).toMatchObject({ hasOlder: true, hasNewer: false });
+
+        // The default limit is 20 on each side, and a message alone is its own chain.
+        const alone = (await (await read("g2/thread")).json()) as ThreadBody;
+        expect(alone).toMatchObject({ messages: [{ id: "g2" }], hasOlder: false, hasNewer: false });
+      });
+
+      it("refuses what it cannot read", async () => {
+        const refused = async (path: string, status: number, code?: string) => {
+          const res = await read(path);
+          expect(res.status).toBe(status);
+          if (code) expect(await res.json()).toMatchObject({ code });
+        };
+        await refused("missing/thread", 404, "message_not_found");
+        await refused(`g1/thread?before=missing`, 404, "message_not_found");
+        await refused(`g1/thread?after=g2`, 400, "not_in_thread");
+        await refused(`g1/thread?before=${answers[0]}&after=${answers[1]}`, 400);
+        for (const limit of ["0", "101", "x"]) await refused(`g1/thread?limit=${limit}`, 400);
+        // A chat that does not exist.
+        const app = createWebchatRuntime(deps).routes;
+        expect((await app.request("/chat/sessions/none/messages/g1/thread")).status).toBe(404);
+      });
     });
 
     describe("a task chat's row", () => {
       let repo: ConciergeTasksRepository;
-      let deleted: string[];
       let upserts: Array<{ id: string; archivedAt: number | null }>;
       let app: ReturnType<typeof createWebchatRuntime>["routes"];
 
-      /** A chat the Concierge of `ownerKey` started, linked to a row of its own. */
+      /** A chat the Concierge of `ownerKey` started, with the task it is. */
       const taskChat = async (id: string, ownerKey = "guardian") => {
         await deps.webchatRepo.createSession(
           id,
@@ -8174,9 +8671,7 @@ describe("Webchat API", () => {
           triggerKind: TASK_CHAT_TRIGGER_KIND,
           triggerName: "Fix flaky test",
         });
-        const [row] = await repo.upsertMany([
-          { title: `Task of ${id}`, state: "doing", sessionId: id },
-        ]);
+        const row = await repo.create(id);
         // Let the row's own change notice land before the test starts listening.
         await new Promise((resolve) => setTimeout(resolve, 0));
         return row;
@@ -8207,8 +8702,6 @@ describe("Webchat API", () => {
           webchatRepo: deps.webchatRepo,
           tasks,
         } as unknown as ConciergeDeps);
-        deleted = [];
-        service.chatDeleted = (taskId: string) => void deleted.push(taskId);
         deps.concierge = service;
         upserts = [];
         repo.onChange(({ row }) => {
@@ -8219,49 +8712,36 @@ describe("Webchat API", () => {
 
       it("stops the task and takes it off the task list when its chat is archived, and lists it again unarchived", async () => {
         const row = await taskChat("task-chat");
-        expect(await panel()).toEqual(["Task of task-chat"]);
+        expect(await panel()).toEqual(["Fix flaky test"]);
         upserts = [];
 
         expect((await archive("task-chat")).status).toBe(200);
         expect(await panel()).toEqual([]);
         expect(upserts).toEqual([{ id: row.id, archivedAt: expect.any(Number) }]);
-        expect(await repo.get(row.id)).toMatchObject({ stopReason: "archived" });
+        expect(await repo.get(row.id)).toMatchObject({ stoppedAt: expect.any(Date) });
         // A repeated archive changes nothing, so the row still comes back.
         expect((await archive("task-chat")).status).toBe(200);
 
         expect((await archive("task-chat", false)).status).toBe(200);
-        expect(await panel()).toEqual(["Task of task-chat"]);
-        expect(upserts.at(-1)).toEqual({ id: row.id, archivedAt: null });
+        expect(await panel()).toEqual(["Fix flaky test"]);
         // Back on the list, the task stays stopped.
         expect(await repo.get(row.id)).toMatchObject({
+          archivedAt: null,
           stoppedAt: expect.any(Date),
-          stopReason: "archived",
         });
       });
 
-      it("keeps a row the Concierge archived before its chat was archived", async () => {
-        const row = await taskChat("task-chat");
-        await repo.upsertMany([{ id: row.id, archived: true }]);
-        expect((await archive("task-chat")).status).toBe(200);
-        expect((await archive("task-chat", false)).status).toBe(200);
-        expect((await repo.get(row.id))?.archivedAt).not.toBeNull();
-      });
-
-      it("leaves the task list for good when the chat is deleted, and tells the Concierge", async () => {
+      it("takes the task with its chat when the chat is deleted", async () => {
         const row = await taskChat("task-chat");
         upserts = [];
         expect((await app.request("/chat/sessions/task-chat", { method: "DELETE" })).status).toBe(
           200,
         );
         expect(await panel()).toEqual([]);
-        expect(upserts).toEqual([{ id: row.id, archivedAt: expect.any(Number) }]);
-        expect(deleted).toEqual([row.id]);
-        expect(await repo.get(row.id)).toMatchObject({
-          sessionId: null,
-          stopReason: "deleted",
-          stoppedAt: expect.any(Date),
-          archivedAt: expect.any(Date),
-        });
+        // The Tasks view is told once, and the task is gone.
+        expect(upserts).toHaveLength(1);
+        expect(await repo.get(row.id)).toBeNull();
+        expect(testDb.db.select().from(taskChats).all()).toEqual([]);
       });
 
       it("leaves the rows alone when a common chat is archived or deleted", async () => {
@@ -8273,21 +8753,20 @@ describe("Webchat API", () => {
         expect((await app.request("/chat/sessions/plain-chat", { method: "DELETE" })).status).toBe(
           200,
         );
-        expect(await panel()).toEqual(["Task of task-chat"]);
+        expect(await panel()).toEqual(["Fix flaky test"]);
         expect(upserts).toEqual([]);
-        expect(deleted).toEqual([]);
       });
 
-      it("never archives a row of another owner that links the chat", async () => {
-        const row = await taskChat("task-chat");
-        // A row that links the chat but is another owner's, as no write makes it.
-        testDb.db
-          .update(conciergeTasks)
-          .set({ ownerKey: "visitor:a" })
-          .where(eq(conciergeTasks.id, row.id))
-          .run();
-        expect((await archive("task-chat")).status).toBe(200);
-        expect(await repo.get(row.id)).toMatchObject({ archivedAt: null, stoppedAt: null });
+      it("names the Concierge chat a task chat reports to when it is read", async () => {
+        await taskChat("task-chat");
+        const read = await app.request("/chat/sessions/task-chat");
+        expect(await read.json()).toMatchObject({
+          taskOf: { conciergeChatId: expect.any(String), main: true },
+        });
+        await deps.webchatRepo.createSession("plain-chat", "Plain");
+        expect(await (await app.request("/chat/sessions/plain-chat")).json()).not.toHaveProperty(
+          "taskOf",
+        );
       });
     });
 
@@ -8532,6 +9011,43 @@ describe("Webchat API", () => {
       await running;
       await runtime.flushAll();
       expect(runtime.openTool(sessionId)).toBeNull();
+    });
+
+    it("tells the plan of a chat's running turn, and none once it ends", async () => {
+      const sessionId = "sess-turn-plan";
+      await deps.webchatRepo.createSession(sessionId, "Turn plan");
+      const { runtime } = createWebchatRuntime(deps);
+      expect(runtime.turnPlan(sessionId)).toBeNull();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const running = runtime.enqueueSessionTask(sessionId, async ({ emit }) => {
+        await emit({
+          type: "plan_update",
+          plan: {
+            steps: [
+              { text: "Inspect", status: "completed" },
+              { text: "Implement", status: "in_progress" },
+            ],
+          },
+        });
+        await emit({ type: "tool_use", id: "edit-1", tool: "Edit", input: {} });
+        await gate;
+      });
+      await rs.waitFor(() =>
+        expect(runtime.turnPlan(sessionId)).toEqual({
+          steps: [
+            { text: "Inspect", status: "completed" },
+            { text: "Implement", status: "in_progress" },
+          ],
+        }),
+      );
+
+      release();
+      await running;
+      await runtime.flushAll();
+      expect(runtime.turnPlan(sessionId)).toBeNull();
     });
 
     it("reads the open tool off the running stream, not a send queued behind it", () => {
@@ -8844,6 +9360,29 @@ describe("Webchat API", () => {
       await deps.webchatRepo.updateSessionName(sessionId, "Renamed");
       expect(await readSseUntil(reader, "event: session_name")).not.toContain("sess-other");
       await reader.cancel();
+    });
+
+    it("blocks compaction during an unfinished foreground webchat turn", async () => {
+      const { runtime } = createWebchatRuntime(deps);
+      const stream = { finished: false } as NonNullable<
+        ReturnType<typeof runtime.activeStreams.get>
+      >[number];
+      runtime.activeStreams.set("foreground", [stream]);
+      expect(deps.agentTurnStreamRegistry.hasActiveTurns()).toBe(false);
+      expect(runtime.hasActiveTurns("foreground")).toBe(true);
+      const guards = {
+        pageSize: 4096,
+        pageCount: 524288,
+        freelist: 262144,
+        freeDisk: 3 * 1024 ** 3,
+        now: new Date("2026-10-25T03:00:00Z"),
+        timezone: "UTC",
+        lastActivityAt: Date.parse("2026-10-25T02:00:00Z"),
+      };
+      expect(canVacuumTraces({ ...guards, turnRunning: runtime.hasActiveTurns() })).toBe(false);
+      stream.finished = true;
+      expect(canVacuumTraces({ ...guards, turnRunning: runtime.hasActiveTurns() })).toBe(true);
+      runtime.activeStreams.clear();
     });
 
     it("counts a turn in the shared turn registry as running", async () => {
@@ -9263,11 +9802,11 @@ describe("Webchat API", () => {
       }
     });
 
-    // Core's connect card: only connect_account may mount it, and core builds
+    // Core's connect card: only connect_service may mount it, and core builds
     // its description from the connection kind, so no tool can supply one.
     it.each([
-      ["persists", "connect_account", true],
-      ["rejects", "connector_connect", false],
+      ["persists", "connect_service", true],
+      ["rejects", "connector:connector_connect", false],
     ])("%s a connect card emitted by the %s tool", async (_label, tool, persisted) => {
       const sessionId = `sess-connect-${tool}`;
       await deps.webchatRepo.createSession(sessionId, "Connect card");
@@ -9402,6 +9941,55 @@ describe("Webchat API", () => {
           automatedActorKind: "guardian",
         }),
       );
+      expect(levels).toEqual(["active", undefined]);
+    });
+
+    it("gives a message in a Concierge chat the active level only when its owner wrote it", async () => {
+      const levels: Array<string | undefined> = [];
+      deps.agentSessionManager = fakeSessionManager(async () => ({
+        key: { agentName: "core:concierge", channelThreadKey: "webchat:test" },
+        sessionId: "agent-session",
+        status: "idle",
+        startTurn(_input: AgentTurnInput, options?: { pushLevel?: string }) {
+          levels.push(options?.pushLevel);
+          return testTurnHandle({
+            turnId: `turn-${levels.length}`,
+            events: (async function* () {
+              yield { type: "result" as const, content: "" };
+            })(),
+            turnContext: otelContext.active(),
+          });
+        },
+        onStatusChange: () => () => undefined,
+        stop: async () => undefined,
+        close: async () => undefined,
+      }));
+      rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
+      deps.concierge = {
+        deps: { tasks: {} },
+        followDefault: async () => null,
+        conciergeChat: async () => null,
+      } as never;
+      await deps.webchatRepo.createSession(
+        "topic-1",
+        "Calendar",
+        undefined,
+        undefined,
+        null,
+        undefined,
+        "core:concierge",
+      );
+      const app = createWebchatRuntime(deps).routes;
+      const send = (actor: SessionActor) =>
+        runWithSessionActor(actor, () =>
+          app.request("/chat/sessions/topic-1/turns", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: "Hello" }),
+          }),
+        );
+      await send({ kind: "guardian", userId: "seat", via: "cookie" });
+      await send({ kind: "visitor", accountId: "ann", email: "ann@example.com" });
       expect(levels).toEqual(["active", undefined]);
     });
 
@@ -9543,7 +10131,7 @@ describe("Webchat API", () => {
       expect(runSystemTurn).not.toHaveBeenCalled();
     });
 
-    it("refuses a visitor's action, which may not open the guardian's Concierge chat", async () => {
+    it("takes a member's action into the guardian's Concierge chat", async () => {
       const { runSystemTurn, runtime } = await setup();
       const loopback = { kind: "guardian" as const, userId: "seat", via: "loopback" as const };
       const res = await runWithSessionActor(loopback, () =>
@@ -9558,9 +10146,43 @@ describe("Webchat API", () => {
         }),
       );
 
-      expect(res.status).toBe(404);
-      expect(runSystemTurn).not.toHaveBeenCalled();
+      expect(res.status).toBe(202);
+      expect(runSystemTurn).toHaveBeenCalledWith(
+        "concierge",
+        expect.not.stringContaining("from_owner"),
+        expect.anything(),
+      );
       expect(await deps.webchatRepo.getMessages("concierge")).toEqual([]);
+    });
+
+    it("marks no one else's input as a member's own in the member's Concierge chat", async () => {
+      const { runSystemTurn, runtime } = await setup();
+      await deps.webchatRepo.createSession(
+        "ann-chat",
+        "Ann",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "core:concierge",
+        "webchat",
+        null,
+        { ownerKey: "visitor:ann" },
+      );
+      const loopback = { kind: "guardian" as const, userId: "seat", via: "loopback" as const };
+      for (const automatedSource of ["agent:core:main", "routine:Daily summary"]) {
+        const res = await runWithSessionActor(loopback, () =>
+          runtime.routes.request("/chat/sessions/ann-chat/turns", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: "Go.", automatedSource, automatedActorKind: "guardian" }),
+          }),
+        );
+        expect(res.status).toBe(202);
+      }
+      const prompts = runSystemTurn.mock.calls.map((call) => (call as unknown[])[1] as string);
+      expect(prompts).toHaveLength(2);
+      for (const prompt of prompts) expect(prompt).not.toContain("from_owner");
     });
 
     it("runs an agent account's post the same way, named by the agent", async () => {
@@ -9979,6 +10601,15 @@ describe("Webchat API", () => {
       expect(prompts[3]).toContain("surfaces open in their workspace");
     });
 
+    it("opens a spoken turn's prompt with the voice note, for that turn only, and stores only the words", async () => {
+      const { send, lastUser } = await setup();
+      await send({ text: "明天几点开会", spoken: true });
+      expect(prompts[0]).toBe(`${SPOKEN_TURN_NOTE}\n\n明天几点开会`);
+      expect(await lastUser()).toEqual([{ type: "text", content: "明天几点开会" }]);
+      await send({ text: "typed" });
+      expect(prompts[1]).toBe("typed");
+    });
+
     it("rejects an id that is not a message of this chat", async () => {
       const { sessionId, text, seed, send } = await setup();
       await seed("a1", "assistant", text("Start in Lisbon."), "t1");
@@ -10142,7 +10773,7 @@ describe("Webchat API", () => {
       };
       deps.concierge = {
         conciergeChat: async () => null,
-        switchIfExhausted: async () => null,
+        followDefault: async () => null,
         taskCardSources: () => ({
           taskCardsOf: async () =>
             new Map([
@@ -10206,6 +10837,81 @@ describe("Webchat API", () => {
         { type: "reply_to", messageId: "a1", author: "agent", text: "Start in Lisbon." },
         { type: "text", content: "typed" },
       ]);
+    });
+  });
+
+  describe("an account code typed into a dashboard chat", () => {
+    /** A chat whose agent notes, as each turn starts, its prompt and whether the code is used up. */
+    const setup = async () => {
+      const codes = accountCodeContext(testDb.db);
+      const ann = await createIdentity(testDb.db).createPerson({ accounts: [] });
+      const { code } = await accountCodeIssued(codes, ann.id);
+      const usedAt = () => testDb.db.select().from(accountCodes).get()?.usedAt ?? null;
+      const turns: Array<{ prompt: string; usedAt: Date | null }> = [];
+      deps.agentSessionManager = fakeSessionManager(async () => ({
+        key: { agentName: "main", channelThreadKey: "webchat:test" },
+        sessionId: "agent-session",
+        status: "idle",
+        startTurn(input: AgentTurnInput) {
+          turns.push({ prompt: input.prompt, usedAt: usedAt() });
+          return testTurnHandle({
+            turnId: `turn-${turns.length}`,
+            events: (async function* () {
+              yield { type: "result" as const, content: "" };
+            })(),
+            turnContext: otelContext.active(),
+          });
+        },
+        onStatusChange: () => () => undefined,
+        stop: async () => undefined,
+        close: async () => undefined,
+      }));
+      await deps.webchatRepo.createSession("code-chat", "Code");
+      const send = (text: string) =>
+        createWebchatRuntime(deps).routes.request("/chat/sessions/code-chat/turns", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+      return { code, codes, turns, send };
+    };
+
+    it("is used up before the turn receives the message, which is still handed on", async () => {
+      const { code, codes, turns, send } = await setup();
+      const text = `what do I do with ${code.toLowerCase()}?`;
+
+      expect((await send(text)).status).toBe(200);
+
+      expect(turns).toEqual([{ prompt: text, usedAt: expect.any(Date) }]);
+      await expect(
+        accountCodeRedeemed(codes, code, { platform: "discord", accountId: "42" }),
+      ).rejects.toBeInstanceOf(AccountCodeUsedError);
+    });
+
+    it("costs an ordinary message no database read for codes", async () => {
+      const { code, turns, send } = await setup();
+      const repository = new AccountCodeRepository(testDb.db);
+      let reads = 0;
+      const counted = new Proxy(repository, {
+        get(target, name, receiver) {
+          const value = Reflect.get(target, name, receiver);
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            reads += 1;
+            return value.apply(target, args);
+          };
+        },
+      });
+      deps.voidAccountCodesIn = accountCodesVoidedIn({
+        codes: { codes: counted, now: () => new Date() },
+      });
+
+      expect((await send("hello there")).status).toBe(200);
+
+      expect(turns).toHaveLength(1);
+      expect(reads).toBe(0);
+      await send(`my code is ${code}`);
+      expect(reads).toBeGreaterThan(0);
     });
   });
 });

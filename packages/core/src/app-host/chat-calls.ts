@@ -42,8 +42,22 @@ const QueryParams = z
     channel: AccountOrChannel,
     chatId: z.string().optional(),
     since: z.string().datetime().optional(),
+    until: z.string().datetime().optional(),
     after: z.string().optional(),
+    olderThan: z.string().min(1).optional(),
+    newerThan: z.string().min(1).optional(),
     limit: z.number().int().positive().optional(),
+  })
+  .strict();
+
+const ChatsParams = z
+  .object({
+    channel: AccountOrChannel,
+    query: z.string().optional(),
+    limit: z.number().int().positive().optional(),
+    cursor: z.string().optional(),
+    includeThreads: z.boolean().optional(),
+    includeArchivedThreads: z.boolean().optional(),
   })
   .strict();
 
@@ -61,6 +75,9 @@ export interface WorkerCaller {
   callerActionContext?: {
     actor?: SessionActor;
     channelContext?: ThreadContext;
+    /** The agent turn the action runs in. Absent outside any agent turn, as
+     *  for a routine's fire. */
+    turnId?: string;
     agentName?: string;
   };
 }
@@ -96,35 +113,44 @@ export function chatWorkerCalls(
         SendParams,
         params,
       );
-      // The dashboard chat writes only where the calling action's person may.
-      return await webchatCaller.run(dashboardCallerOf(caller?.callerActionContext), async () => {
-        // Only the Concierge writes in a Concierge chat: another agent's or an
-        // app's send there wakes it instead, once the caller may write there.
-        const taken = await deps.intoConciergeChat?.(
-          channel,
-          chatId,
-          message,
-          caller?.callerActionContext?.agentName,
-        );
-        return taken ?? (await channelsService.send(channel, chatId as ChatId, message));
-      });
+      // Only the Concierge writes in a Concierge chat: another agent's or an
+      // app's send there wakes it instead.
+      const taken = await deps.intoConciergeChat?.(
+        channel,
+        chatId,
+        message,
+        caller?.callerActionContext?.agentName,
+      );
+      return taken ?? (await channelsService.send(channel, chatId as ChatId, message));
     },
     "channels.query": async (params, caller) => {
-      const { channel, chatId, since, after, limit } = parseWorkerCallParams(
-        "channels.query",
-        QueryParams,
-        params,
-      );
+      const { channel, chatId, since, until, after, olderThan, newerThan, limit } =
+        parseWorkerCallParams("channels.query", QueryParams, params);
       // The dashboard chat reads as the person accountable for the calling
       // action's turn, in the chat it runs in.
       return await webchatCaller.run(dashboardCallerOf(caller?.callerActionContext), () =>
         channelsService.query(channel, {
           ...(chatId ? { chatId: chatId as ChatId } : {}),
           ...(since ? { since: new Date(since) } : {}),
+          ...(until ? { until: new Date(until) } : {}),
           ...(after ? { after } : {}),
+          ...(olderThan ? { olderThan } : {}),
+          ...(newerThan ? { newerThan } : {}),
           ...(limit ? { limit } : {}),
         }),
       );
+    },
+    "channels.chats": async (params) => {
+      const { channel, query, limit, cursor, includeThreads, includeArchivedThreads } =
+        parseWorkerCallParams("channels.chats", ChatsParams, params);
+      if (!channelsService.chats) throw new Error("This Rome lists no chats");
+      return await channelsService.chats(channel, {
+        ...(query ? { query } : {}),
+        ...(limit ? { limit } : {}),
+        ...(cursor ? { cursor } : {}),
+        ...(includeThreads ? { includeThreads } : {}),
+        ...(includeArchivedThreads ? { includeArchivedThreads } : {}),
+      });
     },
     "agentNames.resolve": async (params) => {
       const { name } = parseWorkerCallParams("agentNames.resolve", AgentNamesResolveParams, params);

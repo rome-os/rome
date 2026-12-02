@@ -1,7 +1,7 @@
 // Discord connection integration. Channel contract: docs/architecture/channels.md.
 //
 // Discord is a Talker with a single `bot` grant (a pasted bot token). The
-// transport core — gateway lifecycle, the inbound `ChannelMessage`, slash
+// transport core — gateway lifecycle, the inbound `Message`, slash
 // commands, send formatting — is `DiscordAdapter`
 // (packages/core/src/connections/kinds/discord/discord.ts), wrapped here so the runtime's
 // grant-epoch lifecycle and fault→grant-state mapping (registry.ts) drive it.
@@ -14,18 +14,20 @@
 //   - any other terminal gateway/websocket failure → Disconnected → runtime
 //     backs off and rebuilds.
 
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { ChatStopHandler, ChannelActivity, ChannelInboundMedia } from "@rome-os/app-runtime";
+import type { ChannelActivity, ChannelInboundMedia } from "@rome-os/app-runtime";
 import type { TalkDirectory, TalkFeatures } from "../types.js";
-import { DiscordAdapter } from "../kinds/discord/discord.js";
-import type { PeopleRepository } from "../../db/repositories/people.js";
-import type { ChatSettingsService } from "../../chat-settings/service.js";
+import { DiscordAdapter, type GuildChannelInfo } from "../kinds/discord/discord.js";
+import type { Commands } from "../command.js";
 import type { SetupFn } from "../setup/types.js";
 import { CredentialRejected, Disconnected } from "../errors.js";
 import { tokenPaste } from "../schemes.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../types.js";
 import { directoryPage } from "./talk-features.js";
 import { requireOnFirstUse } from "../../lib/require-on-first-use.js";
+import type { ChatSettingsPort } from "../types.js";
+import { DISCORD_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const discordJs = requireOnFirstUse<typeof import("discord.js")>("discord.js");
 
@@ -97,27 +99,13 @@ export function isDiscordAuthError(err: unknown): boolean {
   );
 }
 
-/**
- * Runtime deps the Discord adapter needs, threaded from index.ts at descriptor
- * registration time (the bridge/registry have no repo access). Mirrors what
- * ChannelManager.createAdapter passes today: the settings repo (channel config
- * read/write for slash commands) and the loaded-agent lister (agent-routing
- * validation + autocomplete).
- */
+/** What the Discord descriptor is given at registration, threaded from
+ *  index.ts where the services exist. */
 export interface DiscordDeps {
-  chatSettings: ChatSettingsService;
-  chatStop?: ChatStopHandler;
-  peopleRepo: PeopleRepository;
-  listAgents: () => string[];
-  /** The agent linked to a Connection's channel, as `accountAgentResolver`
-   *  answers it for that channel. */
-  accountAgentOf?: (connectionId: string) => string | null | undefined;
-  /** A test-only back door: whether an agent keeps the Inbox app off the
-   *  accounts linked to it (`app-host/inbox-bypass.ts`). Such an account hears
-   *  every message, whatever its chats' settings say. */
-  unsafeTestOnlyBypassesInbox?: (agent: string) => boolean;
-  /** Whether an agent is loaded, aliases included. */
-  hasAgent?: (name: string) => boolean;
+  chatSettings: ChatSettingsPort;
+  /** The commands a Connection's bot offers as slash commands. Absent, it
+   *  offers none. */
+  commandsOf?: (connectionId: string) => Commands;
   /** Injectable token validator so the connect route / tests can drive the
    *  users/@me probe without hitting the network. Production pings the Discord
    *  REST API; a 401/!ok means the pasted token is not accepted. */
@@ -225,6 +213,17 @@ export function makeDiscordSetup(deps: {
   };
 }
 
+/** How many archived listings of one account may page at once. */
+const SNAPSHOTS = 4;
+
+/** A cursor into a snapshot of an archived listing: the snapshot's token,
+ *  then the offset in it. Any other cursor names none. */
+function snapshotCursor(cursor: string | undefined): { token: string; offset: string } | undefined {
+  const dot = cursor?.indexOf(".") ?? -1;
+  if (!cursor || dot < 0) return undefined;
+  return { token: cursor.slice(0, dot), offset: cursor.slice(dot + 1) };
+}
+
 /**
  * Build the Discord descriptor. `deps` carries the adapter's runtime
  * dependencies (settings repo, agent lister) so the wire stage can thread them
@@ -249,9 +248,11 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     link: "own_account",
     grant: "bot",
+    chatRules: DISCORD_CHAT_RULES,
     auth: botScheme,
     capabilities: {
       talker: {
+        reads: true,
         build(cred, kit): Talker {
           const token = cred.material as { token: string };
           let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
@@ -260,18 +261,7 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
             botToken: token.token,
             connectionId: kit.connectionId,
             chatSettings: deps.chatSettings,
-            chatStop: deps.chatStop,
-            listAgents: deps.listAgents,
-            accountAgent: () => deps.accountAgentOf?.(kit.connectionId),
-            unsafeTestOnlyHearEveryMessage: () => {
-              const agent = deps.accountAgentOf?.(kit.connectionId);
-              return (
-                typeof agent === "string" && deps.unsafeTestOnlyBypassesInbox?.(agent) === true
-              );
-            },
-            hasAgent: deps.hasAgent,
-            resolveDiscordPerson: (channelUserId) =>
-              deps.peopleRepo.byAccount({ platform: "discord", id: channelUserId }),
+            ...(deps.commandsOf ? { commands: deps.commandsOf(kit.connectionId) } : {}),
             // Live gateway faults (post-login) route through here; the descriptor
             // maps the adapter's kind onto grant state vs. transport.
             onGatewayFault: ({ kind, cause }) => {
@@ -303,25 +293,70 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
               };
             },
           };
+          // A listing of archived threads reads every archive from Discord,
+          // so later pages read the first page's snapshot instead of reading
+          // the archives again, which would also shift offsets between reads.
+          // A few listings may run at once; the oldest is dropped past that.
+          const snapshots = new Map<string, GuildChannelInfo[]>();
+          const listed = async (
+            input: Parameters<TalkDirectory["listConversations"]>[0],
+          ): Promise<GuildChannelInfo[]> => {
+            const query = input.query?.toLocaleLowerCase();
+            // The gateway keeps a thread it saw archived; one is listed only
+            // when archived threads are asked for.
+            const active = adapter
+              .listGuildChannels()
+              .filter((channel) => input.includeArchived || !channel.archived)
+              // The gateway also names chats the bot may not see.
+              .filter((channel) => adapter.sees(channel));
+            const named = new Set(active.map((channel) => channel.id));
+            // Archived threads are read from Discord; the gateway names the
+            // ones it has seen. A thread both name is listed once.
+            const archived = input.includeArchived
+              ? (await adapter.listArchivedThreads()).filter((thread) => !named.has(thread.id))
+              : [];
+            const threads = input.includeTopics || input.includeArchived;
+            return [...active, ...archived]
+              .filter((channel) => threads || channel.type !== "thread")
+              .filter(
+                (channel) =>
+                  !query ||
+                  `${channel.guildName} ${channel.name}`.toLocaleLowerCase().includes(query),
+              )
+              .sort((left, right) =>
+                `${left.guildName}\0${left.name}\0${left.id}`.localeCompare(
+                  `${right.guildName}\0${right.name}\0${right.id}`,
+                ),
+              );
+          };
           const directory: TalkDirectory = {
             async listConversations(input) {
-              const query = input.query?.toLocaleLowerCase();
-              const page = directoryPage(
-                adapter
-                  .listGuildChannels()
-                  .filter((channel) => input.includeTopics || channel.type !== "thread")
-                  .filter(
-                    (channel) =>
-                      !query ||
-                      `${channel.guildName} ${channel.name}`.toLocaleLowerCase().includes(query),
-                  )
-                  .sort((left, right) =>
-                    `${left.guildName}\0${left.name}\0${left.id}`.localeCompare(
-                      `${right.guildName}\0${right.name}\0${right.id}`,
-                    ),
-                  ),
-                input,
-              );
+              // Before the gateway logs in it names no chats, which is no
+              // listing of them.
+              if (!adapter.isReady()) {
+                throw new Error("Discord is not connected yet; list its chats again shortly");
+              }
+              const resumed = input.includeArchived ? snapshotCursor(input.cursor) : undefined;
+              const kept = resumed ? snapshots.get(resumed.token) : undefined;
+              if (resumed && !kept) {
+                throw new Error("This Discord listing has expired; list its chats from the start");
+              }
+              const items = kept ?? (await listed(input));
+              const cursor = resumed ? resumed.offset : input.cursor;
+              const page = directoryPage(items, { ...input, ...(cursor ? { cursor } : {}) });
+              let nextCursor = page.nextCursor;
+              if (input.includeArchived) {
+                const token = resumed?.token ?? randomUUID();
+                if (!nextCursor) snapshots.delete(token);
+                else {
+                  if (!resumed) {
+                    snapshots.set(token, items);
+                    const oldest = snapshots.keys().next().value;
+                    if (snapshots.size > SNAPSHOTS && oldest) snapshots.delete(oldest);
+                  }
+                  nextCursor = `${token}.${nextCursor}`;
+                }
+              }
               return {
                 conversations: page.items.map((channel) => ({
                   ref: {
@@ -333,6 +368,7 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                   kind: channel.type === "thread" ? ("topic" as const) : ("channel" as const),
                   displayName: channel.name,
                   containerName: channel.guildName,
+                  ...(channel.archived ? { archived: true } : {}),
                   // Discord also uses parentId for a channel's category.
                   // Only native threads inherit conversation settings.
                   ...(channel.type === "thread" && channel.parentId
@@ -344,7 +380,7 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                       }
                     : {}),
                 })),
-                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+                ...(nextCursor ? { nextCursor } : {}),
               };
             },
           };
@@ -355,9 +391,15 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                   userId,
                 )) as import("@rome-os/app-runtime").ChatId,
             },
+            // In the account's direct message, whatever chat or message the
+            // text answers.
+            privateMessaging: {
+              sendOnlyTo: (_chatId, accountId, text) => adapter.sendOnlyTo(accountId, text),
+            },
             inboundMedia,
             activity,
             directory,
+            history: { read: (chatId, read) => adapter.readHistory(chatId, read) },
           };
           return {
             start(deliver, fault): void {

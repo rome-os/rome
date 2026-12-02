@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -69,7 +70,7 @@ const SETTINGS = {
 };
 
 /** A channel post from user 111 that replies to message 5 and carries a PDF. */
-function documentMessage(overrides: { out?: boolean } = {}): Api.Message {
+function documentMessage(overrides: { out?: boolean; peerId?: Api.TypePeer } = {}): Api.Message {
   return new Api.Message({
     id: 7,
     peerId: new Api.PeerChannel({ channelId: returnBigInt(555) }),
@@ -117,7 +118,7 @@ describe("TelegramUserAdapter", () => {
   it("emits an inbound message as a ChannelMessage, field for field", async () => {
     const delivered: ChannelMessage[] = [];
     adapter.onInbound(async (msg) => {
-      delivered.push(msg);
+      delivered.push(channelMessageOf(msg, "telegram_user"));
     });
     const message = documentMessage();
     await internals.handleNewMessage({ message });
@@ -140,6 +141,17 @@ describe("TelegramUserAdapter", () => {
     expect(delivered[0]?.raw).toBe(message);
   });
 
+  it("reports a message in a private chat as direct", async () => {
+    const delivered: ChannelMessage[] = [];
+    adapter.onInbound(async (msg) => {
+      delivered.push(channelMessageOf(msg, "telegram_user"));
+    });
+    const message = documentMessage({ peerId: new Api.PeerUser({ userId: returnBigInt(111) }) });
+    await internals.handleNewMessage({ message });
+
+    expect(delivered[0]?.thread).toEqual({ kind: "dm" });
+  });
+
   it("answers a send with the conversation and the sent message id", async () => {
     const sendMessage = rs.fn().mockResolvedValue({ id: 99 });
     internals.client = { sendMessage };
@@ -149,6 +161,25 @@ describe("TelegramUserAdapter", () => {
       messageId: "99",
     });
     expect(sendMessage).toHaveBeenCalledWith(123, { message: "hi", replyTo: undefined });
+  });
+
+  it("sends a long text as several messages of at most 4096 characters, the first quoting", async () => {
+    let id = 0;
+    const sendMessage = rs.fn().mockImplementation(async () => ({ id: ++id }));
+    internals.client = { sendMessage };
+    const paragraph = "word ".repeat(400).trim();
+    const text = [paragraph, paragraph, paragraph, "| A | B |\n| - | - |\n| 1 | 2 |"].join("\n\n");
+
+    await expect(
+      adapter.send("123" as ChatId, { text, replyToMessageId: "7" }),
+    ).resolves.toStrictEqual({ chatId: "123", messageId: "1" });
+    const sent = sendMessage.mock.calls.map(
+      ([, options]) => options as { message: string; replyTo?: number },
+    );
+    expect(sent.length).toBeGreaterThan(1);
+    for (const { message } of sent) expect(message.length).toBeLessThanOrEqual(4096);
+    expect(sent.map(({ replyTo }) => replyTo)).toEqual([7, ...sent.slice(1).map(() => undefined)]);
+    expect(sent.at(-1)?.message).toContain("- A: 1 · B: 2");
   });
 
   it("answers an attachment-only send with no message id", async () => {

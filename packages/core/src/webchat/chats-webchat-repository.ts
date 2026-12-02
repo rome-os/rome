@@ -1,3 +1,4 @@
+import { TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
 import { automatedSource, speaksForGuardian } from "./automated-source.js";
 // The dashboard's repository over Chats' tables. Vocabulary:
 // docs/domains/chats.md and docs/domains/participation.md.
@@ -30,18 +31,15 @@ import { type ChatRef, chatKey, type Place, placeIn } from "../chats/storage/pla
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
 import type { SessionRecords } from "../sessions/session-records.js";
 import {
-  type ConciergeMainLine,
-  type ConciergeOutside,
-  type ConciergePage,
-  type ConciergePageCursor,
-  type ConciergePageOptions,
   type EnsureRomeSessionInput,
   type InterruptedTurn,
   type MessagePageCursor,
   type MessagePageOptions,
+  type ThreadPageOptions,
+  type ThreadPageResult,
   type StoredWebchatHistoryMessage,
   type StoredWebchatMessage,
-  THROUGH_CONTEXT_GROUPS,
+  pageStartingWithAMessage,
   THROUGH_CONTEXT_MESSAGES,
   type TraceBatch,
   WebChatRepository,
@@ -63,11 +61,6 @@ import {
   chatsSessionInteractions,
   chatsSessionOwnerSpokeAt,
 } from "./chat-read-model.js";
-import {
-  isSessionTraceArchived,
-  sessionTraceCutoff,
-  TRACE_ACTIVITY_ROLES,
-} from "./trace-retention.js";
 import type { MessagePart } from "../types.js";
 
 /** The dashboard's platform: Rome's own chat behind the guardian's sign-in. */
@@ -250,7 +243,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
           saidBy: fromAgent ? agentSender(standing) : dashboardSender(line.actor ?? undefined),
           body: { text: partsText(parts) },
           parts,
-          read: true,
           at: line.createdAt,
         });
         const lineId = recorded?.id ?? this.lines.idOf(standing.place.chat, line.id);
@@ -309,47 +301,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
     });
   }
 
-  /**
-   * The sessions among `sessionIds` whose traces are archived, as
-   * WebChatRepository decides, counting the lines said where each session
-   * or an ancestor stands as its activity too.
-   */
-  override async getTraceArchivedSessionIds(
-    sessionIds: readonly string[],
-    cutoff = sessionTraceCutoff(),
-  ): Promise<string[]> {
-    if (sessionIds.length === 0) return [];
-    const ids = JSON.stringify([...new Set(sessionIds)]);
-    const roles = JSON.stringify(TRACE_ACTIVITY_ROLES);
-    const rows = this.db.all<{ sessionId: string; lastMessageAt: number }>(sql`
-      WITH RECURSIVE ancestors(session_id, ancestor_id, parent_id) AS (
-        SELECT id, id, parent_session_id FROM rome_sessions
-        WHERE id IN (SELECT value FROM json_each(${ids}))
-        UNION
-        SELECT ancestors.session_id, parent.id, parent.parent_session_id
-        FROM ancestors JOIN rome_sessions AS parent ON parent.id = ancestors.parent_id
-      ),
-      activity AS MATERIALIZED (
-        SELECT session_id, max(created_at) AS last_message_at FROM rome_agent_messages
-        WHERE session_id IN (SELECT ancestor_id FROM ancestors)
-          AND role IN (SELECT value FROM json_each(${roles}))
-        GROUP BY session_id
-        UNION ALL
-        SELECT s.id, max(m.said_at) FROM rome_sessions s
-        JOIN chat_messages m ON m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
-          AND m.said_at >= s.created_at
-        WHERE s.id IN (SELECT ancestor_id FROM ancestors)
-        GROUP BY s.id
-      )
-      SELECT ancestors.session_id AS sessionId, max(activity.last_message_at) AS lastMessageAt
-      FROM ancestors JOIN activity ON activity.session_id = ancestors.ancestor_id
-      GROUP BY ancestors.session_id
-    `);
-    return rows
-      .filter((row) => isSessionTraceArchived(new Date(row.lastMessageAt * 1000), cutoff))
-      .map((row) => row.sessionId);
-  }
-
   override async recordUserInput(
     id: string,
     sessionId: string,
@@ -386,7 +337,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
         body: { text: partsText(parts) },
         parts,
         ...(replyTo === undefined ? {} : { replyTo }),
-        read: saidByOwner(sender),
         at: new Date(),
       });
       if (!recorded) return false;
@@ -394,22 +344,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
       this.advanceActivity(sessionId, recorded.at);
       return true;
     });
-  }
-
-  /**
-   * Opening the chat reads its main line too: every message that is not a
-   * reply inside a thread. The messages of a thread are read when the
-   * reader opens the thread ({@link markMessagesRead}).
-   */
-  override async markSessionRead(id: string) {
-    const standing = this.standingOf(id);
-    if (standing) this.lines.markMainLineRead(standing.place.chat);
-    return await super.markSessionRead(id);
-  }
-
-  override async markMessagesRead(sessionId: string, keys: readonly string[]): Promise<number> {
-    const standing = this.standingOf(sessionId);
-    return standing ? this.lines.markRead(standing.place.chat, keys) : 0;
   }
 
   override async setMessageReaction(
@@ -425,19 +359,24 @@ export class ChatsWebChatRepository extends WebChatRepository {
   }
 
   /**
-   * The messages of the chat thread of the message keyed `key`, which may be
-   * any message of it, in the order they were said. Empty when the chat
-   * holds no such message.
+   * Whether dashboard chat `sessionId` moved on after `sinceMs`: a person
+   * wrote in it, it was archived, or it is gone. A card's click then no
+   * longer runs the turn it stopped.
    */
-  override async getChatThreadMessages(sessionId: string, key: string): Promise<TranscriptLine[]> {
-    return this.selectLines([sessionId], sql`WHERE role IN ('user', 'assistant')`, key);
-  }
-
-  /** The key of the last message of the chat thread of the message keyed
-   *  `key` in chat `sessionId`, or null when the chat holds none. */
-  override async lastInChatThread(sessionId: string, key: string): Promise<string | null> {
-    const standing = this.standingOf(sessionId);
-    return standing ? this.lines.lastInChatThread(standing.place.chat, key) : null;
+  chatMovedOnSince(sessionId: string, sinceMs: number): boolean {
+    const since = Math.floor(sinceMs / 1000);
+    const chat = this.db.get<{ archived: number; wrote: number }>(sql`
+      SELECT (s.archived_at IS NOT NULL) AS archived,
+        EXISTS (
+          SELECT 1 FROM ${CHAT_MESSAGES} m
+          WHERE m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
+            AND m.sender_account_id IS NOT NULL AND m.sender_agent IS NULL
+            AND m.said_at > ${since}
+        ) AS wrote
+      FROM ${romeSessions} s
+      WHERE s.id = ${sessionId}
+    `);
+    return !chat || chat.archived === 1 || chat.wrote === 1;
   }
 
   /** Rechecked at dispatch: only an unchanged guardian root chat can continue. */
@@ -472,6 +411,39 @@ export class ChatsWebChatRepository extends WebChatRepository {
               WHERE l2.message_id = m.id AND l2.session_id = s.id
                 AND l2.turn_id = ${turn.turnId} AND l2.role = 'prompt'
             )
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${romeAgentMessages} n
+          WHERE n.session_id = s.id AND n.role = 'trace' AND n.id <> t.id
+            AND (n.created_at > t.created_at OR (n.created_at = t.created_at AND n.rowid > t.rowid))
+        )
+    `)?.eligible === 1
+    );
+  }
+
+  /**
+   * Rechecked at dispatch: a turn a usage limit stopped continues in an
+   * unchanged guardian root chat, as after a restart, and also in a task chat,
+   * which runs unattended: there the turn may come from the Concierge or a
+   * scheduled run, and the guardian has not written in it since.
+   */
+  canContinueAfterUsageLimit(turn: InterruptedTurn): boolean {
+    if (this.canContinueAfterRestart(turn)) return true;
+    return (
+      this.db.get<{ eligible: number }>(sql`
+      SELECT 1 AS eligible
+      FROM ${romeSessions} s
+      JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform = 'webchat'
+      JOIN ${romeAgentMessages} t ON t.id = ${turn.messageId} AND t.session_id = s.id
+      WHERE s.id = ${turn.sessionId} AND s.type = 'channel' AND s.chat_platform = 'webchat'
+        AND (s.owner_key IS NULL OR s.owner_key = 'guardian')
+        AND s.parent_session_id IS NULL AND s.parent_turn_id IS NULL
+        AND s.archived_at IS NULL AND s.trigger_kind = ${TASK_CHAT_TRIGGER_KIND}
+        AND NOT EXISTS (
+          SELECT 1 FROM ${CHAT_MESSAGES} m
+          WHERE m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
+            AND m.sender_account_id = 'guardian' AND m.sender_agent IS NULL
+            AND m.said_at > t.created_at
         )
         AND NOT EXISTS (
           SELECT 1 FROM ${romeAgentMessages} n
@@ -725,11 +697,58 @@ export class ChatsWebChatRepository extends WebChatRepository {
       role,
       content: JSON.stringify(parts),
       ...(thread ? { chatThreadId: thread } : {}),
-      read: false,
       createdAt: new Date(Math.floor(at.getTime() / 1000) * 1000),
     };
     this.emitMessageInserted(message);
     return message;
+  }
+
+  /** As the base, with a chat's messages read from Chats, where its lines are said. */
+  override async followingChats(): Promise<
+    Array<{ id: string; largeModelSelection: string | null }>
+  > {
+    return this.db
+      .all<{ id: string; large_model_selection: string | null }>(sql`
+        SELECT s.id, s.large_model_selection FROM ${romeSessions} s
+        WHERE s.type = 'channel' AND s.chat_platform = 'webchat'
+          AND s.parent_session_id IS NULL
+          AND (s.large_model_selection IS NULL OR s.large_model_selection_by = 'auto')
+          AND (
+            EXISTS (SELECT 1 FROM ${CHAT_MESSAGES} m WHERE m.chat_id = s.chat_id)
+            OR EXISTS (SELECT 1 FROM ${romeAgentMessages} r WHERE r.session_id = s.id)
+          )
+      `)
+      .map((row) => ({ id: row.id, largeModelSelection: row.large_model_selection }));
+  }
+
+  /**
+   * A dashboard line said in a chat is rewritten there, and the chat's live
+   * view told. Any other message is the session's own, as in the base.
+   */
+  override async updateMessageContent(id: string, content: string): Promise<boolean> {
+    const chat = this.lines.chatHolding(WEBCHAT_PLATFORM, id);
+    if (!chat) return super.updateMessageContent(id, content);
+    assertWidgetAloneInContent(content);
+    this.lines.setParts(chat, id, JSON.stringify(partsOf(content)));
+    const session = this.db.get<{ id: string }>(sql`
+      SELECT id FROM ${romeSessions}
+      WHERE chat_id = ${chat.id} AND type = 'channel' AND chat_platform = 'webchat'
+        AND parent_session_id IS NULL
+      LIMIT 1
+    `);
+    if (!session) return true;
+    const [line] = this.selectLines([session.id], sql`WHERE id = ${id}`);
+    if (line) {
+      this.emitMessageUpdated({
+        id: line.id,
+        sessionId: session.id,
+        turnId: line.turnId,
+        role: line.role,
+        content: line.content,
+        createdAt: line.createdAt,
+      });
+    }
+    return true;
   }
 
   override async getMessages(sessionId: string) {
@@ -761,368 +780,159 @@ export class ChatsWebChatRepository extends WebChatRepository {
     return super.widgetMessage(id);
   }
 
-  /** The newest `options.limit` turn groups of a session, as
-   *  WebChatRepository pages them, over the lines where it stands too. */
+  /** The newest `options.limit` messages of a session, as WebChatRepository
+   *  pages them, over the lines where it stands too. */
   override async getMessagesPage(sessionId: string, options: MessagePageOptions) {
     const before = options.before;
     const limit = options.through
-      ? Math.max(options.limit, await this.groupsThrough(sessionId, before, options.through))
+      ? Math.max(options.limit, await this.messagesThrough(sessionId, before, options.through))
       : options.limit;
-    const groups = this.db.all<{ key: string; startedAt: number }>(sql`
-      SELECT key, startedAt FROM (
-        SELECT COALESCE(turn_id, id) AS key, MIN(created_at) AS startedAt
-        FROM ${sessionLines([sessionId])}
-        GROUP BY key
-      )
-      ${before ? sql`WHERE (startedAt, key) < (${before.startedAt}, ${before.key})` : sql``}
-      ORDER BY startedAt DESC, key DESC
+    const upTo = before ? sql`AND (created_at, seq) < (${before.at}, ${before.seq})` : sql``;
+    const found = this.db.all<{ at: number; seq: number; turn_id: string | null }>(sql`
+      SELECT created_at AS at, seq, turn_id
+      FROM ${sessionLines([sessionId])}
+      WHERE role != 'trace' ${upTo}
+      ORDER BY created_at DESC, seq DESC
       LIMIT ${limit + 1}
     `);
-    const pageGroups = groups.slice(0, limit);
-    if (pageGroups.length === 0) return { rows: [], nextCursor: null };
-    const keys = JSON.stringify(pageGroups.map((group) => group.key));
-    const rows = this.selectLines(
-      [sessionId],
-      sql`WHERE COALESCE(turn_id, id) IN (SELECT value FROM json_each(${keys}))`,
+    const page = found.slice(0, limit);
+    const oldest = page[page.length - 1];
+    if (!oldest) return { rows: [], nextCursor: null };
+    const turnIds = JSON.stringify([
+      ...new Set(page.flatMap((message) => (message.turn_id ? [message.turn_id] : []))),
+    ]);
+    // The page's messages are every one from the oldest up to the cursor, and
+    // its turns' traces come along, however old, in the order they were said.
+    const rows = pageStartingWithAMessage(
+      this.selectLines(
+        [sessionId],
+        sql`WHERE (role != 'trace'
+          AND (created_at, seq) >= (${oldest.at}, ${oldest.seq}) ${upTo})
+        OR (role = 'trace' AND turn_id IN (SELECT value FROM json_each(${turnIds})))`,
+      ),
     );
-    const oldest = pageGroups[pageGroups.length - 1];
     return {
       rows,
       nextCursor:
-        groups.length > limit && oldest
-          ? ({ startedAt: oldest.startedAt, key: oldest.key } satisfies MessagePageCursor)
+        found.length > limit
+          ? ({ at: oldest.at, seq: oldest.seq } satisfies MessagePageCursor)
           : null,
     };
   }
 
-  protected override async groupsThrough(
+  /** The chain `messageId` is in, around it or before or after a message of the chain.
+   *  The chain is the lines with its root, in the order the main paging says
+   *  them, so a cursor is a position and a same-second message is never lost. */
+  override async getThreadPage(
+    sessionId: string,
+    messageId: string,
+    { limit, before, after }: ThreadPageOptions,
+  ): Promise<ThreadPageResult> {
+    const [anchor] = this.chainMessages(sessionId, sql`m.key = ${messageId}`, "ASC", 1);
+    if (!anchor) return { error: "message_not_found" };
+    let cursor = anchor;
+    const cursorKey = before ?? after;
+    if (cursorKey !== undefined) {
+      const [found] = this.chainMessages(sessionId, sql`m.key = ${cursorKey}`, "ASC", 1);
+      if (!found) return { error: "message_not_found" };
+      if (found.root !== anchor.root) return { error: "not_in_thread" };
+      cursor = found;
+    }
+    // One more than asked for tells whether there is more on that side.
+    const side = (older: boolean) =>
+      this.chainMessages(
+        sessionId,
+        older
+          ? sql`(m.said_at, m.id) < (${cursor.at}, ${cursor.id})`
+          : sql`(m.said_at, m.id) > (${cursor.at}, ${cursor.id})`,
+        older ? "DESC" : "ASC",
+        limit + 1,
+        anchor.root,
+      );
+    const older = after === undefined ? side(true) : [];
+    const newer = before === undefined ? side(false) : [];
+    const messages = [
+      ...older.slice(0, limit).reverse(),
+      ...(cursorKey === undefined ? [anchor] : []),
+      ...newer.slice(0, limit),
+    ];
+    const hasOlder = after !== undefined || older.length > limit;
+    const hasNewer = before !== undefined || newer.length > limit;
+    if (messages.length === 0) return { rows: [], hasOlder, hasNewer };
+    const keys = JSON.stringify(messages.map((message) => message.key));
+    const turns = JSON.stringify([
+      ...new Set(messages.flatMap((message) => (message.turn_id ? [message.turn_id] : []))),
+    ]);
+    // As the main paging does: the messages, and their turns' traces wherever they stand.
+    const rows = pageStartingWithAMessage(
+      this.selectLines(
+        [sessionId],
+        sql`WHERE (role != 'trace' AND id IN (SELECT value FROM json_each(${keys})))
+        OR (role = 'trace' AND turn_id IN (SELECT value FROM json_each(${turns})))`,
+      ),
+    );
+    return { rows, hasOlder, hasNewer };
+  }
+
+  /** The session's own chat messages that `where` (over `m`) picks, `limit` of
+   *  them in `order`, of the chain with `root` when it is given. A session sees
+   *  the place from when it started there, as {@link sessionLines} says, and one
+   *  in no chat sees none. */
+  private chainMessages(
+    sessionId: string,
+    where: SQL,
+    order: "ASC" | "DESC",
+    limit: number,
+    root?: number,
+  ) {
+    // The chain's messages come first, by the root index and the root's own
+    // row, so a short chain in a long chat is read without the rest of it.
+    const sees = sql`m.chat_id = s.chat_id AND m.thread_id IS s.thread_id AND m.said_at >= s.created_at`;
+    const from =
+      root === undefined
+        ? sql`rome_sessions s JOIN ${CHAT_MESSAGES} m ON ${sees}`
+        : sql`(
+            SELECT id FROM chat_messages WHERE root_message_id = ${root}
+              AND chat_id = (SELECT chat_id FROM rome_sessions WHERE id = ${sessionId})
+            UNION ALL SELECT ${root}
+          ) chain
+          CROSS JOIN ${CHAT_MESSAGES} m ON m.id = chain.id
+          JOIN rome_sessions s ON ${sees}`;
+    return this.db.all<{
+      key: string;
+      id: number;
+      at: number;
+      root: number;
+      turn_id: string | null;
+    }>(sql`
+      SELECT m.key, m.id, m.said_at AS at, COALESCE(m.root_message_id, m.id) AS root, l.turn_id
+      FROM ${from}
+      LEFT JOIN agent_turn_messages l ON l.message_id = m.id AND l.session_id = s.id
+        AND l.role IN ('prompt', 'answer')
+      WHERE s.id = ${sessionId} AND ${where}
+      ORDER BY m.said_at ${sql.raw(order)}, m.id ${sql.raw(order)}
+      LIMIT ${limit}
+    `);
+  }
+
+  protected override async messagesThrough(
     sessionId: string,
     before: MessagePageCursor | null | undefined,
     through: string,
   ): Promise<number> {
     const [row] = this.db.all<{ n: number }>(sql`
-      WITH g AS (
-        SELECT COALESCE(turn_id, id) AS key, MIN(created_at) AS startedAt
-        FROM ${sessionLines([sessionId])}
-        GROUP BY key
-      ),
-      t AS (
-        SELECT g.key, g.startedAt FROM g
-        WHERE g.key = (
-          SELECT COALESCE(turn_id, id) FROM ${sessionLines([sessionId])} WHERE id = ${through}
-        )
+      WITH l AS (
+        SELECT id, role, created_at, seq FROM ${sessionLines([sessionId])}
       )
-      SELECT count(*) AS n FROM g, t
-      WHERE (g.startedAt, g.key) >= (t.startedAt, t.key)
-      ${before ? sql`AND (g.startedAt, g.key) < (${before.startedAt}, ${before.key})` : sql``}
-    `);
-    const n = row?.n ?? 0;
-    return n === 0 ? 0 : n + THROUGH_CONTEXT_GROUPS;
-  }
-
-  /**
-   * A page of the session's chat by its main-line messages, newest first by
-   * (`said_at`, record order), as the transcript draws them: what the
-   * session has seen since it started, in its place. A main-line message is
-   * one that replies to none (`root_message_id` null or its own id), so a
-   * reply never counts toward `limit`. Each carries a summary of the thread it
-   * roots, with its newest reply, so a reply never comes without its root.
-   * The newest page, the one
-   * with no `before`, also names the threads with unread replies whose root
-   * is on none of it. The trace rows of the turns on the page come with it.
-   */
-  override async getConciergePage(
-    sessionId: string,
-    options: ConciergePageOptions,
-  ): Promise<ConciergePage> {
-    const { before } = options;
-    const limit = options.through
-      ? Math.max(options.limit, await this.mainLineThrough(sessionId, before, options.through))
-      : options.limit;
-    const found = this.db.all<MainLineKey>(sql`
-      SELECT m.id AS id, m.key AS key, m.said_at AS said_at
-      ${this.sessionPlace(sessionId)}
-        AND ${MAIN_LINE}
-        ${
-          before
-            ? sql`AND (m.said_at, m.id) < (${before.saidAt},
-                COALESCE((SELECT b.id FROM chat_messages b
-                  WHERE b.chat_id = s.chat_id AND b.key = ${before.key}), 0))`
-            : sql``
-        }
-      ORDER BY m.said_at DESC, m.id DESC
-      LIMIT ${limit + 1}
-    `);
-    const page = found.slice(0, limit);
-    const oldest = page[page.length - 1];
-    const nextCursor: ConciergePageCursor | null =
-      found.length > limit && oldest ? { saidAt: oldest.said_at, key: oldest.key } : null;
-    const mainLine = this.threadsOf(sessionId, page);
-    const outside = before ? [] : this.threadsWaiting(sessionId, new Set(page.map((m) => m.key)));
-    return { mainLine, outside, traces: this.tracesOf(sessionId, mainLine, outside), nextCursor };
-  }
-
-  /** The chat thread of the message keyed `key`, any message of it, as a page of its root alone, with every reply: empty when the chat holds none. */
-  override async getConciergeThread(sessionId: string, key: string): Promise<ConciergePage> {
-    const root = this.db.all<MainLineKey>(sql`
-      SELECT r.id AS id, r.key AS key, r.said_at AS said_at FROM chat_messages r
-      WHERE r.id = (
-        SELECT COALESCE(m.root_message_id, m.id)
-        ${this.sessionPlace(sessionId)}
-          AND m.key = ${key}
-      )
-    `);
-    const mainLine = this.threadsOf(sessionId, root, true);
-    return {
-      mainLine,
-      outside: [],
-      traces: this.tracesOf(sessionId, mainLine, []),
-      nextCursor: null,
-    };
-  }
-
-  /** The session's place in its chat, to read `m`, a message it has seen: the
-   *  scoping {@link sessionLines} gives its lines. */
-  private sessionPlace(sessionId: string): SQL {
-    return sql`FROM rome_sessions s
-      JOIN chat_messages m ON m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
-        AND m.said_at >= s.created_at
-      WHERE s.id = ${sessionId}`;
-  }
-
-  /**
-   * The session's place, to read `m`, a reply it has seen: only those of the
-   * threads rooted at `roots`, or of every thread. Read by the root index:
-   * left to guess, the planner walks every message of the place since the
-   * session started to find the few that reply.
-   */
-  private repliesPlace(sessionId: string, roots?: readonly number[]): SQL {
-    return sql`FROM rome_sessions s
-      ${roots ? sql`CROSS JOIN json_each(${JSON.stringify(roots)}) j` : sql``}
-      CROSS JOIN chat_messages m INDEXED BY idx_chat_messages_root
-      WHERE s.id = ${sessionId} AND m.chat_id = s.chat_id
-        AND m.thread_id IS s.thread_id AND m.said_at >= s.created_at
-        AND ${roots ? sql`m.root_message_id = j.value` : sql`m.root_message_id IS NOT NULL`}
-        AND m.root_message_id != m.id`;
-  }
-
-  /**
-   * How many main-line messages a page from `before` must hold to reach the
-   * root of the thread of message `through`, with
-   * {@link THROUGH_CONTEXT_MESSAGES} older ones. Zero when the chat does not
-   * hold that message, or its root is not older than `before`.
-   */
-  private async mainLineThrough(
-    sessionId: string,
-    before: ConciergePageCursor | null | undefined,
-    through: string,
-  ): Promise<number> {
-    const [row] = this.db.all<{ n: number }>(sql`
-      SELECT count(*) AS n
-      ${this.sessionPlace(sessionId)}
-        AND ${MAIN_LINE}
-        AND (m.said_at, m.id) >= (
-          SELECT r.said_at, r.id FROM chat_messages t
-          JOIN chat_messages r ON r.id = COALESCE(t.root_message_id, t.id)
-          WHERE t.chat_id = s.chat_id AND t.key = ${through}
-        )
-        ${
-          before
-            ? sql`AND (m.said_at, m.id) < (${before.saidAt},
-                COALESCE((SELECT b.id FROM chat_messages b
-                  WHERE b.chat_id = s.chat_id AND b.key = ${before.key}), 0))`
-            : sql``
-        }
+      SELECT count(*) AS n FROM l, (
+        SELECT created_at, seq FROM l WHERE id = ${through} AND role != 'trace'
+      ) t
+      WHERE l.role != 'trace'
+        AND (l.created_at, l.seq) >= (t.created_at, t.seq)
+        ${before ? sql`AND (l.created_at, l.seq) < (${before.at}, ${before.seq})` : sql``}
     `);
     const n = row?.n ?? 0;
     return n === 0 ? 0 : n + THROUGH_CONTEXT_MESSAGES;
-  }
-
-  /**
-   * The main-line messages `roots` with a summary of the thread each roots,
-   * read over {@link sessionLines}: how many replies the stack counts, how
-   * many of them are unread, and the newest of them, by {@link COUNTED_REPLY}
-   * and {@link UNREAD_REPLY}. With `whole`, each also has every reply of its
-   * thread, in the order they were said; a thread none of whose replies
-   * counts then has the newest reply it has as its latest.
-   */
-  private threadsOf(
-    sessionId: string,
-    roots: readonly MainLineKey[],
-    whole = false,
-  ): ConciergeMainLine[] {
-    if (roots.length === 0) return [];
-    const ids = roots.map((root) => root.id);
-    // One pass over the replies of the roots, by the root index: a window
-    // counts each root's replies and picks its newest.
-    const summaries = new Map(
-      this.db
-        .all<{ root_id: number; key: string; n: number; unread: number }>(sql`
-          SELECT root_id, key, n, unread FROM (
-            SELECT m.root_message_id AS root_id, m.key AS key,
-              row_number() OVER (
-                PARTITION BY m.root_message_id ORDER BY m.said_at DESC, m.id DESC
-              ) AS rn,
-              count(*) OVER (PARTITION BY m.root_message_id) AS n,
-              sum(${UNREAD_REPLY}) OVER (PARTITION BY m.root_message_id) AS unread
-            ${this.repliesPlace(sessionId, ids)}
-              AND ${COUNTED_REPLY}
-          ) WHERE rn = 1
-        `)
-        .map((row) => [row.root_id, row]),
-    );
-    const replyKeys = whole
-      ? this.db
-          .all<{ key: string }>(sql`SELECT m.key AS key ${this.repliesPlace(sessionId, ids)}`)
-          .map((reply) => reply.key)
-      : [];
-    const rows = this.linesByKey(sessionId, [
-      ...roots.map((root) => root.key),
-      ...[...summaries.values()].map((summary) => summary.key),
-      ...replyKeys,
-    ]);
-    const lines = new Map(rows.map((row) => [row.id, row]));
-    const rootKeys = new Set(roots.map((root) => root.key));
-    return rows
-      .filter((row) => row.chat_thread_id === row.id && rootKeys.has(row.id))
-      .map((row): ConciergeMainLine => {
-        const rootId = roots.find((root) => root.key === row.id)?.id;
-        const summary = rootId === undefined ? undefined : summaries.get(rootId);
-        const replies = whole
-          ? rows.filter((r) => r.chat_thread_id === row.id && r.id !== row.id)
-          : [];
-        const latest = summary ? lines.get(summary.key) : replies.at(-1);
-        return {
-          message: storedLine(row),
-          thread: latest
-            ? {
-                replyCount: summary?.n ?? 0,
-                unreadCount: summary?.unread ?? 0,
-                latestReply: storedLine(latest),
-                ...(whole ? { replies: replies.map(storedLine) } : {}),
-              }
-            : null,
-        };
-      });
-  }
-
-  /**
-   * The threads with a reply the owner has not seen whose root is not among
-   * `onPage`, the keys of the page's main-line messages, with each one's
-   * newest unread reply, oldest waiting first. Found by the unread marks, not
-   * by walking the transcript.
-   */
-  private threadsWaiting(sessionId: string, onPage: ReadonlySet<string>): ConciergeOutside[] {
-    const unread = this.db.all<{
-      key: string;
-      said_at: number;
-      id: number;
-      root_id: number;
-      root: string;
-    }>(
-      sql`
-      SELECT m.key AS key, m.said_at AS said_at, m.id AS id,
-        m.root_message_id AS root_id,
-        (SELECT r.key FROM chat_messages r WHERE r.id = m.root_message_id) AS root
-      ${this.repliesPlace(sessionId)}
-        AND ${UNREAD_REPLY}
-    `,
-    );
-    const waiting = new Map<
-      number,
-      { root: string; unread: number; latest: (typeof unread)[number] }
-    >();
-    for (const reply of unread) {
-      if (onPage.has(reply.root)) continue;
-      const seen = waiting.get(reply.root_id);
-      const newer =
-        !seen ||
-        reply.said_at > seen.latest.said_at ||
-        (reply.said_at === seen.latest.said_at && reply.id > seen.latest.id);
-      waiting.set(reply.root_id, {
-        root: reply.root,
-        unread: (seen?.unread ?? 0) + 1,
-        latest: newer ? reply : (seen?.latest ?? reply),
-      });
-    }
-    if (waiting.size === 0) return [];
-    const counted = new Map(
-      this.db
-        .all<{ root_id: number; n: number }>(sql`
-          SELECT m.root_message_id AS root_id, count(*) AS n
-          ${this.repliesPlace(sessionId, [...waiting.keys()])}
-            AND ${COUNTED_REPLY}
-          GROUP BY m.root_message_id
-        `)
-        .map((row) => [row.root_id, row.n]),
-    );
-    const latest = new Map(
-      this.linesByKey(
-        sessionId,
-        [...waiting.values()].map((entry) => entry.latest.key),
-      ).map((row) => [row.id, row]),
-    );
-    return [...waiting.entries()]
-      .flatMap(([rootId, entry]): (ConciergeOutside & { at: number; order: number })[] => {
-        const row = latest.get(entry.latest.key);
-        return row
-          ? [
-              {
-                root: entry.root,
-                replyCount: counted.get(rootId) ?? entry.unread,
-                unreadCount: entry.unread,
-                latestUnread: storedLine(row),
-                at: entry.latest.said_at,
-                order: entry.latest.id,
-              },
-            ]
-          : [];
-      })
-      .sort((a, b) => a.at - b.at || a.order - b.order)
-      .map(({ at: _at, order: _order, ...outside }) => outside);
-  }
-
-  /**
-   * The trace rows of the turns of the lines a page returns, as
-   * {@link sessionLines} reads them, in the order they were said. A turn's
-   * trace is where a client reads its source, its model switch and whether it
-   * failed. Found by turn, not by walking the session's traces.
-   */
-  private tracesOf(
-    sessionId: string,
-    mainLine: readonly ConciergeMainLine[],
-    outside: readonly ConciergeOutside[],
-  ): TranscriptLine[] {
-    const turns = new Set(
-      [
-        ...mainLine.flatMap(({ message, thread }) => [
-          message,
-          ...(thread ? (thread.replies ?? [thread.latestReply]) : []),
-        ]),
-        ...outside.map((entry) => entry.latestUnread),
-      ].flatMap((line) => line.turnId ?? []),
-    );
-    if (turns.size === 0) return [];
-    return this.db
-      .all<LineRow>(sql`
-        SELECT ${OWN_LINE_COLUMNS}
-        FROM rome_sessions s
-        CROSS JOIN json_each(${JSON.stringify([...turns])}) j
-        CROSS JOIN rome_agent_messages r
-        WHERE s.id = ${sessionId} AND r.session_id = s.id AND r.role = 'trace' AND r.turn_id = j.value
-        ORDER BY r.created_at, r.rowid
-      `)
-      .map(storedLine);
-  }
-
-  /** The transcript lines keyed `keys`, in the order they were said. */
-  private linesByKey(sessionId: string, keys: readonly string[]): LineRow[] {
-    return this.db.all<LineRow>(sql`
-      SELECT * FROM ${sessionLines([sessionId])}
-      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(keys)}))
-        AND role IN ('user', 'assistant')
-      ORDER BY created_at, seq
-    `);
   }
 
   override async getMessagesBatch(sessionIds: string[]) {
@@ -1147,9 +957,15 @@ export class ChatsWebChatRepository extends WebChatRepository {
     );
   }
 
-  override async getUserMessageSources(sessionId: string): Promise<Map<string, string>> {
+  override async getUserMessageSources(
+    sessionId: string,
+    ids?: readonly string[],
+  ): Promise<Map<string, string>> {
+    const among = ids
+      ? sql`AND id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
+      : sql``;
     const rows = this.db.all<LineRow>(
-      sql`SELECT * FROM ${sessionLines([sessionId])} WHERE role = 'user'`,
+      sql`SELECT * FROM ${sessionLines([sessionId])} WHERE role = 'user' ${among}`,
     );
     return new Map(
       rows.flatMap((row) =>
@@ -1158,15 +974,46 @@ export class ChatsWebChatRepository extends WebChatRepository {
     );
   }
 
-  override async getUserMessageActors(sessionId: string): Promise<Map<string, SessionActor>> {
+  override async getUserMessageActors(
+    sessionId: string,
+    ids?: readonly string[],
+  ): Promise<Map<string, SessionActor>> {
+    const among = ids
+      ? sql`AND id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
+      : sql``;
     const rows = this.db.all<LineRow>(sql`
-      SELECT * FROM ${sessionLines([sessionId])} WHERE role = 'user'
+      SELECT * FROM ${sessionLines([sessionId])} WHERE role = 'user' ${among}
     `);
     return new Map(
       rows.flatMap((row) => {
         const actor = actorOf(row.sender_id, row.sender_name);
         return actor ? [[row.id, actor] as const] : [];
       }),
+    );
+  }
+
+  override async getMessageAccounts(
+    sessionId: string,
+    ids?: readonly string[],
+  ): Promise<Map<string, Account>> {
+    const among = ids
+      ? sql`AND m.key IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
+      : sql``;
+    // Said in the chat by an account of a person, not by an agent or by the
+    // account the session answers as.
+    const rows = this.db.all<{ id: string; account_id: string; platform: string }>(sql`
+      SELECT m.key AS id, m.sender_account_id AS account_id, c.platform
+      FROM rome_sessions s
+      JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform != ${WEBCHAT_PLATFORM}
+      JOIN ${CHAT_MESSAGES} m ON m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
+        AND m.said_at >= s.created_at
+      WHERE s.id = ${sessionId} AND m.sender_agent IS NULL
+        AND m.sender_account_id IS NOT NULL AND m.sender_account_id IS NOT s.account_id
+        AND m.sender_account_id NOT GLOB 'automated::*'
+        ${among}
+    `);
+    return new Map(
+      rows.map((row) => [row.id, { platform: row.platform, id: row.account_id }] as const),
     );
   }
 
@@ -1209,8 +1056,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
         FROM ${sessionLines(sessions)} l JOIN rome_sessions s ON s.id = l.session_id
         WHERE l.created_at >= ${Math.floor(since.getTime() / 1000)}
           AND l.role IN ('user', 'assistant')
-        ORDER BY MIN(l.created_at) OVER (PARTITION BY l.session_id, COALESCE(l.turn_id, l.id)),
-          l.session_id, COALESCE(l.turn_id, l.id), l.created_at, l.line_order, l.seq
+        ORDER BY l.created_at, l.session_id, l.seq, l.line_order
       `)
       .map((row) => ({
         ...storedLine(row),
@@ -1234,7 +1080,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       .all<LineRow>(sql`
         SELECT * FROM ${sessionLines([sessionId])}
         WHERE turn_id = ${turnId} AND role IN ('user', 'assistant')
-        ORDER BY created_at, line_order, seq
+        ORDER BY created_at, seq, line_order
       `)
       .map((row) => ({
         id: row.id,
@@ -1386,7 +1232,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
         body: { text: partsText(parts) },
         parts,
         ...(replyTo === undefined ? {} : { replyTo }),
-        read: role === "user",
         at,
       });
       const id = recorded?.id ?? this.lines.idOf(standing.place.chat, key);
@@ -1398,48 +1243,13 @@ export class ChatsWebChatRepository extends WebChatRepository {
     });
   }
 
-  override async taskChatPartMessages(
-    sessionId: string,
-    since?: Date,
-  ): Promise<Array<{ id: string; content: string; createdAt: Date }>> {
-    const from = since ? sql` AND p.created_at >= ${Math.floor(since.getTime() / 1000)}` : sql``;
-    // A turn starts where its first line does, its prompt or trace included:
-    // the start is read over all of them, before the filter keeps the cards,
-    // so two turns whose cards share a second keep the transcript's order.
+  private selectLines(sessionIds: readonly string[], where: SQL = sql``): TranscriptLine[] {
+    // In the order the lines were said, whichever turn they belong to.
     return this.db
       .all<LineRow>(sql`
-        WITH lines AS ${sessionLines([sessionId])}
-        SELECT p.* FROM lines p
-        WHERE p.role = 'assistant' AND p.content LIKE '%"task_chat"%'${from}
-        ORDER BY (
-            SELECT MIN(l.created_at) FROM lines l
-            WHERE COALESCE(l.turn_id, l.id) = COALESCE(p.turn_id, p.id)
-          ),
-          p.turn_id, p.created_at, p.line_order, p.seq
-      `)
-      .map(storedLine)
-      .map(({ id, content, createdAt }) => ({ id, content, createdAt }));
-  }
-
-  private selectLines(
-    sessionIds: readonly string[],
-    where: SQL = sql``,
-    chatThread?: string,
-  ): TranscriptLine[] {
-    // Partitioning by turn keeps a turn's user, assistant and trace lines
-    // contiguous even when a later turn's prompt was said before an earlier
-    // turn's reply. A chat thread reads in the order its lines were said.
-    const order =
-      chatThread === undefined
-        ? sql`ORDER BY session_id,
-          MIN(created_at) OVER (PARTITION BY session_id, COALESCE(turn_id, id)),
-          turn_id, created_at, line_order, seq`
-        : sql`ORDER BY created_at, seq`;
-    return this.db
-      .all<LineRow>(sql`
-        SELECT * FROM ${sessionLines(sessionIds, chatThread)}
+        SELECT * FROM ${sessionLines(sessionIds)}
         ${where}
-        ${order}
+        ORDER BY session_id, created_at, seq, line_order
       `)
       .map(storedLine);
   }
@@ -1460,13 +1270,6 @@ function dashboardSender(actor: SessionActor | undefined): SaidBy {
     };
   }
   return { account: { platform: WEBCHAT_PLATFORM, id: "guardian" } };
-}
-
-/** Whether `saidBy` is the chat's owner: the guardian, or a visitor on the
- *  dashboard. What the owner says is read the moment it is recorded. */
-function saidByOwner(saidBy: SaidBy): boolean {
-  const id = saidBy.account.id;
-  return id === "guardian" || id.startsWith("visitor:");
 }
 
 /** The agent's dashboard account where `standing` is, as the sender of its
@@ -1505,24 +1308,6 @@ function partsOf(content: string): MessagePart[] {
   return [{ type: "text", content }];
 }
 
-/** A main-line message found by its place, before its lines are read. */
-interface MainLineKey {
-  id: number;
-  key: string;
-  said_at: number;
-}
-
-/**
- * What a reply the reader's stack counts is, on `m`: not said by an
- * automation. An unread one is also from Rome and not yet seen by the owner.
- * One definition for every count a Concierge page gives.
- */
-const COUNTED_REPLY = sql`(COALESCE(m.sender_account_id, '') NOT GLOB 'automated::*')`;
-const UNREAD_REPLY = sql`(m.read_at IS NULL AND m.sender_agent IS NOT NULL)`;
-
-/** A message that replies to none: its own root. */
-const MAIN_LINE = sql`(m.root_message_id IS NULL OR m.root_message_id = m.id)`;
-
 interface LineRow {
   id: string;
   session_id: string;
@@ -1539,8 +1324,6 @@ interface LineRow {
   source_id: string | null;
   chat_thread_id: string | null;
   reaction: string | null;
-  /** 0 or 1: whether the chat's owner has seen the line. */
-  is_read: number;
   line_order: number;
   seq: number;
 }
@@ -1559,26 +1342,9 @@ function storedLine(row: LineRow): TranscriptLine {
     content: row.content,
     chatThreadId: row.chat_thread_id,
     ...(row.reaction === null ? {} : { reaction: row.reaction }),
-    read: row.is_read === 1,
     createdAt: new Date(row.created_at * 1000),
   };
 }
-
-/**
- * The columns of a session's own row, `r` in `rome_agent_messages`, as a line
- * of {@link sessionLines}, read beside its session `s`.
- */
-const OWN_LINE_COLUMNS = sql.raw(`r.id, r.session_id, r.turn_id, r.input_state, r.role,
-      CASE WHEN r.role = 'trace' THEN '[]' ELSE r.content END AS content,
-      r.created_at,
-      CASE json_extract(r.actor, '$.kind') WHEN 'guardian' THEN 'guardian'
-        WHEN 'visitor' THEN 'visitor:' || json_extract(r.actor, '$.accountId') END AS sender_id,
-      json_extract(r.actor, '$.email') AS sender_name, r.sender_id AS turn_sender_id, r.sender_id AS source_id,
-      NULL AS chat_thread_id, NULL AS reaction, 1 AS is_read,
-      -- A session in no chat keeps its rows in the order they were written;
-      -- beside a chat's lines, a trace goes after its turn's first prompt.
-      CASE WHEN s.chat_id IS NULL THEN 0 ELSE 1 END AS line_order,
-      r.rowid AS seq`);
 
 /**
  * The transcript lines of `sessionIds`, as one table: what was said where
@@ -1588,11 +1354,11 @@ const OWN_LINE_COLUMNS = sql.raw(`r.id, r.session_id, r.turn_id, r.input_state, 
  * group is one (#1670), and a dashboard notice is not a line (#1672). A line is the session's prompt or answer by its turn link; a line
  * with none, or only caught up on, is its agent's when its account said it,
  * the guardian's on the dashboard, and a notification elsewhere.
- * Lines keep the order they were said in; within one second, `line_order`
- * puts a turn's first prompt before its trace, and the trace before the
- * turn's other lines.
+ * Lines keep the order they were said in, by `created_at`, then `seq`, whichever
+ * turn they belong to. A trace has no say of its own: its `seq` is its turn's
+ * first prompt's, and `line_order` puts it after that prompt.
  */
-export function sessionLines(sessionIds: readonly string[], chatThread?: string) {
+export function sessionLines(sessionIds: readonly string[]) {
   const ids = JSON.stringify(sessionIds);
   return sql`(
     SELECT m.key AS id, s.id AS session_id,
@@ -1609,41 +1375,39 @@ export function sessionLines(sessionIds: readonly string[], chatThread?: string)
       COALESCE((SELECT r.key FROM chat_messages r WHERE r.id = m.root_message_id), m.key)
         AS chat_thread_id,
       m.reaction AS reaction,
-      m.read_at IS NOT NULL AS is_read,
-      -- A turn's first prompt goes before its trace in the same second; every
-      -- other line goes after it, in the order it was said, as a steered
-      -- input after the card it answers.
-      CASE WHEN l.role = 'prompt' AND l.turn_id IS NOT NULL AND m.id = (
-          SELECT min(f.message_id) FROM agent_turn_messages f
-          WHERE f.session_id = s.id AND f.turn_id = l.turn_id AND f.role = 'prompt'
-        ) THEN 0 ELSE 2 END AS line_order,
+      0 AS line_order,
       m.seq AS seq
     FROM rome_sessions s
     JOIN ${CHATS} c ON c.id = s.chat_id
     JOIN ${CHAT_MESSAGES} m ON m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       -- A session sees the place from when it started there.
       AND m.said_at >= s.created_at
-      ${
-        // The thread of the message keyed `chatThread`, any message of it: its
-        // root and every message that replies down to it.
-        chatThread === undefined
-          ? sql``
-          : sql`AND COALESCE(m.root_message_id, m.id) = (
-              SELECT COALESCE(t.root_message_id, t.id) FROM chat_messages t
-              WHERE t.chat_id = s.chat_id AND t.key = ${chatThread}
-            )`
-      }
     -- Only a prompt or answer link says whose turn a line is: one caught up
     -- on is read by who said it.
     LEFT JOIN agent_turn_messages l ON l.message_id = m.id AND l.session_id = s.id
       AND l.role IN ('prompt', 'answer')
     WHERE s.id IN (SELECT value FROM json_each(${ids}))
     UNION ALL
-    SELECT ${OWN_LINE_COLUMNS}
+    -- The plus on r.role keeps a filter on role off the role index, which
+    -- would read that role's rows of every session instead of these sessions' own.
+    SELECT r.id, r.session_id, r.turn_id, r.input_state, +r.role,
+      CASE WHEN r.role = 'trace' THEN '[]' ELSE r.content END AS content,
+      r.created_at,
+      CASE json_extract(r.actor, '$.kind') WHEN 'guardian' THEN 'guardian'
+        WHEN 'visitor' THEN 'visitor:' || json_extract(r.actor, '$.accountId') END AS sender_id,
+      json_extract(r.actor, '$.email') AS sender_name, r.sender_id AS turn_sender_id, r.sender_id AS source_id,
+      NULL AS chat_thread_id, NULL AS reaction,
+      -- A session in no chat keeps its rows in the order they were written.
+      -- Beside a chat's lines, a trace stands where its turn's first prompt
+      -- does, and after it when both were said in the same second.
+      CASE WHEN s.chat_id IS NULL THEN 0 ELSE 1 END AS line_order,
+      CASE WHEN s.chat_id IS NULL THEN r.rowid ELSE COALESCE((
+        SELECT min(f.message_id) FROM agent_turn_messages f
+        WHERE f.session_id = r.session_id AND f.turn_id = r.turn_id AND f.role = 'prompt'
+      ), r.rowid) END AS seq
     FROM rome_agent_messages r JOIN rome_sessions s ON s.id = r.session_id
     WHERE r.session_id IN (SELECT value FROM json_each(${ids}))
       AND (s.chat_id IS NULL OR r.role = 'trace')
-      ${chatThread === undefined ? sql`` : sql`AND 0`}
   )`;
 }
 

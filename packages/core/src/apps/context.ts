@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { actionExecutionContext } from "./actions/context.js";
 import {
+  type Access,
   type ActionDispatchReceipt,
   ActionInvocationError,
   ActionInvocationEventOverflowError,
@@ -28,6 +29,7 @@ import type { ResolvedApp } from "./state.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import type { RomeAppViewer } from "../access/visitor-session.js";
 import type { AppFavorRequests } from "./app-favors-port.js";
+import { appAccess } from "./app-access-port.js";
 import { DeniedAppConnections, type AppConnectionsContextFactory } from "./app-connections-port.js";
 
 export interface AppDbContext {
@@ -45,6 +47,7 @@ export interface RomeAppContext {
   repositories: AppRuntimeRepositories;
   favors: AppFavorCapability;
   connections: AppConnectionsCapability;
+  access: Access;
   runAction(
     name: string,
     args: Record<string, unknown>,
@@ -71,11 +74,15 @@ export interface RomeAppRuntimeServices {
   repositories: AppRuntimeRepositories;
   favorService?: AppFavorRequests;
   appConnections?: AppConnectionsContextFactory;
+  /** The `repositories` and `agentRunner` that app `appId` gets, in place of
+   *  the shared ones. The host gives them so it can count that app's uses of
+   *  deprecated app SDK symbols. Without it, every app gets the shared ones. */
+  forApp?(appId: string): Pick<RomeAppRuntimeServices, "repositories" | "agentRunner">;
   /** What this context's out-of-execution `runAction` does when every action
    * worker is busy (see ActionRunContext.whenWorkersBusy). Defaults to
    * `"fail"`. Set `"queue"` only for a context built for one caller that no
    * action worker waits on. App code can run on behalf of a waiting worker,
-   * such as turn middleware during a `summon`-driven turn, so a shared app
+   * such as turn middleware during a `system:summon`-driven turn, so a shared app
    * context must stay fail-fast. */
   whenWorkersBusy?: "fail" | "queue";
 }
@@ -319,7 +326,7 @@ export function createRomeAppContext(
     controller: undefined,
     db: createAppDbContext(app, services.db),
     log,
-    repositories: services.repositories,
+    repositories: (services.forApp?.(app.appId) ?? services).repositories,
     favors: {
       async requestAction(input) {
         const requestContext = appApiRequestContext.getStore();
@@ -353,6 +360,7 @@ export function createRomeAppContext(
       },
     },
     connections: services.appConnections?.forApp(app.appId) ?? new DeniedAppConnections(),
+    access: appAccess(services.db),
     // Nested calls preserve the Promise<ActionResult> port; detached
     // calls return only main's acceptance receipt for a new root execution.
     runAction,

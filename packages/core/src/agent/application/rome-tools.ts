@@ -24,7 +24,7 @@ export interface RomeToolsOptions {
   /** The turns the tools serve. */
   turn: TurnFacts;
   actions: AgentActions;
-  skills: Pick<SkillCatalog, "list">;
+  skills: Pick<SkillCatalog, "list" | "find">;
   subagents: Subagents;
   widgetsShow: boolean;
   log: AgentLog;
@@ -36,8 +36,20 @@ export interface RomeToolsOptions {
   repliesTo?: boolean;
 }
 
-function toDefinition({ name, description, inputSchema, endsTurn }: RomeTool): RomeToolDefinition {
-  return { name, description, inputSchema, ...(endsTurn !== undefined ? { endsTurn } : {}) };
+function toDefinition({
+  name,
+  description,
+  inputSchema,
+  endsTurn,
+  formerNames,
+}: RomeTool): RomeToolDefinition {
+  return {
+    name,
+    description,
+    inputSchema,
+    ...(endsTurn !== undefined ? { endsTurn } : {}),
+    ...(formerNames ? { formerNames } : {}),
+  };
 }
 
 export function createRomeTools(options: RomeToolsOptions): RomeTools {

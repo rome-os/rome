@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
+import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import type { TelegramAdapter } from "../../../connections/kinds/telegram/telegram.js";
 import { comparable, loadCapture } from "./capture.js";
@@ -102,7 +103,7 @@ describe("TelegramAdapter.send against the peer", () => {
 
   async function receive(text: string): Promise<ChannelMessage> {
     const heard = deferred<ChannelMessage>();
-    adapter.onInbound(async (message) => heard.resolve(message));
+    adapter.onInbound(async (message) => heard.resolve(channelMessageOf(message, "telegram")));
     peer.emitMessage(text);
     return heard.promise;
   }
@@ -160,10 +161,10 @@ describe("TelegramAdapter.send against the peer", () => {
     ).rejects.toThrow("message to be replied not found");
   });
 
-  it("fails a text over Telegram's 4096-character limit instead of splitting it", async () => {
-    await expect(adapter.send(chat, { text: "a".repeat(4097) })).rejects.toThrow(
-      "message is too long",
-    );
-    expect(peer.visible()).toEqual([]);
+  it("splits a text over Telegram's 4096-character limit into messages, the receipt naming the first", async () => {
+    const receipt = await adapter.send(chat, { text: "a".repeat(4097) });
+    const sent = peer.visible();
+    expect(sent.map((message) => message.text.length)).toEqual([4096, 1]);
+    expect(receipt.messageId).toBe(sent[0]?.id);
   });
 });

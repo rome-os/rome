@@ -13,15 +13,20 @@ import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
+import { SoleSlotScope } from "@/components/connection-slot-card";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   rs.restoreAllMocks();
+  rs.unstubAllGlobals();
+  if (i18n.language !== "en") {
+    await i18n.changeLanguage("en");
+  }
 });
 
 function unconnected(grant: string): ConnectionSlot {
@@ -194,6 +199,37 @@ describe("ChannelConnectCard — shared frame", () => {
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 
+  it("shows the channel account photo once it loads", () => {
+    stubFetch();
+    const avatarUrl = "https://example.com/rome-helper.png";
+    const image = new window.Image();
+    rs.stubGlobal("Image", function () {
+      return image;
+    });
+
+    const { container } = renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord}
+        slot={{
+          ...connected("bot", "@rome_helper"),
+          accountType: "bot",
+          display: { displayName: null, handle: "@rome_helper", email: null, avatarUrl },
+        }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    const avatar = container.querySelector("[data-slot=avatar]");
+    expect(avatar?.querySelector("[data-slot=avatar-fallback] svg.lucide-bot")).toBeTruthy();
+    fireEvent.load(image);
+
+    const photo = avatar?.querySelector("img[data-slot=avatar-image]");
+    expect(photo?.getAttribute("src")).toBe(avatarUrl);
+    expect(photo?.getAttribute("alt")).toBe("");
+    expect(avatar?.querySelector("[data-slot=avatar-fallback]")).toBeNull();
+  });
+
   it("starts the setup through the generic route, then submits the pasted token", async () => {
     const fetchMock = stubFetch();
     const onRefresh = rs.fn();
@@ -279,7 +315,7 @@ describe("ChannelConnectCard — shared frame", () => {
 // ── Per-service config variations ───────────────────────────────────────────
 
 describe("ChannelConnectCard — config variations", () => {
-  it("uses the same Connect label for every channel", () => {
+  it("uses the same Connect label for every channel but one that names its own", () => {
     stubFetch();
     for (const cfg of Object.values(CHANNEL_CONFIGS)) {
       const { unmount } = renderCard(
@@ -290,7 +326,8 @@ describe("ChannelConnectCard — config variations", () => {
           onRefresh={() => {}}
         />,
       );
-      expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+      const label = cfg.connectLabelKey ? "Link Discord" : "Connect";
+      expect(screen.getByRole("button", { name: label })).toBeTruthy();
       unmount();
     }
   });
@@ -338,42 +375,30 @@ describe("ChannelConnectCard — config variations", () => {
     );
     expect(screen.getByText("Telegram user")).toBeTruthy();
   });
+
+  it("uses the unnamed disconnect confirm title when a slot falls back to an app name", () => {
+    stubFetch();
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord_app}
+        slot={{ ...connected("bot", null), state: "broken", link: "own_account" }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("Rome")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Disconnect this account?")).toBeTruthy();
+    expect(within(dialog).queryByText("Disconnect Rome?")).toBeNull();
+  });
 });
 
 // ── Registered custom components ─────────────────────────────────────────────
 
 describe("ChannelConnectCard — custom components", () => {
-  it("links connected Discord to the generic conversation settings page", () => {
-    const fetchMock = stubFetch();
-    renderCard(
-      <ChannelConnectCard
-        config={CHANNEL_CONFIGS.discord}
-        slot={connected("bot", "@rome_helper")}
-        role="primary"
-        onRefresh={() => {}}
-      />,
-    );
-    expect(screen.getByRole("link", { name: "Configure chats" }).getAttribute("href")).toBe(
-      "/settings/channels?connectionId=conn-1",
-    );
-    expect(fetchMock).not.toHaveBeenCalledWith("/api/channels/discord/channels");
-  });
-
-  it("links connected WeChat to the generic conversation settings page", () => {
-    stubFetch();
-    renderCard(
-      <ChannelConnectCard
-        config={CHANNEL_CONFIGS.wechat}
-        slot={connected("account", "@wechat-user")}
-        role="primary"
-        onRefresh={() => {}}
-      />,
-    );
-    expect(screen.getByRole("link", { name: "Configure chats" }).getAttribute("href")).toBe(
-      "/settings/channels?connectionId=conn-1",
-    );
-  });
-
   it("renders the Feishu QR image from the presenting payload's data-url link", async () => {
     stubFetch((url) =>
       url === "/api/setups/feishu-cid"
@@ -401,5 +426,251 @@ describe("ChannelConnectCard — custom components", () => {
     );
     const img = (await screen.findByAltText("Feishu QR")) as HTMLImageElement;
     expect(img.src).toBe("data:image/png;base64,QQ==");
+  });
+
+  it("localizes the Feishu QR alt text and links in zh-CN", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const expiresAt = "2026-11-27T18:00:00.000Z";
+    const expectedTime = new Intl.DateTimeFormat("zh-CN", { timeStyle: "short" }).format(
+      new Date(expiresAt),
+    );
+    stubFetch((url) =>
+      url === "/api/setups/feishu-cid"
+        ? new Response(
+            JSON.stringify({
+              state: {
+                status: "presenting",
+                view: {
+                  id: "feishu.qr",
+                  params: { expiresAt },
+                  title: "Scan to create the agent app",
+                  body: [
+                    {
+                      id: "scan",
+                      text: "Scan this QR code in the Feishu/Lark mobile app to create Rome's agent app in your tenant.",
+                    },
+                    { id: "expires", text: `The QR code expires at ${expiresAt}.` },
+                  ],
+                  links: [
+                    {
+                      id: "openCreatePage",
+                      label: "Open the app-creation page",
+                      url: "https://accounts.feishu.cn/qr/1",
+                    },
+                    { id: "qrCode", label: "QR code", url: "data:image/png;base64,QQ==" },
+                  ],
+                },
+              },
+            }),
+            { status: 200 },
+          )
+        : null,
+    );
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.feishu}
+        slot={{ ...unconnected("app"), activeSetupCid: "feishu-cid" }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    const img = (await screen.findByAltText("二维码")) as HTMLImageElement;
+    expect(img.src).toBe("data:image/png;base64,QQ==");
+    expect(screen.getByText("扫码创建应用")).toBeTruthy();
+    expect(screen.getByText(/使用飞书或 Lark 手机客户端扫描此二维码/)).toBeTruthy();
+    expect(screen.getByText(`二维码将于 ${expectedTime} 过期。`)).toBeTruthy();
+    expect(screen.queryByText(new RegExp(expiresAt))).toBeNull();
+    expect(screen.getByRole("link", { name: "打开应用创建页面" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "取消" })).toBeTruthy();
+  });
+
+  it("returns to the initial Connect state when a setup is cancelled", async () => {
+    stubFetch((url) => {
+      if (url === "/api/setups/feishu-cid") {
+        return new Response(
+          JSON.stringify({
+            state: {
+              status: "presenting",
+              view: {
+                title: "Scan to authorize",
+                links: [{ label: "Feishu QR", url: "data:image/png;base64,QQ==" }],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/setups/feishu-cid/cancel") {
+        return new Response(JSON.stringify({ state: { status: "cancelled" } }), { status: 200 });
+      }
+      return null;
+    });
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.feishu}
+        slot={{ ...unconnected("app"), activeSetupCid: "feishu-cid" }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.queryByTestId("setup-cancelled")).toBeNull();
+  });
+
+  it("returns to Reconnect when cancelling a broken connection's reconnect setup", async () => {
+    stubFetch((url) => {
+      if (url === "/api/connections/conn-1/grants/app/setup") {
+        return new Response(
+          JSON.stringify({
+            cid: "reconnect-cid",
+            reattached: false,
+            state: {
+              status: "presenting",
+              view: { title: "Reconnecting…" },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/setups/reconnect-cid/cancel") {
+        return new Response(JSON.stringify({ state: { status: "cancelled" } }), { status: 200 });
+      }
+      return null;
+    });
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.feishu}
+        slot={{ ...connected("app", "Rome Bot"), state: "broken" }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: "Reconnect" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.queryByTestId("setup-cancelled")).toBeNull();
+  });
+
+  it("wraps active setup in a card container inside SoleSlotScope, without nesting in multi-slot cards", async () => {
+    stubFetch();
+    const { unmount } = renderCard(
+      <SoleSlotScope>
+        <ChannelConnectCard
+          config={CHANNEL_CONFIGS.discord}
+          slot={unconnected("bot")}
+          role="primary"
+          onRefresh={() => {}}
+        />
+      </SoleSlotScope>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    const soleInput = await screen.findByTestId("setup-input");
+    expect(soleInput.parentElement?.className).toContain("rounded-12");
+    expect(soleInput.parentElement?.className).toContain("border-border");
+    expect(soleInput.parentElement?.className).toContain("bg-surface");
+    unmount();
+
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.telegram}
+        slot={unconnected("bot")}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    const multiInput = await screen.findByTestId("setup-input");
+    expect(multiInput.parentElement?.tagName).toBe("SECTION");
+    expect(multiInput.parentElement?.className).toContain("border-dashed");
+  });
+});
+
+describe("Link Discord: one click connects and opens Discord's page", () => {
+  const INSTALL = "https://discord.com/oauth2/authorize?x=1";
+  const ended = (status: "done" | "failed") =>
+    new Response(
+      JSON.stringify({
+        cid: `cid-${status}`,
+        reattached: false,
+        state:
+          status === "done"
+            ? { status, grant: {} }
+            : { status, reason: "Not linked to Rome Cloud." },
+      }),
+      { status: 200 },
+    );
+  /** Answers the setup start with each of `starts` in turn, and the install link with `link`. */
+  function stubLink(starts: Array<"done" | "failed">, link: () => Response) {
+    const queue = [...starts];
+    return stubFetch((url) => {
+      if (url.endsWith("/setup")) return ended(queue.shift() ?? "done");
+      if (url === "/api/connections/discord-app/install-link") return link();
+      return null;
+    });
+  }
+  const tabStub = () => ({ opener: {}, location: { href: "" }, close: rs.fn() });
+  const card = (onRefresh = () => {}) =>
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord_app}
+        slot={unconnected("bot")}
+        role="primary"
+        onRefresh={onRefresh}
+      />,
+    );
+
+  afterEach(() => {
+    delete window.rome;
+  });
+
+  it("sends the tab opened in the click to Discord once connected", async () => {
+    stubLink(["done"], () => Response.json({ url: INSTALL }));
+    const tab = tabStub();
+    const open = rs.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    card();
+    fireEvent.click(screen.getByRole("button", { name: "Link Discord" }));
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    await waitFor(() => expect(tab.location.href).toBe(INSTALL));
+    expect(tab.opener).toBeNull();
+  });
+
+  it("hands Discord's page to the system browser in the Mac app, which gives no tab", async () => {
+    window.rome = {};
+    stubLink(["done"], () => Response.json({ url: INSTALL }));
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    card();
+    fireEvent.click(screen.getByRole("button", { name: "Link Discord" }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(INSTALL));
+    expect(open).not.toHaveBeenCalledWith("", "_blank");
+  });
+
+  it("closes the tab when connecting fails, and opens Discord after a Retry that works", async () => {
+    stubLink(["failed", "done"], () => Response.json({ url: INSTALL }));
+    const first = tabStub();
+    const second = tabStub();
+    rs.spyOn(window, "open")
+      .mockReturnValueOnce(first as unknown as Window)
+      .mockReturnValueOnce(second as unknown as Window);
+    card();
+    fireEvent.click(screen.getByRole("button", { name: "Link Discord" }));
+    await waitFor(() => expect(first.close).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(second.location.href).toBe(INSTALL));
+  });
+
+  it("says so when there is no link to open, and closes the tab", async () => {
+    stubLink(["done"], () => new Response(null, { status: 502 }));
+    const tab = tabStub();
+    rs.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    card();
+    fireEvent.click(screen.getByRole("button", { name: "Link Discord" }));
+    expect(await screen.findByText("Couldn't open Discord. Try again.")).toBeTruthy();
+    expect(tab.close).toHaveBeenCalled();
   });
 });

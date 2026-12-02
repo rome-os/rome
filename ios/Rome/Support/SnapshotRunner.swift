@@ -28,6 +28,8 @@ enum DebugCommand: Equatable {
     case app(InstalledApp?)
     /// A card's connect sheet for a capability, in a stand-in frame; nil closes it.
     case connectSheet(String?)
+    /// An AI account's login sheet at its code step, in a stand-in frame; nil closes it.
+    case aiLoginSheet(AIAccount?)
 }
 
 /// Health sync's demo: a few syncs of today and yesterday.
@@ -124,6 +126,10 @@ enum SnapshotRunner {
         Set((ProcessInfo.processInfo.environment["ROME_SNAPSHOT_ONLY"] ?? "").split(separator: ",").map(String.init))
     }
 
+    /// The step a pass started again after, past a step that hung; the
+    /// steps up to it are skipped.
+    private static var resumeAfter = ProcessInfo.processInfo.environment[SnapshotWatchdog.resumeKey]
+
     static func run(model: AppModel) async {
         guard let directory else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -132,10 +138,15 @@ enum SnapshotRunner {
             await runLive(model: model, directory: directory)
             return
         }
+        let hung = directory.appending(path: SnapshotWatchdog.hungFile)
+        if resumeAfter == nil { try? FileManager.default.removeItem(at: hung) }
+        SnapshotWatchdog.shared.start(directory: directory)
 
         // Settings shows "Not set"; the Chat offer waits for its own screen.
         model.push.debugSet(permission: .notSet, dismissedAt: .now)
-        let styles: [(String, UIUserInterfaceStyle)] = [("light", .light), ("dark", .dark)]
+        // `ROME_SNAPSHOT_STYLE=light` (or `dark`) captures one style only.
+        let style = ProcessInfo.processInfo.environment["ROME_SNAPSHOT_STYLE"]
+        let styles: [(String, UIUserInterfaceStyle)] = [("light", .light), ("dark", .dark)].filter { style == nil || $0.0 == style }
         for (styleName, style) in styles {
             window?.overrideUserInterfaceStyle = style
             await capture("01-login", style: styleName, in: directory) { model.debugSetPhase(.signedOut) }
@@ -159,28 +170,27 @@ enum SnapshotRunner {
                     workspace.topics.setActivity(.working, for: main)
                 }
                 workspace.debugSetAgentName("Milo")
-                // A task's thread view over a busy chat: its header names the task.
-                await capture("57e-header-thread-open", style: styleName, in: directory, wait: 1.5) {
-                    workspace.topics.setActivity(.tasks(title: "Mac app 右上角按钮点不到", more: 1), for: main)
-                    workspace.concierge.openThread(at: "c-price")
-                }
-                workspace.concierge.closeThread()
                 workspace.topics.setActivity(nil, for: main)
             }
-            // A pill brought the transcript to a thread's stack, tinted for a moment.
-            await capture("04f-chat-stack-landed", style: styleName, in: directory, wait: 1.5) {
-                model.workspace?.concierge.showStack("c-site")
+            // Replies in order: two replies to one message grouped, a reply
+            // to an earlier message with its quote, the guardian's own quote.
+            await capture("04c-chat-replies", style: styleName, in: directory, wait: 1.5) {
+                model.workspace?.concierge.jump(to: "c-site")
             }
-            // A task's thread view, opened from a label: the task's title,
-            // "Open task chat", and the message it opened from tinted.
-            await capture("04c-chat-thread-open", style: styleName, in: directory, wait: 1.5) {
+            await capture("04h-chat-reply-chain", style: styleName, in: directory, wait: 3) {
                 guard let chat = model.workspace?.concierge,
-                      let said = chat.messages.last(where: { !$0.isUser && $0.chatThreadId == "c-site" && $0.parts.contains { $0.textContent != nil } })
-                else { return }
-                chat.openThread(at: said.id)
+                      let row = chat.rows.last(where: { chat.info(for: $0).quote != nil }),
+                      let from = row.ownMessageId,
+                      let quote = chat.info(for: row).quote else { return }
+                chat.cancelQuote()
+                chat.jump(to: from)
+                Task {
+                    try? await Task.sleep(for: .milliseconds(800))
+                    await chat.openThread(from: from, row: row.id, original: quote.messageId)
+                }
             }
             model.workspace?.concierge.closeThread()
-            // The settled login task: its question and approval folded, labelled.
+            // The settled login task: its question and approval folded, and the Concierge's answer quoting what the guardian asked.
             await capture("04d-chat-settled-cards", style: styleName, in: directory, wait: 2) {
                 model.workspace?.concierge.jump(to: "c-login")
             }
@@ -198,6 +208,27 @@ enum SnapshotRunner {
                 chat.reply(to: said.id)
             }
             model.workspace?.concierge.cancelQuote()
+            // Select text on the newest Agent reply, then on the guardian's own
+            // message: its text selectable in place, all of it selected.
+            await capture("04f-chat-select-text", style: styleName, in: directory, wait: 1.5) {
+                guard let chat = model.workspace?.concierge,
+                      case .agentText(let id, let text, _, _, _)? = chat.rows.last(where: { if case .agentText = $0 { true } else { false } })
+                else { return }
+                chat.textSelection.begin(row: id, text: text)
+            }
+            await capture("04g-chat-select-own-text", style: styleName, in: directory, wait: 3) {
+                guard let chat = model.workspace?.concierge,
+                      case .userText(let id, let text, _, _)? = chat.rows.last(where: { if case .userText(_, let text, _, _) = $0 { !text.isEmpty } else { false } })
+                else { return }
+                // A row's id is its message's, then its part's place.
+                chat.jump(to: String(id[..<(id.lastIndex(of: ":") ?? id.endIndex)]))
+                Task {
+                    // After the jump's tint has faded.
+                    try? await Task.sleep(for: .seconds(2.2))
+                    chat.textSelection.begin(row: id, text: text)
+                }
+            }
+            model.workspace?.concierge.textSelection.end()
             // The header's status line in each state, then back to the name alone.
             let states: [(String, ConciergeActivity)] = [
                 ("working", .working), ("tool", .tool(.searchingWeb)), ("tasks", .tasks(title: "整理本周会议纪要", more: 1)),
@@ -228,6 +259,88 @@ enum SnapshotRunner {
             model.workspace?.topics.setFolded(false)
             model.workspace?.topics.refresh()
             try? await Task.sleep(for: .seconds(0.8))
+            // A topic chat open under the drawer: its row takes the selected card.
+            if only.isEmpty || only.contains("05e-drawer-topic-open") {
+                model.debugCommand = .section(.topic("topic-trip"))
+                try? await Task.sleep(for: .seconds(1))
+                await capture("05e-drawer-topic-open", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                try? await Task.sleep(for: .seconds(0.4))
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.4))
+            }
+            if only.isEmpty || !only.isDisjoint(with: ["05f-drawer-older-collapsed", "05g-drawer-older-expanded", "05g2-drawer-older-folded", "05h-drawer-older-open", "05h-drawer-archived", "05i-drawer-archived-open"]) {
+                model.openDemo(.olderTopics)
+                try? await Task.sleep(for: .seconds(2))
+                model.workspace?.topics.setFolded(false)
+                model.workspace?.topics.setArchivedExpanded(false)
+                await capture("05f-drawer-older-collapsed", style: styleName, in: directory) {
+                    model.workspace?.topics.setOlderExpanded(false)
+                    model.debugCommand = .drawer(true)
+                }
+                await capture("05g-drawer-older-expanded", style: styleName, in: directory) {
+                    model.workspace?.topics.setOlderExpanded(true)
+                }
+                // Topic chats folded: Older and Archived fold away with them.
+                await capture("05g2-drawer-older-folded", style: styleName, in: directory) {
+                    model.workspace?.topics.setFolded(true)
+                }
+                model.workspace?.topics.setFolded(false)
+                model.workspace?.topics.setOlderExpanded(false)
+                model.debugCommand = .drawer(false)
+                // An older chat opened while Older is collapsed: Older opens,
+                // and the chat keeps its place there, selected.
+                model.debugCommand = .section(.topic("topic-meals"))
+                try? await Task.sleep(for: .seconds(1))
+                await capture("05h-drawer-older-open", style: styleName, in: directory) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                model.workspace?.topics.setOlderExpanded(false)
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.6))
+                // Archived opened in place, under Older: the latest archived first.
+                await capture("05h-drawer-archived", style: styleName, in: directory, wait: 1.5) {
+                    model.workspace?.topics.setArchivedExpanded(true)
+                    model.debugCommand = .drawer(true)
+                }
+                model.debugCommand = .drawer(false)
+                model.workspace?.topics.setArchivedExpanded(false)
+                // An archived chat opened while Archived is collapsed, as from
+                // search: Archived opens, with the chat selected.
+                model.debugCommand = .section(.topic("topic-archived-car"))
+                try? await Task.sleep(for: .seconds(1))
+                await capture("05i-drawer-archived-open", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                model.workspace?.topics.setArchivedExpanded(false)
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.4))
+                model.openDemo()
+                try? await Task.sleep(for: .seconds(1))
+            }
+            // Two topic chats pinned: atop the list, the latest pinned first, each with a pin.
+            if only.isEmpty || only.contains("05f-drawer-pinned"), let workspace = model.workspace {
+                await workspace.pinTopic("topic-books", pinned: true)
+                await workspace.pinTopic("topic-home", pinned: true)
+                await capture("05f-drawer-pinned", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                await workspace.pinTopic("topic-books", pinned: false)
+                await workspace.pinTopic("topic-home", pinned: false)
+                try? await Task.sleep(for: .seconds(0.4))
+            }
+            // More topic chats than the drawer's first page.
+            if only.isEmpty || only.contains("05g-drawer-long") {
+                model.openDemo(.longChat)
+                try? await Task.sleep(for: .seconds(2))
+                await capture("05g-drawer-long", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                model.openDemo()
+                try? await Task.sleep(for: .seconds(2))
+            }
+            // An archived chat, read only with its Restore banner.
+            if only.isEmpty || only.contains("24b-topic-archived") {
+                await capture("24b-topic-archived", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-archived-car")) }
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.6))
+            }
             await capture("06-tasks", style: styleName, in: directory, wait: 1.6) { model.debugCommand = .agent(.tasks) }
             await capture("06b-agent-task-chat", style: styleName, in: directory, wait: 2) {
                 model.debugCommand = .agentRoute([.taskChat(chatId: "chat-price", title: "价格追踪：发提醒邮件")])
@@ -253,10 +366,75 @@ enum SnapshotRunner {
                 model.debugCommand = .route([.taskChat(chatId: "chat-notion", title: "同步 Notion 数据库")])
             }
             await capture("11-settings", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([]) }
-            await capture("11b-settings-shared-links", style: styleName, in: directory, wait: 1.2) {
-                Task { await model.workspace?.openMainChatLinks() }
+            await capture("11b-settings-shared-links", style: styleName, in: directory, wait: 1.5) {
+                model.debugCommand = .settings([.sharedLinks])
             }
-            model.workspace?.showsMainChatLinks = false
+            // The AI Tools row in each state, then its page and the two logins.
+            for (name, preview) in [("11c-settings-ai-ready", DemoBackend.AIModelPreview.ready), ("11d-settings-ai-paused", .paused), ("11e-settings-ai-login", .needsLogin), ("11f-settings-ai-not-set-up", .notSetUp), ("11g-settings-ai-credits", .credits)] {
+                await capture(name, style: styleName, in: directory, wait: 1.2) {
+                    DemoBackend.aiModelPreview = preview
+                    model.debugCommand = .settings(nil)
+                    Task {
+                        try? await Task.sleep(for: .seconds(0.4))
+                        model.debugCommand = .settings([])
+                    }
+                }
+            }
+            DemoBackend.aiModelPreview = .ready
+            await capture("11h-ai-model", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.aiModel]) }
+            await capture("11i-ai-model-login", style: styleName, in: directory, wait: 1.5) {
+                DemoBackend.aiModelPreview = .needsLogin
+                model.debugCommand = .settings(nil)
+                Task {
+                    try? await Task.sleep(for: .seconds(0.4))
+                    model.debugCommand = .settings([.aiModel])
+                }
+            }
+            // The page with no default, and with Rome credits as the default.
+            for (name, preview) in [("11l-ai-model-not-set-up", DemoBackend.AIModelPreview.notSetUp), ("11m-ai-model-credits", .credits)] {
+                await capture(name, style: styleName, in: directory, wait: 1.5) {
+                    DemoBackend.aiModelPreview = preview
+                    model.debugCommand = .settings(nil)
+                    Task {
+                        try? await Task.sleep(for: .seconds(0.4))
+                        model.debugCommand = .settings([.aiModel])
+                    }
+                }
+            }
+            // No account, credits left: Rome credits offer to be the default.
+            await capture("11n-ai-model-credits-usable", style: styleName, in: directory, wait: 1.5) {
+                DemoBackend.aiModelPreview = .creditsUsable
+                model.debugCommand = .settings(nil)
+                Task {
+                    try? await Task.sleep(for: .seconds(0.4))
+                    model.debugCommand = .settings([.aiModel])
+                }
+            }
+            // The default's dialogs over the page: Set as default, a logout
+            // that moves the default, and one that moves nothing.
+            DemoBackend.aiModelPreview = .ready
+            let dialogs: [(String, (AIModelStore) -> AIDefaultDialog)] = [
+                ("11o-ai-dialog-set-default", { $0.setDefaultDialog(.anthropic) }),
+                ("11p-ai-dialog-logout-default", { $0.logOutDialog(.chatgpt) }),
+                ("11q-ai-dialog-logout-other", { $0.logOutDialog(.claude) }),
+            ]
+            for (name, make) in dialogs {
+                await capture(name, style: styleName, in: directory, wait: 2) {
+                    AIModelScreen.debugDialog = make
+                    model.debugCommand = .settings(nil)
+                    Task {
+                        try? await Task.sleep(for: .seconds(0.4))
+                        model.debugCommand = .settings([.aiModel])
+                    }
+                }
+            }
+            AIModelScreen.debugDialog = nil
+            DemoBackend.aiModelPreview = .ready
+            model.debugCommand = .settings(nil)
+            try? await Task.sleep(for: .seconds(0.6))
+            await capture("11j-login-chatgpt", style: styleName, in: directory, wait: 1.2) { model.debugCommand = .aiLoginSheet(.chatgpt) }
+            await capture("11k-login-claude", style: styleName, in: directory, wait: 1.2) { model.debugCommand = .aiLoginSheet(.claude) }
+            model.debugCommand = .aiLoginSheet(nil)
             try? await Task.sleep(for: .seconds(0.6))
             await capture("27-settings-notifications-on", style: styleName, in: directory, wait: 1.2) {
                 model.push.debugSet(permission: .on, dismissedAt: .now)
@@ -367,8 +545,8 @@ enum SnapshotRunner {
             // shell, and the sheet would stay over every later screen.
             try? await Task.sleep(for: .seconds(0.6))
             await capture("44-question-defaults", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-mail-setup")) }
-            // A task's chat thread: its labels, and a reply's quote.
-            await capture("50-topic-threads", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-trip")) }
+            // A reply's quote.
+            await capture("50-topic-quote", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-trip")) }
             // Share mode on the last two turns, then the chat's links.
             await capture("61-share-select", style: styleName, in: directory, wait: 2) {
                 model.debugCommand = .section(.topic("topic-trip"))
@@ -379,19 +557,9 @@ enum SnapshotRunner {
                     if order.count > 1 { share.toggle(order[order.count - 2]) }
                 }
             }
-            await capture("62-shared-links", style: styleName, in: directory, wait: 1.5) {
-                guard let share = model.workspace?.topicStore("topic-trip").share else { return }
-                share.cancel()
-                share.openLinks()
-            }
-            await capture("63-shared-links-empty", style: styleName, in: directory, wait: 2) {
-                model.workspace?.topicStore("topic-trip").share.showsLinks = false
-                model.debugCommand = .section(.chat)
-                model.workspace?.concierge.share.openLinks()
-            }
+            model.workspace?.topicStore("topic-trip").share.cancel()
             // A task chat: its brief, a card, starts the first turn.
             await capture("64-share-task", style: styleName, in: directory, wait: 2.5) {
-                model.workspace?.concierge.share.showsLinks = false
                 model.debugCommand = .route([.taskChat(chatId: "chat-login", title: "修复登录页样式")])
                 Task {
                     try? await Task.sleep(for: .seconds(1.5))
@@ -403,43 +571,11 @@ enum SnapshotRunner {
             model.debugCommand = .route([])
             if let workspace = model.workspace {
                 workspace.topicStore("topic-trip").share.cancel()
-                workspace.topicStore("topic-trip").share.showsLinks = false
-                workspace.concierge.share.showsLinks = false
             }
-            // A long chat thread: every answer carries its label.
-            await capture("53-topic-long-thread", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-books")) }
+            // A long chat, to scroll far from the bottom.
+            await capture("53-topic-long-chat", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-books")) }
             // A long topic name: cut at the end inside the header's pill.
             await capture("52-topic-long-name", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-home")) }
-            model.debugCommand = .section(.topic("topic-trip"))
-            try? await Task.sleep(for: .seconds(1.5))
-            await capture("51-thread-open", style: styleName, in: directory, wait: 1.5) {
-                model.workspace?.topicStore("topic-trip").openThread(at: "k1")
-            }
-            // Reply inside the thread view: the bar names the task, quoting nothing.
-            await capture("51b-thread-reply", style: styleName, in: directory, wait: 1.5) {
-                let store = model.workspace?.topicStore("topic-trip")
-                if store?.thread == nil { store?.openThread(at: "k1") }
-                store?.reply(to: "k5")
-            }
-            model.workspace?.topicStore("topic-trip").closeThread()
-            try? await Task.sleep(for: .seconds(0.4))
-            // A thread taller than the screen, opened near its foot: the
-            // header above the rows, the last answer just above the composer.
-            model.debugCommand = .section(.topic("topic-books"))
-            try? await Task.sleep(for: .seconds(1.5))
-            await capture("54-long-thread-open", style: styleName, in: directory, wait: 1.5) {
-                model.workspace?.topicStore("topic-books").openThread(at: "b23")
-            }
-            model.workspace?.topicStore("topic-books").closeThread()
-            try? await Task.sleep(for: .seconds(0.4))
-            // The same long thread while the chat runs a task: rows scroll under the status.
-            await capture("54b-long-thread-busy", style: styleName, in: directory, wait: 1.5) {
-                model.workspace?.topics.setActivity(.tasks(title: "Mac app 右上角按钮点不到", more: 1), for: "topic-books")
-                model.workspace?.topicStore("topic-books").openThread(at: "b23")
-            }
-            model.workspace?.topicStore("topic-books").closeThread()
-            model.workspace?.topics.setActivity(nil, for: "topic-books")
-            try? await Task.sleep(for: .seconds(0.4))
             // Routine cards with their state, and the rows for cards only the web draws.
             await capture("48-routine-cards", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-routine")) }
             // Markdown tables: a narrow one, and a wide one that scrolls inside its bubble.
@@ -450,6 +586,8 @@ enum SnapshotRunner {
             if only.isEmpty || !only.isDisjoint(with: ["58b-load-failed", "58c-load-retrying"]),
                let demo = model.workspace?.backend as? DemoBackend, let store = model.workspace?.topicStore("topic-errors") {
                 demo.unreadableChats.insert("topic-errors")
+                // The bar shows on the second failure in a row.
+                await store.reload()
                 await store.reload()
                 await capture("58b-load-failed", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .section(.topic("topic-errors")) }
                 store.retryHold = .seconds(4)
@@ -463,6 +601,15 @@ enum SnapshotRunner {
             await capture("57-agent-cards", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-cards")) }
             // An itinerary whose stops open in Maps.
             await capture("57-agent-itinerary", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-itinerary")) }
+            // Task links in each status: running, needs you, done, failed, stopped, no response, later.
+            await capture("65-task-links", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-task-links")) }
+            await capture("66-reply-links", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-reply-links")) }
+            // Chat's connect-AI card with no account logged in: Connect opens the AI Tools page.
+            DemoBackend.aiModelPreview = .notSetUp
+            await capture("66-ai-tools-card", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-ai")) }
+            DemoBackend.aiModelPreview = .ready
+            // The three provider failure cards, a settled one, and the outage notice.
+            await capture("67-provider-failures", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-provider")) }
             // Share-location cards: shared, not shared, and one still open.
             await capture("57-location-cards", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-location")) }
             // The drawer over a topic chat: its row selected.
@@ -695,6 +842,11 @@ enum SnapshotRunner {
             try? await Task.sleep(for: .seconds(0.6))
         }
         FileManager.default.createFile(atPath: directory.appending(path: "DONE").path, contents: Data())
+        // A pass that went on past a hung step says so, and fails.
+        if let steps = try? String(contentsOf: hung, encoding: .utf8) {
+            FileHandle.standardError.write(Data("Snapshot steps that hung:\n\(steps)".utf8))
+            exit(1)
+        }
         exit(0)
     }
 
@@ -767,6 +919,12 @@ enum SnapshotRunner {
         wait: Double = 1.2,
         _ setUp: () -> Void
     ) async {
+        let step = "\(name)-\(style)"
+        SnapshotWatchdog.shared.reached(step)
+        if let after = resumeAfter {
+            if step == after { resumeAfter = nil }
+            return
+        }
         guard only.isEmpty || only.contains(name) else { return }
         setUp()
         try? await Task.sleep(for: .seconds(wait))
@@ -787,6 +945,84 @@ enum SnapshotRunner {
             }
         }
         try? image.pngData()?.write(to: directory.appending(path: "\(name)-\(style).png"))
+    }
+}
+
+/// Watches a snapshot pass from off the main thread. A step can hang the
+/// main thread itself, as a SwiftUI update that never settles does, and then
+/// no await on the main actor ever resumes, so no timeout there can fire.
+/// When no step starts for `limit`, the watchdog names the last one in
+/// `HUNG` and on stderr, and starts a fresh copy of the app that goes on
+/// after it. This one freezes its stuck main thread and waits for the copy,
+/// so the command still ends when the pass does, and fails. A hang with no
+/// step to go on after (before the first one, or again before any step past
+/// the one a copy resumed after) ends the pass there instead.
+final class SnapshotWatchdog: @unchecked Sendable {
+    static let shared = SnapshotWatchdog()
+    static let resumeKey = "ROME_SNAPSHOT_RESUME_AFTER"
+    static let hungFile = "HUNG"
+    /// Well above the longest step, a capture's wait and the pause after it.
+    static let limit: TimeInterval = 60
+
+    private let lock = NSLock()
+    /// Before the first step there is nothing to resume after.
+    private static let beforeFirstStep = "start"
+    private var step = beforeFirstStep
+    private var since = Date.now
+    private var timer: DispatchSourceTimer?
+    private var mainThread: thread_act_t = 0
+
+    /// Called on the main thread, the one a hang freezes.
+    func start(directory: URL) {
+        let main = pthread_mach_thread_np(pthread_self())
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + 5, repeating: 5)
+        timer.setEventHandler { [self] in check(directory) }
+        lock.withLock { self.timer = timer; mainThread = main; since = .now }
+        timer.resume()
+    }
+
+    /// A step started, whether or not it is captured.
+    func reached(_ step: String) {
+        lock.withLock {
+            self.step = step
+            since = .now
+        }
+    }
+
+    private func check(_ directory: URL) {
+        let stuck: String? = lock.withLock {
+            guard Date.now.timeIntervalSince(since) > Self.limit else { return nil }
+            timer?.cancel()
+            return step
+        }
+        guard let stuck else { return }
+        // Code between steps runs again in a copy, so a hang there comes
+        // back before any new step: going on would start copies forever.
+        let resumable = stuck != Self.beforeFirstStep && stuck != ProcessInfo.processInfo.environment[Self.resumeKey]
+        let line = "\(stuck) did not finish in \(Int(Self.limit)) s; \(resumable ? "starting again after it" : "stopping the pass")\n"
+        FileHandle.standardError.write(Data(line.utf8))
+        let hung = directory.appending(path: Self.hungFile)
+        if let file = try? FileHandle(forWritingTo: hung) {
+            file.seekToEndOfFile()
+            file.write(Data("\(stuck)\n".utf8))
+            try? file.close()
+        } else {
+            FileManager.default.createFile(atPath: hung.path, contents: Data("\(stuck)\n".utf8))
+        }
+        guard resumable else { _exit(1) }
+        // The same binary, arguments and environment, past the step that
+        // hung. Replacing this process in place (exec) brings the app back
+        // with no window on Mac Catalyst, so the copy is a new process.
+        setenv(Self.resumeKey, stuck, 1)
+        var child: pid_t = 0
+        guard let path = Bundle.main.executablePath,
+              posix_spawn(&child, path, nil, nil, CommandLine.unsafeArgv, environ) == 0
+        else { _exit(1) }
+        thread_suspend(lock.withLock { mainThread })
+        var status: Int32 = 0
+        while waitpid(child, &status, 0) == -1, errno == EINTR {}
+        _exit((status & 0x7f) == 0 ? (status >> 8) & 0xff : 1)
     }
 }
 #endif

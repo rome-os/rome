@@ -2,7 +2,11 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { AppCatalog } from "../apps/catalog.js";
 import { toArtifactMetadata } from "../apps/artifact-ref-adapter.js";
-import { resolveArtifactId, type ArtifactIdentityContext } from "../apps/artifact-id.js";
+import {
+  resolveArtifactId,
+  type ArtifactIdentityContext,
+  type LegacyArtifactBindings,
+} from "../apps/artifact-id.js";
 import { loadArtifactRecords } from "../apps/artifact-records.js";
 import { parseSkillFrontmatterResult } from "../apps/packaging/skill-frontmatter.js";
 import type { AppOwnedArtifactLoadFailure } from "../apps/types.js";
@@ -62,26 +66,32 @@ export class SkillLoader implements SkillCatalog {
   }
 
   find(name: string): Skill | undefined {
-    const resolved = this.resolveName(name);
-    return this.skills.find((skill) => skill.name === resolved);
+    return findSkill(this.skills, name, this.identity.legacyBindings);
   }
 
   /** For the apps side, which shows an author why a skill is missing. */
   getRegistryLoadFailures(): AppOwnedArtifactLoadFailure[] {
     return [...this.failures];
   }
+}
 
-  private resolveName(name: string): string {
-    try {
-      return resolveArtifactId({
-        kind: "skill",
-        value: name,
-        legacyBindings: this.identity.legacyBindings,
-      });
-    } catch {
-      return name;
-    }
+/**
+ * The one place a skill name resolves to a skill. A full id `<app-id>:<local-name>`
+ * finds that skill. A short name finds the skill the legacy bindings give it, and
+ * an unbound short name finds nothing.
+ */
+export function findSkill(
+  skills: readonly Skill[],
+  name: string,
+  legacyBindings: Readonly<LegacyArtifactBindings>,
+): Skill | undefined {
+  let id: string;
+  try {
+    id = resolveArtifactId({ kind: "skill", value: name, legacyBindings });
+  } catch {
+    return undefined;
   }
+  return skills.find((skill) => skill.name === id);
 }
 
 const MAX_COMPANION_FILES = 200;

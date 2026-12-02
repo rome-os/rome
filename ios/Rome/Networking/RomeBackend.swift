@@ -31,11 +31,19 @@ protocol RomeBackend: AnyObject, Sendable {
     /// Starts an untitled topic chat, which its first message names.
     func startTopicChat() async throws -> ConciergeChat
     func renameChat(_ id: String, to name: String) async throws
+    /// Pins or unpins a topic chat, which keeps it atop the drawer's list.
+    func pinChat(_ id: String, pinned: Bool) async throws
     /// Archives a chat; a Concierge topic chat retires with it.
     func archiveChat(_ id: String) async throws
     /// Archives a topic chat. `stoppingWork` ends its follows and open tasks
     /// instead of moving them to the main chat.
     func archiveChat(_ id: String, stoppingWork: Bool) async throws
+    /// The guardian's archived topic chats, from `GET /chat/sessions?status=archived`,
+    /// in the server's order.
+    func archivedTopicChats() async throws -> [ChatSession]
+    /// Restores an archived topic chat. `movingFollowsBack` moves the follows
+    /// its archive moved to the main chat back to it.
+    func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws
     /// Deletes a chat for good; a Concierge topic chat retires with it.
     func deleteChat(_ id: String) async throws
     /// Deletes a topic chat for good. `stoppingWork` ends its follows and open
@@ -43,29 +51,13 @@ protocol RomeBackend: AnyObject, Sendable {
     func deleteChat(_ id: String, stoppingWork: Bool) async throws
     /// The follows and open tasks that archiving or deleting topic chat `chatId` would move.
     func chatWork(chatId: String) async throws -> ConciergeChatWork
+    func threadPage(sessionId: String, anchor: String, before: String?, after: String?, limit: Int) async throws -> ThreadPage
     func messages(sessionId: String, before: String?, limit: Int) async throws -> MessagePage
     /// The newest page, reaching down to `through` and two turns past it.
     func messages(sessionId: String, through: String, limit: Int) async throws -> MessagePage
-    /// A page of a Concierge chat by its main-line messages (`type=concierge`):
-    /// the newest without `before`, else the one before the cursor the last page
-    /// gave. `through` is a message the page must reach, a reply too: it holds
-    /// every main-line message down to its thread's root and two older ones.
-    /// `concierge` of the answer is set when the instance answered in that mode.
-    /// An instance before it answers a turn page, and a chat that is not a Concierge
-    /// chat is read by turns, `limit` of them: both come back with it nil.
-    func conciergeMessages(sessionId: String, before: String?, limit: Int, through: String?) async throws -> MessagePage
-    /// One chat thread whole (`type=concierge&thread=`), named by any message of it:
-    /// its root and every reply, in a page whose `concierge` has the root. An
-    /// instance before the mode answers without it, and the caller reads the
-    /// thread the old way (`thread(sessionId:root:)`). A thread the chat does
-    /// not hold comes back with no messages.
-    func conciergeThread(sessionId: String, key: String) async throws -> MessagePage
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn
-    /// A send from a chat thread: it lands in that thread.
-    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, thread: ThreadTarget?) async throws -> CreatedTurn
-    /// Every message of the chat thread `messageId` is in, oldest first.
-    /// Only an instance with chat threads answers it.
-    func thread(sessionId: String, root: String) async throws -> [ChatMessage]
+    /// A send that replies to a message (`replyToMessageId`).
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn
     /// A file in the chats' project folder, by its `/projects/…` path without the slash.
     func asset(path: String) async throws -> Data
     /// The same file shrunk to `width` (600 or 900) by an instance that can, and
@@ -81,37 +73,82 @@ protocol RomeBackend: AnyObject, Sendable {
     /// and the question card by answering the agent.
     func answerWidget(widgetId: String, name: String, context: JSONValue) async throws -> WidgetEventReply
     func markRead(sessionId: String) async
-    /// The owner has seen these messages of the chat, such as the ones of a
-    /// thread they opened (`POST /chat/sessions/:id/messages/read`). It never
-    /// throws: it says whether the instance took the mark. An instance before
-    /// the route (a 404) or a network that fails leaves the messages as they
-    /// were, and the instance's flags win: the next time they are seen they are marked again.
-    @discardableResult
-    func markMessagesRead(sessionId: String, ids: [String]) async -> Bool
     /// The chat's read mark, `lastSeenActivityAt`: an ISO time, or nil when
     /// the chat has none or it cannot be read.
     func readMark(sessionId: String) async -> String?
     func sessions() async throws -> [ChatSession]
     func activeTurns(sessionId: String) async throws -> [ActiveTurn]
     func interrupt(turnId: String) async throws
-    /// `GET /chats/:chatId/tasks`: the Concierge chat's task list, by the
-    /// chat's server id.
+    /// `GET /chats/:chatId/tasks?grouping=panel`: the Concierge chat's task
+    /// list in the one panel's groups, by the chat's server id.
     func taskList(chatId: String) async throws -> TaskListResponse
     /// The Ended group's next page alone, from `endedBefore` (its `nextCursor`).
     func endedTasks(chatId: String, endedBefore: String) async throws -> TaskListResponse
+    /// `GET /chats/:chatId/task-links?ids=`: the task chats among `ids` of this
+    /// Concierge chat's owner, from any of their Concierge chats, as a task
+    /// link draws them.
+    func taskLinks(chatId: String, ids: [String]) async throws -> TaskLinksResponse
     /// Stops a task from its chat's task list; a scheduled one loses its schedule.
     func stopListedTask(chatId: String, taskId: String) async throws
+    /// Marks a one-off task of the list done.
+    func markListedTaskDone(chatId: String, taskId: String) async throws
+    /// Cancels a reminder of the list that no task has.
+    func cancelListedCheck(chatId: String, checkId: String) async throws
+    /// Unfollows a target whose alerts come to the chat.
+    func unfollowListed(chatId: String, source: String, target: String) async throws
+    /// Pauses (`enabled` false) or resumes a routine of the list.
+    func setListedRoutineEnabled(chatId: String, routineId: String, enabled: Bool) async throws
+    /// Deletes a routine of the list.
+    func deleteListedRoutine(chatId: String, routineId: String) async throws
     /// `GET /chat/sessions/:id/outputs`: the files chat `chatId`'s agent
     /// wrote or showed, a Concierge chat's task chats' included, newest first.
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse
-    /// An output's bytes, from its `contentUrl` (the path after `/api`).
-    func chatOutputFile(path: String) async throws -> Data
+    /// A file a chat links to (`/projects/download`, `/memory/download` or an
+    /// asset) or an output's `contentUrl`, as large as an output may be.
+    func linkedFile(_ file: LinkedFile) async throws -> Data
+    /// What a linked project or memory path names, from `/<folder>/resolve`;
+    /// `.file` for any other link.
+    func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind
     func approval(id: String) async throws -> ApprovalRecord
     /// Every pending approval; the guardian's only (a visitor gets an error).
     func pendingApprovals() async throws -> [PendingApproval]
     func resolveApproval(id: String, approve: Bool) async throws
     func toolCalls(traceMessageId: String) async throws -> [ToolCall]
     func aiTools() async throws -> AIToolsStatus
+    /// `POST /ai-tools/refresh?provider=`: one account read again now, not
+    /// the remembered report. A login watches it to see the account arrive.
+    func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus
+    /// Starts a ChatGPT device-code login: the code and the page to enter it on.
+    func startChatGPTDeviceLogin() async throws -> DeviceLoginCode
+    /// Cancels a ChatGPT login still in progress.
+    func cancelChatGPTDeviceLogin() async
+    /// Logs Rome out of the account, on this instance only.
+    /// `moveExisting`: whether the chats that follow the default move with it,
+    /// when the logout moves it.
+    func logOut(_ account: AIAccount, moveExisting: Bool) async throws
+    /// Makes `provider` the default; `moveExisting` false leaves the chats
+    /// that follow it where they run, pinned there.
+    func setDefaultProvider(_ provider: DefaultModelProvider, moveExisting: Bool) async throws
+    /// One chat as the server shows it, with whether it follows the default.
+    func chatSession(_ id: String) async throws -> ChatSession
+    /// "Back to default": a pinned chat follows the default again.
+    func followDefault(sessionId: String) async throws -> ChatSession
+    /// The account's Rome credits; nil when the instance has none.
+    func romeCredits() async throws -> RomeCreditsResponse.Credits?
+    /// `showAiToolUsage` in `GET /settings`: on unless the guardian turned it off.
+    func showsAIToolUsage() async -> Bool
+    /// The terminal socket that runs Claude's login (`claude-login`), opened;
+    /// nil without one.
+    func claudeLoginSocket() -> LoginSocket?
+    /// Answers a card the agent waits on, as an `interaction_result` part:
+    /// the turn goes on from `output`.
+    func answerInteraction(sessionId: String, toolUseId: String, output: JSONValue) async throws
+    /// A provider failure card's switch (`change` as the web sends it): the
+    /// chat moves and the stopped turn runs again.
+    /// True when the option no longer worked and the server wrote a fresh card.
+    func switchProviderFailure(messageId: String, change: JSONValue) async throws -> Bool
+    /// A provider failure card's Retry or Continue: the stopped turn runs again where it ran.
+    func continueProviderFailure(messageId: String) async throws
     func setConciergeEnabled(_ enabled: Bool) async throws
     func search(_ query: String) async throws -> [SearchHit]
     /// The guardian's display name on this instance.
@@ -131,6 +168,10 @@ protocol RomeBackend: AnyObject, Sendable {
     func voiceInputInfo() async throws -> VoiceInputInfo?
     /// The instance's dictation socket, signed in; nil without a real instance.
     func voiceInputSocket() -> URLRequest?
+    /// Whether the instance offers a voice conversation; nil when it cannot say.
+    func voiceConversationInfo() async throws -> VoiceConversationInfo?
+    /// The instance's voice conversation socket, signed in; nil without a real instance.
+    func voiceConversationSocket() -> URLRequest?
     func sendFeedback(_ text: String) async throws
     func upgradeCheck() async throws -> UpgradeCheck
     func startUpgrade(target: String) async throws -> UpgradeStarted
@@ -155,8 +196,9 @@ protocol RomeBackend: AnyObject, Sendable {
     /// `agentName` (nil: the page says Rome). No title: the instance names
     /// the share after the first turn.
     func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink
-    /// The chat's live share links, newest first.
-    func chatShares(sessionId: String) async throws -> [ChatShareLink]
+    /// Every live share link of the signed-in person, across their chats,
+    /// newest first, each with its chat's name.
+    func allShares() async throws -> [ChatShareLink]
     /// Revokes a share link: it stops opening.
     func revokeShare(id: String) async throws
 }
@@ -192,6 +234,10 @@ final class LiveBackend: RomeBackend {
         try await client.patch("/chat/sessions/\(escape(id))/name", json: .object(["name": .string(name)]))
     }
 
+    func pinChat(_ id: String, pinned: Bool) async throws {
+        try await client.patch("/chat/sessions/\(escape(id))/pin", json: .object(["pinned": .bool(pinned)]))
+    }
+
     func archiveChat(_ id: String) async throws {
         try await client.patch("/chat/sessions/\(escape(id))/archive", json: .object(["archived": .bool(true)]))
     }
@@ -200,6 +246,18 @@ final class LiveBackend: RomeBackend {
         // Without the option, the server moves them, as it always has.
         var body: [String: JSONValue] = ["archived": .bool(true)]
         if stoppingWork { body["followsAndTasks"] = .string("stop") }
+        try await client.patch("/chat/sessions/\(escape(id))/archive", json: .object(body))
+    }
+
+    func archivedTopicChats() async throws -> [ChatSession] {
+        let sessions: [ChatSession] = try await client.get("/chat/sessions", query: [URLQueryItem(name: "status", value: "archived")])
+        return sessions.filter(\.isArchivedTopicChat)
+    }
+
+    func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws {
+        // Without the option, the follows stay in the main chat.
+        var body: [String: JSONValue] = ["archived": .bool(false)]
+        if movingFollowsBack { body["follows"] = .string("moveBack") }
         try await client.patch("/chat/sessions/\(escape(id))/archive", json: .object(body))
     }
 
@@ -219,11 +277,13 @@ final class LiveBackend: RomeBackend {
         try await client.get("/concierge/chats/\(escape(chatId))/follows-and-tasks", reportsUnauthorized: false)
     }
 
-    func thread(sessionId: String, root: String) async throws -> [ChatMessage] {
-        let page: MessagePage = try await client.get("/chat/sessions/\(escape(sessionId))/messages", query: [URLQueryItem(name: "thread", value: root)])
-        return page.messages
-    }
 
+    func threadPage(sessionId: String, anchor: String, before: String?, after: String?, limit: Int) async throws -> ThreadPage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let before { query.append(URLQueryItem(name: "before", value: before)) }
+        if let after { query.append(URLQueryItem(name: "after", value: after)) }
+        return try await client.get("/chat/sessions/\(escape(sessionId))/messages/\(escape(anchor))/thread", query: query)
+    }
 
     func messages(sessionId: String, before: String?, limit: Int) async throws -> MessagePage {
         var query = [URLQueryItem(name: "limit", value: String(limit))]
@@ -236,39 +296,13 @@ final class LiveBackend: RomeBackend {
         return try await client.get("/chat/sessions/\(escape(sessionId))/messages", query: query)
     }
 
-    func conciergeMessages(sessionId: String, before: String?, limit: Int, through: String?) async throws -> MessagePage {
-        var query = [URLQueryItem(name: "type", value: "concierge"), URLQueryItem(name: "limit", value: String(limit))]
-        if let before { query.append(URLQueryItem(name: "before", value: before)) }
-        if let through { query.append(URLQueryItem(name: "through", value: through)) }
-        let data: Data
-        do {
-            data = try await client.getData("/chat/sessions/\(escape(sessionId))/messages", query: query)
-        } catch let error as APIError where error.isNotConcierge {
-            // Not a Concierge chat: it pages by turns.
-            if let through { return try await messages(sessionId: sessionId, through: through, limit: limit) }
-            return try await messages(sessionId: sessionId, before: nil, limit: limit)
-        }
-        // An instance before the mode ignores `type` and answers a turn page.
-        if let wire = try? JSONDecoder().decode(ConciergeWirePage.self, from: data) { return wire.page() }
-        guard let page = try? JSONDecoder().decode(MessagePage.self, from: data) else { throw APIError.decoding }
-        return page
-    }
-
-    func conciergeThread(sessionId: String, key: String) async throws -> MessagePage {
-        let query = [URLQueryItem(name: "type", value: "concierge"), URLQueryItem(name: "thread", value: key)]
-        let data = try await client.getData("/chat/sessions/\(escape(sessionId))/messages", query: query)
-        if let wire = try? JSONDecoder().decode(ConciergeWirePage.self, from: data) { return wire.page(thread: true) }
-        guard let page = try? JSONDecoder().decode(MessagePage.self, from: data) else { throw APIError.decoding }
-        return page
-    }
-
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn {
-        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, thread: nil)
+        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: nil)
     }
 
-    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, thread: ThreadTarget?) async throws -> CreatedTurn {
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         var body: [String: JSONValue] = ["text": .string(text), "inputId": .string(inputId), "priority": .string(priority.rawValue)]
-        if let thread { body.merge(thread.body) { _, new in new } }
+        if let reply { body.merge(reply.body) { _, new in new } }
         if !files.isEmpty {
             body["files"] = .array(files.map { .object(["name": .string($0.name), "mimeType": .string($0.mimeType), "dataBase64": .string($0.dataBase64)]) })
         }
@@ -305,12 +339,6 @@ final class LiveBackend: RomeBackend {
         _ = try? await client.post("/chat/sessions/\(escape(sessionId))/read")
     }
 
-    @discardableResult
-    func markMessagesRead(sessionId: String, ids: [String]) async -> Bool {
-        guard !ids.isEmpty else { return true }
-        return (try? await client.post("/chat/sessions/\(escape(sessionId))/messages/read", json: .object(["ids": .array(ids.map { .string($0) })]))) != nil
-    }
-
     func readMark(sessionId: String) async -> String? {
         let session: SessionReadMark? = try? await client.get("/chat/sessions/\(escape(sessionId))")
         return session?.lastSeenActivityAt
@@ -329,24 +357,63 @@ final class LiveBackend: RomeBackend {
     }
 
     func taskList(chatId: String) async throws -> TaskListResponse {
-        try await client.get("/chats/\(escape(chatId))/tasks")
+        try await client.get("/chats/\(escape(chatId))/tasks", query: [Self.panelGrouping])
     }
 
     func endedTasks(chatId: String, endedBefore: String) async throws -> TaskListResponse {
-        try await client.get("/chats/\(escape(chatId))/tasks", query: [URLQueryItem(name: "endedBefore", value: endedBefore)])
+        try await client.get("/chats/\(escape(chatId))/tasks", query: [Self.panelGrouping, URLQueryItem(name: "endedBefore", value: endedBefore)])
+    }
+
+    /// Asks the task list for the one panel's groups (Scheduled), not the
+    /// older Tasks and Routines views.
+    private static let panelGrouping = URLQueryItem(name: "grouping", value: "panel")
+
+    func taskLinks(chatId: String, ids: [String]) async throws -> TaskLinksResponse {
+        try await client.get("/chats/\(escape(chatId))/task-links", query: [URLQueryItem(name: "ids", value: ids.joined(separator: ","))])
     }
 
     func stopListedTask(chatId: String, taskId: String) async throws {
         try await client.post("/chats/\(escape(chatId))/tasks/\(escape(taskId))/stop")
     }
 
+    func markListedTaskDone(chatId: String, taskId: String) async throws {
+        try await client.post("/chats/\(escape(chatId))/tasks/\(escape(taskId))/done")
+    }
+
+    func cancelListedCheck(chatId: String, checkId: String) async throws {
+        try await client.post("/chats/\(escape(chatId))/tasks/checks/\(escape(checkId))/cancel")
+    }
+
+    func unfollowListed(chatId: String, source: String, target: String) async throws {
+        try await client.post("/chats/\(escape(chatId))/tasks/follows/unfollow", json: .object(["source": .string(source), "target": .string(target)]))
+    }
+
+    func setListedRoutineEnabled(chatId: String, routineId: String, enabled: Bool) async throws {
+        try await client.post("/chats/\(escape(chatId))/tasks/routines/\(escape(routineId))/\(enabled ? "resume" : "pause")")
+    }
+
+    func deleteListedRoutine(chatId: String, routineId: String) async throws {
+        try await client.delete("/chats/\(escape(chatId))/tasks/routines/\(escape(routineId))")
+    }
+
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
         try await client.get("/chat/sessions/\(escape(chatId))/outputs")
     }
 
-    func chatOutputFile(path: String) async throws -> Data {
-        // Sent as written: the server already encoded the ids in it.
-        try await client.getFile(apiPath: path, percentEncodedQuery: nil, limit: APIClient.outputLimit, accept: "*/*")
+    func linkedFile(_ file: LinkedFile) async throws -> Data {
+        try await client.getFile(apiPath: file.apiPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, accept: "*/*")
+    }
+
+    func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind {
+        guard let logical = file.logicalPath, let folder = logical.split(separator: "/").first else { return .file }
+        // Encoded strictly, as the download is: a `+` would reach the server as a space.
+        let data = try await client.getData("/\(folder)/resolve", query: [URLQueryItem(name: "path", value: logical)])
+        let answer = try JSONDecoder().decode(JSONValue.self, from: data)
+        switch answer["type"]?.string {
+        case "directory": return .folder
+        case "missing": return .missing
+        default: return .file
+        }
     }
 
     func pendingApprovals() async throws -> [PendingApproval] {
@@ -369,6 +436,67 @@ final class LiveBackend: RomeBackend {
 
     func aiTools() async throws -> AIToolsStatus {
         try await client.get("/ai-tools/status")
+    }
+
+    func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus {
+        try await client.post("/ai-tools/refresh", query: [URLQueryItem(name: "provider", value: provider.wire)], as: AIToolsStatus.self)
+    }
+
+    func startChatGPTDeviceLogin() async throws -> DeviceLoginCode {
+        try await client.post("/ai-tools/codex/device-login/start", as: DeviceLoginCode.self)
+    }
+
+    func cancelChatGPTDeviceLogin() async {
+        _ = try? await client.post("/ai-tools/codex/device-login/cancel")
+    }
+
+    func logOut(_ account: AIAccount, moveExisting: Bool) async throws {
+        _ = try await client.post("/ai-tools/\(account.routeSegment)/logout", json: .object(["moveExisting": .bool(moveExisting)]))
+    }
+
+    func setDefaultProvider(_ provider: DefaultModelProvider, moveExisting: Bool) async throws {
+        try await client.put("/ai-tools/default", json: .object(["provider": .string(provider.wire), "moveExisting": .bool(moveExisting)]))
+    }
+
+    func chatSession(_ id: String) async throws -> ChatSession {
+        try await client.get("/chat/sessions/\(escape(id))")
+    }
+
+    func followDefault(sessionId: String) async throws -> ChatSession {
+        try await client.post("/chat/sessions/\(escape(sessionId))/model/follow-default", as: ChatSession.self)
+    }
+
+    func romeCredits() async throws -> RomeCreditsResponse.Credits? {
+        let response: RomeCreditsResponse = try await client.get("/ai-tools/rome-credits", reportsUnauthorized: false)
+        return response.credits
+    }
+
+    func showsAIToolUsage() async -> Bool {
+        guard let settings: JSONValue = try? await client.get("/settings", reportsUnauthorized: false) else { return true }
+        return settings["showAiToolUsage"]?.bool ?? true
+    }
+
+    func claudeLoginSocket() -> LoginSocket? {
+        var request = client.socketRequest("/ws/terminal")
+        guard let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        components.queryItems = [URLQueryItem(name: "preset", value: "claude-login")]
+        request.url = components.url
+        return WebLoginSocket(request: request)
+    }
+
+    func answerInteraction(sessionId: String, toolUseId: String, output: JSONValue) async throws {
+        let part: JSONValue = .object(["type": .string("interaction_result"), "toolUseId": .string(toolUseId), "output": output])
+        let body: JSONValue = .object(["inputId": .string(UUID().uuidString.lowercased()), "parts": .array([part])])
+        _ = try await client.post("/chat/sessions/\(escape(sessionId))/turns", json: body)
+    }
+
+    func switchProviderFailure(messageId: String, change: JSONValue) async throws -> Bool {
+        let answer: JSONValue = try await client.post("/ai-tools/provider-failures/\(escape(messageId))/switch", json: change, as: JSONValue.self)
+        return answer["refreshed"]?.bool ?? false
+    }
+
+    func continueProviderFailure(messageId: String) async throws {
+        _ = try await client.post("/ai-tools/provider-failures/\(escape(messageId))/continue")
     }
 
     func setConciergeEnabled(_ enabled: Bool) async throws {
@@ -435,6 +563,14 @@ final class LiveBackend: RomeBackend {
         client.socketRequest(VoiceInputWire.socketPath)
     }
 
+    func voiceConversationInfo() async throws -> VoiceConversationInfo? {
+        try await client.get("/voice-conversation")
+    }
+
+    func voiceConversationSocket() -> URLRequest? {
+        client.socketRequest(VoiceConversationWire.socketPath)
+    }
+
     func apps() async throws -> [InstalledApp] {
         let list: AppList = try await client.get("/apps")
         return list.apps
@@ -477,8 +613,8 @@ final class LiveBackend: RomeBackend {
         return .object(body)
     }
 
-    func chatShares(sessionId: String) async throws -> [ChatShareLink] {
-        try await client.get("/chat/sessions/\(escape(sessionId))/shares")
+    func allShares() async throws -> [ChatShareLink] {
+        try await client.get("/chat/shares")
     }
 
     func revokeShare(id: String) async throws {
@@ -534,19 +670,36 @@ enum ToolCallExtractor {
 }
 
 extension RomeBackend {
+    func threadPage(sessionId: String, anchor: String, before: String?, after: String?, limit: Int) async throws -> ThreadPage {
+        throw APIError.notFound
+    }
+
     /// Demo data and test doubles move a chat's work, as an older instance does.
     func archiveChat(_ id: String, stoppingWork: Bool) async throws { try await archiveChat(id) }
     func deleteChat(_ id: String, stoppingWork: Bool) async throws { try await deleteChat(id) }
     func chatWork(chatId: String) async throws -> ConciergeChatWork { throw APIError.notFound }
+    /// Test doubles hold no linked files.
+    func linkedFile(_ file: LinkedFile) async throws -> Data { throw APIError.notFound }
+    func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }
+    /// Test doubles archive nothing for good.
+    func archivedTopicChats() async throws -> [ChatSession] { [] }
+    func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws { throw APIError.notFound }
+    /// Test doubles keep no pins.
+    func pinChat(_ id: String, pinned: Bool) async throws { throw APIError.notFound }
     /// Demo data and test doubles hold every message in the newest page.
     func messages(sessionId: String, through: String, limit: Int) async throws -> MessagePage {
         try await messages(sessionId: sessionId, before: nil, limit: limit)
     }
     func taskList(chatId: String) async throws -> TaskListResponse { TaskListResponse(chatId: chatId, groups: []) }
     func endedTasks(chatId: String, endedBefore: String) async throws -> TaskListResponse { TaskListResponse(chatId: chatId, groups: []) }
+    func taskLinks(chatId: String, ids: [String]) async throws -> TaskLinksResponse { TaskLinksResponse(tasks: []) }
     func stopListedTask(chatId: String, taskId: String) async throws { throw APIError.notFound }
+    func markListedTaskDone(chatId: String, taskId: String) async throws { throw APIError.notFound }
+    func cancelListedCheck(chatId: String, checkId: String) async throws { throw APIError.notFound }
+    func unfollowListed(chatId: String, source: String, target: String) async throws { throw APIError.notFound }
+    func setListedRoutineEnabled(chatId: String, routineId: String, enabled: Bool) async throws { throw APIError.notFound }
+    func deleteListedRoutine(chatId: String, routineId: String) async throws { throw APIError.notFound }
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse { ChatOutputsResponse(outputs: []) }
-    func chatOutputFile(path: String) async throws -> Data { throw APIError.notFound }
     /// Demo data and test doubles hold the file as it is.
     func asset(path: String, width: Int?) async throws -> Data { try await asset(path: path) }
     /// Demo data and test doubles belong to no account.
@@ -557,23 +710,12 @@ extension RomeBackend {
     func connectors() async throws -> [ConnectorState] { [] }
     func agentName() async -> String? { nil }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
-    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, thread: ThreadTarget?) async throws -> CreatedTurn {
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)
     }
-    func thread(sessionId: String, root: String) async throws -> [ChatMessage] { throw APIError.notFound }
     func routines() async throws -> [RoutineRef] { throw APIError.notFound }
     func notifyServiceConnected(chatId: String, service: String) async {}
     func reportDeviceConnections(_ report: DeviceConnectionReport) async throws {}
-    /// Demo data and test doubles page by turns, as an instance before the mode does.
-    func conciergeMessages(sessionId: String, before: String?, limit: Int, through: String?) async throws -> MessagePage {
-        if let through { return try await messages(sessionId: sessionId, through: through, limit: limit) }
-        return try await messages(sessionId: sessionId, before: before, limit: limit)
-    }
-    func conciergeThread(sessionId: String, key: String) async throws -> MessagePage {
-        MessagePage(messages: try await thread(sessionId: sessionId, root: key), nextCursor: nil)
-    }
-    /// Demo data and test doubles keep no read marks of messages.
-    func markMessagesRead(sessionId: String, ids: [String]) async -> Bool { true }
     /// Demo data and test doubles have no read mark: no unread line.
     func readMark(sessionId: String) async -> String? { nil }
     /// Stand-ins (demo, tests) are no guardian of a real instance.
@@ -582,10 +724,25 @@ extension RomeBackend {
     /// Stand-ins have no voice input.
     func voiceInputInfo() async throws -> VoiceInputInfo? { nil }
     func voiceInputSocket() -> URLRequest? { nil }
+    func voiceConversationInfo() async throws -> VoiceConversationInfo? { nil }
+    func voiceConversationSocket() -> URLRequest? { nil }
     func apps() async throws -> [InstalledApp] { [] }
     func webSessionCookie() -> HTTPCookie? { nil }
+    func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus { try await aiTools() }
+    func startChatGPTDeviceLogin() async throws -> DeviceLoginCode { throw APIError.notFound }
+    func cancelChatGPTDeviceLogin() async {}
+    func logOut(_ account: AIAccount, moveExisting: Bool) async throws { throw APIError.notFound }
+    func setDefaultProvider(_ provider: DefaultModelProvider, moveExisting: Bool) async throws { throw APIError.notFound }
+    func chatSession(_ id: String) async throws -> ChatSession { throw APIError.notFound }
+    func followDefault(sessionId: String) async throws -> ChatSession { throw APIError.notFound }
+    func romeCredits() async throws -> RomeCreditsResponse.Credits? { nil }
+    func showsAIToolUsage() async -> Bool { true }
+    func claudeLoginSocket() -> LoginSocket? { nil }
+    func answerInteraction(sessionId: String, toolUseId: String, output: JSONValue) async throws { throw APIError.notFound }
+    func switchProviderFailure(messageId: String, change: JSONValue) async throws -> Bool { throw APIError.notFound }
+    func continueProviderFailure(messageId: String) async throws { throw APIError.notFound }
     func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink { throw APIError.notFound }
-    func chatShares(sessionId: String) async throws -> [ChatShareLink] { [] }
+    func allShares() async throws -> [ChatShareLink] { [] }
     func revokeShare(id: String) async throws {}
 }
 

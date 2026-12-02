@@ -24,6 +24,7 @@ export const AREA_PATHS = {
     "packages/channel-test-ui/",
     "packages/rome-node-cli/",
     "packages/rome-node-core/",
+    "packages/rome-node-core-darwin-arm64/",
     "packages/app-runtime-sdk/",
     "packages/api-types/",
     "packages/lib/",
@@ -40,6 +41,7 @@ export const AREA_PATHS = {
     "packages/ui/",
     "packages/web-content/",
     "packages/rome-node-ui/",
+    "packages/rome-node-web/",
     "packages/api-types/",
     "packages/app-runtime-sdk/",
     // Every package launches its suite through this wrapper, so a change to it
@@ -52,6 +54,7 @@ export const AREA_PATHS = {
     "packages/signer/",
     "packages/rome-node-cli/",
     "packages/rome-node-core/",
+    "packages/rome-node-core-darwin-arm64/",
     "packages/app-runtime-sdk/",
     "packages/desktop/",
     "packages/desktop-base-web/",

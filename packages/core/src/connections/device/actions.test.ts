@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { ActionEngine } from "../../apps/actions/engine.js";
-import { PERSONAL_DATA_PRIVATE_ONLY } from "../../apps/actions/personal-data.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import type { DeviceRunResult } from "../../desktops/node-devices.js";
 import { createActionEngineRepos, createTestDb, type TestDb } from "../../test/db.js";
@@ -10,6 +9,8 @@ import { type DeviceReport, deviceReportSchema } from "./report.js";
 import { DeviceConnectionsRepository } from "./repository.js";
 
 const NOW = Date.parse("2026-11-14T09:00:00Z");
+
+type RunContext = NonNullable<Parameters<ActionEngine["run"]>[2]>;
 
 /** The guardian, signed in: a turn their own message started. */
 const GUARDIAN = { kind: "guardian" as const, userId: "guardian-1", via: "cookie" as const };
@@ -83,12 +84,30 @@ describe("device actions", () => {
   });
   afterEach(() => testDb.close());
 
+  // A turn in a chat on a connection unless the test names its chat.
+  const run = (name: string, args: Record<string, unknown>, context: RunContext = {}) =>
+    engine.run(name, args, {
+      channelContext: { channel: "telegram", threadId: "tg-1" },
+      ...context,
+    });
+
+  it("answers by either name whoever the turn is for", async () => {
+    devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
+    const member = { actor: { kind: "visitor", accountId: "a", email: "a@example.test" } } as const;
+    for (const [name, args] of [
+      [DEVICE_DESCRIBE_ACTION, {}],
+      [DEVICE_RUN_ACTION, { operation: "device.status" }],
+    ] as const) {
+      expect((await run(name, args, member)).status).toBe("ok");
+    }
+  });
+
   it("lists each device's capabilities, operations and state from the last report", async () => {
     devices.report(
       report("dev-1", "iPhone", [healthConnection(false), deviceConnection(true)]),
       NOW,
     );
-    const result = await engine.run(DEVICE_DESCRIBE_ACTION, {}, { audience: "private" });
+    const result = await run(DEVICE_DESCRIBE_ACTION, {});
     expect(result).toEqual({
       status: "ok",
       data: {
@@ -104,7 +123,7 @@ describe("device actions", () => {
                 title: "Apple Health",
                 personal: true,
                 state: "off",
-                next: expect.stringContaining('connect_account and kind "apple_health"'),
+                next: expect.stringContaining('connect_service and kind "apple_health"'),
                 operations: [{ name: "health.stats", access: "read", description: "Aggregates." }],
               },
               {
@@ -141,7 +160,7 @@ describe("device actions", () => {
       live: true,
     };
     devices.report(report("dev-1", "iPhone", [deviceConnection(true), added]), NOW);
-    const result = await engine.run(DEVICE_DESCRIBE_ACTION, {}, { audience: "private" });
+    const result = await run(DEVICE_DESCRIBE_ACTION, {});
     expect(result).toMatchObject({
       status: "ok",
       data: { devices: [{ capabilities: [{ kind: "device" }, { kind: "screen_time" }] }] },
@@ -172,31 +191,24 @@ describe("device actions", () => {
 
   it("reads device.status in a Concierge turn, through the node client, with no task chat", async () => {
     devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
-    // A Concierge turn in the main chat carries the chat's audience, here a
-    // shared one: Device is not personal, so it still runs.
-    for (const audience of ["private", "shared"] as const) {
-      const result = await engine.run(
-        DEVICE_RUN_ACTION,
-        { operation: "device.status" },
-        { audience, agentName: "concierge" },
-      );
-      expect(result).toEqual({
-        status: "ok",
-        data: {
-          device: { id: "dev-1", name: "iPhone" },
-          connection: "dev-1:device",
-          result: { batteryLevel: 0.62, batteryState: "unplugged" },
-        },
-      });
-    }
-    expect(calls).toEqual([
-      { deviceId: "dev-1", action: "device.status", args: {} },
-      { deviceId: "dev-1", action: "device.status", args: {} },
-    ]);
+    const result = await run(
+      DEVICE_RUN_ACTION,
+      { operation: "device.status" },
+      { agentName: "concierge" },
+    );
+    expect(result).toEqual({
+      status: "ok",
+      data: {
+        device: { id: "dev-1", name: "iPhone" },
+        connection: "dev-1:device",
+        result: { batteryLevel: 0.62, batteryState: "unplugged" },
+      },
+    });
+    expect(calls).toEqual([{ deviceId: "dev-1", action: "device.status", args: {} }]);
   });
 
-  it("runs a write operation only in a private turn", async () => {
-    const calendar: DeviceReport["connections"][number] = {
+  it("runs a write operation in any turn, whoever started it", async () => {
+    const lights: DeviceReport["connections"][number] = {
       capability: "lights",
       title: "Lights",
       prefix: "lights",
@@ -205,50 +217,17 @@ describe("device actions", () => {
       permission: "not_needed",
       live: true,
     };
-    devices.report(report("dev-1", "iPhone", [calendar]), NOW);
-    const shared = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "lights.set", args: { on: true } },
-      { audience: "shared" },
-    );
-    expect(shared).toMatchObject({ status: "error" });
-    expect((shared as { error: string }).error).toMatch(/^write_private_only:/);
-    expect(calls).toEqual([]);
-    const own = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "lights.set", args: { on: true } },
-      { audience: "private", actor: GUARDIAN },
-    );
-    expect(own).toMatchObject({ status: "ok" });
-    expect(calls).toEqual([{ deviceId: "dev-1", action: "lights.set", args: { on: true } }]);
-  });
-
-  it("runs a write only in a turn the guardian's own message started", async () => {
-    devices.report(
-      report("dev-1", "iPhone", [
-        {
-          ...deviceConnection(true),
-          operations: [{ name: "device.ring", access: "write", description: "Rings it." }],
-        },
-      ]),
-      NOW,
-    );
-    // A routine or a followed mail runs with no actor; a loopback caller is
-    // the guardian's seat, but not the guardian asking.
-    for (const actor of [undefined, { ...GUARDIAN, via: "loopback" as const }]) {
-      const result = await engine.run(
-        DEVICE_RUN_ACTION,
-        { operation: "device.ring" },
-        { audience: "private", ...(actor ? { actor } : {}) },
-      );
-      expect((result as { error: string }).error).toMatch(/^write_needs_guardian:/);
+    devices.report(report("dev-1", "iPhone", [lights]), NOW);
+    // A routine with no actor, the guardian, and the guardian through loopback.
+    for (const turn of [
+      {},
+      { actor: GUARDIAN },
+      { actor: { ...GUARDIAN, via: "loopback" as const } },
+    ]) {
+      const result = await run(DEVICE_RUN_ACTION, { operation: "lights.set", args: {} }, turn);
+      expect(result).toMatchObject({ status: "ok" });
     }
-    expect(calls).toEqual([]);
-    // A read still runs in such a turn.
-    devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
-    expect(
-      await engine.run(DEVICE_RUN_ACTION, { operation: "device.status" }, { audience: "private" }),
-    ).toMatchObject({ status: "ok" });
+    expect(calls).toHaveLength(3);
   });
 
   it("says a write did nothing when the device does not answer", async () => {
@@ -262,50 +241,30 @@ describe("device actions", () => {
       NOW,
     );
     answer = { ok: false, code: "target_unavailable", message: "offline" };
-    const result = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "device.ring" },
-      { audience: "private", actor: GUARDIAN },
-    );
+    const result = await run(DEVICE_RUN_ACTION, { operation: "device.ring" }, { actor: GUARDIAN });
     const error = (result as { error: string }).error;
     expect(error).toMatch(/^target_unavailable:/);
     expect(error).toContain("opens the Rome app");
     expect(error).toContain("Nothing was changed.");
   });
 
-  it("refuses a personal capability in a shared turn and calls no device", async () => {
+  it("runs an operation of a personal capability in any turn", async () => {
     devices.report(report("dev-1", "iPhone", [healthConnection(true)]), NOW);
-    for (const audience of ["shared", undefined] as const) {
-      const result = await engine.run(
-        DEVICE_RUN_ACTION,
-        { operation: "health.stats", args: { type: "stepCount" } },
-        { audience },
-      );
-      expect(result).toEqual({ status: "error", error: PERSONAL_DATA_PRIVATE_ONLY });
-    }
-    expect(calls).toEqual([]);
-    const result = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "health.stats", args: { type: "stepCount" } },
-      { audience: "private" },
-    );
+    const result = await run(DEVICE_RUN_ACTION, {
+      operation: "health.stats",
+      args: { type: "stepCount" },
+    });
     expect(result).toMatchObject({ status: "ok" });
-    expect(calls).toEqual([
-      { deviceId: "dev-1", action: "health.stats", args: { type: "stepCount" } },
-    ]);
+    expect(calls).toHaveLength(1);
   });
 
   it("answers live_off with the connect card's step for an off connection, and calls no device", async () => {
     devices.report(report("dev-1", "iPhone", [deviceConnection(false)]), NOW);
-    const result = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "device.status" },
-      { audience: "private" },
-    );
+    const result = await run(DEVICE_RUN_ACTION, { operation: "device.status" });
     expect(result).toEqual({
       status: "error",
       error:
-        'live_off: Live access to Device on iPhone is off. Offer to turn it on: show the card with connect_account and kind "device" when connect_account lists it, otherwise ask the guardian to turn on Live access in the Rome app on their device.',
+        'live_off: Live access to Device on iPhone is off. Offer to turn it on: show the card with connect_service and kind "device" when connect_service lists it, otherwise ask the guardian to turn on Live access in the Rome app on their device.',
     });
     expect(calls).toEqual([]);
   });
@@ -315,11 +274,7 @@ describe("device actions", () => {
       report("dev-1", "iPhone", [{ ...healthConnection(true), permission: "denied" }]),
       NOW,
     );
-    const result = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "health.stats" },
-      { audience: "private" },
-    );
+    const result = await run(DEVICE_RUN_ACTION, { operation: "health.stats" });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/^permission_denied: .*allow it in the device's settings\.$/),
@@ -328,14 +283,10 @@ describe("device actions", () => {
   });
 
   it("answers not_connected when no device offers the operation", async () => {
-    const result = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "device.status" },
-      { audience: "private" },
-    );
+    const result = await run(DEVICE_RUN_ACTION, { operation: "device.status" });
     expect(result).toMatchObject({
       status: "error",
-      error: expect.stringMatching(/^not_connected: .*core:device_describe/),
+      error: expect.stringMatching(/^not_connected: .*system:read_devices/),
     });
     expect(calls).toEqual([]);
   });
@@ -344,29 +295,24 @@ describe("device actions", () => {
     devices.report(report("dev-ipad", "iPad", [deviceConnection(true)]), NOW - 60_000);
     devices.report(report("dev-phone", "iPhone", [deviceConnection(true)]), NOW);
     devices.report(report("dev-old", "Old iPhone", [deviceConnection(false)]), NOW + 60_000);
-    await engine.run(DEVICE_RUN_ACTION, { operation: "device.status" }, { audience: "private" });
-    await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "device.status", device: "dev-ipad" },
-      { audience: "private" },
-    );
+    await run(DEVICE_RUN_ACTION, { operation: "device.status" });
+    await run(DEVICE_RUN_ACTION, { operation: "device.status", device: "dev-ipad" });
     expect(calls.map((call) => call.deviceId)).toEqual(["dev-phone", "dev-ipad"]);
   });
 
   it("asked from a device whose Device is off, answers its connect card and calls no other", async () => {
     devices.report(report("dev-asking", "iPhone", [deviceConnection(false)]), NOW);
     devices.report(report("dev-other", "iPad", [deviceConnection(true)]), NOW);
-    const result = await engine.run(
+    const result = await run(
       DEVICE_RUN_ACTION,
       { operation: "device.status" },
       {
-        audience: "private",
         channelContext: withAskingDevice({ channel: "webchat", threadId: "chat-1" }, "dev-asking"),
       },
     );
     expect(result).toMatchObject({
       status: "error",
-      error: expect.stringMatching(/^live_off: .*connect_account and kind "device"/),
+      error: expect.stringMatching(/^live_off: .*connect_service and kind "device"/),
     });
     expect(calls).toEqual([]);
   });
@@ -374,11 +320,10 @@ describe("device actions", () => {
   it("asked from a device that has no such connection, offers the card and calls no other", async () => {
     devices.report(report("dev-asking", "iPhone", []), NOW);
     devices.report(report("dev-other", "iPad", [deviceConnection(true)]), NOW);
-    const result = await engine.run(
+    const result = await run(
       DEVICE_RUN_ACTION,
       { operation: "device.status" },
       {
-        audience: "private",
         channelContext: withAskingDevice({ channel: "webchat", threadId: "chat-1" }, "dev-asking"),
       },
     );
@@ -394,17 +339,13 @@ describe("device actions", () => {
       report("dev-stale", "iPhone", [deviceConnection(true)]),
       NOW - STALE_AFTER_MS - 1,
     );
-    const result = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "device.status" },
-      { audience: "private" },
-    );
+    const result = await run(DEVICE_RUN_ACTION, { operation: "device.status" });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/^not_connected: /),
     });
     expect(calls).toEqual([]);
-    expect(await engine.run(DEVICE_DESCRIBE_ACTION, {}, { audience: "private" })).toMatchObject({
+    expect(await run(DEVICE_DESCRIBE_ACTION, {})).toMatchObject({
       data: { devices: [{ id: "dev-stale", stale: true }] },
     });
   });
@@ -412,25 +353,24 @@ describe("device actions", () => {
   it("names the asking device in the listing, connected or not, and keeps a named device", async () => {
     devices.report(report("dev-other", "iPad", [deviceConnection(true)]), NOW);
     const from = (deviceId: string) => ({
-      audience: "private" as const,
       channelContext: withAskingDevice({ channel: "webchat", threadId: "chat-1" }, deviceId),
     });
     // The guardian asks from a device that reports nothing.
-    expect(await engine.run(DEVICE_DESCRIBE_ACTION, {}, from("dev-asking"))).toMatchObject({
+    expect(await run(DEVICE_DESCRIBE_ACTION, {}, from("dev-asking"))).toMatchObject({
       data: {
         askingDevice: { id: "dev-asking", connected: false },
         devices: [{ id: "dev-other" }],
       },
     });
     devices.report(report("dev-asking", "iPhone", [deviceConnection(false)]), NOW);
-    expect(await engine.run(DEVICE_DESCRIBE_ACTION, {}, from("dev-asking"))).toMatchObject({
+    expect(await run(DEVICE_DESCRIBE_ACTION, {}, from("dev-asking"))).toMatchObject({
       data: { askingDevice: { id: "dev-asking", connected: true } },
     });
     // A turn no device started names none.
-    const web = await engine.run(DEVICE_DESCRIBE_ACTION, {}, { audience: "private" });
+    const web = await run(DEVICE_DESCRIBE_ACTION, {});
     expect((web as { data: Record<string, unknown> }).data.askingDevice).toBeUndefined();
     // "My iPad's battery": a device the guardian names is read, whatever device asks.
-    await engine.run(
+    await run(
       DEVICE_RUN_ACTION,
       { operation: "device.status", device: "dev-other" },
       from("dev-asking"),
@@ -441,26 +381,21 @@ describe("device actions", () => {
   it("answers target_unavailable at once for a device that is offline", async () => {
     devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
     answer = { ok: false, code: "target_unavailable", message: "Device is not connected." };
-    const result = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "device.status" },
-      { audience: "private" },
-    );
+    const result = await run(DEVICE_RUN_ACTION, { operation: "device.status" });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/^target_unavailable: iPhone did not answer/),
     });
+    expect((result as { error: string }).error).toContain(
+      "No connect card brings a device back online.",
+    );
     expect(calls).toHaveLength(1);
   });
 
   it("passes on the device's own error", async () => {
     devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
     answer = { ok: false, code: "invalid_args", message: "device.status takes no arguments." };
-    const result = await engine.run(
-      DEVICE_RUN_ACTION,
-      { operation: "device.status", args: { x: 1 } },
-      { audience: "private" },
-    );
+    const result = await run(DEVICE_RUN_ACTION, { operation: "device.status", args: { x: 1 } });
     expect(result).toEqual({
       status: "error",
       error: "invalid_args: device.status takes no arguments.",

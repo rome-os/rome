@@ -6,13 +6,15 @@ Usage:
 
 Commands:
   connect          Keep this computer online as a remote executor.
+  computer-use setup  Open the macOS permission guide for Rome Computer Use.
+  web              Run the local Web UI to manage connection and audit logs.
   auth             Configure caller authorization through stdin or server mode.
   auth status      Report local caller configuration without revealing the token.
   device           List authorized devices (they may be offline).
   device describe  Query a device's platform and supported actions.
   device run       Execute an action on a device.
   device rename    Rename a device in the account.
-  device remove    Revoke a device and delete it from the account.
+  device remove    Remove a device from the account.
   cp               Copy a file to or from a device.
   watch            Stream caller connection snapshots and changes as JSON lines.
   daemon           Manage the caller's background connection.
@@ -30,6 +32,13 @@ Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 `;
 
 const commands: Record<string, string> = {
+  "computer-use setup": `Usage: rome-node computer-use setup [--pane accessibility|screen-recording|all] [--locale <tag>]
+
+Open the Rome Computer Use permission guide on this Mac.
+The guide opens System Settings and shows how to grant Accessibility and
+Screen Recording to Rome Computer Use. By default it starts at the first
+missing permission and uses the system language.
+`,
   watch: `Usage: rome-node watch
 
 Subscribe to caller connection state as newline-delimited JSON.
@@ -51,6 +60,8 @@ By default, the browser returns to a loopback listener on this computer.
 Use --device-code over SSH or on a headless computer to approve from another device.
 This mode prints a URL and user code without opening a browser or callback listener.
 Stored credentials are reused in either mode. SSH is not detected automatically.
+If <config dir>/web-config.json has executionEnabled set to false, connect honors it
+and runs in limited mode (refusing remote actions with computer_use_off).
 The process stays in the foreground. Ctrl+C disconnects and preserves authorization.
 On a terminal it shows the connection, request counts, and the latest requests. Otherwise
 it prints plain status lines to stderr, as a service or a redirect needs.
@@ -65,6 +76,47 @@ Options:
 Example:
   rome-node connect --name "My computer"
   rome-node connect --device-code --name "Remote Linux" --cloud https://romeos.cc
+`,
+  web: `Usage: rome-node web [--host <addr>] [--port <port>] [--cloud <origin>] [--name <name>] [--assets-dir <dir>]
+
+Start a lightweight Web UI to manage this computer's Rome Cloud device authorization,
+connection state, remote execution toggle, and local audit health.
+Built for container and headless deployments where a browser is easier than CLI logs.
+
+When bound to a loopback address (default: 127.0.0.1), local loopback access is
+passwordless until you set a custom password inside the Web UI (persisted as an scrypt
+hash in <config dir>/web-auth.json) or via ROME_NODE_UI_PASSWORD.
+When bound to a non-loopback address (such as --host 0.0.0.0 in Docker) with no
+password configured, open the Web UI within 10 minutes of startup to set the first
+password. If the window expires, restart the server to reopen it or set
+ROME_NODE_UI_PASSWORD and restart.
+
+First-run setup accepts localhost, .localhost names, and IP addresses by default
+to block DNS rebinding. For a custom domain behind a reverse proxy, list the domain
+in ROME_NODE_UI_SETUP_HOSTS.
+
+Web UI static assets are prebuilt in the official Docker image (ghcr.io/rome-os/rome-node)
+and available in a monorepo checkout after building @rome-os/node-web. The standalone
+@rome-os/node npm package does not bundle frontend assets; pass --assets-dir to serve
+a built asset directory from npm.
+
+Options:
+  --host <addr>       Listen address (default: ROME_NODE_WEB_HOST or 127.0.0.1).
+  --port <port>       Listen port (default: ROME_NODE_WEB_PORT or 4310).
+  --cloud <origin>    Default Cloud origin (default: ROME_NODE_CLOUD_URL or https://romeos.cc).
+  --name <name>       Default device name (default: ROME_NODE_NAME or computer hostname).
+  --assets-dir <dir>  Path to built Web UI static files (or ROME_NODE_WEB_ASSETS_DIR).
+
+Environment:
+  ROME_NODE_CONFIG_DIR      Configuration directory for credentials, web settings, and audit log.
+  ROME_NODE_UI_PASSWORD     Optional password for the Web UI (overrides any UI-managed password
+                            and skips first-run browser setup).
+  ROME_NODE_UI_SETUP_HOSTS  Comma-separated custom hostnames allowed during first-run setup.
+  ROME_NODE_WEB_ASSETS_DIR  Directory containing the built Web UI assets.
+
+Example:
+  rome-node web
+  rome-node web --host 0.0.0.0 --port 4310
 `,
   auth: `Usage:
   rome-node auth [--cloud <origin>] < token-file
@@ -146,17 +198,14 @@ The local exit status is 0 on success or 1 on failure.
 `,
   "device remove": `Usage: rome-node device remove <device-id>
 
-Revoke a device and delete it from the account. Use an ID from rome-node device.
-The device can be offline. A connected device is disconnected and must run
-rome-node connect and be approved again to come back.
+Remove a device from the account. Use an ID from rome-node device. The device
+can be offline. A connected device is disconnected and must run rome-node
+connect and be approved again to come back.
 
-Rome Cloud keeps a revoked device listed until the Gateway confirms the
-revocation. Until then remove fails with code revocation_pending: the device is
-already revoked, and running remove again later deletes it. Other failure codes
-are device_not_found, invalid_device_session, and cloud_unavailable.
-
-Prints {"type":"response","ok":true,"result":{}} on success. The local exit
-status is 0 on success or 1 on failure.
+Prints {"type":"response","ok":true,"result":{}} on success. Failures print
+{"type":"response","ok":false,"error":{"code":"...","message":"..."}} with code
+device_not_found, invalid_device_session, or cloud_unavailable.
+The local exit status is 0 on success or 1 on failure.
 `,
   "device run": `Usage:
   rome-node device run <device-id> <action> [--args <json>]
@@ -169,6 +218,12 @@ Computer actions:
   system.info  No arguments. Returns name, platform, and actions.
   exec         Run a program on the target computer.
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
+
+On a Mac with Window Control:
+  computer.request_access  Request local approval or reopen the approved permission guide.
+  computer.status          Read the current state. Pass {requestId} to follow one request.
+  computer.windows         List windows after the request reaches authorized.
+  computer.bind            Bind a window by its numeric ID after authorization.
 
 exec arguments:
   command      Required nonempty executable name or path.
@@ -309,6 +364,7 @@ Environment:
 export function commandHelp(positionals: string[], explicitTopic: boolean): string {
   if (positionals.length === 0) return overview;
   const topic = positionals.join(" ");
+  if (topic === "computer-use") return commands["computer-use setup"];
   if (Object.hasOwn(commands, topic)) return commands[topic];
   if (
     positionals[0] === "daemon" &&

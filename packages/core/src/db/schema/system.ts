@@ -10,7 +10,8 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import type { AgentInputState, StoredChatSettings } from "@rome-os/app-runtime";
-import type { DeviceFolder } from "@rome/api-types/devices";
+import type { StoredDeviceFolder } from "@rome/api-types/devices";
+import type { WorkingFolder } from "@rome/api-types/concierge";
 import type { SessionActor } from "../../access/session-actor.js";
 import type { UsageEvent } from "../../usage/events.js";
 import { TURN_FEEDBACK_RATINGS } from "@rome/api-types/trace-segments";
@@ -21,6 +22,9 @@ import {
 } from "@rome/api-types/approvals";
 
 const DEFAULT_WEBCHAT_PROJECT_NAME = "default";
+
+/** Who chose a chat's stored model. docs/domains/agents.md#pinned-chat */
+export type ModelSelectionBy = "owner" | "auto" | "kept";
 
 export const sessions = sqliteTable(
   "sessions",
@@ -97,8 +101,13 @@ export const sessionTurnCheckpoints = sqliteTable(
   (table) => [primaryKey({ columns: [table.sessionId, table.turnId] })],
 );
 
-/** The people the guardian knows (docs/concepts/people.md#person). Table name
- *  kept: renaming it needs a migration, and every reader already holds it. */
+/**
+ * The persons an earlier build kept, each with how close they were to the
+ * guardian. Nothing writes it. The startup step in
+ * `access/application/backfill-members.ts` reads which row is the guardian, to
+ * carry that person's `links` to the guardian in Identity. Kept, with `links`
+ * and `dismissed_accounts`, until a migration drops them.
+ */
 export const persons = sqliteTable("persons", {
   id: text("id").primaryKey(),
   displayName: text("display_name").notNull(),
@@ -110,11 +119,9 @@ export const persons = sqliteTable("persons", {
 });
 
 /**
- * Which person each account belongs to: a
- * [link](docs/domains/people.md#link). It names the account the way Chats
- * does, by the platform and the platform's own id for it
- * (docs/domains/chats.md#account), so one account is one row whichever of
- * Rome's accounts met it.
+ * Which `persons` row each account belonged to in an earlier build, by the
+ * platform and the platform's own id (docs/domains/chats.md#account). Nothing
+ * writes it. Startup reads the guardian's rows into Identity.
  */
 export const links = sqliteTable(
   "links",
@@ -125,26 +132,17 @@ export const links = sqliteTable(
       .notNull(),
     platform: text("platform").notNull(),
     accountId: text("account_id").notNull(),
-    /** A [delegate link](docs/domains/people.md#delegate-link): the account is
-     *  an agent's, acting for the person it is linked to. */
+    /** Set where the account was an agent's, acting for the person. */
     delegate: integer("delegate", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [
-    // One account belongs to exactly one person. Held in the database rather
-    // than checked before each write: two concurrent placements of the same
-    // waiting sender both read "unlinked" and both insert, and the People page
-    // would then show that account under two people at once.
+    // One account belonged to exactly one person.
     uniqueIndex("idx_links_account").on(table.platform, table.accountId),
   ],
 );
 
-/**
- * The accounts the guardian dismissed: decided to belong to nobody they track
- * (docs/domains/people.md#account). A dismissal is a decision about an
- * account, not a person, so it is keyed by the account the way a link is and
- * names no one. An account is linked or dismissed, never both: every write
- * that links an account deletes its dismissal in the same transaction.
- */
+/** The accounts the guardian, in an earlier build, decided belong to nobody.
+ *  Nothing reads or writes it. */
 export const dismissedAccounts = sqliteTable(
   "dismissed_accounts",
   {
@@ -152,6 +150,75 @@ export const dismissedAccounts = sqliteTable(
     accountId: text("account_id").notNull(),
   },
   (table) => [primaryKey({ columns: [table.platform, table.accountId] })],
+);
+
+/**
+ * The persons Rome knows, one row each (docs/design/identity.md).
+ * Nothing here knows who is a member.
+ */
+export const identities = sqliteTable("identities", {
+  id: text("id").primaryKey(),
+  name: text("name"),
+  avatarUrl: text("avatar_url"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
+
+/**
+ * Which person each account belongs to (docs/design/identity.md).
+ * Keyed by the account, so one account belongs to at most one person.
+ */
+export const identityAccounts = sqliteTable(
+  "identity_accounts",
+  {
+    platform: text("platform").notNull(),
+    accountId: text("account_id").notNull(),
+    identityId: text("identity_id")
+      .notNull()
+      .references(() => identities.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.platform, table.accountId] }),
+    index("idx_identity_accounts_identity").on(table.identityId),
+  ],
+);
+
+/**
+ * Open codes for adding an account to a person (docs/design/identity.md).
+ * Keyed by a hash of the code, never the code. One row per person: a new code
+ * replaces the earlier one, and deleting the person deletes their row.
+ */
+export const accountCodes = sqliteTable(
+  "account_codes",
+  {
+    codeHash: text("code_hash").primaryKey(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => identities.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+    usedAt: integer("used_at", { mode: "timestamp" }),
+  },
+  (table) => [uniqueIndex("idx_account_codes_person").on(table.personId)],
+);
+
+/**
+ * The members: each person with a role in this Rome (docs/design/access.md).
+ * Deleting the person deletes their row. The partial unique index holds the
+ * Rome to one guardian.
+ */
+export const members = sqliteTable(
+  "members",
+  {
+    identityId: text("identity_id")
+      .primaryKey()
+      .references(() => identities.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["guardian", "member"] }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_members_one_guardian").on(table.role).where(sql`${table.role} = 'guardian'`),
+  ],
 );
 
 /**
@@ -183,8 +250,7 @@ export const accountProfiles = sqliteTable(
 // and kept current by the ongoing `contacts.*` / `chats.*` / `messages.upsert`
 // events. Deliberately separate from the curated `persons` graph: a WhatsApp
 // account can have thousands of contacts, so they live here as a browsable
-// address book and are promoted to a `persons` row only on guardian action
-// (via the `POST /api/people` + `POST /api/people/:id/accounts` flow). The
+// address book, and only a contact that becomes a person gets a `persons` row. The
 // bridge key is the JID: a private contact's `jid` equals the `channelUserId`
 // inbound messages map to, so a promoted contact is recognized on its next
 // message with no extra wiring.
@@ -447,8 +513,10 @@ export const guardianAuth = sqliteTable("guardian_auth", {
 
 // The last Rome Cloud profile each visitor signed in with, kept so other
 // dashboard people see who sent a chat message. A visitor's own session holds
-// the same fields, but only in their cookie. Display only, never used for
-// authentication; a sign-in overwrites the row.
+// the same fields, but only in their cookie. Never used to sign anyone in. A
+// member's message on a platform is theirs as the account their email last
+// signed in with here (access/application/account-entry.ts). A sign-in
+// overwrites the row.
 export const visitorProfiles = sqliteTable("visitor_profiles", {
   accountId: text("account_id").primaryKey(),
   email: text("email").notNull(),
@@ -524,9 +592,11 @@ export const romeSessions = sqliteTable(
     largeModelSelection: text("large_model_selection"),
     // Who set large_model_selection: `owner` from the model menu or a first
     // message that named a model, `auto` when Rome picked it, as for a
-    // Concierge chat's default or a quota failover. NULL for selections made
-    // before this was kept. A change of Rome's default moves only `auto` ones.
-    largeModelSelectionBy: text("large_model_selection_by").$type<"owner" | "auto">(),
+    // Concierge chat's default. `kept` is Rome's pick that stays on its
+    // provider: the guardian switched only this chat, or changed the default
+    // without moving existing chats. NULL for selections made before this was
+    // kept. A change of the default moves only `auto` ones.
+    largeModelSelectionBy: text("large_model_selection_by").$type<ModelSelectionBy>(),
     // The reasoning effort a message to the chat runs at when it names none,
     // such as the brief and follow-ups the Concierge sends a task chat. NULL
     // takes the dashboard's setting.
@@ -535,7 +605,11 @@ export const romeSessions = sqliteTable(
     projectPath: text("project_path"),
     // Folder on a rome-node device the chat works in, set only when the chat
     // is created. NULL for every chat without one and every other session type.
-    deviceFolder: text("device_folder", { mode: "json" }).$type<DeviceFolder>(),
+    deviceFolder: text("device_folder", { mode: "json" }).$type<StoredDeviceFolder>(),
+    // A topic chat's working folders, the places its tasks can work in, as
+    // its Settings and the Concierge's topic_update set them. NULL for every
+    // other chat, and for a topic chat with none.
+    workingFolders: text("working_folders", { mode: "json" }).$type<WorkingFolder[]>(),
     // The rome-node device the guardian asked from when the Concierge last
     // handed this task chat work, so the task's live reads ask that device.
     // NULL for every other chat, and for a task started with no device.
@@ -669,10 +743,6 @@ export const chatMessages = sqliteTable(
     // (docs/domains/chats.md#reaction); null for none.
     reaction: text("reaction"),
     saidAt: integer("said_at", { mode: "timestamp" }).notNull(),
-    // When the chat's owner saw the line (docs/domains/chats.md#chat-thread);
-    // null for a line not yet seen. A Concierge chat has the one reader, its
-    // owner, so one column is enough.
-    readAt: integer("read_at", { mode: "timestamp" }),
   },
   (table) => [
     uniqueIndex("idx_chat_messages_key").on(table.chatId, table.key),
@@ -729,119 +799,70 @@ export const chatAddresses = sqliteTable(
 );
 
 /**
- * The Concierge's own todo list (rome-os/rome#1508). Only the Concierge's
- * tools write it, and every state is its own judgement. A row links at most
- * one task chat; deleting the chat leaves the row, unlinked. Times are
- * milliseconds, so "updated after the click" and "dirty before the build" are
- * decided finer than a second.
+ * What the Concierge knows about a task chat that the chat does not: a task
+ * is its task chat (docs/domains/chats.md#task), so this table holds one row
+ * per task chat, keyed by the chat's id, and nothing the chat already says.
+ * The task's name, owner, archive state and creation time are the chat's own.
+ * Deleting the chat deletes the row. Times are milliseconds, so "updated
+ * after the click" and "dirty before the build" are decided finer than a
+ * second.
  */
-export const conciergeTasks = sqliteTable(
-  "concierge_tasks",
-  {
-    id: text("id").primaryKey(),
-    title: text("title").notNull(),
-    /**
-     * The state the Concierge wrote before Rome derived a task's status. Read
-     * only, by the migration that set the facts it stood for. Only a failed
-     * start still writes it, as dropped, beside its outcome.
-     */
-    state: text("state", {
-      enum: ["next", "doing", "watching", "needs_user", "done", "dropped"],
-    }).notNull(),
-    /** One line, the result or the current status. */
-    summary: text("summary"),
-    /** What the Concierge keeps for its later self about the task. Never shown to the owner. */
-    note: text("note"),
-    /** What a `watching` or `needs_user` row waits for. */
-    waitingOn: text("waiting_on"),
-    /** The next check of a `watching` row, or the planned time of a `next` one. */
-    dueAt: integer("due_at", { mode: "timestamp_ms" }),
-    /** Order inside Up next, decided by the Concierge. */
-    rank: integer("rank"),
-    sessionId: text("session_id").references(() => romeSessions.id, { onDelete: "set null" }),
-    /**
-     * The Concierge chat the row came from, where its results go. Null is the
-     * main chat, so a row from a deleted chat reports there.
-     */
-    chatId: text("chat_id").references(() => romeSessions.id, { onDelete: "set null" }),
-    /**
-     * Whose Concierge the row is: "guardian" or "visitor:<account>". Set when
-     * the row is made, from the chat it is made in, and never changed, so it
-     * outlives that chat.
-     */
-    ownerKey: text("owner_key").notNull().default("guardian"),
-    /**
-     * The Concierge chat message the row points back to, in Chats. Cleared when
-     * the message goes, and the panel then offers no jump. The text is never
-     * copied.
-     */
-    sourceMessageId: integer("source_message_id").references(() => chatMessages.id, {
-      onDelete: "set null",
-    }),
-    /**
-     * The legacy chat row the row pointed back to before the Chats switch,
-     * until the switch's backfill finds that row's message in Chats. Dropped
-     * with the legacy rows.
-     */
-    legacySourceMessageId: text("legacy_source_message_id"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-    /** Set while the state is `done` or `dropped`. */
-    completedAt: integer("completed_at", { mode: "timestamp_ms" }),
-    archivedAt: integer("archived_at", { mode: "timestamp_ms" }),
-    /**
-     * Set when archiving the task chat archived the row too, so unarchiving
-     * the chat brings back only that row, not one archived before.
-     */
-    archivedWithChat: integer("archived_with_chat", { mode: "boolean" }).notNull().default(false),
-    /** When a task chat was first linked. A row links one task chat in its life. */
-    linkedAt: integer("linked_at", { mode: "timestamp_ms" }),
-    /**
-     * When the task was stopped, and who or what stopped it. Cleared when new
-     * words take the task up again (`resume`).
-     */
-    stoppedAt: integer("stopped_at", { mode: "timestamp_ms" }),
-    stopReason: text("stop_reason", { enum: ["concierge", "guardian", "archived", "deleted"] }),
-    /** How the task chat's latest turn ended, or its start failed. Rome writes it. */
-    lastOutcome: text("last_outcome", { enum: ["succeeded", "failed", "stopped"] }),
-    /**
-     * Set when the task chat's work ends, cleared once the Concierge reported
-     * it. Kept here so a restart still knows a result was never said.
-     */
-    outcomeUnsaid: integer("outcome_unsaid", { mode: "boolean" }).notNull().default(false),
-    /**
-     * When the wait that ended the task for no response began, once Rome
-     * handled its expiry, so a restart never handles one wait twice.
-     */
-    expiredWaitAt: integer("expired_wait_at", { mode: "timestamp_ms" }),
-    /** Set when the task ended for no response, until a digest of its chat listed it. */
-    noResponseUnlisted: integer("no_response_unlisted", { mode: "boolean" })
-      .notNull()
-      .default(false),
-    /**
-     * When a digest of its chat listed the row as a day old with no task chat
-     * started and nothing scheduled, so the Concierge asked its owner. A row
-     * is listed so once.
-     */
-    unstartedListedAt: integer("unstarted_listed_at", { mode: "timestamp_ms" }),
-    /**
-     * Set when Rome gave up telling the Concierge the task chat's result, so
-     * its owner was never told; cleared by the next result.
-     */
-    reportGivenUp: integer("report_given_up", { mode: "boolean" }).notNull().default(false),
-    /**
-     * When the task's derived status ended, kept as a fact it follows from
-     * changes and cleared if it opens again. The lists age ended rows by it.
-     */
-    endedAt: integer("ended_at", { mode: "timestamp_ms" }),
-  },
-  (table) => [
-    // A chat belongs to at most one row, so a chat event maps to exactly one row.
-    uniqueIndex("idx_concierge_tasks_session")
-      .on(table.sessionId)
-      .where(sql`${table.sessionId} is not null`),
-  ],
-);
+export const taskChats = sqliteTable("task_chats", {
+  sessionId: text("session_id")
+    .primaryKey()
+    .references(() => romeSessions.id, { onDelete: "cascade" }),
+  /**
+   * The Concierge chat the task reports to, where its results go. Null, or a
+   * chat that is gone, is the owner's main chat.
+   */
+  conciergeChatId: text("concierge_chat_id").references(() => romeSessions.id, {
+    onDelete: "set null",
+  }),
+  /**
+   * The Concierge chat message the task points back to, in Chats. Cleared when
+   * the message goes. The text is never copied.
+   */
+  sourceMessageId: integer("source_message_id").references(() => chatMessages.id, {
+    onDelete: "set null",
+  }),
+  /** What the Concierge keeps for its later self about the task. Never shown to the owner. */
+  note: text("note"),
+  /**
+   * When the task was stopped. Cleared when new words take the task up again
+   * (`resume`).
+   */
+  stoppedAt: integer("stopped_at", { mode: "timestamp_ms" }),
+  /**
+   * How the task chat's latest turn ended, or its start failed; or
+   * `done_by_owner` beside `stoppedAt` when its owner marked it done. Rome
+   * writes it.
+   */
+  lastOutcome: text("last_outcome", { enum: ["succeeded", "failed", "stopped", "done_by_owner"] }),
+  /**
+   * Set when the task chat's work ends, cleared once the Concierge reported
+   * it. Kept here so a restart still knows a result was never said.
+   */
+  outcomeUnsaid: integer("outcome_unsaid", { mode: "boolean" }).notNull().default(false),
+  /**
+   * When the wait that ended the task for no response began, once Rome
+   * handled its expiry, so a restart never handles one wait twice.
+   */
+  expiredWaitAt: integer("expired_wait_at", { mode: "timestamp_ms" }),
+  /** Set when the task ended for no response, until a digest of its chat listed it. */
+  noResponseUnlisted: integer("no_response_unlisted", { mode: "boolean" }).notNull().default(false),
+  /**
+   * Set when Rome gave up telling the Concierge the task chat's result, so
+   * its owner was never told; cleared by the next result.
+   */
+  reportGivenUp: integer("report_given_up", { mode: "boolean" }).notNull().default(false),
+  /**
+   * When the task's derived status ended, kept as a fact it follows from
+   * changes and cleared if it opens again. The lists age ended rows by it.
+   */
+  endedAt: integer("ended_at", { mode: "timestamp_ms" }),
+  /** When Rome last wrote the row: a restart finds the task chats active since. */
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
 
 /**
  * Which Concierge turn took each guardian message of a Concierge chat, and
@@ -895,9 +916,9 @@ export const conciergeMessageTurns = sqliteTable(
 export const conciergeMessageTasks = sqliteTable(
   "concierge_message_tasks",
   {
-    taskId: text("task_id")
+    taskChatId: text("task_chat_id")
       .notNull()
-      .references(() => conciergeTasks.id, { onDelete: "cascade" }),
+      .references(() => taskChats.sessionId, { onDelete: "cascade" }),
     chatId: text("chat_id").notNull(),
     messageKey: text("message_key").notNull(),
     /** The order it was made in, raised each time it is made again: a task follows its highest. */
@@ -910,7 +931,7 @@ export const conciergeMessageTasks = sqliteTable(
     endedAs: text("ended_as"),
   },
   (table) => [
-    primaryKey({ columns: [table.taskId, table.chatId, table.messageKey] }),
+    primaryKey({ columns: [table.taskChatId, table.chatId, table.messageKey] }),
     index("idx_concierge_message_tasks_message").on(table.chatId, table.messageKey),
   ],
 );
@@ -1095,6 +1116,7 @@ export const romeAgentMessages = sqliteTable(
     id: text("id").primaryKey(),
     sessionId: text("session_id").notNull(),
     turnId: text("turn_id"),
+    traceArchiveId: text("trace_archive_id"),
     inputState: text("input_state").$type<AgentInputState>(),
     actor: text("actor", { mode: "json" }).$type<SessionActor>(),
     role: text("role").notNull(), // 'user' | 'assistant' | 'notification' | 'trace'
@@ -1120,6 +1142,9 @@ export const romeAgentMessages = sqliteTable(
   (table) => [
     index("idx_rome_agent_messages_session_id").on(table.sessionId),
     index("idx_rome_agent_messages_turn_id").on(table.turnId),
+    index("idx_rome_agent_messages_trace_archive")
+      .on(table.traceArchiveId)
+      .where(sql`${table.traceArchiveId} IS NOT NULL`),
     index("idx_rome_agent_messages_role_created_at").on(table.role, table.createdAt),
     // A session's newest trace, for the sidebar's lastTurnFailed. Without it
     // SQLite walks the role index across every session's traces.
@@ -1146,6 +1171,35 @@ export const romeAgentMessagePlatformIds = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.platformMessageId] })],
 );
+
+export const romeTraceArchives = sqliteTable(
+  "rome_trace_archives",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id").notNull(),
+    status: text("status", { enum: ["exported", "stored", "pruned", "discarded"] }).notNull(),
+    location: text("location").notNull(),
+    bytes: integer("bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    manifest: text("manifest"),
+    blockCount: integer("block_count").notNull(),
+    messageCount: integer("message_count").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    storedAt: integer("stored_at", { mode: "timestamp" }),
+    prunedAt: integer("pruned_at", { mode: "timestamp" }),
+  },
+  (table) => [index("idx_rome_trace_archives_session").on(table.sessionId)],
+);
+
+// SQL reads these for usage, model, status and subagent rollups. Any SQL that
+// reads block types from old sessions must use one of these.
+export const ARCHIVE_KEEP_BLOCK_TYPES = [
+  "result",
+  "error",
+  "turn_end",
+  "subagent_start",
+  "subagent_result",
+] as const;
 
 // Append-only storage for trace content, avoiding the O(N²) cost of storing
 // the whole trace as one JSON array on the role='trace' rome_agent_messages
@@ -1254,14 +1308,15 @@ export const routines = sqliteTable(
     // Optional caller-assigned identity. Unique when set (SQLite treats multiple
     // NULLs as distinct, so most routines can leave it null). Lets a caller make
     // create_routine idempotent/dedup-able without overloading `name` (the human
-    // title): briefing keys its managed routines `briefing-*` and recreates them
-    // by key. A duplicate key is rejected at create time.
+    // title): an app can key its managed routines and recreate them by key. A
+    // duplicate key is rejected at create time.
     key: text("key").unique(),
-    // The app that owns and manages this routine (its appId), e.g. "briefing".
+    // The app that owns and manages this routine (its appId), e.g. "dream".
     // Null for routines a guardian or agent created directly. A managed routine is
     // the app's to maintain: users can't delete it (the dashboard/DELETE path and
     // agent's delete_routine both refuse), only the managing app can — so an app
     // can freely recreate its routines on sync without a user pruning them.
+    // Uninstalling the app deletes its routines.
     managedBy: text("managed_by"),
     enabled: integer("enabled", { mode: "boolean" }).default(true),
 
@@ -1502,7 +1557,7 @@ export const connectionGrants = sqliteTable(
   "connection_grants",
   {
     // The connection that holds the grant. A connection holds exactly one.
-    // Vocabulary: docs/domains/connections.md#grant.
+    // Vocabulary: docs/design/connections.md.
     custody: text("custody").primaryKey(),
     state: text("state").notNull(), // unauthorized | authorized | degraded
     credential: text("credential", { mode: "json" }), // PersistedCredential | null
@@ -1521,7 +1576,7 @@ export const connectionGrants = sqliteTable(
     // At most one connection reaches an account at a time, across every kind of
     // connection on its platform. A broken (degraded) grant still counts, so a
     // broken connection keeps its account. Vocabulary:
-    // docs/domains/connections.md#connection.
+    // docs/design/connections.md.
     uniqueIndex("uq_connection_grants_account")
       .on(table.platform, table.accountId)
       .where(sql`${table.accountId} IS NOT NULL AND ${table.state} != 'unauthorized'`),
@@ -1669,7 +1724,7 @@ export const personalDataIngests = sqliteTable(
 // Device connections: what each of the guardian's devices lets Agents reach
 // live over rome-node, one row per device and capability, as the device last
 // reported it. Holds nothing of personal data or sync. Concept:
-// docs/domains/connections.md#device-connection. All access goes through
+// docs/design/connections.md. All access goes through
 // packages/core/src/connections/device/repository.ts.
 export const deviceConnections = sqliteTable(
   "device_connections",

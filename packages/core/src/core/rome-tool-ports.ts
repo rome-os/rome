@@ -4,11 +4,9 @@
 // Vocabulary: docs/domains/agents.md#rome-tools.
 
 import type { ThreadContext } from "@rome-os/app-runtime";
-import type { PlaceAudience } from "./place-audience.js";
 import {
   type AgentAction,
   type AgentActions,
-  narrowerAudience,
   type DeferTool,
   type RomeTool,
   type SessionTools,
@@ -26,12 +24,12 @@ import {
   type RoutineActivationGate,
 } from "../routines/propose-routine-tool.js";
 import type { SessionToolsProvider } from "./session-tools.js";
-import { connectAccountTools } from "./connect-account-tool.js";
+import { connectServiceTools } from "./connect-service-tool.js";
 import type { DeviceKind, DeviceKindState } from "../connections/connect-card.js";
 import { askingDeviceOf, type LiveTurn } from "../connections/device/live-route.js";
-import { type PrivateTurn, shareLocationTools } from "./share-location-tool.js";
+import { shareLocationTools } from "./share-location-tool.js";
 import { showCardTools } from "./show-card-tool.js";
-import { withoutSessionActor, type SessionActor } from "../access/session-actor.js";
+import { isPerson, withoutSessionActor, type SessionActor } from "../access/session-actor.js";
 import { withTaskInputActor } from "../webchat/task-input-actor.js";
 import { sameActor } from "../agent/index.js";
 
@@ -43,23 +41,19 @@ export interface RomeToolPortsDeps {
   eventSources?: EventSources;
   /** Whose a dashboard chat is, for a wake scheduled in one. */
   webchatRepo?: Pick<WebChatRepository, "getSession">;
-  /** Who can read a chat. Absent, every chat is shared. */
-  placeAudience?: PlaceAudience;
   /** The tools Rome adds for an agent. When absent, a session carries none. */
   sessionTools?: SessionToolsProvider;
   /**
-   * Whose task `taskId` is, or null when there is none, so a check names only
-   * a task of its own chat's owner. When absent, no check names a task.
+   * Whose task chat `chatId` is, or null when it is none, so a check names
+   * only a task chat of its own chat's owner. When absent, no check names one.
    */
-  taskOwner?: (taskId: string) => Promise<string | null>;
-  /** The device kinds `connect_account` connects. When absent, none. */
+  taskOwner?: (chatId: string) => Promise<string | null>;
+  /** The device kinds `connect_service` connects. When absent, none. */
   deviceKinds?: () => readonly DeviceKind[];
   /** How a device kind stands for a turn, on its asking device alone when it has one. */
   deviceState?: (kind: string, turn: LiveTurn) => DeviceKindState | undefined;
   /** The guardian's language (`en`, `zh-CN`), which a device connect card's words follow. */
   guardianLanguage?: () => Promise<string | null>;
-  /** Whether a turn is read by the guardian alone. When absent, none is. */
-  privateTurn?: PrivateTurn;
 }
 
 export interface RomeToolPorts {
@@ -84,27 +78,28 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   // agent may call: its allow-list, or everything for "*". Both the
   // model-facing catalog and the execution gate derive from it, so they can't
   // disagree. It's consulted per request, so an action installed
-  // mid-conversation by `app_management` is callable in the same session.
+  // mid-conversation by `system:app_management` is callable in the same session.
+  const permittedActions = (turn: TurnFacts): Action[] =>
+    actionRegistry.getForAgent([...turn.actions]);
   const findPermittedAction = (turn: TurnFacts, name: string): Action | undefined => {
     const requestedAction = actionRegistry.get(name);
     if (!requestedAction) throw new Error(`Unknown action: ${name}`);
-    return actionRegistry
-      .getForAgent([...turn.actions])
-      .find((action) => action.config.name === requestedAction.config.name);
+    return permittedActions(turn).find(
+      (action) => action.config.name === requestedAction.config.name,
+    );
   };
 
   const actions: AgentActions = {
-    list: (turn) => actionRegistry.getForAgent([...turn.actions]).map(toAgentAction),
+    list: (turn) => permittedActions(turn).map(toAgentAction),
+    find: (turn, name) => {
+      const canonical = actionRegistry.getCanonicalName?.(name) ?? name;
+      return actions.list(turn).find((action) => action.name === canonical);
+    },
     appOf: (name) => {
       const metadata = actionRegistry.getMetadata?.(name);
       return metadata?.ownerType === "app" ? metadata.ownerId : undefined;
     },
-    permits: (turn, name) => {
-      const canonical = actionRegistry.getCanonicalName?.(name) ?? name;
-      return actionRegistry
-        .getForAgent([...turn.actions])
-        .some((action) => action.config.name === canonical);
-    },
+    permits: (turn, name) => actions.find(turn, name) !== undefined,
     run: (turn, name, input) =>
       turn.inTurn(() =>
         asTurnActor(turn, async (actor) => {
@@ -115,12 +110,6 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           return actionEngine.run(action.config.name, input as Record<string, unknown>, {
             initiator: `agent:${turn.agentName}`,
             ...(actor ? { actor } : {}),
-            // Read again on each call, so a chat that opens to visitors after
-            // the turn started reads no personal data.
-            audience: narrowerAudience(
-              turn.audience(),
-              (await deps.placeAudience?.(turn.threadContext())) ?? "shared",
-            ),
             channelContext: turn.threadContext(),
             sharedContext: turn.sharedContext(),
             sessionId: turn.sessionId,
@@ -142,18 +131,20 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
     turnId: turn.turnId(),
   });
 
-  // `defer` creates its one-off through `create_routine` directly, not through
+  // `defer` creates its one-off through `system:create_routine` directly, not through
   // the agent's action allow-list: `defer` is a built-in.
   const defer: Pick<DeferTool, "schedule"> = {
     schedule: (turn, wakeUp) =>
       turn.inTurn(() =>
         asTurnActor(turn, async () => {
           const ownerKey = await dashboardChatOwner(deps.webchatRepo, turn.threadContext());
-          // A check names only a task of the owner whose chat schedules it.
-          if (wakeUp.taskId) {
-            const owner = (await deps.taskOwner?.(wakeUp.taskId)) ?? null;
-            if (owner === null || owner !== (ownerKey ?? "guardian")) {
-              throw new Error(`No task ${wakeUp.taskId}. Use task_list to find it.`);
+          // A check names only a task chat of the owner whose dashboard chat
+          // schedules it. A chat on a connection is every member's, as its
+          // task list is, so a check there names any task chat.
+          if (wakeUp.chatId) {
+            const owner = (await deps.taskOwner?.(wakeUp.chatId)) ?? null;
+            if (owner === null || (ownerKey !== undefined && owner !== ownerKey)) {
+              throw new Error(`No task chat ${wakeUp.chatId}. Use chat_list to find it.`);
             }
           }
           return runDefer(wakeUp, {
@@ -167,7 +158,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
             },
             createRoutine: async (createArgs) => {
               const result = await actionEngine.run(
-                "create_routine",
+                "system:create_routine",
                 createArgs,
                 agentRunContext(turn),
               );
@@ -189,7 +180,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   };
 
   // `propose_routine` auto-enables only a routine the agent could already
-  // create with `create_routine` itself (the same check, non-throwing), with
+  // create with `system:create_routine` itself (the same check, non-throwing), with
   // args that fit the target action's schema.
   const routineActivation = (turn: TurnFacts): RoutineActivationGate => ({
     canCallAction: (name) => {
@@ -222,6 +213,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
             getThreadContext: turn.threadContext,
             getTurnPushLevel: turn.pushLevel,
             getTurnReportedTask: turn.reportedTask,
+            getTurnActor: () => turn.actor() as SessionActor | undefined,
             captureTaskInput: () => {
               if (turn.live?.() === false) throw new Error("Task input source is not live");
               const thread = turn.threadContext();
@@ -231,13 +223,11 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
               const sourceChatId = thread?.threadId;
               const channel = thread?.channel;
               const threadType = thread?.threadType;
-              const audience = turn.audience();
               const sameSource = () => {
                 const live = turn.threadContext();
                 return (
                   turn.turnId() === turnId &&
                   sameActor(turn.actor(), actor) &&
-                  turn.audience() === audience &&
                   live?.channel === channel &&
                   live?.threadType === threadType &&
                   live?.threadId === sourceChatId
@@ -248,8 +238,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
               const source =
                 turn.live?.() === true &&
                 actor &&
-                (actor.kind === "guardian" || actor.kind === "visitor") &&
-                (actor.kind !== "guardian" || audience === "private") &&
+                isPerson(actor) &&
                 turn.agentName === "core:concierge" &&
                 !turn.isSubagent &&
                 turnId &&
@@ -261,7 +250,6 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
                       chatId: sourceChatId,
                       turnId,
                       actor,
-                      audience,
                       isCurrent: sourceCurrent,
                     }
                   : undefined;
@@ -288,9 +276,9 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
         // A session whose own tools already show a connect card (the
         // Concierge's `connect_card`) keeps that one for the kinds Rome
         // connects itself, so the agent has one way to ask for each, and gets
-        // `connect_account` for device kinds alone, which that card does not
+        // `connect_service` for device kinds alone, which that card does not
         // connect.
-        ...connectAccountTools({
+        ...connectServiceTools({
           widgets: turn.widgets,
           hasSpeaker,
           devices: deps.deviceKinds?.(),
@@ -303,7 +291,6 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           turn,
           widgets: turn.widgets,
           hasSpeaker,
-          privateTurn: deps.privateTurn,
         }),
         // A session whose own tools already show an agent card (the
         // Concierge's `show_card`) keeps that one.

@@ -2,14 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { ConnectionSlotCard } from "@/components/connection-slot-card";
+import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-slot-card";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
+import { warnIfAccessKept } from "@/components/connections/access-kept-warning";
 import { revokeConnectionGrant } from "@/lib/connections-api";
 import { isElectronShell } from "@/lib/electron-shell";
-import type { ConnectionCard, ConnectionSlot } from "@/lib/connection-cards";
+import {
+  connectionIdentitySubtitle,
+  type ConnectionCard,
+  type ConnectionSlot,
+} from "@/lib/connection-cards";
 
 /**
  * Hand the guardian to the broker.
@@ -48,12 +52,12 @@ function openAuthorizeUrl(url: string): void {
  * - Unconnected → the frame's `+` bullets + privacy note, and a Connect
  *   button that starts the setup (→ redirect to the broker). While a
  *   returned setup finishes redeeming, the standard renderer narrates it.
- * - Unavailable (connect hint reports the host can't offer it) → a disabled
- *   Connect button with the reason.
+ * - Unavailable → a disabled Connect button for unconnected slots. Connected
+ *   slots keep the account summary and Disconnect, with the reason below.
  * - Connected → the account identity in the card header (avatar when present)
  *   with optional account detail, Disconnect + Reconnect.
- * - Degraded → the connected layout with an attention-toned "Access expired"
- *   subtitle and Reconnect promoted to the primary action.
+ * - Degraded → an "Access expired" notice below the summary, with Reconnect
+ *   beside Disconnect when a new setup can start.
  *
  * Shopify's connect hint is Shopify's install link, so its Connect and Reconnect
  * open that link in a new tab instead of starting the setup. Shopify asks which
@@ -140,6 +144,7 @@ export function OAuthConnectionSection({
       // fresh Connect instead of the previous "done"/"cancelled" view.
       setup.reset();
       onRefresh();
+      warnIfAccessKept(result);
     }
     setDisconnecting(false);
   }
@@ -163,10 +168,11 @@ export function OAuthConnectionSection({
     </div>
   ) : null;
 
-  // Unavailable on this host — render the unconnected card with a disabled
-  // control and the reason.
-  if (card.connect && !card.connect.available) {
-    const reason = card.connect.unavailableReason ?? t("connections.oauth.unavailable");
+  const unavailableReason =
+    card.connect && !card.connect.available
+      ? (card.connect.unavailableReason ?? t("connections.oauth.unavailable"))
+      : null;
+  if (slot.state === null && unavailableReason !== null) {
     return (
       <ConnectionSlotCard
         service={card.service}
@@ -176,10 +182,10 @@ export function OAuthConnectionSection({
         icon={<ConnectionBrandBadge connection={card.service} />}
       >
         <div>
-          <Button variant="outline" disabled title={reason}>
+          <Button variant="outline" disabled title={unavailableReason}>
             {t("common.connect")}
           </Button>
-          <p className="mt-2 text-ui text-muted-foreground">{reason}</p>
+          <p className="mt-2 text-ui text-muted-foreground">{unavailableReason}</p>
         </div>
       </ConnectionSlotCard>
     );
@@ -203,15 +209,17 @@ export function OAuthConnectionSection({
           // the affordance is the same: reopen, or cancel and escape the flow.
           pendingRedirectControls
         ) : setup.state && setup.state.status !== "cancelled" ? (
-          <SetupRenderer
-            state={setup.state}
-            busy={setup.busy}
-            error={setup.error}
-            onSubmit={submitSetup}
-            onCancel={setup.cancel}
-            onRetry={() => beginConnect(true)}
-            labels={{ continue: t("common.connect") }}
-          />
+          <SlotCeremonyFrame>
+            <SetupRenderer
+              state={setup.state}
+              busy={setup.busy}
+              error={setup.error}
+              onSubmit={submitSetup}
+              onCancel={setup.cancel}
+              onRetry={() => beginConnect(true)}
+              labels={{ continue: t("common.connect") }}
+            />
+          </SlotCeremonyFrame>
         ) : shopifyInstallUrl ? (
           <div>
             {setup.error && <p className="mb-2 text-ui text-destructive-fg">{setup.error}</p>}
@@ -247,23 +255,10 @@ export function OAuthConnectionSection({
   }
 
   // Connected (working or broken): the account identity is the card
-  // title; avatar (when present) replaces the brand badge in the header. The
-  // handle/email becomes the connected subtitle when it adds information
+  // title. The handle/email becomes the subtitle when it adds information
   // beyond the title.
   const expired = slot.state === "broken";
   const accountLine = slot.identity ?? label;
-  const accountDetail =
-    (slot.display?.email !== accountLine ? slot.display?.email : null) ||
-    (slot.display?.handle !== accountLine ? slot.display?.handle : null) ||
-    undefined;
-  const icon = slot.display?.avatarUrl ? (
-    <Avatar className="size-9">
-      <AvatarImage src={slot.display.avatarUrl} alt="" />
-      <AvatarFallback>{accountLine.slice(0, 1).toUpperCase()}</AvatarFallback>
-    </Avatar>
-  ) : (
-    <ConnectionBrandBadge connection={card.service} />
-  );
 
   const disconnectAction = (
     <Button
@@ -280,26 +275,59 @@ export function OAuthConnectionSection({
     </Button>
   );
 
+  const inputState = setup.state?.status === "awaiting-input" ? setup.state : null;
+  const canStartReconnect = unavailableReason === null && !inputState && !pendingRedirectControls;
+  const reconnectAction = shopifyInstallUrl ? (
+    <Button asChild variant={expired ? "default" : "outline"} size="sm">
+      <a href={shopifyInstallUrl} target="_blank" rel="noopener noreferrer">
+        {t("connections.oauth.reconnect")}
+      </a>
+    </Button>
+  ) : (
+    <Button
+      variant={expired ? "default" : "outline"}
+      size="sm"
+      disabled={setup.busy}
+      aria-label={setup.busy ? t("connections.oauth.reconnecting") : undefined}
+      onClick={() => beginConnect(true)}
+    >
+      {setup.busy && (
+        <Spinner data-icon="inline-start" size="sm" label={t("connections.oauth.reconnecting")} />
+      )}
+      {t("connections.oauth.reconnect")}
+    </Button>
+  );
+
   return (
     <ConnectionSlotCard
       service={card.service}
       slot={slot}
       state="connected"
       role={role}
-      icon={icon}
       identityTitle={accountLine}
-      connectedSubtitle={accountDetail}
-      action={disconnectAction}
+      connectedSubtitle={connectionIdentitySubtitle(slot.display, accountLine)}
+      action={
+        canStartReconnect ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {reconnectAction}
+            {disconnectAction}
+          </div>
+        ) : (
+          disconnectAction
+        )
+      }
     >
-      <div className="space-y-2">
-        {expired && (
-          <p className="text-ui text-warning-fg">{t("connections.oauth.accessExpired")}</p>
-        )}
-        {setup.state?.status === "awaiting-input" ? (
-          // A reconnect whose setup asks something before the hand-off (Shopify
-          // asks which store) renders that form here, as the unconnected card does.
+      {expired && unavailableReason === null && (
+        <p className="text-ui text-warning-fg">{t("connections.oauth.accessExpired")}</p>
+      )}
+      {unavailableReason !== null ? (
+        <p className="text-ui text-muted-foreground">{unavailableReason}</p>
+      ) : inputState ? (
+        // A reconnect whose setup asks something before the hand-off (Shopify
+        // asks which store) renders that form here, as the unconnected card does.
+        <SlotCeremonyFrame>
           <SetupRenderer
-            state={setup.state}
+            state={inputState}
             busy={setup.busy}
             error={setup.error}
             onSubmit={submitSetup}
@@ -307,48 +335,24 @@ export function OAuthConnectionSection({
             onRetry={() => beginConnect(true)}
             labels={{ continue: t("connections.oauth.reconnect") }}
           />
-        ) : shopifyInstallUrl && !pendingRedirectControls ? (
-          <>
-            <div className="flex flex-wrap gap-2">
-              <Button asChild variant={expired ? "default" : "outline"} size="sm">
-                <a href={shopifyInstallUrl} target="_blank" rel="noopener noreferrer">
-                  {t("connections.oauth.reconnect")}
-                </a>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={setup.busy}
-                onClick={() => beginConnect(true)}
-              >
-                {t("connections.oauth.shopify.ownApp")}
-              </Button>
-            </div>
-            <p className="text-ui text-muted-foreground">
-              {t("connections.oauth.shopify.installNote")}
-            </p>
-          </>
-        ) : (
-          (pendingRedirectControls ?? (
-            <Button
-              variant={expired ? "default" : "outline"}
-              size="sm"
-              disabled={setup.busy}
-              aria-label={setup.busy ? t("connections.oauth.reconnecting") : undefined}
-              onClick={() => beginConnect(true)}
-            >
-              {setup.busy && (
-                <Spinner
-                  data-icon="inline-start"
-                  size="sm"
-                  label={t("connections.oauth.reconnecting")}
-                />
-              )}
-              {t("connections.oauth.reconnect")}
-            </Button>
-          ))
-        )}
-      </div>
+        </SlotCeremonyFrame>
+      ) : pendingRedirectControls ? (
+        <SlotCeremonyFrame>{pendingRedirectControls}</SlotCeremonyFrame>
+      ) : shopifyInstallUrl ? (
+        <div className="space-y-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={setup.busy}
+            onClick={() => beginConnect(true)}
+          >
+            {t("connections.oauth.shopify.ownApp")}
+          </Button>
+          <p className="text-ui text-muted-foreground">
+            {t("connections.oauth.shopify.installNote")}
+          </p>
+        </div>
+      ) : null}
     </ConnectionSlotCard>
   );
 }

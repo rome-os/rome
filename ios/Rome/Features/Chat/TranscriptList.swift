@@ -1,6 +1,7 @@
 import ChatLayout
 import os
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 import UIKit
 
 /// A transcript in a `UICollectionView` laid out by ChatLayout, with each row
@@ -10,6 +11,9 @@ import UIKit
 /// bottom while the guardian is there.
 struct TranscriptList<Row: View>: View {
     let store: TranscriptStore
+    var sharedContent = false
+    var showsBackToBottom = true
+    var scrollState: TranscriptScroll? = nil
     var composerFocused = false
     /// Short transcripts sit at the top instead of the bottom (task chats).
     var alignTop = false
@@ -17,29 +21,45 @@ struct TranscriptList<Row: View>: View {
     var footer: AnyView? = nil
     /// Goes up when the newest rows must come into view (a tapped push).
     var latestRequest = 0
+    var thread: ThreadFocus? = nil
+    var focusPosition: TranscriptFocusPosition? = nil
+    var onBlankTap: (() -> Void)? = nil
     @ViewBuilder let row: (TranscriptRow, TranscriptRow?) -> Row
 
-    @State private var scroll = TranscriptScroll()
+    @State private var ownScroll = TranscriptScroll()
+    private var scroll: TranscriptScroll { scrollState ?? ownScroll }
     /// The newest rows were on screen when the app left the foreground.
     @State private var leftAtBottom = false
     /// Until then, new rows bring the list to the bottom: the refetch after
     /// a return or a push tap lands a moment after it.
     @State private var catchUpUntil: Date?
+    /// When a Reply last brought the composer up: the list then keeps the
+    /// replied message in view instead of going to the bottom.
+    @State private var repliedAt: Date?
 
     var body: some View {
         let rows = store.rows
         GeometryReader { proxy in
             ChatCollection(
                 rows: rows,
-                hasOlder: store.hasOlder,
+                sharedContent: sharedContent,
+                hasOlder: thread.map { $0.initial == nil && $0.hasOlder } ?? store.hasOlder,
                 footer: footer,
                 insets: proxy.safeAreaInsets,
                 alignTop: alignTop,
                 scroll: scroll,
-                watching: store.stackWatch,
-                onSeenStacks: { [store] in store.setSeenStacks($0) },
+                selection: store.textSelection,
+                position: focusPosition ?? (thread == nil ? store.focusPosition : nil),
+                thread: thread,
+                suspended: store.threadFocus != nil,
+                onBlankTap: onBlankTap,
                 row: row,
                 onNearTop: {
+                    if store.threadFocus != nil { return }
+                    if let thread {
+                        Task { await thread.load(.before) }
+                        return
+                    }
                     Task {
                         // A page of only hidden messages adds no row and no
                         // scroll, so nothing would ask for the next one.
@@ -53,10 +73,17 @@ struct TranscriptList<Row: View>: View {
                 onDividerAbove: { [pill = store.unreadPill] in pill.dividerAbove($0) }
             )
             .environment(\.shareTurns, store.share.isSelecting ? ShareTurns(messages: store.messages, rows: rows) : nil)
+            .environment(\.textSelection, store.textSelection)
             .ignoresSafeArea()
         }
+        // The composer taking focus, or share mode, ends select mode.
+        .onChange(of: composerFocused) { if composerFocused { store.textSelection.end() } }
+        // Leaving the chat ends it: back, the drawer, another chat. The store
+        // outlives the screen, and a press point is no place to come back to.
+        .onDisappear { store.textSelection.end() }
+        .onChange(of: store.share.isSelecting) { if store.share.isSelecting { store.textSelection.end() } }
         .onChange(of: rows.last?.id) {
-            if let until = catchUpUntil, Date.now < until { scroll.toBottom() }
+            if store.threadFocus == nil, let until = catchUpUntil, Date.now < until { scroll.toBottom() }
         }
         // The swipe home, or Notification Center pulled down, starts on the
         // list and reads as a drag away from the bottom. Where the list stood
@@ -76,41 +103,35 @@ struct TranscriptList<Row: View>: View {
             scroll.reveal(row.id, atTop: row == .unreadDivider)
         }
         .onChange(of: store.pending.count) { old, new in
-            if new > old { scroll.toBottom() }
+            if store.threadFocus == nil, new > old { scroll.toBottom() }
         }
-        // A reply a stack stands for is not on the main line: it is nothing new to scroll to.
-        .onChange(of: store.mainArrivals) {
+        .onChange(of: store.arrivals) {
             if !scroll.following { scroll.unseen += 1 }
         }
+        // A Reply from the menu: the replied message stays in
+        // view as the keyboard comes up (`TranscriptScroll.keep`).
+        .onChange(of: store.replies) {
+            guard thread == nil, store.threadFocus == nil else { return }
+            repliedAt = .now
+            if let row = store.replyRow { scroll.keep(row) }
+        }
         .onChange(of: composerFocused) { _, focused in
-            if focused {
+            // Brought up by a Reply, the composer leaves the list where it is.
+            if focused, let repliedAt, Date.now.timeIntervalSince(repliedAt) < 1 { return }
+            if focused, thread == nil, store.threadFocus == nil {
                 Task {
                     try? await Task.sleep(for: .milliseconds(300))
-                    scroll.toBottom()
+                    if store.threadFocus == nil { scroll.toBottom() }
                 }
             }
         }
         .overlay(alignment: .bottom) {
-            if BackToBottom.visible(far: scroll.far, unseen: scroll.unseen, following: scroll.following) {
-                // Outside the list's content, so a tap mid-glide reaches it.
-                Button {
-                    transcriptScrollLog.notice("back-to-bottom tapped")
-                    scroll.toBottom()
-                } label: {
-                    BackToBottomGlyph(dot: scroll.unseen > 0)
-                }
-                .buttonStyle(PressScaleStyle(scale: 0.9))
-                // About 12 pt above the composer, with the list's own inset.
-                .padding(.bottom, 4)
-                .accessibilityLabel(scroll.unseen > 0 ? Text("New messages. Scroll to the latest message") : Text("Scroll to the latest message"))
-                .transition(.scale(scale: 0.7).combined(with: .opacity))
-            }
+            if showsBackToBottom { TranscriptBackToBottom(scroll: scroll, hidden: store.threadFocus != nil || thread != nil) }
         }
-        .animation(.easeOut(duration: 0.2), value: BackToBottom.visible(far: scroll.far, unseen: scroll.unseen, following: scroll.following))
-        .animation(.easeOut(duration: 0.2), value: scroll.unseen > 0)
     }
 
     private func catchUp() {
+        guard store.threadFocus == nil else { return }
         catchUpUntil = .now + 5
         scroll.toBottom()
     }
@@ -144,6 +165,12 @@ final class TranscriptScroll {
         target?.reveal(rowId, atTop: atTop)
     }
 
+    /// Keeps a row in view, moving the list as little as it can, now and as
+    /// the keyboard comes up: the message a Reply picked.
+    func keep(_ rowId: String) {
+        target?.keep(rowId)
+    }
+
     fileprivate func set(following: Bool) {
         if self.following != following { self.following = following }
         if following && unseen != 0 { unseen = 0 }
@@ -159,6 +186,22 @@ final class TranscriptScroll {
 private protocol TranscriptScrollTarget: AnyObject {
     func scrollToBottom()
     func reveal(_ rowId: String, atTop: Bool)
+    func keep(_ rowId: String)
+}
+
+/// Where the list goes to keep a row in view: as little a move as shows it
+/// whole, a little clear of the header and the composer, or its top when it
+/// is taller than the space between them.
+enum TranscriptKeep {
+    static let margin: CGFloat = 8
+
+    static func offset(current: CGFloat, row: CGRect, top: CGFloat, bottom: CGFloat, height: CGFloat) -> CGFloat {
+        // The highest offset with the row's top in view, the lowest with its bottom.
+        let showsTop = row.minY - margin - top
+        let showsBottom = row.maxY + margin + bottom - height
+        guard showsBottom <= showsTop else { return showsTop }
+        return min(max(current, showsBottom), showsTop)
+    }
 }
 
 /// When the back-to-bottom button shows: once the newest rows are more than
@@ -180,6 +223,25 @@ enum BackToBottom {
     /// while the guardian reads above it.
     static func visible(far: Bool, unseen: Int, following: Bool) -> Bool {
         far || (unseen > 0 && !following)
+    }
+}
+
+/// The screen owns this control separately from either collection's content.
+struct TranscriptBackToBottom: View {
+    let scroll: TranscriptScroll
+    var hidden = false
+    var body: some View {
+        Group {
+            if !hidden, BackToBottom.visible(far: scroll.far, unseen: scroll.unseen, following: scroll.following) {
+                Button { scroll.toBottom() } label: { BackToBottomGlyph(dot: scroll.unseen > 0) }
+                    .buttonStyle(PressScaleStyle(scale: 0.9))
+                    .padding(.bottom, 4)
+                    .accessibilityIdentifier("transcript-back-to-bottom")
+                    .accessibilityLabel(scroll.unseen > 0 ? Text("New messages. Scroll to the latest message") : Text("Scroll to the latest message"))
+            }
+        }
+        // No focus-driven insertion/removal or inherited list animation.
+        .transaction { if hidden { $0.animation = nil; $0.disablesAnimations = true } }
     }
 }
 
@@ -266,14 +328,17 @@ extension EnvironmentValues {
 
 private struct ChatCollection<Row: View>: UIViewRepresentable {
     let rows: [TranscriptRow]
+    let sharedContent: Bool
     let hasOlder: Bool
     let footer: AnyView?
     let insets: EdgeInsets
     let alignTop: Bool
     let scroll: TranscriptScroll
-    /// The rows that carry a stack whose pill waits on whether it is on screen, with their threads.
-    let watching: [String: String]
-    let onSeenStacks: (Set<String>) -> Void
+    let selection: TextSelection
+    let position: TranscriptFocusPosition?
+    let thread: ThreadFocus?
+    let suspended: Bool
+    let onBlankTap: (() -> Void)?
     let row: (TranscriptRow, TranscriptRow?) -> Row
     let onNearTop: () -> Void
     let onDividerAbove: (Bool) -> Void
@@ -283,54 +348,93 @@ private struct ChatCollection<Row: View>: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UICollectionView {
-        context.coordinator.makeView()
+        let view = context.coordinator.makeView()
+        if thread == nil { _ = position?.claimMain(view, take: true) }
+        return view
     }
 
     /// A chat closed mid-fold still turns UIKit's animations back on and
     /// stops the hold's display link.
     static func dismantleUIView(_ view: UICollectionView, coordinator: TranscriptCoordinator<Row>) {
         coordinator.endHold()
+        coordinator.focusPosition?.detach(view)
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.sharedContent = sharedContent
         coordinator.row = row
         coordinator.onNearTop = onNearTop
         coordinator.onDividerAbove = onDividerAbove
-        coordinator.watching = watching
-        coordinator.onSeenStacks = onSeenStacks
         coordinator.scroll = scroll
+        coordinator.selection = selection
+        if thread != nil { coordinator.layoutKeepsBottom(false) }
+        coordinator.initialThread = thread
+        coordinator.initialRows = rows
+        view.accessibilityIdentifier = thread == nil ? "transcript" : "reply-chain-transcript"
+        if thread != nil && !coordinator.positionedThread { view.alpha = 0 }
+        coordinator.suspended = suspended
+        view.accessibilityElementsHidden = suspended
+        view.isUserInteractionEnabled = !suspended
+        coordinator.onBlankTap = onBlankTap
+        coordinator.focusHitAreas = context.environment.threadFocusHitAreas
+        coordinator.onNearBottom = thread.map { thread in { Task { await thread.load(.after) } } }
+        coordinator.focusPosition = position
+        // A copy of this chat on its way out keeps its rows but stops
+        // laying out the shared ones.
+        let ownsShared = thread != nil || position?.claimMain(view) == true
+        if thread == nil {
+            if ownsShared {
+                position?.pause = { [weak coordinator] in coordinator?.pauseForFocus() }
+                position?.frame = { [weak coordinator] id in coordinator?.windowFrame(id) }
+                position?.mainGeometry = { [weak coordinator] id in coordinator?.contentWindowFrame(id) }
+            }
+        } else {
+            position?.focusedGeometry = { [weak coordinator] id in coordinator?.contentWindowFrame(id) }
+        }
+        if sharedContent, ownsShared { position?.registerInput(view, gestures: coordinator.contentGestures) }
         scroll.target = coordinator
         PerfProbe.count("listUpdate")
         coordinator.cells.environment = context.environment
         coordinator.cells.footer = footer
         coordinator.set(insets: insets)
         coordinator.apply(rows: rows, hasOlder: hasOlder, footer: footer != nil)
-        // The rows may not have changed while the stacks to watch did.
-        coordinator.readStacks()
+        position?.layout()
+        if let thread {
+            coordinator.positionThread(thread, rows: rows)
+            DispatchQueue.main.async { [weak coordinator] in coordinator?.positionThread(thread, rows: rows) }
+        }
     }
 }
 
 /// Keeps the collection view's items, insets and scroll for `ChatCollection`.
 @MainActor
-private final class TranscriptCoordinator<RowView: View>: NSObject, UICollectionViewDelegate, ChatLayoutDelegate, TranscriptScrollTarget {
+private final class TranscriptCoordinator<RowView: View>: NSObject, UICollectionViewDelegate, UIGestureRecognizerDelegate, ChatLayoutDelegate, TranscriptScrollTarget {
+    var sharedContent = false
+    var contentGestures: [UIGestureRecognizer] = []
     var row: (TranscriptRow, TranscriptRow?) -> RowView
     var onNearTop: () -> Void = {}
+    var onNearBottom: (() -> Void)?
+    var onBlankTap: (() -> Void)?
+    weak var focusPosition: TranscriptFocusPosition?
+    var focusHitAreas: ThreadFocusHitAreas?
+    var suspended = false
+    private(set) var positionedThread = false
+    var initialThread: ThreadFocus?
+    var initialRows: [TranscriptRow] = []
+    private var positioningThread = false
+    private var threadReading: (id: String, y: CGFloat)?
+    private var applyingRows = false
+    private var askedNewer: ContinuousClock.Instant?
     var onDividerAbove: (Bool) -> Void = { _ in }
-    var watching: [String: String] = [:]
-    var onSeenStacks: (Set<String>) -> Void = { _ in }
     weak var scroll: TranscriptScroll?
+    /// The transcript's select mode, which a scroll or a tap outside the message ends.
+    weak var selection: TextSelection?
     let cells = CellContext()
     private let alignTop: Bool
     private var boxes: [String: RowBox] = [:]
     /// Oldest first, as on screen.
-    private var items: [String] = [] {
-        didSet { itemIndex = Dictionary(items.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first }) }
-    }
-    /// Where each item stands; changes only with the items, not with a streamed row.
-    private var itemIndex: [String: Int] = [:]
-    /// The last answer given to `onSeenStacks`.
-    private var seenStacks: Set<String>?
+    private var items: [String] = []
     private var dataSource: ChatLayoutDiffableDataSource<Int, String>?
     private weak var view: UICollectionView?
     private let layout = CollectionViewChatLayout()
@@ -349,6 +453,8 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     private var askedOlder: (count: Int, at: ContinuousClock.Instant)?
     /// The last answer given to `onDividerAbove`.
     private var dividerAbove: Bool?
+    /// The row a Reply picked, kept in view until the keyboard has come up.
+    private var keeping: (id: String, until: CFTimeInterval)?
     #if DEBUG
     private let holdProbe = HoldProbe()
     #endif
@@ -356,6 +462,18 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     init(row: @escaping (TranscriptRow, TranscriptRow?) -> RowView, alignTop: Bool) {
         self.row = row
         self.alignTop = alignTop
+    }
+
+    func pauseForFocus() {
+        suspended = true
+        endHold()
+        revealing = nil
+        keeping = nil
+        if let view { view.setContentOffset(view.contentOffset, animated: false) }
+    }
+
+    func layoutKeepsBottom(_ keeps: Bool) {
+        layout.keepContentOffsetAtBottomOnBatchUpdates = keeps
     }
 
     func makeView() -> UICollectionView {
@@ -368,7 +486,13 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
         layout.keepContentOffsetAtBottomOnBatchUpdates = true
         layout.keepContentAtBottomOfVisibleArea = !alignTop
         layout.supportSelfSizingInvalidation = true
-        let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        let view = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
+        view.onLayout = { [weak self] in
+            self?.focusPosition?.layout()
+            guard let self, let thread = self.initialThread else { return }
+            if self.positionedThread { self.alignThreadReading() }
+            else { self.positionThread(thread, rows: self.initialRows) }
+        }
         view.backgroundColor = .clear
         view.contentInsetAdjustmentBehavior = .never
         view.keyboardDismissMode = .interactive
@@ -376,7 +500,23 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
         view.selfSizingInvalidation = .enabled
         // https://openradar.appspot.com/40926834: prefetching keeps stale cells.
         view.isPrefetchingEnabled = false
+        if #available(iOS 26, *) {
+            // The header draws its own blur behind it (`ChatHeaderBlur`). On a
+            // phone the system's top edge effect for the floating bar drew here
+            // too, as a whitish band with a hard edge where the bar ends; the
+            // simulator never drew it.
+            view.topEdgeEffect.isHidden = true
+        }
         view.delegate = self
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tappedOutsideSelection))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
+        // Where each touch lands: Select text opens on the paragraph the
+        // long press that opened the menu was on.
+        let touches = TouchDownRecorder { [weak self] point in self?.selection?.touchedDown(at: point) }
+        view.addGestureRecognizer(touches)
+        contentGestures = [view.panGestureRecognizer, tap, touches]
         #if DEBUG
         // A fling `ROME_PERF=paging` drives in code is a drag away from the bottom.
         NotificationCenter.default.addObserver(forName: PerfProbe.flingStarted, object: nil, queue: .main) { [weak self] _ in
@@ -395,6 +535,7 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
         let registration = UICollectionView.CellRegistration<TranscriptCell, String> { [weak self] cell, _, id in
             guard let self else { return }
             PerfProbe.count("cellConfigure")
+            cell.accessibilityIdentifier = id
             cell.contentConfiguration = self.configuration(for: id, in: cell)
             cell.backgroundConfiguration = .clear()
         }
@@ -426,23 +567,27 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
                 self.map { AnyView($0.row(row, previous)) } ?? AnyView(EmptyView())
             })
         }
-        return UIHostingConfiguration {
-            // A row that grows past its cell without telling it reports
-            // the size it took.
-            // A reused cell starts the new row's state fresh: before iOS 18
-            // a hosting configuration kept the old row's state.
-            content
-                .id(id)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak cell] size in
-                    cell?.measured(size)
-                }
+        if sharedContent, let focusPosition, let box = boxes[id], let view {
+            let gap = TranscriptSpacing.top(box.row, after: box.previous)
+            return TranscriptSharedConfiguration(position: focusPosition, list: view, id: id, top: gap, box: box, cells: cells) { [weak self] row, previous in
+                self.map { AnyView($0.row(row, previous)) } ?? AnyView(EmptyView())
+            }
         }
-        .margins(.all, 0)
+        return UIHostingConfiguration {
+            content.id(id)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak cell] size in cell?.measured(size) }
+        }.margins(.all, 0)
     }
 
     // MARK: Content
 
     func apply(rows: [TranscriptRow], hasOlder: Bool, footer: Bool) {
+        applyingRows = true
+        if positionedThread, threadReading == nil { captureThreadReading() }
+        defer {
+            applyingRows = false
+            if positionedThread { alignThreadReading() }
+        }
         var next: [String] = []
         next.reserveCapacity(rows.count + 2)
         if hasOlder { next.append(ItemID.older) }
@@ -459,6 +604,14 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
             }
             next.append(row.id)
         }
+        if sharedContent, let view {
+            for cell in view.visibleCells {
+                if let id = cell.accessibilityIdentifier, let box = boxes[id], let slot = (cell.contentView as? TranscriptContentSlot) ?? (cell.contentView.subviews.first as? TranscriptContentSlot) {
+                    slot.top = TranscriptSpacing.top(box.row, after: box.previous)
+                    if slot.held.owner === slot { slot.held.adopt(slot) }
+                }
+            }
+        }
         if footer { next.append(ItemID.footer) }
         for id in boxes.keys where !live.contains(id) { boxes[id] = nil }
         guard next != items, let dataSource, let view else { return }
@@ -466,18 +619,18 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
         let first = items.isEmpty
         let held = items
         // Read before the update: rows going in move the bottom away.
-        let onBottom = (scroll?.following ?? true) && (scroll?.atBottom ?? true)
+        let onBottom = !suspended && (scroll?.following ?? true) && (scroll?.atBottom ?? true)
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
         snapshot.appendSections([0])
         snapshot.appendItems(next)
         if first {
-            dataSource.applySnapshotUsingReloadData(snapshot) { self.items = next }
+            dataSource.applySnapshotUsingReloadData(snapshot) { self.items = next; view.setNeedsLayout() }
             view.layoutIfNeeded()
             restoreToBottom()
             warmRowsAbove()
         } else {
             UIView.performWithoutAnimation {
-                dataSource.apply(snapshot, animatingDifferences: false) { self.items = next }
+                dataSource.apply(snapshot, animatingDifferences: false) { self.items = next; view.setNeedsLayout() }
                 view.layoutIfNeeded()
             }
             // New rows at the end land below the screen; a list on the
@@ -496,6 +649,7 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     /// views, its Markdown) then never lands in a single frame of the first
     /// scroll up, where several came on screen at once.
     private func warmRowsAbove() {
+        guard !sharedContent else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
             guard let self, let view = self.view else { return }
@@ -613,7 +767,7 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
         holdLink = nil
         guard held != nil else { return }
         held = nil
-        layout.keepContentOffsetAtBottomOnBatchUpdates = true
+        layout.keepContentOffsetAtBottomOnBatchUpdates = initialThread == nil
         readScroll()
         // Opened below the screen, the list no longer follows the newest
         // row, as after a drag: a bar that moves next must not pull it back.
@@ -633,8 +787,14 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     func set(insets: EdgeInsets) {
         // A little air between the newest row and the composer.
         let next = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom + 14, right: 0)
+        guard !suspended else { return }
         guard next != screenInsets, let view else { return }
         screenInsets = next
+        if positionedThread {
+            view.verticalScrollIndicatorInsets = next
+            alignThreadReading()
+            return
+        }
         // Keep what the guardian sees above the bar that moved: the newest
         // row on the bottom, or the row nearest the bottom where it was.
         let anchor = (scroll?.following ?? true) ? nil : layout.getContentOffsetSnapshot(from: .bottom)
@@ -645,47 +805,40 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
         } else if let anchor, !isUserScrolling {
             layout.restoreContentOffset(with: anchor)
         }
+        // The keyboard a Reply brought up moves the rows with it, as above,
+        // but never past the message replied to.
+        if let keeping, CACurrentMediaTime() < keeping.until, !isUserScrolling,
+           let offset = offset(keeping: keeping.id), abs(offset - view.contentOffset.y) > 0.5 {
+            view.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+            readScroll()
+            scroll?.set(following: scroll?.atBottom ?? true)
+        }
     }
 
     // MARK: Scrolling
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        focusPosition?.layout()
         readScroll()
     }
 
     private func readScroll() {
-        guard let view, let scroll else { return }
+        guard let view, let scroll, !suspended, !positioningThread else { return }
         let height = view.bounds.height - screenInsets.top - screenInsets.bottom
         let distance = BackToBottom.distance(contentHeight: view.contentSize.height, offset: view.contentOffset.y, viewHeight: view.bounds.height, bottomInset: view.contentInset.bottom)
         scroll.set(atBottom: distance < 7, far: BackToBottom.shows(scroll.far, distance: distance, height: height))
         let fromTop = view.contentOffset.y + view.contentInset.top
-        if items.first == ItemID.older, height > 0, !scrollingToTop, fromTop < height * 4 { askOlder() }
-        readDivider(in: view)
-        readStacks()
-    }
-
-    /// Which watched stacks are at least half on screen. Only the stacks of
-    /// threads with unread replies are watched, so a transcript with none does
-    /// no work here; the rest is a handful of frames read from the layout.
-    func readStacks() {
-        guard let view else { return }
-        var seen = Set<String>()
-        if !watching.isEmpty {
-            let top = view.contentOffset.y + view.contentInset.top
-            let bottom = view.contentOffset.y + view.bounds.height - view.contentInset.bottom
-            for (rowId, root) in watching {
-                guard let index = itemIndex[rowId],
-                      let frame = layout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { continue }
-                // What shows of the stack: under the root bubble, above the room of its second layer.
-                let stackBottom = frame.maxY - ThreadStackMetrics.layerLift
-                let stackTop = stackBottom - ThreadStackMetrics.shown
-                let overlap = min(bottom, stackBottom) - max(top, stackTop)
-                if overlap >= ThreadStackMetrics.shown / 2 { seen.insert(root) }
+        let mayPage = initialThread == nil || (positionedThread && isUserScrolling)
+        let ahead = initialThread == nil ? height * 4 : height
+        if mayPage, items.first == ItemID.older, height > 0, !scrollingToTop, fromTop < ahead { askOlder() }
+        if mayPage, distance < height, let onNearBottom {
+            let now = ContinuousClock.now
+            if askedNewer == nil || now - askedNewer! > .seconds(1) {
+                askedNewer = now
+                onNearBottom()
             }
         }
-        guard seen != seenStacks else { return }
-        seenStacks = seen
-        onSeenStacks(seen)
+        readDivider(in: view)
     }
 
     private func askOlder() {
@@ -709,7 +862,13 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        focusPosition?.finishForDrag()
+        threadReading = nil
+        // A scroll ends select mode, but not one a selection's own drag
+        // makes as it reaches the edge.
+        if !SelectingTextView.dragging { selection?.end() }
         revealing = nil
+        keeping = nil
         // A drag stops a status-bar scroll short of the top, and UIKit then
         // never reports it reached the top.
         scrollingToTop = false
@@ -725,10 +884,12 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     }
 
     private func cameToRest() {
+        if positionedThread { captureThreadReading() }
         scroll?.set(following: scroll?.atBottom ?? true)
     }
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        selection?.end()
         revealing = nil
         // Already on top, the tap moves nothing and nothing reports back.
         scrollingToTop = scrollView.contentOffset.y + scrollView.adjustedContentInset.top > 1
@@ -742,9 +903,14 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard !suspended else { return }
         if scroll?.following == true {
             // Rows measured on the way down: land on the newest row exactly.
             restoreToBottom()
+        } else if keeping != nil, revealing == nil {
+            // Kept a replied message in view: on the bottom, the list follows again.
+            readScroll()
+            scroll?.set(following: scroll?.atBottom ?? true)
         } else if let revealing {
             self.revealing = nil
             // Rows near it measured as they came on screen: settle on it.
@@ -756,6 +922,8 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     }
 
     func scrollToBottom() {
+        // A move the list makes itself ends select mode, as a drag does.
+        selection?.end()
         guard let view else { return }
         revealing = nil
         // A fling still gliding would win over the jump: stop it first.
@@ -769,10 +937,39 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     }
 
     func reveal(_ rowId: String, atTop: Bool) {
+        // A move the list makes itself ends select mode, as a drag does.
+        selection?.end()
         guard let view, let offset = offset(revealing: rowId, atTop: atTop) else { return }
         if view.isDecelerating { view.setContentOffset(view.contentOffset, animated: false) }
         revealing = (rowId, atTop)
         view.setContentOffset(CGPoint(x: 0, y: offset), animated: true)
+    }
+
+    func keep(_ rowId: String) {
+        // A move the list makes itself ends select mode, as a drag does.
+        selection?.end()
+        guard let view else { return }
+        // Long enough for the keyboard to come up.
+        keeping = (rowId, CACurrentMediaTime() + 1)
+        guard let offset = offset(keeping: rowId), abs(offset - view.contentOffset.y) > 0.5 else { return }
+        if view.isDecelerating { view.setContentOffset(view.contentOffset, animated: false) }
+        revealing = nil
+        scroll?.set(following: false)
+        view.setContentOffset(CGPoint(x: 0, y: offset), animated: true)
+    }
+
+    /// The offset nearest the current one that shows the whole row between
+    /// the header and the composer, or its top when it is taller than that.
+    private func offset(keeping id: String) -> CGFloat? {
+        guard let view, let index = items.firstIndex(of: id),
+              let frame = layout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return nil }
+        let low = -view.contentInset.top
+        let high = max(low, view.contentSize.height + view.contentInset.bottom - view.bounds.height)
+        let target = TranscriptKeep.offset(
+            current: view.contentOffset.y, row: frame,
+            top: view.contentInset.top, bottom: view.contentInset.bottom, height: view.bounds.height
+        )
+        return min(max(target, low), high)
     }
 
     /// The offset that shows a row mid-screen, or at the top under the header.
@@ -786,11 +983,124 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
         return min(max(target, low), high)
     }
 
+    func windowFrame(_ id: String) -> CGRect? {
+        guard let view, let index = items.firstIndex(of: id),
+              let attributes = layout.layoutAttributesForItem(at: IndexPath(item: index, section: 0)) else { return nil }
+        return view.convert(attributes.frame, to: nil)
+    }
+
+    func contentWindowFrame(_ id: String) -> CGRect? {
+        guard var frame = windowFrame(id), let box = boxes[id] else { return nil }
+        let gap = TranscriptSpacing.top(box.row, after: box.previous)
+        frame.origin.y += gap
+        frame.size.height = max(1, frame.height - gap)
+        return frame
+    }
+
+    func positionThread(_ thread: ThreadFocus, rows: [TranscriptRow]) {
+        // The first snapshot restores its bottom after laying out. Position
+        // only after that whole apply, or its restore overwrites this one.
+        guard !applyingRows, !positionedThread, let view, view.window != nil, view.bounds.height > 0, view.bounds.width > 0,
+              let index = rows.firstIndex(where: { $0.id == thread.row }),
+              let item = items.firstIndex(of: thread.row) else { return }
+        positionedThread = true
+        positioningThread = true
+        view.alpha = 0
+        scroll?.set(following: false)
+        let gap = TranscriptSpacing.top(rows[index], after: index > 0 ? rows[index - 1] : nil)
+        // A scroll view's local coordinates include contentOffset. Convert
+        // its bounds origin to get the viewport's window origin instead.
+        let originY = view.convert(view.bounds.origin, to: nil).y
+        let y = thread.bubbleY.map { $0 - originY - gap } ?? screenInsets.top
+        // Insets allow an anchor near either end of a short chain to keep
+        // its window position without moving the mounted main list.
+        view.contentInset.top = max(screenInsets.top, view.bounds.height)
+        view.contentInset.bottom = max(screenInsets.bottom, view.bounds.height)
+        view.layoutIfNeeded()
+        layout.restoreContentOffset(with: ChatLayoutPositionSnapshot(indexPath: IndexPath(item: item, section: 0), edge: .top, offset: y - view.contentInset.top))
+        view.layoutIfNeeded()
+        // The restore measures self-sizing rows. Correct any residual drift
+        // before the first visible frame, after those measurements.
+        if let frame = layout.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame {
+            let offset = frame.minY - y
+            view.contentOffset.y = offset
+        }
+        threadReading = (thread.row, thread.bubbleY ?? view.convert(CGPoint(x: 0, y: view.contentOffset.y + screenInsets.top), to: nil).y)
+        alignThreadReading()
+        view.layoutIfNeeded()
+        if let focusPosition { focusPosition.ready(view, for: thread) } else { view.alpha = 1 }
+        positioningThread = false
+        readScroll()
+    }
+
+    private func captureThreadReading() {
+        guard let view else { return }
+        let top = view.contentOffset.y + screenInsets.top
+        guard let cell = view.visibleCells.sorted(by: { $0.frame.minY < $1.frame.minY }).first(where: { $0.frame.maxY > top && $0.accessibilityIdentifier.flatMap { self.boxes[$0] } != nil }),
+              let id = cell.accessibilityIdentifier, let box = boxes[id] else { return }
+        let gap = TranscriptSpacing.top(box.row, after: box.previous)
+        threadReading = (id, view.convert(CGPoint(x: 0, y: cell.frame.minY + gap), to: nil).y)
+    }
+
+    private func alignThreadReading() {
+        guard !applyingRows, !isUserScrolling, let view, let reading = threadReading,
+              let index = items.firstIndex(of: reading.id), let box = boxes[reading.id],
+              let frame = layout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return }
+        let origin = view.convert(view.bounds.origin, to: nil).y
+        let gap = TranscriptSpacing.top(box.row, after: box.previous)
+        let offset = frame.minY + gap - (reading.y - origin)
+        let wasPositioning = positioningThread
+        positioningThread = true
+        UIView.performWithoutAnimation {
+            let insets = UIEdgeInsets(top: max(screenInsets.top, -offset), left: 0,
+                                      bottom: max(screenInsets.bottom, offset + view.bounds.height - view.contentSize.height), right: 0)
+            if view.contentInset != insets { view.contentInset = insets }
+            if abs(view.contentOffset.y - offset) > 0.01 {
+                view.setContentOffset(CGPoint(x: view.contentOffset.x, y: offset), animated: false)
+            }
+        }
+        positioningThread = wasPositioning
+    }
+
     // MARK: Heights
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let id = items[safe: indexPath.item] else { return }
         heights[id] = cell.bounds.height
+    }
+
+    // MARK: Select mode
+
+    /// A tap on the transcript outside the message in select mode ends it.
+    @objc private func tappedOutsideSelection() {
+        if selection?.isActive != true { onBlankTap?() }
+        selection?.end()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if selection?.isActive != true {
+            guard onBlankTap != nil, let view else { return false }
+            if focusHitAreas?.contains(touch.location(in: view.window)) == true || focusPosition?.containsBubble(touch.location(in: view.window)) == true { return false }
+            if let path = view.indexPathForItem(at: touch.location(in: view)), let id = items[safe: path.item], let row = boxes[id]?.row {
+                switch row {
+                case .userText, .agentText, .separator: return true
+                default: return false
+                }
+            }
+            return true
+        }
+        // A tap in the text itself moves the selection, and its handles and
+        // links are the text view's.
+        var view = touch.view
+        while let current = view {
+            if current is SelectingTextView { return false }
+            view = current.superview
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
     }
 }
 
@@ -856,13 +1166,14 @@ private final class HoldProbe: NSObject {
 private struct RowHost: View {
     let box: RowBox
     let cells: CellContext
+    var surfaces: WidgetSurfaces? = nil
     let build: (TranscriptRow, TranscriptRow?) -> AnyView
 
     var body: some View {
         build(box.row, box.previous)
             .padding(.horizontal, Metrics.pagePadding)
             .readableColumn()
-            .environment(\.widgetSurfaces, cells.surfaces.row(box.row.id))
+            .environment(\.widgetSurfaces, (surfaces ?? cells.surfaces).row(box.row.id))
             // Inside the list's environment, which replaces the whole set.
             .environment(\.rowTopHold, cells.topHold)
             .environment(\.transcriptRowID, box.row.id)
@@ -917,6 +1228,10 @@ private final class TranscriptCell: UICollectionViewCell {
         guard let fitted = attributes.copy() as? UICollectionViewLayoutAttributes else { return attributes }
         let started = CACurrentMediaTime()
         defer { PerfProbe.sample("fitMs", (CACurrentMediaTime() - started) * 1000) }
+        if let slot = (contentView as? TranscriptContentSlot) ?? (contentView.subviews.first as? TranscriptContentSlot) {
+            fitted.size.height = slot.fitting(width: attributes.size.width).height
+            return fitted
+        }
         let size = contentView.systemLayoutSizeFitting(
             CGSize(width: attributes.size.width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
@@ -929,5 +1244,186 @@ private final class TranscriptCell: UICollectionViewCell {
 private extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
+    }
+}
+
+/// Reports each touch down on its view, in the window, and recognizes
+/// nothing: it fails at once, so it takes no touch from any other gesture.
+private final class TouchDownRecorder: UIGestureRecognizer {
+    private let onTouchDown: (CGPoint) -> Void
+
+    init(onTouchDown: @escaping (CGPoint) -> Void) {
+        self.onTouchDown = onTouchDown
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = touches.first, let window = view?.window {
+            onTouchDown(touch.location(in: window))
+        }
+        state = .failed
+    }
+}
+
+
+/// SwiftUI can update a representable while its bounds are still zero. The
+/// first nonzero UIKit layout, not a queued main-thread block, places focus.
+private final class TranscriptCollectionView: UICollectionView {
+    var onLayout: (() -> Void)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+
+
+private struct TranscriptSharedConfiguration: UIContentConfiguration {
+    let position: TranscriptFocusPosition
+    weak var list: UICollectionView?
+    let id: String
+    let top: CGFloat
+    let box: RowBox
+    let cells: CellContext
+    let build: (TranscriptRow, TranscriptRow?) -> AnyView
+    func makeContentView() -> UIView & UIContentView { TranscriptContentSlot(configuration: self) }
+    func updated(for state: any UIConfigurationState) -> Self { self }
+}
+
+/// A layout placeholder; the live hosted content stays on the common surface.
+@MainActor
+final class TranscriptContentSlot: UIView, UIContentView {
+    fileprivate var settings: TranscriptSharedConfiguration
+    private(set) var held: TranscriptSharedContent
+    weak var list: UICollectionView?
+    var top: CGFloat { didSet { if oldValue != top { invalidateIntrinsicContentSize(); setNeedsLayout() } } }
+    var configuration: any UIContentConfiguration {
+        get { settings }
+        set {
+            guard let next = newValue as? TranscriptSharedConfiguration else { return }
+            if next.id != settings.id {
+                held.slots.remove(self)
+                if held.owner === self { held.owner = nil }
+                if held.view.superview === self { held.view.removeFromSuperview() }
+                held = next.position.content(id: next.id) { next.makeSharedContent() }
+                held.slots.add(self)
+            }
+            settings = next
+            list = next.list
+            top = next.top
+            next.position.mount(self)
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+    fileprivate init(configuration: TranscriptSharedConfiguration) {
+        settings = configuration
+        held = configuration.position.content(id: configuration.id) { configuration.makeSharedContent() }
+        list = configuration.list
+        top = configuration.top
+        super.init(frame: .zero)
+        held.slots.add(self)
+        configuration.position.mount(self)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    var isCurrent: Bool {
+        var parent: UIView? = self
+        while let view = parent {
+            if let cell = view as? UICollectionViewCell {
+                guard let list, let path = list.indexPath(for: cell) else { return false }
+                return list.cellForItem(at: path) === cell && list.indexPathsForVisibleItems.contains(path)
+            }
+            parent = view.superview
+        }
+        return false
+    }
+    func fitting(width: CGFloat) -> CGSize {
+        let size = held.measure(width)
+        return CGSize(width: width, height: max(1, size.height) + top)
+    }
+    override var intrinsicContentSize: CGSize { fitting(width: max(1, list?.bounds.width ?? bounds.width)) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        settings.position.layout()
+    }
+    var zOrder: CGFloat {
+        var parent: UIView? = self
+        while let view = parent {
+            if view is UICollectionViewCell { return view.layer.zPosition }
+            parent = view.superview
+        }
+        return 0
+    }
+    func contentFrame(in surface: UIView) -> CGRect {
+        convert(CGRect(x: 0, y: top, width: bounds.width, height: max(1, bounds.height - top)), to: surface)
+    }
+    func mount(on surface: TranscriptLiveSurface) {
+        if held.owner !== self {
+            held.adopt(self)
+            held.owner = self
+        }
+        surface.keep(held)
+        held.view.layer.zPosition = zOrder
+        held.view.alpha = 1
+        held.view.accessibilityElementsHidden = false
+        let frame = contentFrame(in: surface)
+        if held.view.frame != frame { held.view.frame = frame }
+    }
+    func measured(_ size: CGSize) {
+        guard size.height > 0, abs(size.height + top - bounds.height) > 0.5 else { return }
+        invalidateIntrinsicContentSize()
+        var parent = superview
+        while let view = parent {
+            if let cell = view as? TranscriptCell { cell.measured(CGSize(width: size.width, height: size.height + top)); break }
+            parent = view.superview
+        }
+    }
+}
+
+
+/// A scope change updates values in the same typed hosting root, rather than
+/// replacing an AnyView root and losing a bubble's local SwiftUI state.
+@MainActor
+@Observable
+private final class SharedTranscriptRowModel {
+    let box: RowBox
+    var cells: CellContext
+    let surfaces: WidgetSurfaces
+    var build: (TranscriptRow, TranscriptRow?) -> AnyView
+    init(_ configuration: TranscriptSharedConfiguration) {
+        box = RowBox(row: configuration.box.row, previous: configuration.box.previous)
+        cells = configuration.cells
+        surfaces = configuration.cells.surfaces
+        build = configuration.build
+    }
+    func adopt(_ slot: TranscriptContentSlot) {
+        let next = slot.settings
+        if box.row != next.box.row { box.row = next.box.row }
+        if box.previous != next.box.previous { box.previous = next.box.previous }
+        if cells !== next.cells { cells = next.cells; build = next.build }
+    }
+}
+
+private struct SharedTranscriptRowHost: View {
+    let model: SharedTranscriptRowModel
+    let id: String
+    let position: TranscriptFocusPosition
+    var body: some View {
+        RowHost(box: model.box, cells: model.cells, surfaces: model.surfaces, build: model.build)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("shared-content/\(id)")
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak position] size in position?.changed(id, size: size) }
+    }
+}
+
+private extension TranscriptSharedConfiguration {
+    @MainActor func makeSharedContent() -> TranscriptSharedContent {
+        let model = SharedTranscriptRowModel(self)
+        let view = UIHostingConfiguration { SharedTranscriptRowHost(model: model, id: id, position: position) }.margins(.all, 0).makeContentView()
+        return TranscriptSharedContent(id: id, view: view, measure: { width in
+            view.systemLayoutSizeFitting(CGSize(width: width, height: UIView.layoutFittingCompressedSize.height), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        }) { slot in model.adopt(slot) }
     }
 }

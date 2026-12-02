@@ -15,7 +15,7 @@ import type { AgentDefinition } from "../agent/index.js";
 import { claudeStoppedTurnResult, readAnswerShape, romeSessionTracing } from "../agent/index.js";
 import { TurnUsageReporter } from "../app-host/turn-usage-reporter.js";
 import { agentFolders } from "../paths.js";
-import { canOpenChat } from "../webchat/privacy.js";
+import { privateOwnerOf } from "../webchat/privacy.js";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { version as uuidVersion } from "uuid";
 import { AgentRunner } from "./agent-runner.js";
@@ -41,6 +41,8 @@ import { openedInChat } from "./session-conversation.js";
 import type { ForkRunParams } from "./types.js";
 import { subagentLiveTurns, subagentSessions, subagentTurnLog } from "./subagent-call-ports.js";
 import { createAgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
+// Before telemetry.js, which imports paths.js: the paths mock below spreads this module.
+import * as pathsModule from "../paths.js" with { rstest: "importActual" };
 import * as telemetry from "../telemetry.js" with { rstest: "importActual" };
 
 const recordMetrics = rs.hoisted(() => rs.fn());
@@ -68,7 +70,6 @@ import {
   formatArtifactId,
   type ArtifactIdentityContext,
 } from "../apps/artifact-id.js";
-import * as pathsModule from "../paths.js" with { rstest: "importActual" };
 
 rs.mock("../paths.js", () => ({
   ...pathsModule,
@@ -115,7 +116,9 @@ import { AppTurnMiddleware } from "../app-host/app-turn-middleware.js";
 import type {
   AgentTurnFinishedEvent,
   AgentTurnStartedEvent,
+  ChatId,
   ProviderSessionResetPolicy,
+  ThreadContext,
 } from "@rome-os/app-runtime";
 import type { TurnUsageFacts } from "../agent/index.js";
 import { testChannelSurface } from "../test/channel-surface.js";
@@ -788,8 +791,8 @@ describe("AgentRunner", () => {
           label: "feedback",
         }),
       );
-      // Never promoted, it is private from the start, so deleting the task
-      // chat does not open it.
+      // Never promoted, it has the task chat's owner from the start, so it
+      // keeps it once the task chat is deleted.
       expect(await repo.getSession("fork-session")).toMatchObject({
         type: "fork",
         ownerKey: "visitor:a",
@@ -797,10 +800,7 @@ describe("AgentRunner", () => {
         triggerName: "feedback",
       });
       await repo.deleteSession("task-chat");
-      const canOpen = (owner: string) =>
-        canOpenChat((id) => repo.getSession(id), "fork-session", owner);
-      expect(await canOpen("visitor:a")).toBe(true);
-      expect(await canOpen("guardian")).toBe(false);
+      expect(privateOwnerOf(await repo.getSession("fork-session"))).toBe("visitor:a");
     } finally {
       testDb.close();
     }
@@ -1903,6 +1903,27 @@ describe("AgentRunner", () => {
       ).rejects.toThrow("Unknown tool: execute_action");
     });
 
+    it("lets the session's tools read its place while the session first opens", async () => {
+      const provider = new MockModelProvider([[{ type: "result", content: "Done" }]]);
+      const places: Array<string | undefined> = [];
+      const runner = createRunner(provider, undefined, {
+        sessionTools: async (context) => {
+          places.push(context.getThreadContext()?.channel);
+          return [];
+        },
+      });
+      const events = await collectMessages(
+        runner.run({
+          agentName: "test-main",
+          prompt: "Hi",
+          channelThreadKey: "telegram:cold-1",
+          threadContext: { channel: "telegram", threadId: "cold-1" },
+        }),
+      );
+      expect(events.some((event) => event.type === "error")).toBe(false);
+      expect(places[0]).toBe("telegram");
+    });
+
     it("preserves App Store attribution on isolated forks", async () => {
       const find = agentLoader.find.bind(agentLoader);
       const recordSpy = rs.spyOn(agentLoader, "find").mockImplementation((name) => {
@@ -2360,6 +2381,7 @@ describe("AgentRunner", () => {
       resetPolicy?: ProviderSessionResetPolicy;
       turnLinks?: PromptFacts;
       runLineDeps?: RunLineDeps;
+      sessionTools?: Parameters<typeof romeToolPorts>[0]["sessionTools"];
     } = {},
   ): AgentRunner {
     const active = provider ?? mockProvider;
@@ -2370,6 +2392,14 @@ describe("AgentRunner", () => {
       {
         ...managerDeps(modelResolver, turnLifecycle, options.appCatalog),
         ...(options.turnLinks ? { promptFacts: options.turnLinks } : {}),
+        ...(options.sessionTools
+          ? romeToolPorts({
+              actionRegistry,
+              actionEngine,
+              webchatRepo: new ChatsWebChatRepository(testDb.db),
+              sessionTools: options.sessionTools,
+            })
+          : {}),
       },
       { keepAliveAcrossTurns: options.keepAliveAcrossTurns },
     );
@@ -4083,6 +4113,171 @@ describe("AgentRunner", () => {
         ]);
       });
 
+      it("sends a device folder's rules file on the thread's first turn and again after a compaction", async () => {
+        const provider = threadedProvider(4);
+        const result = (usedTokens: number) => ({
+          type: "result" as const,
+          content: "ok",
+          accounting: {
+            provider: "mock",
+            model: "mock",
+            usage: {
+              inputTokens: usedTokens,
+              outputTokens: 1,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+            },
+            context: { usedTokens },
+            costUsd: 0,
+          },
+        });
+        provider["responses"][0] = [result(120_000)];
+        provider["responses"][1] = [
+          { type: "model_context_compacted" } as unknown as AgentEvent,
+          result(130_000),
+        ];
+        provider["responses"][2] = [result(131_000)];
+        const runner = renewingRunner(provider);
+        const deviceFolder = {
+          deviceId: "mac-1",
+          deviceName: "mac",
+          platform: "macos",
+          path: "/code/rome",
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
+        };
+        for (const text of ["one", "two", "three", "four"]) {
+          await collectMessages(
+            runner.run({
+              agentName: "test-renewing",
+              prompt: text,
+              channelThreadKey: key,
+              threadContext: { channel: "webchat", threadId: "chat-1", deviceFolder },
+            }),
+          );
+        }
+        const prompts = provider.calls.map((call) => call.prompt);
+        // Every turn names the folder; the rules ride the first turn and the
+        // one after the compaction.
+        expect(prompts.every((prompt) => prompt.includes("<device_folder>"))).toBe(true);
+        expect(prompts.map((prompt) => prompt.includes('<rules file="AGENTS.md">'))).toEqual([
+          true,
+          false,
+          true,
+          false,
+        ]);
+      });
+
+      it("sends a device folder's rules file again when the turn that carried it failed", async () => {
+        const provider = threadedProvider(4);
+        const result = (usedTokens: number) => ({
+          type: "result" as const,
+          content: "ok",
+          accounting: {
+            provider: "mock",
+            model: "mock",
+            usage: {
+              inputTokens: usedTokens,
+              outputTokens: 1,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+            },
+            context: { usedTokens },
+            costUsd: 0,
+          },
+        });
+        provider["responses"][0] = [result(120_000)];
+        provider["responses"][1] = [
+          { type: "model_context_compacted" } as unknown as AgentEvent,
+          result(130_000),
+        ];
+        // The turn that carries the rules after the compaction fails.
+        provider["responses"][2] = [{ type: "error", error: "provider failed" }];
+        provider["responses"][3] = [result(131_000)];
+        const runner = renewingRunner(provider);
+        const deviceFolder = {
+          deviceId: "mac-1",
+          deviceName: "mac",
+          platform: "macos",
+          path: "/code/rome",
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
+        };
+        for (const text of ["one", "two", "three", "four"]) {
+          await collectMessages(
+            runner.run({
+              agentName: "test-renewing",
+              prompt: text,
+              channelThreadKey: key,
+              threadContext: { channel: "webchat", threadId: "chat-1", deviceFolder },
+            }),
+          );
+        }
+        const prompts = provider.calls.map((call) => call.prompt);
+        expect(prompts.map((prompt) => prompt.includes('<rules file="AGENTS.md">'))).toEqual([
+          true,
+          false,
+          true,
+          true,
+        ]);
+      });
+
+      it("sends a device folder's rules file owed after a compaction once the session reopens", async () => {
+        const provider = threadedProvider(3);
+        const result = (usedTokens: number) => ({
+          type: "result" as const,
+          content: "ok",
+          accounting: {
+            provider: "mock",
+            model: "mock",
+            usage: {
+              inputTokens: usedTokens,
+              outputTokens: 1,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+            },
+            context: { usedTokens },
+            costUsd: 0,
+          },
+        });
+        provider["responses"][0] = [result(120_000)];
+        provider["responses"][1] = [
+          { type: "model_context_compacted" } as unknown as AgentEvent,
+          result(130_000),
+        ];
+        provider["responses"][2] = [result(131_000)];
+        const runner = renewingRunner(provider);
+        const deviceFolder = {
+          deviceId: "mac-1",
+          deviceName: "mac",
+          platform: "macos",
+          path: "/code/rome",
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
+        };
+        const say = (text: string) =>
+          collectMessages(
+            runner.run({
+              agentName: "test-renewing",
+              prompt: text,
+              channelThreadKey: key,
+              threadContext: { channel: "webchat", threadId: "chat-1", deviceFolder },
+            }),
+          );
+        await say("one");
+        await say("two");
+        // Evicted while idle, with the rules still owed; reopened on the same thread.
+        await evict(runner);
+        await say("three");
+        expect(provider.sessions.at(-1)?.thread).toEqual({
+          kind: "resume",
+          modelThreadId: "thread-1",
+        });
+        const prompts = provider.calls.map((call) => call.prompt);
+        expect(prompts.map((prompt) => prompt.includes('<rules file="AGENTS.md">'))).toEqual([
+          true,
+          false,
+          true,
+        ]);
+      });
+
       it("sends the headers again after a turn that did not return a result", async () => {
         const provider = threadedProvider(3);
         provider["responses"][1] = [{ type: "error", error: "provider failed" }];
@@ -4970,12 +5165,12 @@ describe("AgentRunner", () => {
       it("opens a renewed session on the model the tier maps to now, not the retired session's pin", async () => {
         const provider = new MockModelProvider(replies(3));
         const tier = { model: "tier-model-1" };
-        // Exact requests (a pin) get their model; a tier request gets the
-        // model the tier maps to at that moment.
+        // An exact request gets its model, and a tier request keeps its pin
+        // on this one provider, else gets the model the tier maps to now.
         const modelResolver = {
-          resolve: async (request: { kind: string; model?: string }) => ({
+          resolve: async (request: { kind: string; model?: string; pin?: { model: string } }) => ({
             modelProvider: provider,
-            model: request.kind === "exact" ? request.model! : tier.model,
+            model: request.kind === "exact" ? request.model! : (request.pin?.model ?? tier.model),
           }),
         } as unknown as ModelResolver;
         const runner = renewingRunner(provider, undefined, { modelResolver });
@@ -6720,7 +6915,7 @@ describe("AgentRunner", () => {
       const promptFacts = chatPromptFacts({
         facts: { unseen: () => [ambient], seen: (ids) => void seen.push(ids) },
         messages: { byIds: () => [] },
-        labels: new SenderLabels({ byAccount: async () => null }),
+        labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
         channelSurface: (channel) =>
           channel === "discord" ? { interactiveCards: false, promptContext: false } : null,
@@ -6749,6 +6944,478 @@ describe("AgentRunner", () => {
       expect(providerPrompts[0]).not.toContain("<conversation_context>");
       expect(providerPrompts[0]).not.toContain("ambient update");
       expect(seen).toEqual([]);
+    });
+
+    it("reads a platform thread's earlier messages once per thread when Rome holds no id for the message shown", async () => {
+      const webchatRepo = new ChatsWebChatRepository(testDb.db);
+      const conversation = await webchatRepo.ensureChannelChat({
+        channel: "slack_app",
+        threadId: "C_NEWS",
+        agentName: "main",
+      });
+      const said = (minute: number, text: string) => ({
+        channel: "slack_app",
+        chatId: "C_NEWS",
+        messageId: `root:m${minute}`,
+        direction: "inbound",
+        senderId: "T_A/U_SAM",
+        senderDisplayName: "Sam",
+        text,
+        attachments: [],
+        timestamp: new Date(Date.UTC(2026, 7, 3, 8, minute)),
+      });
+      const latest = rs.fn(
+        async (place: ThreadContext) =>
+          (place.threadId === "C_NEWS:root"
+            ? [said(2, "the venue moved to Hollyfold"), said(1, "picnic on Saturday?")]
+            : [said(4, "the other thread")]) as never,
+      );
+      const promptFacts = chatPromptFacts({
+        facts: { unseen: () => [], seen: () => undefined },
+        messages: { byIds: () => [] },
+        labels: new SenderLabels(async () => null),
+        channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
+        channelSurface: () => ({ interactiveCards: false, promptContext: true }),
+        latest,
+      });
+      const providerPrompts: string[] = [];
+      const provider: ModelProvider = {
+        id: "mock",
+        builtinTools: new Set<string>(),
+        openSession: makeOpenSessionFromRun("mock", async function* (input) {
+          providerPrompts.push(input.prompt);
+          yield { type: "result", content: "ok" };
+        }),
+      };
+      const runner = createRunner(provider, undefined, {
+        turnLinks: promptFacts,
+        keepAliveAcrossTurns: true,
+      });
+      for (const [prompt, inThread] of [
+        ["where is the picnic?", "C_NEWS:root"],
+        ["and when?", "C_NEWS:root"],
+        ["what about this one?", "C_NEWS:other"],
+      ] as const) {
+        await collectMessages(
+          runner.run({
+            agentName: "test-main",
+            prompt,
+            channelThreadKey: "slack_app:C_NEWS",
+            romeSessionId: conversation.id,
+            threadContext: { channel: "slack_app", threadId: "C_NEWS", threadType: "group" },
+            inThread: inThread as ChatId,
+          }),
+        );
+      }
+
+      expect(latest.mock.calls.map(([place]) => place.threadId)).toEqual([
+        "C_NEWS:root",
+        "C_NEWS:other",
+      ]);
+      const [first, second, third] = providerPrompts;
+      expect(first).toContain("<thread_messages>");
+      expect(first.indexOf("picnic on Saturday?")).toBeLessThan(
+        first.indexOf("the venue moved to Hollyfold"),
+      );
+      expect(second).not.toContain("<thread_messages>");
+      expect(third).toContain("the other thread");
+      expect(third).not.toContain("Hollyfold");
+    });
+
+    it("does not read a platform thread again when its session closed idle and reopened on the same model thread", async () => {
+      const webchatRepo = new ChatsWebChatRepository(testDb.db);
+      const conversation = await webchatRepo.ensureChannelChat({
+        channel: "slack_app",
+        threadId: "C_NEWS",
+        agentName: "main",
+      });
+      const latest = rs.fn(
+        async () =>
+          [
+            {
+              channel: "slack_app",
+              chatId: "C_NEWS",
+              messageId: "root:m1",
+              direction: "inbound",
+              senderId: "T_A/U_SAM",
+              senderDisplayName: "Sam",
+              text: "picnic on Saturday?",
+              attachments: [],
+              timestamp: new Date(Date.UTC(2026, 7, 3, 8, 1)),
+            },
+          ] as never,
+      );
+      const promptFacts = chatPromptFacts({
+        facts: { unseen: () => [], seen: () => undefined },
+        messages: { byIds: () => [] },
+        labels: new SenderLabels(async () => null),
+        channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
+        channelSurface: () => ({ interactiveCards: false, promptContext: true }),
+        latest,
+      });
+      const providerPrompts: string[] = [];
+      const resumes: (string | undefined)[] = [];
+      const provider: ModelProvider = {
+        id: "mock",
+        builtinTools: new Set<string>(),
+        openSession: async (params) => {
+          resumes.push(params.thread.kind === "resume" ? params.thread.modelThreadId : undefined);
+          const session = await makeOpenSessionFromRun("mock", async function* (input) {
+            providerPrompts.push(input.prompt);
+            yield { type: "result", content: "ok" };
+          })(params);
+          // A thread the provider named, which the reopen resumes.
+          Object.assign(session, { modelThreadId: "thread-1" });
+          return session;
+        },
+      };
+      const runner = createRunner(provider, undefined, {
+        turnLinks: promptFacts,
+        keepAliveAcrossTurns: true,
+      });
+      const manager = (runner as unknown as { agentSessionManager: Sessions }).agentSessionManager;
+      for (const prompt of ["where is the picnic?", "and when?"]) {
+        await collectMessages(
+          runner.run({
+            agentName: "test-main",
+            prompt,
+            channelThreadKey: "slack_app:C_NEWS",
+            romeSessionId: conversation.id,
+            threadContext: { channel: "slack_app", threadId: "C_NEWS", threadType: "group" },
+            inThread: "C_NEWS:root" as ChatId,
+          }),
+        );
+        // The session closes idle between the two mentions.
+        await manager
+          .find({ agentName: "test-main", channelThreadKey: "slack_app:C_NEWS" })
+          ?.close("idle");
+      }
+
+      expect(resumes).toEqual([undefined, "thread-1"]);
+      expect(latest).toHaveBeenCalledTimes(1);
+      expect(providerPrompts[0]).toContain("picnic on Saturday?");
+      expect(providerPrompts[1]).not.toContain("<thread_messages>");
+    });
+
+    it("reads a platform thread again when the turn that read it failed before the model took its input", async () => {
+      const webchatRepo = new ChatsWebChatRepository(testDb.db);
+      const conversation = await webchatRepo.ensureChannelChat({
+        channel: "slack_app",
+        threadId: "C_NEWS",
+        agentName: "main",
+      });
+      const latest = rs.fn(
+        async () =>
+          [
+            {
+              channel: "slack_app",
+              chatId: "C_NEWS",
+              messageId: "root:m1",
+              direction: "inbound",
+              senderId: "T_A/U_SAM",
+              senderDisplayName: "Sam",
+              text: "picnic on Saturday?",
+              attachments: [],
+              timestamp: new Date(Date.UTC(2026, 7, 3, 8, 1)),
+            },
+          ] as never,
+      );
+      const promptFacts = chatPromptFacts({
+        facts: { unseen: () => [], seen: () => undefined },
+        messages: { byIds: () => [] },
+        labels: new SenderLabels(async () => null),
+        channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
+        channelSurface: () => ({ interactiveCards: false, promptContext: true }),
+        latest,
+      });
+      const providerPrompts: string[] = [];
+      let sends = 0;
+      const provider: ModelProvider = {
+        id: "mock",
+        builtinTools: new Set<string>(),
+        openSession: async (params) => {
+          const session = await makeOpenSessionFromRun("mock", async function* (input) {
+            providerPrompts.push(input.prompt);
+            yield { type: "result", content: "ok" };
+          })(params);
+          const send = session.sendUserInput.bind(session);
+          // A thread the provider named, so a failed turn leaves it standing.
+          Object.assign(session, { modelThreadId: "thread-1" });
+          // The second input fails before the model takes it.
+          session.sendUserInput = async (input) => {
+            sends += 1;
+            if (sends === 2) throw new Error("transport closed");
+            return send(input);
+          };
+          return session;
+        },
+      };
+      const runner = createRunner(provider, undefined, {
+        turnLinks: promptFacts,
+        keepAliveAcrossTurns: true,
+      });
+      for (const [prompt, inThread] of [
+        ["hello", undefined],
+        ["where is the picnic?", "C_NEWS:root"],
+        ["where is the picnic, again?", "C_NEWS:root"],
+      ] as const) {
+        await collectMessages(
+          runner.run({
+            agentName: "test-main",
+            prompt,
+            channelThreadKey: "slack_app:C_NEWS",
+            romeSessionId: conversation.id,
+            threadContext: { channel: "slack_app", threadId: "C_NEWS", threadType: "group" },
+            ...(inThread ? { inThread: inThread as ChatId } : {}),
+          }),
+        );
+      }
+
+      expect(latest).toHaveBeenCalledTimes(2);
+      expect(providerPrompts.at(-1)).toContain("picnic on Saturday?");
+    });
+
+    it("brings each thread's own earlier messages to mentions in two threads of one group, waiting for a slow second read, and says when a read fails", async () => {
+      const webchatRepo = new ChatsWebChatRepository(testDb.db);
+      const conversation = await webchatRepo.ensureChannelChat({
+        channel: "slack_app",
+        threadId: "C_NEWS",
+        agentName: "main",
+      });
+      const said = (minute: number, text: string) => ({
+        channel: "slack_app",
+        chatId: "C_NEWS",
+        messageId: `root:m${minute}`,
+        direction: "inbound",
+        senderId: "T_A/U_SAM",
+        senderDisplayName: "Sam",
+        text,
+        attachments: [],
+        timestamp: new Date(Date.UTC(2026, 7, 3, 8, minute)),
+      });
+      // The platform answers the second thread only after its turn, as Slack
+      // paces thread reads, and refuses the third.
+      const latest = rs.fn(async (place: ThreadContext) => {
+        if (place.threadId === "C_NEWS:one") return [said(1, "lunch is at the noodle bar")];
+        if (place.threadId === "C_NEWS:two") {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          return [said(2, "the offsite is in Lisbon")];
+        }
+        throw new Error("Could not read these messages yet");
+      });
+      const promptFacts = chatPromptFacts({
+        facts: { unseen: () => [], seen: () => undefined },
+        messages: { byIds: () => [] },
+        labels: new SenderLabels(async () => null),
+        channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
+        channelSurface: () => ({ interactiveCards: false, promptContext: true }),
+        latest: latest as never,
+        latestWaitMs: 50,
+      });
+      const providerPrompts: string[] = [];
+      const provider: ModelProvider = {
+        id: "mock",
+        builtinTools: new Set<string>(),
+        openSession: makeOpenSessionFromRun("mock", async function* (input) {
+          providerPrompts.push(input.prompt);
+          yield { type: "result", content: "ok" };
+        }),
+      };
+      const runner = createRunner(provider, undefined, {
+        turnLinks: promptFacts,
+        keepAliveAcrossTurns: true,
+      });
+      for (const [prompt, inThread] of [
+        ["where is lunch?", "C_NEWS:one"],
+        ["where is the offsite?", "C_NEWS:two"],
+        ["and this one?", "C_NEWS:three"],
+      ] as const) {
+        await collectMessages(
+          runner.run({
+            agentName: "test-main",
+            prompt,
+            channelThreadKey: "slack_app:C_NEWS",
+            romeSessionId: conversation.id,
+            threadContext: { channel: "slack_app", threadId: "C_NEWS", threadType: "group" },
+            inThread: inThread as ChatId,
+          }),
+        );
+      }
+
+      const [first, second, third] = providerPrompts;
+      expect(first).toContain("lunch is at the noodle bar");
+      expect(second).toContain("the offsite is in Lisbon");
+      expect(second).not.toContain("noodle bar");
+      expect(third).toContain("could not be read");
+    });
+
+    it("reads the chat's latest messages from the platform on a new session's first turn only", async () => {
+      const webchatRepo = new ChatsWebChatRepository(testDb.db);
+      const conversation = await webchatRepo.ensureChannelChat({
+        channel: "slack_app",
+        threadId: "D_GUARDIAN",
+        agentName: "main",
+      });
+      const said = (minute: number, text: string, from: "guardian" | "member" | "rome") => ({
+        channel: "slack_app",
+        chatId: "D_GUARDIAN",
+        messageId: `m${minute}`,
+        direction: from === "rome" ? "outbound" : "inbound",
+        senderId: from === "rome" ? "U_ROME" : `T_A/U_${from.toUpperCase()}`,
+        senderDisplayName: from === "rome" ? "Rome" : from === "guardian" ? "Ouou" : "Sam",
+        text,
+        attachments: [],
+        timestamp: new Date(Date.UTC(2026, 7, 3, 8, minute)),
+        account: { platform: "slack", id: "T_A/U_ROME" },
+      });
+      // What the platform holds, newest first. Rome's own record holds none
+      // of it, as after its copy was wiped.
+      const platform = [
+        said(3, "and the code is 4417", "member"),
+        said(2, "Noted.", "rome"),
+        said(1, "my sister's birthday is 12 May", "guardian"),
+      ];
+      const people = new SenderLabels(async (account) =>
+        account.id === "T_A/U_GUARDIAN"
+          ? { personId: "p1", name: "Ouou", role: "guardian" as const }
+          : null,
+      );
+      const latest = rs.fn(async () => {
+        return platform as never;
+      });
+      const promptFacts = chatPromptFacts({
+        facts: { unseen: () => [], seen: () => undefined },
+        messages: { byIds: () => [] },
+        labels: people,
+        channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
+        channelSurface: () => ({ interactiveCards: false, promptContext: true }),
+        latest,
+      });
+
+      const providerPrompts: string[] = [];
+      const provider: ModelProvider = {
+        id: "mock",
+        builtinTools: new Set<string>(),
+        openSession: makeOpenSessionFromRun("mock", async function* (input) {
+          providerPrompts.push(input.prompt);
+          yield { type: "result", content: "ok" };
+        }),
+      };
+      const runner = createRunner(provider, undefined, {
+        turnLinks: promptFacts,
+        keepAliveAcrossTurns: true,
+      });
+      for (const prompt of ["what is my sister's birthday?", "thanks"]) {
+        await collectMessages(
+          runner.run({
+            agentName: "test-main",
+            prompt,
+            channelThreadKey: "slack_app:D_GUARDIAN",
+            romeSessionId: conversation.id,
+            threadContext: { channel: "slack_app", threadId: "D_GUARDIAN", threadType: "private" },
+          }),
+        );
+      }
+
+      expect(latest).toHaveBeenCalledTimes(1);
+      const [first, second] = providerPrompts;
+      expect(first).toContain("<conversation_context>");
+      // Oldest first, each named by who holds its account, and none of
+      // them the guardian but the guardian's own.
+      const order = ["12 May", "Noted.", "4417"].map((text) => first.indexOf(text));
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(first).toMatch(/Ouou \[[^\]]*guardian[^\]]*\][^\n]*12 May/);
+      expect(first).not.toMatch(/Sam \[[^\]]*guardian/);
+      expect(second).not.toContain("12 May");
+    });
+
+    it("reads nothing earlier when the unseen messages fill the catch-up already", async () => {
+      const webchatRepo = new ChatsWebChatRepository(testDb.db);
+      const conversation = await webchatRepo.ensureChannelChat({
+        channel: "slack_app",
+        threadId: "D_BUSY",
+        agentName: "main",
+      });
+      const unseen = Array.from({ length: 20 }, (_, i) => ({
+        id: i + 1,
+        sender: "Sam",
+        who: null,
+        text: `backlog ${i + 1}`,
+        at: new Date(Date.UTC(2026, 7, 3, 8, i)),
+        fromRome: false,
+        quoted: null,
+        quotesOutside: false,
+      }));
+      const earlier = rs.fn(async () => []);
+      const provider: ModelProvider = {
+        id: "mock",
+        builtinTools: new Set<string>(),
+        openSession: makeOpenSessionFromRun("mock", async function* () {
+          yield { type: "result", content: "ok" };
+        }),
+      };
+      const runner = createRunner(provider, undefined, {
+        turnLinks: {
+          unseen: async () => unseen,
+          read: async () => [],
+          seen: () => undefined,
+          earlier,
+        },
+      });
+      await collectMessages(
+        runner.run({
+          agentName: "test-main",
+          prompt: "hi",
+          channelThreadKey: "slack_app:D_BUSY",
+          romeSessionId: conversation.id,
+          threadContext: { channel: "slack_app", threadId: "D_BUSY", threadType: "private" },
+        }),
+      );
+      expect(earlier).not.toHaveBeenCalled();
+    });
+
+    it("opens a session as before when the platform's read fails or takes too long", async () => {
+      const webchatRepo = new ChatsWebChatRepository(testDb.db);
+      for (const [threadId, latest] of [
+        ["D_FAILS", async () => Promise.reject(new Error("no read here"))],
+        ["D_SLOW", () => new Promise<never>(() => {})],
+      ] as const) {
+        const conversation = await webchatRepo.ensureChannelChat({
+          channel: "slack_app",
+          threadId,
+          agentName: "main",
+        });
+        const promptFacts = chatPromptFacts({
+          facts: { unseen: () => [], seen: () => undefined },
+          messages: { byIds: () => [] },
+          labels: new SenderLabels(async () => null),
+          channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
+          channelSurface: () => ({ interactiveCards: false, promptContext: true }),
+          latest,
+          latestWaitMs: 20,
+        });
+        const providerPrompts: string[] = [];
+        const provider: ModelProvider = {
+          id: "mock",
+          builtinTools: new Set<string>(),
+          openSession: makeOpenSessionFromRun("mock", async function* (input) {
+            providerPrompts.push(input.prompt);
+            yield { type: "result", content: "ok" };
+          }),
+        };
+        await collectMessages(
+          createRunner(provider, undefined, { turnLinks: promptFacts }).run({
+            agentName: "test-main",
+            prompt: "hello",
+            channelThreadKey: `slack_app:${threadId}`,
+            romeSessionId: conversation.id,
+            threadContext: { channel: "slack_app", threadId, threadType: "private" },
+          }),
+        );
+        expect(providerPrompts).toHaveLength(1);
+        expect(providerPrompts[0]).toContain("hello");
+        expect(providerPrompts[0]).not.toContain("<conversation_context>");
+      }
     });
 
     it("catches up on the lines its turn links have not seen, and marks them seen", async () => {
@@ -6999,9 +7666,9 @@ describe("AgentRunner", () => {
         threadId: "queued-who",
         agentName: "main",
       });
-      // What People answers for the sender. The guardian links the account
-      // while the turn waits behind another.
-      let who = "not linked";
+      // Who the sender is. The account becomes a person's while the turn
+      // waits behind another.
+      let who = "not a member";
       const turnLinks: PromptFacts = {
         unseen: async () => [],
         read: async (ids) =>
@@ -7049,11 +7716,11 @@ describe("AgentRunner", () => {
       const first = run("first");
       await rs.waitFor(() => expect(prompts).toHaveLength(1));
       const second = run("hi", "p-42");
-      who = "Ana Lopez, inner circle";
+      who = "Ana Lopez, member";
       release();
       await Promise.all([first, second]);
 
-      expect(prompts[1]).toContain('<current_message from="Ana" who="Ana Lopez, inner circle">');
+      expect(prompts[1]).toContain('<current_message from="Ana" who="Ana Lopez, member">');
     });
   });
 
@@ -7212,7 +7879,7 @@ describe("AgentRunner", () => {
           agentName: "test-main",
           channelThreadKey: "webchat:session-1",
         },
-        { selectionId: "gpt-5-6-terra" },
+        { selectionId: "openai/gpt-5.6-terra" },
       );
       const handle = await startAfter(session, { prompt: "Map model" });
       await collectMessages(handle.events());
@@ -7245,7 +7912,7 @@ describe("AgentRunner", () => {
         agentName: "test-main",
         channelThreadKey: "webchat:session-cold",
       };
-      const firstSession = await firstManager.open(key, { selectionId: "gpt-5-6-terra" });
+      const firstSession = await firstManager.open(key, { selectionId: "openai/gpt-5.6-terra" });
       await collectMessages((await startAfter(firstSession, { prompt: "Start" })).events());
       await firstManager.shutdown();
 
@@ -7561,6 +8228,116 @@ describe("AgentRunner", () => {
     const claudeProvider = (opens: ModelSessionParams[]): ModelProvider =>
       recordingProvider("anthropic", "claude-thread", opens);
 
+    it.each([
+      ["no pin", "none"],
+      ["a pin on the same provider", "same"],
+      ["a pin on another provider", "other"],
+    ] as const)("an overload swap lasts one turn, with %s, and through a restart", async (_label, pin) => {
+      const state = { openai: reportOf("available"), anthropic: reportOf("available") };
+      let current: "anthropic" | "openai" = pin === "other" ? "openai" : "anthropic";
+      const opens: ModelSessionParams[] = [];
+      const modelResolver = createModelResolver({
+        providers: [codexProvider(opens), claudeProvider(opens)],
+        accounts: fakeAccounts(() => state),
+        defaults: { ready: async () => {}, current: () => current },
+      });
+      const key = { agentName: "test-main", channelThreadKey: `webchat:swap-table-${pin}` };
+      const ran = async (session: AgentSession, prompt: string) =>
+        (
+          (await collectMessages((await startAfter(session, { prompt })).events())).find(
+            (message) => message.type === "result",
+          ) as { content: string }
+        ).content;
+      const first = createSessions(managerDeps(modelResolver), { keepAliveAcrossTurns: true });
+      const session = await first.open(key);
+      // The turn before the swap: none, or one that pins a model.
+      if (pin !== "none") await ran(session, "before");
+      current = "anthropic";
+      const before = await sessionRepository.session(session.sessionId);
+      session.selectModelForOneTurn?.("anthropic/claude-sonnet-5-5");
+      expect(await ran(session, "swapped")).toBe("claude-sonnet-5-5");
+      // The swap writes nothing: the row names what it named before, on its provider.
+      const after = await sessionRepository.session(session.sessionId);
+      expect(after?.model).toBe(before?.provider === "anthropic" ? before.model : null);
+      // The next turn runs exactly what it would have without the swap.
+      const own = await ran(session, "next");
+      expect(own).not.toBe("claude-sonnet-5-5");
+      expect(own).toMatch(/claude/);
+      await first.shutdown();
+      const again = createSessions(managerDeps(modelResolver), { keepAliveAcrossTurns: true });
+      expect(await ran(await again.open(key), "after restart")).toBe(own);
+      await again.shutdown();
+    });
+
+    it("an overload swap lasts one turn: the next turn runs the session's own model again", async () => {
+      const state = { openai: reportOf("unauthorized"), anthropic: reportOf("available") };
+      const opens: ModelSessionParams[] = [];
+      const modelResolver = createModelResolver({
+        providers: [claudeProvider(opens)],
+        accounts: fakeAccounts(() => state),
+      });
+      const manager = createSessions(managerDeps(modelResolver), { keepAliveAcrossTurns: true });
+      const session = await manager.open({
+        agentName: "test-main",
+        channelThreadKey: "webchat:one-turn-swap",
+      });
+      const ran = async (prompt: string) =>
+        (await collectMessages((await startAfter(session, { prompt })).events())).find(
+          (message) => message.type === "result",
+        );
+      const own = (await ran("first")) as { content: string };
+      session.selectModelForOneTurn?.("anthropic/claude-sonnet-5-5");
+      expect(await ran("swapped")).toMatchObject({ content: "claude-sonnet-5-5" });
+      expect(await ran("after")).toMatchObject({ content: own.content });
+      await manager.shutdown();
+    });
+
+    it("an overload swap lasts one turn: a restart after it resumes the session's own model", async () => {
+      const state = { openai: reportOf("unauthorized"), anthropic: reportOf("available") };
+      const opens: ModelSessionParams[] = [];
+      const modelResolver = createModelResolver({
+        providers: [claudeProvider(opens)],
+        accounts: fakeAccounts(() => state),
+      });
+      const first = createSessions(managerDeps(modelResolver), { keepAliveAcrossTurns: true });
+      const key = { agentName: "test-main", channelThreadKey: "webchat:one-turn-restart" };
+      const session = await first.open(key);
+      await collectMessages((await startAfter(session, { prompt: "first" })).events());
+      const own = (await sessionRepository.session(session.sessionId))!.model;
+      session.selectModelForOneTurn?.("anthropic/claude-sonnet-5-5");
+      await collectMessages((await startAfter(session, { prompt: "swapped" })).events());
+      // The row still names the session's own model, not the one the swap lent it.
+      expect((await sessionRepository.session(session.sessionId))!.model).toBe(own);
+      await first.shutdown();
+      const again = createSessions(managerDeps(modelResolver), { keepAliveAcrossTurns: true });
+      const resumed = await again.open(key);
+      const after = (
+        await collectMessages((await startAfter(resumed, { prompt: "after" })).events())
+      ).find((message) => message.type === "result");
+      expect(after).toMatchObject({ content: own });
+      await again.shutdown();
+    });
+
+    it("an unchecked move keeps every existing chat: a held session runs where it was held", async () => {
+      const state = { openai: reportOf("available"), anthropic: reportOf("available") };
+      const opens: ModelSessionParams[] = [];
+      const modelResolver = createModelResolver({
+        providers: [codexProvider(opens), claudeProvider(opens)],
+        accounts: fakeAccounts(() => state),
+      });
+      const manager = createSessions(
+        {
+          ...managerDeps(modelResolver),
+          heldProvider: (key: string) => (key.startsWith("telegram:") ? "anthropic" : undefined),
+        },
+        { keepAliveAcrossTurns: true },
+      );
+      const held = await manager.open({ agentName: "test-main", channelThreadKey: "telegram:42" });
+      await collectMessages((await startAfter(held, { prompt: "hi" })).events());
+      expect(opens.at(-1)?.config.model).toMatch(/claude/);
+      await manager.shutdown();
+    });
+
     it("a pinned session keeps its model across an entitlement upgrade (no backend reopen)", async () => {
       const state = {
         openai: reportOf("available", { ...RESTRICTED_PLAN }),
@@ -7855,7 +8632,7 @@ describe("AgentRunner", () => {
       const manager = createSessions(managerDeps(modelResolver));
       const session = await manager.open(
         { agentName: "test-main", channelThreadKey: "webchat:override-pin" },
-        { selectionId: "claude-opus" },
+        { selectionId: "anthropic/claude-opus-4-8[1m]" },
       );
       expect(session.sessionId).toBe(pinnedId);
 
@@ -7915,7 +8692,7 @@ describe("AgentRunner", () => {
       const rescueManager = createSessions(managerDeps(modelResolver));
       const rescueSession = await rescueManager.open(
         { agentName: "test-main", channelThreadKey: "webchat:rescue" },
-        { selectionId: "gpt-5-6-terra" },
+        { selectionId: "openai/gpt-5.6-terra" },
       );
       expect(rescueSession.sessionId).toBe(strandedId);
 

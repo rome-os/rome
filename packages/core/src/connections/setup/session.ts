@@ -1,4 +1,4 @@
-// Connection setup coroutine pump. Vocabulary: docs/domains/connections.md.
+// Connection setup coroutine pump. Vocabulary: docs/design/connections.md.
 //
 // One session drives one builder-written `setup(interact, ctx)` coroutine.
 // The pump suspends the coroutine at each verb; the pending verb IS the
@@ -60,6 +60,8 @@ export interface SetupSessionDeps {
   workingView?: SetupView;
   /** The setup renews a connection that already names its account. */
   renewing?: boolean;
+  /** The Rome Cloud account of the person who started the setup. */
+  startedBy?: string;
 }
 
 type PendingKind = "input" | "redirect";
@@ -161,6 +163,7 @@ export class SetupSession {
       signal: this.#abort.signal,
       step: (label, fn) => this.#step(label, fn),
       renewing: this.#deps.renewing === true,
+      ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
     };
     try {
       const grant = await this.#deps.fn(interact, ctx);
@@ -261,24 +264,6 @@ function raceAbort<T>(signal: AbortSignal, fn: (signal: AbortSignal) => Promise<
         reject(err);
       },
     );
-  });
-}
-
-/** Resolve after `ms`, or reject with `SetupAbortError` the moment the signal
- *  aborts — the sleep primitive for polling setup coroutines, so a cancel
- *  interrupts the wait instead of letting the loop sleep it out. */
-export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(new SetupAbortError());
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(new SetupAbortError());
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 

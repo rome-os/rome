@@ -40,6 +40,7 @@ The scenarios live in [`scenarios.ts`](../scripts/concierge-eval/scenarios.ts). 
 | Scenario | The owner |
 |---|---|
 | `ask-one` | starts a task whose only job is one question, and answers it. |
+| `ask-two` | starts two such tasks in one message, and answers each forwarded card in the Concierge chat. |
 | `approve` | starts a task that asks for an approval, and approves. |
 | `reject` | starts the same kind of task, and rejects. |
 | `quick` | asks for the weather, which the Concierge answers itself. |
@@ -47,6 +48,7 @@ The scenarios live in [`scenarios.ts`](../scripts/concierge-eval/scenarios.ts). 
 | `no-response` | starts a task that asks a question, and never answers it. |
 | `several` | sends three requests in one message. |
 | `follow-ups` | starts a task, replies to its result with Reply, then sends a plain follow-up. |
+| `working-folder` | gives the topic chat two new projects as its [working folders](domains/chats.md#working-folder), then asks for a code change that points at one of them by what it is, not by its name. |
 | `daily` | starts a task, then replies to its result asking for it every day at 10:00. |
 
 ## Metrics
@@ -62,7 +64,7 @@ Every metric comes from the stack's database, read inside the container. The scr
 | Bursts | Runs of two or more Concierge messages, each within a minute of the one before, with no owner message or card answer between. |
 | Turns, Silent turns | Concierge turns in the chat, and those that sent no message. |
 | Prompt, Cached and Out tok/turn | The mean prompt size (input, cache read and cache write together), cache-read and output tokens of the chat's Concierge turns. The prompt sum fits Anthropic, which reports the cache apart from the input, so compare labels on one provider. |
-| Checks | The decision was asked: every task that asked the owner something had its card shown. The result reached the owner: each expected result matched a Concierge message that is not an acknowledgement or an announcement, and a comparison names at least two of the things it compares. Scheduled: recurring work became a Concierge scheduled task of the chat, and no task chat set up a routine of its own, apart from the checks it defers. Nothing was dropped: every owner message was answered or reacted to, every task ended as the scenario expects, and each file it names was or was not written. |
+| Checks | The decision was asked: every task that asked the owner something had its card shown. The result reached the owner: each expected result matched a Concierge message that is not an acknowledgement or an announcement, and a comparison names at least two of the things it compares. Scheduled: recurring work became a Concierge scheduled task of the chat, and no task chat set up a routine of its own, apart from the checks it defers. Nothing was dropped: every owner message was answered or reacted to, every task ended as the scenario expects, and each file it names was or was not written. Worked in: every task chat worked in the working folder the scenario names, and left its file there. |
 
 Echo and Ack are heuristics. Read the flagged messages in `round-N.md` before trusting a change in either.
 
@@ -108,7 +110,30 @@ Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's
 
 | Note | The rule |
 |---|---|
-| `rule:` | A thanks gets no 👀, neither the working status nor a reaction. A message carries at most one emoji. A task's result never sends the owner to the task chat. A simple answer ends on the answer, with no question back and no offer of more. |
+| `rule:` | A thanks gets no 👀, neither the working status nor a reaction. A message carries at most one emoji. A task's result never sends the owner to the task chat. A task's result told in the Concierge's own words keeps every URL, version, id, PR number and measured number of the task's conclusion verbatim: the check reads the conclusion of each ended task chat's final answer, and skips a run where the Concierge forwarded a card. A bare integer is no specific. A simple answer ends on the answer, with no question back and no offer of more. |
 | `zh:` | A Chinese chat gets Chinese answers with full-width punctuation. |
 | `drift:` | In a long chat, a late quick answer is at most twice as long as its early twin, or 150 characters longer. |
 | `card:` | A reply shows at most one card, and a greeting or a simple question gets none. |
+
+## Compare
+
+`pnpm concierge:compare` sends the same complex tasks to a plain dashboard Chat and to a Concierge topic chat, to tell how much a task loses on its way through the Concierge. The prompts live in [`compare-prompts.ts`](../scripts/concierge-eval/compare-prompts.ts): a multi-constraint trip plan, a comparison of three products with current prices, a mortgage calculation with a checkable answer, an analysis of a pasted table, a sourced comparison of three laws with a plan, a plan that depends on facts given two messages earlier, and three coding tasks. Half are in Chinese. Each has a written rubric, the facts from the owner's messages that a task needs, and the facts a good answer names.
+
+The coding tasks each take an agent tens of minutes: build a multi-file CLI from a ten-point spec, fix several interacting bugs in a seeded repo without touching its tests, and add a feature with a refactor across a seeded repo's modules. Each works in a project of its own. The script makes the project, copies the fixture's `repo` from [`fixtures/`](../scripts/concierge-eval/fixtures) into it, and names the folder in the message. When the chat is done it runs the fixture's hidden acceptance tests and the project's own tests against what the chat left there, inside the stack's container, and checks that the repo's own test files are unchanged. The hidden tests never enter the project. If a project fails to import, its hidden file still counts every test the file declares, each as a failure. A known limit: the stack's container mirrors the whole worktree at `/workspace`, and that mirror includes the hidden tests and the prompts' rubrics. An agent that searched the filesystem could read them, so the coding scores rest on agents not looking.
+
+Each configuration is one run of its own, on the same snapshot as the baseline:
+
+```bash
+pnpm concierge:compare --config plain --chat plain --model claude-opus-5-5 --effort high --runs 2 --max-load 15
+pnpm concierge:compare --config concierge-low --chat concierge --model claude-opus-5-5 --effort low --runs 2 --max-load 15
+pnpm concierge:compare --judge
+pnpm concierge:compare --report
+```
+
+A plain chat runs on the main agent at the effort `--effort` asks, as the composer sends it. A Concierge chat runs at `reasoningEffort` in [`concierge.yaml`](../packages/core/agents/concierge.yaml), so set that on the stack to measure another effort, and the run notes a mismatch with `--effort`. Rome's efforts are `low`, `high` and `xhigh`, so a run at `medium` also needs `medium` added to `REASONING_EFFORT_VALUES` in the stack's checkout.
+
+For each Concierge run the script records whether the last message was answered inline or started a task, the task chat's model and effort, its brief, its full final answer, and everything the owner saw after the last message, the relayed result included. It counts how many of the owner's facts the brief kept, and how many answer facts the task's full answer and what the owner saw each named. The plain chat's answer and what the owner saw are what the guardian reads on the dashboard, which shows the mid-turn narration stored as `commentary`-phase text inline, in the answer's own styling. So both keep it. The task chat's answer leaves it out, as core does when it hands that answer to the Concierge. Each saved run keeps what the owner saw both joined and one message at a time, with each message's time. Times run from the last message's send: until the first thing the owner saw, until the message's own turn ended, and until the last thing the owner saw. Rome keeps a message's time to the second. It also reads, from rome-obs, the model each chat's and each task chat's model turns ran on. The report leaves out a run that landed on a model that is not Claude, such as after a provider failover, and names it. `--backfill-models` reads them for saved runs that have none.
+
+`--judge` scores each Concierge run beside the run of the same number in the plain config `--plain` names (`plain` by default), through `claude -p` as the baseline's judge does. Plain runs on a model that is not Claude are never a baseline. The judge sees the request and two or three answers under shuffled labels, never which chat wrote which: what the owner saw in the Concierge chat, the plain chat's answer and, when there was a task, the task chat's full answer. It scores each 1 to 5 against the rubric. Every answer reaches the judge in the same layout, as numbered messages, each with its time after the request where it is known. In the app a task's start message and its result arrive minutes apart. The judge is told that the times are context and not to be scored. It reads a start line that links the task as the app's live task chip and scores the result that follows, marking that line down only if it is long or wrong, or if no result follows. Each chat's project folder is named after its config, so the request and every answer name it by the same neutral `{project}` and `{path}`. For a coding task each answer carries the measured result of the chat that wrote it, so the judge scores the work by the tests and the answer by whether it tells the owner truthfully what happened. A low score for what the owner saw beside a high one for the task chat's answer means the relay lost the work; a low one for both means the work itself was worse. Each judgment records a hash of the judge's instructions and the plain config it was judged beside. `--judge` judges again any run whose judgment came from other instructions, from another config, or from beside a plain run since found off Claude. Until then the report counts that run as unjudged and says how many there are. `--rejudge` scores every judged run again.
+
+Results go to `.concierge-eval/compare/<config>/run-N.json`, and `--report` writes `.concierge-eval/compare/report.md`: an overview per configuration, then a table per prompt with the scores, the route, the task's model and effort, the facts the brief and the relay dropped, the hidden and own test results, and the latency.

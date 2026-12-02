@@ -208,9 +208,11 @@ describe("ChatOutputs", () => {
     expect(list[0]).toMatchObject({
       link: "/projects/demo/notes.md",
       mimeType: "text/markdown",
+      fileKind: "text",
       missing: false,
       from: null,
     });
+    expect(list[1].fileKind).toBe("image");
     expect(list[0].contentUrl).toBe(`/api/chat/sessions/chat-1/outputs/${list[0].id}/content`);
     expect(list[1].link).toBe(`/api/assets/${ID_A}.png`);
     expect(await read("chat-1", list[0].id)).toEqual({ name: "notes.md", text: "# Notes" });
@@ -293,10 +295,8 @@ describe("ChatOutputs", () => {
       "core:concierge",
     );
     const tasks = new ConciergeTasksRepository(testDb.db);
-    await tasks.upsertMany([
-      { title: "Report", state: "doing", sessionId: "task-1" },
-      { title: "Other", state: "doing", sessionId: "task-2", chatId: "topic-1" },
-    ]);
+    await tasks.create("task-1", {});
+    await tasks.create("task-2", { chatId: "topic-1" });
     const report = join(projects, "demo", "report.md");
     writeFileSync(report, "# Report");
     await write("task-1", "t1", report);
@@ -332,7 +332,7 @@ describe("ChatOutputs", () => {
     );
     await chats.createSession("task-1", "Draft the report");
     const tasks = new ConciergeTasksRepository(testDb.db);
-    await tasks.upsertMany([{ title: "Report", state: "doing", sessionId: "task-1" }]);
+    await tasks.create("task-1", {});
     const report = join(projects, "demo", "report.md");
     writeFileSync(report, "# Report");
     await write("task-1", "t1", report);

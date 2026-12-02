@@ -79,7 +79,7 @@ Apps consume three supported packages published under the `@rome-os/` scope: `@r
 **Contracts:**
 
 - These three packages are the entire supported app-author surface. Rome also publishes internal packages for its own cross-repository use. Apps must not depend on them.
-- Apps defines what an app receives from `@rome-os/app-runtime` and runs the app, without depending on the contexts that supply it. The app host builds each part of that surface from Chats, People, Routines, Connections and the other contexts. It may depend on any of them, and none of them depends on it.
+- Apps defines what an app receives from `@rome-os/app-runtime` and runs the app, without depending on the contexts that supply it. The app host builds each part of that surface from Chats, Identity, Routines, Connections and the other contexts. It may depend on any of them, and none of them depends on it.
 
 **Not to be confused with:**
 
@@ -87,15 +87,16 @@ Apps consume three supported packages published under the `@rome-os/` scope: `@r
 
 ## Caller identity
 
-The caller is the request identity an app observes: the [guardian](people.md#guardian), a [visitor](people.md#visitor), or anonymous. The host resolves it before an app handler runs and hands the same shape to server code and web code.
+The caller is the request identity an app observes: the [guardian](../design/access.md), a [visitor](../design/access.md), or anonymous. The host resolves it before an app handler runs and hands the same shape to server code and web code.
 
 **Contracts:**
 
-- The host derives the caller from primary session material and strips identity headers arriving from outside before a handler runs — an external caller cannot forge an identity ([access control](../architecture/access-control.md)).
+- The host derives the caller from primary session material and strips identity headers arriving from outside before a handler runs — an external caller cannot forge an identity ([access control](../design/access.md)).
 - The platform gates access at the edge regardless of what the app does with the caller. In-app checks refine the platform gate, never replace it.
 - The web-side caller is advisory, for UI gating only. Enforcement lives server-side.
 - The SDKs ship the standard visitor gate, so apps do not re-implement it. An anonymous caller receives the wire-stable `visitor_auth_required` error, and app frontends key on that code to start visitor sign-in.
 - A caller holding both a guardian and a visitor session resolves as the guardian.
+- What an agent does in a turn the app starts is what the app gave it, whoever the caller is. An app whose visitors can reach an agent chooses that agent's tools and actions with them in mind. `actions: ["*"]` includes Rome's own read tools, such as the people, device and routine lists.
 - A visitor session may carry a favor credential. It stays host-side — app code can cause the runtime to spend it, never read it.
 
 **Not to be confused with:**
@@ -104,7 +105,7 @@ The caller is the request identity an app observes: the [guardian](people.md#gua
 
 ## Connection access
 
-An app uses an existing [Connection](../domains/connections.md#connection) through
+An app uses an existing [Connection](../design/connections.md) through
 `ctx.connections`. Core brokers the call. The app never receives the provider
 credential, client, or unrestricted transport. Provider grants say what the guardian
 has let Rome access. App access says which installed app may use one granted
@@ -113,8 +114,10 @@ identity for one operation.
 **Contracts:**
 
 - Access defaults to denied. A Core-owned policy names the app, Connection, identity,
-  operation, side-effect classification, approval mode, optional input constraints, and
-  optional expiry. A descriptor change from read to write requires a new policy. Disabling
+  operation, side-effect classification, approval mode, and any stored input constraints.
+  Policies granted from Settings or chat stay active until revoked or replaced by a new
+  grant epoch (Core still honors an existing stored expiry if present). A descriptor change
+  from read to write requires a new policy. Disabling
   or removing the app revokes its policies. The policy is bound to the provider
   grant's current epoch. Reconnecting the Connection creates a new epoch and requires
   new App access. Fixing or otherwise giving its grant again does the same. Automatic
@@ -148,10 +151,19 @@ identity for one operation.
   or removing an App also rejects its pending invocations and clears their stored input.
   Startup preserves a pending invocation only when its durable approval exists. A duplicate
   of a failed invocation includes the original structured error code.
-- Read operations execute synchronously and cannot use deferred approval. An
-  approval-gated write returns `pending_approval`. Its later provider output is not
-  delivered to the App. Providers should expose a follow-up read when the App needs to
-  resolve the created resource.
+- Read operations default to `approvalMode: "not_required"` (**Allow**) and execute
+  synchronously. If the guardian sets a read operation to `approvalMode: "required"`
+  (**Ask every time**), `ctx.connections.invoke` returns `pending_approval` and queues a
+  `core:app_connection_read_with_approval` approval request. Once approved, Core replays
+  that action and returns the provider output to the replayed action result and
+  originating agent turn rather than to the earlier `invoke` call. Because read
+  invocations do not deduplicate by `requestId`, apps should treat `pending_approval` on a
+  read as terminal for the current call instead of retrying automatically.
+- Write operations default to `approvalMode: "required"` (**Ask every time**) and return
+  `pending_approval`. Their later provider output is not delivered to the App, so
+  providers should expose a follow-up read when the App needs to resolve the created
+  resource. A guardian can switch an individual write operation to **Allow**
+  (`approvalMode: "not_required"`) in Settings to skip per-call approval.
 - Core rechecks the policy revision and the provider grant immediately before calling
   the live capability. Revocation, expiry, degradation, or replacement cannot leave a
   captured authority usable. Startup reconciles persisted policies against the current
@@ -170,32 +182,46 @@ identity for one operation.
 - **Connection setup** — the guardian flow that creates or repairs a provider grant.
   Apps cannot start setup through `ctx.connections`.
 
-### Feishu document reads
+### App access in connection details
 
-A Feishu connection exposes `feishu.document.read` with identity `app`: the
-connected bot, not a user's OAuth identity. The input is `{ documentId }`, a
-Docx ID of at most 128 ASCII letters and digits. URLs, Wiki references, arbitrary
-HTTP paths and CLI arguments are not accepted. The output contains the ID,
-`content`, `format: "plain_text"` and `complete: true`. Content above 128 KiB is
-rejected rather than silently clipped. The transport has a 15-second deadline
-and a 256 KiB response limit.
+Settings → Connections shows **App Access** in the details of each connection
+that offers operations to apps. It lists the operations by identity and shows
+which installed apps have grants. The guardian can set each operation to
+**Deny**, **Allow**, or **Ask every time**, apply a preset template (read-only,
+read-only with ask on writes, or docs & wiki read-only), or revoke all grants
+for one app on the connection.
 
-The guardian grants an installed app access in Settings → Connections → App
-document access. The screen grants one document for 24 hours and states that it
-replaces the app's document-read rule on that connection. It also lists and
-revokes existing rules. Each app needs its own policy. The backend policy API
-continues to support explicit expiry and resource constraints. The screen does
-not create a parallel permission store.
+Where the provider offers a scope check, the dashboard compares its result
+with the scopes required by the selected app's grants. The check reads the
+provider's scope status. An administrator manages scopes in the provider
+console and gives the bot access to individual resources as needed. The app
+access modal also lists recent audit entries newest first.
 
-The bot separately needs `docx:document:readonly` (or a provider permission that
-includes it) and permission to open that document. Core shows the requirement and
-the corresponding developer-console link, but does not query the scope inventory
-or submit a provider permission request. The administrator must configure,
-approve and publish permissions as needed, then give the bot document access.
-The directory says `scopeStatus: "not_checked"`. An authorized connection does
-not prove that its bot has a document scope or a document's ACL.
+### Feishu bot operations
 
-Any independently authorized app uses the same SDK operation:
+Feishu operations run as the connected bot with identity `app`.
+
+| Area | Operations |
+| --- | --- |
+| Documents | Read plain text, create a document, and update a document |
+| Drive | Inspect a file or folder |
+| Wiki | List spaces, get a node, and list child nodes |
+| Base | Read Base details, tables, fields, and records |
+| Sheets | Read spreadsheet details and cell values |
+| Calendar | List, get, search, and create events |
+| Chats | List messages in a chat |
+| Scopes | List the bot's tenant scope grants |
+
+Creating or updating a document and creating a calendar event ask for guardian
+approval by default (`approvalMode: "required"`), and the guardian can switch
+individual operations to **Allow** in Settings. For `feishu.document.read`, the bot needs a scope that covers
+`docx:document:readonly` and permission to open the document. The SDK input
+`{ documentId }` takes a Docx ID of at most 128 ASCII letters and digits.
+The output contains the ID, `content`, `format: "plain_text"`, and
+`complete: true`. The operation rejects content above 128 KiB.
+
+Feishu API requests time out after 15 seconds and accept responses up to 256 KiB.
+An app with a grant calls the operation through the SDK.
 
 ```typescript
 const result = await ctx.connections.invoke({
@@ -214,10 +240,8 @@ reasons such as `provider_scope_required`, `provider_resource_denied` and
 Apps branch on `reason`, not the human-readable `message`. Provider messages,
 headers and credentials are not forwarded. The audit keeps no document content.
 
-This does not add user OAuth, managed writes, a raw HTTP broker, or automatic
-scope escalation. The local Lark app uses this operation for its explicit managed
-`docs.fetch` path. Its separate independent CLI mode never serves as a fallback
-for a rejected managed connection.
+The local Lark app uses this operation for managed `docs.fetch` calls. An error
+from the managed connection ends the call.
 
 ## Lockfile
 
@@ -325,6 +349,7 @@ Each app gets a persistent data directory for files outside the database, plus d
 **Contracts:**
 
 - Both the data directory and the app's tables survive an install→uninstall→re-install round-trip. Only an explicit purge at uninstall wipes them.
+- The routines an app manages do not survive an uninstall. Uninstall deletes them with their run history, and the app recreates them after a reinstall. See [Routines](data.md#routines).
 - A database-backed scoped app must declare `db.tablePrefix`. The scoped app id itself is not a SQL identifier.
 
 **Not to be confused with:**
@@ -335,7 +360,7 @@ Each app gets a persistent data directory for files outside the database, plus d
 
 Hooks are event handlers that trigger behavior in response to system events. An app declares its hooks in its manifest.
 
-The primary hook type is **channel-message**, the entry point for all incoming messages. It fires when a message arrives through any of Rome's [accounts](../domains/chats.md#account) and triggers the message-handling [action](actions.md), which runs the [policy engine](messaging.md#policies) to decide routing. Its `createHook(deps)` receives `ChannelMessageHookDeps` from `@rome-os/app-runtime`, and the hook hears messages through `deps.channels`, one subscription per channel that can receive.
+A **channel-message** hook hears every message that arrives through any of Rome's [accounts](../domains/chats.md#account). It is deprecated: Rome answers those messages itself ([channels](../architecture/channels.md)), so no app needs one. The host counts each hook it loads ([deprecated app SDK symbols](../observability/schema.md#deprecated-app-sdk-symbols)), and a later breaking release removes it once no app declares one. Its `createHook(deps)` receives `ChannelMessageHookDeps` from `@rome-os/app-runtime`, and the hook hears messages through `deps.channels`, one subscription per channel that can receive.
 
 Apps can also observe the agent turn lifecycle with the **agent-turn-started** and **agent-turn-finished** hooks. Lifecycle payloads carry stable session and turn ids, agent name, channel thread context, timing, metrics, status, and final output text where available. The agent context tells Rome a turn started or ended through the `TurnLifecycle` port in [`packages/core/src/agent/domain/turn-lifecycle.ts`](../../packages/core/src/agent/domain/turn-lifecycle.ts), and `AppTurnHooks` in [`packages/core/src/app-host/app-turn-hooks.ts`](../../packages/core/src/app-host/app-turn-hooks.ts) delivers it to these hooks.
 
@@ -343,7 +368,7 @@ An app sets up the state it depends on, such as a routine it must always have, w
 
 **Contracts:**
 
-- Every app that declares a channel-message hook gets its own, created with the same deps, and each hears every message. One app's hook that fails to load or to register marks that app failed and leaves the others live. Installing, removing, enabling or disabling an app starts or stops that app's hook alone. The Inbox app's hook loads only while its `message_handler` action is registered, since its hook dispatches turns to it. Each subscriber hears a chat's messages one at a time, so a handler that never settles stops that chat for every hook.
+- Every app that declares a channel-message hook gets its own, created with the same deps, and each hears every message of someone [let in](../domains/participation.md#entry). One app's hook that fails to load or to register marks that app failed and leaves the others live. Installing, removing, enabling or disabling an app starts or stops that app's hook alone. Rome answers connection messages itself, beside these hooks ([channels](../architecture/channels.md)), so an app's hook hears a message Rome may also answer. Each subscriber hears a chat's messages one at a time, so a handler that never settles stops that chat for every hook.
 - A channel-message hook subscribes in `register`, through `deps.channels`. The host calls `register` once per activation, and again only after `unregister`, so a hook handles `register`, `unregister`, then `register` again. When the host adds a channel to `deps.channels` while the hook is active, it calls the hook's optional `addChannels` with the new channels. On a hook without one, the host calls `unregister` then `register` at once, which drops events still waiting on the hook's existing subscriptions. A hook with neither hears them only after the next restart. It never calls the hook per Connection, because a channel's subscription follows whatever backs it. A hook written against the removed `registerConnection` hears nothing until it subscribes this way. Its deps carry no `talkRouter`: a hook hears through `channel.inbound` and answers through `channel.send`. Through the 0.7 release, reading `deps.talkRouter` throws an error that says so.
 - Lifecycle hooks are best-effort and non-blocking: Rome schedules every loaded app hook for the event, logs failures, and does not delay or fail the agent turn when a hook throws.
 - Lifecycle payloads never include the prompt text (start metrics carry only its length).
@@ -357,6 +382,57 @@ An app sets up the state it depends on, such as a routine it must always have, w
 
 - **[Action](actions.md)** — a hook reacts to a system event and routes into an action. The action is what runs.
 - **[Routine](data.md#routines)** — a routine is a guardian- or agent-authored trigger→action binding managed as data. A hook is app-owned code declared in the app's manifest.
+
+## Share targets
+
+A share target is an app's declaration, under `web.shareTarget` in its manifest, that its web page takes text the user sends to it from elsewhere. It is the [Web Share Target](https://developer.mozilla.org/en-US/docs/Web/Manifest/share_target) member of the app's web manifest, declared once in `app.yaml`.
+
+```yaml
+web:
+  manifest: web/manifest.json
+  shareTarget:
+    path: /quick   # app route; optional, defaults to the app's own page
+    width: 380     # optional: window size the page is designed for, in points
+    height: 460
+```
+
+Rome opens `/full/apps/<appId><path>?text=<the text>`. The page reads `text` from the query, starts its work with it, and treats a missing `text` as an ordinary open.
+
+A surface that shows the page in a window of its own owns that window, and the app owns what is inside it. The app shapes the window two ways:
+
+- **`path`** points the window at a page built for it, such as a compact view of the answer, separate from the app's full page.
+- **`width` and `height`** give the size that page is designed for, between 280 and 720 points wide and 200 and 900 points tall. Rome publishes them as `rome_share_panel` in the app's web manifest. They are a starting size: the surface keeps the window on screen, and the user can resize it.
+
+Surfaces that send text:
+
+- **The Mac app's share shortcut.** The guardian picks the app with **Open with ⌥D** in its app menu. Pressing ⌥D anywhere reads the selection in the frontmost app and shows the page in a floating panel. See [The Mac app's floating panel](#the-mac-apps-floating-panel).
+- **A phone's share sheet**, for an app installed to the home screen from a browser that honors `share_target`.
+
+**Contracts:**
+
+- `path` is plain `/segments` of letters, digits, `-` and `_`, with no dot segments, query or fragment, so the target stays inside the app's route. Rome adds `text` itself.
+- The target is always the app's full-screen route, on the same Rome.
+- The app does not set the window's frame, position, transparency or stacking. A borderless page from an untrusted app could pass for another app or a system dialog.
+- The installed-apps list marks such an app with `acceptsSharedText`, so surfaces offer only apps that take text.
+
+### The Mac app's floating panel
+
+The panel is a macOS panel window the Mac app owns. It shows the app's share page and nothing of the app runs outside that page.
+
+| Behavior | What happens |
+|---|---|
+| Opening | ⌥D reads the selection: Accessibility first, then a ⌘C with every clipboard item and type put back. A copied password (`org.nspasteboard.ConcealedType`) is left alone and the panel opens without text. |
+| Text | Cut to 2,000 characters and 6,000 percent-encoded bytes, never inside a character, because it travels in the URL. |
+| Size | The app's `width` and `height`, within the limits above, else 420 × 560; never larger than the display. The user can resize it down to 280 × 200. |
+| Position | Beside the pointer, kept inside the display's work area. |
+| Frame | A standard macOS title bar with the app's name and a close button. |
+| Focus | Shown without taking focus, so the app being read stays in front. Clicking into the page focuses it for typing. |
+| Stacking | Floats above other windows and follows the user across Spaces and full-screen apps. |
+| Again | ⌥D with new text loads it into the open panel. ⌥D with nothing new selected, Esc, or the close button hides it and returns focus. |
+| Loading | Waits until the Rome is reachable; a failed load loads again on the next press. |
+| Off | The tray names the chosen app and turns the key off. One app holds the key at a time. |
+
+The page runs sandboxed with no preload, the same as an app on the Desktop, and links that open a new window go to the system browser.
 
 ## Event sources
 

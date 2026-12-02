@@ -1,12 +1,12 @@
 # Personal data
 
-The personal-data store: what the guardian's devices push, what Rome keeps, and how an agent reads it, only in a private turn ([audience](domains/participation.md#audience)). The terms are in [personal data](concepts/data.md#personal-data), and the code is in [`packages/core/src/personal-data/`](../packages/core/src/personal-data/README.md).
+The personal-data store: what the guardian's devices push, what Rome keeps, and how an agent reads it. The terms are in [personal data](concepts/data.md#personal-data), and the code is in [`packages/core/src/personal-data/`](../packages/core/src/personal-data/README.md).
 
-How stored data and live reads fit together: [Device connection](domains/connections.md#device-connection).
+How stored data and live reads fit together: [Device connection](design/connections.md).
 
 ## Scope
 
-A source joins the store when each item is either a reading or an entry. A reading has a time range and a numeric value, and a query over a window aggregates it: Health readings fit, and so would location samples or screen time. An entry is a document with a time, such as a calendar event: it has words and people, changes in place, is listed over a window it overlaps and found by its words, and is never aggregated. Entries keep the same personal-data mark, audience rule, origin and ingest log as readings, and never go into a reading's `fields`. Contacts and notes have no time, so neither shape fits them.
+A source joins the store when each item is either a reading or an entry. A reading has a time range and a numeric value, and a query over a window aggregates it: Health readings fit, and so would location samples or screen time. An entry is a document with a time, such as a calendar event: it has words and people, changes in place, is listed over a window it overlaps and found by its words, and is never aggregated. Entries keep the same personal-data mark, origin and ingest log as readings, and never go into a reading's `fields`. Contacts and notes have no time, so neither shape fits them.
 
 Each source declares its types in core: the type, its shape, its canonical unit, whether it adds up or averages, and the units a query may convert to. An entry type declares instead the content fields it keeps, each a text, a flag, a number or a list of texts, and how far past Rome's clock an entry may end. Apple Health's table is [`sources/apple-health.ts`](../packages/core/src/personal-data/sources/apple-health.ts), and the iPhone's calendar is [`sources/apple-calendar.ts`](../packages/core/src/personal-data/sources/apple-calendar.ts).
 
@@ -21,7 +21,7 @@ A new type or source needs a core release before a device sends it, because an i
 
 ## Routes
 
-The ingest takes only `Content-Type: application/json`, and answers 415 otherwise. Every route answers only the guardian's signed-in session, as the iOS app sends it. A visitor, an app key, an anonymous caller and a loopback caller, which an agent's shell is, get 403. Each answer is `Cache-Control: no-store`.
+The ingest takes only `Content-Type: application/json`, and answers 415 otherwise. The data is the guardian's own, so only the guardian's signed-in session, as the iOS app sends it, writes it: the ingest, a state change and a delete. The `GET` routes also answer a [dashboard admin](design/access.md)'s signed-in session ([decision](adrs/a-dashboard-admin-has-the-guardians-access.md)). Any other caller gets 403: an app visitor, an app key, an anonymous caller, and a loopback caller, which an agent's shell is. Each answer is `Cache-Control: no-store`.
 
 | Route | Does |
 | --- | --- |
@@ -91,15 +91,15 @@ The ingest log keeps 90 days of rows with counts, ranges and codes, and never a 
 
 `core:personal_data_catalog` takes no input and lists each source and origin: its state, when it last synced, each type with its unit, range, count and `syncedThrough`, and its [live pointer](#live). `core:personal_data_query` aggregates or lists readings. Main reaches both through `actions: ["*"]`, and the Concierge lists both in `concierge.yaml`.
 
-Both are personal-data actions. They run only in a private turn and are refused in a shared one with `personal_data_private_only` and a reason the agent passes on ([audience](domains/participation.md#audience)).
+Any turn may call both: past [entry](domains/participation.md#entry) nothing asks who is asking.
 
 ## Live
 
-The store points to where the rest can be read. It never says how to run the device, and it never chooses the device: it asks the [connection layer](domains/connections.md#device-connection) for the connection that reads the source live for this turn. That is the device the guardian is asking from, and only that device. Without one, it is a working connection whose device says it syncs to the source and reported in the last 7 days, the install that reports the origin holding the data first. A fresh connect before the first sync reads live at once.
+The store points to where the rest can be read. It never says how to run the device, and it never chooses the device: it asks the [connection layer](design/connections.md) for the connection that reads the source live for this turn. That is the device the guardian is asking from, and only that device. Without one, it is a working connection whose device says it syncs to the source and reported in the last 7 days, the install that reports the origin holding the data first. A fresh connect before the first sync reads live at once.
 
 When the stored data does not cover a query's window, the reply's `connection` names that device connection: its id, capability as `kind`, title, device id and name, state and `lastSeenAt`. With no connection, it says `not_connected`, with the connect card's `kind` when another device names it. The pointer carries a `next` step for the Agent to take in the same reply. A `working` connection answers from the store when it is under an hour behind, and otherwise reads the gap live now, never through a check scheduled for later, since the device is often in front just after it connects while a backfill is still landing. One that cannot (`off`, `broken` or `not_connected`) answers from the stored data, and offers the connect card or says what to turn on. The step rides on the reply so it does not depend on prompt prose alone. The catalog gives each source the same pointer without the step, and lists a source no device has synced yet when a connection says it syncs to it.
 
-The agent reads the device with `core:device_run`, with the operation and arguments from `core:device_describe` ([device connection](domains/connections.md#device-connection)). When the device does not answer, or the connection is `off`, it answers from stored data and says how fresh it is. Live answers are never written to the store.
+The agent reads the device with `system:run_on_device`, with the operation and arguments from `system:read_devices` ([device connection](design/connections.md)). When the device does not answer, or the connection is `off`, it answers from stored data and says how fresh it is. Live answers are never written to the store.
 
 ## Query
 
@@ -147,10 +147,8 @@ The input and the reply follow the iPhone's live `health.stats`, so an agent tha
 
 ## What is and is not enforced
 
-- Core refuses a personal-data action in a shared turn before it runs, and refuses a routine that reads personal data unless it works for a private chat.
-- A turn that an action starts through a worker, such as `system:summon` or the reply to a channel message, takes the audience Rome read for the turn or chat that ran the action. Only a first-party action's chat is trusted for that, and only a first-party action passes it on, so a third-party action's turn is shared. Rome reads who sent a direct message from People itself, never from what the caller says. A session the turn opens gets the same value in its shell, but a session already live keeps the one it opened with.
-- `core:device_run` refuses an operation of a personal capability (one its device reports `personal`, such as Health) in a shared turn before it calls the device, with the same `personal_data_private_only`. A shell can still reach a device through `rome-node device run`. The agent's session carries `ROME_TURN_AUDIENCE`, and the CLI refuses a personal capability (Health on any device, and any capability `system.info` marks `personal`) while it says `shared`. The agent could unset the variable, so this is a guardrail against a model mistake, not a security boundary. The variable is read when the session opens, so a chat that opens to visitors later keeps the value its session started with.
-- A private turn can still send what it read elsewhere, with `send_message` or an email, and a Concierge turn woken by outside content, such as a mail it follows, is private. Content that tells the agent to send Health data on can therefore reach it, and only the system prompt guards against that.
-- The store lives in Rome's database, which an agent's shell can read. The private-only rule guards against a model mistake, not against an agent that content in a shared chat tells to read the database.
+- A shell reaches a device through `rome-node device run`, which runs any capability in any chat.
+- Any turn can send what it read elsewhere, with `send_message` or an email, including a Concierge turn woken by outside content, such as a mail it follows. Content that tells the agent to send Health data on can therefore reach it, and only the system prompt guards against that.
+- The store lives in Rome's database, which an agent's shell can read.
 - An installed app's page runs in the guardian's browser with their session, so it can call these routes as the guardian. No route returns a reading, but such a page can read the catalog and the ingest log, ingest, or delete an origin.
-- What an agent already wrote into memory or a chat is not checked. The system prompt tells it not to repeat the guardian's personal data in a shared chat, and only the model keeps that rule.
+- What an agent already wrote into memory or a chat is not checked.

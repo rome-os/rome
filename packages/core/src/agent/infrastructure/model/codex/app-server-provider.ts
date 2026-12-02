@@ -837,13 +837,18 @@ export class CodexAppServerProvider implements ModelProvider {
       // Tool calls: tool_use on start, tool_result on completion. Non-tool
       // items (userMessage echo, plan, todoList, …) are skipped.
       if (!TOOL_ITEM_TYPES.has(item.type)) return;
-      const tool = toolNameForItem(item);
       // External MCP tools arrive as `mcpToolCall`, which nests the real result
       // in `item.result`. Rome-owned tools arrive as `dynamicToolCall` and use
       // the in-process tool output retained by callId. Normalize both so the
       // drain loop sees the real args/result rather than the wrapper item.
       const isMcp = item.type === "mcpToolCall";
       const isDynamic = item.type === "dynamicToolCall";
+      // A resumed thread keeps its first tool catalog, so it may call a Rome
+      // tool by a former name. The trace names the tool as it is now.
+      const tool =
+        isDynamic && activeTurn
+          ? activeTurn.romeTools.currentName(toolNameForItem(item))
+          : toolNameForItem(item);
       const rec = item as {
         arguments?: unknown;
         result?: unknown;
@@ -1216,6 +1221,10 @@ export class CodexAppServerProvider implements ModelProvider {
           {
             threadId: tid,
             input: turnInput,
+            // Codex keeps a loaded thread's model across thread/resume, so a
+            // session that moved to another model of the provider names it
+            // on each turn (docs/domains/agents.md#provider-failure).
+            ...(params.config.model ? { model: params.config.model } : {}),
             effort,
             ...(params.config.outputSchema ? { outputSchema: params.config.outputSchema } : {}),
             ...(inputs[0]?.inputId ? { clientUserMessageId: inputs[0].inputId } : {}),

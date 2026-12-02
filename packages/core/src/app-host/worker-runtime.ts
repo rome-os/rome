@@ -1,3 +1,5 @@
+import { registerMailActionProxies } from "./mail-calls.js";
+import { answerMessageAction } from "../chats/answering/answer-action.js";
 import { loadConfig } from "../config.js";
 import { HostExecutionService } from "../apps/host-execution/service.js";
 import { getDb } from "../db/index.js";
@@ -15,9 +17,6 @@ import type { Channel } from "../chats/connected-accounts/connected-account.js";
 import { openChannelChat } from "../connections/open-chat.js";
 import type { ChannelsService } from "@rome-os/app-runtime";
 import { ExecutionJournalRepository } from "../apps/repositories/execution-journal.js";
-import { PeopleRepository } from "../db/repositories/people.js";
-import { appPersonMapping } from "../people/app-person-mapping.js";
-import { appPeople } from "../people/app-people.js";
 import { SentinelLogRepository } from "../db/repositories/sentinel-log.js";
 import { SettingsRepository } from "../db/repositories/settings.js";
 import { WebChatRepository } from "../webchat/repository.js";
@@ -26,7 +25,7 @@ import { chatsWiring } from "../chats-wiring.js";
 import { PoliciesRepository } from "../db/repositories/policies.js";
 import { RpcAgentRunner } from "../core/rpc-agent-runner.js";
 import { CapabilityDiscovery } from "../core/capability-discovery.js";
-import { PolicyEngine } from "../core/policy-engine.js";
+import { wakeGateLoader } from "../participation/wake-gate/index.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "../profile-memory.js";
 import {
   ActionRegistryProxy,
@@ -42,6 +41,7 @@ import {
   FeedbackServiceProxy,
   CloudProfileProxy,
   RoutineEngineProxy,
+  RoutineCreationProxy,
   SystemUpgradeServiceProxy,
   ChannelsServiceProxy,
   AppConnectionsProxy,
@@ -51,12 +51,12 @@ import { AppCatalog, AppInstaller, hydrateCatalogFromLockfile } from "../apps/in
 import { readLockfileWithEntryIsolation } from "../apps/lockfile.js";
 import { createAppRuntimeRepositories } from "./repositories.js";
 import { registerLazyAppActions } from "./app-actions-wiring.js";
+import { deprecatedPolicyEngine } from "./deprecated-app-ports.js";
 import {
   createCodexImageGenerationProvider,
   createImageGenerationService,
 } from "../capabilities/image-generation/index.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
-import { STRANGER_PERSON_ID } from "../constants.js";
 import { getProfileAppsLockfilePath, getProfileInstalledAppsDir } from "../paths.js";
 import { createLogger } from "../logger.js";
 import {
@@ -115,7 +115,6 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
 
   const channelRecords = new ChannelRecordsRepository(db, noAccountLinks);
   const connectionKindOfChannel = (name: string) => channelRecords.connectionKindOf(name);
-  const peopleRepo = new PeopleRepository(db);
   const sentinelLogRepo = new SentinelLogRepository(db, (name) =>
     channelRecords.platformOfChannel(name),
   );
@@ -171,7 +170,11 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
   const channelsService = new ChannelsServiceProxy();
   const chatSettings = new ChatSettingsControlProxy();
   const appChatSettings = legacyChatIdSettings(chatSettings);
-  const policyEngine = new PolicyEngine(policiesRepo, settingsRepo, connectionKindOfChannel);
+  const wakeGateFor = wakeGateLoader({
+    chatSettings: (chat) => appChatSettings.get(chat),
+    policies: () => policiesRepo.findAll(),
+    connectionKindOf: connectionKindOfChannel,
+  });
 
   const actionEngine = new ActionEngine(
     actionRegistry,
@@ -215,13 +218,13 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
       // Apps built before the chat rename read `conversationSettings`.
       conversationSettings: appChatSettings,
       capabilityDiscovery,
-      personMappingRepo: appPersonMapping(peopleRepo, (name) =>
-        channelRecords.platformOfChannel(name),
-      ),
-      people: appPeople(peopleRepo),
       sentinelLogRepo,
       approvalsRepo,
-      policyEngine,
+      policyEngine: deprecatedPolicyEngine({
+        policies: () => policiesRepo.findAll(),
+        connectionKindOf: connectionKindOfChannel,
+      }),
+      wakeGateFor,
       routinesRepo,
       resolveOneOffDate: (trigger: Trigger) =>
         resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
@@ -230,6 +233,7 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
       // process) lets the event/app-lifecycle actions call their dep directly
       // without branching on which process they run in.
       routineEngine: new RoutineEngineProxy(),
+      routineCreation: new RoutineCreationProxy(),
       eventBus: new EventBusProxy(),
       eventCatalog: new EventCatalogProxy(),
       appStore: new AppStoreProxy(),
@@ -242,7 +246,6 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
       actionRegistry: new ActionRegistryProxy(),
       emitAgentMessage,
       resolveProfilePath: resolveProfileMemoryPath,
-      strangerPersonId: STRANGER_PERSON_ID,
       // Same capability the main process wires, minus AiToolState (main-only):
       // the worker-side Codex provider reports available and relies on the
       // pinned image_gen agent's model resolution failing closed in main, whose
@@ -280,6 +283,20 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
     });
   }
 
+  registerMailActionProxies(actionRegistry);
+  // Main hands every message said on a connection to this action, and it runs
+  // here so its turn goes through the agent session bridge.
+  const connectionChats = appRuntimeRepositories.chats;
+  if (connectionChats) {
+    actionRegistry.register(
+      answerMessageAction({
+        agentRunner,
+        wakeGateFor,
+        chats: connectionChats,
+        resolveProfilePath: resolveProfileMemoryPath,
+      }),
+    );
+  }
   return actionEngine;
 }
 

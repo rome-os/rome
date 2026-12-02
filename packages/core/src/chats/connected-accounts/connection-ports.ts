@@ -19,13 +19,29 @@ import type {
   MessageReceipt,
   OutgoingMessage,
 } from "@rome-os/app-runtime";
-import type { Connection, TalkFeatureName, Talker } from "../../connections/types.js";
+import { SendRefused } from "@rome-os/app-runtime";
+import type {
+  Connection,
+  TalkFeatureName,
+  TalkHistoryRead,
+  TalkPrivateMessaging,
+  Talker,
+} from "../../connections/types.js";
 import type { ConnectionRegistry } from "../../connections/registry.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { createLogger } from "../../logger.js";
-import { type Admission, OrderedAdmission, type OrderedAdmissionOptions } from "./admission.js";
+import {
+  type Admission,
+  type MessageEntry,
+  OrderedAdmission,
+  type OrderedAdmissionOptions,
+} from "./admission.js";
+import { channelMessageOf } from "./channel-message.js";
 import { AccountNotConnected, type AccountChats, type ChannelSend } from "./connected-account.js";
 import { ChatBuffers } from "../../participation/conversation-buffer.js";
+import { markArrival } from "../../participation/entrance.js";
+import type { Entry } from "../../participation/entry.js";
+import { type Messages, queryLimit } from "../history/messages.js";
 
 const log = createLogger("channel-ports");
 
@@ -40,6 +56,10 @@ export interface ConnectionPortsDeps {
    *  is admitted. */
   admit?: Admission;
   admission?: OrderedAdmissionOptions;
+  /** Whether each admitted message is let in, asked once before any subscriber
+   *  hears it. The event is marked with the answer (participation/entrance.ts).
+   *  Absent, no event is marked. */
+  entry?: MessageEntry;
   /** Names the channel each Connection backs. A Connection it answers null
    *  for backs no port. */
   channelOf: ChannelOf;
@@ -53,6 +73,15 @@ export interface ConnectionPortsDeps {
    *  else does, so what the sender called themselves reaches the account
    *  profile cache (account-profiles.ts). Must not throw. */
   heard?: (message: ChannelMessage) => void;
+  /** Settles once the consumer that accepts inbound messages, Chats, has
+   *  accepted message `messageId` said in `chatId` on `channel` through
+   *  Connection `connectionId` (Talker.start). Called before the message is
+   *  handed to any subscriber. Absent, a message counts as accepted once it
+   *  is handed over. */
+  accepted?: (
+    channel: string,
+    ref: { connectionId: string; chatId: string; messageId: string },
+  ) => Promise<void>;
 }
 
 /**
@@ -91,6 +120,9 @@ export interface ConnectionPorts {
   send: ChannelSend | null;
   inbound: ChannelInbound | null;
   directory: AccountChats;
+  /** The chat history the platform keeps, read live, where the Talk reads
+   *  it (`reads`). Null otherwise. */
+  messages: Messages | null;
 }
 
 /**
@@ -116,6 +148,7 @@ export function connectionPorts(
     send: talker.sends === false ? null : connectionSend(backing),
     inbound: talker.receives === false ? null : connectionInbound(backing),
     directory: connectionDirectory(backing),
+    messages: talker.reads === true ? connectionMessages(backing) : null,
   };
 }
 
@@ -169,6 +202,50 @@ function connectionDirectory(backing: Backing): AccountChats {
   };
 }
 
+/**
+ * A chat's history read live from the platform through the Connection that
+ * backs the channel now, one chat at a time. A cursor from an earlier page
+ * (`after`) names the message the page ended on, so it reads as `olderThan`
+ * that message. With no bound, it reads back as far as `limit` reaches.
+ */
+function connectionMessages(backing: Backing): Messages {
+  const { channel } = backing;
+  return {
+    live: true,
+    byAccount: null,
+    async query({ chatId, since, until, after, olderThan, newerThan, limit }) {
+      if (!chatId) {
+        throw new Error(`Channel "${channel}" reads one chat at a time: name its chatId`);
+      }
+      const connection = connectionFor(backing);
+      if (!connection) throw new AccountNotConnected(channel);
+      if (!offers(connection, "history")) {
+        throw new Error(`Channel "${channel}" reads no messages while its connection is locked`);
+      }
+      const cursorId = after ? messageIdOf(after.ref) : undefined;
+      const read: TalkHistoryRead = {
+        // A live read keeps the platform's own precision, so `since` is not rounded.
+        ...(since ? { since } : {}),
+        ...(until ? { until } : {}),
+        ...((cursorId ?? olderThan) ? { olderThan: cursorId ?? olderThan } : {}),
+        ...(newerThan ? { newerThan } : {}),
+        limit: queryLimit(limit),
+      };
+      const messages = await callTalker(connection, (talker) => talker.history?.read(chatId, read));
+      // A later channel of the kind names itself, not the kind's first one.
+      return messages.map((message) => ({ ...message, channel }));
+    },
+  };
+}
+
+/** The platform id of the message a cursor's ref names, which is
+ *  `<chatId>:<messageId>` (`channelMessageOrder`). The chat part is not
+ *  checked: a live read's message ids are unique across chats, so one from
+ *  another chat is still a bound in time. */
+function messageIdOf(ref: string): string {
+  return ref.slice(ref.lastIndexOf(":") + 1);
+}
+
 /** The Connection that backs the channel now. A channel is one presence, so
  *  at most one Connection backs it. */
 function connectionFor(backing: Backing): Connection | null {
@@ -213,6 +290,7 @@ function connectionSend(backing: Backing): ChannelSend {
   // channel that cannot reach an account directly.
   const notConnected = () => Promise.reject(new AccountNotConnected(channel));
   const unbacked: ChannelDirectMessaging = { chatFor: notConnected, conversationFor: notConnected };
+  const unbackedPrivately: TalkPrivateMessaging = { sendOnlyTo: notConnected };
   return {
     async send(chatId, message) {
       const connection = connectionFor(backing);
@@ -230,6 +308,27 @@ function connectionSend(backing: Backing): ChannelSend {
         callTalker(connection, (talker) => talker.directMessaging?.chatFor(channelUserId));
       const direct: ChannelDirectMessaging = { chatFor, conversationFor: chatFor };
       return direct;
+    },
+    get privately() {
+      const connection = connectionFor(backing);
+      if (!connection) return unbackedPrivately;
+      // As `direct`: while talk is locked, the port stands and asks whichever
+      // talker is live when it is called.
+      const offered = connection.withTalker((talker) => talker.privateMessaging !== undefined);
+      if (offered === false) return null;
+      const privately: TalkPrivateMessaging = {
+        async sendOnlyTo(chatId, accountId, text, options) {
+          // Every kind would send a blank text as an empty message, which its
+          // platform refuses in its own words.
+          if (!text.trim()) {
+            throw new SendRefused("empty", `A private message to ${accountId} needs text`);
+          }
+          return callTalker(connection, (talker) =>
+            talker.privateMessaging?.sendOnlyTo(chatId, accountId, text, options),
+          );
+        },
+      };
+      return privately;
     },
     get activity() {
       const connection = connectionFor(backing);
@@ -255,19 +354,24 @@ function connectionInbound(backing: Backing): ChannelInbound {
   // One talker subscription per Connection, fanned out to every handler. A new
   // epoch starts with no handlers, so each unlock subscribes again (R5).
   const attached = new Map<string, () => void>();
-  const admission = new OrderedAdmission(deps.admit, deps.admission);
+  const admission = new OrderedAdmission(deps.admit, deps.admission, deps.entry);
 
   // Each subscription's buffer hears one conversation's events one at a time,
   // in the order they are pushed here, which admission keeps as arrival
   // order (R4). A conversation is keyed by the Connection it arrived on as
   // well, so two Connections' conversations sharing an id never share a queue.
-  // Nothing upstream waits on delivery, so dispatch returns once every event
-  // is buffered. A subscription's waiting events are dropped when it ends
+  // Dispatch returns once every event is buffered and Chats has accepted the
+  // message (Talker.start), so a Talker can await its delivery before it
+  // tells its platform. A subscription's waiting events are dropped when it ends
   // (R3); a handler already running keeps running, and its subscriber owns
   // stopping it.
   const dispatchFrom =
     (connectionId: string) =>
-    async (message: ChannelMessage): Promise<void> => {
+    async (
+      message: ChannelMessage,
+      entry: Entry | undefined,
+      automated: boolean,
+    ): Promise<void> => {
       // A talker delivers the channel's own record, inbound, named after its
       // connection kind. The event names the channel and the account it
       // arrived on.
@@ -276,21 +380,30 @@ function connectionInbound(backing: Backing): ChannelInbound {
       // A message with nothing to answer still says who sent it.
       deps.heard?.(named);
       if (!isAnswerable(message)) return;
-      const event: InboundEvent = {
+      const heard: InboundEvent = {
         kind: "message",
         message: named,
         ref: { connectionId, chatId: message.chatId },
       };
+      const event = entry ? markArrival(heard, { entry, automated }) : heard;
+      // Waited on from before any subscriber can hear it, so its recording
+      // cannot come first.
+      const accepted = deps.accepted?.(channel, {
+        connectionId,
+        chatId: message.chatId,
+        messageId: message.messageId,
+      });
       // A Connection id is a UUID, so the first colon ends it.
       const conversation = `${connectionId}:${message.chatId}`;
       for (const buffers of subscriptions) buffers.push(conversation, event);
+      await accepted;
     };
 
   const listens = (connection: Connection): boolean =>
     deps.listening?.listens(connection.id) ?? true;
 
   // Admission runs whether or not anyone subscribes yet: the Agents channel
-  // links an agent to the guardian even before the inbox hears it. A channel that is
+  // links an agent to the guardian even before Rome listens to it. A channel that is
   // not listened to hears nothing, so not even admission runs: its talker
   // stays up for sending, and what it delivers reaches no handler.
   const attach = (connection: Connection): void => {
@@ -306,7 +419,9 @@ function connectionInbound(backing: Backing): ChannelInbound {
     if (!listens(connection)) return;
     const dispatch = dispatchFrom(connection.id);
     const detach = connection.hearTalker((message) =>
-      admission.deliver(connection, message, dispatch),
+      admission.deliver(connection, channelMessageOf(message, channel), (heard, entry) =>
+        dispatch(heard, entry, message.sender.isBot === true || message.sender.viaApp === true),
+      ),
     );
     if (detach) attached.set(connection.id, detach);
   };

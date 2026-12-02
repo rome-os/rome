@@ -7,7 +7,7 @@
 // below): API credentials + phone number → phone code → optional 2FA password,
 // whose terminal return is the single ledger write of credential material +
 // identity profile. The transport core — connect, NewMessage streaming, the
-// inbound `ChannelMessage`, media download, send — is
+// inbound `Message`, media download, send — is
 // `TelegramUserAdapter` (packages/core/src/connections/kinds/telegram-user/telegram-user.ts), wrapped
 // here so the runtime's grant-epoch lifecycle and fault→grant-state mapping
 // drive it. The transport already speaks the channel's record, so inbound and
@@ -55,6 +55,7 @@ import type {
   Talker,
 } from "../types.js";
 import { directoryCursorOffset, directoryPage } from "./talk-features.js";
+import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 // The `session` grant's profile — the non-secret half of the user-account login
 // (who the account is, its phone, when it connected). Declared next to the
@@ -212,9 +213,9 @@ function parseTelegramUserCredentials(
  *   5. stop the login client, then return the terminal grant: the serialized
  *      session material + identity profile.
  * The runtime performs the single durable write from the returned grant;
- * cancel/abandon stops the login client and writes nothing. A user session is
- * the guardian's own account, so the grant names it as theirs
- * (`guardianChannelUserId`), the same id `accountIdOf` records on the channel.
+ * cancel/abandon stops the login client and writes nothing. The grant names the
+ * signed-in account (`connectedBy`), the same id `accountIdOf` records on the
+ * channel.
  */
 export function makeTelegramUserSetup(deps: {
   openLogin: (apiId: number, apiHash: string) => TelegramUserLoginHandle;
@@ -313,9 +314,7 @@ export function makeTelegramUserSetup(deps: {
       return {
         credential: { material, expiresAt: "never" },
         profile,
-        ...(account.userId
-          ? { guardianChannelUserId: account.userId, addsGuardianAccount: true }
-          : {}),
+        ...(account.userId ? { connectedBy: { id: account.userId } } : {}),
         summary: {
           title: "Telegram account connected",
           body: [
@@ -365,6 +364,9 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
     link: "delegate",
     grant: "session",
+    // Today's behaviour, stated: chats wake on every message the platform
+    // delivers, and only the session reset is the guardian's to set.
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: session,
     capabilities: {
       talker: {

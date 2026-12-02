@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { v4 as uuidv4 } from "uuid";
-import { guardianAuth, persons } from "../../db/schema.js";
+import { guardianAuth } from "../../db/schema.js";
 import {
   COOKIE_NAME,
   hashPassword,
@@ -10,11 +10,19 @@ import {
 } from "../../access/auth.js";
 import { resolveAndRecordAccount } from "../../access/guardian-auth-state.js";
 import { resolveBootstrapState } from "../../access/bootstrap-state.js";
-import { applySetupDefaults } from "../../people/guardian-profile.js";
+import { applySetupDefaults } from "../../instance/guardian-profile/index.js";
 import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { isInstanceLinked } from "../../instance/instance-identity.js";
 import { getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
 import { resolveVisitorSession } from "../../access/visitor-session.js";
+import { isOnTeam } from "../../access/team.js";
+import {
+  guardianSeatCreated,
+  logStepFailure,
+  memberContext,
+  renameGuardianIn,
+  seatAccounts,
+} from "../../access/application/members.js";
 import type { ApiDeps } from "../deps.js";
 
 export function onboardRoutes(deps: ApiDeps): Hono {
@@ -34,7 +42,11 @@ export function onboardRoutes(deps: ApiDeps): Hono {
     // owns this instance. Gated on a real guardian session so an anonymous probe
     // can't fan out to Rome Cloud. Fire-and-forget so the probe stays fast; it
     // swallows its own errors and surfaces nothing.
-    if (session) void resolveAndRecordAccount(deps.db);
+    if (session) {
+      void resolveAndRecordAccount(deps.db)
+        .then(() => deps.dashboardAccessState.load(deps.db))
+        .catch(logStepFailure("dashboard snapshot not reloaded after the seat changed"));
+    }
 
     const state = await resolveBootstrapState(deps.db, {
       cloudAuthEnabled: await deps.isCloudAuthEnabled(),
@@ -89,11 +101,17 @@ export function onboardRoutes(deps: ApiDeps): Hono {
       passwordHash,
       createdAt: new Date(),
     });
+    // A local password seat names no account, so its guardian has none.
+    await guardianSeatCreated(memberContext(deps.db), {
+      accounts: seatAccounts({}),
+      name: userId,
+    }).catch(logStepFailure("guardian not made from the new seat"));
 
     await applySetupDefaults(userId, {
       db: deps.db,
       settingsRepo: deps.settingsRepo,
       reactivateFloating: () => deps.routineEngine.reactivateFloating(),
+      renameGuardian: renameGuardianIn(deps.db),
     });
 
     issueGuardianSession(c, userId);
@@ -104,13 +122,13 @@ export function onboardRoutes(deps: ApiDeps): Hono {
 
   app.post("/onboard/complete", async (c) => {
     const token = getCookie(c, COOKIE_NAME);
-    if (!token) {
-      return c.json({ error: "Not authenticated" }, 401);
-    }
-
-    const session = verifySession(token);
-    if (!session) {
-      return c.json({ error: "Invalid session" }, 401);
+    const visitor = resolveVisitorSession(c);
+    const visitorActor = visitor && { kind: "visitor" as const, ...visitor };
+    const signedIn =
+      (token !== undefined && verifySession(token) !== null) ||
+      isOnTeam(visitorActor ?? undefined, deps.dashboardAccessState);
+    if (!signedIn) {
+      return c.json({ error: token ? "Invalid session" : "Not authenticated" }, 401);
     }
 
     await deps.db.update(guardianAuth).set({ onboardingComplete: true });

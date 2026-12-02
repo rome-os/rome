@@ -3,25 +3,22 @@
 // Email is a Talker with a single `inbox` grant: the Rome Cloud-provisioned
 // `<slug>@romeos.cc` address, its inbound-HMAC secret, and the guardian's
 // resolved address. The transport core — outbound send, inbound HMAC verify +
-// gate + body-pull + the inbound `ChannelMessage`, attachment download — is
+// gate + body-pull + the inbound `Message`, attachment download — is
 // `EmailAdapter` (packages/core/src/connections/kinds/email/email.ts), wrapped here so the
 // runtime's grant-epoch lifecycle and fault→grant-state mapping (registry.ts)
 // drive it. The transport already speaks the channel's record, so inbound and
 // send pass through without a projection.
 //
 // Unlike the polling/gateway channels, email is PUSH-driven: there is no live
-// transport loop to report a terminal failure from. Two distinct signals reach
-// `fault`:
-//   - `ingestInbound`'s local HMAC verification fails (`bad_signature`) → the
-//     inboundSecret we hold no longer matches what Rome Cloud is signing with —
-//     a refused credential → CredentialRejected{ grant: "inbox" } → runtime
-//     renews once (route-driven ⇒ immediate fix), then degrades.
+// transport loop to report a terminal failure from. One signal reaches `fault`:
 //   - `adapter.start()` rejects → Disconnected → runtime backs off and
 //     rebuilds. start() does NOT provision: the registry only ever
 //     builds this adapter from complete grant material, so a start-time failure
 //     is a transport/connectivity problem, never a grant problem — the `inbox`
 //     credential is left untouched and the registry's own backoff loop retries
 //     automatically.
+// A deposit whose HMAC does not verify says nothing about the grant, since the
+// deposit is not known to be Rome Cloud's. It is refused and changes nothing.
 //
 // Provisioning is setup-driven: the `inbox` grant carries a
 // near-degenerate setup — the guardian's Connect click confirms, the
@@ -38,7 +35,6 @@ import {
   EmailAdapter,
   type EmailInboxCoordinates,
 } from "../kinds/email/email.js";
-import type { PeopleRepository } from "../../db/repositories/people.js";
 import type { SettingsRepository } from "../../db/repositories/settings.js";
 import type { MailProvider } from "../kinds/email/rome-cloud-mail.js";
 import { z } from "zod";
@@ -52,6 +48,7 @@ import type {
   ProfileRecord,
   Talker,
 } from "../types.js";
+import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 // The `inbox` grant's profile — the non-secret provisioned identity (the
 // `<slug>@romeos.cc` address Rome Cloud minted). Declared next to the material
@@ -107,7 +104,6 @@ export interface EmailInboxMaterial {
 export interface EmailDescriptorDeps {
   provider: MailProvider;
   settingsRepo: SettingsRepository;
-  peopleRepo: PeopleRepository;
   /** Defaults to the whoami lookup (see EmailAdapter). Injectable for
    *  tests and for the descriptor-factory call site to share one resolver. */
   ownerEmailResolver?: () => Promise<string | undefined>;
@@ -258,7 +254,7 @@ export async function autoConnectEmail(deps: {
 
 /**
  * Build the Email descriptor. `deps` carries the adapter's runtime
- * dependencies (Rome Cloud mail client, settings/person-mapping repos) so the
+ * dependencies (Rome Cloud mail client, settings repo) so the
  * wire stage can thread them from index.ts where they're constructed.
  */
 export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescriptor {
@@ -277,6 +273,9 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     grant: "inbox",
+    // Today's behaviour, stated: chats wake on every message the platform
+    // delivers, and only the session reset is the guardian's to set.
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: inboxScheme,
     capabilities: {
       talker: {
@@ -289,7 +288,6 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
           const adapter = new EmailAdapter({
             provider: deps.provider,
             settingsRepo: deps.settingsRepo,
-            peopleRepo: deps.peopleRepo,
             config,
             ownerEmailResolver: deps.ownerEmailResolver,
           });
@@ -312,11 +310,7 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
                 if (typeof deposit.rawBody !== "string" || typeof deposit.signature !== "string") {
                   throw new Error("Invalid email ingress payload");
                 }
-                const result = await adapter.ingestInbound(deposit.rawBody, deposit.signature);
-                if (result.status === "rejected" && result.reason === "bad_signature") {
-                  faultSink?.(new CredentialRejected({ grant: "inbox" }));
-                }
-                return result;
+                return adapter.ingestInbound(deposit.rawBody, deposit.signature);
               });
               // start() only touches the network for the guardian-email best-
               // effort resolve (already try/catch'd inside EmailAdapter — never

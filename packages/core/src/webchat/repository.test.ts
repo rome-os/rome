@@ -65,6 +65,25 @@ describe("WebChatRepository", () => {
     expect((await repo.getSession("main"))?.agentName).toBeNull();
   });
 
+  it("writes a topic chat's working folders only while they are still the list read", async () => {
+    await repo.createSession("topic", "Topic");
+    const site = { kind: "project" as const, path: "site" };
+    const notes = { kind: "project" as const, path: "notes" };
+    // Read empty, still empty: written.
+    expect(await repo.setWorkingFolders("topic", [site], [])).toBe(true);
+    const read = (await repo.getSession("topic"))?.workingFolders ?? [];
+    expect(read).toEqual([site]);
+    // Someone else adds a folder after this read.
+    expect(await repo.setWorkingFolders("topic", [site, notes])).toBe(true);
+    // A save made against the earlier read writes nothing.
+    expect(await repo.setWorkingFolders("topic", [], read)).toBe(false);
+    expect((await repo.getSession("topic"))?.workingFolders).toEqual([site, notes]);
+    // Against the list as it is now, it goes through.
+    const now = (await repo.getSession("topic"))?.workingFolders ?? [];
+    expect(await repo.setWorkingFolders("topic", [], now)).toBe(true);
+    expect((await repo.getSession("topic"))?.workingFolders).toBeNull();
+  });
+
   it("lists a turn's messages in the order they were stored, even inside one second", async () => {
     await repo.createSession("chat-1", "Chat");
     // Ids that sort against the insertion order, so only the order of storing can win.
@@ -500,6 +519,10 @@ describe("WebChatRepository", () => {
     expect(await repo.getUserMessageSources("source-chat")).toEqual(
       new Map([["source-input", senderId]]),
     );
+    expect(await repo.getUserMessageSources("source-chat", ["source-input"])).toEqual(
+      new Map([["source-input", senderId]]),
+    );
+    expect((await repo.getUserMessageSources("source-chat", ["other"])).size).toBe(0);
     expect((await repo.getReplyTarget("source-chat", "source-input"))?.senderId).toBe(senderId);
     if (senderId.startsWith("automated::")) {
       expect((await repo.getUserMessageActors("source-chat")).get("source-input")?.kind).toBe(
@@ -520,6 +543,7 @@ describe("WebChatRepository", () => {
     expect(await repo.recordUserInput("input", "chat", "[]", actor)).toBe(true);
     expect(await repo.recordUserInput("input", "chat", "[]", { kind: "anonymous" })).toBe(false);
     expect((await repo.getUserMessageActors("chat")).get("input")).toEqual(actor);
+    expect((await repo.getUserMessageActors("chat", ["other"])).size).toBe(0);
     const guardian = {
       kind: "guardian" as const,
       userId: "seat",
@@ -546,6 +570,35 @@ describe("WebChatRepository", () => {
     const messages = await testDb.db.select().from(romeAgentMessages);
     expect(messages.find((m) => m.id === "prompt")?.actor).toEqual(actor);
     expect(messages.find((m) => m.id === "reply")?.actor).toBeNull();
+  });
+
+  it("keeps a task chat's owner on a fork another person made", async () => {
+    await repo.createSession(
+      "task",
+      "Task",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      "webchat",
+      null,
+      { ownerKey: "guardian" },
+    );
+    await repo.setSessionTrigger("task", { triggerKind: "concierge", triggerName: "Task" });
+    await repo.ensureRomeSession({
+      id: "fork",
+      type: "fork",
+      name: "Fork",
+      agentName: null,
+      parentSessionId: "task",
+    });
+    await repo.addMessage("prompt", "fork", "user", "[]", "fork-turn");
+    const actor = { kind: "visitor" as const, accountId: "b", email: "b@example.com" };
+    await repo.attributePersonFork("fork", "fork-turn", actor);
+    expect(await repo.getSessionOwnerKey("fork")).toBe("guardian");
+    const messages = await testDb.db.select().from(romeAgentMessages);
+    expect(messages.find((m) => m.id === "prompt")?.actor).toEqual(actor);
   });
 
   it("pushes every sent message to open chats", async () => {
@@ -2275,28 +2328,25 @@ describe("WebChatRepository", () => {
     });
   });
 
-  it("groups messages by turnId so concurrent turns render in turn order", async () => {
-    // Reproduces the user-A / user-B / reply-A / reply-B insertion pattern
-    // that happens when two POSTs race on the same session. With turnId
-    // grouping, getMessages should return them as user-A / reply-A / user-B
-    // / reply-B (each turn's rows kept contiguous, group ordered by the
-    // user row's createdAt).
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  it.each([
+    ["2026-10-18T12:00:00Z", ["u1", "t1", "u2", "t2"]],
+    ["2026-10-18T12:00:01Z", ["u1", "u2", "t1", "t2"]],
+  ] as const)("orders interleaved traces at %s", async (traceAt, expected) => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    rs.setSystemTime(new Date("2026-10-18T12:00:00Z"));
     await repo.createSession("sess-order", "Chat Order");
-
     await repo.addMessage("u1", "sess-order", "user", "[]", "turn-A");
-    await sleep(2);
     await repo.addMessage("u2", "sess-order", "user", "[]", "turn-B");
-    await sleep(2);
+
+    rs.setSystemTime(new Date(traceAt));
     await repo.addMessage("t1", "sess-order", "trace", "[]", "turn-A");
-    await sleep(2);
     await repo.addMessage("t2", "sess-order", "trace", "[]", "turn-B");
 
     const messages = await repo.getMessages("sess-order");
-    expect(messages.map((m) => m.id)).toEqual(["u1", "t1", "u2", "t2"]);
+    expect(messages.map((m) => m.id)).toEqual(expected);
   });
 
-  it("stores turn recap messages in the original turn group even when inserted late", async () => {
+  it("stores a turn recap message where it was said, even when its turn is older", async () => {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     await repo.createSession("sess-recap-order", "Recap Order");
 
@@ -2318,9 +2368,9 @@ describe("WebChatRepository", () => {
     expect(messages.map((m) => m.id)).toEqual([
       "a-user",
       "a-assistant",
-      recap.id,
       "b-user",
       "b-assistant",
+      recap.id,
     ]);
     expect(JSON.parse(recap.content)).toEqual([
       {

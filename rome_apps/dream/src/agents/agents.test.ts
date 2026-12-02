@@ -19,24 +19,36 @@ function agent(file: string): { tools: string[]; actions: string[] } {
 describe("dream agents", () => {
   it("keeps the agent that reads Rome's account chats to file tools", () => {
     const memory = agent("dream.yaml");
-    expect(memory.actions).toContain("get_account_chats");
+    expect(memory.actions).toContain("dream:get_account_chats");
     // No builtin tool: core confines none of them, and on Codex any file tool
     // brings a full shell. It works with memory through actions that refuse any
     // path outside the memory directory.
     expect(memory.tools).toEqual([]);
     expect(memory.actions).toEqual([
-      "get_webchat_conversations",
-      "get_account_chats",
-      "get_action_logs",
-      "search_chats",
-      "list_memory_files",
-      "read_memory_file",
-      "write_memory_file",
-      "edit_memory_file",
+      "dream:get_webchat_conversations",
+      "dream:get_account_chats",
+      "dream:get_action_logs",
+      "dream:search_chats",
+      "dream:list_memory_files",
+      "dream:read_memory_file",
+      "dream:write_memory_file",
+      "dream:edit_memory_file",
     ]);
   });
 
-  it("never gives the agent that runs code Rome's account chats", () => {
-    expect(agent("dream-practice.yaml").actions).not.toContain("get_account_chats");
+  it("lets the practice agent read the instance's telemetry, and not the memory agent", () => {
+    expect(agent("dream-practice.yaml").actions).toContain("system:read_telemetry");
+    expect(agent("dream.yaml").actions).not.toContain("system:read_telemetry");
+  });
+
+  it("never gives an agent that runs code Rome's account chats", () => {
+    expect(agent("dream-practice.yaml").actions).not.toContain("dream:get_account_chats");
+    expect(agent("dream-checkout-review.yaml").actions).not.toContain("dream:get_account_chats");
+  });
+
+  it("gives the checkout reviewer no file-writing tool and only read actions", () => {
+    const reviewer = agent("dream-checkout-review.yaml");
+    expect(reviewer.tools).toEqual(["Read", "Glob", "Grep", "Bash"]);
+    expect(reviewer.actions).toEqual(["dream:search_chats", "system:read_routines"]);
   });
 });

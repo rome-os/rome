@@ -30,7 +30,6 @@ function draftOf(overrides: Partial<ReplyDraft> = {}): ReplyDraft {
     set: rs.fn(),
     clear: rs.fn(),
     restore: rs.fn(),
-    has: () => true,
     jump: rs.fn(),
     ...overrides,
   };
@@ -76,6 +75,7 @@ describe("ReplyBar", () => {
     unmount();
     render(
       <QuotedReply
+        from="m2"
         part={{
           type: "reply_to",
           messageId: "m1",
@@ -223,13 +223,13 @@ describe("QuotedReply", () => {
     text: "Fly to Lisbon.",
   };
 
-  it("jumps to the original when the transcript holds it", () => {
+  it("goes to the original when pressed, which the chat loads when it must", () => {
     const draft = draftOf();
-    render(withDraft(draft, <QuotedReply part={part} />));
+    render(withDraft(draft, <QuotedReply part={part} from="m2" />));
 
     fireEvent.click(screen.getByRole("button", { name: "Go to the original message" }));
 
-    expect(draft.jump).toHaveBeenCalledWith("m1");
+    expect(draft.jump).toHaveBeenCalledWith("m1", "m2");
     expect(screen.getByText("Fly to Lisbon.")).toBeTruthy();
     expect(screen.queryByText("Rome")).toBeNull();
   });
@@ -238,7 +238,10 @@ describe("QuotedReply", () => {
     render(
       withDraft(
         draftOf(),
-        <QuotedReply part={{ ...part, text: "**Day 1: Alfama**\n\n- Morning: the `Sé`" }} />,
+        <QuotedReply
+          from="m2"
+          part={{ ...part, text: "**Day 1: Alfama**\n\n- Morning: the `Sé`" }}
+        />,
       ),
     );
 
@@ -248,7 +251,7 @@ describe("QuotedReply", () => {
   });
 
   it("is a reply arrow and one muted line, with no bar and no box", () => {
-    render(withDraft(draftOf(), <QuotedReply part={part} />));
+    render(withDraft(draftOf(), <QuotedReply part={part} from="m2" />));
 
     const quote = screen.getByRole("button", { name: "Go to the original message" });
     expect(quote.className).toContain("text-muted-foreground");
@@ -257,15 +260,15 @@ describe("QuotedReply", () => {
     expect(quote.getAttribute("title")).toBe("Fly to Lisbon.");
   });
 
-  it("shows the snapshot without a button when the original is not loaded", () => {
-    render(withDraft(draftOf({ has: () => false }), <QuotedReply part={part} />));
+  it("is plain text where the chat has reply state but no way to follow a quote, as in a chain in focus", () => {
+    render(withDraft(draftOf({ jump: undefined }), <QuotedReply part={part} from="m2" />));
 
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Go to the original message" })).toBeNull();
     expect(screen.getByText("Fly to Lisbon.")).toBeTruthy();
   });
 
   it("shows the snapshot without a button where the chat has no reply state", () => {
-    render(<QuotedReply part={{ ...part, author: "guardian", name: "Ray" }} />);
+    render(<QuotedReply from="m2" part={{ ...part, author: "guardian", name: "Ray" }} />);
 
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText("Fly to Lisbon.")).toBeTruthy();
@@ -273,40 +276,9 @@ describe("QuotedReply", () => {
   });
 });
 
-// History may load only a window of the chat. A quote keeps working from its
-// own snapshot and links to the original only while the window holds it.
-describe("a quote whose original is outside the loaded history", () => {
-  const part = {
-    type: "reply_to" as const,
-    messageId: "older",
-    author: "agent" as const,
-    text: "Fly to Lisbon.",
-  };
-
-  function Window({ loaded, jump }: { loaded: string[]; jump: (id: string) => void }) {
-    const draft = useReplyDraftState({
-      chatId: "chat-1",
-      sessionId: "s1",
-      messageIds: new Set(loaded),
-      jump,
-      focusComposer: () => {},
-    });
-    return withDraft(draft, <QuotedReply part={part} />);
-  }
-
-  it("shows the snapshot inertly, then links once older history loads", () => {
-    const jump = rs.fn();
-    const { rerender } = render(<Window loaded={["newer"]} jump={jump} />);
-
-    expect(screen.queryByRole("button")).toBeNull();
-    fireEvent.click(screen.getByText("Fly to Lisbon."));
-    expect(jump).not.toHaveBeenCalled();
-
-    rerender(<Window loaded={["older", "newer"]} jump={jump} />);
-    fireEvent.click(screen.getByRole("button", { name: "Go to the original message" }));
-    expect(jump).toHaveBeenCalledWith("older");
-  });
-
+// History may load only a window of the chat, so a quote may name a message
+// the transcript does not draw yet.
+describe("the anchor of a quoted message", () => {
   it("finds no anchor for a message the transcript does not draw", () => {
     const root = document.createElement("div");
     root.innerHTML = '<div data-timeline-anchor="newer a2 a3"></div>';

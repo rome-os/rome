@@ -17,17 +17,17 @@ import UIKit
 
     @Test func aShortReplyDoesNotFold() {
         #expect(!folds("Got it."))
-        #expect(!folds(Array(repeating: "line", count: 12).joined(separator: "\n")))
+        #expect(!folds(Array(repeating: "line", count: 22).joined(separator: "\n")))
     }
 
     @Test func aLongReplyFolds() {
-        #expect(folds(Array(repeating: "line", count: 20).joined(separator: "\n")))
+        #expect(folds(Array(repeating: "line", count: 30).joined(separator: "\n")))
     }
 
-    /// Ten lines of thirty Chinese characters wrap to about twice as many lines.
+    /// Fifteen lines of thirty Chinese characters wrap to about twice as many lines.
     @Test func aLongChineseReplyFoldsToo() {
         let line = String(repeating: "这是一段比较长的中文回复内容", count: 2)
-        #expect(folds(Array(repeating: line, count: 10).joined(separator: "\n")))
+        #expect(folds(Array(repeating: line, count: 15).joined(separator: "\n")))
     }
 
     @Test func theFoldGrowsWithTheTextSize() {
@@ -104,5 +104,25 @@ import UIKit
         #expect(!UserBubble.badgeOnPhotos(text: "厨房这样改可以吗？", quoteInBubble: false))
         #expect(!UserBubble.badgeOnPhotos(text: "", quoteInBubble: true), "a quote draws a bubble too")
         #expect(UserBubble.badgeOnPhotos(text: "", quoteInBubble: false), "photos alone carry it")
+    }
+}
+
+@MainActor
+@Suite struct BubbleWrapTests {
+    /// The text's width in a bubble 260 pt wide.
+    private func width(_ text: String) -> CGFloat {
+        let host = UIHostingController(rootView: Text(verbatim: text).romeFont(16).fillsWidthWhenWrapped())
+        return host.sizeThatFits(in: CGSize(width: 260, height: CGFloat.greatestFiniteMagnitude)).width
+    }
+
+    @Test func wrappedTextFillsTheWidth() {
+        #expect(width("今天的摘要：两个任务在等你，一个在跑。出版社回信了，说书稿下周一前可以看。") == 260)
+        #expect(width("The publisher wrote back and says the draft can be read before next Monday.") == 260)
+    }
+
+    @Test func textOnOneLineKeepsItsWidth() {
+        #expect(width("Got it.") < 100)
+        // Short lines broken by hand do not wrap.
+        #expect(width("Yes\nNo") < 100)
     }
 }

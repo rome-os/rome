@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DashboardIdentity } from "@rome/api-types";
-import i18n from "@/i18n";
+import i18n, { getExplicitAppLanguage, selectAppLanguage } from "@/i18n";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { ProfileMenu } from "./ProfileMenu";
 
@@ -139,15 +139,20 @@ describe("ProfileMenu", () => {
       projectPath: "default",
       agentMention: null,
       skill: null,
-      personaId: "",
     });
     sessionStorage.setItem("rome:pending-app-remix", "unrelated");
+    selectAppLanguage("en");
+    expect(getExplicitAppLanguage()).toBe("en");
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
     const assign = rs.fn(() => {
       expect(sessionStorage.getItem("rome:new-chat-draft")).toBeNull();
       expect(localStorage.getItem("rome:auth-epoch")).toBeTruthy();
       expect(localStorage.getItem("rome:auth-epoch")).not.toBe("before-logout");
       expect(loadNewChatDraft()).toBeNull();
       expect(sessionStorage.getItem("rome:pending-app-remix")).toBe("unrelated");
+      expect(getExplicitAppLanguage()).toBeNull();
+      expect(setAppLocale).toHaveBeenCalledExactlyOnceWith(null);
     });
     rs.stubGlobal("location", { ...window.location, assign });
     renderMenu();
@@ -163,6 +168,10 @@ describe("ProfileMenu", () => {
       ).toBe(true);
     });
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
+    selectAppLanguage("zh-CN");
+    expect(getExplicitAppLanguage()).toBe("zh-CN");
+    expect(setAppLocale).toHaveBeenLastCalledWith("zh-CN");
+    await i18n.changeLanguage("en");
   });
 
   it("renders the cloud avatar when one is available", async () => {

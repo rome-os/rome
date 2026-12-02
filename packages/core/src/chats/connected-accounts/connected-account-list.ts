@@ -9,14 +9,9 @@ import type { Connection } from "../../connections/types.js";
 import type { DrizzleDb } from "../../db/index.js";
 import type { Accounts } from "../accounts/accounts.js";
 import type { Channel, Channels } from "./connected-account.js";
+import { type ReadBack, readingBack } from "./admission.js";
 import { type ChannelOf, connectionPorts, type ConnectionPortsDeps } from "./connection-ports.js";
 import { linkedInMessages } from "../history/linkedin-messages.js";
-import type { WechatUserReader } from "../../connections/kinds/wechat-user/wechat-user.js";
-import {
-  WECHAT_USER_CHANNEL,
-  wechatUserAccounts,
-  wechatUserMessages,
-} from "../history/wechat-user-messages.js";
 import { whatsAppMessages } from "../history/whatsapp-messages.js";
 
 /**
@@ -29,14 +24,19 @@ import { whatsAppMessages } from "../history/whatsapp-messages.js";
  * Where an answer comes from is the channel's business. WhatsApp's and
  * LinkedIn's address books and stores read tables a sync fills; every connection kind
  * with a Talk backs its channel's `send` and `inbound` through its Connection.
- * A channel a Connection backs has no `messages`: Rome does not read a
- * platform's own history.
+ * A channel a Connection backs has `messages` only where its Talk reads the
+ * platform's own history live, as Discord's does.
  * A channel answering the same questions from a live API call implements the
  * same ports and joins the same way.
  *
  * The address books arrive built rather than made here: a channel that folds
  * its whole address book per call serves every caller from one read of it, and
  * two instances of one book is two folds of it.
+ *
+ * Every channel's history, whichever store answers it, runs `readBack` on
+ * each page before the page is handed on. It is applied here, to every channel
+ * the list holds, and in `joinLaterChannel`, so no channel's history is read
+ * without it.
  *
  * Build it once per registry: each build's inbound ports admit every message
  * the registry's Talks deliver (`connectionPorts`).
@@ -45,10 +45,6 @@ export function channelList(deps: {
   db: DrizzleDb;
   whatsAppAccounts: Accounts;
   linkedInAccounts: Accounts;
-  /** The personal WeChat reader, present only when that connection is enabled.
-   *  It contributes a live store and an address book of the guardian's own
-   *  contacts, read straight from the client's database rather than a sync. */
-  wechatUserReader?: WechatUserReader;
   /** The Connections that back `send`, `inbound` and `directory`. Every
    *  registered connection kind with a Talk contributes a channel; absent, no
    *  channel has those ports. */
@@ -62,19 +58,13 @@ export function channelList(deps: {
   laterChannels?: ReadonlyArray<{ name: string; connectionKind: string }>;
   /** Channels Rome serves itself, which no Connection backs, such as webchat. */
   own?: readonly Channel[];
+  /** Runs on each page any channel's history answers, before the page is
+   *  handed on. */
+  readBack?: ReadBack;
 }): Channel[] {
   const reads: Array<Pick<Channel, "name" | "accounts" | "messages">> = [
     { name: "whatsapp", accounts: deps.whatsAppAccounts, messages: whatsAppMessages(deps.db) },
     { name: "linkedin", accounts: deps.linkedInAccounts, messages: linkedInMessages(deps.db) },
-    ...(deps.wechatUserReader
-      ? [
-          {
-            name: WECHAT_USER_CHANNEL,
-            accounts: wechatUserAccounts(deps.wechatUserReader),
-            messages: wechatUserMessages(deps.wechatUserReader),
-          },
-        ]
-      : []),
   ];
   const connections = deps.connections;
   const ports = new Map(
@@ -96,7 +86,6 @@ export function channelList(deps: {
     channels.push({
       name,
       accounts: deps.connectionAccounts?.[name] ?? null,
-      messages: null,
       ...backed,
     });
   }
@@ -107,7 +96,13 @@ export function channelList(deps: {
       if (channel) channels.push(channel);
     }
   }
-  return channels;
+  return channels.map((channel) => readBackOn(channel, deps.readBack));
+}
+
+/** `channel` with `readBack` run on every page its history answers. */
+function readBackOn(channel: Channel, readBack: ReadBack | undefined): Channel {
+  if (!readBack || !channel.messages) return channel;
+  return { ...channel, messages: readingBack(channel.messages, readBack) };
 }
 
 /**
@@ -118,14 +113,14 @@ export function channelList(deps: {
  * Build it once per registry and name, as `channelList` does for the first
  * channel of each connection kind: its inbound port runs admission for every message.
  */
-export function laterChannel(
+function laterChannel(
   connections: ConnectionPortsDeps,
   connectionKind: string,
   name: string,
 ): Channel | null {
   const backed = connectionPorts(connections, connectionKind, name);
   if (!backed || (!backed.send && !backed.inbound)) return null;
-  return { name, accounts: null, messages: null, ...backed };
+  return { name, accounts: null, ...backed };
 }
 
 /**
@@ -139,12 +134,14 @@ export function laterChannel(
  * Connection, so each message still arrives once.
  */
 export function joinLaterChannel(
-  deps: ConnectionPortsDeps & { channelOf: ChannelOf; channels: Channel[] },
+  deps: ConnectionPortsDeps & { channelOf: ChannelOf; channels: Channel[]; readBack?: ReadBack },
   connection: Pick<Connection, "id" | "connectionKind">,
 ): Channel | null {
   const name = deps.channelOf(connection);
   if (name === null || deps.channels.some((channel) => channel.name === name)) return null;
-  const channel = laterChannel(deps, connection.connectionKind, name);
-  if (channel) deps.channels.push(channel);
+  const later = laterChannel(deps, connection.connectionKind, name);
+  if (!later) return null;
+  const channel = readBackOn(later, deps.readBack);
+  deps.channels.push(channel);
   return channel;
 }

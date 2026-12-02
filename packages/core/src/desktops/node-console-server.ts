@@ -1,19 +1,20 @@
 // Dashboard console of the local rome-node daemon at `/ws/node`. Each socket gets one bridge
 // from @rome-os/node-core/client, which forwards the observation methods to the daemon unchanged.
-// Guardian only. Upgrades skip the edge probe like `/ws/terminal`:
-// docs/architecture/access-control.md.
+// Upgrades skip the edge probe like `/ws/terminal`: docs/design/access.md.
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import {
+  type ConsoleBridge,
+  type ConsoleTransport,
   MAX_CONSOLE_MESSAGE_BYTES,
   nodeConfigFromEnvironment,
   openConsoleBridge,
-  type NodeConfig,
 } from "@rome-os/node-core/client";
 import { NODE_CONSOLE_PATH } from "@rome/api-types/node-console";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { DrizzleDb } from "../db/index.js";
-import { gateGuardianUpgrade } from "../access/ws-guardian-gate.js";
+import type { DashboardAllowList } from "../access/team.js";
+import { gateUpgrade } from "../access/ws-guardian-gate.js";
 import { rejectUpgrade } from "../lib/ws-upgrade.js";
 import { createLogger } from "../logger.js";
 
@@ -28,7 +29,9 @@ const CLOSE_TRY_AGAIN_LATER = 1013;
 export function attachNodeConsoleServer(
   httpServer: Server,
   db: DrizzleDb,
-  config: () => NodeConfig = () => nodeConfigFromEnvironment(process.env),
+  dashboardAccess: DashboardAllowList,
+  openBridge: (transport: ConsoleTransport) => ConsoleBridge = (transport) =>
+    openConsoleBridge(nodeConfigFromEnvironment(process.env), transport),
 ): { close(): void } {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CONSOLE_MESSAGE_BYTES });
 
@@ -36,10 +39,10 @@ export function attachNodeConsoleServer(
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     if (url.pathname !== NODE_CONSOLE_PATH) return;
     socket.on("error", () => socket.destroy());
-    void gateGuardianUpgrade(req, socket, db)
-      .then((allowed) => {
-        if (!allowed || socket.destroyed) return;
-        wss.handleUpgrade(req, socket, head, serve);
+    void gateUpgrade(req, socket, db, dashboardAccess)
+      .then((actor) => {
+        if (!actor || socket.destroyed) return;
+        wss.handleUpgrade(req, socket, head, (ws) => serve(ws));
       })
       .catch((err) => {
         log.error("node console upgrade failed", {
@@ -52,7 +55,7 @@ export function attachNodeConsoleServer(
 
   function serve(ws: WebSocket): void {
     let alive = true;
-    const bridge = openConsoleBridge(config(), {
+    const bridge = openBridge({
       send: (text) => {
         if (ws.readyState !== WebSocket.OPEN) return;
         if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {

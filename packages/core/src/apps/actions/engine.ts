@@ -9,12 +9,13 @@ import type {
   ActionExecutionContext,
   ActionEvent,
 } from "@rome-os/app-runtime";
-import type {
-  Action,
-  ActionRegistry,
-  ActionResult,
-  PendingApproval,
-  PreviewPayload,
+import {
+  decidesApprovalPerCall,
+  type Action,
+  type ActionRegistry,
+  type ActionResult,
+  type PendingApproval,
+  type PreviewPayload,
 } from "./types.js";
 import type {
   ActionExecutionStatus,
@@ -22,9 +23,14 @@ import type {
 } from "../repositories/action-executions.js";
 import type { ApprovalsRepository } from "../repositories/approvals.js";
 import type { ExecutionJournalRepository } from "../repositories/execution-journal.js";
-import { isPersonalDataAction, PERSONAL_DATA_PRIVATE_ONLY } from "./personal-data.js";
 import { actionExecutionContext, type ActionExecutionStore } from "./context.js";
-import { replayContext, hashArgs, type JournalEntry, type ReplayStore } from "./replay.js";
+import {
+  freshCallContext,
+  replayContext,
+  hashArgs,
+  type JournalEntry,
+  type ReplayStore,
+} from "./replay.js";
 import { createLogger } from "../../logger.js";
 import { currentSessionId } from "../../telemetry-context.js";
 import { sessionKeyChannel } from "../../core/agent-session-key.js";
@@ -58,7 +64,11 @@ import {
   ActionWorkerCapacityError,
   ActionWorkerExitError,
 } from "./action-errors.js";
-import { currentSessionActor, type SessionActor } from "../../access/session-actor.js";
+import {
+  currentSessionActor,
+  type SessionActor,
+  withoutSessionActor,
+} from "../../access/session-actor.js";
 import {
   ActionWorkerCoordinator,
   DelegatedActionClient,
@@ -146,20 +156,25 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // roots, outside this action's context.
   "system:publish_event",
   "core:set_agent_name",
-  // Reads a person and their notes (people/read-person.ts), which only main
-  // registers.
-  "core:read_person",
   "core:show_file",
   // Reads of the personal-data store (personal-data/actions.ts).
   "core:personal_data_catalog",
   "core:personal_data_query",
+  // The mail actions (connections/gmail, connections/outlook). Only main holds
+  // the mail credentials.
+  "core:gmail_read",
+  "core:gmail_send",
+  "core:outlook_read",
+  "core:outlook_send",
   // The device actions (connections/device/actions.ts). The node client that
   // calls a device lives in main.
   "core:device_describe",
   "core:device_run",
   "core:app_connection_read",
+  "core:app_connection_read_with_approval",
   "core:app_connection_write",
   "core:app_connection_write_without_approval",
+  "core:request_connection_access",
   // What the Concierge follows (concierge/following.ts). The event action
   // queues an event; its delivery timer starts the Concierge's turn outside
   // the action's context. `follow` subscribes at the source through connector
@@ -192,19 +207,18 @@ export interface ActionRunContext {
    * agent / user / system-initiated calls. */
   callerAppId?: string;
   channelContext?: ThreadContext;
-  /**
-   * Who can read what the calling turn says. A personal-data action runs only
-   * when the call itself is given `private`; absent, it is refused. A nested
-   * call inherits it for the turns it starts, never for this check, so a
-   * nested call reads no personal data.
-   * Domain: docs/domains/participation.md#audience.
-   */
-  audience?: "private" | "shared";
   sharedContext?: Record<string, unknown>;
   hookInvocationContext?: HookInvocationContext;
   replayJournal?: JournalEntry[];
   /** Original root execution ID to reuse during replay */
   replayRootExecutionId?: string;
+  /** On an approval replay, the journal sequence of the pending entry the
+   *  approved card owns. Only that entry executes under the replay. */
+  approvedSequence?: number;
+  /** Set by the engine on a call that executes for real during an approval
+   *  replay, so a worker that runs it also keeps its nested calls out of the
+   *  journal (see `freshCallContext`). */
+  freshCall?: boolean;
   /** Session info for agent-level resumption on approval */
   sessionId?: string;
   agentName?: string;
@@ -313,9 +327,10 @@ interface ActionEngineOptions {
    * worker. Trust never comes from the action's own manifest. Absent, every
    * root takes a worker as before. */
   isFirstPartyAction?: (actionName: string) => boolean;
-  /** Main-only: who can read a chat. A first-party root run given a chat and
-   *  no audience, such as the inbox's message handler, takes the chat's. */
-  placeAudience?: (context: ThreadContext) => Promise<"private" | "shared">;
+  /** Main-only: actions core registers in main alone, such as its agent tools
+   *  (agent-tool.ts). Each runs as a root in main while the registry says core
+   *  owns it, whatever any app's first-party flag says. */
+  mainActions?: ReadonlySet<string>;
 }
 
 /** The arguments as an execution record keeps them, without the values a root run omits. */
@@ -445,7 +460,7 @@ export class ActionEngine {
   private actionSubprocessRunner: ActionSubprocessRunner | null;
   private actionWorkerFork: ActionEngineOptions["actionWorkerFork"];
   private isFirstPartyAction: ActionEngineOptions["isFirstPartyAction"];
-  private placeAudience: ActionEngineOptions["placeAudience"];
+  private mainActions: ReadonlySet<string>;
   private onWorkerInterrupted: ActionEngineOptions["onWorkerInterrupted"];
   private onApprovalCreated: ActionEngineOptions["onApprovalCreated"];
   private clock: Clock;
@@ -482,7 +497,7 @@ export class ActionEngine {
     this.actionSubprocessRunner = options?.actionSubprocessRunner ?? null;
     this.actionWorkerFork = options?.actionWorkerFork;
     this.isFirstPartyAction = options?.isFirstPartyAction;
-    this.placeAudience = options?.placeAudience;
+    this.mainActions = options?.mainActions ?? new Set();
     this.workerWarmPoolSize =
       this.processRole === "main"
         ? Math.max(0, Math.floor(options?.workerWarmPoolSize ?? DEFAULT_WORKER_WARM_POOL_SIZE))
@@ -568,24 +583,6 @@ export class ActionEngine {
     const action = this.registry.get(name);
     if (!action) {
       throw new ActionNotFoundError(name);
-    }
-    if (isPersonalDataAction(action.config.name) && context?.audience !== "private") {
-      log.info("personal-data action refused outside a private turn", {
-        action: action.config.name,
-        initiator: context?.initiator,
-      });
-      return { status: "error", error: PERSONAL_DATA_PRIVATE_ONLY };
-    }
-    // Only a first-party action carries the audience on to the turns it
-    // starts, so a third-party app cannot start a private turn and read
-    // personal data through it. The worker cannot tell, so it never passes
-    // one on to a nested call (handleNestedCall).
-    if (
-      context?.audience !== undefined &&
-      this.processRole === "main" &&
-      !this.isTrustedForAudience(action.config.name)
-    ) {
-      context = { ...context, audience: undefined };
     }
     const runContext = withCurrentHookInvocationContext(context);
 
@@ -720,18 +717,6 @@ export class ActionEngine {
       const priorRoot = await this.executionsRepo.findById(context.replayRootExecutionId);
       actor = (priorRoot?.actor as SessionActor | null | undefined) ?? undefined;
     }
-    // Only a run main starts itself, such as the inbox hook's, reads the
-    // audience off the chat it names. An app's run, detached or not, names
-    // its caller's chat but carries no audience of its own, so it is shared.
-    if (
-      context?.audience === undefined &&
-      context?.channelContext &&
-      !context.callerAppId &&
-      this.placeAudience &&
-      this.isTrustedForAudience(action.config.name)
-    ) {
-      context = { ...context, audience: await this.placeAudience(context.channelContext) };
-    }
     if (actor && context?.actor !== actor) {
       context = { ...(context ?? {}), actor };
     }
@@ -740,9 +725,13 @@ export class ActionEngine {
         ? context.replayRootExecutionId
         : (context?.executionId ?? uuid());
     const rootExecutionId = context?.rootExecutionId ?? executionId;
+    // A nested call that another worker runs as a root keeps its own journal.
+    // Its rows numbered from 0 would otherwise collide with its tree root's.
+    const journalId = parentId && rootExecutionId !== executionId ? executionId : rootExecutionId;
 
     const replayStore: ReplayStore = {
       rootExecutionId,
+      journalId,
       rootActionName: action.config.name,
       rootArgs: args,
       journal: [],
@@ -757,6 +746,8 @@ export class ActionEngine {
     if (context?.replayJournal) {
       replayStore.journal = [...context.replayJournal];
       preloadedEntryCount = replayStore.journal.length;
+      replayStore.preloadedEntryCount = preloadedEntryCount;
+      replayStore.approvedSequence = context.approvedSequence;
       const maxSeq = replayStore.journal.reduce((max, e) => Math.max(max, e.sequence), -1);
       replayStore.nextSequence = maxSeq + 1;
       const first = replayStore.journal[0];
@@ -771,7 +762,16 @@ export class ActionEngine {
 
     // Root action itself is sensitive: short-circuit before executing it
     // unless we're replaying after the guardian has already approved it.
-    if (action.config.requiresApproval && replayStore.mode === "record" && !approvedRootResume) {
+    let approval: CallApproval = { asks: false };
+    if (replayStore.mode === "record" && !approvedRootResume) {
+      try {
+        approval = await this.approvalOf(action, args, replayStore, context);
+      } catch (err) {
+        return { status: "error", error: approvalFailure(action.config.name, err) };
+      }
+    }
+    if (approval.asks) {
+      const card = approval;
       const pending = await this.withTrace(
         action.config.name,
         buildRomeSpanAttrs(context),
@@ -781,6 +781,7 @@ export class ActionEngine {
             args,
             replayStore,
             context,
+            card,
           );
           if (span) {
             span.setAttribute("rome.action.approval_required", true);
@@ -791,7 +792,7 @@ export class ActionEngine {
       );
       const newApprovalEntries = replayStore.journal.slice(preloadedEntryCount);
       if (newApprovalEntries.length > 0) {
-        await this.persistNewEntries(replayStore.rootExecutionId, newApprovalEntries);
+        await this.persistNewEntries(replayStore.journalId, newApprovalEntries);
       }
       await this.upsertExecutionRecord({
         executionId,
@@ -809,7 +810,7 @@ export class ActionEngine {
       return { status: "pending_approval", approval: pending };
     }
 
-    // For the `summon` action, stamp the child agent name as an attribute
+    // For the `system:summon` action, stamp the child agent name as an attribute
     // so the summon-tree CLI can reconstruct parent/child agent relationships
     // without needing a separate `summon:{child}` span.
     const summonAttrs: Record<string, string> =
@@ -820,7 +821,7 @@ export class ActionEngine {
       ...buildRomeSpanAttrs(context),
       ...summonAttrs,
     };
-    const result = await this.withTrace(action.config.name, spanAttrs, () =>
+    const runBody = () =>
       replayContext.run(replayStore, () =>
         this.executeInvocation(
           {
@@ -839,7 +840,11 @@ export class ActionEngine {
           actionEventObserver,
           onRootAccepted,
         ),
-      ),
+      );
+    // A worker running a call that executes during a replay keeps its nested
+    // calls out of the journal, as the in-process path does.
+    const result = await this.withTrace(action.config.name, spanAttrs, () =>
+      context?.freshCall ? freshCallContext.run(replayStore, runBody) : runBody(),
     );
 
     if (approvedRootResume) {
@@ -847,18 +852,13 @@ export class ActionEngine {
       if (entry && entry.status === "pending_approval") {
         entry.result = result;
         entry.status = "completed";
-        await this.updateJournalEntry(
-          replayStore.rootExecutionId,
-          entry.sequence,
-          result,
-          "completed",
-        );
+        await this.updateJournalEntry(replayStore.journalId, entry.sequence, result, "completed");
       }
     }
 
     const newEntries = replayStore.journal.slice(preloadedEntryCount);
     if (newEntries.length > 0) {
-      await this.persistNewEntries(replayStore.rootExecutionId, newEntries);
+      await this.persistNewEntries(replayStore.journalId, newEntries);
     }
 
     // A nested call in this turn requested approval: surface it on the root
@@ -885,43 +885,45 @@ export class ActionEngine {
       );
     }
     const argsHash = hashArgs(args);
+    const run = { action, args, store, context, observer, actionEventObserver };
+    if (freshCallContext.getStore() === store) return this.runUnjournaledCall(run);
 
     if (store.mode === "replay") {
       const entry = store.journal[store.replayIndex];
 
       if (entry && entry.actionName === action.config.name && entry.argsHash === argsHash) {
+        // Every matched branch takes its slot before its first await, so
+        // concurrent calls (Promise.all) take consecutive entries.
         if (entry.status === "completed" && entry.result !== null) {
-          store.replayIndex++;
-          log.info("replay: returning cached result", {
+          this.advanceReplayIndex(store);
+          if (await this.canReuseEntry(entry, store)) {
+            log.info("replay: returning cached result", {
+              action: action.config.name,
+              sequence: entry.sequence,
+            });
+            return entry.result;
+          }
+          log.info("replay: rerunning a call recorded after the approved one", {
             action: action.config.name,
             sequence: entry.sequence,
           });
-          return entry.result;
+          return this.runFreshCall(run, entry);
         }
 
         if (entry.status === "pending_approval") {
+          this.advanceReplayIndex(store);
+          if (entry.sequence !== store.approvedSequence) {
+            return this.parkOnEntryCard(entry, store);
+          }
           log.info("replay: executing previously pending action", {
             action: action.config.name,
             sequence: entry.sequence,
           });
-          const result = await this.executeNestedInvocation(
-            action,
-            args,
-            store,
-            context,
-            observer,
-            actionEventObserver,
-          );
-          entry.result = result;
-          entry.status = "completed";
-          await this.updateJournalEntry(store.rootExecutionId, entry.sequence, result, "completed");
-          store.replayIndex++;
-          store.mode = "record";
-          return result;
+          return this.executeIntoEntry(run, entry);
         }
 
         if (entry.status === "diverged") {
-          store.replayIndex++;
+          this.advanceReplayIndex(store);
           store.mode = "record";
           log.info("replay: skipping previously diverged entry", {
             action: action.config.name,
@@ -955,19 +957,127 @@ export class ActionEngine {
       }
     }
 
-    if (action.config.requiresApproval) {
-      const pending = await this.recordPendingApproval(action.config.name, args, store, context);
+    return this.runFreshCall(run);
+  }
+
+  /** A call made by a call that executes during a replay. Later replays serve
+   *  that parent from its cached row and never reach this call, so it gets no
+   *  row: one would sit in the sibling replay order, and a card for it could
+   *  never run. A call that needs approval is refused for the same reason. */
+  private async runUnjournaledCall(run: NestedRun): Promise<ActionResult> {
+    const name = run.action.config.name;
+    let approval: CallApproval;
+    try {
+      approval = await this.approvalOf(run.action, run.args, run.store, run.context);
+    } catch (err) {
+      return { status: "error", error: approvalFailure(name, err) };
+    }
+    if (approval.asks) {
+      return {
+        status: "error",
+        error: `Action "${name}" needs approval, but its caller is already running under an approval`,
+      };
+    }
+    return this.executeNestedInvocation(
+      run.action,
+      run.args,
+      run.store,
+      { ...run.context, freshCall: true },
+      run.observer,
+      run.actionEventObserver,
+      false,
+    );
+  }
+
+  private advanceReplayIndex(store: ReplayStore): void {
+    store.replayIndex++;
+    if (store.replayIndex >= (store.preloadedEntryCount ?? store.journal.length)) {
+      store.mode = "record";
+    }
+  }
+
+  /** Entries up to the approved one are exactly-once history. A later entry
+   *  ran before the approval, so its result may be stale, unless an approval
+   *  card owns it: rerunning that would repeat an approved effect. */
+  private async canReuseEntry(entry: JournalEntry, store: ReplayStore): Promise<boolean> {
+    if (store.approvedSequence === undefined || entry.sequence <= store.approvedSequence) {
+      return true;
+    }
+    const card = await this.approvalsRepo.findCardForEntry(
+      store.journalId,
+      entry.sequence,
+      entry.actionName,
+    );
+    return card !== null;
+  }
+
+  /** A pending entry the approved card does not own stays unauthorized: the
+   *  call waits on the entry's own card, or is refused when no live card is left. */
+  private async parkOnEntryCard(entry: JournalEntry, store: ReplayStore): Promise<ActionResult> {
+    const card = await this.approvalsRepo.findCardForEntry(
+      store.journalId,
+      entry.sequence,
+      entry.actionName,
+      true,
+    );
+    if (!card) return { status: "error", error: `Action "${entry.actionName}" was not approved` };
+    const approval: PendingApproval = {
+      approvalId: card.id,
+      actionName: entry.actionName,
+      description: `Action "${entry.actionName}" requires guardian approval`,
+    };
+    store.pendingApproval ??= approval;
+    return { status: "pending_approval", approval };
+  }
+
+  /** Ask for approval if needed, then run the call. With `entry`, the call
+   *  reuses that journal row instead of appending a new one. */
+  private async runFreshCall(run: NestedRun, entry?: JournalEntry): Promise<ActionResult> {
+    const { action, args, store, context } = run;
+    let approval: CallApproval;
+    try {
+      approval = await this.approvalOf(action, args, store, context);
+    } catch (err) {
+      return { status: "error", error: approvalFailure(action.config.name, err) };
+    }
+    if (approval.asks) {
+      const pending = await this.recordPendingApproval(
+        action.config.name,
+        args,
+        store,
+        context,
+        approval,
+        entry,
+      );
       return { status: "pending_approval", approval: pending };
     }
-
+    if (entry) return this.executeIntoEntry(run, entry);
     return this.executeNestedInvocation(
       action,
       args,
       store,
       context,
-      observer,
-      actionEventObserver,
+      run.observer,
+      run.actionEventObserver,
     );
+  }
+
+  private async executeIntoEntry(run: NestedRun, entry: JournalEntry): Promise<ActionResult> {
+    const result = await freshCallContext.run(run.store, () =>
+      this.executeNestedInvocation(
+        run.action,
+        run.args,
+        run.store,
+        { ...run.context, freshCall: true },
+        run.observer,
+        run.actionEventObserver,
+        false,
+      ),
+    );
+    entry.result = result;
+    entry.status = "completed";
+    await this.updateJournalEntry(run.store.journalId, entry.sequence, result, "completed");
+    return result;
   }
 
   private async executeNestedInvocation(
@@ -977,6 +1087,7 @@ export class ActionEngine {
     context?: ActionRunContext,
     observer?: ActionRunObserver,
     actionEventObserver?: ActionInvocationObserver,
+    appendToJournal = true,
   ): Promise<ActionResult> {
     const parentStore = actionExecutionContext.getStore();
     const executionId = context?.executionId ?? uuid();
@@ -991,10 +1102,6 @@ export class ActionEngine {
       // accountable for every hop underneath it.
       actor: parentStore?.actor ?? context?.actor,
       channelContext: context?.channelContext ?? parentStore?.channelContext,
-      audience:
-        this.processRole === "main" && this.isTrustedForAudience(action.config.name)
-          ? (context?.audience ?? parentStore?.audience)
-          : undefined,
       sharedContext: mergeSharedContext(parentStore?.sharedContext, context?.sharedContext),
       sessionId: context?.sessionId ?? parentStore?.sessionId,
       turnId: context?.turnId ?? parentStore?.turnId,
@@ -1019,14 +1126,16 @@ export class ActionEngine {
       actionEventObserver,
     );
 
-    store.journal.push({
-      sequence: store.nextSequence++,
-      actionName: action.config.name,
-      argsHash: hashArgs(args),
-      args,
-      result,
-      status: "completed",
-    });
+    if (appendToJournal) {
+      store.journal.push({
+        sequence: store.nextSequence++,
+        actionName: action.config.name,
+        argsHash: hashArgs(args),
+        args,
+        result,
+        status: "completed",
+      });
+    }
 
     return result;
   }
@@ -1191,7 +1300,6 @@ export class ActionEngine {
       parentExecutionId: invocation.parentId,
       parentActionName: invocation.context?.parentActionName,
       channelContext: invocation.context?.channelContext,
-      audience: invocation.context?.audience,
       sharedContext: invocation.context?.sharedContext,
       sessionId: invocation.context?.sessionId,
       turnId: invocation.context?.turnId,
@@ -1768,12 +1876,15 @@ export class ActionEngine {
     // that fork happened while an action replay/execution context was active,
     // every later `message` callback on the reused worker re-enters that old
     // context. Worker IPC is an independent ingress boundary, so never let a
-    // creator action's ALS state leak into a main-process service call.
+    // creator action's ALS state, or the person whose request or message it
+    // served, leak into a main-process service call.
     // IpcRpc resets the OpenTelemetry context the same way and restores the
     // calling worker's span from the request's traceCarrier.
     const rpc = new IpcRpc(createChildProcessTransport(worker.child), "main", {
       runInbound: async (callback) =>
-        await replayContext.exit(() => actionExecutionContext.exit(callback)),
+        await replayContext.exit(() =>
+          actionExecutionContext.exit(() => withoutSessionActor(callback)),
+        ),
     });
     this.workerRpcServer?.register(rpc);
     this.agentSessionBridge?.attach(rpc, worker.child);
@@ -1887,23 +1998,19 @@ export class ActionEngine {
     return action.config.cancellable ? "subprocess" : "in_process";
   }
 
-  /** Whether a root run's chat is trusted to say who reads it: only a
-   *  first-party action's caller names a chat main believes. */
-  private isTrustedForAudience(actionName: string): boolean {
-    try {
-      return this.isFirstPartyAction?.(actionName) === true;
-    } catch {
-      return false;
-    }
-  }
-
-  /** Whether a root runs in main: a first-party coordination action that is
-   * not cancellable. Cancellable actions keep their worker so process-level
+  /** Whether a root runs in main: a core-owned main action, or a first-party
+   * coordination action, that is not cancellable. Cancellable actions keep their worker so process-level
    * termination stays available. A failing or absent trust check means a
    * worker, as before. */
   private runsRootInMain(action: Action): boolean {
     if (action.config.cancellable) return false;
-    if (!COORDINATION_ACTIONS.has(action.config.name)) return false;
+    const name = action.config.name;
+    // Core registers its own tools in main alone, so no app's trust decides
+    // where they run, and an app action of the same name is never placed here.
+    if (this.mainActions.has(name) && this.registry.getMetadata?.(name)?.ownerType === "core") {
+      return true;
+    }
+    if (!COORDINATION_ACTIONS.has(name) && !this.mainActions.has(name)) return false;
     if (!this.isFirstPartyAction) return false;
     try {
       return this.isFirstPartyAction(action.config.name);
@@ -2125,7 +2232,7 @@ export class ActionEngine {
   private async updateJournalEntry(
     rootExecutionId: string,
     sequence: number,
-    result: ActionResult,
+    result: ActionResult | null,
     status: string,
   ): Promise<void> {
     try {
@@ -2139,29 +2246,58 @@ export class ActionEngine {
     }
   }
 
+  /** Whether this call of `action` waits for the guardian, and the card it
+   *  waits on. An action that decides per call (`decidesApprovalPerCall`)
+   *  waits only when its preview words a card, and a preview of one that
+   *  throws, refusal of the turn included, throws here, so the call does not
+   *  run. */
+  private async approvalOf(
+    action: Action,
+    args: Record<string, unknown>,
+    store: ReplayStore,
+    context: ActionRunContext | undefined,
+  ): Promise<CallApproval> {
+    if (!action.config.requiresApproval) return { asks: false };
+    if (!decidesApprovalPerCall(action)) return { asks: true };
+    const preview = await this.renderPreview(action.config.name, args, store, context);
+    return preview ? { asks: true, preview } : { asks: false };
+  }
+
   private async recordPendingApproval(
     actionName: string,
     args: Record<string, unknown>,
     store: ReplayStore,
     context: ActionRunContext | undefined,
+    approval: CallApproval & { asks: true },
+    entry?: JournalEntry,
   ): Promise<PendingApproval> {
-    const seq = store.nextSequence++;
-    store.journal.push({
-      sequence: seq,
-      actionName,
-      argsHash: hashArgs(args),
-      args,
-      result: null,
-      status: "pending_approval",
-    });
+    let seq: number;
+    if (entry) {
+      entry.result = null;
+      entry.status = "pending_approval";
+      await this.updateJournalEntry(store.journalId, entry.sequence, null, "pending_approval");
+      seq = entry.sequence;
+    } else {
+      seq = store.nextSequence++;
+      store.journal.push({
+        sequence: seq,
+        actionName,
+        argsHash: hashArgs(args),
+        args,
+        result: null,
+        status: "pending_approval",
+      });
+    }
 
     const description = `Action "${actionName}" requires guardian approval`;
     const approvalId = await this.createApprovalRecord(
       actionName,
       args,
+      seq,
       description,
       store,
       context,
+      approval,
     );
     const ref: PendingApproval = { approvalId, actionName, description };
     // First pending approval in this run becomes the root-level signal. Later
@@ -2177,36 +2313,27 @@ export class ActionEngine {
   private async createApprovalRecord(
     actionName: string,
     args: Record<string, unknown>,
+    journalSequence: number,
     description: string,
     store: ReplayStore,
     context: ActionRunContext | undefined,
+    approval: CallApproval & { asks: true },
   ): Promise<string> {
-    let preview: PreviewPayload | undefined;
-    try {
-      const action = this.registry.get(actionName);
-      const previewStore: ActionExecutionStore = {
-        actionName,
-        executionId: context?.executionId ?? store.rootExecutionId,
-        rootExecutionId: store.rootExecutionId,
-        parentExecutionId: context?.parentExecutionId,
-        parentActionName: context?.parentActionName,
-        initiator: context?.initiator ?? "unknown",
-        actor: context?.actor,
-        callerAppId: context?.callerAppId,
-        engine: this,
-        channelContext: context?.channelContext,
-        sharedContext: context?.sharedContext,
-        sessionId: context?.sessionId,
-        turnId: context?.turnId,
-        agentName: context?.agentName,
-        channelThreadKey: context?.channelThreadKey,
-      };
-      preview = await actionExecutionContext.run(previewStore, () => action?.preview?.(args));
-    } catch (previewErr) {
-      log.warn("action preview renderer threw", {
-        actionName,
-        error: previewErr instanceof Error ? previewErr.message : String(previewErr),
-      });
+    // The preview and the replay both run as the turn that asked: without
+    // them a chatless turn reads as outside any turn (app-host chat-calls). A
+    // nested call's own context names no turn, so the caller's is read.
+    const caller = actionExecutionContext.getStore();
+    const turnId = context?.turnId ?? caller?.turnId;
+    let preview = approval.preview;
+    if (!preview) {
+      try {
+        preview = await this.renderPreview(actionName, args, store, context);
+      } catch (previewErr) {
+        log.warn("action preview renderer threw", {
+          actionName,
+          error: previewErr instanceof Error ? previewErr.message : String(previewErr),
+        });
+      }
     }
     const approvalId = await this.approvalsRepo.create({
       type: "action_execution",
@@ -2215,15 +2342,18 @@ export class ActionEngine {
       payload: {
         actionName,
         args,
+        journalSequence,
         rootActionName: store.rootActionName,
         rootArgs: store.rootArgs,
-        rootExecutionId: store.rootExecutionId,
+        // The run this card replays, and whose journal it reads.
+        rootExecutionId: store.journalId,
         replayJournal: store.journal,
         channelContext: context?.channelContext,
         sharedContext: context?.sharedContext,
         sessionId: context?.sessionId,
         agentName: context?.agentName,
         channelThreadKey: context?.channelThreadKey,
+        turnId,
         preview,
       },
     });
@@ -2247,4 +2377,55 @@ export class ActionEngine {
 
     return approvalId;
   }
+
+  /** The action's own preview of a call, run as the turn that asked. */
+  private async renderPreview(
+    actionName: string,
+    args: Record<string, unknown>,
+    store: ReplayStore,
+    context: ActionRunContext | undefined,
+  ): Promise<PreviewPayload | undefined> {
+    const caller = actionExecutionContext.getStore();
+    // The preview is the action's own code, so it runs with what its execute
+    // would get (executeNestedInvocation): the caller's accountable human.
+    const action = this.registry.get(actionName);
+    const previewStore: ActionExecutionStore = {
+      actionName,
+      executionId: context?.executionId ?? store.rootExecutionId,
+      rootExecutionId: store.rootExecutionId,
+      parentExecutionId: context?.parentExecutionId,
+      parentActionName: context?.parentActionName,
+      initiator: context?.initiator ?? "unknown",
+      actor: caller?.actor ?? context?.actor,
+      callerAppId: context?.callerAppId,
+      engine: this,
+      channelContext: context?.channelContext,
+      sharedContext: context?.sharedContext,
+      sessionId: context?.sessionId,
+      turnId: context?.turnId ?? caller?.turnId,
+      agentName: context?.agentName,
+      channelThreadKey: context?.channelThreadKey,
+    };
+    return actionExecutionContext.run(previewStore, () => action?.preview?.(args));
+  }
+}
+
+/** Whether a call waits for the guardian, and with which card when its
+ *  action worded one in deciding. */
+type CallApproval = { asks: false } | { asks: true; preview?: PreviewPayload };
+
+/** One nested call being handled, passed between the replay helpers. */
+interface NestedRun {
+  action: Action;
+  args: Record<string, unknown>;
+  store: ReplayStore;
+  context?: ActionRunContext;
+  observer?: ActionRunObserver;
+  actionEventObserver?: ActionInvocationObserver;
+}
+
+/** The error of a call whose approval could not be decided. */
+function approvalFailure(actionName: string, err: unknown): string {
+  const reason = err instanceof Error ? err.message : String(err);
+  return `${actionName} did not run: whether it needs the guardian's approval could not be decided (${reason}).`;
 }

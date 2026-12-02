@@ -2,8 +2,9 @@ import { createContext, useContext } from "react";
 
 /**
  * The tool pane's Outputs tab, offered to the chat beside it: the files the
- * chat's agent wrote or showed. Like the Tasks tab it is ephemeral, never part
- * of the saved layout, and at most one exists; its body is the pane's own.
+ * chat's agent wrote or showed, one of which opens in the list's place. Like
+ * the Tasks tab it is ephemeral, never part of the saved layout, and at most
+ * one exists; its body is the pane's own.
  * docs/domains/chats.md#outputs
  */
 export interface ToolOutputsHost {
@@ -15,9 +16,9 @@ export interface ToolOutputsHost {
    */
   compact: boolean;
   /**
-   * Adds the tab for chat `chatId`'s outputs and selects it, previewing output
-   * `outputId` when one is given. A collapsed pane shows it without saving a
-   * change to its state.
+   * Adds the tab for chat `chatId`'s outputs and selects it, opening output
+   * `outputId` in the list's place when one is given. A collapsed pane shows
+   * it without saving a change to its state.
    */
   show: (chatId: string, outputId?: string, options?: OutputsTabOptions) => void;
   /** Removes the tab. */

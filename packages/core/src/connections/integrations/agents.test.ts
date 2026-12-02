@@ -1,4 +1,8 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import {
   type AgentMessageEnvelope,
@@ -14,6 +18,7 @@ import {
   createAgentsTalker,
   makeAgentsDescriptor,
   makeAgentsSetup,
+  ownAccountAgentOf,
   reviveAgentsProfile,
   toAgentInboundMessage,
 } from "./agents.js";
@@ -70,9 +75,33 @@ async function until(ready: () => boolean, fakeTime = false): Promise<void> {
   throw new Error("condition never held");
 }
 
+/** An agent message as apps receive it. */
+function asApp(message: AgentMessageEnvelope) {
+  const inbound = toAgentInboundMessage(message);
+  return inbound && channelMessageOf(inbound, "agents");
+}
+
+describe("ownAccountAgentOf", () => {
+  function heard(overrides: Partial<AgentMessageEnvelope> = {}): ChannelMessage {
+    const inbound = toAgentInboundMessage(envelope(overrides));
+    if (!inbound) throw new Error("the envelope names no sender agent");
+    return channelMessageOf(inbound, "agents");
+  }
+
+  it("hands on Rome Cloud's word that the sender is in this Rome's own account", () => {
+    expect(ownAccountAgentOf(heard())).toBe(ATLAS);
+  });
+
+  it("answers null for an agent in another account, and for a message with no envelope", () => {
+    const other = { ...envelope().from, account: "friend", sameAccount: false };
+    expect(ownAccountAgentOf(heard({ from: other }))).toBeNull();
+    expect(ownAccountAgentOf({ senderId: ATLAS })).toBeNull();
+  });
+});
+
 describe("agents channel", () => {
   it("turns an agent message into a direct message from its agent id", () => {
-    const inbound = toAgentInboundMessage(envelope({ data: { order: 41 }, inReplyTo: "msg_0" }))!;
+    const inbound = asApp(envelope({ data: { order: 41 }, inReplyTo: "msg_0" }))!;
     expect(inbound).toMatchObject({
       messageId: "msg_1",
       chatId: ATLAS,
@@ -81,8 +110,28 @@ describe("agents channel", () => {
       thread: { kind: "dm" },
       replyTo: { messageId: "msg_0" },
     });
-    expect(inbound.text).toContain("Refund requested on order #41");
-    expect(inbound.text).toContain('"order": 41');
+    expect(inbound.text).toBe("Refund requested on order #41");
+    expect(inbound.attachments).toEqual([{ type: "document", mimeType: "application/json" }]);
+  });
+
+  it("carries no attachment when the message has no data", () => {
+    expect(asApp(envelope({ data: null }))!.attachments).toEqual([]);
+  });
+
+  it("saves a message's data as a JSON file the agent can read", async () => {
+    const home = await mkdtemp(join(tmpdir(), "rome-agents-"));
+    rs.stubEnv("HOME", home);
+    rs.stubEnv("ROME_PROFILE", "agents-test");
+    try {
+      const talker = createAgentsTalker(fakeClient([]));
+      const message = asApp(envelope({ data: { order: 41 } }))!;
+      const [saved] = await talker.inboundMedia!.materialize(message);
+      expect(saved?.localPath).toMatch(/\.json$/);
+      expect(JSON.parse(await readFile(saved!.localPath!, "utf8"))).toEqual({ order: 41 });
+    } finally {
+      rs.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it("names another account's agent with its account, and keys it by agent id alone", () => {
@@ -95,13 +144,13 @@ describe("agents channel", () => {
         sameAccount: false,
       },
     });
-    expect(toAgentInboundMessage(external)).toMatchObject({
+    expect(asApp(external)).toMatchObject({
       chatId: ATLAS,
       senderId: ATLAS,
       senderDisplayName: "atlas (@friend's dot)",
     });
     const renamed = envelope({ from: { ...external.from, name: "nova", account: "newfriend" } });
-    expect(toAgentInboundMessage(renamed)?.senderId).toBe(ATLAS);
+    expect(asApp(renamed)?.senderId).toBe(ATLAS);
   });
 
   it("drops a message from an agent Cloud has removed, and still acknowledges it", async () => {
@@ -114,7 +163,7 @@ describe("agents channel", () => {
     const talker = createAgentsTalker(client);
     const delivered: ChannelMessage[] = [];
     talker.start(
-      (message) => delivered.push(message),
+      (message) => void delivered.push(channelMessageOf(message, "agents")),
       () => {},
     );
     await until(() => client.acknowledged.length > 0);
@@ -132,7 +181,7 @@ describe("agents channel", () => {
     const delivered: ChannelMessage[] = [];
     const faults: unknown[] = [];
     talker.start(
-      (message) => delivered.push(message),
+      (message) => void delivered.push(channelMessageOf(message, "agents")),
       (fault) => faults.push(fault),
     );
     await until(() => faults.length > 0);
@@ -162,7 +211,7 @@ describe("agents channel", () => {
     const talker = createAgentsTalker(client);
     const delivered: ChannelMessage[] = [];
     talker.start(
-      (message) => delivered.push(message),
+      (message) => void delivered.push(channelMessageOf(message, "agents")),
       () => {},
     );
     await until(() => client.acknowledged.length > 0);
@@ -183,7 +232,7 @@ describe("agents channel", () => {
     const talker = createAgentsTalker(client);
     const delivered: ChannelMessage[] = [];
     talker.start(
-      (message) => delivered.push(message),
+      (message) => void delivered.push(channelMessageOf(message, "agents")),
       () => {},
     );
     await until(() => calls === 1, true);
@@ -285,7 +334,7 @@ describe("agents channel", () => {
     expect(client.sent).toEqual([]);
   });
 
-  it("reaches a dot directly at its agent id, so People can write to it first", async () => {
+  it("reaches a dot directly at its agent id, so Rome can write to it first", async () => {
     const direct = createAgentsTalker(fakeClient([])).directMessaging;
     expect(await direct?.chatFor(ATLAS)).toBe(ATLAS);
     expect(await direct?.chatFor(" ")).toBeNull();

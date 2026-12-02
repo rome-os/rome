@@ -12,25 +12,27 @@ import {
   storedAgentChoice,
 } from "../../../chats/connected-accounts/account-agents.js";
 import { preserveMentionOnlyText } from "../../../participation/mention-only.js";
-import { isLinkCodeMessage } from "../../../people/guardian-link-code.js";
 import type { OutgoingMessage } from "../../../types.js";
 import { createLogger } from "../../../logger.js";
+import { KeyedMutex } from "../../../lib/keyed-mutex.js";
+import type * as connections from "../../message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
-import type { PeopleRepository } from "../../../db/repositories/people.js";
 import type {
-  ChannelMessage,
   ChatDescriptor,
   ChatId,
   ChatSettingsControl,
   ChatSettingsSnapshot,
-  MessageAddressing,
   MessageReceipt,
+  SettingsActor,
 } from "@rome-os/app-runtime";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
 
 // The Lark SDK loads when a Feishu connection first needs it, not with every boot.
 const larkSdk =
   requireOnFirstUse<typeof import("@larksuiteoapi/node-sdk")>("@larksuiteoapi/node-sdk");
+
+/** The bot's id in a message, while the SDK does not know the bot's own. */
+const UNKNOWN_BOT = "feishu:bot";
 
 const log = createLogger("feishu");
 const PROCESSING_REACTION_EMOJI = "Typing";
@@ -53,7 +55,13 @@ export interface FeishuConfig {
   chatSettings?: ChatSettingsControl & {
     observe?(descriptor: ChatDescriptor): void;
   };
-  peopleRepo?: PeopleRepository;
+  /** Reports that `presser` pressed a card or asked for one. Rome runs `answer`,
+   *  told what a change they make is recorded as, when they are let in, and
+   *  answers whether it ran. Absent, nothing is answered. */
+  pressed?: (
+    presser: { platform: string; id: string },
+    answer: (by: SettingsActor["kind"]) => Promise<void>,
+  ) => Promise<boolean>;
   listAgents?: () => string[];
   /** The agent linked to this adapter's channel, as `accountAgentResolver`
    *  answers it. Absent, the channel reads as one that takes no link. */
@@ -121,6 +129,31 @@ interface FeishuChannelConfig {
  */
 export type CreateLarkChannel = (config: FeishuConfig) => LarkChannel;
 
+/** What the Lark SDK hears in a group: every message, mentioned or not, and a
+ *  mention of everyone. Rome records them all and the wake gate decides. The
+ *  SDK's own default drops a group message that does not mention the bot. */
+export const HEAR_EVERY_GROUP_MESSAGE = {
+  requireMention: false,
+  respondToMentionAll: true,
+} as const;
+
+/** The Lark SDK channel for app `config`. */
+export function createLarkChannel(config: FeishuConfig): LarkChannel {
+  return larkSdk().createLarkChannel({
+    appId: config.appId,
+    appSecret: config.appSecret,
+    domain: config.domain === "lark" ? larkSdk().Domain.Lark : larkSdk().Domain.Feishu,
+    transport: "websocket",
+    outbound: { markdownConverter: "builtin" },
+    // Populate `raw` on normalized events so the inbound message's `raw`
+    // carries the real wire-level payload (e.g. for media not surfaced in
+    // the normal shape).
+    includeRawEvent: true,
+    loggerLevel: larkSdk().LoggerLevel.warn,
+    policy: HEAR_EVERY_GROUP_MESSAGE,
+  });
+}
+
 /**
  * Feishu / Lark channel adapter.
  *
@@ -130,9 +163,9 @@ export type CreateLarkChannel = (config: FeishuConfig) => LarkChannel;
  * otherwise hand-roll:
  *
  * - inbound `on("message")` events arrive already normalized (sender name,
- *   resolved chat type, structured mentions). The adapter maps each onto the
- *   channel's own record, a `ChannelMessage` whose `raw` is the SDK's wire
- *   event, so the Connection integration delivers it as it is;
+ *   resolved chat type, structured mentions). The adapter maps each onto a
+ *   Connections message whose `raw` is the SDK's wire event, so the
+ *   Connection integration delivers it as it is;
  * - outbound `send(..., { markdown })` runs the SDK's builtin converter, which
  *   renders the text as a Feishu rich-text post so bold/lists/code/headings
  *   display correctly. Agent output is Markdown by design, so every reply takes
@@ -142,12 +175,14 @@ export type CreateLarkChannel = (config: FeishuConfig) => LarkChannel;
  */
 export class FeishuAdapter {
   private channel: LarkChannel;
-  private handler?: (msg: ChannelMessage) => Promise<void>;
+  private handler?: (msg: connections.Message) => Promise<void>;
+  /** Holds each chat's messages in arrival order until they are delivered. */
+  private readonly hearing = new KeyedMutex();
   private readonly connectionId?: string;
   private readonly chatSettings?: ChatSettingsControl & {
     observe?(descriptor: ChatDescriptor): void;
   };
-  private readonly peopleRepo?: PeopleRepository;
+  private readonly pressed: NonNullable<FeishuConfig["pressed"]>;
   private readonly listAgents?: () => string[];
   private readonly accountAgent?: () => string | null | undefined;
   private readonly hasAgent?: (name: string) => boolean;
@@ -166,27 +201,12 @@ export class FeishuAdapter {
    *  Feishu otherwise. */
   private readonly platform: string;
 
-  constructor(
-    config: FeishuConfig,
-    createChannel: CreateLarkChannel = (c) =>
-      larkSdk().createLarkChannel({
-        appId: c.appId,
-        appSecret: c.appSecret,
-        domain: c.domain === "lark" ? larkSdk().Domain.Lark : larkSdk().Domain.Feishu,
-        transport: "websocket",
-        outbound: { markdownConverter: "builtin" },
-        // Populate `raw` on normalized events so the inbound message's `raw`
-        // carries the real wire-level payload (e.g. for media not surfaced in
-        // the normal shape).
-        includeRawEvent: true,
-        loggerLevel: larkSdk().LoggerLevel.warn,
-      }),
-  ) {
+  constructor(config: FeishuConfig, createChannel: CreateLarkChannel = createLarkChannel) {
     this.channel = createChannel(config);
     this.platform = platformOf("feishu", config.domain);
     this.connectionId = config.connectionId;
     this.chatSettings = config.chatSettings;
-    this.peopleRepo = config.peopleRepo;
+    this.pressed = config.pressed ?? (async () => false);
     this.listAgents = config.listAgents;
     this.accountAgent = config.accountAgent;
     this.hasAgent = config.hasAgent;
@@ -195,9 +215,12 @@ export class FeishuAdapter {
 
   async start(): Promise<void> {
     this.unsubscribes.push(
-      this.channel.on("message", async (msg) => {
-        await this.handleMessage(msg);
-      }),
+      // Handling a message waits on its chat's settings and name, so each
+      // chat's messages are handled one after another and delivered in the
+      // order they arrived (the Talker order contract, connections/types.ts).
+      this.channel.on("message", (msg) =>
+        this.hearing.runExclusive(msg.chatId, () => this.handleMessage(msg)),
+      ),
       this.channel.on("cardAction", async (evt) => {
         await this.handleCardAction(evt);
       }),
@@ -258,7 +281,7 @@ export class FeishuAdapter {
     return (await this.getChannelConfig(chatId)).autoThread ?? true;
   }
 
-  onInbound(handler: (msg: ChannelMessage) => Promise<void>): void {
+  onInbound(handler: (msg: connections.Message) => Promise<void>): void {
     this.handler = handler;
   }
 
@@ -293,71 +316,56 @@ export class FeishuAdapter {
           );
     if (!text) return;
     const threadType = m.chatType === "p2p" ? "private" : "group";
-    const addressing: MessageAddressing =
-      threadType === "private" ? "direct" : m.mentionedBot ? "mention" : "ambient";
-    const directedStop = addressing !== "ambient" && isStopCommand(text);
     // Only a delivered message waits on the name; a dropped one starts the lookup.
     const chatName = threadType === "group" ? this.observeGroup(m.chatId) : undefined;
 
-    // A link code said in a group must void the code, so it skips the group
-    // filters. Admission voids it and keeps it from every agent.
-    if (threadType === "group" && !isLinkCodeMessage(text)) {
-      const configRequest = isSettingsRequest(text);
-      if (configRequest && m.mentionedBot) {
-        await this.sendGroupConfigCard(m.chatId, m.messageId, m.senderId);
-        return;
+    if (threadType === "group") {
+      if (isSettingsRequest(text) && m.mentionedBot) {
+        const answered = await this.pressed({ platform: this.platform, id: m.senderId }, () =>
+          this.sendGroupConfigCard(m.chatId, m.messageId),
+        );
+        // An ask from anyone else is a message like any other of theirs.
+        if (answered) return;
       }
-
-      const cfg = await this.getChannelConfig(m.chatId);
-      if (cfg.mode === "ignore" && !directedStop) {
-        log.debug("ignoring Feishu group message because group policy is disabled", {
-          from: m.senderId,
-          threadId: m.chatId,
-        });
-        return;
-      }
-      if ((cfg.requireMention ?? true) && !m.mentionedBot) {
-        log.debug("ignoring Feishu group message not mentioning bot", {
-          from: m.senderId,
-          threadId: m.chatId,
-        });
-        return;
-      }
+      // Whether Rome keeps the message, in a group switched off too, is
+      // Rome's call, and whether it wakes the agent the wake gate's.
+      this.observeChat(m.chatId);
     }
 
     const name = await chatName;
-    // The group's agent is not stamped on the message. The inbox reads it
-    // from the conversation settings.
-    const msg: ChannelMessage = {
-      channel: "feishu",
-      direction: "inbound",
-      messageId: m.messageId,
-      chatId: m.chatId as ChatId,
-      senderId: m.senderId,
-      ...(m.senderName ? { senderDisplayName: m.senderName } : {}),
-      text,
-      attachments: [],
-      timestamp: new Date(m.createTime),
-      ...(m.replyToMessageId ? { replyTo: { messageId: m.replyToMessageId } } : {}),
-      thread: {
-        kind: threadType === "private" ? "dm" : "group",
+    // The group's agent is not stamped on the message. Rome's message
+    // answer reads it from the chat settings.
+    // The bot's own id, which its mentions name. Before the SDK knows it, a
+    // mention of the bot still names the bot, by this stand-in.
+    const me = this.channel.botIdentity?.openId ?? UNKNOWN_BOT;
+    const mentions = new Set(
+      m.mentions.map((each) => each.openId).filter((id): id is string => Boolean(id)),
+    );
+    if (m.mentionedBot) mentions.add(me);
+    const msg: connections.Message = {
+      id: m.messageId,
+      where: {
+        chatId: m.chatId as ChatId,
+        kind: threadType === "private" ? "direct" : "group",
         ...(name ? { name } : {}),
       },
-      addressing,
+      sender: { accountId: m.senderId, ...(m.senderName ? { name: m.senderName } : {}) },
+      content: { text, attachments: [] },
+      receivedBy: me,
+      // @all is not an individual account, so it is not among them.
+      mentions: [...mentions],
+      ...(m.replyToMessageId ? { replyTo: { messageId: m.replyToMessageId } } : {}),
+      saidAt: new Date(m.createTime),
       raw: m.raw ?? m,
     };
 
-    log.info("message received", {
-      from: msg.senderId,
-      chatId: msg.chatId,
-      threadKind: msg.thread?.kind,
-    });
+    log.info("message received", { from: msg.sender.accountId, chatId: msg.where.chatId });
 
     try {
       await this.handler(msg);
     } catch (err) {
       log.error("message handler error", {
-        messageId: msg.messageId,
+        messageId: msg.id,
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -366,7 +374,9 @@ export class FeishuAdapter {
   private async handleCardAction(evt: CardActionEvent): Promise<void> {
     const value = evt.action.value;
     if (isFeishuGroupConfigAction(value)) {
-      await this.handleGroupConfigAction(evt);
+      await this.pressed({ platform: this.platform, id: evt.operator.openId }, (by) =>
+        this.handleGroupConfigAction(evt, by),
+      );
     }
   }
 
@@ -429,18 +439,8 @@ export class FeishuAdapter {
   private async sendGroupConfigCard(
     chatId: string,
     replyToMessageId: string,
-    channelUserId: string,
     error?: string,
   ): Promise<void> {
-    if (!(await this.isGuardian(channelUserId))) {
-      await this.channel.send(
-        chatId,
-        { markdown: "Only the linked guardian can configure this Feishu group." },
-        { replyTo: replyToMessageId },
-      );
-      return;
-    }
-
     const cfg = await this.getChannelConfig(chatId, true);
     await this.channel.send(
       chatId,
@@ -453,7 +453,10 @@ export class FeishuAdapter {
     );
   }
 
-  private async handleGroupConfigAction(evt: CardActionEvent): Promise<void> {
+  private async handleGroupConfigAction(
+    evt: CardActionEvent,
+    by: SettingsActor["kind"],
+  ): Promise<void> {
     const value = evt.action.value;
     if (!isFeishuGroupConfigAction(value)) return;
     if (!this.chatSettings || !this.connectionId) {
@@ -464,15 +467,6 @@ export class FeishuAdapter {
       );
       return;
     }
-    if (!(await this.isGuardian(evt.operator.openId))) {
-      await this.sendGroupConfigStatus(
-        evt.chatId,
-        evt.messageId,
-        "Only the linked guardian can change this group.",
-      );
-      return;
-    }
-
     const op = typeof value.op === "string" ? value.op : "save";
     const patch = this.buildGroupConfigPatch(op, value, evt.raw);
 
@@ -500,7 +494,10 @@ export class FeishuAdapter {
       }
     }
 
-    const next = await this.updateChannelConfig(evt.chatId, patch, evt.operator.name);
+    const next = await this.updateChannelConfig(evt.chatId, patch, {
+      kind: by,
+      id: evt.operator.name ?? "feishu-card",
+    });
     log.info("updated Feishu group configuration", {
       chatId: evt.chatId,
       op,
@@ -530,12 +527,6 @@ export class FeishuAdapter {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-  }
-
-  private async isGuardian(channelUserId: string): Promise<boolean> {
-    if (!this.peopleRepo) return false;
-    const person = await this.peopleRepo.byAccount({ platform: this.platform, id: channelUserId });
-    return person?.bondLevel === "guardian";
   }
 
   /** An empty or missing select leaves routing alone. Reset clears it. */
@@ -589,14 +580,10 @@ export class FeishuAdapter {
     };
   }
 
-  /** The group's settings. `withAgents` adds `storedAgent` and
-   *  `answeringAgent`, which read the link and the loaded agents. */
-  private async getChannelConfig(chatId: string, withAgents = false): Promise<FeishuChannelConfig> {
-    if (!this.chatSettings || !this.connectionId) {
-      return withAgents
-        ? { answeringAgent: answeringAgentOf(this.accountAgent?.(), undefined, "group") }
-        : {};
-    }
+  /** Tells the chat settings which group `chatId` is, by the name Rome has
+   *  seen for it, and answers that description. */
+  private observeChat(chatId: string): ChatDescriptor | undefined {
+    if (!this.connectionId) return undefined;
     const observed = this.observedConversations.get(chatId);
     const descriptor: ChatDescriptor = {
       ref: { connectionId: this.connectionId, chatId: chatId as ChatId },
@@ -605,7 +592,19 @@ export class FeishuAdapter {
       kind: observed?.kind ?? "group",
       displayName: observed?.displayName ?? chatId,
     };
-    this.chatSettings.observe?.(descriptor);
+    this.chatSettings?.observe?.(descriptor);
+    return descriptor;
+  }
+
+  /** The group's settings. `withAgents` adds `storedAgent` and
+   *  `answeringAgent`, which read the link and the loaded agents. */
+  private async getChannelConfig(chatId: string, withAgents = false): Promise<FeishuChannelConfig> {
+    const descriptor = this.observeChat(chatId);
+    if (!this.chatSettings || !descriptor) {
+      return withAgents
+        ? { answeringAgent: answeringAgentOf(this.accountAgent?.(), undefined, "group") }
+        : {};
+    }
     const snapshot = await this.chatSettings.get(descriptor.ref);
     return {
       chatName: descriptor.displayName,
@@ -621,7 +620,7 @@ export class FeishuAdapter {
   private async updateChannelConfig(
     chatId: string,
     patch: Partial<FeishuChannelConfig> | null,
-    updatedBy?: string,
+    actor: SettingsActor,
   ): Promise<FeishuChannelConfig> {
     if (!this.chatSettings || !this.connectionId) return {};
     const current = await this.getChannelConfig(chatId);
@@ -629,7 +628,7 @@ export class FeishuAdapter {
     if (patch === null) {
       const saved = await this.chatSettings.reset({
         ref,
-        actor: { kind: "guardian", id: updatedBy ?? "feishu-card" },
+        actor,
       });
       return {
         mode: saved.effective.enabled ? "allow" : "ignore",
@@ -659,7 +658,7 @@ export class FeishuAdapter {
       ref,
       set,
       clear,
-      actor: { kind: "guardian", id: updatedBy ?? "feishu-card" },
+      actor,
     });
     return this.getChannelConfig(chatId, true).then((saved) => ({ ...current, ...saved }));
   }

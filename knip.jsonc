@@ -18,11 +18,15 @@
     "packages/cdp-client/public/**",
     "packages/web/public/**",
     "packages/web/mock/public/**",
+    "packages/rome-node-web/public/**",
     // Scaffolding copied into a new app's directory by `rome init`. It is a
     // template, so its imports resolve against the generated app's manifest
     // rather than this workspace.
     "packages/app-template/template/**",
     "packages/app-template/workflow/**",
+    // Seeded repos the Concierge compare eval copies into a stack project:
+    // standalone code an agent works on, never imported here.
+    "scripts/concierge-eval/fixtures/**",
     // Test harnesses run by their own shell entry points (up.sh, run.sh), with
     // no package of their own.
     "environments/**",
@@ -31,7 +35,7 @@
 
   // Host tools the runtime shells out to, installed in the container image or
   // on the operator's machine rather than as npm packages.
-  "ignoreBinaries": ["composio", "rg", "lipo", "vale", "gofmt", "flock", "mkfifo"],
+  "ignoreBinaries": ["composio", "rg", "lipo", "vale", "gofmt", "flock", "mkfifo", "swift"],
 
   // Severity decides the exit code: `error` fails the command, while `warn`
   // prints and passes. The export rules are `warn` because a barrel that
@@ -81,12 +85,16 @@
         // The action engine spawns these by resolved path, so no import
         // reaches them. See packages/core/src/apps/actions/engine.ts.
         "src/app-host/worker.ts",
+        "src/webchat/trace-archive-worker.ts",
         "src/app-host/worker-bootstrap.ts",
         // oclif discovers commands by directory, named in package.json.
         "src/apps/cli/commands/**/*.ts",
         "src/bin/*.ts",
         "src/api/routes/__fixtures__/**",
-        "drizzle.*.config.ts"
+        "drizzle.*.config.ts",
+        // The team verifier's runs, which its run.sh names to rstest and node.
+        "src/test/team/*.verify.ts",
+        "src/test/team/merge-report.mjs"
       ]
     },
     "packages/web": {
@@ -98,6 +106,8 @@
       "rstest": false,
       "entry": [
         "src/**/*.test.{ts,tsx}",
+        // Verifier runs that packages/core/src/test/team/run.sh names to rstest.
+        "src/**/*.verify.tsx",
         ".storybook/*.test.{ts,tsx}",
         "src/test/setup.ts",
         "rstest.config.mts",
@@ -132,6 +142,18 @@
       "rstest": false,
       "entry": ["src/**/*.test.{ts,tsx}", "src/test/setup.ts", "rstest.config.mts"]
     },
+    "packages/rome-node-web": {
+      // Same rstest plugin crash as packages/web.
+      "rstest": false,
+      "entry": [
+        "src/main.tsx",
+        "src/**/*.test.{ts,tsx}",
+        "src/test/setup.ts",
+        "rsbuild.config.ts",
+        "rstest.config.mts",
+        "postcss.config.mjs"
+      ]
+    },
     "packages/desktop": {
       "entry": ["src/preload/index.ts", "src/**/*.test.ts", "build/*.mjs", "scripts/*.mjs"],
       // Built by a `pnpm --filter` step in this package's own build script,
@@ -140,6 +162,7 @@
     },
     "packages/lib": { "entry": ["src/**/*.test.ts"] },
     "packages/rome-node-core": {
+      "ignoreDependencies": ["@rome-os/node-core-darwin-arm64"],
       "entry": [
         "src/**/*.test.ts",
         "src/index.ts",
@@ -173,7 +196,7 @@
     },
 
     // An app's manifest, not its imports, decides what the runtime loads. Each
-    // pattern below mirrors a key in `app.yaml` — see rome_apps/CLAUDE.md.
+    // pattern below mirrors a key in `app.yaml` — see rome_apps/AGENTS.md.
     // These are globs over the shape of a manifest, not reads of one, so a
     // directory that matches the shape counts as an entry even when no
     // `app.yaml` lists it: an action dropped from a manifest goes quiet here

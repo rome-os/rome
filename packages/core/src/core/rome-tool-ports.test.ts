@@ -18,13 +18,14 @@ function action(name: string): Action {
   } as unknown as Action;
 }
 
-const ACTIONS = [action("send_message"), action("create_routine"), action("secret")];
+const ACTIONS = [action("system:send_message"), action("system:create_routine"), action("secret")];
 
 const registry: ActionRegistry = {
   register: () => {},
-  get: (name) => ACTIONS.find((a) => a.config.name === (name === "send" ? "send_message" : name)),
+  get: (name) =>
+    ACTIONS.find((a) => a.config.name === (name === "send" ? "system:send_message" : name)),
   has: (name) => ACTIONS.some((a) => a.config.name === name),
-  getCanonicalName: (name) => (name === "send" ? "send_message" : name),
+  getCanonicalName: (name) => (name === "send" ? "system:send_message" : name),
   list: () => ACTIONS.map((a) => a.config.name),
   getForAgent: (names) =>
     names.includes("*") ? ACTIONS : ACTIONS.filter((a) => names.includes(a.config.name)),
@@ -36,7 +37,7 @@ function turn(overrides: Partial<TurnFacts> = {}): TurnFacts {
     continuityKey: "webchat:chat-1",
     sessionId: "session-1",
     isSubagent: false,
-    actions: ["send_message", "create_routine"],
+    actions: ["system:send_message", "system:create_routine"],
     widgets: "card",
     turnId: () => "turn-1",
     live: () => true,
@@ -44,7 +45,6 @@ function turn(overrides: Partial<TurnFacts> = {}): TurnFacts {
     sharedContext: () => undefined,
     pushLevel: () => undefined,
     actor: () => undefined,
-    audience: () => "shared",
     reportedTask: () => undefined,
     inTurn: (fn) => fn(),
     ...overrides,
@@ -63,7 +63,6 @@ function ports(
     actionRegistry: registry,
     actionEngine: engine,
     webchatRepo: { getSession } as never,
-    placeAudience: async (context) => (context?.threadId === "shared-chat" ? "shared" : "private"),
     ...(taskOwner ? { taskOwner } : {}),
     sessionTools,
     ...(deviceKinds ? { deviceKinds } : {}),
@@ -74,16 +73,27 @@ function ports(
 describe("romeToolPorts actions", () => {
   it("lists and permits only what the turn's agent may call, under any of its names", () => {
     const { actions } = ports();
-    expect(actions.list(turn()).map((a) => a.name)).toEqual(["send_message", "create_routine"]);
+    expect(actions.list(turn()).map((a) => a.name)).toEqual([
+      "system:send_message",
+      "system:create_routine",
+    ]);
     expect(actions.permits(turn(), "send")).toBe(true);
     expect(actions.permits(turn(), "secret")).toBe(false);
   });
 
+  it("finds an action the turn's agent may call under any of its names, and no other", () => {
+    const { actions } = ports();
+    expect(actions.find(turn(), "send")?.name).toBe("system:send_message");
+    expect(actions.find(turn(), "system:send_message")?.name).toBe("system:send_message");
+    expect(actions.find(turn(), "secret")).toBeUndefined();
+    expect(actions.find(turn(), "missing")).toBeUndefined();
+  });
+
   it("runs a permitted action attributed to the turn, and refuses any other", async () => {
     const { actions, run } = ports();
-    await actions.run(turn(), "send_message", { text: "hi" });
+    await actions.run(turn(), "system:send_message", { text: "hi" });
     expect(run).toHaveBeenCalledWith(
-      "send_message",
+      "system:send_message",
       { text: "hi" },
       expect.objectContaining({
         initiator: "agent:core:main",
@@ -110,10 +120,10 @@ describe("romeToolPorts actions run as the turn's actor", () => {
     });
     // The model's callback lands in the guardian's scope, for the visitor's turn.
     await runWithSessionActor(guardian, () =>
-      actions.run(turn({ actor: () => visitor }), "send_message", { text: "hi" }),
+      actions.run(turn({ actor: () => visitor }), "system:send_message", { text: "hi" }),
     );
     expect(run).toHaveBeenCalledWith(
-      "send_message",
+      "system:send_message",
       { text: "hi" },
       expect.objectContaining({ actor: visitor }),
     );
@@ -127,7 +137,9 @@ describe("romeToolPorts actions run as the turn's actor", () => {
       ambient.push(await currentSessionActor());
       return { status: "ok" as const, data: { routineId: "r1" } };
     });
-    await runWithSessionActor(visitor, () => actions.run(turn(), "send_message", { text: "hi" }));
+    await runWithSessionActor(visitor, () =>
+      actions.run(turn(), "system:send_message", { text: "hi" }),
+    );
     expect((run.mock.calls[0] as unknown[])[2]).not.toHaveProperty("actor");
     expect(ambient).toEqual([undefined]);
   });
@@ -143,7 +155,7 @@ describe("romeToolPorts actions run as the turn's actor", () => {
       }),
     );
     expect(run).toHaveBeenCalledWith(
-      "create_routine",
+      "system:create_routine",
       expect.anything(),
       expect.objectContaining({ actor: visitor }),
     );
@@ -161,41 +173,55 @@ describe("romeToolPorts defer", () => {
     });
     expect(getSession).toHaveBeenCalledWith("chat-1");
     expect(run).toHaveBeenCalledWith(
-      "create_routine",
+      "system:create_routine",
       expect.anything(),
       expect.objectContaining({ sessionId: "session-1", turnId: "turn-1" }),
     );
   });
 });
 
-describe("romeToolPorts defer for a task", () => {
-  const wake = (taskId: string) => ({
+describe("romeToolPorts defer for a task chat", () => {
+  const wake = (chatId: string) => ({
     kind: "time" as const,
     name: "check CI",
     note: "Check the run.",
     fireAtMs: Date.now() + 60_000,
-    taskId,
+    chatId,
   });
 
   it("schedules a check for a task of the chat's own owner", async () => {
     const { defer, run } = ports(undefined, async (id) => (id === "mine" ? "guardian" : null));
     await defer.schedule(turn(), wake("mine"));
-    expect(run).toHaveBeenCalledWith("create_routine", expect.anything(), expect.anything());
+    expect(run).toHaveBeenCalledWith("system:create_routine", expect.anything(), expect.anything());
   });
 
   it("refuses a task that is not there, or is another owner's, and schedules nothing", async () => {
     const { defer, run } = ports(undefined, async (id) =>
       id === "theirs" ? "visitor:acct-ann" : null,
     );
-    for (const taskId of ["nope", "theirs"]) {
-      await expect(defer.schedule(turn(), wake(taskId))).rejects.toThrow(`No task ${taskId}`);
+    for (const chatId of ["nope", "theirs"]) {
+      await expect(defer.schedule(turn(), wake(chatId))).rejects.toThrow(`No task chat ${chatId}`);
     }
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("schedules a check from a chat on a connection for any member's task there", async () => {
+    const { defer, run } = ports(undefined, async (id) =>
+      id === "theirs" ? "visitor:acct-ann" : null,
+    );
+    const there = turn({
+      agentName: "core:concierge",
+      continuityKey: "discord_app:900",
+      threadContext: () => ({ channel: "discord_app", threadId: "900" }),
+    });
+    await defer.schedule(there, wake("theirs"));
+    expect(run).toHaveBeenCalledWith("system:create_routine", expect.anything(), expect.anything());
+    await expect(defer.schedule(there, wake("nope"))).rejects.toThrow("No task chat nope");
   });
 });
 
 describe("romeToolPorts sessionTools", () => {
-  it("serves no connect_account where the session's own tools show a connect card", async () => {
+  it("serves no connect_service where the session's own tools show a connect card", async () => {
     const connectCard = {
       name: "connect_card",
       description: "",
@@ -224,7 +250,7 @@ describe("romeToolPorts sessionTools", () => {
     expect(tools.filter((tool) => tool.name === "show_card")).toEqual([ownCard]);
   });
 
-  it("serves connect_account for device kinds alone beside the session's own connect card", async () => {
+  it("serves connect_service for device kinds alone beside the session's own connect card", async () => {
     const connectCard = {
       name: "connect_card",
       description: "",
@@ -240,18 +266,18 @@ describe("romeToolPorts sessionTools", () => {
     expect(tools.map((tool) => tool.name)).toEqual([
       "connect_card",
       "propose_routine",
-      "connect_account",
+      "connect_service",
       "share_location",
       "show_card",
     ]);
-    const connect = tools.find((tool) => tool.name === "connect_account")!;
+    const connect = tools.find((tool) => tool.name === "connect_service")!;
     const schema = connect.inputSchema as { properties: { kind: { enum: string[] } } };
     expect(schema.properties.kind.enum).toEqual(["apple_health"]);
     const refused = await connect.handler({ kind: "github" });
     expect(refused.isError).toBe(true);
   });
 
-  it("serves the tools Rome adds, then propose_routine and connect_account, to a turn with a speaker", async () => {
+  it("serves the tools Rome adds, then propose_routine and connect_service, to a turn with a speaker", async () => {
     const extra = {
       name: "extra",
       description: "",
@@ -263,7 +289,7 @@ describe("romeToolPorts sessionTools", () => {
     expect(tools.map((tool) => tool.name)).toEqual([
       "extra",
       "propose_routine",
-      "connect_account",
+      "connect_service",
       "share_location",
       "show_card",
     ]);
@@ -276,56 +302,26 @@ describe("romeToolPorts sessionTools", () => {
     );
   });
 
-  it("serves only propose_routine, connect_account, share_location and show_card to a turn with no speaker", async () => {
+  it("serves only propose_routine, connect_service, share_location and show_card to a turn with no speaker", async () => {
     const { sessionTools, provided } = ports();
     const tools = await sessionTools.forTurn(turn(), false);
     expect(tools.map((tool) => tool.name)).toEqual([
       "propose_routine",
-      "connect_account",
+      "connect_service",
       "share_location",
       "show_card",
     ]);
     expect(provided).not.toHaveBeenCalled();
   });
 
-  it("serves only connect_account, share_location and show_card, each refusing, where cards draw as plain text", async () => {
+  it("serves only connect_service, share_location and show_card, each refusing, where cards draw as plain text", async () => {
     const { sessionTools } = ports();
     const tools = await sessionTools.forTurn(turn({ widgets: "plain_text" }), true);
     expect(tools.map((tool) => tool.name)).toEqual([
-      "connect_account",
+      "connect_service",
       "share_location",
       "show_card",
     ]);
-  });
-});
-
-describe("romeToolPorts actions carry the turn's audience", () => {
-  const audienceOfRun = (run: ReturnType<typeof ports>["run"]) =>
-    (run.mock.calls.at(-1) as unknown as [string, unknown, { audience?: string }])[2].audience;
-
-  it("hands a private turn in a private chat on as private", async () => {
-    const { actions, run } = ports();
-    await actions.run(turn({ audience: () => "private" }), "send_message", {});
-    expect(audienceOfRun(run)).toBe("private");
-  });
-
-  it("reads the chat again on each call, so a chat that became shared narrows the turn", async () => {
-    const { actions, run } = ports();
-    await actions.run(
-      turn({
-        audience: () => "private",
-        threadContext: () => ({ channel: "webchat", threadId: "shared-chat" }),
-      }),
-      "send_message",
-      {},
-    );
-    expect(audienceOfRun(run)).toBe("shared");
-  });
-
-  it("never widens a shared turn", async () => {
-    const { actions, run } = ports();
-    await actions.run(turn({ audience: () => "shared" }), "send_message", {});
-    expect(audienceOfRun(run)).toBe("shared");
   });
 });
 
@@ -365,34 +361,12 @@ describe("task input actor through the session tool port", () => {
         agentName: "core:concierge",
         actor: () => guardian,
         threadContext: () => thread,
-        audience: () => "private",
         ...overrides,
       }),
       true,
     );
     return { ...built, context };
   }
-
-  for (const audience of ["private", "shared"] as const) {
-    it(`captures the ${audience} source audience in the host handoff`, async () => {
-      const { context } = await provided({
-        audience: () => audience,
-        actor: () => (audience === "shared" ? visitor : guardian),
-      });
-      await context.captureTaskInput!()("target", body, async () => {
-        expect(claimTaskInputActor("target", body, speaker)?.source.audience).toBe(audience);
-      });
-    });
-  }
-
-  it("revokes a handoff when the live audience changes", async () => {
-    let audience: "private" | "shared" = "private";
-    const { context } = await provided({ audience: () => audience });
-    await context.captureTaskInput!()("target", body, async () => {
-      audience = "shared";
-      expect(() => claimTaskInputActor("target", body, speaker)).toThrow();
-    });
-  });
 
   it("carries the visitor turn, not the unrelated ambient guardian, into the task action", async () => {
     const built = await provided({ actor: () => visitor });
@@ -410,12 +384,12 @@ describe("task input actor through the session tool port", () => {
         const claim = claimTaskInputActor("target", body, speaker)!;
         const actor = await taskInputActor(claim, repo as never, async () => "source");
         await admitTaskInput(claim, () =>
-          built.actions.run(turn({ actor: () => actor }), "send_message", {}),
+          built.actions.run(turn({ actor: () => actor }), "system:send_message", {}),
         );
       }),
     );
     expect(built.run).toHaveBeenCalledWith(
-      "send_message",
+      "system:send_message",
       {},
       expect.objectContaining({ actor: visitor }),
     );
@@ -426,7 +400,6 @@ describe("task input actor through the session tool port", () => {
 
   for (const [name, overrides] of [
     ["unknown actor", { actor: () => undefined }],
-    ["shared guardian audience", { audience: () => "shared" as const }],
     ["anonymous actor", { actor: () => ({ kind: "anonymous" as const }) }],
     ["group", { threadContext: () => ({ ...thread, threadType: "group" as const }) }],
     ["missing privacy", { threadContext: () => ({ channel: "webchat", threadId: "source" }) }],
@@ -482,7 +455,6 @@ it("snapshots the source identity rather than following mutation of its objects"
       agentName: "core:concierge",
       actor: () => actor,
       threadContext: () => thread,
-      audience: () => "private",
     }),
     true,
   );
@@ -523,7 +495,6 @@ describe("task input source capture precedes asynchronous setup", () => {
           agentName: "core:concierge",
           actor: () => actor,
           turnId: () => turnId,
-          audience: () => "private",
           threadContext: () => ({ channel: "webchat", threadId: "source", threadType: "private" }),
         }),
         true,
@@ -573,9 +544,9 @@ describe("task input source capture precedes asynchronous setup", () => {
     await expect(sender("target", { text: "stopped" }, send)).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
     expect(() => context.captureTaskInput!()).toThrow("not live");
-    await built.actions.run(facts, "send_message", {});
+    await built.actions.run(facts, "system:send_message", {});
     expect(built.run).toHaveBeenCalledWith(
-      "send_message",
+      "system:send_message",
       {},
       expect.objectContaining({ actor: visitor }),
     );
@@ -594,7 +565,6 @@ describe("task input source capture precedes asynchronous setup", () => {
         agentName: "core:concierge",
         actor: () => ({ kind: "guardian", userId: "synthetic-seat" }),
         live: undefined,
-        audience: () => "private",
         threadContext: () => ({ channel: "webchat", threadId: "source", threadType: "private" }),
       }),
       true,

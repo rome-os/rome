@@ -51,12 +51,43 @@ const NamespacedArtifactEntrySchema = z.union([
     .strict(),
 ]);
 
+/** The window sizes a share target may ask for, in points. */
+export const SHARE_PANEL_LIMITS = {
+  width: { min: 280, max: 720 },
+  height: { min: 200, max: 900 },
+} as const;
+
 const WebDeclarationSchema = z
   .object({
     manifest: z.string().min(1),
     displayName: z.string().min(1).optional(),
     navLabel: z.string().min(1).optional(),
     entry: z.string().min(1).optional(),
+    shareTarget: z
+      .object({
+        path: z
+          .string()
+          // Plain segments only: a dot segment, even percent-encoded, would
+          // resolve the target out of the app's own route.
+          .regex(/^(\/[A-Za-z0-9_-]+)*\/?$/, "must be an app route of plain /segments")
+          .optional(),
+        // The window size the page is designed for, in points, where a surface
+        // shows it in a window of its own (the Mac app's floating panel).
+        width: z
+          .number()
+          .int()
+          .min(SHARE_PANEL_LIMITS.width.min)
+          .max(SHARE_PANEL_LIMITS.width.max)
+          .optional(),
+        height: z
+          .number()
+          .int()
+          .min(SHARE_PANEL_LIMITS.height.min)
+          .max(SHARE_PANEL_LIMITS.height.max)
+          .optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -101,7 +132,7 @@ const RemixDeclarationSchema = z
 // An event type family the app can deliver on the bus, and the action core
 // calls to make sure it does. `events` is the event-name glob (one `*`), and
 // `types` fill that `*` so the catalog can list them before the first
-// emission. Read by `defer` and `search_event_catalog`.
+// emission. Read by `defer` and `system:search_event_catalog`.
 const EventSourceDeclarationSchema = z
   .object({
     events: z.string().min(1),

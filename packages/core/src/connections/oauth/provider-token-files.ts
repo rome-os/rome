@@ -3,7 +3,6 @@ import { dirname } from "node:path";
 import type {
   OAuthProviderGrantProfile,
   ShopifyGrantProfile,
-  SlackGrantProfile,
 } from "../integrations/oauth-providers.js";
 import type { SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
@@ -17,15 +16,15 @@ const log = createLogger("provider-token-files");
  * Some provider credentials must be shared with a consumer that can't read
  * core's grant ledger — either an out-of-process tool (the in-container shell
  * `gh`/`git` wrappers) or a sandboxed app (the `connector` reading them for
- * `connector_proxy`). The sanctioned channel for that is a file on the shared
+ * `connector:connector_proxy`). The sanctioned channel for that is a file on the shared
  * `/run/rome` tmpfs, and its contents are a pure function of grant state: the
  * connection registry's custody hook drives `syncProviderTokenFile` /
  * `clearProviderTokenFile` off grant transitions, so the atomic-write discipline
  * and the on-disk shape both live in exactly one place.
  *
  * The write is driven by the grant's own shape: the secret `material`
- * (`SecretRecord`) plus the non-secret service-owned profile — the Slack
- * file needs `SlackGrantProfile.teamId`, which is profile, not material.
+ * (`SecretRecord`) plus the non-secret service-owned profile — the Shopify
+ * file needs the store's domain, which is profile, not material.
  */
 
 const DEFAULT_TOKEN_DIR = "/run/rome";
@@ -53,9 +52,6 @@ export function getProviderTokenFilePath(provider: OAuthProvider): string {
  *
  * On-disk shape per provider:
  * - `github`: a single bare access-token line (`material.accessToken`).
- * - `slack`: a JSON object `{ botToken, userToken, teamId }` — the bot/user
- *   tokens are secret (`material.botToken` / `material.userToken`); `teamId` is
- *   workspace identity and rides in `profile.teamId`.
  * - `shopify`: a JSON object `{ accessToken, shop }` — the hourly access token
  *   (`material.accessToken`, rewritten on each refresh) and the store's
  *   `.myshopify.com` domain, the Admin API host (`profile.login`). No file
@@ -71,13 +67,6 @@ function serializeProviderTokenFile(
     case "github": {
       const accessToken = material.accessToken?.trim();
       return accessToken ? `${accessToken}\n` : null;
-    }
-    case "slack": {
-      const botToken = material.botToken?.trim();
-      if (!botToken) return null;
-      const userToken = material.userToken ?? null;
-      const teamId = (profile as SlackGrantProfile).teamId ?? null;
-      return `${JSON.stringify({ botToken, userToken, teamId })}\n`;
     }
     case "shopify": {
       const accessToken = material.accessToken?.trim();
@@ -144,7 +133,7 @@ export async function clearProviderTokenFile(provider: OAuthProvider): Promise<v
 
 /**
  * Read the GitHub access token from its on-disk token file — the custody
- * artifact the out-of-process consumers (shell `gh`/`git`, `connector_proxy`)
+ * artifact the out-of-process consumers (shell `gh`/`git`, `connector:connector_proxy`)
  * also read. The file is a bare access-token line, returned trimmed.
  *
  * An absent file (ENOENT) → `null`: the grant is not connected, degraded, or

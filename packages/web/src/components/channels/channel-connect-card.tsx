@@ -1,25 +1,30 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { User } from "lucide-react";
+import { ArrowUpRight, User } from "lucide-react";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { ConnectionSlotCard } from "@/components/connection-slot-card";
+import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-slot-card";
+import { warnIfAccessKept } from "@/components/connections/access-kept-warning";
 import {
   SetupRenderer,
   StandardSetupRenderer,
   type SetupRenderProps,
 } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
-import type { ConnectionSlot } from "@/lib/connection-cards";
+import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { revokeConnectionGrant } from "@/lib/connections-api";
+import {
+  DiscordServersSection,
+  openDiscordPage,
+  reserveDiscordTab,
+} from "@/components/connections/discord-servers-section";
 
 // Every Talk channel connects through the setup: the card
 // is a thin frame around `useSetup` (drives `/api/connections/:id/grants/:name/
 // setup` + `/api/setups/:cid/input`) and the standard `SetupRenderer`. What used
 // to be seven near-identical per-service cards (telegram bot / telegram user /
-// whatsapp / discord / wechat / feishu / email) is a single component driven by
+// whatsapp / discord / feishu / email) is a single component driven by
 // the {@link ChannelConnectConfig} table below — the only things a channel
 // varies are its grant name, a couple of copy keys, and (for Feishu) a
 // genuinely custom QR-image setup renderer. That is the custom component; the
@@ -32,16 +37,21 @@ import { revokeConnectionGrant } from "@/lib/connections-api";
  * encodes and hands everything else to the standard renderer.
  */
 function FeishuPresenting(props: SetupRenderProps) {
+  const { t } = useTranslation("settings");
   const { state } = props;
   if (state.status !== "presenting") return <StandardSetupRenderer {...props} />;
   const qr = state.view.links?.find((link) => link.url.startsWith("data:image/"));
   if (!qr) return <StandardSetupRenderer {...props} />;
   const view = { ...state.view, links: state.view.links?.filter((link) => link !== qr) };
+  const qrAlt =
+    state.view.id && qr.id
+      ? t(`connections.setup.views.${state.view.id}.links.${qr.id}`, { defaultValue: qr.label })
+      : qr.label;
   return (
     <div className="flex flex-col gap-3 sm:flex-row">
       <img
         src={qr.url}
-        alt={qr.label}
+        alt={qrAlt}
         className="size-40 rounded-4 border border-border bg-white p-2"
       />
       <div className="min-w-0 flex-1">
@@ -64,20 +74,32 @@ export interface ChannelConnectConfig {
    *  it differs from the setup service — the telegram personal account presents
    *  under the telegram card. Defaults to `service`. */
   copyService?: string;
-  /** i18n key for the success note shown under the connected header (the
-   *  "linked as guardian" line). Omitted for services with no such note. */
-  guardianLinkedKey?: string;
   /** Custom renderer for the `presenting` setup state — Feishu's QR image. */
   renderPresenting?: ComponentType<SetupRenderProps>;
-  /** Header icon override; defaults to the service brand badge. */
+  /** Setup header icon override; defaults to the service brand badge. */
   icon?: ReactNode;
   /** Copy key for the connected title when the slot has no folded identity. */
   identityFallbackKey?: string;
   /** Disconnect-failed fallback copy key; defaults to
    *  `channels.disconnectFailedFallback`. */
   disconnectFailedKey?: string;
-  /** Whether this service exposes the shared chat settings surface. */
-  conversationSettings?: boolean;
+  /** What the card shows under a working connection, such as the servers
+   *  Rome's Discord bot was added to. */
+  connectedSection?: ComponentType<{ onDisconnect: () => void; disconnecting: boolean }>;
+  /** The one line an unconnected card shows in place of its bullets, for a
+   *  card with a `connectedSection`, which shows no bullets either. */
+  blurbKey?: string;
+  /** Copy key of the connect button; defaults to `common.connect`. */
+  connectLabelKey?: string;
+  /** A page to open once connecting is done, such as Discord's page that adds
+   *  Rome's bot to a server: one click connects and opens it. `reserve` runs
+   *  in the click (a tab, or null where the shell opens pages itself), `open`
+   *  after the connect; `failedKey` words an `open` that failed. */
+  pageAfterConnect?: {
+    reserve: () => Window | null;
+    open: (tab: Window | null) => Promise<void>;
+    failedKey: string;
+  };
 }
 
 /** The personal-account glyph — a muted user circle instead of the brand badge,
@@ -117,35 +139,32 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   discord: {
     service: "discord",
     defaultGrant: "bot",
-    conversationSettings: true,
-  },
-  wechat: {
-    service: "wechat",
-    defaultGrant: "account",
-    guardianLinkedKey: "channels.wechat.guardianLinked",
-    conversationSettings: true,
-  },
-  wechat_user: {
-    service: "wechat_user",
-    copyService: "wechat",
-    defaultGrant: "session",
-    icon: <PersonalAccountIcon />,
-    identityFallbackKey: "channels.wechatUser.fallbackName",
-    disconnectFailedKey: "channels.wechatUser.disconnectFailedFallback",
   },
   feishu: {
     service: "feishu",
     defaultGrant: "app",
     renderPresenting: FeishuPresenting,
-    conversationSettings: true,
   },
   email: {
     service: "email",
     defaultGrant: "inbox",
   },
-  slack_bot: {
-    service: "slack_bot",
+  slack_app: {
+    service: "slack_app",
     defaultGrant: "bot",
+  },
+  discord_app: {
+    service: "discord_app",
+    defaultGrant: "bot",
+    identityFallbackKey: "common:appName",
+    connectedSection: DiscordServersSection,
+    blurbKey: "channels.discordApp.blurb",
+    connectLabelKey: "channels.discordApp.link",
+    pageAfterConnect: {
+      reserve: reserveDiscordTab,
+      open: openDiscordPage,
+      failedKey: "channels.discordApp.addFailed",
+    },
   },
   agents: {
     service: "agents",
@@ -197,6 +216,15 @@ export function ChannelConnectCard({
   const confirmsDisconnect = Boolean(slot.link);
   const [error, setError] = useState<string | null>(null);
 
+  // A connect started from a click that also opens a page: whether the page is
+  // wanted, and the tab reserved for it in the click (null where the shell
+  // opens pages itself).
+  const page = useRef<{ tab: Window | null } | null>(null);
+  const begin = (again = false) => {
+    page.current = config.pageAfterConnect ? { tab: config.pageAfterConnect.reserve() } : null;
+    setup.start(again);
+  };
+
   // The setup addresses the connection by id, or by the bare service name when
   // the guardian has never connected or is adding another account (the
   // terminal grant mints the row).
@@ -209,10 +237,29 @@ export function ChannelConnectCard({
     // A caller that opens the account it connected refetches as it does, so
     // the refresh does not first drop a card whose route the connect moved.
     onDone: (connectionId) => {
+      const wanted = page.current;
+      page.current = null;
+      if (wanted && config.pageAfterConnect) {
+        const { failedKey } = config.pageAfterConnect;
+        config.pageAfterConnect
+          .open(wanted.tab)
+          .catch((cause: unknown) =>
+            setError((cause instanceof Error && cause.message) || t(failedKey)),
+          );
+      }
       if (onConnected) onConnected(connectionId);
       else void onRefresh();
     },
   });
+
+  // A connect that failed or was cancelled opens no page.
+  const setupEnded = setup.state?.status === "failed" || setup.state?.status === "cancelled";
+  useEffect(() => {
+    if ((setup.error || setupEnded) && page.current) {
+      page.current.tab?.close();
+      page.current = null;
+    }
+  }, [setup.error, setupEnded]);
 
   // A finished Reconnect is dropped once the account reads healthy, so a later
   // fault offers Reconnect again instead of the old finished view.
@@ -221,6 +268,10 @@ export function ChannelConnectCard({
   useEffect(() => {
     if (slot.state === "working" && setupStatus === "done") reset();
   }, [slot.state, setupStatus, reset]);
+
+  // A cancelled setup returns the card straight to Connect / Reconnect, matching
+  // OAuthConnectionSection instead of parking on a dead "Cancelled + Try again" view.
+  const activeSetup = setup.state && setup.state.status !== "cancelled" ? setup.state : null;
 
   async function handleDisconnect() {
     if (!slot.connectionId || !slot.grant) return;
@@ -234,6 +285,8 @@ export function ChannelConnectCard({
     } else {
       // Drop any stale terminal setup state so the unconnected card offers a
       // fresh Connect instead of the previous "done" view (no page reload).
+      // Warned first, so a refresh that fails still shows it.
+      warnIfAccessKept(result);
       setup.reset();
       await onRefresh();
     }
@@ -251,8 +304,8 @@ export function ChannelConnectCard({
     </Button>
   ) : undefined;
   const disconnectAction =
-    broken && !setup.state ? (
-      <div className="flex items-center gap-2">
+    broken && !activeSetup ? (
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button size="sm" onClick={() => setup.start(true)} disabled={setup.busy}>
           {setup.busy ? t("common.connecting") : t("channels.reconnect")}
         </Button>
@@ -262,18 +315,24 @@ export function ChannelConnectCard({
       disconnectButton
     );
 
-  const configureAction =
-    connected && slot.connectionId && config.conversationSettings ? (
-      <Button variant="outline" size="sm" asChild>
-        <Link to={`/settings/channels?connectionId=${encodeURIComponent(slot.connectionId)}`}>
-          {t("channels.conversationSettings.configure")}
-        </Link>
-      </Button>
-    ) : null;
-
   const identityTitle = connected
     ? (slot.identity ?? (config.identityFallbackKey ? t(config.identityFallbackKey) : null))
     : null;
+
+  // The connected view supplies its own Disconnect action.
+  const ownView = Boolean(config.connectedSection) && connected && !broken;
+
+  const setupRenderer = activeSetup ? (
+    <SetupRenderer
+      state={activeSetup}
+      busy={setup.busy}
+      error={setup.error}
+      onSubmit={setup.submit}
+      onCancel={setup.cancel}
+      onRetry={() => begin(true)}
+      renderPresenting={config.renderPresenting}
+    />
+  ) : null;
 
   return (
     <ConnectionSlotCard
@@ -283,24 +342,17 @@ export function ChannelConnectCard({
       role={role}
       icon={config.icon ?? <ConnectionBrandBadge connection={config.service} />}
       identityTitle={identityTitle}
-      action={
-        configureAction ? (
-          <div className="flex items-center gap-2">
-            {configureAction}
-            {disconnectAction}
-          </div>
-        ) : (
-          disconnectAction
-        )
-      }
+      connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
+      action={ownView ? undefined : disconnectAction}
+      plain={Boolean(config.connectedSection)}
     >
       {error && <p className="text-aux text-destructive-fg">{error}</p>}
       <RomeConfirmDialog
         open={confirming}
         destructive
         title={
-          identityTitle
-            ? t("channels.disconnectConfirmTitle", { name: identityTitle })
+          slot.identity
+            ? t("channels.disconnectConfirmTitle", { name: slot.identity })
             : t("channels.disconnectConfirmTitleUnnamed")
         }
         description={t("channels.disconnectConfirmBody")}
@@ -313,35 +365,45 @@ export function ChannelConnectCard({
         }}
       />
 
-      {broken && setup.error && !setup.state ? (
+      {broken && setup.error && !activeSetup ? (
         <p className="text-aux text-destructive-fg">{setup.error}</p>
       ) : null}
-      {connected && !(broken && setup.state) ? (
-        config.guardianLinkedKey ? (
-          <div>
-            <p className="text-aux text-success-fg">{t(config.guardianLinkedKey)}</p>
-          </div>
+      {connected && !(broken && activeSetup) ? (
+        config.connectedSection && !broken ? (
+          <config.connectedSection
+            onDisconnect={() =>
+              confirmsDisconnect ? setConfirming(true) : void handleDisconnect()
+            }
+            disconnecting={disconnecting}
+          />
         ) : null
-      ) : setup.state ? (
-        <SetupRenderer
-          state={setup.state}
-          busy={setup.busy}
-          error={setup.error}
-          onSubmit={setup.submit}
-          onCancel={setup.cancel}
-          onRetry={() => setup.start(true)}
-          renderPresenting={config.renderPresenting}
-        />
+      ) : setupRenderer ? (
+        <SlotCeremonyFrame>{setupRenderer}</SlotCeremonyFrame>
       ) : (
-        <div className="space-y-3">
+        <div
+          className={
+            config.blurbKey
+              ? "flex flex-wrap items-center gap-4 rounded-12 border border-border bg-surface p-4"
+              : "space-y-3"
+          }
+        >
+          {config.blurbKey && (
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-ui font-medium text-foreground">{t(config.blurbKey)}</p>
+              <p className="text-aux text-muted-foreground">{t(`${config.blurbKey}Detail`)}</p>
+            </div>
+          )}
           {setup.error && <p className="text-aux text-destructive-fg">{setup.error}</p>}
           <Button
             variant={role === "secondary" ? "outline" : "default"}
             size={role === "secondary" ? "sm" : "md"}
-            onClick={() => setup.start()}
+            onClick={() => begin()}
             disabled={setup.busy}
           >
-            {setup.busy ? t("common.connecting") : t("common.connect")}
+            {setup.busy ? t("common.connecting") : t(config.connectLabelKey ?? "common.connect")}
+            {config.pageAfterConnect && !setup.busy && (
+              <ArrowUpRight data-icon="inline-end" aria-hidden />
+            )}
           </Button>
         </div>
       )}

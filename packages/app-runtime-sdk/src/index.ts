@@ -4,11 +4,13 @@ import type { JSONSchema } from "zod/v4/core";
 import type { ChatSettingsControl } from "./chat-settings.js";
 import type { ChatReads, MessageRef, Place } from "./chats.js";
 import type { WidgetUi } from "./widget-ui.js";
+import type { GuardianProfileRepository, SaidSender } from "./deprecated-people.js";
 
 export { z };
 export type { JSONSchema };
 export * from "./chat-settings.js";
 export * from "./widget-ui.js";
+export * from "./deprecated-people.js";
 
 // Browser-safe package entry point. Node-only CDP helpers live under the `/browser` subpath.
 
@@ -252,6 +254,27 @@ export type PreviewPayload =
       name: string;
       names?: string[];
       ttlMinutes: number;
+      reason: string;
+      title: string;
+      summary: string;
+    }
+  | {
+      /** Request to grant an installed App access to operations on a Rome-managed
+       * connection. `title` and `summary` provide the plain-text fallback. */
+      kind: "connection_access";
+      appId: string;
+      appName: string;
+      connectionId: string;
+      connectionKind: string;
+      connectionLabel: string;
+      identity: string;
+      grantEpoch?: string;
+      preset: "read" | "read_and_write" | "custom";
+      operations: {
+        name: string;
+        sideEffect: "read-only" | "write";
+        summary?: string;
+      }[];
       reason: string;
       title: string;
       summary: string;
@@ -1240,11 +1263,7 @@ export interface ThreadContext {
     platform: string | null;
     path: string;
   };
-  /**
-   * Bond level of the message sender, when known. Lets turn-level logic tell the
-   * guardian apart from other trusted senders (inner-circle, acquaintance) who
-   * reach the same `<channel>:<thread>` trusted path.
-   */
+  /** @deprecated People was removed, so the host leaves this unset; nothing replaces it. */
   senderBondLevel?: string;
 }
 
@@ -1266,6 +1285,10 @@ export interface RunParams {
   platformMessageId?: string;
   /** Platform message referenced by the current ordinary reply. */
   replyTo?: MessageReplyReference;
+  /** The platform thread the triggering message was said in, as
+   *  {@link ChannelMessage.inThread} names it. A conversation's session reads
+   *  the thread's earlier messages the first time one of its turns is in it. */
+  inThread?: ChatId;
   /**
    * Ask the host to deliver the reply into `threadContext`'s conversation as
    * it is written, answering `platformMessageId`. The host does so only when
@@ -1276,7 +1299,7 @@ export interface RunParams {
    * A streamed reply is the turn's answer in the conversation's history. The
    * host records it there in place of the run's transcript. A reply reported
    * `failed` recorded nothing, so the caller sends the reply and records it,
-   * as `send_message` does.
+   * as `system:send_message` does.
    *
    * @deprecated The host no longer streams replies to external platforms and
    * ignores this. The caller always sends the reply.
@@ -1347,9 +1370,9 @@ export interface AgentRunnerInterface {
   runForked?(params: ForkRunParams): AsyncIterable<AgentEvent>;
   /**
    * Returns true when the agent with the given name is loaded in the catalog
-   * and can be invoked via `run`. Used by callers (e.g. the inbox message
-   * handler) to fall back gracefully when a channel is configured to route to
-   * an agent that has been uninstalled. Optional for backwards compatibility;
+   * and can be invoked via `run`. Lets callers fall back gracefully when a
+   * channel is configured to route to an agent that has been uninstalled.
+   * Optional for backwards compatibility;
    * implementations that don't provide it are treated as always-true by
    * callers. May be async — the worker-side runner resolves the catalog over
    * RPC, so callers must `await` the result.
@@ -1359,9 +1382,8 @@ export interface AgentRunnerInterface {
    * Returns true when the named agent is allowed to call the named action —
    * i.e. the action resolves through the agent's allow-list, a public-action
    * wildcard, or a global grant. This is the same resolution the agent session
-   * uses to gate tool calls. Lets callers (e.g. the inbox message handler)
-   * tailor guidance to what the routed agent can actually do, instead of assuming.
-   * Optional for backwards compatibility; implementations that don't provide
+   * uses to gate tool calls. Lets callers tailor guidance to what the routed
+   * agent can actually do, instead of assuming. Optional for backwards compatibility; implementations that don't provide
    * it are treated as "cannot" by callers. May be async — the worker-side
    * runner resolves the catalog over RPC, so callers must `await` the result.
    */
@@ -1718,12 +1740,11 @@ export interface RoutineDraftSpec {
 /**
  * Optional per-message routing overrides resolved by the channel adapter from
  * its channel-level configuration. When present, the downstream message handler
- * uses these to override the default trusted-path target agent. Untrusted
- * messages still go through sentinel regardless.
+ * uses these to override the default target agent.
  */
 export interface MessageRouting {
   /**
-   * Name of the agent to route this message to on the trusted path. Falls back
+   * Name of the agent to route this message to. Falls back
    * to the default ("main") when undefined or when the named agent is not
    * present in the catalog.
    */
@@ -1775,6 +1796,9 @@ export interface ChatDescriptor {
   displayName: string;
   parent?: ChatRef;
   containerName?: string;
+  /** True for a thread the platform has archived: it is still read by its
+   *  id, and a message said in it may bring it back. Absent otherwise. */
+  archived?: boolean;
 }
 
 /**
@@ -1816,7 +1840,26 @@ export interface ChannelMessage {
    *  Absent in a chat that keeps none. */
   chatThread?: string;
   addressing?: MessageAddressing;
+  /** Another bot sent it, as the connection tells. A webhook linked to a
+   *  person speaks for that person, so it is not a bot. Absent where the
+   *  connection does not tell. */
+  fromBot?: boolean;
+  /** It mentions someone, none of them is Rome's account, and it does not
+   *  address Rome's account by a reply or in Rome's own thread either.
+   *  Absent where the connection does not tell. */
+  mentionsOthers?: boolean;
   raw?: unknown;
+  /** The platform thread opened from this message, by the platform's own id
+   *  for it, which a read takes as `chatId` to read the thread. Set by an
+   *  account read live from its platform, such as Discord, where the message
+   *  opened a thread or says that one was opened. */
+  openedThread?: ChatId;
+  /** The platform thread this message was said in, by the id a read takes as
+   *  `chatId` to read the thread's earlier messages. Set by a channel whose
+   *  chat holds its threads, such as Slack's, where `chatId` names the
+   *  conversation and a thread is read apart from it. Absent where the
+   *  message is in no thread, or `chatId` already names the thread. */
+  inThread?: ChatId;
   /** Where this message sits in a channel read, as an opaque token. Set on
    *  what {@link ChannelsService.query} answers: pass it as
    *  {@link ChannelMessageQuery.after} to read the messages older than it. */
@@ -1829,18 +1872,31 @@ export interface ChannelMessage {
 
 /** What {@link ChannelsService.query} asks for. Every field narrows it, and
  *  none is required: a query naming nothing asks for the channel's newest
- *  messages. A channel read live through its Connection reaches back a bounded
- *  default (the last day) when no `since` is named. */
+ *  messages, as far back as `limit` reaches. */
 export interface ChannelMessageQuery {
   /** One chat, by the platform's own id for it. Absent for every chat the
    *  channel can read. */
   chatId?: ChatId;
   /** Only messages said at or after this instant. */
   since?: Date;
+  /** Only messages said at or before this instant. Read only from an
+   *  account read live from its platform, such as Discord; any other refuses
+   *  it. */
+  until?: Date;
   /** Only messages older than the one whose {@link ChannelMessage.cursor}
    *  this is: the next page back. Paging this way neither repeats nor skips a
    *  message, also among several said in one second. Needs `chatId`. */
   after?: string;
+  /** Only messages said before the one with this {@link ChannelMessage.messageId}
+   *  in the chat: the page right behind it. Needs `chatId`, and only an account
+   *  read live from its platform, such as Discord, takes it. */
+  olderThan?: string;
+  /** Only messages said after the one with this {@link ChannelMessage.messageId}
+   *  in the chat. The page is the `limit` messages right after it, still newest
+   *  first, so the first message of the page is where the next page forward
+   *  starts. Needs `chatId`, and only an account read live from its platform,
+   *  such as Discord, takes it. Not with `olderThan` or `after`. */
+  newerThan?: string;
   /** At most this many, newest first. Defaults to 100, capped at 1,000. */
   limit?: number;
 }
@@ -1864,6 +1920,38 @@ export interface ChannelSummary {
    *  through. A send can still fail while that Connection is locked or
    *  offline. */
   sendable: boolean;
+}
+
+/** What {@link ChannelsService.chats} lists. */
+export interface ChannelChatsQuery {
+  /** Only chats whose name holds this, without regard to case. */
+  query?: string;
+  /** At most this many. Defaults to 100, capped at 200. */
+  limit?: number;
+  /** Where the page before ended, as its `nextCursor` said. */
+  cursor?: string;
+  /** Also list the threads inside each chat. Defaults to false. */
+  includeThreads?: boolean;
+  /** Also list the threads the platform has archived, where it lets the
+   *  account see them. Implies `includeThreads`. Defaults to false. */
+  includeArchivedThreads?: boolean;
+}
+
+/** One page of the chats an account is in. */
+export interface ChannelChatsPage {
+  chats: Array<{
+    chatId: ChatId;
+    /** The chat's name as the platform shows it, such as `#news`. */
+    name: string;
+    kind: ChatDescriptor["kind"];
+    /** For a thread, the chat it is in. */
+    parent?: ChatId;
+    /** True for a thread the platform has archived: it is still read by its
+     *  id, and a message said in it may bring it back. Absent otherwise. */
+    archived?: boolean;
+  }>;
+  /** Present while more chats follow this page. */
+  nextCursor?: string;
 }
 
 /**
@@ -1893,11 +1981,29 @@ export interface ChannelsService {
    * What was said on one of Rome's accounts: its newest messages, newest
    * first. A channel's name in place of the account reads that channel.
    *
-   * An account read live through its Connection shares one read for 30
-   * seconds among the queries over the same window, so a message just sent
-   * through `send` may not appear until that read expires.
+   * A Discord account is read from Discord itself, one chat or thread at a
+   * time, so it answers messages Rome never heard. It needs `chatId`, and
+   * rejects with an error that says so when the account may not read that
+   * chat.
    */
   query(account: Account | string, query?: ChannelMessageQuery): Promise<ChannelMessage[]>;
+  /**
+   * The chats one of Rome's accounts is in, as its platform lists them now,
+   * a page at a time. Rejects when the platform refuses the listing, with the
+   * platform's reason, rather than answer an empty page. Rejects for an
+   * account whose connection lists no chats. Absent on a host that predates
+   * it.
+   *
+   * With `includeThreads` a page lists threads too, each naming its chat as
+   * `parent`. With `includeArchivedThreads` it also lists the threads the
+   * platform has archived. Only Discord lists threads today. Another platform
+   * lists its chats alone. Discord reads its archived threads when the first
+   * page is asked for, so that page can take a while, and the pages after it
+   * list the same threads. Their cursor expires once four newer such listings
+   * of the account have started, or when its connection reconnects: the next
+   * page then rejects, and the listing starts again from its first page.
+   */
+  chats?(account: Account | string, query?: ChannelChatsQuery): Promise<ChannelChatsPage>;
 }
 
 /** Exact provider-neutral chat command recognized before an agent turn. */
@@ -1905,7 +2011,11 @@ export function isStopCommand(text: string): boolean {
   return text.trim().toLowerCase() === "/stop";
 }
 
-export type ChatStopStatus = "stop_requested" | "idle" | "forbidden";
+export type ChatStopStatus =
+  | "stop_requested"
+  | "idle"
+  /** @deprecated People was removed, so the host never answers this; anyone in the chat may stop a response. */
+  | "forbidden";
 
 export interface ChatStopResult {
   status: ChatStopStatus;
@@ -1916,17 +2026,19 @@ export function chatStopReceipt(status: ChatStopStatus): string {
   switch (status) {
     case "stop_requested":
       return "Stopped.";
-    case "forbidden":
-      return "You can only stop a response that you started.";
     case "idle":
       return "There is no active response to stop.";
+    case "forbidden":
+      return "You can only stop a response that you started.";
   }
 }
 
 export interface ChatStopInput {
   ref: ChatRef;
-  service: string;
-  senderId: string;
+  /** @deprecated People was removed, so the host ignores this; pass `ref` alone. */
+  service?: string;
+  /** @deprecated People was removed, so the host ignores this; pass `ref` alone. */
+  senderId?: string;
 }
 
 /** Stops the active agent turn for a provider conversation. */
@@ -2077,12 +2189,10 @@ export type InboundEvent = {
  * Hearing what arrives on a channel. Every implementation owes all five:
  *
  * - **R1 Admitted only.** The channel's admission runs before any subscriber
- *   hears an event. On a channel that pairs accounts (Telegram, Discord,
- *   Feishu), an account the guardian has not approved never reaches a
- *   subscriber, and neither does a pairing code. Any other channel delivers
- *   every sender, and a subscriber decides what a stranger gets. An admission
- *   that has not decided within fifteen seconds fails closed: that message is
- *   not delivered, and the conversation's next message is admitted in order.
+ *   hears an event. Every channel delivers every sender, and an app's hook
+ *   hears only senders who are let in. An admission that has not decided
+ *   within fifteen seconds fails closed: that message is not delivered, and
+ *   the conversation's next message is admitted in order.
  * - **R2 Answerable only.** An event is something a subscriber may answer: not
  *   Rome's own sends, not the guardian's own messages from another device, not
  *   reactions, edits or frames with no text and no attachments. The complete
@@ -2138,33 +2248,8 @@ export interface SaidInboundEvent extends InboundEvent {
     /** The message's own id in that chat. */
     readonly messageId: string;
   };
-  /**
-   * Who said the message: People's answer for the account it came from, the
-   * same answer Rome's own turns read. The name the message showed stays on
-   * {@link ChannelMessage.senderDisplayName}, apart from it. Absent from a
-   * host that predates it, and when People could not be asked.
-   */
+  /** @deprecated People was removed, so the host leaves this unset; nothing replaces it. */
   readonly sender?: SaidSender;
-}
-
-/** How close a person is to the guardian. */
-export type BondLevel = "guardian" | "inner-circle" | "acquaintance" | "other";
-
-/** Who said a message, as People answers for the account it came from. */
-export interface SaidSender {
-  /** The person linked to the account, or null when it is linked to nobody:
-   *  a stranger, or an account the guardian dismissed. */
-  readonly person: {
-    readonly id: string;
-    readonly name: string;
-    readonly bondLevel: BondLevel;
-  } | null;
-  /** The account is an agent's, acting for `person` (a delegate link), so
-   *  the message comes from that person's agent, not from the person. */
-  readonly delegate: boolean;
-  /** The answer as Rome's own turns read it, such as "Ana Lopez, inner
-   *  circle", "agent acting for Ana Lopez, inner circle" or "not linked". */
-  readonly label: string;
 }
 
 /**
@@ -2194,6 +2279,10 @@ export interface MessagesSaid {
  * What the host hands a `channel-message` hook's `createHook(deps)`. A hook
  * hears inbound messages through `channels`, one subscription per channel that
  * can receive.
+ *
+ * @deprecated Rome answers every message said on a connection itself, so no
+ * app needs a `channel-message` hook. The host counts each hook it loads, and
+ * a later breaking release removes hooks once no app declares one.
  */
 export interface ChannelMessageHookDeps {
   actionEngine: ActionEngineLike;
@@ -2228,18 +2317,21 @@ export interface ChannelMessageHookDeps {
    */
   accountAgentOf?: (account: Account | string) => string | null | undefined;
   /**
-   * @internal A test-only back door for the Inbox app. True when the Inbox
-   * app must answer no message on an account linked to `agent`, a canonical
-   * agent id, because the app that installed it runs the agent's turns
-   * itself. The host answers true only for an agent that declares
-   * `unsafeTestOnlyBypassInbox: true` in an app on its allow-list, and false
-   * for every other. Not for apps to build on.
+   * True when a hook must answer no message on an account linked to `agent`,
+   * a canonical agent id, because the app that installed it runs the agent's
+   * turns itself. The host answers true only for an agent that declares
+   * `runsOwnTurns: true` in an app on its allow-list, and false for every
+   * other.
+   *
+   * @deprecated Rome answers connection messages itself and makes this check
+   * there, so no hook needs it. The host counts each call.
    */
   unsafeTestOnlyBypassesInbox?: (agent: string) => boolean;
   /** @deprecated Use `accountAgentOf`, which answers the same. */
   linkedAgentOf?: (channelName: string) => string | null | undefined;
 }
 
+/** @deprecated See {@link ChannelMessageHookDeps}. */
 export interface ChannelMessageHook {
   /** Subscribe to every channel in the deps' `channels` that can receive. The
    *  host calls this once per activation, and again only after `unregister()`,
@@ -2271,6 +2363,12 @@ export interface ActionRunContext {
   parentExecutionId?: string;
   parentActionName?: string;
   actionName?: string;
+  /** What a root run does when every action worker is busy. `"fail"` (the
+   *  default) fails at once. `"queue"` waits in turn for a worker, and fails
+   *  only if none frees up within the host's deadline. Queue only from a
+   *  caller that holds no action worker, such as a hook. Nested runs always
+   *  fail at once. */
+  whenWorkersBusy?: "fail" | "queue";
 }
 
 export interface CurrentActionContext {
@@ -2452,23 +2550,8 @@ export interface AppRuntimeRepositories {
   chats?: ChatRepository;
   /** @deprecated Use `chats`, which is the same repository. */
   conversations?: ChatRepository;
+  /** @deprecated See {@link GuardianProfileRepository}. */
   guardianProfile?: GuardianProfileRepository;
-}
-
-/** The guardian and agent names an app may set on the guardian's behalf. */
-export interface GuardianProfileWrite {
-  guardianName?: string;
-  agentName?: string;
-}
-
-/**
- * Writes the guardian profile through the host's single setup path: the
- * guardian person row, the profile notes in memory, and the profile settings.
- * A field left out keeps its stored value. Rejects a blank guardian name when
- * none is stored yet.
- */
-export interface GuardianProfileRepository {
-  write(input: GuardianProfileWrite): Promise<{ ok: boolean }>;
 }
 
 export interface AppSettingsRepository {
@@ -2717,6 +2800,14 @@ export interface AppConnectionsCapability {
   }): Promise<AppConnectionInvokeResult<T>>;
 }
 
+/** Who has a role in this Rome, as an app may ask. Vocabulary: docs/design/access.md. */
+export interface Access {
+  /** Every account of the guardian's, the one given to the guardian last
+   *  first, so the first on a platform is the newest there. Empty while
+   *  Rome has no guardian. */
+  guardianAccounts(): Promise<Account[]>;
+}
+
 export interface RomeAppContext {
   app: RomeAppDefinition;
   controller: unknown;
@@ -2725,6 +2816,7 @@ export interface RomeAppContext {
   repositories: AppRuntimeRepositories;
   favors: AppFavorCapability;
   connections: AppConnectionsCapability;
+  access: Access;
   runAction(
     name: string,
     args: Record<string, unknown>,
@@ -2943,83 +3035,6 @@ export function upgradeWebSocket(
 }
 
 /**
- * One account linked to a person, as {@link PersonRecord.channelMappings}
- * spells it.
- *
- * A channel mapping is a link and `channelUserId` is the account's own address
- * (docs/domains/people.md#link). `channel` holds the account's platform, such
- * as `telegram` for an account Rome met through a Telegram bot or a signed-in
- * Telegram account alike. A host that predates platform-keyed links held the
- * kind of connection there instead.
- */
-export interface ChannelMappingRecord {
-  channel: string;
-  channelUserId: string;
-}
-
-export interface PersonRecord {
-  id: string;
-  displayName: string;
-  bondLevel: BondLevel;
-  /** Superseded by {@link PersonRecord.accounts}, which names the same links
-   *  by the {@link Account} value. Still filled. */
-  channelMappings: ChannelMappingRecord[];
-  /** Every account linked to the person, as the platform and the platform's
-   *  own id. Absent from a host that predates it. */
-  accounts?: Account[];
-  profilePath?: string | null;
-  approved?: boolean | null;
-  createdAt?: Date;
-  [key: string]: unknown;
-}
-
-/**
- * Who people are, as an app may ask. An action receives it as `deps.people`.
- */
-export interface PeopleService {
-  /** The guardian's linked accounts, to reach them on with `deps.chats.dm`.
-   *  Empty while no account is linked to the guardian. */
-  guardian(): Promise<{ accounts: Account[] }>;
-}
-
-/**
- * The people the host knows and the accounts linked to each. Named for the
- * table it once read; see {@link ChannelMappingRecord}. A `channel` passed in
- * names a channel, such as a message's `channel`, and the host reads it as the
- * platform that channel's accounts live on.
- */
-export interface PersonMappingRepository {
-  findByChannelUser(channel: string, channelUserId: string): Promise<PersonRecord | null>;
-  /** The person linked to `account`, or null when none is. Absent from a host
-   *  that predates it. */
-  findByAccount?(account: Account): Promise<PersonRecord | null>;
-  findByName(displayName: string): Promise<PersonRecord[]>;
-  findByNameFuzzy(displayName: string): Promise<PersonRecord | null>;
-  findByBondLevel(
-    bondLevel: "guardian" | "inner-circle" | "acquaintance" | "other",
-  ): Promise<PersonRecord[]>;
-  create(data: {
-    displayName: string;
-    bondLevel: "guardian" | "inner-circle" | "acquaintance" | "other";
-    profilePath?: string;
-    approved?: boolean;
-    channelMappings?: { channel: string; channelUserId: string }[];
-    /** Accounts to link, beside any `channelMappings`. Ignored by a host that
-     *  predates it. */
-    accounts?: Account[];
-  }): Promise<string>;
-  addChannelMapping(
-    personId: string,
-    channel: string,
-    channelUserId: string,
-    displayName?: string,
-  ): Promise<unknown>;
-  /** Link `account` to the person `personId`. Absent from a host that
-   *  predates it. */
-  addAccount?(personId: string, account: Account): Promise<unknown>;
-}
-
-/**
  * The approval lifecycles an app may create. Closed, because `type` selects how
  * the record is resolved rather than describing what it is about: the host
  * queues an execution only for `action_execution`, and only that kind offers a
@@ -3027,7 +3042,12 @@ export interface PersonMappingRepository {
  * resolve, so the host rejects it at write time. Describe the subject in
  * `payload` and `description` instead.
  */
-export const APPROVAL_TYPES = ["action_execution", "outgoing_message", "person_mapping"] as const;
+export const APPROVAL_TYPES = [
+  "action_execution",
+  "outgoing_message",
+  // Deprecated: People was removed, so the host stores this type and nothing resolves it.
+  "person_mapping",
+] as const;
 export type ApprovalType = (typeof APPROVAL_TYPES)[number];
 
 export const APPROVAL_STATUSES = ["pending", "approved", "rejected", "auto_approved"] as const;
@@ -3053,6 +3073,8 @@ export interface ApprovalsRepository {
   }): Promise<string>;
 }
 
+/** @deprecated Rome no longer has a sentinel agent, so nothing new is logged.
+ *  Entries an earlier release wrote still read. */
 export interface SentinelLogEntry {
   id: string;
   channel: string;
@@ -3064,6 +3086,7 @@ export interface SentinelLogEntry {
   createdAt: Date;
 }
 
+/** @deprecated See {@link SentinelLogEntry}. */
 export interface SentinelLogRepository {
   create(data: {
     messageId: string;
@@ -3084,23 +3107,6 @@ export interface SentinelLogRepository {
 }
 
 export type SettingsRepository = AppSettingsRepository;
-
-export interface PolicyRule {
-  action: "allow" | "block" | "require_approval" | "sentinel_review";
-  conditions?: Record<string, unknown>;
-}
-
-export interface PolicyContext {
-  channel: string;
-  sender: { id: string; bondLevel: string } | null;
-  bondLevel: string;
-  threadName?: string;
-  threadType?: string;
-}
-
-export interface PolicyEngine {
-  evaluate(context: PolicyContext): Promise<PolicyRule>;
-}
 
 // Routine contracts. Action model: docs/concepts/actions.md.
 
@@ -3149,7 +3155,7 @@ export interface EventBusTrigger {
 /** A producer app's declaration that it can currently emit `eventType`.
  * `eventType` is the same value a routine binds to as
  * `EventBusTrigger.eventName`; `appId` is the producer that owns it. Surfaced to
- * apps discovering which events are watchable (e.g. `search_event_catalog`). */
+ * apps discovering which events are watchable (e.g. `system:search_event_catalog`). */
 export interface EventCatalogEntry {
   eventType: string;
   appId: string;
@@ -3301,8 +3307,8 @@ export interface EventCatalogReader {
 }
 
 /** A system-initiated turn re-enters an established session rather than
- * handling an inbound message. Unlike inbound, it skips the trust pipeline
- * (policy / sentinel / person) — trust was settled when the session began. */
+ * handling an inbound message. It asks nobody to be let in, since
+ * whoever started the session was. */
 export interface BackendTurnParams {
   /** Agent whose session is continued. */
   agentName: string;

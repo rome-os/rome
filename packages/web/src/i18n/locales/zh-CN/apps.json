@@ -89,7 +89,7 @@
     "publishHint": "将 v{{version}} 发布到 Rome 应用商店。",
     "publishHintListed": "将 v{{version}} 发布到 Rome 应用商店。商店最新版本：v{{storeVersion}}。",
     "publishHintUnlisted": "将 v{{version}} 发布到 Rome 应用商店。尚未发布到商店。",
-    "uninstallHint": "移除应用，数据会保留以便日后重装。",
+    "uninstallHint": "移除应用，数据会保留以便日后重装，但它管理的例程会被删除。",
     "uninstallPurgeHint": "此应用的数据会被永久删除，无法恢复。"
   },
   "installed": {
@@ -139,7 +139,7 @@
     },
     "uninstallDialog": {
       "title": "卸载 {{name}}?",
-      "descriptionKeep": "其数据会保留，以便日后重新安装。",
+      "descriptionKeep": "其数据会保留，以便日后重新安装。它管理的例程会被删除。",
       "descriptionPurge": "其数据将被永久删除，无法恢复。",
       "confirmKeep": "卸载",
       "confirmPurge": "卸载并清除数据"
@@ -161,8 +161,7 @@
       "cloudEmailDescription": "访客需使用 Rome Cloud 登录，且只有你列出的邮箱可以打开此应用。",
       "emailLabel": "允许的 Rome Cloud 邮箱",
       "emailPlaceholder": "ada@example.com",
-      "emailHelp": "输入姓名或邮箱可从联系人中选择，或按回车直接添加。粘贴列表时会按逗号、空格或换行自动拆分。",
-      "contactSuggestions": "匹配的联系人",
+      "emailHelp": "按回车添加邮箱。粘贴列表时会按逗号、空格或换行自动拆分。",
       "addEmail": "添加",
       "removeEmail": "移除 {{email}}",
       "emptyEmails": "请至少添加一个 Rome Cloud 邮箱。",
@@ -180,6 +179,12 @@
     "unpin": "从侧边栏移除",
     "pinNoUi": "App 不含 UI",
     "viewDetails": "查看详情",
+    "addToDesktop": "添加到桌面",
+    "addedToDesktop": "{{name}} 已添加到桌面",
+    "addToDesktopFailed": "无法将 {{name}} 添加到桌面",
+    "useWithShareShortcut": "用 ⌥D 打开",
+    "shareShortcutReady": "在任意应用中选中文字，按 {{shortcut}} 即可打开 {{name}}",
+    "shareShortcutFailed": "无法为 {{name}} 设置快捷键",
     "artifactLoadFailed": "加载失败",
     "chatWithAgentTitle": "与 {{agent}} 对话",
     "chatWithAgentAria": "与 {{agent}} 对话",

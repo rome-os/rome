@@ -44,11 +44,11 @@ to stderr instead.
 
 Settings → Devices shows the caller connection, connected device count, and each
 device's name, platform, and status. Each card's menu renames the device or removes
-it, which revokes it and deletes it from the account in one step. A removed device
-returns only as a new device, after `rome-node connect` and a new approval. A
-device whose revocation the Gateway has not confirmed stays listed as revoked, and
-removing it again deletes it. The dashboard refreshes every 15 seconds
-while open. `client.getDevicesStatus()` returns the same daemon-owned checks.
+it. Removing a device is one step. Cloud ends its token at once, the Gateway
+disconnects it, and Cloud deletes the record. A removed device returns only as a
+new device, after `rome-node connect` and a new approval. The dashboard
+refreshes every 15 seconds while open. `client.getDevicesStatus()` returns the
+same daemon-owned checks.
 
 It only connects to an existing daemon and returns `null` if none is running.
 Opening the page, polling, and refreshing never start or restart the daemon.
@@ -72,7 +72,7 @@ computer's OS user. This is separate from starting the service on the Rome insta
 Cloud's device list records authorization, not live presence. The daemon sends
 read-only `system.info` requests: a successful reply confirms a connected device,
 `target_unavailable` means not connected, and a timeout or other failure means
-unknown. Revoked devices are shown separately and excluded from the count.
+unknown.
 When checks are incomplete, the count is a lower bound. A failed list query or
 local service failure displays an unavailable count, never a fabricated zero.
 
@@ -84,6 +84,123 @@ not checked within that budget remain unknown. Gateway connection setup has its
 own existing wait limits. No history, remote actions with side effects, or new
 Gateway presence protocol is involved.
 
+## Run Rome Node with Docker
+
+The [Rome Node image](../infra/rome-node/Dockerfile) packages the `rome-node`
+CLI together with its lightweight Web UI (`@rome-os/node-web`, built with
+Rsbuild) and runs `rome-node web --host 0.0.0.0` as an unprivileged container
+user. The standalone `@rome-os/node` npm package does not bundle Web UI assets,
+so `rome-node web` runs out of the box in the Docker image or a monorepo
+checkout (or with `--assets-dir` pointing to a built asset directory). State
+lives in `/var/lib/rome-node` (`ROME_NODE_CONFIG_DIR`), so mounting one Docker
+volume keeps the device credential, Web UI preferences, and the
+[device audit log](#device-audit-log) across container replacements.
+
+**Settings → Devices** shows the same Compose configuration and links to this section from its empty-state **Rome Node container** card and from **Link device → Rome Node container**.
+
+```yaml
+services:
+  rome-node:
+    image: ghcr.io/rome-os/rome-node:latest
+    # container_name: rome-node
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:4310:4310"
+      # For LAN or NAS access, replace the line above and set ROME_NODE_UI_PASSWORD:
+      # - "<LAN-IP>:4310:4310"
+    # Optional environment variables:
+    # environment:
+    #   ROME_NODE_UI_PASSWORD: "your-custom-password"
+    #   ROME_NODE_NAME: "My Container"
+    #   TZ: "UTC"
+    volumes:
+      - rome-node:/var/lib/rome-node
+      # Optional: mount a host directory into the container.
+      # - ./workspace:/home/node/workspace
+volumes:
+  rome-node: {}
+```
+
+1. Start the container with `docker compose up -d` or a Docker Compose UI (pin a release tag such as `ghcr.io/rome-os/rome-node:0.1.12` or an immutable `@sha256:<manifest-digest>` if you want fixed updates).
+2. Open `http://127.0.0.1:4310` on that Docker host. On first run, if `ROME_NODE_UI_PASSWORD` is unset, set a password in the browser within 10 minutes of startup. The Web UI saves the password as an `scrypt` hash in `/var/lib/rome-node/web-auth.json`. If the setup window expires, restart the container or `rome-node web` process to reopen it, or set `ROME_NODE_UI_PASSWORD` and restart.
+3. Click **Authorize device**, open the Rome Cloud verification link, confirm the user code, and approve the container with the same Rome Cloud account.
+
+Before making the Web UI available on a trusted LAN, set `ROME_NODE_UI_PASSWORD` in Compose or finish first-run browser setup with access limited to the Docker host. Then replace `127.0.0.1:4310:4310` with `<LAN-IP>:4310:4310` and open `http://<LAN-IP>:4310` from another machine. When running `rome-node web` directly on a loopback bind (`127.0.0.1`), local loopback access stays passwordless until a password is set.
+
+First-run browser setup accepts `localhost`, names ending in `.localhost`, and IP addresses by default. To block DNS rebinding, the Web UI rejects other hostnames during setup unless you list them in `ROME_NODE_UI_SETUP_HOSTS`. For a reverse proxy with custom domains, set this variable to a comma-separated list such as `rome.example.com,rome.lan` before starting Rome Node. Include any custom hostnames the proxy forwards in `X-Forwarded-Host`. Once you set a password, the Web UI accepts reverse-proxy domains without this list.
+
+Set `ROME_NODE_UI_PASSWORD` before starting an unattended or internet-exposed deployment. Anyone who can reach the Web UI through an allowed host during the 10-minute setup window can set the first password.
+
+After approval, the container connects to the account Gateway and appears on
+**Settings → Devices** and in `rome-node device`. From the Web UI you can:
+
+- Connect or disconnect without removing the stored credential.
+- Toggle **Allow remote execution** (`Computer Use`), switching the host
+  between full execution and limited mode (`computer_use_off`).
+- Inspect the local **Audit log** (`/log`) directly in the Web UI —
+  including the 24-hour activity chart, status filters, command/folder search,
+  request metadata, and bounded `stdin`/`stdout`/`stderr`/file previews — or
+  jump to Rome **Settings → Devices** (or run `rome-node audit` inside the container).
+- Set or change the custom Web UI password, stored as an `scrypt` hash in
+  `/var/lib/rome-node/web-auth.json`. Removing a password is only permitted on
+  loopback-bound local servers.
+- Clear the local credential to re-authorize under another identity.
+
+Recreating the container with the same volume keeps the device identity,
+custom Web UI password, and audit log, and reconnects automatically without
+another approval. If the device is removed from the account, the container stays up so
+you can re-authorize from the Web UI.
+
+For headless CLI-only deployments without the Web UI, override the container
+command:
+
+```yaml
+command: ["connect", "--device-code", "--name", "My Container"]
+```
+
+If **Allow remote execution** (`executionEnabled`) was turned off in the Web UI
+(`web-config.json`), `rome-node connect` honors that setting on the shared
+volume and connects in limited mode (`computer_use_off`).
+
+To take this computer off your account, choose **Remove** on its device card, then stop
+the container with `docker compose down`.
+
+### Build the image
+
+Build the [Rome Node image](../infra/rome-node/Dockerfile) for the local Docker host.
+
+```sh
+docker buildx build --file infra/rome-node/Dockerfile \
+  --tag rome-node:local --load .
+```
+
+To run the local build with Compose, set `image: rome-node:local` and pass
+`--pull never` to `docker compose up -d`.
+
+### Release the image
+
+Whenever `@rome-os/node` (`packages/rome-node-cli`) releases via the
+[Release workflow](../.github/workflows/release.yml) (automatically when a
+`release-please` PR merges on `main`, or manually via `workflow_dispatch` with
+`package: packages/rome-node-cli` or `all`), the workflow invokes the
+[Rome Node package workflow](../.github/workflows/rome-node.yml) to verify
+`linux/amd64` and `linux/arm64` and publish the multi-platform image to
+`ghcr.io/rome-os/rome-node` with:
+
+- `<version>` matching `packages/rome-node-cli/package.json` (immutable, so the workflow refuses to overwrite an already-published version tag)
+- `latest` (moved only for stable semver releases without a prerelease suffix)
+- `<commit-sha>`
+
+For an ad-hoc build outside a `@rome-os/node` release (for example, changes
+that only touch `packages/rome-node-web` or `infra/rome-node`), run the
+[Rome Node package workflow](../.github/workflows/rome-node.yml) on `main` with
+**Publish the Docker image to GitHub Container Registry** selected. Ad-hoc runs
+publish only the `<commit-sha>` tag without moving `latest`. A package admin
+sets the GHCR package visibility to public once and verifies anonymous pulls on
+both architectures.
+
 ## Chat device folders
 
 A new chat can work in a folder on a connected device instead of in a Rome
@@ -92,7 +209,8 @@ opens on two levels: first Rome Cloud and each device, then Rome Cloud's
 projects or that device's folders. The selector reads its projects and devices
 in one request, `GET /api/chat/locations`, so the menu draws once. Its device
 list is Cloud's list, which sends nothing to any device, so it shows no online
-status. When Cloud's list fails or takes longer than 3 seconds, the answer has
+status. It lists only devices that run rome-node, by their platform (macOS,
+Windows or Linux), so a phone is not offered. When Cloud's list fails or takes longer than 3 seconds, the answer has
 no devices and the menu keeps one level. In the Mac app, the computer the app
 runs on lists first, marked "This device", and opening it shows the system
 folder dialog instead of the drawn folder list while the app connects it.
@@ -138,7 +256,7 @@ The connection uses JSON-RPC 2.0 and starts with `daemon.hello`, passing
 | `daemon.stop` | Explicitly stop the shared daemon |
 | `devices.list` | List authorized devices from Cloud |
 | `devices.rename` | Rename `{ deviceId, name }` in the account through Cloud |
-| `devices.remove` | Revoke `{ deviceId }` and delete it from the account through Cloud |
+| `devices.remove` | Remove `{ deviceId }` from the account through Cloud |
 | `devices.status` | Check device reachability with read-only `system.info` requests |
 | `devices.run` | Forward `{ deviceId, action, args }` to a device |
 | `devices.runBinary` | Forward `{ deviceId, action, args }` and input bytes to a device as a binary frame |
@@ -266,8 +384,8 @@ filter, search, and the detail of the selected command. The dashboard opens
 `/ws/node`, and Rome Core forwards the observation methods to the daemon
 unchanged through `openConsoleBridge` from `@rome-os/node-core/client`. A browser cannot send the daemon's Authorization
 header, so it never connects to the daemon directly. Other methods, such as
-`devices.run` and `daemon.stop`, do not pass. The socket admits only the
-guardian, as [access control](architecture/access-control.md) describes.
+`devices.run` and `daemon.stop`, do not pass. The socket admits the
+[team](design/access.md), as [access control](design/access.md) describes.
 
 The device pages live in `@rome-os/node-ui` (`packages/rome-node-ui`), separate
 from the dashboard. A host mounts `<NodeDevices />` for the overview and
@@ -282,16 +400,22 @@ and the Rome desktop app in `~/.rome-desktop/audit/audit.db`. The two never shar
 a file. The folder has mode 0700 and the file 0600. The log is written with
 `node:sqlite`, never uploaded, and never sent to Rome Cloud.
 
-Every request except `system.info` is recorded before it runs. The `start` record
+The host records each request before it runs, with exceptions for `system.info`
+and the stop itself in `computer.cancel`. The `start` record
 is committed with WAL and `synchronous=FULL`, and on macOS also `fullfsync`,
 before the program starts, the folder is read, or a push creates its part file.
-If that commit fails, the host replies `audit_unavailable` and runs nothing. The
+If that commit fails, the host replies `audit_unavailable` for regular actions. The
 message tells the caller where to look: `rome-node audit status` for the CLI, and
 **Rome → Computer Use Log…** for the app. `system.info` changes nothing and answers as
 usual, with `audit: { state: "ok" | "unavailable", code?, message? }`, so Settings →
 Devices can show why a device refuses requests. The `end` record is written after
 the action and before the reply. A failed `end` stays in memory and is written
 first by the next request's transaction. If that fails too, the request is refused.
+`computer.cancel` closes input admission before the audit write and can stop input
+if the log is unavailable. For `computer.*` actions the host records the action
+name, action ID when present, outcome, and duration. It omits arguments, input
+bytes, window and AX content, and screenshot bytes. The caller activity log also
+omits those arguments and payloads.
 
 | Record | Written | Holds |
 | --- | --- | --- |
@@ -480,8 +604,8 @@ the app adopts the PATH of the user's login shell, because an app opened from
 Finder or the Dock gets only the system directories.
 
 While the app runs signed in it is always connected to the Gateway. It disconnects
-only when the user signs out, the app quits, the network is lost, or Rome Cloud
-revokes the device, so the device's connected or offline state is real. Two
+only when the user signs out, the app quits, the network is lost, or the device is
+removed from the account, so the device's connected or offline state is real. Two
 independent choices apply on top of the connection, and both persist across restarts.
 
 - **Computer use** (on by default) decides whether Rome may
@@ -559,7 +683,7 @@ does. The phone speaks text envelopes only and ignores binary frames, so its
 `system.info` has no `frameVersion` or `transferVersion`.
 
 The phone's capabilities, Apple Health, Calendar and Device (`device.status`), are each a
-[device connection](domains/connections.md#device-connection) with its own
+[device connection](design/connections.md) with its own
 **Live access** switch under **Settings → Connections → This iPhone**, one per
 phone, since a live request does not say which Rome sent it. Each is off until
 the user connects the capability or turns it on, and is kept across launches.
@@ -568,8 +692,8 @@ phone as a whole. A capability's actions follow its own Live access, and fail wi
 `live_off` while it is off. The phone reports its connections to the Rome open on
 it, as below, so Rome lists them. Each operation in the report carries its
 `usage` as `description`, and an `input` schema and `examples` where the phone
-declares them, so an agent finds and runs them with `core:device_describe` and
-`core:device_run`, with no shell.
+declares them, so an agent finds and runs them with `system:read_devices` and
+`system:run_on_device`, with no shell.
 Signed in with a Live access on, the phone is a device. It is online only while the app is in front: iOS suspends a background app's sockets, and Health's data is
 unreadable while the phone is locked. When the app leaves the front, requests
 under way finish their replies, then the connection closes. Signing out
@@ -754,26 +878,15 @@ for action arguments, examples, and result handling. Each command also accepts
 that listed devices are online. `device describe <id>` invokes `system.info`,
 which returns the computer name, platform, and supported actions.
 
-While `ROME_TURN_AUDIENCE` is set to anything but `private`, `device run` refuses
-an action of a personal capability with `personal_data_private_only`. Health is
-personal on every device, and so is any capability whose `system.info` entry in
-`capabilities` says `personal: true`. A computer's own `system.info`, `exec` and
-`fs.list` run without the lookup. Rome sets the variable on every agent session
-from the turn's [audience](domains/participation.md#audience), and a person
-running the CLI leaves it unset. It is a guardrail against a model mistake, not a
-security boundary ([personal-data.md](personal-data.md#what-is-and-is-not-enforced)).
-
 `device rename <id> <name>` and `device remove <id>` change the account's device
 list in Cloud. They do not contact the device, so it can be offline. Cloud trims
 names to 1–80 characters without control characters. Names need not be unique.
-`remove` revokes the device, which disconnects it, then deletes the record. A
-removed computer must run `connect` and be approved again. Cloud keeps the record
-until the Gateway confirms the revocation, and until then `remove` fails with
-`revocation_pending`. The device is already revoked. Run `remove` again later.
+`remove` is one step. Cloud ends the device's token at once, the Gateway
+disconnects the device, and the record is deleted. A removed computer must run
+`connect` and be approved again.
 Rome Core exposes the same operations as `PATCH /api/devices/:deviceId` with
 `{ name }` and `DELETE /api/devices/:deviceId`. Both answer 204, or 404
-`device_not_found`, 400 `invalid_device_name`, 409 `revocation_pending`, or 503
-`unavailable`.
+`device_not_found`, 400 `invalid_device_name`, or 503 `unavailable`.
 
 `device run <id> exec --args <json>` starts a program with an argument vector.
 The arguments are `command`, optional `args: string[]`, and optional `cwd`.
@@ -926,41 +1039,129 @@ replacement connection.
 
 ## Screen control on macOS
 
-The host offers no screen action. On a macOS device, a caller controls the
-screen by running the system tools through `exec` and copying the screenshot
-back with `rome-node cp`.
+Full Rome Node hosts register the `computer.*` actions for window control.
+A limited host refuses remote actions with `computer_use_off`.
 
-```json
-{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}
-{"command":"cliclick","args":["c:640,400"]}
-{"command":"cliclick","args":["t:hello"]}
-{"command":"osascript","args":["-e","tell application \"System Events\" to keystroke \"hello\""]}
+Window Control uses the Mac's local permission and consent flow. The browser
+extension's `computer_use` connection serves browser profiles. A `connect_service`
+card cannot set up Window Control on a Mac connected through Rome Node.
+
+1. Run `rome-node device` to find the Mac, then `rome-node device describe <id>`
+   to check that it answers and read the advertised `computer.*` actions and usage.
+2. Run `rome-node device run <id> computer.request_access`. On `pending_consent`,
+   tell the guardian to respond to the approval prompt on the Mac.
+   On `needs_system_permission`, name the permissions in `missing`.
+   If `guideOpened` is true, the Mac opened the permission guide.
+   Otherwise, run `rome-node computer-use setup` on that Mac.
+3. Once the request returns `authorized`, run `computer.windows` to find the
+   target and `computer.bind` with its window ID. Both reuse the same grant.
+4. Run `computer.observe` with the binding to read its Accessibility tree. For a
+   screenshot, pass `screenshot: true` in the arguments and add `--output <path>`
+   to `rome-node device run`.
+5. In `computer.act`, prefer an observed `element` with `press`, `set_value`,
+   `increment` or `decrement` when the element offers that action. Use keyboard
+   or pointer input when the tree has no suitable action.
+6. Run `computer.unbind` when finished. On current hosts, `computer.cancel`
+   stops input for your session in an emergency.
+
+While approval or system permissions are pending, the agent calls `defer` on
+`computer.consent.changed` from `rome-node`. The filter matches `deviceId` and
+`requestId`. The watch needs a deadline within ten minutes. The agent passes
+the revision it saw as `event.afterRevision`.
+Rome checks the request immediately and wakes the chat on a higher revision,
+an unknown request (`not_found`), or the wait's deadline.
+The agent reports `consent_denied`, `consent_expired`, `permissions_expired`,
+`cancelled`, or `not_found` and stops.
+
+Rome Desktop bundles `Rome Computer Use.app` in its macOS arm64 build. On
+macOS arm64, npm installs the helper through `@rome-os/node-core-darwin-arm64`,
+an optional dependency of `@rome-os/node-core`. The host never downloads the
+helper at runtime.
+
+Packaged Rome Desktop uses only `~/.rome-computer-use/Rome Computer Use.app`.
+If the copy is missing, Desktop stages it again from its signed template.
+
+On macOS, the CLI and unpackaged Desktop check `ROME_NODE_COMPUTER_USE_HELPER`
+first when set. A missing override returns `computer_use_helper_missing`.
+Otherwise, they check the Desktop resource (if supplied), then the optional
+platform package, `~/.rome-computer-use/Rome Computer Use.app`, `/Applications`,
+and `~/Applications`. A host running under Rosetta can use a helper installed in
+either Applications directory.
+
+The host verifies the signature at launch before asking for local session
+approval. Set up Accessibility and Screen Recording on the Mac that runs the
+helper.
+
+```sh
+rome-node computer-use setup
 ```
 
-`screencapture -x` saves the screen without the shutter sound. Copy the file
-with `rome-node cp <device-id>:/tmp/rome-screen.png ./screen.png` to read it.
-`cliclick` clicks and types at screen coordinates, and Homebrew installs it.
-`osascript` with System Events types into the frontmost app without extra installs.
+In Rome Desktop, choose **Set Up Permissions…** from **Computer Use** in the
+tray menu to open the same guide. Use **Accessibility Settings…** or **Screen
+Recording Settings…** to start at a specific pane. For the CLI, pass
+`--pane accessibility` or `--pane screen-recording`. The guide uses the system
+language by default. The CLI accepts `--locale <tag>` to select a language.
 
-A screenshot of a Retina display has twice as many pixels as the screen has
-points. `cliclick` and System Events take points, so divide the image
-coordinates by the display's scale factor before clicking.
+Turn on **Rome Computer Use** in each pane. If the app is missing from the list,
+drag it from the guide into System Settings.
 
-macOS grants Screen Recording and Accessibility to the app that started the
-host, either the terminal running `rome-node connect` or the Rome desktop app.
-Grant both in System Settings → Privacy & Security on the Mac itself. Without
-Screen Recording, the screenshot leaves out other apps' windows. Without
-Accessibility, clicks and keystrokes fail. The first `osascript` call to System
-Events also asks for Automation permission. The Mac must stay awake and unlocked,
-because a locked screen shows only the lock screen.
+`system.info.capabilities` reports Window Control with `id: "computer_use"`,
+`prefix: "computer"`, and `personal: true`.
+The capability reports `needs_permission` when a helper bundle is present and
+the peer has yet to establish an approved session. It reports `on` while that
+peer has a live approved helper bridge. It reports `off` on other platforms,
+when discovery fails, or after the peer stops its session. Request errors such
+as `computer_use_unsupported_platform`, `computer_use_helper_missing`,
+`invalid_helper_bundle`, and `session_stopped` give the reason.
+
+The flat `actions` list advertises the operations a peer can request.
+`system.info.usage` maps each advertised `computer.*` action to its argument
+summary. A stopped peer can still check `computer.cancel` until its session
+ends.
+
+| Action | Arguments and result |
+| --- | --- |
+| `computer.request_access` | `{}` starts or reuses this peer's request and returns its current status immediately. |
+| `computer.status` | `{requestId?}` reads a request without opening a prompt. An unknown ID returns `not_found`. Omit the ID to read the active request, or `idle` if none exists. |
+| `computer.windows` | `{application?}` lists windows, optionally filtered by application. |
+| `computer.bind` | `{window}` returns a binding ID and `bindingTTLms`. |
+| `computer.observe` | `{binding, element?}` returns the Accessibility tree as JSON. Set `screenshot: true` on a binary request to receive raw PNG bytes, up to 8 MiB. |
+| `computer.act` | `{binding, actionId, action, ...}` sends an input to the bound window. Use a UUID for `actionId` and the same ID when checking a timed-out action. |
+| `computer.unbind` | `{binding}` releases the window. |
+| `computer.cancel` | Stops input and pending waits for this peer. The request records `cancelled`. |
+
+Each peer needs its own helper approval. The five-minute session starts when
+the request reaches `authorized`. Bindings expire with the session or on host
+disconnect. The host remembers each action
+ID for its binding's lifetime. A duplicate returns the recorded dispatch outcome
+without sending input again. After an uncertain outcome, use a fresh observation
+before deciding whether to send a different action.
+
+`computer.cancel` returns `stop_confirmed` immediately if a helper has never
+been ready to accept input for the session. With a live helper, `cancel_requested`
+means input admission is closed and the helper has yet to confirm stopping. When
+the helper reports `cancel_requested`, the host checks for confirmation for up to
+one more second and then closes the bridge. If the helper cannot confirm,
+`cancel_requested` remains the final
+result for that session. After stop, `computer.windows` and `computer.bind`
+return `consent_required`. The peer must call `computer.request_access`
+and get fresh local approval. While the host retains the stop, `computer.observe`,
+`computer.act`, and `computer.unbind` return `session_stopped`. A new access
+request also returns `session_stopped` if the stop is still unconfirmed.
+
+With remote execution on, `exec` can also run local system tools. For example,
+`{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}` saves a
+full-screen image. Fetch it with `rome-node cp <device-id>:/tmp/rome-screen.png
+./screen.png`. macOS applies the permissions of the app that started the host
+when it runs these tools.
 
 ## Failure and shutdown
 
 The CLI daemon waits up to 60 seconds for an action response. Timeout and connection loss
 return `unknown_outcome`. The remote program may have started or completed.
 A local timeout does not cancel it. Never automatically repeat an operation after
-an unknown outcome. The protocol has no offline queue, replay, cancellation, or
-remote task-status API.
+an unknown outcome. The protocol has no offline queue or automatic replay.
+`computer.cancel` provides an emergency stop for Computer Use sessions.
 
 The executor attempts to terminate its direct child processes on connection loss,
 revocation, supersession, or shutdown. It escalates to forced termination after

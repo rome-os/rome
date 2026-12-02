@@ -1,0 +1,16 @@
+{
+  "name": "agenda",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "A small command-line agenda that keeps events in a JSON file.",
+  "bin": {
+    "agenda": "bin/agenda.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

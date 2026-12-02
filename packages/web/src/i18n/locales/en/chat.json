@@ -65,28 +65,28 @@
     "messageDetails": "Message details",
     "chooseFolder": "Choose folder…",
     "removeFolder": "Remove folder",
+    "folderThisMessage": "This message only",
+    "draftFolders": "Topic working folders",
     "composerMenu": "Add files or change the model",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
     "empty": {
-      "title": "Just tell me what you want to get done",
-      "prompts": {
-        "weather": "What's the weather today?",
-        "reminder": "Remind me to stretch in an hour",
-        "email": "Summarize my unread email",
-        "task": "Build me a simple habit tracker app"
-      }
-    },
-    "topicEmpty": {
-      "title": "Start an ongoing topic",
-      "description": "Alerts and tasks here show up only in this chat.",
+      "welcome": "What's on your mind?",
+      "label": "Suggestions",
       "starters": {
-        "life": "Be my life helper: schedule, bills, deliveries and other errands live here",
-        "work": "Keep track of work here: project progress, PRs and meetings",
-        "trip": "Help me plan next month's trip, and keep everything about it here"
-      },
-      "justAsk": "Just asking a question?",
-      "backToMain": "Ask in the main chat →"
+        "life": {
+          "label": "Keep my bills and errands here",
+          "text": "Keep my bills, deliveries and other errands here, and remind me before anything is due"
+        },
+        "work": {
+          "label": "Track my work and meetings",
+          "text": "Track my work here: project progress, PRs and meetings"
+        },
+        "trip": {
+          "label": "Plan next month's trip",
+          "text": "Help me plan next month's trip, and keep everything about it here"
+        }
+      }
     },
     "activity": {
       "idle": "Idle",
@@ -120,10 +120,10 @@
         "needs_you": "Needs you",
         "active": "Active",
         "later": "Later",
-        "on_its_own": "Running on its own",
+        "scheduled": "Scheduled",
         "ended": "Ended"
       },
-      "empty": "Nothing runs here yet.",
+      "empty": "No tasks yet.",
       "loading": "Loading tasks",
       "loadFailed": "Failed to load tasks",
       "showMore": "Show {{count}} more",
@@ -132,16 +132,13 @@
         "waitingApproval": "Waiting for your approval",
         "running": "Running",
         "checksIn": "Checks {{when}}",
-        "notStarted": "Not started",
-        "stopping": "Stopping…",
-        "opening": "Opening…",
         "ended": {
           "done": "Done",
           "failed": "Failed",
           "stopped": "Stopped",
           "no_response": "No response"
         },
-        "notStartedAge": "Not started · Created {{age}}"
+        "active": "Active"
       },
       "schedule": {
         "daily": "Daily at {{time}}",
@@ -157,7 +154,8 @@
       "follow": {
         "digest": "Digest daily at {{times}}",
         "unavailable": "Not available",
-        "off": "Off"
+        "off": "Off",
+        "next": "next {{when}}"
       },
       "routine": {
         "paused": "Paused",
@@ -165,28 +163,59 @@
         "fromTask": "From {{title}}"
       },
       "actions": {
-        "respond": "Respond",
-        "respondTo": "Respond to {{title}}",
+        "more": "More actions for {{title}}",
         "stop": "Stop",
-        "stopTask": "Stop {{title}}",
-        "openChat": "Open the chat for {{title}}"
+        "markDone": "Mark as done",
+        "markDoneTask": "Mark {{title}} as done",
+        "cancel": "Cancel",
+        "unfollow": "Unfollow",
+        "pause": "Pause",
+        "resume": "Resume",
+        "delete": "Delete"
       },
       "failed": {
-        "stop": "Failed to stop the task"
+        "stop": "Failed to stop the task",
+        "markDone": "Failed to mark the task done",
+        "cancel": "Failed to cancel the reminder",
+        "unfollow": "Failed to unfollow",
+        "pause": "Failed to pause the routine",
+        "resume": "Failed to resume the routine",
+        "delete": "Failed to delete the routine"
       },
-      "created": "Created {{when}}",
-      "endedAt": "Ended {{when}}"
+      "endedAt": "Ended {{when}}",
+      "needsYouDot": "A task needs you",
+      "pending": {
+        "stopping": "Stopping…",
+        "finishing": "Marking done…",
+        "cancelling": "Cancelling…",
+        "unfollowing": "Unfollowing…",
+        "pausing": "Pausing…",
+        "resuming": "Resuming…",
+        "deleting": "Deleting…"
+      },
+      "deleteRoutine": {
+        "title": "Delete “{{name}}”?",
+        "description": "It stops running and is removed. This cannot be undone."
+      },
+      "unfollowConfirm": {
+        "title": "Unfollow {{target}}?",
+        "description": "Its alerts and digest entries stop coming here. To follow it again, ask the Concierge."
+      }
     },
     "menu": {
       "tasks": "Tasks",
-      "outputs": "Outputs"
+      "outputs": "Outputs",
+      "needsYouDot": "A task needs you"
     }
   },
   "reply": {
     "action": "Reply",
     "dismiss": "Cancel reply",
     "jump": "Go to the original message",
-    "openThread": "Open the chat thread"
+    "closeChain": "Close reply chain",
+    "loadingChain": "Loading reply chain",
+    "loadFailed": "Could not load the reply chain",
+    "retry": "Retry"
   },
   "senderGuardian": "Guardian",
   "inputState": {
@@ -199,7 +228,7 @@
   },
   "documentTitle": "{{guardian}} & {{agent}} | Rome",
   "sidebar": {
-    "newChat": "New Chat",
+    "newChat": "New chat",
     "loading": "Loading…",
     "noSessions": "No sessions yet",
     "openSidebar": "Open sidebar"
@@ -221,7 +250,6 @@
     "title": "Share chat",
     "loading": "Loading…",
     "createError": "Couldn't create the link.",
-    "hydrateError": "Couldn't load the whole chat to share.",
     "selectedCount_one": "{{count}} message selected",
     "selectedCount_other": "{{count}} messages selected",
     "createTitle": "Create a share link",
@@ -415,11 +443,25 @@
       "rejectFallback": "Failed to reject",
       "approveStatus": "Failed to approve ({{status}})",
       "rejectStatus": "Failed to reject ({{status}})"
+    },
+    "connectionAccess": {
+      "title": "Allow {{appName}} to access {{connectionLabel}}",
+      "readCount": "{{count}} read",
+      "writeCount": "{{count}} write",
+      "writeApprovalNote": "Write actions still ask for your approval each time",
+      "showDetails": "View {{count}} permissions",
+      "hideDetails": "Hide permissions",
+      "readBadge": "Read",
+      "writeBadge": "Write · asks each time",
+      "allow": "Grant access",
+      "allowed": "Granted {{appName}} access to {{connectionLabel}}",
+      "rejected": "Declined {{appName}} access to {{connectionLabel}}"
     }
   },
   "composer": {
     "placeholderDefault": "How can I help you today?",
     "lockedByCard": "Answer the card above to continue.",
+    "placeholderInThread": "Message in thread",
     "placeholderWithUploads": "Add a message or send the uploaded files...",
     "hints": {
       "skill": "Type / to use a skill",
@@ -519,7 +561,7 @@
     "quota": "{{from}} quota ran out, switched to {{to}}",
     "login": "{{from}} sign-in failed, switched to {{to}}",
     "temporary": "{{from}} is temporarily unavailable, switched to {{to}}",
-    "model_limit": "{{fromModel}} limit reached, switched to {{toModel}}",
+    "model_limit": "Switched to {{toModel}}; {{fromModel}} is unavailable for now",
     "notice": "Switched to {{model}}"
   },
   "modelSelector": {
@@ -531,20 +573,7 @@
     "noMatches": "No matching models.",
     "options": {
       "auto": "Auto",
-      "claudeOpus": "Opus",
-      "opus55": "Opus 5.5",
-      "opus5": "Opus 5",
-      "opus46": "Opus 4.6",
-      "sonnet": "Sonnet",
-      "haiku": "Haiku",
-      "fable": "Fable",
-      "gpt6Astra": "GPT-6 Astra",
-      "gpt61Sol": "GPT-6.1 Sol",
-      "gpt6Sol": "GPT-6 Sol",
-      "gpt6Luna": "GPT-6 Luna",
-      "gpt56Sol": "GPT-5.6 Sol",
-      "gpt56Terra": "GPT-5.6 Terra",
-      "gpt56Luna": "GPT-5.6 Luna"
+      "autoFollowsDefault": "Auto (default provider)"
     }
   },
   "reasoningEffort": {
@@ -581,16 +610,6 @@
     "pickApp": "Pick an app on the left.",
     "skillCount_one": "{{count}} skill",
     "skillCount_other": "{{count}} skills"
-  },
-  "impersonation": {
-    "buttonLabel": "Impersonation",
-    "menuTitle": "Impersonation",
-    "currentlySpeakingAs": "Currently speaking as {{name}}.",
-    "guardianFallback": "Guardian",
-    "guardianWithName": "{{name}} (guardian)",
-    "personLabel": "{{name}} ({{bondLevel}})",
-    "default": "Default",
-    "noOtherUsers": "No other users available."
   },
   "project": {
     "buttonLabel": "Project",
@@ -687,16 +706,6 @@
       "prompt": "Build a morning brief app with frontend design to read my Gmail from the last 24 hours and my upcoming Google Calendar events. Update the dashboard every day at 8:00 AM with the latest priorities, urgent emails, key meetings, deadlines, and recommended next actions. Identify what needs my attention most and send me a short summary on Telegram after each daily update."
     }
   },
-  "thread": {
-    "back": "Back to the chat: {{title}}",
-    "replyPlaceholder": "Reply: {{title}}",
-    "untitled": "Thread",
-    "open": "Open the thread: {{title}}",
-    "stack": "Open the thread, newest: {{preview}}",
-    "stackCount_one": "{{count}} reply",
-    "stackCount_other": "{{count}} replies",
-    "newReplies": "New replies in \"{{title}}\""
-  },
   "automatedInput": {
     "named": "{{kind}} · {{name}}",
     "kinds": {
@@ -732,6 +741,31 @@
     "sendMessage": "Send a message",
     "action": "Action"
   },
+  "voiceConversation": {
+    "start": "Voice conversation",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "end": "End",
+    "state": {
+      "listening": "Listening",
+      "thinking": "Thinking",
+      "speaking": "Speaking",
+      "muted": "Muted"
+    },
+    "asking": "Allow the microphone to talk with Rome",
+    "stopped": {
+      "unavailable": "Voice conversation is not available right now",
+      "listening-failed": "Rome could not listen. The voice conversation ended",
+      "speaking-failed": "Rome could not speak. The voice conversation ended",
+      "chat-refused": "This chat can't take a voice conversation",
+      "time-limit": "The voice conversation reached its time limit",
+      "bad-request": "The voice conversation ended after an error",
+      "microphone-blocked": "Microphone blocked. Allow it in the browser's site settings",
+      "microphone-missing": "No microphone found",
+      "microphone-failed": "The microphone could not start",
+      "connection-lost": "Connection to Rome lost. The voice conversation ended"
+    }
+  },
   "voiceInput": {
     "start": "Start voice input",
     "stop": "Stop voice input",
@@ -760,6 +794,62 @@
       "insufficient_credits": "Not enough Rome credits for voice input. Listening stopped"
     }
   },
+  "providerFailure": {
+    "quota": "{{provider}} hit its usage limit. You can continue once it resets.",
+    "quotaUntil": "{{provider}} hit its usage limit. Rome continues after {{date}}, {{time}}.",
+    "quotaUntilToday": "{{provider}} hit its usage limit. Rome continues after {{time}}.",
+    "quotaUntilTomorrow": "{{provider}} hit its usage limit. Rome continues tomorrow after {{time}}.",
+    "temporary": "{{provider}} is unavailable for now.",
+    "login": "{{provider}} needs you to log in again",
+    "removed": "{{provider}} is not logged in",
+    "creditsUsedUp": "Rome credits are used up",
+    "spendCap": "{{provider}} reached its spending limit",
+    "account": "{{provider}} cannot run on this account",
+    "modelUnavailable": "{{model}} is unavailable",
+    "reasonQuota": "{{provider}} quota used up",
+    "reasonTemporary": "{{provider}} is unavailable for now",
+    "status": {
+      "pausedToday": "Paused · continues after {{time}}",
+      "pausedTomorrow": "Paused · continues tomorrow after {{time}}",
+      "pausedOn": "Paused · continues after {{date}}, {{time}}",
+      "needsYou": "Needs you",
+      "modelUnavailable": "Model unavailable",
+      "paused": "Paused",
+      "pausedUntilToday": "Paused until {{time}}",
+      "pausedUntilTomorrow": "Paused until tomorrow {{time}}",
+      "pausedUntilOn": "Paused until {{date}}, {{time}}"
+    },
+    "logIn": "Log in",
+    "switchTo": "Switch to {{target}}",
+    "useCredits": "Use Rome credits",
+    "alsoMakeDefault": "Also make default",
+    "details": "Details",
+    "switchFailed": "Could not switch",
+    "switched": "Switched to {{target}}",
+    "switchedContinued": "Switched to {{target}}, continued",
+    "recovered": "Recovered",
+    "recoveredContinued": "Recovered, continued",
+    "confirm": {
+      "title": "Switch to {{provider}}?",
+      "body": "This chat continues on {{provider}}, and the stopped turn picks up again.",
+      "bodyCredits": "Every chat runs on Rome credits ({{balance}} left), and the stopped turn picks up again.",
+      "thisChatOnlyHelp": "Only this chat switches. Other chats stay where they are.",
+      "moveExisting": "Move existing chats too",
+      "moveExistingHelp": "Other chats switch to {{provider}} on their next reply.",
+      "switch": "Switch",
+      "cancel": "Cancel",
+      "bodyCreditsAll": "Every chat runs on Rome credits, and the stopped turn picks up again."
+    },
+    "continue": "Continue",
+    "quotaPausedUntil": "{{provider}} hit its usage limit. You can continue after {{date}}, {{time}}.",
+    "quotaPausedUntilToday": "{{provider}} hit its usage limit. You can continue after {{time}}.",
+    "quotaPausedUntilTomorrow": "{{provider}} hit its usage limit. You can continue tomorrow after {{time}}.",
+    "retry": "Retry"
+  },
+  "providerOutage": {
+    "waiting_one": "{{count}} task waiting",
+    "waiting_other": "{{count}} tasks waiting"
+  },
   "outputs": {
     "title": "Outputs",
     "close": "Close outputs",
@@ -773,6 +863,7 @@
     "missing": "Moved or deleted",
     "download": "Download",
     "noPreview": "This file has no preview.",
+    "openInNewTab": "Open in new tab",
     "unavailable": "This file cannot be opened here.",
     "previewFailed": "Failed to load the file",
     "truncated": "Showing the first {{count}} characters.",
@@ -780,20 +871,24 @@
     "edit": "Edit",
     "doneEditing": "Done",
     "filterLabel": "Show",
-    "noneOfType": "No outputs of this kind yet.",
     "today": "Today",
     "earlier": "Earlier",
     "filters": {
       "all": "All",
-      "document": "Documents",
-      "spreadsheet": "Spreadsheets",
-      "page": "Pages"
+      "files": "Files",
+      "media": "Media"
+    },
+    "filterEmpty": {
+      "files": "No files yet.",
+      "media": "No pictures, videos or audio yet."
     },
     "types": {
       "document": "Document",
       "spreadsheet": "Spreadsheet",
       "page": "Page",
       "image": "Picture",
+      "audio": "Audio",
+      "video": "Video",
       "code": "Code",
       "file": "File"
     },
@@ -807,5 +902,49 @@
     "menu": "Chat menu",
     "project": "Project · {{name}}",
     "lastModel": "Last answered by {{model}}"
+  },
+  "taskLink": {
+    "status": {
+      "needs_you": "Needs you",
+      "active": "Active",
+      "later": "Later",
+      "done": "Done",
+      "failed": "Failed",
+      "stopped": "Stopped",
+      "no_response": "No response"
+    },
+    "label": "{{name}}, {{status}}",
+    "untitled": "Task",
+    "mainChat": "Main chat",
+    "backTo": "Back to {{name}}"
+  },
+  "pinnedHint": {
+    "kept": "On {{provider}}",
+    "owner": "You picked {{model}}",
+    "backToDefault": "Back to default",
+    "romeCredits": "Rome credits",
+    "failed": "Could not change it. Try again.",
+    "confirm": {
+      "title": "Back to the default?",
+      "bodyKept": "This chat moves from {{from}} to {{to}}, your default, from its next reply.",
+      "bodyOwner": "This chat stops using {{model}} and follows your default, {{to}}, from its next reply.",
+      "bodyNoDefault": "This chat follows your default from its next reply.",
+      "cancel": "Cancel"
+    }
+  },
+  "topicSettings": {
+    "title": "Topic settings",
+    "name": "Name",
+    "folders": "Working folders",
+    "noFolders": "No working folders yet.",
+    "addFolder": "Add folder",
+    "remove": "Remove {{folder}}",
+    "onDevice": "{{folder}} · {{device}}",
+    "pathOnDevice": "{{path}} on {{device}}",
+    "save": "Save",
+    "cancel": "Cancel",
+    "changedMeanwhile": "The working folders changed while this was open. Check them and save again.",
+    "loadFailed": "Couldn't load the settings.",
+    "nameRequired": "Enter a name."
   }
 }

@@ -389,7 +389,7 @@ describe("connector API GitHub webhook outbox", () => {
 
     expect(response.status).toBe(200);
     await rs.waitFor(() => expect(runAction).toHaveBeenCalledOnce());
-    expect(runAction).toHaveBeenCalledWith("publish_event", {
+    expect(runAction).toHaveBeenCalledWith("system:publish_event", {
       name: "provider:event:github.issue_comment",
       source: "connector",
       payload: { action: "created", issue: { number: 7 } },
@@ -561,6 +561,13 @@ describe("connector API Composio project pin", () => {
     expect(JSON.parse(stored.get("composioProject") ?? "null").projectId).toBe("pr_deleted");
     expect(stored.get("webhookSecret")).toBe("whsec_a");
     expect(stored.get("webhookEndpointId")).toBe("ws_a");
+  });
+
+  it("drops a webhook it cannot verify without a Composio account", async () => {
+    const response = await createApiHandler(context()).handle(request("webhook", "POST", {}));
+
+    expect(response.status).toBe(202);
+    expect(mocks.client.ping).not.toHaveBeenCalled();
   });
 
   describe("while the project cannot be confirmed", () => {

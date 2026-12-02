@@ -28,9 +28,18 @@ import type {
   GrantDisplay,
 } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
+import type { ChatSettingField } from "@rome/api-types/chat-settings";
 
 /** The copy key a slot renders under (`connections.cards.<service>.<key>`). */
 export type SlotKey = "bot" | "session" | "user";
+
+export type ConnectionAccountType =
+  | "bot"
+  | "officialApp"
+  | "personal"
+  | "agentInbox"
+  | "store"
+  | "agent";
 
 /** One independently-connectable credential on a card, in registry vocabulary. */
 export interface ConnectionSlot {
@@ -41,6 +50,7 @@ export interface ConnectionSlot {
   /** The registry grant name this slot revokes (`DELETE
    *  /api/connections/:id/grants/:grant`); null for zero-grant services. */
   grant: string | null;
+  accountType?: ConnectionAccountType;
   /** The backing connection's state: null while it gives Rome no access. */
   state: ConnectionState | null;
   display: GrantDisplay | null;
@@ -52,6 +62,9 @@ export interface ConnectionSlot {
   /** The kind of link an agent has to this slot's account, or null when its
    *  kind of connection takes none. */
   link: AccountLink | null;
+  /** The chat rules this slot's kind offers on its group chats. Empty or
+   *  absent where it offers none, and the slot then shows no chat rules. */
+  chatRules?: ChatSettingField[];
 }
 
 export interface ConnectionCard {
@@ -92,25 +105,25 @@ export interface ConnectionCard {
 const SERVICE_ORDER = [
   "telegram",
   "whatsapp",
-  "wechat",
   "linkedin",
+  "discord_app",
   "discord",
   "email",
   "feishu",
-  "slack_bot",
+  "slack_app",
   "agents",
   "github",
   "google",
-  "slack",
+  "microsoft",
   "shopify",
 ];
 
 const LABELS: Record<string, string> = {
   telegram: "Telegram",
   whatsapp: "WhatsApp",
-  wechat: "WeChat",
   linkedin: "LinkedIn",
-  discord: "Discord",
+  discord: "Discord bot",
+  discord_app: "Discord",
   email: "Email",
   feishu: "Feishu",
   lark: "Lark",
@@ -118,41 +131,68 @@ const LABELS: Record<string, string> = {
   webchat: "Webchat",
   github: "GitHub",
   google: "Google",
+  microsoft: "Microsoft",
   slack: "Slack",
-  slack_bot: "Slack bot",
+  slack_app: "Slack",
   shopify: "Shopify",
   composio: "Composio",
 };
 
-const OAUTH_SERVICES = new Set(["github", "google", "slack", "shopify"]);
+const OAUTH_SERVICES = new Set(["github", "google", "microsoft", "shopify"]);
 
-/** The copy slot key each registry grant renders under. A channel's single
- *  Talk grant is the generic `bot` slot whatever the grant is named; an OAuth
- *  grant is the `user` slot (Slack's `workspace` grant included). */
-const SLOT_KEY_BY_GRANT: Record<string, Record<string, SlotKey>> = {
-  telegram: { bot: "bot" },
-  whatsapp: { session: "bot" },
-  wechat: { account: "bot" },
-  linkedin: { session: "bot" },
-  discord: { bot: "bot" },
-  email: { inbox: "bot" },
-  feishu: { app: "bot" },
-  slack_bot: { bot: "bot" },
-  agents: { cloud: "bot" },
-  github: { user: "user" },
-  google: { user: "user" },
-  slack: { workspace: "user" },
-  shopify: { store: "user" },
+interface GrantPresentation {
+  /** The copy slot key this grant renders under when not folded onto another
+   *  card's slot (e.g. `telegram_user` folds onto `telegram` as `session`). */
+  slot?: SlotKey;
+  accountType: ConnectionAccountType;
+}
+
+/** Per-grant presentation metadata: copy slot key and connected-account badge
+ *  type. A channel's single Talk grant is the generic `bot` slot whatever the
+ *  grant is named; an OAuth grant is the `user` slot. Folded personal-account
+ *  kinds like `telegram_user` omit `slot` because `buildConnectionCards`
+ *  assigns their `session` slot explicitly. */
+const GRANT_PRESENTATION: Record<string, Record<string, GrantPresentation>> = {
+  telegram: { bot: { slot: "bot", accountType: "bot" } },
+  telegram_user: { session: { accountType: "personal" } },
+  whatsapp: { session: { slot: "bot", accountType: "personal" } },
+  linkedin: { session: { slot: "bot", accountType: "personal" } },
+  discord: { bot: { slot: "bot", accountType: "bot" } },
+  discord_app: { bot: { slot: "bot", accountType: "officialApp" } },
+  email: { inbox: { slot: "bot", accountType: "agentInbox" } },
+  feishu: { app: { slot: "bot", accountType: "bot" } },
+  slack_app: { bot: { slot: "bot", accountType: "officialApp" } },
+  agents: { cloud: { slot: "bot", accountType: "agent" } },
+  github: { user: { slot: "user", accountType: "personal" } },
+  google: { user: { slot: "user", accountType: "personal" } },
+  microsoft: { user: { slot: "user", accountType: "personal" } },
+  shopify: { store: { slot: "user", accountType: "store" } },
 };
 
+export function connectionAccountType(
+  connectionKind: string,
+  grant: string | null,
+): ConnectionAccountType | undefined {
+  return grant ? GRANT_PRESENTATION[connectionKind]?.[grant]?.accountType : undefined;
+}
+
 function slotKeyFor(service: string, grant: string): SlotKey {
-  const mapped = SLOT_KEY_BY_GRANT[service]?.[grant];
+  const mapped = GRANT_PRESENTATION[service]?.[grant]?.slot;
   if (mapped) return mapped;
   return OAUTH_SERVICES.has(service) ? "user" : "bot";
 }
 
 function foldIdentity(display: GrantDisplay | null): string | null {
   return display?.displayName || display?.handle || display?.email || null;
+}
+
+export function connectionIdentitySubtitle(
+  display: GrantDisplay | null,
+  title: string | null,
+): string | undefined {
+  return [display?.email, display?.handle].find(
+    (value): value is string => !!value && value !== title,
+  );
 }
 
 function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
@@ -162,11 +202,13 @@ function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
       key: key ?? slotKeyFor(connection.connectionKind, grant),
       connectionId: connection.id,
       grant,
+      accountType: connectionAccountType(connection.connectionKind, grant),
       state: connection.state,
       display,
       identity: foldIdentity(display),
       activeSetupCid: connection.setups[grant] ?? null,
       link: connection.link ?? null,
+      ...(connection.chatRules ? { chatRules: connection.chatRules } : {}),
     };
   });
 }
@@ -263,11 +305,9 @@ function composioCard(status: ComposioCliStatus): ConnectionCard {
 
 /** Personal-account services that present as a `session` slot on their brand's
  *  card rather than a card of their own. One brand, two credentials: Telegram's
- *  bot and the guardian's own account; WeChat's official bot and the guardian's
- *  own account read off the hosting VM. */
+ *  bot and the guardian's own account. */
 const FOLDED_ACCOUNT_SERVICES: Record<string, string> = {
   telegram_user: "telegram",
-  wechat_user: "wechat",
 };
 
 export function buildConnectionCards(

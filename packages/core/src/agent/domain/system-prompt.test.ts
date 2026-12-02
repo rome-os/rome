@@ -213,7 +213,7 @@ describe("the prompts and device connections", () => {
     };
 
   // How a device capability is used comes from the device's report, through
-  // core:device_describe and core:device_run, so a new capability changes no prompt.
+  // system:read_devices and system:run_on_device, so a new capability changes no prompt.
   it("hold no device- or Health-specific text", () => {
     for (const name of ["main", "concierge"]) {
       const { systemPromptPrefix, actions, policy } = definition(name);
@@ -242,10 +242,51 @@ describe("the prompts and device connections", () => {
       { ...material, charter: "", identity: "" },
     );
     expect(prompt).toContain(
-      "goes through `core:device_describe` and `core:device_run`, never `rome-node`",
+      "goes through `system:read_devices` and `system:run_on_device`, never `rome-node`",
     );
     expect(prompt).toContain(
       "`rome-node` runs programs and reads files on the guardian's computers",
+    );
+  });
+
+  it("discovers macOS Window Control and uses the bound window workflow", () => {
+    const { systemPromptPrefix, actions, policy } = definition("main");
+    const prompt = buildPromptPrefix(
+      { name: "main", owner: "core", systemPromptPrefix, actions, policy },
+      { ...material, charter: "", identity: "" },
+    );
+    expect(prompt).toContain(
+      "`rome-node device describe <id>` to check for Window Control (`computer_use`)",
+    );
+    expect(prompt).toMatch(
+      /`computer\.windows`.*`computer\.bind`.*`computer\.observe`.*`computer\.act`.*`computer\.unbind`/,
+    );
+    expect(prompt).toContain("`screenshot: true` and pass `--output <path>`");
+    for (const term of [
+      "rome-node device run <id> computer.request_access",
+      "consent_required",
+      "pending_consent",
+      "needs_system_permission",
+      "guideOpened",
+      "rome-node computer-use setup",
+      "computer.consent.changed",
+      "deviceId",
+      "requestId",
+      "event.afterRevision",
+      "event.expiresInMs",
+      "authorized",
+      "consent_denied",
+      "consent_expired",
+      "permissions_expired",
+      "cancelled",
+      "not_found",
+    ])
+      expect(prompt).toContain(term);
+    expect(prompt).toContain(
+      "prefer an observed `element` with `press`, `set_value`, `increment` or `decrement`",
+    );
+    expect(prompt).toContain(
+      "Do not show a `connect_service` card or ask for an external `computer_use`",
     );
   });
 });

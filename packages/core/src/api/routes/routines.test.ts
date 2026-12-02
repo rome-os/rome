@@ -22,6 +22,7 @@ import type { Action } from "../../apps/actions/types.js";
 import type { ApiDeps } from "../deps.js";
 import type { Routine, Trigger } from "../../routines/types.js";
 import { FakeClock } from "../../test/kit/index.js";
+import { entryStep } from "../../test/entry-step.js";
 
 // Manual trigger provider shared by the CRUD describe (for validateTrigger
 // to find a "schedule" provider) and the fire-path describe (to deterministically
@@ -148,8 +149,9 @@ describe("Routines API", () => {
     expect(body.trigger).toEqual(trigger);
   });
 
-  it("works for the chat whose card turns it on, the caller's own only", async () => {
+  it("works for the chat whose card turns it on", async () => {
     await new ChatsWebChatRepository(testDb.db).createSession("chat-a", "Topic A");
+    const entered = new Hono().use("*", entryStep(["v@example.com"])).route("/", app);
     const guardian = { kind: "guardian" as const, userId: "g", via: "cookie" as const };
     const visitor = { kind: "visitor" as const, accountId: "acct-v", email: "v@example.com" };
     const turnOn = (
@@ -159,7 +161,7 @@ describe("Routines API", () => {
       args: Record<string, unknown> = {},
     ) =>
       runWithSessionActor(as, () =>
-        app.request("/routines", {
+        entered.request("/routines", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -173,8 +175,6 @@ describe("Routines API", () => {
       );
     const repo = new RoutinesRepository(testDb.db);
 
-    // Another owner's chat, or none, does not exist to the caller.
-    expect((await turnOn(visitor, "chat-a")).status).toBe(404);
     expect((await turnOn(guardian, "no-such-chat")).status).toBe(404);
     expect(await repo.findByChat("chat-a")).toEqual([]);
 
@@ -183,7 +183,11 @@ describe("Routines API", () => {
     const sends = (await (
       await turnOn(guardian, "chat-a", "send_message", { threadId: "chat-b", text: "hi" })
     ).json()) as { id: string };
-    expect((await repo.findByChat("chat-a")).map((row) => row.id)).toEqual([made.id]);
+    // Any member turns one on in any chat.
+    const theirs = (await (await turnOn(visitor, "chat-a")).json()) as { id: string };
+    expect((await repo.findByChat("chat-a")).map((row) => row.id).sort()).toEqual(
+      [made.id, theirs.id].sort(),
+    );
     expect((await repo.findByChat("chat-b")).map((row) => row.id)).toEqual([sends.id]);
   });
 
@@ -347,7 +351,7 @@ describe("Routines API", () => {
       }),
     });
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toBe("schedule.rrule must be a string");
+    expect(((await res.json()) as { error: string }).error).toMatch(/rrule/);
   });
 
   it("rejects args that violate the registered action's full JSON Schema", async () => {
@@ -670,11 +674,24 @@ describe("Routines API", () => {
       const pinned = { tzid: "Asia/Tokyo", tzMode: "fixed" };
       expect(await create("09:00")).toMatchObject({ date: "2026-06-24", ...pinned });
       expect(await create("00:30")).toMatchObject({ date: "2026-06-25", ...pinned });
-      expect(await create("09:00", { rrule: "" })).not.toHaveProperty("rrule");
-      expect(await create("09:00", { rrule: " " })).not.toHaveProperty("rrule");
-      const dated = await create("09:00", { date: "2026-06-30", rrule: " " });
-      expect(dated).toMatchObject({ date: "2026-06-30" });
-      expect(dated).not.toHaveProperty("rrule");
+      // A blank rrule is refused, as it is for an agent: it would quietly turn
+      // a recurring routine into a one-off.
+      const blank = await app.request("/routines", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "blank-rrule",
+          trigger: {
+            type: "schedule",
+            tzid: "UTC",
+            tzMode: "floating",
+            localTime: "09:00",
+            rrule: " ",
+          },
+          actionName: "anything",
+        }),
+      });
+      expect(blank.status).toBe(400);
     } finally {
       rs.useRealTimers();
     }

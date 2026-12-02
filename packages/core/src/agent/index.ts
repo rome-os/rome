@@ -68,7 +68,12 @@ export {
   questionCardUi,
   REPLY_TO_PARAMETER,
 } from "./domain/ask-question.js";
-export type { PromptFacts, PromptMessage, UnseenMessage } from "./domain/prompt-facts.js";
+export type {
+  PromptFacts,
+  PromptMessage,
+  ThreadRead,
+  UnseenMessage,
+} from "./domain/prompt-facts.js";
 export {
   currentMessageSection,
   replyContextLine,
@@ -110,6 +115,12 @@ export {
 export type { Skill, SkillCatalog } from "./domain/skill.js";
 export type { AgentAction, AgentActions } from "./domain/agent-action.js";
 export type { AgentLog } from "./domain/agent-log.js";
+export {
+  COMPUTER_CONSENT_EVENT,
+  COMPUTER_CONSENT_SOURCE,
+  type ConsentWatchParams,
+  validateConsentWatch,
+} from "./domain/consent-watch.js";
 export type { WakeUp } from "./domain/defer.js";
 export {
   projectSummary,
@@ -140,6 +151,7 @@ export {
   CODEX_SOL_MODEL,
   CODEX_TERRA_MODEL,
   isModelSelectionId,
+  canonicalModelSelection,
   MODEL_SELECTIONS,
   type ModelSelection,
   type ModelSelectionId,
@@ -155,16 +167,27 @@ export {
   type ProviderAvailabilityState,
 } from "./domain/model-account-report.js";
 export {
+  isDefaultProvider,
+  providerOfDefault,
+  runsOnRomeCredits,
+  type DefaultProvider,
+  type DefaultProviderNote,
+  type SignedInProviders,
+} from "./domain/default-provider.js";
+export {
+  createDefaultProviders,
+  type DefaultProviderChange,
+  type DefaultProviders,
+} from "./application/default-providers.js";
+export { createDefaultProviderSetting } from "./infrastructure/settings/default-provider-setting.js";
+export {
   codexStrongSelection,
+  followingSelection,
+  strengthOfSelection,
   selectionOfStrength,
   type ModelStrength,
 } from "./domain/model-strength.js";
-export {
-  sameProviderTarget,
-  soleProviderAtUsageLimit,
-  usageSwitchTarget,
-  type UsageSwitchTarget,
-} from "./domain/usage-switch.js";
+export { sameProviderTarget, type UsageSwitchTarget } from "./domain/usage-switch.js";
 export {
   createModelAccounts,
   type CreateModelAccountsOptions,
@@ -233,12 +256,6 @@ export {
 } from "./application/agent-input-queue.js";
 export type { PushLevel, TurnActor, TurnFacts } from "./domain/turn-facts.js";
 export { sameActor } from "./domain/turn-facts.js";
-export {
-  type Audience,
-  messagingAudience,
-  narrowerAudience,
-  turnAudience,
-} from "./domain/turn-audience.js";
 export type { DeferTool } from "./application/ask-user-tools.js";
 export {
   parentTurnSession,
@@ -304,5 +321,7 @@ export { fetchRomeCredits } from "./infrastructure/model/codex/rome-credits.js";
 export {
   ambiguousQuota,
   failoverReason,
+  providerFailureReason,
   type FailoverReason,
+  type ProviderFailureReason,
 } from "./domain/failover-reason.js";

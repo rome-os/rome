@@ -3,8 +3,8 @@
 
 import { Hono } from "hono";
 import { z } from "zod";
-import { resolveGuardianSession } from "../access/guardian-session.js";
-import type { DrizzleDb } from "../db/index.js";
+import { enteredPerson } from "../access/require-entry.js";
+import { bySignedInSession } from "../access/team.js";
 import { readCappedBody } from "../lib/read-capped-body.js";
 import { createLogger } from "../logger.js";
 import { ingestEnvelopeSchema, MAX_BATCH_BYTES, MAX_ITEMS_PER_BATCH } from "./domain/ingest.js";
@@ -19,11 +19,8 @@ const INGESTS_PER_MINUTE = 60;
 const stateSchema = z.object({ state: z.enum(["active", "paused", "off"]) });
 
 export interface PersonalDataRoutesDeps {
-  db: DrizzleDb;
   personalData: PersonalDataRepository;
   now?: () => number;
-  /** Who the request is. Default: the guardian session resolved from the request. */
-  guardianSession?: typeof resolveGuardianSession;
 }
 
 export function personalDataRoutes(deps: PersonalDataRoutesDeps): Hono {
@@ -31,11 +28,16 @@ export function personalDataRoutes(deps: PersonalDataRoutesDeps): Hono {
   const now = deps.now ?? Date.now;
   const recentIngests = new Map<string, number[]>();
 
-  // Only the guardian's own signed-in session reads or writes personal data.
-  // A loopback caller, which an agent's shell is, does not count here.
+  // Only the guardian writes personal data, because the store has no owner and
+  // agents read everything in it as the guardian's. A loopback caller, which an
+  // agent's shell is, neither reads nor writes it here.
   app.use("/personal-data/*", async (c, next) => {
-    const session = await (deps.guardianSession ?? resolveGuardianSession)(c, deps.db);
-    if (!session || session.via !== "cookie") {
+    const actor = enteredPerson(c);
+    if (!bySignedInSession(actor)) {
+      return c.json({ error: "Guardian session required" }, 403);
+    }
+    const reads = c.req.method === "GET" || c.req.method === "HEAD";
+    if (!reads && actor.kind !== "guardian") {
       return c.json({ error: "Guardian session required" }, 403);
     }
     c.header("Cache-Control", "no-store");

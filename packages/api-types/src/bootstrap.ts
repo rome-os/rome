@@ -1,4 +1,4 @@
-// SPA bootstrap wire states. Access-control contract: docs/architecture/access-control.md.
+// SPA bootstrap wire states. Access-control contract: docs/design/access.md.
 
 export type BootstrapPhase = BootstrapState["phase"];
 

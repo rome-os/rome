@@ -57,4 +57,8 @@ export interface SaidMessage {
   /** The agent card the message holds (docs/domains/chats.md#agent-card).
    *  Its plain-text line is the body's text. */
   readonly card?: AgentCardPart;
+  /** Set when the body's text is only the plain-text lines of widgets the
+   *  message holds, such as an approval's preview or an app's widget: the
+   *  message has no text of its own. */
+  readonly widgetLinesOnly?: true;
 }

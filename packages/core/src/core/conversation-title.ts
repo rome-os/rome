@@ -90,7 +90,6 @@ const TITLE_TURN: TurnFacts = {
   sharedContext: () => undefined,
   pushLevel: () => undefined,
   actor: () => undefined,
-  audience: () => "shared",
   reportedTask: () => undefined,
   inTurn: (fn) => fn(),
 };
@@ -124,11 +123,12 @@ export function createConversationTitleGenerator(
               list: () => [],
               permits: () => false,
               appOf: () => undefined,
+              find: () => undefined,
               run: async () => {
                 throw new Error("Conversation title generation cannot execute actions");
               },
             },
-            skills: { list: () => [] },
+            skills: { list: () => [], find: () => undefined },
             subagents: {
               list: () => [],
               run: async () => {

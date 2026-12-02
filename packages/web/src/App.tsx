@@ -17,20 +17,12 @@ import { DEV_ROUTES } from "./pages/dev/dev-routes";
 
 // /chat is the home route and what the first-load trace targets, so FreePage +
 // the shell stay eager. Every other route is split into its own chunk so the
-// initial bundle for /chat doesn't ship Settings, People, Memory, Apps, etc.
+// initial bundle for /chat doesn't ship Settings, Memory, Apps, etc.
 const LoginPage = lazy(() => import("./pages/LoginPage"));
 const ConnectPage = lazy(() => import("./pages/ConnectPage"));
 const OnboardPage = lazy(() => import("./pages/OnboardPage"));
 const CallbackPage = lazy(() => import("./pages/CallbackPage"));
 const SharePage = lazy(() => import("./pages/share/SharePage"));
-const PeoplePage = lazy(() => import("./pages/PeoplePage"));
-const EnvoysPage = lazy(() => import("./pages/envoys/EnvoysPage"));
-// The /people redirect lives with the views it forwards to, so the paths are
-// written once; it rides their chunk, which is the one about to render anyway.
-const PeopleIndexRedirect = lazy(() =>
-  import("./pages/PeoplePage").then((m) => ({ default: m.PeopleIndexRedirect })),
-);
-const PersonDetailPage = lazy(() => import("./pages/PersonDetailPage"));
 const AssistantsPage = lazy(() => import("./pages/AssistantsPage"));
 const MemoryPage = lazy(() => import("./pages/MemoryPage"));
 const ProjectsPage = lazy(() => import("./pages/ProjectsPage"));
@@ -39,17 +31,13 @@ const RoutineDetailPage = lazy(() => import("./pages/RoutineDetailPage"));
 const SessionsPage = lazy(() => import("./pages/SessionsPage"));
 const AppsIndexPage = lazy(() => import("./pages/AppsIndexPage"));
 const AppDetailPage = lazy(() => import("./pages/AppDetailPage"));
-const InboxPage = lazy(() => import("./pages/InboxPage"));
 const AppInstallConfirmPage = lazy(() => import("./pages/AppInstallConfirmPage"));
 const AppRemixConfirmPage = lazy(() => import("./pages/AppRemixConfirmPage"));
 const AppEmbeddedPage = lazy(() => import("./pages/AppEmbeddedPage"));
 const AppFullPage = lazy(() => import("./pages/AppFullPage"));
 const DesktopPage = lazy(() => import("./pages/DesktopPage"));
-const WechatDesktopPage = lazy(() => import("./pages/WechatDesktopPage"));
 const DeviceConnectPage = lazy(() => import("./pages/DeviceConnectPage"));
-const NamedDesktopPage = lazy(() =>
-  import("./pages/DesktopPage").then((m) => ({ default: m.NamedDesktopPage })),
-);
+const ConnectAccountPage = lazy(() => import("./pages/ConnectAccountPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const SettingsDialog = lazy(() => import("./pages/SettingsDialog"));
 const SettingsTabPage = lazy(() => import("./pages/SettingsTabPage"));
@@ -128,10 +116,10 @@ export default function App() {
               <Route key={path} path={path} element={<Component />} />
             ))}
 
-          {/* Inbox is a host page, not an embedded app (see HOST_APP_ROUTES in
-              lib/auth-routing.ts) — a full-mode link to it must not reach
-              AppFullPage, which would 404 probing the nonexistent manifest. */}
-          <Route path="/full/apps/inbox/*" element={<Navigate to="/apps/inbox" replace />} />
+          {/* Rome has no Inbox app; old links to the page it had land on the
+              home page. */}
+          <Route path="/apps/inbox/*" element={<Navigate to="/" replace />} />
+          <Route path="/full/apps/inbox/*" element={<Navigate to="/" replace />} />
           {/* Sessions is a host-owned app. show_app addresses it through the
               same /full/apps/:appId/:route shape as installed apps so it can
               be mounted as a workspace tile for background fork processing. */}
@@ -166,19 +154,9 @@ export default function App() {
                 with /chat/*, so moving between it and a topic chat keeps the
                 workspace mounted. */}
             <Route path="/message" element={<FreePage />} />
-            {/* The event log is a tab of the Activity page, which keeps the
-                Sessions address. */}
-            <Route path="/activity" element={<Navigate to="/sessions/events" replace />} />
+            {/* The Activity page keeps the Sessions address. */}
+            <Route path="/activity" element={<Navigate to="/sessions" replace />} />
             <Route path="/assistants" element={<AssistantsPage />} />
-            {/* The person page takes its own segment rather than sharing the
-                roster's: a person id is a slug of the display name the guardian
-                gave them, so `directory` is an id they can mint, and a static
-                route beside it would leave such a person unreachable. */}
-            <Route path="/people" element={<PeopleIndexRedirect />} />
-            <Route path="/people/latest" element={<PeopleIndexRedirect />} />
-            <Route path="/people/directory" element={<PeoplePage />} />
-            <Route path="/people/person/:personId" element={<PersonDetailPage />} />
-            <Route path="/envoys/*" element={<EnvoysPage />} />
             <Route path="/memory/*" element={<MemoryPage />} />
             <Route path="/projects/*" element={<ProjectsPage />} />
             <Route path="/sessions/*" element={<SessionsPage />} />
@@ -189,12 +167,6 @@ export default function App() {
             <Route path="/install-app/:handle" element={<AppInstallConfirmPage />} />
             <Route path="/install-app/:handle/:slug" element={<AppInstallConfirmPage />} />
             <Route path="/remix-app" element={<AppRemixConfirmPage />} />
-            {/* Static routes win over the dynamic /apps/:appId embed route in
-                react-router's ranking, so inbox links open this host page
-                instead of the (non-existent) embedded app frontend. Deep links
-                under /apps/inbox/* collapse onto the dashboard. */}
-            <Route path="/apps/inbox" element={<InboxPage />} />
-            <Route path="/apps/inbox/*" element={<Navigate to="/apps/inbox" replace />} />
             {/* Deliberately OUTSIDE /apps/:appId/* — AuthGate classifies
                 /apps/<segment> via getRoutedAppId, so a details route in that
                 namespace would be treated as embedded app "detail" (public-app
@@ -203,11 +175,12 @@ export default function App() {
             <Route path="/app-details/:appId" element={<AppDetailPage />} />
             <Route path="/apps/:appId/*" element={<AppEmbeddedPage />} />
             <Route path="/desktop" element={<DesktopPage />} />
-            <Route path="/desktop/wechat" element={<WechatDesktopPage />} />
-            <Route path="/desktop/:name" element={<NamedDesktopPage />} />
             {/* Where a connect card's Connect leads for a device capability;
                 the device's own app opens its flow at this path. */}
             <Route path="/connections/device/:capability" element={<DeviceConnectPage />} />
+            {/* The link Rome sends a sender it does not know. Not /connect, which
+                is the instance-enroll page. */}
+            <Route path="/connect-account" element={<ConnectAccountPage />} />
             {/* Guide merged into the Showcases app; keep the old path working. */}
             <Route path="/guide" element={<Navigate to="/apps/showcases" replace />} />
           </Route>

@@ -35,7 +35,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     schema: inputSchema,
     execute: async ({ toolkit }) => {
       // Rome-brokered toolkits (GitHub, Slack, Shopify) are connected by Rome
-      // itself, through core's own connect_account tool and card. Never start a
+      // itself, through core's own connect_service tool and card. Never start a
       // Composio OAuth here: that would create a second, unmanaged connection.
       if (isRomeManagedToolkit(toolkit)) {
         return { status: "error", error: romeManagedConnectHint(toolkit) };
@@ -59,7 +59,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         // re-runs connector_connect per toolkit after signing in.
         return {
           status: "error",
-          error: `Not signed in to Composio. Call connector_login once to sign in, then re-run connector_connect with toolkit "${toolkit}" to authorize it.`,
+          error: `Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_connect with toolkit "${toolkit}" to authorize it.`,
         };
       }
       try {

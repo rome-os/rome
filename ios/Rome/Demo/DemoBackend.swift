@@ -2,6 +2,62 @@
 import Foundation
 import UIKit
 
+/// The demo's Claude login socket: `auth_url` after a beat, then
+/// `auth_error` for the code "wrong" and a login for any other.
+@MainActor
+final class DemoLoginSocket: LoginSocket {
+    private var frames: [String] = []
+    private var waiting: CheckedContinuation<String?, Never>?
+    private var closed = false
+    private let loggedIn: () -> Void
+    /// How long a code takes to check; tests pass zero.
+    private let check: Duration
+
+    /// `beat`: how long the sign-in page takes to come.
+    init(beat: Duration = .seconds(1.2), check: Duration = .seconds(0.8), loggedIn: @escaping () -> Void) {
+        self.loggedIn = loggedIn
+        self.check = check
+        Task { [weak self] in
+            if beat > .zero { try? await Task.sleep(for: beat) }
+            self?.push(#"{"type":"auth_url","url":"https://claude.ai/oauth/authorize?code=true&client_id=demo"}"#)
+        }
+    }
+
+    private func push(_ frame: String) {
+        if let waiting {
+            self.waiting = nil
+            waiting.resume(returning: frame)
+        } else {
+            frames.append(frame)
+        }
+    }
+
+    func receive() async throws -> String {
+        if !frames.isEmpty { return frames.removeFirst() }
+        if closed { throw URLError(.networkConnectionLost) }
+        guard let frame = await withCheckedContinuation({ waiting = $0 }) else { throw URLError(.networkConnectionLost) }
+        return frame
+    }
+
+    func send(_ text: String) async throws {
+        guard let frame = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)), frame["type"]?.string == "submit_code" else { return }
+        if check > .zero { try? await Task.sleep(for: check) }
+        if frame["code"]?.string?.lowercased() == "wrong" {
+            push(#"{"type":"auth_error","message":"Invalid code"}"#)
+        } else {
+            loggedIn()
+        }
+    }
+
+    func close() {
+        closed = true
+        if let waiting {
+            self.waiting = nil
+            waiting.resume(returning: nil)
+        }
+    }
+}
+
 /// Delivers events inside the app, for the demo backend.
 @MainActor
 final class LocalEventBus: LiveEventSource {
@@ -14,6 +70,10 @@ final class LocalEventBus: LiveEventSource {
     }
 
     func unsubscribe(_ token: UUID) { handlers[token] = nil }
+
+    /// Whether anyone still listens to `topic`.
+    func isListening(to topic: String) -> Bool { handlers.values.contains { $0.topic == topic } }
+
     func pause() {}
     func resume() {}
 
@@ -47,8 +107,14 @@ final class DemoBackend: RomeBackend {
     private var chats: [String: ChatSession] = [:]
     private var tasks: [ConciergeTask] = []
     private var topicChats: [ConciergeChat] = []
+    /// Archived topic chats, latest archived first; their messages stay.
+    private var archivedTopics: [ConciergeChat] = []
+    /// The follows each archived chat's archive moved to the main chat.
+    private var movedFollows: [String: [ConciergeChatWork.Follow]] = [:]
     /// Each topic chat's last activity, for the chat list; the drawer sorts by it.
     private var topicActivity: [String: Date] = [:]
+    /// When each pinned topic chat was pinned. None is pinned at first.
+    private var topicPins: [String: Date] = [:]
     /// Files sent with messages, by their asset path.
     private var assets: [String: Data] = [:]
     private var approvals: [String: ApprovalRecord] = [:]
@@ -66,7 +132,7 @@ final class DemoBackend: RomeBackend {
     /// `longChat`: the full data with a main chat long enough to page, ending
     /// in a long digest that folds: what a cold launch from kept rows meets.
     /// It has more topic chats than the drawer's first page, too.
-    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat }
+    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat, olderTopics }
     private let variant: Variant
 
     init(variant: Variant = .full) {
@@ -76,10 +142,17 @@ final class DemoBackend: RomeBackend {
             messages[conciergeChatID] = []
             tasks = []
             topicChats = []
+            archivedTopics = []
         }
         if variant == .longChat {
             lengthenMainChat()
             addOlderTopicChats()
+        }
+        if variant == .olderTopics {
+            let ids: Set<String> = ["topic-home", "topic-trip", "topic-books", "topic-meals", "topic-location", "topic-mail"]
+            topicChats.removeAll { !ids.contains($0.id) }
+            for chat in topicChats { topicActivity[chat.id] = .now.addingTimeInterval(chat.id == "topic-home" ? -60 : -15 * 86400) }
+            topicPins["topic-books"] = .now
         }
     }
 
@@ -212,23 +285,86 @@ final class DemoBackend: RomeBackend {
         return data
     }
 
+    /// A stored picture by its logical path, else a short trip plan as text.
+    func linkedFile(_ file: LinkedFile) async throws -> Data {
+        if file.apiPath.hasPrefix("/chat/sessions/") { return try await chatOutputFile(path: file.apiPath) }
+        try await pause(0.2)
+        var components = URLComponents()
+        components.percentEncodedQuery = file.query
+        if let logical = components.queryItems?.first(where: { $0.name == "path" })?.value, let data = assets[logical] { return data }
+        return Data("# 京都行程\n\n周六：伏见稻荷、清水寺；周日：岚山、金阁寺。\n".utf8)
+    }
+
     func renameChat(_ id: String, to name: String) async throws {
         try await pause(0.2)
         if let index = topicChats.firstIndex(where: { $0.id == id }) { topicChats[index].name = name }
         bus.emit(LiveTopic.chat(id), .sessionName(sessionId: id, name: name))
     }
 
+    func pinChat(_ id: String, pinned: Bool) async throws {
+        try await pause(0.2)
+        topicPins[id] = pinned ? .now : nil
+    }
+
     func archiveChat(_ id: String) async throws {
         try await pause(0.2)
+        if let chat = topicChats.first(where: { $0.id == id }) { archivedTopics.insert(chat, at: 0) }
         topicChats.removeAll { $0.id == id }
     }
 
+    func archivedTopicChats() async throws -> [ChatSession] {
+        try await pause(0.2)
+        // Latest archived first, an hour apart.
+        return archivedTopics.enumerated().map { index, chat in
+            ChatSession(id: chat.id, name: chat.name, agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now.addingTimeInterval(Double(-index * 3600))), activityAt: topicActivity[chat.id].map(RomeDate.string), pinnedAt: nil)
+        }
+    }
+
+    func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws {
+        try await pause(0.2)
+        guard let chat = archivedTopics.first(where: { $0.id == id }) else { throw APIError.notFound }
+        archivedTopics.removeAll { $0.id == id }
+        movedFollows[id] = nil
+        topicChats.append(chat)
+    }
+
+    /// An archived chat's follows its archive moved. Any other chat answers
+    /// as an older instance does, so its archive and delete ask as before.
+    func chatWork(chatId: String) async throws -> ConciergeChatWork {
+        try await pause(0.2)
+        guard archivedTopics.contains(where: { $0.id == chatId }) else { throw APIError.notFound }
+        return ConciergeChatWork(movedFollows: movedFollows[chatId] ?? [])
+    }
+
     func deleteChat(_ id: String) async throws {
-        try await archiveChat(id)
+        try await pause(0.2)
+        topicChats.removeAll { $0.id == id }
+        archivedTopics.removeAll { $0.id == id }
     }
 
     /// Chats whose messages cannot be read, for the load-error bar's snapshots.
     var unreadableChats: Set<String> = []
+
+    func threadPage(sessionId: String, anchor: String, before: String?, after: String?, limit: Int) async throws -> ThreadPage {
+        let all = Self.withThreadRoots(Self.withTurns(messages[sessionId] ?? []))
+        guard let pressed = all.first(where: { $0.id == anchor && !$0.isTrace }) else { throw APIError.notFound }
+        let chain = all.filter { !$0.isTrace && $0.chatThreadId == pressed.chatThreadId }
+        guard let at = chain.firstIndex(where: { $0.id == (before ?? after ?? anchor) }) else { throw APIError.notFound }
+        let start = after != nil ? at + 1 : max(0, at - limit)
+        let end = before != nil ? at : min(chain.count, at + limit + 1)
+        return ThreadPage(messages: Array(chain[start..<end]), hasOlder: after != nil || start > 0, hasNewer: before != nil || end < chain.count)
+    }
+
+    private static func withThreadRoots(_ messages: [ChatMessage]) -> [ChatMessage] {
+        var roots: [String: String] = [:]
+        return messages.map { message in
+            var message = message
+            let original = message.parts.lazy.compactMap(\.replyQuote).first?.messageId
+            message.chatThreadId = original.flatMap { roots[$0] } ?? message.id
+            roots[message.id] = message.chatThreadId
+            return message
+        }
+    }
 
     func messages(sessionId: String, before: String?, limit: Int) async throws -> MessagePage {
         try await pause(0.3)
@@ -238,91 +374,8 @@ final class DemoBackend: RomeBackend {
         let all = messages[sessionId] ?? []
         let end = before.flatMap { cursor in all.firstIndex { $0.id == cursor } } ?? all.count
         let start = max(0, end - limit)
-        let turned = Self.withTurns(all)
-        return MessagePage(messages: Array(turned[start..<end]).map(Self.withThreads), nextCursor: start > 0 ? all[start].id : nil)
-    }
-
-    /// The Concierge chats of the demo: the main chat and the topic chats.
-    private func isConcierge(_ sessionId: String) -> Bool {
-        sessionId == conciergeChatID || topicChats.contains { $0.id == sessionId }
-    }
-
-    /// A page of a Concierge chat by its main-line messages, as an instance answers
-    /// `type=concierge`: each carries the summary of the thread it roots, the newest
-    /// page names the threads with unread replies whose root is older, and the trace
-    /// rows of the page's turns come with it. The cursor is `c:` and a key.
-    func conciergeMessages(sessionId: String, before: String?, limit: Int, through: String?) async throws -> MessagePage {
-        guard isConcierge(sessionId) else {
-            // Not a Concierge chat: it is read by turns.
-            if let through { return try await messages(sessionId: sessionId, through: through, limit: limit) }
-            return try await messages(sessionId: sessionId, before: nil, limit: limit)
-        }
-        try await pause(0.3)
-        if unreadableChats.contains(sessionId) { throw APIError.server(status: 503, message: nil) }
-        let all = Self.withTurns(messages[sessionId] ?? []).map(Self.withThreads)
-        let main = all.filter { !$0.isTrace && ($0.chatThreadId == nil || $0.chatThreadId == $0.id) }
-        let end = before.flatMap { cursor in main.firstIndex { "c:\($0.id)" == cursor } } ?? main.count
-        var start = max(0, end - limit)
-        // `through` holds every main-line message down to the root of its thread, and two older ones.
-        if let through, let held = all.first(where: { $0.id == through }),
-           let rootAt = main.firstIndex(where: { $0.id == (held.chatThreadId ?? held.id) }), rootAt < start {
-            start = max(0, rootAt - 2)
-        }
-        let page = Array(main[start..<end])
-        var body: [ChatMessage] = []
-        var summaries: [String: ThreadSummary] = [:]
-        for message in page {
-            body.append(message)
-            let replies = all.filter { !$0.isTrace && $0.chatThreadId == message.id && $0.id != message.id }
-            if let summary = ThreadSummary.of(replies: replies) {
-                summaries[message.id] = summary
-                body.append(summary.latest)
-            }
-        }
-        var titles: [String: String] = [:]
-        var outside: [ChatMessage] = []
-        if before == nil {
-            let onPage = Set(page.map(\.id))
-            var waiting: [(root: String, summary: ThreadSummary)] = []
-            for root in Set(all.compactMap { $0.chatThreadId }) where !onPage.contains(root) {
-                let replies = all.filter { !$0.isTrace && $0.chatThreadId == root && $0.id != root }
-                guard let summary = ThreadSummary.of(replies: replies), summary.unreadCount > 0,
-                      let newest = replies.last(where: { ThreadStacks.counts($0) && $0.role != "user" && $0.read == false }) else { continue }
-                var entry = summary
-                entry.latest = newest
-                waiting.append((root, entry))
-            }
-            for (root, summary) in waiting.sorted(by: { $0.summary.unreadAt < $1.summary.unreadAt }) {
-                summaries[root] = summary
-                outside.append(summary.latest)
-                if let title = summary.latest.chatThreadTitle ?? threadTitles[root] { titles[root] = title }
-            }
-        }
-        let turns = Set((body + outside).compactMap(\.turnId))
-        let traces = all.filter { $0.isTrace && ($0.turnId.map(turns.contains) ?? false) }
-        var seen = Set<String>()
-        let flat = (body + outside + traces).filter { seen.insert($0.id).inserted }
-        let answer = ConciergeAnswer(body: body, oldestAt: page.map(\.date).min(), summaries: summaries, titles: titles, root: nil)
-        return MessagePage(messages: flat, nextCursor: start > 0 ? "c:\(main[start].id)" : nil, concierge: answer)
-    }
-
-    /// One thread whole, named by any message of it: its root with every reply, and the traces of their turns.
-    func conciergeThread(sessionId: String, key: String) async throws -> MessagePage {
-        try await pause(0.25)
-        let all = Self.withTurns(messages[sessionId] ?? []).map(Self.withThreads)
-        guard let held = all.first(where: { $0.id == key }) else {
-            return MessagePage(messages: [], nextCursor: nil, concierge: ConciergeAnswer(body: [], oldestAt: nil, summaries: [:], titles: [:], root: nil))
-        }
-        let root = held.chatThreadId ?? held.id
-        let replies = all.filter { !$0.isTrace && $0.chatThreadId == root && $0.id != root }
-        let rootMessage = all.first { $0.id == root } ?? held
-        let body = [rootMessage] + replies
-        let turns = Set(body.compactMap(\.turnId))
-        let traces = all.filter { $0.isTrace && ($0.turnId.map(turns.contains) ?? false) }
-        var summaries: [String: ThreadSummary] = [:]
-        if let summary = ThreadSummary.of(replies: replies) { summaries[root] = summary }
-        let answer = ConciergeAnswer(body: body, oldestAt: rootMessage.date, summaries: summaries, titles: [:], root: root)
-        return MessagePage(messages: body + traces, nextCursor: nil, concierge: answer)
+        let turned = Self.withThreadRoots(Self.withTurns(all))
+        return MessagePage(messages: Array(turned[start..<end]), nextCursor: start > 0 ? all[start].id : nil)
     }
 
     /// Turns the way the server keeps them: each message the guardian writes
@@ -340,15 +393,15 @@ final class DemoBackend: RomeBackend {
     func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink {
         try await pause(0.4)
         guard !turnIds.isEmpty else { throw APIError.server(status: 400, message: nil) }
-        let title = topicChats.first { $0.id == sessionId }?.name ?? String(localized: "Chat")
-        let link = ChatShareLink(id: "share-\(nextID())", url: "/share/demo\(nextID())", title: title, createdAt: RomeDate.string(.now))
+        let chatName = topicChats.first { $0.id == sessionId }?.name ?? String(localized: "Chat")
+        let link = ChatShareLink(id: "share-\(nextID())", url: "/share/demo\(nextID())", title: chatName, createdAt: RomeDate.string(.now), chatId: sessionId, chatName: chatName)
         shares[sessionId, default: []].insert(link, at: 0)
         return link
     }
 
-    func chatShares(sessionId: String) async throws -> [ChatShareLink] {
+    func allShares() async throws -> [ChatShareLink] {
         try await pause(0.25)
-        return shares[sessionId] ?? []
+        return shares.values.flatMap { $0 }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
     func revokeShare(id: String) async throws {
@@ -356,47 +409,11 @@ final class DemoBackend: RomeBackend {
         for key in shares.keys { shares[key]?.removeAll { $0.id == id } }
     }
 
-    /// The demo is an instance with chat threads and read marks: every message
-    /// says its thread, and is read unless the demo made it unread.
-    private static func withThreads(_ message: ChatMessage) -> ChatMessage {
-        var message = message
-        message.knowsThreads = true
-        if message.read == nil { message.read = true }
-        return message
-    }
-
-    /// The message as an instance records one the guardian has not seen yet.
-    private func unread(_ message: ChatMessage) -> ChatMessage {
-        var message = message
-        message.read = false
-        return message
-    }
-
-    func markMessagesRead(sessionId: String, ids: [String]) async -> Bool {
-        let wanted = Set(ids)
-        guard let held = messages[sessionId] else { return false }
-        messages[sessionId] = held.map { message in
-            guard wanted.contains(message.id) else { return message }
-            var seen = message
-            seen.read = true
-            return seen
-        }
-        return true
-    }
-
-
-    func thread(sessionId: String, root: String) async throws -> [ChatMessage] {
-        try await pause(0.25)
-        let all = messages[sessionId] ?? []
-        guard all.contains(where: { $0.id == root }) else { throw APIError.notFound }
-        return all.filter { !$0.isTrace && ($0.chatThreadId == root || $0.id == root) }.map(Self.withThreads)
-    }
-
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn {
-        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, thread: nil)
+        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: nil)
     }
 
-    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, thread target: ThreadTarget?) async throws -> CreatedTurn {
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply target: ReplyTarget?) async throws -> CreatedTurn {
         try await pause(0.35)
         if text.contains("失败") || text.lowercased().contains("fail") { throw APIError.network }
         // Stored the way the server stores it: a line per file after the text.
@@ -406,11 +423,10 @@ final class DemoBackend: RomeBackend {
             return "- File \(index + 1): [\(file.name)](</\(path)>)"
         }
         let stored = ([text] + (lines.isEmpty ? [] : [lines.joined(separator: "\n")])).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        // A send replies to the message it names, and so does the answer: both
-        // are in that message's chat thread and show its quote.
+        // A send replies to the message it names and shows its quote; so does
+        // the answer, which sits right under it.
         let original = target.flatMap { target in (messages[sessionId] ?? []).first { $0.id == target.messageId } }
-        let thread = original.map { $0.chatThreadId ?? $0.id }
-        let sent = threaded(quoting(user(inputId, stored, at: .now, session: sessionId), original), thread)
+        let sent = quoting(user(inputId, stored, at: .now, session: sessionId), original)
         insert(sessionId, sent)
         let turnId = "turn-\(nextID())"
         setRunning(sessionId, turnId)
@@ -419,9 +435,9 @@ final class DemoBackend: RomeBackend {
         Task {
             try? await pause(concierge ? 1.8 : 3.5)
             if concierge {
-                insert(sessionId, threaded(quoting(agent("好，我记下了。", at: .now, session: sessionId), sent), thread))
+                insert(sessionId, quoting(agent("好，我记下了。", at: .now, session: sessionId), sent))
                 try? await pause(0.7)
-                insert(sessionId, threaded(agent("需要开任务的话，我会把它放进任务里，做完告诉你。", at: .now, session: sessionId), thread))
+                insert(sessionId, quoting(agent("需要开任务的话，我会把它放进任务里，做完告诉你。", at: .now, session: sessionId), sent))
                 // An untitled topic chat is named from its first message.
                 if let topic, topicChats[topic].name.isEmpty {
                     let name = String(text.prefix(16))
@@ -486,7 +502,7 @@ final class DemoBackend: RomeBackend {
 
     func sessions() async throws -> [ChatSession] {
         Array(chats.values) + topicChats.map { chat in
-            ChatSession(id: chat.id, name: chat.name, activityAt: topicActivity[chat.id].map(RomeDate.string))
+            ChatSession(id: chat.id, name: chat.name, activityAt: topicActivity[chat.id].map(RomeDate.string), pinnedAt: topicPins[chat.id].map(RomeDate.string))
         }
     }
 
@@ -501,8 +517,43 @@ final class DemoBackend: RomeBackend {
         }
     }
 
-    /// The demo's task list: its tasks in the groups their status gives
-    /// them, with a schedule, a lone check, a follow and a routine.
+    /// The task chats the demo's task links name, by id.
+    private var taskLinkInfo: [String: TaskLinkInfo] = [:]
+
+    func taskLinks(chatId: String, ids: [String]) async throws -> TaskLinksResponse {
+        try await pause(0.1)
+        return TaskLinksResponse(tasks: ids.compactMap { taskLinkInfo[$0] })
+    }
+
+    /// The main chat's rows that are no task chat: a reminder, a follow and
+    /// routines (a daily one, a paused weekly one, a one-off), made on the
+    /// first read so their times count from then. The row actions change them.
+    private var listExtras: [TaskListItem]?
+
+    private func extras(nowMs: Double) -> [TaskListItem] {
+        if let listExtras { return listExtras }
+        let hour = 3_600_000.0
+        let made = nowMs - 6 * 24 * hour
+        let oneOffDate: String = {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd"
+            return formatter.string(from: Date(timeIntervalSince1970: (nowMs + 2 * 24 * hour) / 1000))
+        }()
+        let items: [TaskListItem] = [
+            .check(.init(check: .init(id: "check-flight", name: "看看机票有没有降价", at: nowMs + 3 * hour, waitingFor: nil, createdAt: made))),
+            .routine(.init(id: "r-passport", name: "提醒续签护照", trigger: .init(type: "schedule", localTime: "10:00", rrule: nil, date: oneOffDate), enabled: true, nextRunAt: nowMs + 2 * 24 * hour, lastRun: nil, createdAt: made)),
+            .routine(.init(id: "r-summary", name: "每日总结", trigger: .init(type: "schedule", localTime: "21:00", rrule: "FREQ=DAILY"), enabled: true, nextRunAt: nowMs + 5 * hour, lastRun: nil, createdAt: made)),
+            .follow(.init(source: "github", label: "GitHub", target: "rome-os/rome", state: "active", digestTimes: ["09:00", "18:00"], nextAt: nowMs + 7 * hour, createdAt: made)),
+            .routine(.init(id: "r-weekly", name: "周报提醒", trigger: .init(type: "schedule", localTime: "17:00", rrule: "FREQ=WEEKLY;BYDAY=FR"), enabled: false, nextRunAt: nil, lastRun: .init(status: "error", firedAt: made), createdAt: made)),
+        ]
+        listExtras = items
+        return items
+    }
+
+    /// The demo's task list in the one panel's groups: its tasks in the
+    /// groups their status gives them, a scheduled task between runs in
+    /// Scheduled, with a lone reminder, a follow and routines.
     func taskList(chatId: String) async throws -> TaskListResponse {
         try await pause(0.2)
         let nowMs = Date.now.timeIntervalSince1970 * 1000
@@ -526,21 +577,70 @@ final class DemoBackend: RomeBackend {
             )
             let key: TaskListGroup.Key = switch status {
             case "needs_you": .needsYou
-            case "later": .later
+            case "later": item.schedule == nil ? .later : .scheduled
             case "ended": .ended
             default: .active
             }
             groups[key, default: []].append(.task(item))
         }
-        if chat == nil {
-            groups[.later, default: []].append(.check(.init(check: .init(id: "check-flight", name: "看看机票有没有降价", at: nowMs + 3 * 3_600_000, waitingFor: nil))))
-            groups[.onItsOwn, default: []] += [
-                .follow(.init(source: "github", label: "GitHub", target: "rome-os/rome", state: "active", digestTimes: ["09:00", "18:00"])),
-                .routine(.init(id: "r-summary", name: "每日总结", trigger: .init(type: "schedule", localTime: "21:00", rrule: "FREQ=DAILY"), enabled: true, nextRunAt: nowMs + 5 * 3_600_000, lastRun: nil)),
-            ]
+        // The empty demo has none, so its tab shows "No tasks yet".
+        if chat == nil, variant != .empty {
+            for item in extras(nowMs: nowMs) {
+                let key: TaskListGroup.Key
+                switch item {
+                case .routine(let routine): key = routine.trigger.date != nil && routine.trigger.rrule == nil ? .later : .scheduled
+                case .follow: key = .scheduled
+                default: key = .later
+                }
+                groups[key, default: []].append(item)
+            }
         }
-        let order: [TaskListGroup.Key] = [.needsYou, .active, .later, .onItsOwn, .ended]
+        let order: [TaskListGroup.Key] = [.needsYou, .active, .later, .scheduled, .ended]
         return TaskListResponse(chatId: chatId, groups: order.compactMap { key in groups[key].map { TaskListGroup(key: key, items: $0) } })
+    }
+
+    /// Changes a row that is no task chat, then reads the list again; one
+    /// the list does not hold is not found.
+    private func changeExtra(_ id: String, chatId: String, _ change: (inout [TaskListItem], Int) -> Void) async throws {
+        try await pause(0.4)
+        guard var items = listExtras, let index = items.firstIndex(where: { $0.id == id }) else { throw APIError.notFound }
+        change(&items, index)
+        listExtras = items
+        bus.emit(LiveTopic.chatTasks(chatId), .taskListChanged(chatId: chatId))
+    }
+
+    func cancelListedCheck(chatId: String, checkId: String) async throws {
+        try await changeExtra("check:\(checkId)", chatId: chatId) { items, index in items.remove(at: index) }
+    }
+
+    func unfollowListed(chatId: String, source: String, target: String) async throws {
+        try await changeExtra("follow:\(source):\(target)", chatId: chatId) { items, index in items.remove(at: index) }
+    }
+
+    func setListedRoutineEnabled(chatId: String, routineId: String, enabled: Bool) async throws {
+        let nowMs = Date.now.timeIntervalSince1970 * 1000
+        try await changeExtra("routine:\(routineId)", chatId: chatId) { items, index in
+            guard case .routine(var routine) = items[index] else { return }
+            routine.enabled = enabled
+            routine.nextRunAt = enabled ? nowMs + 24 * 3_600_000 : nil
+            items[index] = .routine(routine)
+        }
+    }
+
+    func deleteListedRoutine(chatId: String, routineId: String) async throws {
+        try await changeExtra("routine:\(routineId)", chatId: chatId) { items, index in items.remove(at: index) }
+    }
+
+    /// Marks a demo task done: it ends as done, and its list reads again.
+    func markListedTaskDone(chatId: String, taskId: String) async throws {
+        try await pause(0.4)
+        guard let index = tasks.firstIndex(where: { $0.id == taskId }) else { throw APIError.notFound }
+        tasks[index].status = "ended"
+        tasks[index].endReason = "done"
+        tasks[index].state = .done
+        tasks[index].completedAt = Date.now.timeIntervalSince1970 * 1000
+        tasks[index].updatedAt = tasks[index].completedAt!
+        bus.emit(LiveTopic.chatTasks(chatId), .taskListChanged(chatId: chatId))
     }
 
     /// Stops a demo task: it ends as stopped, and its list reads again.
@@ -550,11 +650,12 @@ final class DemoBackend: RomeBackend {
         return ChatOutputsResponse(outputs: Self.outputs(chatId: chatId))
     }
 
-    func chatOutputFile(path: String) async throws -> Data {
+    /// An output's bytes, by its `contentUrl` after `/api`.
+    private func chatOutputFile(path: String) async throws -> Data {
         try await pause(0.2)
         guard let output = Self.outputs(chatId: conciergeChatID).first(where: { $0.contentUrl == "/api" + path }) else { throw APIError.notFound }
         if let link = output.link, let data = assets[String(link.dropFirst())] { return data }
-        return Data("# \(output.title)\n\n周六：伏见稻荷、清水寺；周日：岚山、金阁寺。\n".utf8)
+        return Data("# \((output.name as NSString).deletingPathExtension)\n\n周六：伏见稻荷、清水寺；周日：岚山、金阁寺。\n".utf8)
     }
 
     /// The main chat's outputs, newest first: a task chat's among them, one moved.
@@ -642,12 +743,159 @@ final class DemoBackend: RomeBackend {
         ]
     }
 
+    /// The state the demo's AI model shows, for Settings in each state.
+    /// `creditsUsable`: no account logged in, no default, and credits left.
+    enum AIModelPreview { case ready, paused, needsLogin, notSetUp, credits, creditsUsable }
+    static var aiModelPreview: AIModelPreview = .ready
+    /// The default the demo was set to, while that provider can run.
+    private var chosenDefault: DefaultModelProvider?
+    /// Chats that do not follow the default, by id: one kept on ChatGPT by a
+    /// card's switch, one its owner picked a model for.
+    private var pinned: [String: ChatSession.PinnedModel] = [
+        "topic-provider": .init(by: "kept", providerId: "openai", selection: nil, model: "gpt-6-luna"),
+        "topic-ai": .init(by: "owner", providerId: "anthropic", selection: "claude-haiku", model: "claude-haiku-5-5"),
+    ]
+    /// Accounts the demo logged out of, and when a device login started.
+    private var loggedOut: Set<AIAccount> = []
+    /// Accounts the demo logged in to, whatever the preview says.
+    private var loggedIn: Set<AIAccount> = []
+    private var deviceLoginStarted: Date?
+
     func aiTools() async throws -> AIToolsStatus {
         let now = Date.now
+        var claude = AIToolsStatus.Provider(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 62, resetsAt: RomeDate.string(now.addingTimeInterval(3 * 3600))), sevenDay: nil), quotaExhausted: false)
+        var codex = AIToolsStatus.Provider(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 12, resetsAt: nil), sevenDay: .init(usedPercent: 8, resetsAt: RomeDate.string(now.addingTimeInterval(5 * 86_400)))), quotaExhausted: false)
+        var provider: DefaultModelProvider? = .openai
+        switch Self.aiModelPreview {
+        case .ready: break
+        case .paused:
+            codex.quotaExhausted = true
+            // 14:20 today, or tomorrow once that has passed.
+            var until = Calendar.current.date(bySettingHour: 14, minute: 20, second: 0, of: now) ?? now
+            if until <= now { until = until.addingTimeInterval(86_400) }
+            codex.quotaExhaustedUntil = RomeDate.string(until)
+        case .needsLogin:
+            codex.loggedIn = false
+            codex.needsReauth = true
+            codex.usage = nil
+        case .notSetUp, .credits, .creditsUsable:
+            claude = .init(loggedIn: false, quotaExhausted: false)
+            codex = .init(loggedIn: false, quotaExhausted: false)
+            provider = Self.aiModelPreview == .credits ? .romeCredits : nil
+        }
+        // A device login started here comes in after a few seconds.
+        if let started = deviceLoginStarted, now.timeIntervalSince(started) > 5 {
+            loggedOut.remove(.chatgpt)
+            loggedIn.insert(.chatgpt)
+            deviceLoginStarted = nil
+        }
+        if loggedOut.contains(.claude) { claude = .init(loggedIn: false, quotaExhausted: false) }
+        if loggedOut.contains(.chatgpt) { codex = .init(loggedIn: false, quotaExhausted: false) }
+        if loggedIn.contains(.claude) { claude = .init(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 4)), quotaExhausted: false) }
+        if loggedIn.contains(.chatgpt) { codex = .init(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 3)), quotaExhausted: false) }
+        // The first login replaces no default.
+        if provider == nil || provider == .romeCredits {
+            if codex.loggedIn == true { provider = .openai } else if claude.loggedIn == true { provider = .anthropic }
+        }
+        if provider == .openai, codex.loggedIn == false, claude.loggedIn == true, Self.aiModelPreview == .ready { provider = .anthropic }
+        let creditsUsable = [.credits, .creditsUsable].contains(Self.aiModelPreview) && codex.loggedIn != true && claude.loggedIn != true
+        switch chosenDefault {
+        case .anthropic? where claude.loggedIn == true: provider = .anthropic
+        case .openai? where codex.loggedIn == true: provider = .openai
+        case .romeCredits? where creditsUsable: provider = .romeCredits
+        default: break
+        }
+        let code = deviceLoginStarted.map { _ in AIToolsStatus.DeviceLogin(running: true, userCode: "K7QF-2M9D", verificationUrl: "https://auth.openai.com/codex/device") }
         return AIToolsStatus(
-            claude: .init(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 62, resetsAt: RomeDate.string(now.addingTimeInterval(3 * 3600))), sevenDay: nil)),
-            codex: .init(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 12, resetsAt: nil), sevenDay: .init(usedPercent: 30, resetsAt: RomeDate.string(now.addingTimeInterval(5 * 86_400)))))
+            claude: claude,
+            codex: codex,
+            codexDeviceLogin: code,
+            defaultProvider: .init(provider: provider, signedIn: .init(anthropic: claude.loggedIn, openai: codex.loggedIn, romeCredits: creditsUsable), romeCreditsUsable: creditsUsable, followingChats: 3)
         )
+    }
+
+    func setDefaultProvider(_ provider: DefaultModelProvider, moveExisting: Bool) async throws {
+        try await pause(0.5)
+        chosenDefault = provider
+        // A checked move lets every kept chat follow again.
+        if moveExisting { pinned = pinned.filter { $0.value.by == "owner" } }
+    }
+
+    func chatSession(_ id: String) async throws -> ChatSession {
+        ChatSession(id: id, name: "", followsDefault: pinned[id] == nil, pinnedModel: pinned[id])
+    }
+
+    func followDefault(sessionId: String) async throws -> ChatSession {
+        try await pause(0.4)
+        pinned[sessionId] = nil
+        return try await chatSession(sessionId)
+    }
+
+    func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus { try await aiTools() }
+
+    func startChatGPTDeviceLogin() async throws -> DeviceLoginCode {
+        try await pause(0.6)
+        deviceLoginStarted = .now
+        return DeviceLoginCode(userCode: "K7QF-2M9D", verificationUrl: "https://auth.openai.com/codex/device")
+    }
+
+    func cancelChatGPTDeviceLogin() async { deviceLoginStarted = nil }
+
+    func logOut(_ account: AIAccount, moveExisting: Bool) async throws {
+        try await pause(0.5)
+        loggedIn.remove(account)
+        loggedOut.insert(account)
+    }
+
+    /// Claude's login without a terminal: the sign-in page comes after a
+    /// beat, and any code logs in but "wrong", which the login refuses.
+    func claudeLoginSocket() -> LoginSocket? {
+        DemoLoginSocket { [weak self] in
+            self?.loggedOut.remove(.claude)
+            self?.loggedIn.insert(.claude)
+        }
+    }
+
+    func romeCredits() async throws -> RomeCreditsResponse.Credits? {
+        .init(availableMicros: "2000000", balanceMicros: "2000000", grantedMicros: "5000000", enabled: true)
+    }
+
+    func answerInteraction(sessionId: String, toolUseId: String, output: JSONValue) async throws {}
+
+    func switchProviderFailure(messageId: String, change: JSONValue) async throws -> Bool {
+        let to = change["provider"]?.string.map(DefaultModelProvider.init(wire:))
+        // This chat only: it stays on that account, pinned there.
+        if let to, to != .romeCredits, change["makeDefault"]?.bool != true,
+           let chatId = messages.first(where: { $0.value.contains { $0.id == messageId } })?.key {
+            pinned[chatId] = .init(by: "kept", providerId: to.wire, selection: nil, model: nil)
+        }
+        if change["makeDefault"]?.bool == true, let to { chosenDefault = to }
+        settleFailure(messageId, resolved: .object(["at": .string(RomeDate.string(.now)), "by": .string("switched"), "provider": to.map { .string($0.wire) } ?? .null, "model": change["selection"] ?? .null, "continued": .bool(true)]))
+        return false
+    }
+
+    func continueProviderFailure(messageId: String) async throws {
+        settleFailure(messageId, resolved: .object(["at": .string(RomeDate.string(.now)), "by": .string("recovered"), "continued": .bool(true)]))
+    }
+
+    /// As the server does once the stopped turn runs again: the card's message
+    /// is rewritten settled, a moment later, and handed out again.
+    private func settleFailure(_ messageId: String, resolved: JSONValue) {
+        Task {
+            try? await pause(1.5)
+            for (sessionId, list) in messages {
+                guard let index = list.firstIndex(where: { $0.id == messageId }),
+                      let data = list[index].content.data(using: .utf8),
+                      case .array(let items)? = try? JSONDecoder().decode(JSONValue.self, from: data) else { continue }
+                let settled: [JSONValue] = items.map { item in
+                    guard item["type"]?.string == "provider_failure", case .object(var fields) = item else { return item }
+                    fields["resolved"] = resolved
+                    return .object(fields)
+                }
+                messages[sessionId]?[index].content = json(settled)
+                if let message = messages[sessionId]?[index] { bus.emit(LiveTopic.chat(sessionId), .messageInsert(message)) }
+            }
+        }
     }
 
     func setConciergeEnabled(_ enabled: Bool) async throws {}
@@ -659,7 +907,9 @@ final class DemoBackend: RomeBackend {
             for message in list where !message.isTrace {
                 let text = message.parts.compactMap(\.textContent).joined(separator: " ")
                 guard text.localizedCaseInsensitiveContains(query) else { continue }
-                let session = chats[sessionId] ?? ChatSession(id: sessionId, name: "Chat")
+                let session = chats[sessionId]
+                    ?? archivedTopics.first { $0.id == sessionId }.map { ChatSession(id: $0.id, name: $0.name, agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now)) }
+                    ?? ChatSession(id: sessionId, name: "Chat")
                 hits.append(SearchHit(session: session, message: .init(id: message.id, role: message.role, snippet: text, createdAt: message.createdAt)))
             }
         }
@@ -688,7 +938,7 @@ final class DemoBackend: RomeBackend {
             InstalledApp(id: "browser-automation", displayName: "Browser", description: "Ships with Rome", fullHref: "/full/apps/browser-automation", origin: "builtin"),
         ]
         switch variant {
-        case .full, .visitor, .updateOffered, .longChat:
+        case .full, .visitor, .updateOffered, .longChat, .olderTopics:
             return few
         case .manyApps:
             let names = ["记账本", "Recipes", "Workout plan", "家庭相册", "Plant care", "Budget", "单词卡片", "Meal planner",
@@ -939,10 +1189,7 @@ final class DemoBackend: RomeBackend {
     }
 
     private func insert(_ sessionId: String, _ message: ChatMessage) {
-        var message = message
-        // What the agent says arrives unread; the guardian's own is read.
-        if message.role == "assistant", message.read == nil { message.read = false }
-        message = Self.withThreads(Self.withTurns((messages[sessionId] ?? []) + [message]).last ?? message)
+        let message = Self.withThreadRoots(Self.withTurns((messages[sessionId] ?? []) + [message])).last ?? message
         messages[sessionId, default: []].append(message)
         bus.emit(LiveTopic.chat(sessionId), .messageInsert(message))
     }
@@ -973,17 +1220,6 @@ final class DemoBackend: RomeBackend {
         return message
     }
 
-    /// The message, placed in the chat thread that starts at `root`, or in its
-    /// own when it has none, as the server sends it. The title is the task's
-    /// that started in the thread, when one did.
-    private func threaded(_ message: ChatMessage, _ root: String?, _ title: String? = nil) -> ChatMessage {
-        var message = message
-        message.chatThreadId = root ?? message.id
-        message.chatThreadTitle = root.flatMap { title ?? threadTitles[$0] }
-        message.knowsThreads = true
-        return message
-    }
-
     /// The message with the quote of `original` as its first part, as the
     /// server stores a reply; the message itself when there is nothing to quote.
     private func quoting(_ message: ChatMessage, _ original: ChatMessage?) -> ChatMessage {
@@ -997,9 +1233,6 @@ final class DemoBackend: RomeBackend {
         message.content = json([quote] + stored)
         return message
     }
-
-    /// The title of the task each demo chat thread is, by its root.
-    private var threadTitles: [String: String] = [:]
 
     /// The guardian's reply to a message, with its quote, as the server stores it.
     private func reply(_ id: String, _ text: String, to original: String, quoting: String, at date: Date, session: String) -> ChatMessage {
@@ -1105,10 +1338,18 @@ final class DemoBackend: RomeBackend {
             "chat-login": ChatSession(id: "chat-login", name: "修复登录页样式", triggerKind: "concierge", running: false, lastTurnFailed: false, awaitingGuardian: false),
         ]
         running = ["chat-site": "turn-site", "chat-notes": "turn-notes"]
-        shares = ["topic-trip": [
-            ChatShareLink(id: "share-trip", url: "/share/demo-trip", title: "京都旅行计划", createdAt: RomeDate.string(.now.addingTimeInterval(-2 * 3600))),
-            ChatShareLink(id: "share-weather", url: "/share/demo-weather", title: "四月京都天气", createdAt: RomeDate.string(at(21, 5, daysAgo: 3))),
-        ]]
+        shares = [
+            "topic-trip": [
+                ChatShareLink(id: "share-trip", url: "/share/demo-trip", title: "京都旅行计划", createdAt: RomeDate.string(.now.addingTimeInterval(-2 * 3600)), chatId: "topic-trip", chatName: "京都旅行计划"),
+                ChatShareLink(id: "share-weather", url: "/share/demo-weather", title: "四月京都天气", createdAt: RomeDate.string(at(21, 5, daysAgo: 3)), chatId: "topic-trip", chatName: "京都旅行计划"),
+            ],
+            conciergeChatID: [
+                ChatShareLink(id: "share-digest", url: "/share/demo-digest", title: "本周日程摘要", createdAt: RomeDate.string(at(9, 30, daysAgo: 1)), chatId: conciergeChatID, chatName: "Chat"),
+            ],
+            "topic-meals": [
+                ChatShareLink(id: "share-meals", url: "/share/demo-meals", title: "一周晚餐菜单", createdAt: RomeDate.string(at(19, 12, daysAgo: 6)), chatId: "topic-meals", chatName: "今天吃了什么"),
+            ],
+        ]
 
         topicChats = [
             ConciergeChat(id: "topic-trip", name: "京都旅行计划", main: false, unread: 2),
@@ -1125,11 +1366,50 @@ final class DemoBackend: RomeBackend {
             ConciergeChat(id: "topic-lists", name: "搬家清单", main: false, unread: 0),
             ConciergeChat(id: "topic-cards", name: "周末安排", main: false, unread: 0),
             ConciergeChat(id: "topic-itinerary", name: "东京一日", main: false, unread: 0),
+            ConciergeChat(id: "topic-task-links", name: "任务进度", main: false, unread: 0),
+            ConciergeChat(id: "topic-reply-links", name: "资料都放哪了", main: false, unread: 0),
+            ConciergeChat(id: "topic-ai", name: "连接 AI", main: false, unread: 0),
+            ConciergeChat(id: "topic-provider", name: "模型出问题", main: false, unread: 0),
         ]
         // Latest first in the drawer: the trip, then the errors, and so on.
         // The cafés come eighth, past the first five, for the drawer over it.
-        let minutesAgo = ["topic-trip": 2, "topic-errors": 5, "topic-home": 30, "topic-books": 60, "topic-meals": 90, "topic-mail": 120, "topic-table": 180, "topic-location": 240, "topic-health": 300, "topic-routine": 400, "topic-mail-setup": 500, "topic-lists": 600, "topic-cards": 700, "topic-itinerary": 800]
+        let minutesAgo = ["topic-trip": 2, "topic-errors": 5, "topic-home": 30, "topic-books": 60, "topic-meals": 90, "topic-mail": 120, "topic-table": 180, "topic-location": 240, "topic-health": 300, "topic-routine": 400, "topic-mail-setup": 500, "topic-lists": 600, "topic-cards": 700, "topic-itinerary": 800, "topic-task-links": 900, "topic-reply-links": 1000, "topic-ai": 1100, "topic-provider": 1200]
         topicActivity = minutesAgo.mapValues { Date.now.addingTimeInterval(Double(-$0 * 60)) }
+
+        // Archived topic chats, out of the drawer's list: the drawer's
+        // Archived group lists them, and each opens read only. The car's
+        // archive moved a follow to the main chat, so its Restore asks about it.
+        archivedTopics = [
+            ConciergeChat(id: "topic-archived-gift", name: "生日礼物清单", main: false),
+            ConciergeChat(id: "topic-archived-car", name: "二手车比价", main: false),
+            ConciergeChat(id: "topic-archived-gym", name: "健身房年卡", main: false),
+            ConciergeChat(id: "topic-archived-photos", name: "整理旧照片", main: false),
+            ConciergeChat(id: "topic-archived-holiday", name: "国庆出行", main: false),
+            ConciergeChat(id: "topic-archived-tax", name: "个税年度汇算", main: false),
+            ConciergeChat(id: "topic-archived-lease", name: "租房合同", main: false),
+        ]
+        let archivedDays = [
+            "topic-archived-gift": 1, "topic-archived-car": 6, "topic-archived-gym": 12, "topic-archived-photos": 26,
+            "topic-archived-holiday": 40, "topic-archived-tax": 120, "topic-archived-lease": 400,
+        ]
+        for (id, days) in archivedDays {
+            topicActivity[id] = Date.now.addingTimeInterval(Double(-days * 86400))
+        }
+        movedFollows["topic-archived-car"] = [.init(source: "gmail", label: "Gmail", target: "dealer@example.com")]
+        messages["topic-archived-car"] = [
+            user("car-1", "帮我比较一下这三辆二手车：2019 款卡罗拉、2020 款思域和 2018 款马自达 3。", at: at(20, 10, daysAgo: 6), session: "topic-archived-car"),
+            agent("三辆车里，2020 款思域里程最少、车况记录最完整，但价格高出约 1.2 万。卡罗拉保值率最好，保养也最便宜。马自达 3 开起来最好，但有一次小事故记录。\n\n如果你主要在市区通勤，我推荐卡罗拉。", at: at(20, 11, daysAgo: 6), session: "topic-archived-car"),
+            user("car-2", "就卡罗拉吧，帮我盯着车商的邮件。", at: at(20, 15, daysAgo: 6), session: "topic-archived-car"),
+            agent("好的，我会关注车商发来的邮件，有报价或试驾时间就告诉你。", at: at(20, 15, daysAgo: 6), session: "topic-archived-car"),
+        ]
+        messages["topic-archived-holiday"] = [
+            user("holiday-1", "国庆去哪儿人少一点？", at: at(9, 0, daysAgo: 40), session: "topic-archived-holiday"),
+            agent("可以考虑错峰去皖南的小村子，比如查济或屏山，人比宏村少很多。", at: at(9, 1, daysAgo: 40), session: "topic-archived-holiday"),
+        ]
+        messages["topic-archived-tax"] = [
+            user("tax-1", "个税汇算要准备什么？", at: at(19, 30, daysAgo: 120), session: "topic-archived-tax"),
+            agent("准备好全年的收入明细和专项附加扣除的材料，在个税 App 里核对后提交就行。", at: at(19, 31, daysAgo: 120), session: "topic-archived-tax"),
+        ]
 
         func task(_ id: String, _ title: String, _ state: TaskState, chat: String?, from topic: String? = nil, summary: String? = nil, waitingOn: String? = nil, minutesAgo: Double, due: Double? = nil, done: Bool = false, status: String? = nil, endReason: String? = nil, wait: JSONValue? = nil) -> ConciergeTask {
             let updated = nowMs - minutesAgo * 60_000
@@ -1167,35 +1447,25 @@ final class DemoBackend: RomeBackend {
             for row in 0..<3 { for column in 0..<5 { context.fill(CGRect(x: 200 + column * 85, y: 220 + row * 95, width: 50, height: 60)) } }
         }.jpegData(compressionQuality: 0.8)
         // A long chat, to scroll far from the bottom.
-        // The last eight chapters are one long chat thread, taller than the
-        // screen: its root, chapter 17's question, carries the replies line.
-        threadTitles = [
-            "b16": "读书笔记：第 17–24 章", "k1": "比较京都三家酒店",
-            "c-site": "官网首页双语文案", "c-price": "价格追踪：发提醒邮件", "c-research": "竞品定价调研", "c-login": "修复登录页样式",
-        ]
         messages["topic-books"] = (0..<24).flatMap { index -> [ChatMessage] in
             let time = at(8, 0, daysAgo: 1).addingTimeInterval(Double(index) * 600)
-            let root: String? = index >= 16 ? "b16" : nil
             return [
-                threaded(user("b\(index)", "第 \(index + 1) 章讲了什么？", at: time, session: "topic-books"), root),
+                user("b\(index)", "第 \(index + 1) 章讲了什么？", at: time, session: "topic-books"),
                 // The last answer opens with bold that closes after `。`.
-                threaded(agent(index == 23
+                agent(index == 23
                     ? "**第 24 章的重点：先把大问题拆小。**每个小问题都能在一天内做完，然后用一个简单的清单跟踪进度。"
-                    : "第 \(index + 1) 章讲的是作者怎么把一个大问题拆成几个小问题，每个小问题都能在一天内做完，然后用一个简单的清单跟踪进度。", at: time.addingTimeInterval(30), session: "topic-books"), root),
+                    : "第 \(index + 1) 章讲的是作者怎么把一个大问题拆成几个小问题，每个小问题都能在一天内做完，然后用一个简单的清单跟踪进度。", at: time.addingTimeInterval(30), session: "topic-books"),
             ]
         }
-        // One task's chat thread among messages in none: the plan's task
-        // came back into the thread of the message that started it, so its
-        // Concierge messages carry its label. The weather's question and
-        // answer are in no thread. The last word is a reply to the hotel
-        // message, in the thread, with its quote.
+        // The weather's question and answer sit between the trip's messages.
+        // The last word is the guardian's reply to the hotel message, with its quote.
         messages["topic-trip"] = [
-            threaded(user("k1", "四月去京都五天，帮我排个行程。", at: at(8, 50), session: "topic-trip"), "k1"),
-            threaded(agent("好。先定住处：我比较三家酒店的位置和价格，再按区域排每天的行程。", at: at(8, 51), session: "topic-trip"), "k1"),
-            threaded(user("k4", "顺便看下四月京都的天气。", at: at(8, 58), session: "topic-trip"), nil),
-            threaded(agent("四月白天 15–20 度，早晚凉，带件外套。月初樱花还在。", at: at(8, 59), session: "topic-trip"), nil),
-            threaded(agent("酒店比较好了：河原町那家离车站最近，价格中等。\n\n![河原町酒店外观](/api/projects/asset/hotel.jpg?path=projects%2Fdemo%2Ftrip%2Fhotel.jpg)\n\n要我按它来排吗？", at: at(9, 20), session: "topic-trip", id: "k5"), "k1"),
-            threaded(reply("k6", "就按它排。", to: "k5", quoting: "酒店比较好了：河原町那家离车站最近，价格中等。", at: at(9, 24), session: "topic-trip"), "k1"),
+            user("k1", "四月去京都五天，帮我排个行程。", at: at(8, 50), session: "topic-trip"),
+            agent("好。先定住处：我比较三家酒店的位置和价格，再按区域排每天的行程。", at: at(8, 51), session: "topic-trip"),
+            user("k4", "顺便看下四月京都的天气。", at: at(8, 58), session: "topic-trip"),
+            agent("四月白天 15–20 度，早晚凉，带件外套。月初樱花还在。", at: at(8, 59), session: "topic-trip"),
+            agent("酒店比较好了：河原町那家离车站最近，价格中等。\n\n![河原町酒店外观](/api/projects/asset/hotel.jpg?path=projects%2Fdemo%2Ftrip%2Fhotel.jpg)\n\n要我按它来排吗？", at: at(9, 20), session: "topic-trip", id: "k5"),
+            reply("k6", "就按它排。", to: "k5", quoting: "酒店比较好了：河原町那家离车站最近，价格中等。", at: at(9, 24), session: "topic-trip"),
         ]
         // A photo the guardian sent, stored the way the server stores it, and a long reply.
         let kitchen = "projects/demo/home/kitchen.jpg"
@@ -1205,6 +1475,18 @@ final class DemoBackend: RomeBackend {
             UIColor(red: 0.45, green: 0.32, blue: 0.22, alpha: 1).setFill()
             context.fill(CGRect(x: 0, y: 300, width: 600, height: 150))
         }.jpegData(compressionQuality: 0.8)
+        // Two more rooms, so a message of photos pages between different ones.
+        let bathroom = "projects/demo/home/bathroom.jpg"
+        let lamp = "projects/demo/home/lamp.jpg"
+        for (path, wall, floor) in [(bathroom, UIColor(red: 0.7, green: 0.84, blue: 0.86, alpha: 1), UIColor(red: 0.9, green: 0.92, blue: 0.94, alpha: 1)),
+                                    (lamp, UIColor(red: 0.3, green: 0.32, blue: 0.42, alpha: 1), UIColor(red: 0.98, green: 0.85, blue: 0.45, alpha: 1))] {
+            assets[path] = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 450)).image { context in
+                wall.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 600, height: 450))
+                floor.setFill()
+                context.fill(CGRect(x: 0, y: 300, width: 600, height: 150))
+            }.jpegData(compressionQuality: 0.8)
+        }
         messages["topic-home"] = [
             user("h1", "厨房翻新，记下要找的师傅。\n\n- File 1: [kitchen.jpg](</\(kitchen)>)", at: at(20, 10, daysAgo: 1), session: "topic-home"),
             agent((1...20).map { "\($0). 第 \($0) 步：量好尺寸，确认材料和师傅的时间。" }.joined(separator: "\n"), at: at(20, 11, daysAgo: 1), session: "topic-home"),
@@ -1269,29 +1551,31 @@ final class DemoBackend: RomeBackend {
         digestRun.traceSummary?.automatedInput = TraceSummary.InputSource(type: "digest", name: nil)
         var digestAnswer = agent("今天的摘要：三封邮件，一个日程。", at: at(10, 20).addingTimeInterval(5))
         digestAnswer.turnId = "turn-digest"
-        // Each task's messages are in its chat thread, labelled with the
-        // task: a task card when it starts, its question or approval on its
-        // own when it asks. The login task's cards are settled and fold; the
-        // research question expired; the price approval waits.
+        let loginAsk = user("c-login", "登录页的按钮间距不对，深色模式下也看不清，修一下。", at: at(9, 58, daysAgo: 3))
+        let siteAsk = user("c-site", "帮我把官网首页的文案改成中英双语", at: at(9, 12))
+        let researchAsk = agent("竞品调研想确认一下范围，你看下。", at: at(9, 15), id: "c-research")
+        let researchReply = reply("c-research-reply", "只看国内的就行。", to: "c-research", quoting: "竞品调研想确认一下范围，你看下。", at: at(9, 18), session: conciergeChatID)
+        // Each task: a task card when it starts, its question or approval on
+        // its own when it asks. The login task's cards are settled and fold;
+        // the research question expired; the price approval waits. The
+        // Concierge's replies to one message sit together, and a reply to an
+        // earlier message shows its quote.
         messages[conciergeChatID] = [
-            threaded(user("c-login", "登录页的按钮间距不对，深色模式下也看不清，修一下。", at: at(9, 58, daysAgo: 3)), "c-login"),
-            threaded(taskPart("chat-login", "修复登录页样式", show: "task", at: at(9, 59, daysAgo: 3)), "c-login"),
-            threaded(taskPart("chat-login", "修复登录页样式", show: "ask", card: questionCard("q-login", "深色模式下按钮用珊瑚色，还是用中性色？", options: ["珊瑚色", "中性色"], answered: "珊瑚色", since: at(10, 10, daysAgo: 3)), at: at(10, 11, daysAgo: 3)), "c-login"),
-            threaded(taskPart("chat-login", "修复登录页样式", show: "ask", card: approvalCard("ap-login", "发布预览环境", outcome: "approved", since: at(10, 30, daysAgo: 3)), at: at(10, 31, daysAgo: 3)), "c-login"),
-            threaded(agent("改好了：按钮间距统一成 14 pt，深色模式下的文字换成了浅色。", at: at(10, 41, daysAgo: 3)), "c-login"),
-            threaded(user("c-site", "帮我把官网首页的文案改成中英双语", at: at(9, 12)), "c-site"),
-            // The threads show as stacks under their first message: the login
-            // task's replies are read, the site and price tasks' are not, so two
-            // pills wait; the research question stays read.
-            unread(threaded(agent("好，我开一个任务去改。", at: at(9, 12).addingTimeInterval(20)), "c-site")),
-            unread(threaded(agent("改完告诉你。", at: at(9, 12).addingTimeInterval(21)), "c-site")),
-            unread(threaded(taskPart("chat-site", "官网首页双语文案", show: "task", at: at(9, 12).addingTimeInterval(22)), "c-site")),
-            threaded(agent("竞品调研想确认一下范围，你看下。", at: at(9, 15), id: "c-research"), "c-research"),
-            threaded(taskPart("chat-research", "竞品定价调研", show: "ask", card: questionCard("q-1", "调研范围只看国内产品，还是包括海外？", options: ["只看国内", "包括海外"], expired: true, since: at(9, 15)), at: at(9, 15).addingTimeInterval(1)), "c-research"),
-            threaded(agent("降噪耳机降到 ¥899 了，价格追踪想给你发提醒邮件，需要你批准。", at: at(9, 40), id: "c-price"), "c-price"),
-            unread(threaded(taskPart("chat-price", "价格追踪：发提醒邮件", show: "ask", card: approvalCard("ap-1", "发送邮件", since: at(9, 39).addingTimeInterval(5)), at: at(9, 40).addingTimeInterval(1)), "c-price")),
-            // The Concierge points back to a thread with a link, drawn as a chip.
-            threaded(agent("官网文案那个任务在 [官网首页双语文案](#rome-thread=c-site)，改完会提醒你。", at: at(9, 41), id: "c-link"), "c-link"),
+            loginAsk,
+            taskPart("chat-login", "修复登录页样式", show: "task", at: at(9, 59, daysAgo: 3)),
+            taskPart("chat-login", "修复登录页样式", show: "ask", card: questionCard("q-login", "深色模式下按钮用珊瑚色，还是用中性色？", options: ["珊瑚色", "中性色"], answered: "珊瑚色", since: at(10, 10, daysAgo: 3)), at: at(10, 11, daysAgo: 3)),
+            taskPart("chat-login", "修复登录页样式", show: "ask", card: approvalCard("ap-login", "发布预览环境", outcome: "approved", since: at(10, 30, daysAgo: 3)), at: at(10, 31, daysAgo: 3)),
+            quoting(agent("改好了：按钮间距统一成 14 pt，深色模式下的文字换成了浅色。", at: at(10, 41, daysAgo: 3)), loginAsk),
+            siteAsk,
+            quoting(agent("好，我开一个任务去改。", at: at(9, 12).addingTimeInterval(20)), siteAsk),
+            quoting(agent("改完告诉你。", at: at(9, 12).addingTimeInterval(21)), siteAsk),
+            taskPart("chat-site", "官网首页双语文案", show: "task", at: at(9, 12).addingTimeInterval(22)),
+            researchAsk,
+            taskPart("chat-research", "竞品定价调研", show: "ask", card: questionCard("q-1", "调研范围只看国内产品，还是包括海外？", options: ["只看国内", "包括海外"], expired: true, since: at(9, 15)), at: at(9, 15).addingTimeInterval(1)),
+            researchReply,
+            quoting(agent("好，只看国内的。", at: at(9, 18).addingTimeInterval(20)), researchReply),
+            agent("降噪耳机降到 ¥899 了，价格追踪想给你发提醒邮件，需要你批准。", at: at(9, 40), id: "c-price"),
+            taskPart("chat-price", "价格追踪：发提醒邮件", show: "ask", card: approvalCard("ap-1", "发送邮件", since: at(9, 39).addingTimeInterval(5)), at: at(9, 40).addingTimeInterval(1)),
             // The Concierge asks and waits for an approval in the main chat too.
             renewed,
             user("c3", "海口明天怎么样？", at: at(9, 52), session: conciergeChatID),
@@ -1386,7 +1670,8 @@ final class DemoBackend: RomeBackend {
             marked(user("er4", "顺便查一下周五的航班。", at: at(13, 9), session: "topic-errors"), nil, inputState: "failed"),
             marked(user("er5", "再提醒我带护照。", at: at(13, 10), session: "topic-errors"), nil, inputState: "unknown"),
             // Photos alone, with a mark: the badge sits on the photos' corner.
-            marked(user("er6", "- File 1: [kitchen.jpg](</\(kitchen)>)\n- File 2: [kitchen.jpg](</\(kitchen)>)", at: at(13, 11), session: "topic-errors"), nil, status: "working"),
+            // Three different ones: a tap on the third opens the viewer there.
+            marked(user("er6", "- File 1: [kitchen.jpg](</\(kitchen)>)\n- File 2: [bathroom.jpg](</\(bathroom)>)\n- File 3: [lamp.jpg](</\(lamp)>)", at: at(13, 11), session: "topic-errors"), nil, status: "working"),
             // Photos with text, with a mark: the badge sits on the text bubble.
             marked(user("er6b", "厨房这样改可以吗？\n\n- File 1: [kitchen.jpg](</\(kitchen)>)", at: at(13, 11), session: "topic-errors"), "👍"),
             // Two messages in a row, the second marked: its badge sits over
@@ -1396,6 +1681,60 @@ final class DemoBackend: RomeBackend {
         ]
         // Cards the Concierge composed itself: Rome's own, every value
         // written out, with no `bind`.
+        // Task links in each status, the way the Concierge refers to its tasks.
+        taskLinkInfo = Dictionary(uniqueKeysWithValues: [
+            TaskLinkInfo(id: "chat-site", name: "官网首页双语文案", status: "active"),
+            TaskLinkInfo(id: "chat-price", name: "价格追踪：发提醒邮件", status: "needs_you"),
+            TaskLinkInfo(id: "chat-login", name: "修复登录页样式", status: "ended", endReason: "done"),
+            TaskLinkInfo(id: "chat-export", name: "导出季度报表", status: "ended", endReason: "failed"),
+            TaskLinkInfo(id: "chat-quotes", name: "抓取供应商报价", status: "ended", endReason: "stopped"),
+            TaskLinkInfo(id: "chat-research", name: "竞品定价调研", status: "ended", endReason: "no_response"),
+            TaskLinkInfo(id: "chat-weekly", name: "每周一整理周报", status: "later"),
+            TaskLinkInfo(id: "chat-blur", name: "iOS 退出 task chat 后头部模糊变实心", status: "active"),
+            TaskLinkInfo(id: "chat-reload", name: "iOS 长气泡展开和折叠时图片重新加载，先在 Mac mini 上复现", status: "needs_you"),
+        ].map { ($0.id, $0) })
+        // Chat asks to connect an AI account; the card waits on it.
+        messages["topic-ai"] = [
+            user("ai1", "帮我整理一下这周的日程。", at: at(9, 40), session: "topic-ai"),
+            agent("先连接一个 AI 账号，我就能开始。", at: at(9, 41), session: "topic-ai"),
+            parts([.object(["type": .string("pending_interaction"), "toolUseId": .string("ai-connect"), "appId": .string("rome"), "render": .object(["componentId": .string("ai-tools-card"), "builtin": .bool(true)])])], at: at(9, 41), session: "topic-ai"),
+        ]
+        // Provider failure cards of each kind, a settled one, and the outage notice.
+        let provider = "topic-provider"
+        var pauseEnd = Calendar.current.date(bySettingHour: 14, minute: 20, second: 0, of: .now) ?? .now
+        if pauseEnd <= .now { pauseEnd = pauseEnd.addingTimeInterval(86_400) }
+        func failure(_ fields: [String: JSONValue]) -> JSONValue {
+            var part: [String: JSONValue] = ["type": .string("provider_failure"), "chatId": .string(provider), "followsDefault": .bool(true), "alternatives": .array([])]
+            part.merge(fields) { _, new in new }
+            return .object(part)
+        }
+        messages[provider] = [
+            user("pf1", "把这周的会议纪要整理成一页。", at: at(10, 0), session: provider),
+            parts([failure(["provider": .string("anthropic"), "reason": .string("temporary"), "card": .string("wait")])], at: at(10, 1), session: provider),
+            user("pf2", "再试一次。", at: at(10, 5), session: provider),
+            parts([failure(["provider": .string("openai"), "reason": .string("login"), "card": .string("account"), "alternatives": .array([.string("anthropic")]), "detail": .string("401 Unauthorized: token expired")])], at: at(10, 6), session: provider),
+            user("pf3", "用 Sol 写。", at: at(10, 10), session: provider),
+            parts([failure(["provider": .string("openai"), "reason": .string("model_unavailable"), "card": .string("model"), "model": .string("gpt-6-sol"), "replacement": .object(["selection": .string("gpt-6-luna"), "model": .string("gpt-6-luna")])])], at: at(10, 11), session: provider),
+            user("pf4", "那换一个问题：明天几点开会？", at: at(10, 15), session: provider),
+            parts([failure(["provider": .string("openai"), "reason": .string("quota"), "card": .string("wait"), "until": .string(RomeDate.string(pauseEnd)), "alternatives": .array([.string("anthropic")])])], at: at(10, 16), session: provider),
+            parts([failure(["provider": .string("openai"), "reason": .string("quota"), "card": .string("wait"), "resolved": .object(["at": .string(RomeDate.string(.now)), "by": .string("switched"), "provider": .string("anthropic"), "continued": .bool(true)])])], at: at(10, 17), session: provider),
+            // A model at its limit, swapped for this reply only.
+            parts([.object(["type": .string("quota_switch"), "from": .string("anthropic"), "to": .string("anthropic"), "reason": .string("model_limit"), "fromModel": .string("claude-opus-5-5"), "model": .string("claude-sonnet-5-5"), "oneTurn": .bool(true)])], at: at(10, 17), session: provider),
+            parts([.object(["type": .string("provider_outage"), "outageId": .string("out-1"), "provider": .string("openai"), "reason": .string("quota"), "until": .string(RomeDate.string(pauseEnd)), "chatIds": .array([.string("chat-site"), .string("chat-price")])])], at: at(10, 18), session: provider),
+        ]
+        // Every kind of link a reply holds: a project file whose name has a
+        // space, one by its path on the instance's disk, a file no route
+        // serves, a topic chat and a task chat.
+        messages["topic-reply-links"] = [
+            user("rl1", "行程和预算放哪了？", at: at(9, 40), session: "topic-reply-links"),
+            agent("都放好了：\n\n- 行程：[京都行程](/projects/demo/trip/kyoto plan.md)\n- 预算：[budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- 运行日志：[run.log](/tmp/run.log)\n\n要改行程就回 [京都旅行计划](/chat/topic-trip)，翻译进度在 [官网首页双语文案](/chat/chat-site)。", at: at(9, 41), session: "topic-reply-links"),
+        ]
+        messages["topic-task-links"] = [
+            user("tl1", "我的任务都怎么样了？", at: at(9, 30), session: "topic-task-links"),
+            agent("[官网首页双语文案](#rome-task=chat-site) 还在逐段翻译，好了告诉你。其余的：\n\n- [价格追踪：发提醒邮件](#rome-task=chat-price) 等你批准\n- [修复登录页样式](#rome-task=chat-login) 改好了\n- [导出季度报表](#rome-task=chat-export) 没导出来，表格权限不够\n- [抓取供应商报价](#rome-task=chat-quotes) 你停掉了\n- [竞品定价调研](#rome-task=chat-research) 没等到你的回答\n- [每周一整理周报](#rome-task=chat-weekly) 下周一开始", at: at(9, 31), session: "topic-task-links"),
+            // Chips on a wrapped paragraph's first line, and one that wraps itself.
+            agent("在查了：[iOS 退出 task chat 后头部模糊变实心](#rome-task=chat-blur)。会在 Mac mini 上复现、找根因，先给你看修法，不直接改。\n\n另一件：[iOS 长气泡展开和折叠时图片重新加载，先在 Mac mini 上复现](#rome-task=chat-reload) 等你确认。", at: at(9, 32), session: "topic-task-links"),
+        ]
         messages["topic-itinerary"] = [
             user("it1", "周六在东京怎么安排？", at: at(9, 0), session: "topic-itinerary"),
             parts([Self.agentItinerary], at: at(9, 1), session: "topic-itinerary"),

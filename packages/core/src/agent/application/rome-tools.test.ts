@@ -1,4 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import type { AgentAction } from "../domain/agent-action.js";
 import type { AgentPolicy } from "../domain/agent-policy.js";
 import type { RomeTool } from "../domain/rome-tools.js";
 import type { TurnFacts } from "../domain/turn-facts.js";
@@ -16,7 +17,6 @@ const TURN: TurnFacts = {
   sharedContext: () => undefined,
   pushLevel: () => undefined,
   actor: () => undefined,
-  audience: () => "shared",
   reportedTask: () => undefined,
   inTurn: (fn) => fn(),
 };
@@ -28,9 +28,10 @@ function tools(overrides: Partial<RomeToolsOptions> = {}) {
       list: () => [],
       permits: () => true,
       appOf: () => undefined,
+      find: () => undefined,
       run: async () => ({ status: "ok" }),
     },
-    skills: { list: () => [] },
+    skills: { list: () => [], find: () => undefined },
     subagents: { list: () => [], run: async () => ({}) },
     widgetsShow: false,
     log: { info: () => {}, warn: () => {}, error: () => {} },
@@ -90,6 +91,19 @@ describe("ask_question", () => {
       );
     expect(properties({})).toEqual(["questions"]);
     expect(properties({ repliesTo: true })).toEqual(["questions", "replyTo"]);
+  });
+
+  it("offers the reply of a card that names one, and lets it be left out or null", () => {
+    const schema = (overrides: Partial<RomeToolsOptions>) =>
+      tools(overrides)
+        .listTools("ask_user")
+        .find((tool) => tool.name === "ask_question")?.inputSchema as {
+        required: string[];
+        properties: { replyTo?: { type: unknown } };
+      };
+    expect(schema({}).required).toEqual(["questions"]);
+    expect(schema({ repliesTo: true }).required).toEqual(["questions"]);
+    expect(schema({ repliesTo: true }).properties.replyTo?.type).toEqual(["string", "null"]);
   });
 
   it("relays defaults and option descriptions as readable prose", async () => {
@@ -267,6 +281,11 @@ describe("defer", () => {
       .properties.event as { required: string[]; properties: Record<string, unknown> };
     expect(event.required).toEqual(["eventName"]);
     expect(event.properties).not.toHaveProperty("deadline");
+    expect(event.properties).toMatchObject({
+      afterRevision: { type: "integer", minimum: 0 },
+      expiresInMs: { type: "integer", minimum: 0 },
+      filter: { items: { required: ["field", "equals"] } },
+    });
     const result = await tools({ defer: { schedule, finalText: "deliver" } }).callTool(
       "ask_user",
       "defer",
@@ -401,6 +420,7 @@ describe("execute_action", () => {
         list: () => [],
         permits: () => true,
         appOf: () => undefined,
+        find: () => undefined,
         run: async () => ({
           status: "place_widget",
           placement: { appId: "maps" },
@@ -420,6 +440,7 @@ describe("execute_action", () => {
         list: () => [],
         permits: () => true,
         appOf: (name) => (name === "show_today" ? "meals" : undefined),
+        find: () => undefined,
         run: async () => ({
           status: "show_widget",
           widget: { componentId: "today", text: "Showing today's meals." },
@@ -440,6 +461,7 @@ describe("execute_action", () => {
         list: () => [],
         permits: () => false,
         appOf: () => undefined,
+        find: () => undefined,
         run: async (_turn, name) => {
           throw new Error(`Unknown action: ${name}`);
         },
@@ -447,5 +469,38 @@ describe("execute_action", () => {
     }).callTool("actions", "execute_action", { action_name: "nope", json_args: {} });
     expect(result).toMatchObject({ isError: true });
     expect(result.content[0].text).toBe("Unknown action: nope");
+  });
+
+  it("reads an action by any of its names, as running it does", async () => {
+    const send: AgentAction = {
+      name: "system:send_message",
+      description: "Send a message",
+      type: "system",
+      complexity: "simple",
+      speed: "fast",
+      reliability: "high",
+      sideEffects: "write",
+      requiresApproval: false,
+      cancellable: false,
+      inputSchema: { properties: {} },
+    };
+    const read = (name: string) =>
+      tools({
+        actions: {
+          list: () => [send],
+          permits: () => true,
+          appOf: () => undefined,
+          find: (_turn, asked) =>
+            asked === "send_message" || asked === send.name ? send : undefined,
+          run: async () => ({ status: "ok" }),
+        },
+      }).callTool("actions", "read_action", { action_name: name });
+
+    expect(JSON.parse((await read("send_message")).content[0].text)).toMatchObject({
+      name: "system:send_message",
+    });
+    const unknown = await read("nope");
+    expect(unknown).toMatchObject({ isError: true });
+    expect(unknown.content[0].text).toBe("Unknown action: nope");
   });
 });

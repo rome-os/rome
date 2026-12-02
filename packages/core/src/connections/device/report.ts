@@ -1,5 +1,5 @@
 // What a device reports about its connections, and the state each one is in.
-// Concept: docs/domains/connections.md#device-connection.
+// Concept: docs/design/connections.md.
 
 import { z } from "zod";
 
