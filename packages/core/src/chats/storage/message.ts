@@ -7,6 +7,7 @@
 import type { Account, Attachment } from "@rome-os/app-runtime";
 import type { MessagePart } from "../../types.js";
 import type { Place } from "./place.js";
+import { commentText } from "../comment-text.js";
 import { widgetText } from "../widget-text.js";
 
 /** Every message goes one way: to Rome, or from Rome. */
@@ -149,14 +150,14 @@ export function partsWithText(
   return [{ type: "text", content: text }, ...parts.filter((part) => part.type !== "text")];
 }
 
-/** The plain text of composed `parts`: their text parts and each widget's
- *  own plain-text line, one per line. A turn's narration on its way to the
- *  answer (a commentary part) is no line of the chat. */
+/** The plain text of composed `parts`: each comment's line, their text parts
+ *  and each widget's own plain-text line, one per line. A turn's narration on
+ *  its way to the answer (a commentary part) is no line of the chat. */
 export function partsText(parts: readonly MessagePart[]): string {
   return parts
     .flatMap((part) => {
       if (part.type === "text") return part.turnPhase === "commentary" ? [] : [part.content];
-      const line = widgetText(part);
+      const line = commentText(part) ?? widgetText(part);
       return line === undefined ? [] : [line];
     })
     .join("\n");

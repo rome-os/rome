@@ -806,7 +806,7 @@ describe("the composer", () => {
       await seen.chain!.close();
     });
     expect(seen.draft!.target).toEqual(manual);
-    expect(bar()?.getAttribute("title")).toBe(manual.preview);
+    expect(bar()?.querySelector("[data-reply-chip]")?.getAttribute("title")).toBe(manual.preview);
   });
 
   it("keeps an explicitly picked reply's normal cancel behavior", async () => {

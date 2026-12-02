@@ -1,4 +1,4 @@
-import { REPLY_TO_TEXT_MAX_LENGTH } from "@rome/api-types/chat";
+import { quoteIsPartOf, REPLY_TO_TEXT_MAX_LENGTH } from "@rome/api-types/chat";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 import type { ChatMessage } from "@/lib/chat-types";
 import type { ReplyTarget } from "./reply-draft";
@@ -82,21 +82,18 @@ export function findMessageAnchor(root: ParentNode, messageId: string): HTMLElem
   return null;
 }
 
-const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
-
 /**
  * The text the window selection covers when it lies wholly inside `scope`,
- * and is found in `source` once whitespace is collapsed. A selection across
- * rendered markdown (bold, list markers, links) reads differently from its
- * source, so core would refuse it; that case, a collapsed selection, and one
- * crossing out of `scope` all return undefined.
+ * and is part of `source` as core reads it ({@link quoteIsPartOf}), across
+ * rendered Markdown too. A collapsed selection, and one crossing out of
+ * `scope`, return undefined.
  */
 export function selectedQuote(scope: Element | null, source: string): string | undefined {
   const selection = window.getSelection();
   if (!scope || !selection || selection.rangeCount === 0 || selection.isCollapsed) return undefined;
   if (!scope.contains(selection.getRangeAt(0).commonAncestorContainer)) return undefined;
   const text = selection.toString().trim();
-  return text && collapse(source).includes(collapse(text)) ? text : undefined;
+  return text && quoteIsPartOf(source, text) ? text : undefined;
 }
 
 /**

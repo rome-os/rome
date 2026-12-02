@@ -1,6 +1,13 @@
 // Builds the snapshot a WebChat reply stores and quotes to the agent.
 
-import type { ReplyToPart } from "@rome/api-types/chat";
+import {
+  MAX_COMMENT_QUOTES,
+  MAX_COMMENTS,
+  quoteIsPartOf,
+  type CommentPart,
+  type CommentRequest,
+  type ReplyToPart,
+} from "@rome/api-types/chat";
 import { replyContextLine } from "../../agent/index.js";
 import type { ApiDeps } from "../deps.js";
 import { taskCardLine } from "../../concierge/task-cards.js";
@@ -12,8 +19,6 @@ export type ReplyResolution =
   | { ok: true; part: ReplyToPart; promptLine: string }
   | { ok: false; error: string };
 
-const normalizeWhitespace = (value: string) => value.replace(/\s+/g, " ").trim();
-
 /**
  * Looks up the replied-to message in `sessionId` and snapshots what the reply quotes.
  *
@@ -21,8 +26,8 @@ const normalizeWhitespace = (value: string) => value.replace(/\s+/g, " ").trim()
  * set, which holds for an agent that speaks through one tool call per message,
  * and otherwise quotes the answer text of its whole turn: the turn's rows
  * without commentary, or all their text when nothing else remains. A
- * `quote` that is not a substring of that text, after whitespace
- * normalization, is rejected.
+ * `quote` that is not part of that text, as {@link quoteIsPartOf} reads it,
+ * is rejected.
  */
 export async function resolveReply(
   deps: Pick<
@@ -65,7 +70,7 @@ export async function resolveReply(
   let text = full;
   if (input.quote !== undefined) {
     const quote = input.quote.trim();
-    if (!quote || !normalizeWhitespace(full).includes(normalizeWhitespace(quote))) {
+    if (!quote || !quoteIsPartOf(full, quote)) {
       return { ok: false, error: "replyQuote is not part of the replied-to message" };
     }
     text = quote;
@@ -97,4 +102,64 @@ export async function resolveReply(
       text: agentText,
     }),
   };
+}
+
+export type CommentsResolution =
+  | { ok: true; parts: CommentPart[]; prompt: { quotes: string[]; note: string }[] }
+  | { ok: false; error: string };
+
+/**
+ * Checks the comments a message carries and snapshots each quote as
+ * {@link resolveReply} does for a reply's selection. `raw` is what the client
+ * sent: a list of {@link CommentRequest}, or its JSON from a form.
+ */
+export async function resolveComments(
+  deps: Parameters<typeof resolveReply>[0],
+  input: { sessionId: string; raw: unknown; ownRowOnly: boolean },
+): Promise<CommentsResolution> {
+  let raw = input.raw;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return { ok: false, error: "comments must be JSON" };
+    }
+  }
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { ok: false, error: "comments must be a list of at least one comment" };
+  }
+  if (raw.length > MAX_COMMENTS) {
+    return { ok: false, error: `A message carries at most ${MAX_COMMENTS} comments` };
+  }
+  const parts: CommentPart[] = [];
+  const prompt: { quotes: string[]; note: string }[] = [];
+  for (const comment of raw as Partial<CommentRequest>[]) {
+    const { note, quotes } = comment ?? {};
+    if (typeof note !== "string" || !Array.isArray(quotes) || quotes.length === 0) {
+      return { ok: false, error: "A comment needs a note and at least one quote" };
+    }
+    if (quotes.length > MAX_COMMENT_QUOTES) {
+      return { ok: false, error: `A comment quotes at most ${MAX_COMMENT_QUOTES} messages` };
+    }
+    const part: CommentPart = { type: "comment", quotes: [], note: note.trim() };
+    const lines: string[] = [];
+    for (const quote of quotes) {
+      if (typeof quote?.messageId !== "string" || typeof quote.quote !== "string") {
+        return { ok: false, error: "A comment's quote needs a messageId and a quote" };
+      }
+      const resolved = await resolveReply(deps, {
+        sessionId: input.sessionId,
+        messageId: quote.messageId,
+        quote: quote.quote,
+        ownRowOnly: input.ownRowOnly,
+      });
+      if (!resolved.ok) return resolved;
+      const { type: _type, ...quoted } = resolved.part;
+      part.quotes.push(quoted);
+      lines.push(resolved.promptLine);
+    }
+    parts.push(part);
+    prompt.push({ quotes: lines, note: part.note });
+  }
+  return { ok: true, parts, prompt };
 }

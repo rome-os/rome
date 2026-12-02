@@ -216,7 +216,23 @@
     "closeChain": "Close reply chain",
     "loadingChain": "Loading reply chain",
     "loadFailed": "Could not load the reply chain",
-    "retry": "Retry"
+    "retry": "Retry",
+    "chipPrefix": "Reply:"
+  },
+  "comment": {
+    "askRome": "Ask Rome",
+    "placeholder": "Ask Rome about this…",
+    "note": "Comment",
+    "add": "Add",
+    "save": "Save",
+    "edit": "Edit comment",
+    "remove": "Remove comment",
+    "preview": "Comment: {{note}}",
+    "noNote": "No comment, just the quote",
+    "tooManyQuotes": "Select at most {{max}} messages for one comment.",
+    "tooManyComments": "A message takes at most {{max}} comments. Send these first.",
+    "close": "Close",
+    "cancel": "Cancel"
   },
   "senderGuardian": "Guardian",
   "inputState": {

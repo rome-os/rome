@@ -9,6 +9,7 @@ import { ReplyBar } from "./ReplyBar";
 import {
   ReplyDraftProvider,
   useReplyDraftState,
+  type DraftComment,
   type ReplyDraft,
   type ReplyTarget,
 } from "./reply-draft";
@@ -29,8 +30,14 @@ function draftOf(overrides: Partial<ReplyDraft> = {}): ReplyDraft {
     target: null,
     set: rs.fn(),
     clear: rs.fn(),
+    dropReply: rs.fn(),
     restore: rs.fn(),
     jump: rs.fn(),
+    dismiss: rs.fn(),
+    show: rs.fn(),
+    addComment: rs.fn(),
+    editComment: rs.fn(),
+    removeComment: rs.fn(),
     ...overrides,
   };
 }
@@ -48,18 +55,23 @@ const source = {
 
 describe("ReplyBar", () => {
   const target: ReplyTarget = { messageId: "m1", author: "agent", preview: "Fly to Lisbon." };
+  const comment: DraftComment = {
+    id: "c1",
+    note: "why Lisbon?",
+    quotes: [
+      { messageId: "m1", author: "agent", quote: "Fly to Lisbon." },
+      { messageId: "m2", author: "guardian", quote: "a week in May" },
+    ],
+  };
 
-  it("spans the composer with an arrow, one muted line, and × at the end, in no box", () => {
+  it("shows the reply as a chip that reads Reply: and the quote's first line", () => {
     const { container } = render(withDraft(draftOf({ target }), <ReplyBar />));
 
-    const bar = container.querySelector("[data-reply-bar]") as HTMLElement;
-    expect(bar.className).toContain("w-full");
-    expect(bar.className).toContain("text-muted-foreground");
-    expect(bar.className).not.toMatch(/rounded|border|bg-|primary/);
-    expect(bar.querySelector("svg.lucide-reply")).not.toBeNull();
-    expect(bar.lastElementChild?.getAttribute("aria-label")).toBe("Cancel reply");
-    expect(screen.getByText("Fly to Lisbon.").className).toContain("truncate");
-    expect(screen.queryByText(/Replying to|Rome/)).toBeNull();
+    const chip = container.querySelector("[data-reply-chip]") as HTMLElement;
+    expect(chip.querySelector("svg.lucide-reply")).not.toBeNull();
+    expect(chip.textContent).toBe("Reply: Fly to Lisbon.");
+    expect(chip.getAttribute("title")).toBe("Fly to Lisbon.");
+    expect(chip.querySelector("button")?.getAttribute("aria-label")).toBe("Cancel reply");
   });
 
   it("names the automated source in both the composer and stored quote", () => {
@@ -70,7 +82,7 @@ describe("ReplyBar", () => {
       preview: "Prepare today's briefing.",
     };
     const { unmount } = render(withDraft(draftOf({ target }), <ReplyBar />));
-    expect(screen.getByText("Morning briefing")).toBeTruthy();
+    expect(screen.getByText(/Morning briefing/)).toBeTruthy();
     expect(screen.queryByText("Guardian")).toBeNull();
     unmount();
     render(
@@ -89,16 +101,104 @@ describe("ReplyBar", () => {
     expect(screen.queryByText("Guardian")).toBeNull();
   });
 
-  it("dismisses the reply from its ×", () => {
-    const draft = draftOf({ target });
+  it("drops only the reply from its ×", () => {
+    const draft = draftOf({ target, comments: [comment] });
     render(withDraft(draft, <ReplyBar />));
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel reply" }));
 
-    expect(draft.clear).toHaveBeenCalledOnce();
+    expect(draft.dismiss).toHaveBeenCalledOnce();
+    expect(draft.clear).not.toHaveBeenCalled();
   });
 
-  it("draws nothing without a reply", () => {
+  it("draws the chips muted, as the folder chips are, with × always shown", () => {
+    const { container } = render(withDraft(draftOf({ target, comments: [comment] }), <ReplyBar />));
+
+    for (const chip of container.querySelectorAll("[data-reply-chip], [data-comment-chip]")) {
+      expect(chip.className).toContain("text-muted-foreground");
+      expect(chip.className).not.toContain("hover:text-foreground");
+      const remove = chip.querySelector("button[aria-label]:last-child") as HTMLElement;
+      expect(remove.className).not.toMatch(/opacity-0/);
+    }
+  });
+
+  it("cancels an edit with Cancel or Escape, keeping the note and the preview", () => {
+    const draft = draftOf({ comments: [comment] });
+    render(withDraft(draft, <ReplyBar />));
+    fireEvent.click(screen.getByRole("button", { name: "Comment: why Lisbon?" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Comment" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+    expect(document.querySelector("[data-comment-preview]")?.textContent).toContain("why Lisbon?");
+
+    expect(draft.editComment).not.toHaveBeenCalled();
+  });
+
+  it("shows each comment beside the reply as a speech bubble and its note", () => {
+    const { container } = render(
+      withDraft(
+        draftOf({ target, comments: [comment, { ...comment, id: "c2", note: "" }] }),
+        <ReplyBar />,
+      ),
+    );
+
+    const chips = container.querySelectorAll("[data-comment-chip]");
+    expect(container.querySelector("[data-reply-bar] [data-reply-chip]")).not.toBeNull();
+    expect(chips).toHaveLength(2);
+    expect(chips[0].querySelector("svg.lucide-message-circle")).not.toBeNull();
+    expect(chips[0].textContent).toBe("why Lisbon?");
+    // A comment without a note reads as what it quotes.
+    expect(chips[1].textContent).toBe("Fly to Lisbon.");
+  });
+
+  it("drops a comment from its ×", () => {
+    const draft = draftOf({ comments: [comment] });
+    render(withDraft(draft, <ReplyBar />));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove comment" }));
+
+    expect(draft.removeComment).toHaveBeenCalledWith("c1");
+  });
+
+  it("previews a comment's quotes and note, and edits, drops, closes, or follows it from there", () => {
+    const draft = draftOf({ comments: [comment] });
+    render(withDraft(draft, <ReplyBar />));
+
+    fireEvent.click(screen.getByRole("button", { name: "Comment: why Lisbon?" }));
+    const preview = document.querySelector("[data-comment-preview]") as HTMLElement;
+    expect(preview.textContent).toContain("a week in May");
+    expect(preview.textContent).toContain("why Lisbon?");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(document.querySelector("[data-comment-preview]")).toBeNull();
+
+    // Each quote goes to the message it quotes.
+    fireEvent.click(screen.getByRole("button", { name: "Comment: why Lisbon?" }));
+    const quotes = screen.getAllByRole("button", { name: "Go to the original message" });
+    expect(quotes).toHaveLength(2);
+    fireEvent.click(quotes[1]);
+    expect(draft.show).toHaveBeenCalledWith("m2");
+    expect(document.querySelector("[data-comment-preview]")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Comment: why Lisbon?" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment" }));
+    const field = screen.getByRole("textbox", { name: "Comment" });
+    fireEvent.change(field, { target: { value: " why not Porto? " } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(draft.editComment).toHaveBeenCalledWith("c1", "why not Porto?");
+
+    const removes = screen.getAllByRole("button", { name: "Remove comment" });
+    fireEvent.click(removes[removes.length - 1]);
+    expect(draft.removeComment).toHaveBeenCalledWith("c1");
+  });
+
+  it("draws nothing without a reply or a comment", () => {
     const { container } = render(withDraft(draftOf(), <ReplyBar />));
 
     expect(container.textContent).toBe("");
@@ -182,7 +282,7 @@ describe("ReplyButton", () => {
     expect(draft.set.mock.calls[0][0]).not.toHaveProperty("quote");
   });
 
-  it("replies to the whole message when the selection is not in the message's source text", () => {
+  it("quotes a selection across rendered Markdown, which reads differently from its source", () => {
     const draft = draftOf();
     render(
       withDraft(
@@ -195,8 +295,25 @@ describe("ReplyButton", () => {
         </>,
       ),
     );
-    // The rendered "Lisbon." has no counterpart in the source, which has the markers between.
     window.getSelection()?.selectAllChildren(screen.getByText("Lisbon").parentElement!);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+    expect(draft.set.mock.calls[0][0]).toMatchObject({ quote: "Lisbon." });
+  });
+
+  it("replies to the whole message when the selection is not in the message", () => {
+    const draft = draftOf();
+    render(
+      withDraft(
+        draft,
+        <>
+          <div data-timeline-anchor="m1">Porto</div>
+          <ReplyButton source={{ ...source, text: "Fly to **Lisbon**." }} />
+        </>,
+      ),
+    );
+    window.getSelection()?.selectAllChildren(screen.getByText("Porto"));
 
     fireEvent.click(screen.getByRole("button", { name: "Reply" }));
 

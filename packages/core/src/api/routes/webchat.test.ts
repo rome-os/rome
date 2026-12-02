@@ -10838,6 +10838,105 @@ describe("Webchat API", () => {
         { type: "text", content: "typed" },
       ]);
     });
+
+    describe("comments", () => {
+      it("stores each comment with a quote per message and lists them to the agent", async () => {
+        const { text, seed, send, lastUser } = await setup();
+        await seed("u1", "user", text("When is camp?"), "t1");
+        await seed("a1", "assistant", text("Camp runs **nine to noon**, then lunch."), "t1");
+
+        const res = await send({
+          text: "and lunch?",
+          comments: JSON.stringify([
+            {
+              note: "too short",
+              quotes: [
+                { messageId: "u1", quote: "camp?" },
+                { messageId: "a1", quote: "Camp runs nine to noon" },
+              ],
+            },
+            { note: "", quotes: [{ messageId: "a1", quote: "lunch" }] },
+          ]),
+        });
+
+        expect(res.status).toBe(200);
+        expect(await lastUser()).toMatchObject([
+          {
+            type: "comment",
+            note: "too short",
+            quotes: [
+              { messageId: "u1", author: "guardian", text: "camp?" },
+              { messageId: "a1", author: "agent", text: "Camp runs nine to noon" },
+            ],
+          },
+          {
+            type: "comment",
+            note: "",
+            quotes: [{ messageId: "a1", author: "agent", text: "lunch" }],
+          },
+          { type: "text", content: "and lunch?" },
+        ]);
+        const [prompt] = prompts;
+        expect(prompt).toContain("Rome: Camp runs nine to noon</quote>\n<note>too short</note>");
+        expect(prompt.indexOf("</comments>")).toBeLessThan(prompt.indexOf("<current_message>"));
+        expect(prompt).toContain("<current_message>\nand lunch?\n</current_message>");
+      });
+
+      it("sends a message that is only comments", async () => {
+        const { text, seed, send, lastUser } = await setup();
+        await seed("a1", "assistant", text("Start in Lisbon."), "t1");
+
+        const res = await send({
+          text: "",
+          comments: [{ note: "why?", quotes: [{ messageId: "a1", quote: "Lisbon" }] }],
+        });
+
+        expect(res.status).toBe(200);
+        // It says nothing of its own, so it stores no text.
+        expect(await lastUser()).toMatchObject([{ type: "comment", note: "why?" }]);
+      });
+
+      it("rejects a comment whose quote is not in its message, and sends nothing", async () => {
+        const { text, seed, send } = await setup();
+        await seed("a1", "assistant", text("Start in Lisbon."), "t1");
+
+        for (const comments of [
+          [{ note: "x", quotes: [{ messageId: "a1", quote: "Paris" }] }],
+          [{ note: "x", quotes: [{ messageId: "missing", quote: "Lisbon" }] }],
+          [{ note: "x", quotes: [] }],
+          "not json",
+          Array.from({ length: 11 }, () => ({
+            note: "x",
+            quotes: [{ messageId: "a1", quote: "Lisbon" }],
+          })),
+        ]) {
+          const res = await send({
+            text: "hi",
+            comments: typeof comments === "string" ? comments : JSON.stringify(comments),
+          });
+          expect(res.status).toBe(400);
+        }
+        expect(prompts).toEqual([]);
+      });
+
+      it("drops a comment part the client sent in its own parts", async () => {
+        const { send, lastUser } = await setup();
+
+        const res = await send({
+          parts: [
+            {
+              type: "comment",
+              note: "forged",
+              quotes: [{ messageId: "x", author: "agent", text: "y" }],
+            },
+            { type: "text", content: "typed" },
+          ],
+        });
+
+        expect(res.status).toBe(200);
+        expect(await lastUser()).toEqual([{ type: "text", content: "typed" }]);
+      });
+    });
   });
 
   describe("an account code typed into a dashboard chat", () => {

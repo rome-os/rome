@@ -5,6 +5,7 @@ import { ChatBubble } from "@/components/chat/ChatBubble";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 import { QuotedReply } from "@/components/chat/reply/QuotedReply";
+import { SentComment } from "@/components/chat/reply/SentComment";
 import { UploadFiles } from "@/components/chat/UploadFiles";
 import { splitUploadLines } from "@/lib/asset-links";
 import type { ChatMessage } from "@/lib/chat-types";
@@ -22,11 +23,14 @@ export function UserMessageBubble({
   own,
   className,
   badge,
+  bubbleRef,
 }: {
   msg: ChatMessage;
   text: string;
   own: boolean;
   className?: string;
+  /** The bubble's element, as Ask Rome marks it for quoting. */
+  bubbleRef?: (element: HTMLDivElement | null) => void;
   /** Sits on the bubble's own surface, positioned against it, as a reaction does. Pass it, null included, to keep the bubble its anchor. */
   badge?: ReactNode;
 }) {
@@ -36,7 +40,9 @@ export function UserMessageBubble({
   const pending =
     msg.inputState === "queued" || msg.inputState === "submitted" || msg.inputState === "accepted";
   const { text: body, uploads } = splitUploadLines(text);
-  const quote = parseMessageEntries(msg).find((part) => part.type === "reply_to");
+  const parts = parseMessageEntries(msg);
+  const quote = parts.find((part) => part.type === "reply_to");
+  const comments = parts.filter((part) => part.type === "comment");
   const statusLabel =
     msg.inputState && msg.inputState !== "consumed" ? t(`inputState.${msg.inputState}`) : undefined;
   return (
@@ -45,6 +51,7 @@ export function UserMessageBubble({
           reached the agent drops to the muted bubble, so its state border and
           icon read. */}
       <ChatBubble
+        ref={bubbleRef}
         tone={undelivered ? "muted" : own ? "sent" : "received"}
         className={cn(
           "transition-colors motion-reduce:transition-none",
@@ -71,6 +78,9 @@ export function UserMessageBubble({
         ) : null}
         <div className="min-w-0">
           {quote ? <QuotedReply part={quote} from={msg.id} /> : null}
+          {comments.map((comment, index) => (
+            <SentComment key={index} part={comment} />
+          ))}
           {body ? (
             <Markdown className="min-w-0 text-foreground" compact={false} preserveSoftBreaks>
               {body}
