@@ -4,7 +4,7 @@ import Foundation
 import os
 
 protocol PointerOverlayControlling: AnyObject, Sendable {
-    func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t)
+    func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect)
     func activeOverlayWindowIDs() -> Set<CGWindowID>
     func hide(binding: String)
     func hideAll()
@@ -17,7 +17,7 @@ private final class PointerPanel: NSPanel {
 
     init(showsCursor: Bool, ids: OSAllocatedUnfairLock<Set<CGWindowID>>) {
         self.ids = ids
-        let frame = CGRect(origin: .zero, size: PointerView.size)
+        let frame = CGRect(origin: .zero, size: showsCursor ? PointerView.cursorSize : PointerView.effectSize)
         pointerView = PointerView(frame: frame, showsCursor: showsCursor)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         contentView = pointerView
@@ -39,7 +39,7 @@ private final class PointerPanel: NSPanel {
 
     func place(at point: CGPoint, height: CGFloat, ordering: NSWindow.OrderingMode, relativeTo neighbor: CGWindowID) {
         let origin = PointerMotion.windowOrigin(for: point, mainDisplayHeight: height,
-                                                size: PointerView.size, hotspot: PointerView.hotspot)
+                                                size: frame.size, hotspot: PointerView.hotspot)
         if frame.origin != origin { setFrameOrigin(origin) }
         guard registeredID == nil else { return }
         // Register before ordering so a window scan can identify the panel as soon as it appears.
@@ -57,9 +57,39 @@ private final class PointerPanel: NSPanel {
     }
 }
 
-private final class PointerView: NSView {
-    static let size = CGSize(width: 72, height: 72)
+final class PointerView: NSView {
+    static let cursorSize = CGSize(width: 80, height: 80)
+    static let effectSize = CGSize(width: 72, height: 72)
     static let hotspot = CGPoint(x: 34, y: 34)
+    static let arrow: NSBezierPath = {
+        let arrow = NSBezierPath()
+        arrow.move(to: NSPoint(x: 4.8, y: 1.2))
+        arrow.curve(to: NSPoint(x: 1.0, y: 4.6), controlPoint1: NSPoint(x: 2.0, y: -0.1), controlPoint2: NSPoint(x: 0.3, y: 1.4))
+        arrow.line(to: NSPoint(x: 2.7, y: 12.1))
+        arrow.curve(to: NSPoint(x: 7.1, y: 13.0), controlPoint1: NSPoint(x: 3.4, y: 15.3), controlPoint2: NSPoint(x: 5.6, y: 15.6))
+        arrow.line(to: NSPoint(x: 8.4, y: 10.8))
+        arrow.curve(to: NSPoint(x: 10.2, y: 9.2), controlPoint1: NSPoint(x: 8.9, y: 9.9), controlPoint2: NSPoint(x: 9.3, y: 9.5))
+        arrow.line(to: NSPoint(x: 12.7, y: 8.3))
+        arrow.curve(to: NSPoint(x: 13.0, y: 4.8), controlPoint1: NSPoint(x: 15.3, y: 7.4), controlPoint2: NSPoint(x: 15.5, y: 5.9))
+        arrow.close()
+        // Anchor the middle of the rounded tip to the hotspot in the flipped view.
+        arrow.transform(using: AffineTransform(translationByX: -1.5875, byY: -1.2125))
+        arrow.lineWidth = 1.4
+        arrow.lineJoinStyle = .round
+        return arrow
+    }()
+    static let arrowShadow: NSShadow = {
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.30)
+        shadow.shadowBlurRadius = 5.5
+        shadow.shadowOffset = NSSize(width: 0, height: -3.5)
+        return shadow
+    }()
+    private static let arrowGradient = NSGradient(colors: [
+        NSColor(calibratedRed: 0.55, green: 0.57, blue: 0.64, alpha: 1),
+        NSColor(calibratedRed: 0.32, green: 0.33, blue: 0.38, alpha: 1),
+    ])
+
     let showsCursor: Bool
     var cue: PointerAnimation.Cue? {
         didSet { if cue != oldValue { needsDisplay = true } }
@@ -113,14 +143,14 @@ private final class PointerView: NSView {
         }
 
         guard showsCursor else { return }
-        context.addLines(between: [
-            .zero, CGPoint(x: 16, y: 12), CGPoint(x: 9, y: 13), CGPoint(x: 12, y: 19),
-            CGPoint(x: 8, y: 21), CGPoint(x: 5, y: 15), CGPoint(x: 0, y: 19),
-        ])
-        context.closePath()
-        context.setFillColor(NSColor.black.cgColor)
-        context.setStrokeColor(NSColor.white.cgColor)
-        context.drawPath(using: .fillStroke)
+        NSGraphicsContext.saveGraphicsState()
+        Self.arrowShadow.set()
+        NSColor(calibratedWhite: 0.42, alpha: 1).setFill()
+        Self.arrow.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        Self.arrowGradient?.draw(in: Self.arrow, angle: 75)
+        NSColor(calibratedWhite: 0.98, alpha: 1).setStroke()
+        Self.arrow.stroke()
     }
 }
 
@@ -145,23 +175,22 @@ final class VirtualPointer: PointerOverlayControlling {
         private var click: PointerPanel?
         private var scroll: PointerPanel?
         var animation: PointerAnimation
-        var lastFeedback: TimeInterval
         var panels: [PointerPanel] { [cursor, click, scroll].compactMap { $0 } }
 
-        init(target: Target, point: CGPoint, now: TimeInterval, ids: OSAllocatedUnfairLock<Set<CGWindowID>>) {
+        init(target: Target, point: CGPoint, now: TimeInterval, bounds: CGRect, seed: UInt64,
+             ids: OSAllocatedUnfairLock<Set<CGWindowID>>) {
             self.target = target
             self.ids = ids
-            lastFeedback = now
-            animation = PointerAnimation(point: point, now: now)
+            animation = PointerAnimation(point: point, now: now, bounds: bounds, seed: seed)
             cursor = PointerPanel(showsCursor: true, ids: ids)
         }
 
         func update(at now: TimeInterval, mainDisplayHeight: CGFloat, reduceMotion: Bool) -> Bool {
             animation.advance(to: now, reduceMotion: reduceMotion)
+            if animation.shouldDismiss(at: now) { return false }
             cursor.pointerView.reduceMotion = reduceMotion
             cursor.pointerView.cue = animation.pressed.map { .init(kind: .press($0, 1), progress: 0) }
-            let remaining = 2.8 - (now - lastFeedback)
-            cursor.alphaValue = reduceMotion || animation.pressed != nil ? 1 : min(1, max(0, remaining / 0.2))
+            cursor.alphaValue = animation.idleOpacity(at: now, reduceMotion: reduceMotion)
             cursor.place(at: animation.position(at: now), height: mainDisplayHeight, ordering: .above,
                          relativeTo: target.window)
 
@@ -179,7 +208,7 @@ final class VirtualPointer: PointerOverlayControlling {
             }
             click = updatePulse(animation.click, panel: click)
             scroll = updatePulse(animation.scroll, panel: scroll)
-            return animation.isAnimating(at: now) || cursor.alphaValue < 1
+            return animation.needsHighFrequency(at: now, reduceMotion: reduceMotion)
         }
 
         func reorder() {
@@ -228,8 +257,10 @@ final class VirtualPointer: PointerOverlayControlling {
 
     func activeOverlayWindowIDs() -> Set<CGWindowID> { ids.withLock { $0 } }
 
-    func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t) {
-        DispatchQueue.main.async { self.present(feedback, binding: binding, target: Target(window: window, pid: pid)) }
+    func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {
+        DispatchQueue.main.async {
+            self.present(feedback, binding: binding, target: Target(window: window, pid: pid), bounds: bounds)
+        }
     }
 
     func hide(binding: String) {
@@ -241,7 +272,7 @@ final class VirtualPointer: PointerOverlayControlling {
     }
 
     @MainActor
-    private func present(_ feedback: WindowInput.PointerFeedback, binding: String, target: Target) {
+    private func present(_ feedback: WindowInput.PointerFeedback, binding: String, target: Target, bounds: CGRect) {
         guard NSApp != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -251,10 +282,11 @@ final class VirtualPointer: PointerOverlayControlling {
         } else {
             dismiss(binding)
             guard target.isVisible(in: Windows.onScreen() ?? []) else { return }
-            overlay = Overlay(target: target, point: feedback.point, now: now, ids: ids)
+            let seed = binding.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
+            overlay = Overlay(target: target, point: feedback.point, now: now, bounds: bounds, seed: seed, ids: ids)
             storage.overlays[binding] = overlay
         }
-        overlay.lastFeedback = now
+        overlay.animation.bounds = bounds
         overlay.animation.receive(feedback, at: now, reduceMotion: reduceMotion)
         let animating = overlay.update(at: now, mainDisplayHeight: CGDisplayBounds(CGMainDisplayID()).height,
                                        reduceMotion: reduceMotion)
@@ -304,9 +336,10 @@ final class VirtualPointer: PointerOverlayControlling {
         let height = CGDisplayBounds(CGMainDisplayID()).height
         var animating = false
         for (binding, overlay) in storage.overlays {
-            if now - overlay.lastFeedback >= 2.8 {
+            let highFrequency = overlay.update(at: now, mainDisplayHeight: height, reduceMotion: reduceMotion)
+            if overlay.animation.shouldDismiss(at: now) {
                 dismiss(binding)
-            } else if overlay.update(at: now, mainDisplayHeight: height, reduceMotion: reduceMotion) {
+            } else if highFrequency {
                 animating = true
             }
         }

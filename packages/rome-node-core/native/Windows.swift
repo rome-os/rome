@@ -826,7 +826,7 @@ final class Windows: @unchecked Sendable {
             // Drag cleanup runs before the input slot drains, even after admission closes.
             try WindowInput.releaseDrag(event, identity: match.identity) { $0.postToPid(row.pid) }
         }, onPointer: { feedback in
-            bindings.pointer.show(feedback, binding: id, window: row.id, pid: row.pid)
+            bindings.pointer.show(feedback, binding: id, window: row.id, pid: row.pid, bounds: row.bounds)
         })
         return ["binding": id, "dispatched": true]
     }
