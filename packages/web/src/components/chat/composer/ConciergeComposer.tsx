@@ -326,7 +326,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         );
         failedSendRef.current = null;
         if (!clearsOptimistically) {
-          replyDraft?.clear();
+          // A comment or reply picked while the upload ran was not sent, so it stays.
+          replyDraft?.clearSent?.(replyTo, comments);
           removeSentUploads(uploads);
           setInputText((current) => (current === rawText ? "" : current));
           sendEnded(

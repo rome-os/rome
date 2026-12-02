@@ -14,6 +14,19 @@ describe("a quote of a message", () => {
     expect(quoteIsPartOf("one\n\n---\n\ntwo", "one\ntwo")).toBe(true);
     expect(quoteIsPartOf("## Plan\n> keep it short", "Plan\nkeep it short")).toBe(true);
     expect(quoteIsPartOf("run `pnpm dev:all` first", "run pnpm dev:all first")).toBe(true);
+    expect(quoteIsPartOf("Intro\n\n```ts\ncode\n```\n\nOutro", "Intro\ncode\nOutro")).toBe(true);
+    expect(quoteIsPartOf("Intro\n\n~~~\ncode\n~~~\n\nOutro", "Intro\ncode\nOutro")).toBe(true);
+    expect(
+      quoteIsPartOf(
+        "See [Lisbon](https://en.wikipedia.org/wiki/Lisbon_(city)) today",
+        "See Lisbon today",
+      ),
+    ).toBe(true);
+    expect(quoteIsPartOf('See [Lisbon](https://x.y "Title") today', "See Lisbon today")).toBe(true);
+    expect(quoteIsPartOf("See <https://x.y/a> today", "See https://x.y/a today")).toBe(true);
+    expect(quoteIsPartOf("See [Lisbon][1] today\n\n[1]: https://x.y", "See Lisbon today")).toBe(
+      true,
+    );
   });
 
   it("matches a selection of symbols alone", () => {
@@ -37,7 +50,7 @@ describe("a quote of a message", () => {
 
 describe("a quote of a long message", () => {
   it("is checked in linear time, however many brackets it holds", () => {
-    const source = `${"[".repeat(50_000)}\\${"[](".repeat(50_000)}${" -".repeat(50_000)}`;
+    const source = `${"[".repeat(50_000)}\\${"[](".repeat(50_000)}${" -".repeat(50_000)}${"[a](b(".repeat(20_000)}${"<https:".repeat(20_000)}${"[x][".repeat(20_000)}\n${"`".repeat(50_000)}`;
     const started = performance.now();
     quoteIsPartOf(source, "not there");
     for (const mark of ["*", "_", "~"]) quoteIsPartOf("hello", mark.repeat(50_000));

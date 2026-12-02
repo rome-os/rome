@@ -224,8 +224,8 @@ export interface CommentRequest {
 
 const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** `text` without Markdown's syntax, its blanks collapsed to one space: link
- * targets; table rules and thematic breaks; heading, quote and list markers
+/** `text` without Markdown's syntax, its blanks collapsed to one space: code
+ * fence lines; link targets, titles and definitions; table rules and thematic breaks; heading, quote and list markers
  * at a line's start; emphasis runs that touch a word; code marks, escapes and
  * table pipes. What is left is the reading text a selection of rendered
  * Markdown and its source have in common. Literal text, such as `2 ** 3` or
@@ -235,7 +235,14 @@ function readingText(text: string): string {
   // bracket, and each line pattern has a mark between its blanks.
   return collapse(
     text
-      .replace(/!?\[([^[\]]*)\]\([^()\s]*\)/g, "$1")
+      // A code fence's lines, language tag included, show no text.
+      .replace(/^[ \t]*(?:`{3,}|~{3,}).*$/gm, " ")
+      // Links read as their text: inline ones with a title or a bracketed
+      // URL, autolinks, and reference links with their definitions.
+      .replace(/!?\[([^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:[ \t]+"[^"\n]*")?\)/g, "$1")
+      .replace(/<((?:https?|mailto):[^<>\s]*)>/g, "$1")
+      .replace(/^[ \t]*\[[^[\]\n]+\]:[ \t]*\S.*$/gm, " ")
+      .replace(/\[([^[\]]*)\]\[[^[\]]*\]/g, "$1")
       .replace(/^(?=[ \t|:]*-)[ \t|:-]+$/gm, " ")
       .replace(/^[ \t]*(?:#{1,6}|>+|[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
       .replace(/(?<=[^\s*_~])[*_~]+|(?<![*_~])[*_~]+(?=[^\s*_~])/g, "")

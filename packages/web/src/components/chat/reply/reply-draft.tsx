@@ -60,6 +60,12 @@ export interface ReplyDraft {
   /** Drops the reply alone, as Escape does. */
   dropReply: () => void;
   /**
+   * Drops what a send carried once it went through: those comments, and the
+   * reply if it is still the one sent. Any added while it was sending stay,
+   * as a send with attachments keeps the draft until the server takes it.
+   */
+  clearSent?: (target: ReplyTarget | undefined, comments: DraftComment[]) => void;
+  /**
    * Puts a reply and comments back after a failed send. The comments always
    * come back, ahead of any added since, unless another chat opened. With
    * `since`, the count `clear` answered when the send cleared the draft, the
@@ -214,6 +220,16 @@ export function useReplyDraftState({
     chatAtClear.current = chat.current;
     return changes.current;
   }, [dropReply, changeComments]);
+  const clearSent = useCallback(
+    (sent: ReplyTarget | undefined, comments: DraftComment[]) => {
+      changes.current += 1;
+      if (sent) setTarget((current) => (current === sent ? null : current));
+      changeComments((current) =>
+        current.filter((comment) => !comments.some((gone) => gone.id === comment.id)),
+      );
+    },
+    [setTarget, changeComments],
+  );
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
   const dismiss = useCallback(() => {
@@ -267,6 +283,7 @@ export function useReplyDraftState({
       set,
       clear,
       dropReply,
+      clearSent,
       restore,
       jump,
       dismiss,
@@ -282,6 +299,7 @@ export function useReplyDraftState({
       set,
       clear,
       dropReply,
+      clearSent,
       restore,
       jump,
       dismiss,

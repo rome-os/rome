@@ -765,7 +765,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       await invokeOnSend(snapshot, persistNewChatDraft);
       failedSendRef.current = null;
       if (!clearsOptimistically) {
-        replyDraft?.clear();
+        // A comment or reply picked while the upload ran was not sent, so it stays.
+        replyDraft?.clearSent?.(snapshot.replyTo, comments);
         removeSentUploads(uploads);
         setDraftSkill((current) => (current === skill ? null : current));
         // Anything typed during the upload is newer than what was sent, so it
@@ -784,21 +785,31 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       // Words dictated while the send was pending are newer than what failed,
       // though they are not in the field's value until listening ends.
       const newer = Boolean(textareaRef.current?.value) || voiceActiveRef.current;
+      const failedDraft: NewChatDraft = {
+        version: 1,
+        text: rawText,
+        projectPath: draftProjectName,
+        agentMention: draftAgentMention,
+        skill,
+        ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
+        uploads,
+      };
+      // New chat cleared its draft as an upload's send started. When the page
+      // was left meanwhile and no chat was made, the message goes back there,
+      // unless a newer draft took its place.
+      if (
+        persistNewChatDraft &&
+        !textareaRef.current &&
+        !clearsOptimistically &&
+        !sessionCreatedRef.current &&
+        !loadNewChatDraft()
+      ) {
+        saveNewChatDraft(failedDraft, authEpoch);
+      }
       if (persistNewChatDraft && (!textareaRef.current || (clearsOptimistically && newer))) return;
       // A failed turn in an adopted session belongs there, not in New chat.
       if (persistNewChatDraft && !sessionCreatedRef.current) {
-        saveNewChatDraft(
-          {
-            version: 1,
-            text: rawText,
-            projectPath: draftProjectName,
-            agentMention: draftAgentMention,
-            skill,
-            ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
-            uploads,
-          },
-          authEpoch,
-        );
+        saveNewChatDraft(failedDraft, authEpoch);
       }
       if (clearsOptimistically) {
         // Text typed while the send was pending survives a failure; only an

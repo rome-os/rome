@@ -50,6 +50,33 @@ describe("the draft's comments", () => {
     expect(result.current.comments?.map((comment) => comment.id)).toEqual([first.id]);
   });
 
+  it("drops only what a send carried once it went through", () => {
+    const { result } = renderHook(() => hook("c1"));
+    const reply = { messageId: "a1", author: "agent" as const, preview: "x" };
+    act(() => result.current.set(reply, { quiet: true }));
+    act(() => result.current.addComment?.({ quotes: [quote], note: "sent" }));
+    const sent = result.current.comments ?? [];
+    // Added while the send was uploading.
+    act(() => result.current.addComment?.({ quotes: [quote], note: "later" }));
+
+    act(() => result.current.clearSent?.(reply, sent));
+
+    expect(result.current.comments?.map((comment) => comment.note)).toEqual(["later"]);
+    expect(result.current.target).toBeNull();
+  });
+
+  it("keeps a reply picked while the send was uploading", () => {
+    const { result } = renderHook(() => hook("c1"));
+    const sentReply = { messageId: "a1", author: "agent" as const, preview: "x" };
+    const newer = { messageId: "a2", author: "agent" as const, preview: "y" };
+    act(() => result.current.set(sentReply, { quiet: true }));
+    act(() => result.current.set(newer, { quiet: true }));
+
+    act(() => result.current.clearSent?.(sentReply, []));
+
+    expect(result.current.target).toEqual(newer);
+  });
+
   it("drops the reply and the comments when another chat opens", () => {
     const { result, rerender } = renderHook(({ chatId }) => hook(chatId), {
       initialProps: { chatId: "c1" },
