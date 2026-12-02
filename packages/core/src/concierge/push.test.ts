@@ -353,6 +353,21 @@ describe("ConciergePush", () => {
       expect(sent).toEqual([{ body: "reply", level: "active", chatId: "a" }]);
     });
 
+    it("drops a message said in quiet hours even when they end within the grace", async () => {
+      const state = { back: false, ended: false };
+      let quiet = true;
+      const { push, sent, advance } = pushWith({
+        dashboards: graceWith(state),
+        quietUntil: () => (quiet ? 1 : null),
+      });
+      push.said({ turnId: "t1", chatId: "a", ownWords: "reply", level: "active" });
+      await settle();
+      quiet = false;
+      state.ended = true;
+      await advance(28_100);
+      expect(sent).toHaveLength(0);
+    });
+
     it("drops the message once the grace ends when the person came back", async () => {
       const state = { back: false, ended: false };
       const { push, sent, advance } = pushWith({ dashboards: graceWith(state) });

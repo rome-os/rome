@@ -206,7 +206,8 @@ export class ConciergePush {
 
   /**
    * Pushes a message of a turn that has a push level to its chat's owner.
-   * A message held back is dropped, never pushed later. Answers at once: the
+   * A message held back is dropped, never pushed later, unless only a
+   * dashboard's away grace held it: it then waits the grace out. Answers at once: the
    * push never holds or fails the turn, and the message stays in the chat
    * whatever happens to it.
    */
@@ -399,18 +400,9 @@ export class ConciergePush {
       return "drop";
     }
     const counting = dashboards.filter((dashboard) => dashboard.counts);
-    if (counting.length > 0 && counting.every((dashboard) => dashboard.awayAgoS !== null)) {
-      // Seen rounds to a tenth of a second: the margin lands the check past the grace.
-      const waitMs = Math.max(...counting.map((dashboard) => dashboard.countsForS)) * 1000 + 100;
-      log.info("concierge push waiting out a dashboard's away grace", {
-        turnId,
-        chatId,
-        reason: "away grace",
-        dashboards,
-      });
-      return { waitMs };
-    }
-    if (counting.length > 0) {
+    const inGrace =
+      counting.length > 0 && counting.every((dashboard) => dashboard.awayAgoS !== null);
+    if (counting.length > 0 && !inGrace) {
       log.info("concierge push held back: a dashboard is active", {
         turnId,
         chatId,
@@ -427,6 +419,18 @@ export class ConciergePush {
         dashboards,
       });
       return "drop";
+    }
+    // After quiet hours: a message they hold is never sent later, even when they end in the grace.
+    if (inGrace) {
+      // Seen rounds to a tenth of a second: the margin lands the check past the grace.
+      const waitMs = Math.max(...counting.map((dashboard) => dashboard.countsForS)) * 1000 + 100;
+      log.info("concierge push waiting out a dashboard's away grace", {
+        turnId,
+        chatId,
+        reason: "away grace",
+        dashboards,
+      });
+      return { waitMs };
     }
     return "none";
   }
