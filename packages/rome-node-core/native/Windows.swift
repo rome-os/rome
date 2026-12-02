@@ -317,6 +317,9 @@ struct WindowBindings<Context> {
 
     private var bindings: [String: Binding] = [:]
     private var owners: [CGWindowID: String] = [:]
+    let pointer: any PointerOverlayControlling
+
+    init(pointer: any PointerOverlayControlling = VirtualPointer()) { self.pointer = pointer }
 
     var count: Int { bindings.count }
     var activeContexts: [Context] { bindings.values.filter { $0.capture.isActive }.map(\.context) }
@@ -370,6 +373,7 @@ struct WindowBindings<Context> {
     mutating func remove(_ id: String) {
         guard let value = bindings.removeValue(forKey: id) else { return }
         owners.removeValue(forKey: value.window)
+        pointer.hide(binding: id)
         value.capture.stop()
     }
 
@@ -377,6 +381,7 @@ struct WindowBindings<Context> {
         let previous = bindings
         bindings.removeAll()
         owners.removeAll()
+        pointer.hideAll()
         for value in previous.values { value.capture.stop() }
     }
 }
@@ -397,7 +402,7 @@ final class Windows: @unchecked Sendable {
     }
 
     private typealias Binding = WindowBindings<Context>.Binding
-    private var bindings = WindowBindings<Context>()
+    private var bindings: WindowBindings<Context>
     var bindingCount: Int { bindings.count }
     let access: DesktopAccess
     let live: () throws -> Void
@@ -405,10 +410,12 @@ final class Windows: @unchecked Sendable {
     private let onRevocation: @Sendable (Int) -> Void
 
     init(worker: DispatchQueue, access: DesktopAccess, live: @escaping () throws -> Void,
+         pointer: any PointerOverlayControlling = VirtualPointer(),
          onRevocation: @escaping @Sendable (Int) -> Void) {
         self.worker = worker
         self.access = access
         self.live = live
+        bindings = WindowBindings(pointer: pointer)
         self.onRevocation = onRevocation
     }
 
@@ -818,6 +825,8 @@ final class Windows: @unchecked Sendable {
         }, release: { event in
             // Drag cleanup runs before the input slot drains, even after admission closes.
             try WindowInput.releaseDrag(event, identity: match.identity) { $0.postToPid(row.pid) }
+        }, onPointer: { feedback in
+            bindings.pointer.show(feedback, binding: id, window: row.id, pid: row.pid, bounds: row.bounds)
         })
         return ["binding": id, "dispatched": true]
     }
