@@ -54,8 +54,9 @@ function mark(element: Element, scope: Scope | null) {
 // What a quote leaves out: controls, icons, and what a bubble shows that is
 // not its message's text, such as the quote it carries (`data-quote-skip`),
 // its toolbar with the time, and its reaction.
+// A code block's hidden header repeats its language, which shows only in its toggle.
 const SKIPPED =
-  'button, svg, .sr-only, [aria-hidden="true"], [data-quote-skip], [data-bubble-toolbar], [data-reaction]';
+  'button, svg, .sr-only, [aria-hidden="true"], [data-quote-skip], [data-bubble-toolbar], [data-reaction], [data-streamdown="code-block-header"]';
 const BLOCK = /^(?:P|DIV|LI|H[1-6]|PRE|BLOCKQUOTE|TR|UL|OL|TABLE|SECTION|BR|HR)$/;
 const CELL = /^(?:TD|TH)$/;
 const ANSWER = "data-quote-text";
@@ -80,7 +81,10 @@ export function rangeText(range: Range, answerOnly = false): string {
       return;
     }
     const element = node instanceof Element ? node : null;
-    const block = element !== null && BLOCK.test(element.tagName);
+    // A highlighted code block draws each line as a span of its `code`.
+    const block =
+      element !== null &&
+      (BLOCK.test(element.tagName) || element.parentElement?.tagName === "CODE");
     const cell = element !== null && CELL.test(element.tagName);
     if (block) text += "\n";
     if (cell) text += " ";
