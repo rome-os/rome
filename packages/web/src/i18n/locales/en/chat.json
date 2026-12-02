@@ -67,6 +67,7 @@
     "removeFolder": "Remove folder",
     "folderThisMessage": "This message only",
     "draftFolders": "Topic working folders",
+    "addWorkingFolder": "Add working folder",
     "composerMenu": "Add files or change the model",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
@@ -688,6 +689,7 @@
     "greeting": "Hi {{name}},",
     "greetingFallback": "Welcome,",
     "headline": "What should we create?",
+    "topicHeadline": "What's this topic about?",
     "pinnedChats": "Pinned chats",
     "romeNews": "Rome News",
     "startWithPrompt": "Start with a prompt"

@@ -48,6 +48,22 @@ describe("ConciergeEmptyState", () => {
     expect(screen.getByText("Folders row")).toBeTruthy();
   });
 
+  it("shows a topic draft's greeting above its working folders", () => {
+    render(
+      <ConciergeEmptyState
+        onStart={() => {}}
+        suggestions={false}
+        greeting={<h1>Greeting</h1>}
+        folders={<p>Folders row</p>}
+      />,
+    );
+    const greeting = screen.getByRole("heading", { name: "Greeting" });
+    const folders = screen.getByText("Folders row");
+    expect(
+      greeting.compareDocumentPosition(folders) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("offers them in the guardian's language", async () => {
     await i18n.changeLanguage("zh-CN");
     const onStart = rs.fn();

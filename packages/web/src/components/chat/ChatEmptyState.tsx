@@ -16,6 +16,45 @@ export interface ChatEmptyStateProps {
 }
 
 /**
+ * The logo, a hello to the guardian by first name, and a headline: the top of
+ * a blank draft, both a new chat's and a new topic chat's.
+ */
+export function DraftGreeting({
+  guardianName,
+  headline,
+}: {
+  guardianName: string;
+  headline: string;
+}) {
+  const { t } = useTranslation("chat");
+  const firstName = guardianName.trim().split(/\s+/)[0];
+  const greeting = firstName
+    ? t("empty.greeting", { name: firstName })
+    : t("empty.greetingFallback");
+  return (
+    <header className="max-w-3xl">
+      <RomeLogo
+        className="rome-empty-rise h-9 w-9 text-foreground"
+        style={{ animationDelay: "80ms" }}
+        aria-hidden
+      />
+      <p
+        className="rome-empty-rise mt-5 text-display text-muted-foreground"
+        style={{ animationDelay: "140ms", fontOpticalSizing: "auto" }}
+      >
+        {greeting}
+      </p>
+      <h1
+        className="rome-empty-rise mt-1 font-serif text-[2.65rem] font-normal leading-[1.05] tracking-[-0.025em] text-foreground md:text-[3.35rem]"
+        style={{ animationDelay: "200ms", fontOpticalSizing: "auto" }}
+      >
+        {headline}
+      </h1>
+    </header>
+  );
+}
+
+/**
  * The draft chat's home content. It brings no scroller or composer of its own:
  * Chat renders it inside its transcript scroller, above the composer floor.
  */
@@ -26,11 +65,6 @@ export function ChatEmptyState({
   hugComposer = false,
 }: ChatEmptyStateProps) {
   const { t } = useTranslation("chat");
-  const firstName = guardianName.trim().split(/\s+/)[0];
-  const greeting = firstName
-    ? t("empty.greeting", { name: firstName })
-    : t("empty.greetingFallback");
-
   return (
     <main
       className={cn(
@@ -38,25 +72,7 @@ export function ChatEmptyState({
         hugComposer && "md:flex-auto md:justify-end md:pb-8 md:pt-0",
       )}
     >
-      <header className="max-w-3xl">
-        <RomeLogo
-          className="rome-empty-rise h-9 w-9 text-foreground"
-          style={{ animationDelay: "80ms" }}
-          aria-hidden
-        />
-        <p
-          className="rome-empty-rise mt-5 text-display text-muted-foreground"
-          style={{ animationDelay: "140ms", fontOpticalSizing: "auto" }}
-        >
-          {greeting}
-        </p>
-        <h1
-          className="rome-empty-rise mt-1 font-serif text-[2.65rem] font-normal leading-[1.05] tracking-[-0.025em] text-foreground md:text-[3.35rem]"
-          style={{ animationDelay: "200ms", fontOpticalSizing: "auto" }}
-        >
-          {t("empty.headline")}
-        </h1>
-      </header>
+      <DraftGreeting guardianName={guardianName} headline={t("empty.headline")} />
 
       {quickEntries.length > 0 ? (
         <section className="rome-empty-rise mt-12" style={{ animationDelay: "320ms" }}>

@@ -40,7 +40,7 @@ describe("DraftWorkingFolders", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("lists the picked folders, each removable, with a way to add one", async () => {
+  it("lists the picked folders by name, the device as a tag, each removable, with a way to add one", async () => {
     locations.data = catalog(["default", "rome"]);
     const onChange = rs.fn();
     const rome = { kind: "project" as const, path: "rome" };
@@ -53,9 +53,11 @@ describe("DraftWorkingFolders", () => {
     };
     render(<DraftWorkingFolders folders={[rome, mac]} onChange={onChange} />);
     const row = screen.getByRole("group", { name: "Topic working folders" });
-    expect(row.textContent).toContain("rome");
-    expect(row.textContent).toContain("site · MacBook");
-    expect(screen.getByRole("button", { name: "Add folder" })).toBeTruthy();
+    // No visible label in front of the chips: the group's name is for screen readers.
+    expect(row.textContent?.startsWith("rome")).toBe(true);
+    expect(row.querySelector("[data-device-tag]")?.textContent).toBe("MacBook");
+    expect(screen.getByRole("button", { name: "Remove site · MacBook" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add working folder" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Remove rome" }));
     expect(onChange).toHaveBeenCalledWith([mac]);
   });
@@ -70,8 +72,8 @@ describe("DraftWorkingFolders", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "Remove rome" })).toBeNull();
-    expect((screen.getByRole("button", { name: "Add folder" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole("button", { name: "Add working folder" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });
