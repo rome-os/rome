@@ -59,7 +59,12 @@ import {
 import { VoiceInputSpokenText } from "./composer/VoiceInputSpokenText";
 import { WorkspaceContextChips } from "./composer/WorkspaceContextChips";
 import { ReplyBar } from "./reply/ReplyBar";
-import { useReplyDraft, type DraftComment, type ReplyTarget } from "./reply/reply-draft";
+import {
+  commentFormField,
+  useReplyDraft,
+  type DraftComment,
+  type ReplyTarget,
+} from "./reply/reply-draft";
 import {
   COMPOSER_HINT_KEYS,
   composerHints,
@@ -456,6 +461,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     text: string;
     uploads: PendingUpload[];
     skill: SkillSelection | null;
+    /** The comments it carried, as they are sent. */
+    comments: string;
   } | null>(null);
 
   // Resize the textarea to fit its content. The `onInput` handler below also
@@ -691,6 +698,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       return;
 
     const text = inputText.trim();
+    // An edited comment is a new message, so it takes a new input id.
+    const sentComments = commentFormField(comments);
     // The textarea holds the untrimmed value; compare against that when
     // deciding whether the user edited the box during an upload.
     const rawText = inputText;
@@ -698,7 +707,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const skill = draftSkill;
     const failed = failedSendRef.current;
     const inputId =
-      failed && failed.text === text && failed.uploads === uploads && failed.skill === skill
+      failed &&
+      failed.text === text &&
+      failed.uploads === uploads &&
+      failed.skill === skill &&
+      failed.comments === sentComments
         ? failed.inputId
         : randomUUID();
     const snapshot: ChatComposerSnapshot = {
@@ -749,7 +762,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         sendEnded(rawText, true);
       }
     } catch {
-      failedSendRef.current = { inputId, text, uploads, skill };
+      failedSendRef.current = { inputId, text, uploads, skill, comments: sentComments };
       // Before the returns below: the field may be gone, but the chat keeps it.
       if (clearsOptimistically) sendEnded(persistNewChatDraft ? rawText : text, false);
       // Words dictated while the send was pending are newer than what failed,

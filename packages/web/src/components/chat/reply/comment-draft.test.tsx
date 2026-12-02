@@ -50,16 +50,50 @@ describe("the draft's comments", () => {
     expect(result.current.comments?.map((comment) => comment.id)).toEqual([first.id]);
   });
 
-  it("keeps each chat's comments while another chat is open", () => {
+  it("drops the reply and the comments when another chat opens", () => {
     const { result, rerender } = renderHook(({ chatId }) => hook(chatId), {
       initialProps: { chatId: "c1" },
     });
     act(() => result.current.addComment?.({ quotes: [quote], note: "short" }));
 
     rerender({ chatId: "c2" });
+
     expect(result.current.comments).toEqual([]);
-    rerender({ chatId: "c1" });
-    expect(result.current.comments?.[0].note).toBe("short");
+  });
+
+  it("puts a failed send's comments back though the draft changed while it was pending", () => {
+    const { result } = renderHook(() => hook("c1"));
+    act(() => result.current.addComment?.({ quotes: [quote], note: "short" }));
+    const sent = result.current.comments ?? [];
+    let since = 0;
+    act(() => {
+      since = result.current.clear();
+    });
+    act(() =>
+      result.current.set({ messageId: "a2", author: "agent", preview: "y" }, { quiet: true }),
+    );
+    act(() => result.current.addComment?.({ quotes: [quote], note: "later" }));
+
+    act(() => result.current.restore(undefined, since, sent));
+
+    expect(result.current.comments?.map((comment) => comment.note)).toEqual(["short", "later"]);
+    expect(result.current.target?.messageId).toBe("a2");
+  });
+
+  it("puts no comments back into another chat", () => {
+    const { result, rerender } = renderHook(({ chatId }) => hook(chatId), {
+      initialProps: { chatId: "c1" },
+    });
+    act(() => result.current.addComment?.({ quotes: [quote], note: "short" }));
+    const sent = result.current.comments ?? [];
+    act(() => {
+      result.current.clear();
+    });
+    rerender({ chatId: "c2" });
+
+    act(() => result.current.restore(undefined, undefined, sent));
+
+    expect(result.current.comments).toEqual([]);
   });
 });
 
