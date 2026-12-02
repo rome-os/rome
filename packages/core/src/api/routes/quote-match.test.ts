@@ -40,6 +40,7 @@ describe("a quote of a long message", () => {
     const source = `${"[".repeat(50_000)}\\${"[](".repeat(50_000)}${" -".repeat(50_000)}`;
     const started = performance.now();
     quoteIsPartOf(source, "not there");
+    for (const mark of ["*", "_", "~"]) quoteIsPartOf("hello", mark.repeat(50_000));
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
