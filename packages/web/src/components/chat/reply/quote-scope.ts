@@ -5,34 +5,45 @@ import type { ReplySource } from "./reply-source";
 
 // The elements whose text a comment can quote, each with the message it
 // shows. A selection is matched against them when Ask Rome reads it.
-const scopes = new WeakMap<Element, ReplySource>();
+interface Scope {
+  source: ReplySource;
+  /** Only the answer text in it is quoted (`data-quote-text`). */
+  answerOnly: boolean;
+}
+const scopes = new WeakMap<Element, Scope>();
 const SCOPE_ATTR = "data-quote-scope";
 
 /**
  * Marks the element that shows `source`'s text, so a selection in it can be
  * quoted by a comment (docs/domains/chats.md#comment). Answers the ref callback
  * to put on that element. A null source marks nothing. Marking renders nothing
- * again, so a long transcript draws each bubble once.
+ * again, so a long transcript draws each bubble once. With `answerOnly`, only
+ * the element's answer text is quoted: an agent turn's narration, tools and
+ * cards are left out.
  */
-export function useQuoteScope(source: ReplySource | null): (element: Element | null) => void {
-  const sourceRef = useRef(source);
-  sourceRef.current = source;
+export function useQuoteScope(
+  source: ReplySource | null,
+  { answerOnly = false }: { answerOnly?: boolean } = {},
+): (element: Element | null) => void {
+  const scope = source ? { source, answerOnly } : null;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   const elementRef = useRef<Element | null>(null);
   useEffect(() => {
     const element = elementRef.current;
-    if (element) mark(element, source);
-  }, [source]);
+    if (element) mark(element, source ? { source, answerOnly } : null);
+  }, [source, answerOnly]);
   return useCallback((element: Element | null) => {
     const previous = elementRef.current;
     if (previous && previous !== element) mark(previous, null);
     elementRef.current = element;
-    if (element) mark(element, sourceRef.current);
+    if (element) mark(element, scopeRef.current);
   }, []);
 }
 
-function mark(element: Element, source: ReplySource | null) {
-  if (source) {
-    scopes.set(element, source);
+function mark(element: Element, scope: Scope | null) {
+  if (scope) {
+    scopes.set(element, scope);
     element.setAttribute(SCOPE_ATTR, "");
   } else {
     scopes.delete(element);
@@ -46,23 +57,38 @@ function mark(element: Element, source: ReplySource | null) {
 const SKIPPED =
   'button, svg, .sr-only, [aria-hidden="true"], [data-quote-skip], [data-bubble-toolbar], [data-reaction]';
 const BLOCK = /^(?:P|DIV|LI|H[1-6]|PRE|BLOCKQUOTE|TR|UL|OL|TABLE|SECTION|BR|HR)$/;
+const CELL = /^(?:TD|TH)$/;
+const ANSWER = "data-quote-text";
 
-/** The text of `range` as it reads, one line per block, without what {@link SKIPPED} names. */
-export function rangeText(range: Range): string {
+/**
+ * The text of `range` as it reads, one line per block and a space between
+ * table cells, without what {@link SKIPPED} names. With `answerOnly`, only
+ * text inside an answer (`data-quote-text`) counts.
+ */
+export function rangeText(range: Range, answerOnly = false): string {
   const fragment = range.cloneContents();
   for (const node of fragment.querySelectorAll(SKIPPED)) node.remove();
+  // A selection that starts inside an answer clones none of its wrapper.
+  const start =
+    range.commonAncestorContainer instanceof Element
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement;
   let text = "";
-  const walk = (node: Node) => {
+  const walk = (node: Node, inAnswer: boolean) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      text += node.nodeValue ?? "";
+      if (inAnswer || !answerOnly) text += node.nodeValue ?? "";
       return;
     }
-    const block = node instanceof Element && BLOCK.test(node.tagName);
+    const element = node instanceof Element ? node : null;
+    const block = element !== null && BLOCK.test(element.tagName);
+    const cell = element !== null && CELL.test(element.tagName);
     if (block) text += "\n";
-    for (const child of node.childNodes) walk(child);
+    if (cell) text += " ";
+    for (const child of node.childNodes) walk(child, inAnswer || !!element?.hasAttribute(ANSWER));
+    if (cell) text += " ";
     if (block) text += "\n";
   };
-  walk(fragment);
+  walk(fragment, !!start?.closest(`[${ANSWER}]`));
   return text
     .replace(/[ \t]*\n\s*/g, "\n")
     .replace(/[ \t]+/g, " ")
@@ -84,8 +110,10 @@ export function selectionQuotes(
   const range = selection.getRangeAt(0);
   const quotes: DraftQuote[] = [];
   for (const element of root.querySelectorAll(`[${SCOPE_ATTR}]`)) {
-    const source = scopes.get(element);
-    if (!source || source.sessionId !== sessionId || !range.intersectsNode(element)) continue;
+    const scope = scopes.get(element);
+    if (!scope || !range.intersectsNode(element)) continue;
+    const { source, answerOnly } = scope;
+    if (source.sessionId !== sessionId) continue;
     const part = document.createRange();
     part.selectNodeContents(element);
     if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) {
@@ -94,7 +122,7 @@ export function selectionQuotes(
     if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) {
       part.setEnd(range.endContainer, range.endOffset);
     }
-    const quote = rangeText(part);
+    const quote = rangeText(part, answerOnly);
     if (!quote || !quoteIsPartOf(source.text, quote)) continue;
     quotes.push({
       messageId: source.messageId,

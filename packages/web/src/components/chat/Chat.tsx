@@ -3151,7 +3151,8 @@ export function Chat({
                         style={{ height: floorHeight }}
                       />
                     </div>
-                    <AskRomeSelection root={scrollerEl} />
+                    {/* The chat under a reply chain in focus takes no comments. */}
+                    <AskRomeSelection root={chain.focus ? null : scrollerEl} />
                     {chain.focus ? (
                       <ChainFocusLayer
                         focus={chain.focus}

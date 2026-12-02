@@ -1,4 +1,5 @@
 import { MessageCirclePlus } from "lucide-react";
+import { MAX_COMMENT_QUOTES, MAX_COMMENTS } from "@rome/api-types/chat";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
@@ -78,11 +79,14 @@ export function AskRomeSelection({ root }: { root: HTMLElement | null }) {
     };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("pointerup", onUp, true);
+    // A long press that starts a touch selection ends without a pointerup.
+    document.addEventListener("pointercancel", onUp, true);
     document.addEventListener("selectionchange", onChange);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("pointerup", onUp, true);
+      document.removeEventListener("pointercancel", onUp, true);
       document.removeEventListener("selectionchange", onChange);
     };
   }, [root, sessionId, draft?.addComment]);
@@ -91,7 +95,15 @@ export function AskRomeSelection({ root }: { root: HTMLElement | null }) {
   useEffect(() => close(), [sessionId, close]);
 
   if (!draft?.addComment || !picked) return null;
+  // Core takes at most so many of each, so a comment past them is not added.
+  const refusal =
+    picked.quotes.length > MAX_COMMENT_QUOTES
+      ? t("comment.tooManyQuotes", { max: MAX_COMMENT_QUOTES })
+      : (draft.comments?.length ?? 0) >= MAX_COMMENTS
+        ? t("comment.tooManyComments", { max: MAX_COMMENTS })
+        : null;
   const add = () => {
+    if (refusal) return;
     draft.addComment?.({ quotes: picked.quotes, note: note.trim() });
     window.getSelection()?.removeAllRanges();
     close();
@@ -143,8 +155,13 @@ export function AskRomeSelection({ root }: { root: HTMLElement | null }) {
               className="min-h-12 text-aux md:text-aux"
               autoFocus
             />
-            <div className="flex justify-end">
-              <Button type="submit" size="sm">
+            <div className="flex items-center justify-end gap-2">
+              {refusal ? (
+                <span aria-live="polite" className="min-w-0 flex-1 text-aux text-muted-foreground">
+                  {refusal}
+                </span>
+              ) : null}
+              <Button type="submit" size="sm" disabled={!!refusal}>
                 {t("comment.add")}
               </Button>
             </div>

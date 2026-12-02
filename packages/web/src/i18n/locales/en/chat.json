@@ -227,7 +227,9 @@
     "edit": "Edit comment",
     "remove": "Remove comment",
     "preview": "Comment: {{note}}",
-    "noNote": "No comment, just the quote"
+    "noNote": "No comment, just the quote",
+    "tooManyQuotes": "Select at most {{max}} messages for one comment.",
+    "tooManyComments": "A message takes at most {{max}} comments. Send these first."
   },
   "senderGuardian": "Guardian",
   "inputState": {
