@@ -9,7 +9,7 @@ import type { ResolvedApp } from "../apps/state.js";
 import type { DrizzleDb } from "../db/index.js";
 import {
   AppActionSchemaCache,
-  appActionSchemaCacheBuild,
+  appActionSchemaCacheScope,
 } from "../apps/actions/app-action-schema-cache.js";
 import { registerAppActions } from "./app-actions-wiring.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
@@ -171,25 +171,53 @@ describe("AppActionSchemaCache", () => {
     expect(Object.keys(saved.entries)).toEqual([`feeds\0${"b".repeat(64)}\0feeds:sync`]);
   });
 
-  it("starts empty for another build and is off without a build identity", async () => {
+  it("starts empty for another scope and is off without one", async () => {
     const { root, app } = await appWithAction("a".repeat(64));
     const cachePath = join(root, "action-schemas.json");
     await register(app, await AppActionSchemaCache.load(cachePath, "build-1"));
 
-    const otherBuild = await AppActionSchemaCache.load(cachePath, "build-2");
+    const otherScope = await AppActionSchemaCache.load(cachePath, "build-2");
     expect(
-      otherBuild?.get(AppActionSchemaCache.key("feeds", app.installedHash, "feeds:sync")!),
+      otherScope?.get(AppActionSchemaCache.key("feeds", app.installedHash, "feeds:sync")!),
     ).toBeUndefined();
     expect(await AppActionSchemaCache.load(cachePath, null)).toBeNull();
   });
 
-  it("scopes the cache to the build time as well as the commit", () => {
-    expect(
-      appActionSchemaCacheBuild({ sha: "abc1234", version: null, builtAt: "2026-11-06T00:00:00Z" }),
-    ).toBe("abc1234@2026-11-06T00:00:00Z");
-    expect(appActionSchemaCacheBuild({ sha: null, version: "1.2.3", builtAt: null })).toBe("1.2.3");
-    expect(
-      appActionSchemaCacheBuild({ sha: null, version: null, builtAt: "2026-11-06T00:00:00Z" }),
-    ).toBeNull();
+  /** A stand-in SDK package with its own zod, returning its directory. */
+  async function fakeSdk(index: string, zodVersion: string): Promise<string> {
+    const sdk = await mkdtemp(join(tmpdir(), "schema-cache-sdk-"));
+    roots.push(sdk);
+    await mkdir(join(sdk, "dist"), { recursive: true });
+    await mkdir(join(sdk, "node_modules", "zod"), { recursive: true });
+    await writeFile(
+      join(sdk, "package.json"),
+      JSON.stringify({ name: "@rome-os/app-runtime", main: "./dist/index.js" }),
+    );
+    await writeFile(join(sdk, "dist", "index.js"), index);
+    await writeFile(
+      join(sdk, "node_modules", "zod", "package.json"),
+      JSON.stringify({ name: "zod", version: zodVersion, main: "index.js" }),
+    );
+    await writeFile(join(sdk, "node_modules", "zod", "index.js"), "");
+    return sdk;
+  }
+
+  // A Rome upgrade that leaves the SDK alone keeps every cached schema, so the
+  // boot after it does not import every action module again.
+  it("scopes the cache to the SDK's shipped code and its zod, not the Rome build", async () => {
+    const scope = await appActionSchemaCacheScope(await fakeSdk("export {};", "4.3.6"));
+    expect(scope).toMatch(/^sdk-[0-9a-f]{16}\+zod@4\.3\.6$/);
+    expect(await appActionSchemaCacheScope(await fakeSdk("export {};", "4.3.6"))).toBe(scope);
+    expect(await appActionSchemaCacheScope(await fakeSdk("export const v = 2;", "4.3.6"))).not.toBe(
+      scope,
+    );
+    expect(await appActionSchemaCacheScope(await fakeSdk("export {};", "4.4.0"))).toBe(
+      scope?.replace("zod@4.3.6", "zod@4.4.0"),
+    );
+    expect(await appActionSchemaCacheScope("/nonexistent")).toBeNull();
+  });
+
+  it("finds Rome's own SDK", async () => {
+    expect(await appActionSchemaCacheScope()).toMatch(/^sdk-[0-9a-f]{16}\+zod@\d+\.\d+\.\d+/);
   });
 });

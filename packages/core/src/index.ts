@@ -81,7 +81,7 @@ import { getBuildInfo } from "./build-info.js";
 import { containerUptimeMs } from "./instance/runtime.js";
 import {
   AppActionSchemaCache,
-  appActionSchemaCacheBuild,
+  appActionSchemaCacheScope,
 } from "./apps/actions/app-action-schema-cache.js";
 import {
   initTelemetry,
@@ -2138,10 +2138,11 @@ async function main() {
   });
   // Importing every app action module costs seconds of CPU on a small VM, and
   // boot needs only their schemas. A warm-pool VM boots once before a claim, so
-  // the claim boot finds every schema here.
+  // the claim boot finds every schema here, and so does the boot after an
+  // upgrade that leaves the app-runtime SDK alone.
   const appActionSchemaCache = await AppActionSchemaCache.load(
     getProfileAppActionSchemaCachePath(),
-    appActionSchemaCacheBuild(getBuildInfo()),
+    await appActionSchemaCacheScope(),
   );
   const appActionReload = await registerAppActions(
     actionLoader,
