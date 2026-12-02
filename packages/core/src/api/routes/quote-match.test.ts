@@ -10,6 +10,10 @@ describe("a quote of a message", () => {
       true,
     );
     expect(quoteIsPartOf("| A | 2 Mar |\n|---|---|", "A\t2 Mar")).toBe(true);
+    expect(quoteIsPartOf("| A | B |\n|:--|--:|\n| 1 | 2 |", "A\tB\n1\t2")).toBe(true);
+    expect(quoteIsPartOf("one\n\n---\n\ntwo", "one\ntwo")).toBe(true);
+    expect(quoteIsPartOf("## Plan\n> keep it short", "Plan\nkeep it short")).toBe(true);
+    expect(quoteIsPartOf("run `pnpm dev:all` first", "run pnpm dev:all first")).toBe(true);
   });
 
   it("matches a selection of symbols alone", () => {
@@ -22,6 +26,10 @@ describe("a quote of a message", () => {
     expect(quoteIsPartOf("-5 to 5", "5 to -5")).toBe(false);
     expect(quoteIsPartOf("costs $1.50", "costs €150")).toBe(false);
     expect(quoteIsPartOf("a < b", "a > b")).toBe(false);
+    expect(quoteIsPartOf("Take >5 mg", "Take 5 mg")).toBe(false);
+    expect(quoteIsPartOf("`2 ** 3 = 8`", "2 3 = 8")).toBe(false);
+    expect(quoteIsPartOf("Take 1 5mg tablet", "Take 15mg tablet")).toBe(false);
+    expect(quoteIsPartOf("Keep them apart", "Keep them a part")).toBe(false);
     expect(quoteIsPartOf("Fly to Lisbon.", "Paris")).toBe(false);
     expect(quoteIsPartOf("Fly to Lisbon.", "  ")).toBe(false);
   });
@@ -29,7 +37,7 @@ describe("a quote of a message", () => {
 
 describe("a quote of a long message", () => {
   it("is checked in linear time, however many brackets it holds", () => {
-    const source = `${"[".repeat(50_000)}\\${"[](".repeat(50_000)}`;
+    const source = `${"[".repeat(50_000)}\\${"[](".repeat(50_000)}${" -".repeat(50_000)}`;
     const started = performance.now();
     quoteIsPartOf(source, "not there");
     expect(performance.now() - started).toBeLessThan(1000);
