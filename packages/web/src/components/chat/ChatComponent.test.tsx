@@ -378,6 +378,9 @@ describe("ChatComponent topic chat draft", () => {
     expect(await screen.findByText("What's on your mind?")).toBeTruthy();
     // Only the main chat offers suggestions.
     expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
+    // New chat's greeting, centered with the composer, until the first send.
+    expect(screen.getByRole("heading", { name: "What's this topic about?" })).toBeTruthy();
+    expect(document.querySelector("[data-draft-center-spacer]")).toBeTruthy();
     const badge = document.querySelector("[data-concierge-header-badge]");
     expect(badge).not.toBeNull();
     const composer = await screen.findByRole("textbox");
@@ -390,6 +393,8 @@ describe("ChatComponent topic chat draft", () => {
     expect(document.querySelector("[data-concierge-header-badge]")).toBe(badge);
     // An untitled topic chat, which its first message names.
     expect(posted).toEqual([{ url: "/api/concierge/chats", body: {} }]);
+    expect(screen.queryByRole("heading", { name: "What's this topic about?" })).toBeNull();
+    expect(document.querySelector("[data-draft-center-spacer]")).toBeNull();
     const turnPost = fetchSpy.mock.calls.find(
       ([url, init]) =>
         String(url) === "/api/chat/sessions/topic-9/turns" && init?.method === "POST",

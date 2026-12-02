@@ -446,6 +446,8 @@ export interface ChatProps {
   startSession?: () => Promise<string>;
   /** A topic chat draft's working folders, shown with its suggestions until its first send. */
   draftFolders?: ReactNode;
+  /** A topic chat draft's greeting, shown above its working folders until its first send. */
+  draftGreeting?: ReactNode;
   /** Rendered in place of the transcript while the chat has no session. */
   emptyState?: ReactNode;
   /**
@@ -501,6 +503,7 @@ export function Chat({
   onSessionCreated,
   startSession,
   draftFolders,
+  draftGreeting,
   emptyState,
   centerDraftComposer = false,
   initialProjectName,
@@ -2987,6 +2990,7 @@ export function Chat({
         // Only the main chat offers suggestions; a topic chat's draft holds its folders there.
         suggestions={isMainChat}
         folders={mainSessionId ? undefined : draftFolders}
+        greeting={mainSessionId ? undefined : draftGreeting}
       />
       {pinnedHint ? <div className="px-3 md:px-6">{pinnedHint}</div> : null}
     </>

@@ -67,6 +67,7 @@
     "removeFolder": "移除文件夹",
     "folderThisMessage": "仅本条",
     "draftFolders": "话题工作目录",
+    "addWorkingFolder": "添加工作目录",
     "composerMenu": "添加文件或切换模型",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
@@ -688,6 +689,7 @@
     "greeting": "你好 {{name}},",
     "greetingFallback": "欢迎,",
     "headline": "我们从哪里开始?",
+    "topicHeadline": "这个话题聊什么?",
     "pinnedChats": "置顶对话",
     "romeNews": "Rome 动态",
     "startWithPrompt": "试试这些提示"
