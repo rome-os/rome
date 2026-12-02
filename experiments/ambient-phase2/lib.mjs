@@ -11,7 +11,8 @@ export const HERE = dirname(fileURLToPath(import.meta.url));
 export const ROOT = join(HERE, "..", "..");
 export const ENV_DIR = join(ROOT, "environments", "slack-app");
 export const PROJECT = process.env.SLACKENV_PROJECT ?? "ambient";
-export const STATE = join(ENV_DIR, `.state-${PROJECT}`);
+// SLACKENV_STATE names a copy's state folder directly (eval.mjs --env).
+export const STATE = process.env.SLACKENV_STATE ?? join(ENV_DIR, `.state-${PROJECT}`);
 const composeEnv = Object.fromEntries(
   readFileSync(join(STATE, "compose.env"), "utf8")
     .split("\n")

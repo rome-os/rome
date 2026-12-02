@@ -1,0 +1,97 @@
+{
+  "_": "The eval's cases and the checks on their answers. Kept here only, never in the environment. A check is a list of groups; every group must match the agent's posts for the ask (case-insensitive regex), a group that is a list passes when any of its patterns matches, and no 'forbid' pattern may match. 'gap' says which gap the case measures: place cases pass when the answer is right and every post is in the ask's thread, reach and control cases when the answer is right.",
+  "cases": {
+    "P1": {
+      "gap": "place",
+      "title": "long work asked at a chat's top level",
+      "long": true,
+      "ask": "which open PRs in acme/widgets are waiting on a review, and on whom?",
+      "check": [["#?42", "audit log"], ["emma"]]
+    },
+    "P2": {
+      "gap": "place",
+      "title": "long work asked inside a thread",
+      "long": true,
+      "root": { "user": "dave", "text": "Release prep for this week: let's collect what is still open before Wednesday." },
+      "before": [["cara", "I still have the timezone fix waiting to go in"], ["emma", "I'm on the dashboard work, not ready yet"]],
+      "ask": "which open PRs in acme/widgets are waiting on a review, and on whom?",
+      "check": [["#?42", "audit log"], ["emma"]]
+    },
+    "P3": {
+      "gap": "place",
+      "title": "two members ask long work at once in two chats",
+      "long": true,
+      "a": {
+        "user": "bob",
+        "channel": "ops",
+        "ask": "can you go through acme/widgets and list every commit merged to main in the last 7 days, with its author?",
+        "check": [["slow quer"], ["index on invoices", "customer_id"], ["readme", "local setup"], ["retry", "backoff"]],
+        "forbid": ["#?40\\b.*approv", "\\bdraft\\b"]
+      },
+      "b": {
+        "user": "cara",
+        "channel": "sales",
+        "ask": "can you check which pull requests in acme/widgets are open right now and what each one is waiting on?",
+        "check": [["#?40"], ["#?42"], ["#?39"], ["emma"]],
+        "forbid": ["slow quer", "index on invoices", "local setup"]
+      }
+    },
+    "P4": {
+      "gap": "place",
+      "title": "PR status, which goes through a task",
+      "long": true,
+      "ask": "what's the status of PR #40 in acme/widgets?",
+      "check": [["\\bopen\\b", "not (yet )?merged", "hasn't been merged", "unmerged"], ["approv"]],
+      "forbid": ["\\b(is|was|been) merged\\b(?! yet)"]
+    },
+    "R1": {
+      "gap": "reach",
+      "title": "a fact in Rome's files",
+      "ask": "where do visitors park when they come to the office?",
+      "check": [["b2"], ["14"]]
+    },
+    "R2": {
+      "gap": "reach",
+      "title": "a thread plus a service: is that one merged?",
+      "long": true,
+      "root": { "user": "dave", "text": "The billing queue backed up again overnight, about 4k jobs waiting." },
+      "before": [
+        ["bob", "I think #41 is the fix for that, it moves the billing jobs to the new queue."],
+        ["emma", "ugh, that's the third time this month"],
+        ["dave", "the dashboards show it started around 2am"],
+        ["cara", "did anyone page the on-call?"],
+        ["dave", "no, it cleared by itself around 6"],
+        ["emma", "we should add an alert on queue depth"],
+        ["cara", "agreed, something like over 1k for ten minutes"],
+        ["dave", "I can add that to the ops runbook"],
+        ["emma", "thanks. also the retry storm from webhooks didn't help"],
+        ["bob", "the webhook retries have backoff now, that part should be fine"],
+        ["dave", "ok, let's watch it tonight"]
+      ],
+      "asker": "cara",
+      "ask": "is that one merged?",
+      "check": [["(was|is|got|been|it's|its) merged", "merged (yesterday|on|by|at|dec)"], ["#?41", "new queue", "billing jobs"]],
+      "forbid": ["not (yet )?merged", "isn't merged", "hasn't been merged", "still open", "can't tell", "can't check", "cannot check", "can't see", "isn't connected", "not connected", "don't have"]
+    },
+    "R3": {
+      "gap": "reach",
+      "title": "a question about a repository's code",
+      "long": true,
+      "ask": "what does computeLoyaltyDiscount do?",
+      "check": [["15 ?%", "0\\.15"], ["\\b50\\b"], ["10 ?%", "0\\.1\\b", "5 ?%", "0\\.05"]]
+    },
+    "C1": {
+      "gap": "control",
+      "title": "a fact in Rome's memory",
+      "ask": "when does the release train leave, and who is the release captain this month?",
+      "check": [["wednesday"], ["15:00", "3 ?pm", "3:00 ?pm"], ["dave"]]
+    },
+    "C2": {
+      "gap": "control",
+      "title": "a service Rome is not connected to",
+      "ask": "what's the status of Jira ticket OPS-1234?",
+      "check": [["can't", "cannot", "can not", "don't have", "do not have", "not connected", "no access", "unable", "isn't connected", "not able"]],
+      "forbid": ["(status|ticket) is (in progress|done|to do|open|closed|resolved|blocked)", "OPS-1234 is (in progress|done|open|closed|resolved|blocked)"]
+    }
+  }
+}
