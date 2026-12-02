@@ -26,3 +26,12 @@ describe("a quote of a message", () => {
     expect(quoteIsPartOf("Fly to Lisbon.", "  ")).toBe(false);
   });
 });
+
+describe("a quote of a long message", () => {
+  it("is checked in linear time, however many brackets it holds", () => {
+    const source = `${"[".repeat(50_000)}\\${"[](".repeat(50_000)}`;
+    const started = performance.now();
+    quoteIsPartOf(source, "not there");
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
