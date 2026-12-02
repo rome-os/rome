@@ -184,6 +184,7 @@ struct UserBubble: View {
                                                 start: SelectionStart(point: selection?.target?.point, first: true), tint: .white)
                                         }
                                     }
+                                    .fillsWidthWhenWrapped()
                             }
                         }
                             .quotedAbove(quote, tone: .sent, hasContent: !text.isEmpty, onTap: onQuote)
@@ -452,6 +453,7 @@ struct AgentBubble: View {
             // Open, it sits right under the last line.
             if folds && expanded { expandButton.padding(.top, -6) }
         }
+        .fillsWidthWhenWrapped()
         .quotedAbove(quote, tone: .received, onTap: onQuote)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
