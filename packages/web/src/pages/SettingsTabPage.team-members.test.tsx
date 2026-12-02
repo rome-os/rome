@@ -279,9 +279,9 @@ describe("SettingsPage Team tab", () => {
     const user = userEvent.setup();
     const list = await screen.findByRole("list", { name: "Members" });
     expect([...list.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
-      "OOuou2 accountsGuardian",
+      "OOuouGuardian",
       // A member with no name is named by the address they sign in with.
-      "Mmei@example.com1 account",
+      "Mmei@example.com",
     ]);
 
     await user.click(screen.getByRole("button", { name: /Ouou/ }));

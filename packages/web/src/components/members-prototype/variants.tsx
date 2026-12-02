@@ -100,11 +100,8 @@ export function ListA({ members, choose, remove, saving }: ListProps) {
               className={cn(PRESSABLE_ROW, "flex min-w-0 flex-1 items-center gap-3 px-4 py-3")}
             >
               <MemberAvatar member={each} />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-ui text-foreground">{displayName(each)}</span>
-                <span className="text-aux text-muted-foreground">
-                  {t("memberAccounts.accountCount", { count: each.accounts.length })}
-                </span>
+              <span className="min-w-0 flex-1 truncate text-ui text-foreground">
+                {displayName(each)}
               </span>
               <span className="flex items-center gap-1" aria-hidden>
                 {platforms.slice(0, MARKS_SHOWN).map((platform) => (
@@ -198,9 +195,6 @@ export function ListB({ members, chosen, choose, remove, saving }: ListProps) {
                 <MemberAvatar member={each} />
                 <span className="min-w-0 flex-1 truncate text-ui text-foreground">
                   {displayName(each)}
-                </span>
-                <span className="text-aux text-muted-foreground tabular-nums">
-                  {each.accounts.length}
                 </span>
               </button>
             </li>

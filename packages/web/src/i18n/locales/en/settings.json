@@ -737,8 +737,6 @@
     "none": "No accounts yet",
     "loadFailed": "Failed to load the accounts",
     "back": "Members",
-    "accountCount_one": "{{count}} account",
-    "accountCount_other": "{{count}} accounts",
     "detailTitle": "Accounts",
     "removeMember": "Remove from this Rome"
   },

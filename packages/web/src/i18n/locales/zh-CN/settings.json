@@ -737,8 +737,6 @@
     "none": "还没有账号",
     "loadFailed": "账号加载失败",
     "back": "成员",
-    "accountCount_one": "{{count}} 个账号",
-    "accountCount_other": "{{count}} 个账号",
     "detailTitle": "账号",
     "removeMember": "从这个 Rome 移除"
   },
