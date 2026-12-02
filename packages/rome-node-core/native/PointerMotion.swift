@@ -96,7 +96,7 @@ struct PointerMotion {
     let to: CGPoint
     private let bounds: CGRect
     private let followingDrag: Bool
-    private let seed: UInt64
+    let seed: UInt64
     private let curves: [Curve]
     private let timingTable: TimingTable?
     private let initialProgressSpeed: CGFloat
@@ -519,7 +519,7 @@ struct PointerAnimation {
         var destination: CGPoint
         var visibleSince: TimeInterval?
         var ended = false
-        var nextDestination: CGPoint?
+        var nextFeedback: WindowInput.PointerFeedback?
         var minimumPressEndsAt: TimeInterval {
             visibleSince.map { $0 + PointerAnimation.minimumPressDuration } ?? .infinity
         }
@@ -549,6 +549,7 @@ struct PointerAnimation {
     }
 
     var pressed: WindowInput.Button? { drag?.visibleSince == nil ? nil : drag?.button }
+    var nextSeed: UInt64 { motion.seed &+ 1 }
 
     func position(at now: TimeInterval) -> CGPoint { motion.position(at: now) }
 
@@ -609,13 +610,15 @@ struct PointerAnimation {
             motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion)
         case .move, .click, .scroll:
             if let tail = queuedDrags.indices.last {
-                queuedDrags[tail].nextDestination = point
-            } else if drag != nil {
-                drag?.nextDestination = point
-            } else {
-                motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion)
+                queuedDrags[tail].nextFeedback = feedback
+                return
             }
-            let arrival = drag == nil ? max(now, motion.endsAt) : now
+            if drag != nil {
+                drag?.nextFeedback = feedback
+                return
+            }
+            motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion)
+            let arrival = max(now, motion.endsAt)
             switch feedback {
             case .click(_, let button, let count):
                 let continuingMultiClick = count > 1 && click.map {
@@ -642,8 +645,8 @@ struct PointerAnimation {
                 beginDrag(next, at: now, reduceMotion: reduceMotion)
             } else {
                 self.drag = nil
-                if let next = drag.nextDestination {
-                    motion = motion.retarget(to: next, at: now, bounds: bounds, reduceMotion: reduceMotion)
+                if let next = drag.nextFeedback {
+                    receive(next, at: now, reduceMotion: reduceMotion)
                 }
             }
         }

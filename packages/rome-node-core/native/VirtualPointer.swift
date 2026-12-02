@@ -213,10 +213,37 @@ final class VirtualPointer: PointerOverlayControlling {
         }
     }
 
+    struct IdleHistory {
+        private struct Anchor {
+            let target: Target
+            let point: CGPoint
+            let seed: UInt64
+        }
+
+        private var anchors: [String: Anchor] = [:]
+
+        mutating func record(binding: String, target: Target, point: CGPoint, seed: UInt64) {
+            anchors[binding] = Anchor(target: target, point: point, seed: seed)
+        }
+
+        mutating func takeStart(for binding: String, target: Target, bounds: CGRect, fallback: CGPoint)
+            -> (point: CGPoint, seed: UInt64) {
+            let baseSeed = binding.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
+            if let anchor = anchors.removeValue(forKey: binding), anchor.target == target, bounds.contains(anchor.point) {
+                return (anchor.point, anchor.seed)
+            }
+            return (fallback, baseSeed)
+        }
+
+        mutating func clear(binding: String) { anchors.removeValue(forKey: binding) }
+        mutating func clearAll() { anchors.removeAll() }
+    }
+
     // The window worker submits feedback and teardown in order. Only the main queue owns AppKit state.
     @MainActor
     private final class Storage {
         var overlays: [String: Overlay] = [:]
+        var idleHistory = IdleHistory()
         var timer: Timer?
         var frameInterval: TimeInterval = 0
         var nextVisibilityCheck: TimeInterval = 0
@@ -231,6 +258,7 @@ final class VirtualPointer: PointerOverlayControlling {
 
         func tearDown() {
             stopTimer()
+            idleHistory.clearAll()
             for overlay in overlays.values { overlay.dismiss() }
             overlays.removeAll()
         }
@@ -266,10 +294,15 @@ final class VirtualPointer: PointerOverlayControlling {
         if let existing = storage.overlays[binding], existing.target == target {
             overlay = existing
         } else {
-            dismiss(binding)
-            guard target.isVisible(in: Windows.onScreen() ?? []) else { return }
-            let seed = binding.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
-            overlay = Overlay(target: target, point: feedback.point, now: now, bounds: bounds, seed: seed)
+            // Preserve any remembered idle anchor until the new target is verified visible.
+            let wasReplaced = storage.overlays[binding] != nil
+            if wasReplaced { dismiss(binding) }
+            guard target.isVisible(in: Windows.onScreen() ?? []) else {
+                storage.idleHistory.clear(binding: binding)
+                return
+            }
+            let start = storage.idleHistory.takeStart(for: binding, target: target, bounds: bounds, fallback: feedback.point)
+            overlay = Overlay(target: target, point: start.point, now: now, bounds: bounds, seed: start.seed)
             storage.overlays[binding] = overlay
         }
         overlay.animation.bounds = bounds
@@ -332,7 +365,9 @@ final class VirtualPointer: PointerOverlayControlling {
         for (binding, overlay) in storage.overlays {
             let highFrequency = overlay.update(at: now, mainDisplayHeight: height, reduceMotion: reduceMotion)
             if overlay.animation.shouldDismiss(at: now) {
-                dismiss(binding)
+                storage.idleHistory.record(binding: binding, target: overlay.target,
+                                           point: overlay.animation.position(at: now), seed: overlay.animation.nextSeed)
+                dismiss(binding, clearHistory: false)
             } else if highFrequency {
                 animating = true
             }
@@ -341,7 +376,8 @@ final class VirtualPointer: PointerOverlayControlling {
     }
 
     @MainActor
-    private func dismiss(_ binding: String) {
+    private func dismiss(_ binding: String, clearHistory: Bool = true) {
+        if clearHistory { storage.idleHistory.clear(binding: binding) }
         guard let overlay = storage.overlays.removeValue(forKey: binding) else { return }
         overlay.dismiss()
         if storage.overlays.isEmpty { storage.stopTimer() }

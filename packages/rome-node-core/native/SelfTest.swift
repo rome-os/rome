@@ -1079,6 +1079,36 @@ final class SelfTest {
         try expect(multiClick.position(at: multiArrival) == a &&
                    multiClick.click?.visibleCue(at: multiArrival)?.kind == .press(.left, 3),
                    "multi-click ripple plays at arrival with the final click count")
+
+        var dragThenClick = PointerAnimation(point: .zero, now: 0, bounds: bounds)
+        let clickTarget = CGPoint(x: 420, y: 20)
+        dragThenClick.receive(.dragStart(a, .left), at: 0, reduceMotion: false)
+        dragThenClick.receive(.dragMove(b), at: 0.008, reduceMotion: false)
+        dragThenClick.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
+        dragThenClick.receive(.click(clickTarget, .left, 1), at: 0.02, reduceMotion: false)
+        var sawDragPress = false
+        var clickDuringDrag = false
+        var clickBeforeArrival = false
+        var clickAtArrival = false
+        for step in 1...150 {
+            let time = Double(step) / 60
+            dragThenClick.advance(to: time, reduceMotion: false)
+            let pos = dragThenClick.position(at: time)
+            let cue = dragThenClick.click?.visibleCue(at: time)
+            if dragThenClick.pressed == .left {
+                sawDragPress = true
+                if cue != nil { clickDuringDrag = true }
+            }
+            if cue != nil {
+                if hypot(pos.x - clickTarget.x, pos.y - clickTarget.y) > 1 {
+                    clickBeforeArrival = true
+                } else {
+                    clickAtArrival = true
+                }
+            }
+        }
+        try expect(sawDragPress && !clickDuringDrag && !clickBeforeArrival && clickAtArrival,
+                   "a click arriving during a drag waits until the drag ends and the cursor glides to the click point")
     }
 
     private func pointerDragBurst() throws {
@@ -1227,6 +1257,39 @@ final class SelfTest {
         try expect(target.isVisible(in: [stackRow(42, 123, bounds)]), "overlay target requires a visible matching identity")
         try expect(!target.isVisible(in: [stackRow(42, 124, bounds), stackRow(43, 123, bounds)]),
                    "overlay does not attach to a recycled window ID owned by a different PID")
+
+        var history = VirtualPointer.IdleHistory()
+        let first = CGPoint(x: 20, y: 25), second = CGPoint(x: 90, y: 80)
+        var anim = PointerAnimation(point: first, now: 0, bounds: bounds, seed: 3)
+        anim.receive(.move(first), at: 0, reduceMotion: false)
+        anim.advance(to: 0, reduceMotion: false)
+        let afterIdle = PointerAnimation.idleDuration + 0.2
+        anim.advance(to: afterIdle, reduceMotion: false)
+        try expect(anim.shouldDismiss(at: afterIdle), "idle animation dismisses after the hold duration")
+        history.record(binding: "b1", target: target, point: anim.position(at: afterIdle), seed: anim.nextSeed)
+
+        let resumed = history.takeStart(for: "b1", target: target, bounds: bounds, fallback: second)
+        var resumedAnim = PointerAnimation(point: resumed.point, now: afterIdle + 1, bounds: bounds, seed: resumed.seed)
+        resumedAnim.receive(.move(second), at: afterIdle + 1, reduceMotion: false)
+        let midTime = afterIdle + 1.15
+        resumedAnim.advance(to: midTime, reduceMotion: false)
+        let midPoint = resumedAnim.position(at: midTime)
+        try expect(resumed.point == first && resumed.seed != 3 &&
+                   midPoint != first && midPoint != second &&
+                   resumedAnim.position(at: afterIdle + 2.5) == second,
+                   "next action after idle dismissal glides from the remembered cursor position to the new target")
+
+        history.record(binding: "b1", target: target, point: second, seed: 9)
+        let shiftedBounds = CGRect(x: 500, y: 500, width: 100, height: 100)
+        try expect(history.takeStart(for: "b1", target: target, bounds: shiftedBounds, fallback: CGPoint(x: 520, y: 520)).point == CGPoint(x: 520, y: 520),
+                   "remembered idle anchor falls back when the window moved away from it")
+        history.record(binding: "b1", target: target, point: first, seed: 9)
+        try expect(history.takeStart(for: "b1", target: VirtualPointer.Target(window: 42, pid: 124), bounds: bounds, fallback: second).point == second,
+                   "remembered idle anchor does not transfer across target identities")
+        history.record(binding: "b1", target: target, point: first, seed: 9)
+        history.clear(binding: "b1")
+        try expect(history.takeStart(for: "b1", target: target, bounds: bounds, fallback: second).point == second,
+                   "explicit hide/unbind clears the remembered idle anchor")
     }
 
     @MainActor
