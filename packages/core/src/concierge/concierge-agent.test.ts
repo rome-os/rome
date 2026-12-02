@@ -264,7 +264,7 @@ describe("the Concierge agent", () => {
     expect(results).toContain("a conclusion may end with an `Open:` list");
     const mine = line("  - Yours:");
     expect(mine).toContain("easy to undo");
-    expect(mine).toContain("Tell the guardian in one clause what you picked and why");
+    expect(mine).toContain("tell the guardian in one clause what you picked and why");
     const theirs = line("  - Theirs:");
     for (const text of [
       "cannot be undone or reaches outside Rome (merging, publishing, sending, paying)",
@@ -279,9 +279,26 @@ describe("the Concierge agent", () => {
     for (const text of [
       "ONE `say` written from the `conclusion:`, never the whole answer",
       "your recommendation, and the points only the guardian can settle",
-      "A later version tells only what changed.",
+      "A later version of it tells only what changed.",
     ])
       expect(material).toContain(text);
+    // A revised plan is still used as written.
+    expect(material).toContain(
+      "A revised deliverable, such as a cheaper plan or one more day, is still a deliverable.",
+    );
+    expect(material).not.toContain("a new version of something already delivered");
+  });
+
+  it("leaves a turn the guardian drove alone, and delivers before it sends a task on", () => {
+    expect(line("- A new `conclusion:` you have not told")).toContain(
+      "A `by=guardian` turn is the guardian's own conversation: never send it back or settle its items for them.",
+    );
+    expect(line("  - Yours:")).toContain(
+      "deliver this result first and only then tell the task with `chat_send`",
+    );
+    expect(line("- Check it against the guardian's request")).toContain(
+      "reading the answer with `chat_read` when the conclusion is not enough to judge",
+    );
   });
 
   it("forwards a task's question card or approval itself, and never decides one", () => {
