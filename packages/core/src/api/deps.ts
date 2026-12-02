@@ -69,6 +69,7 @@ import type { Permissions } from "../access/permissions.js";
 import type { DashboardAccessState } from "../access/dashboard-access-state.js";
 import type { DashboardAccessStore } from "../access/dashboard-access-store.js";
 import type { VisitorAllowListSync } from "../access/visitor-allowlist-sync.js";
+import type { TeamInviteDelivery } from "../access/team-invites.js";
 import type { PhoneWatching } from "../lib/phone-watching.js";
 import type { DashboardActivity } from "../lib/dashboard-activity.js";
 import type { RelayDrainer } from "../relay/drainer.js";
@@ -281,6 +282,9 @@ export interface ApiDeps {
   dashboardAccessStore: DashboardAccessStore;
   /** Sends each saved dashboard allow-list to Rome Cloud in the background. */
   visitorAllowListSync: VisitorAllowListSync;
+  /** Emails invite links from this Rome's own mailbox and tells the guardian
+   *  who joined. Absent, invites can only be copied. */
+  teamInviteDelivery?: TeamInviteDelivery;
   /** The chats the guardian's phone app holds open on the live-events socket. */
   phoneWatching?: PhoneWatching;
   /** Where each listening session's speech becomes text, as Rome Cloud grants it. */

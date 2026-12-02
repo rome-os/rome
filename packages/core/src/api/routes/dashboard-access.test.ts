@@ -35,7 +35,7 @@ describe("Dashboard-access API", () => {
   it("returns the default config when no row is persisted", async () => {
     const res = await app.request("/dashboard-access");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ cloudEmailAccess: [] });
+    expect(await res.json()).toEqual({ cloudEmailAccess: [], joined: [], invites: [] });
   });
 
   it("returns the members' emails, normalized", async () => {
@@ -43,7 +43,7 @@ describe("Dashboard-access API", () => {
 
     const res = await app.request("/dashboard-access");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ cloudEmailAccess: ["ada@example.com"] });
+    expect(await res.json()).toMatchObject({ cloudEmailAccess: ["ada@example.com"] });
   });
 
   it("shows the list an older build saved last while the members do not hold it, and a save lets members in", async () => {
@@ -59,7 +59,7 @@ describe("Dashboard-access API", () => {
     expect(dashboardAccessState.isCloudEmailAllowed("lin@example.com")).toBe(false);
 
     const getRes = await app.request("/dashboard-access");
-    expect(await getRes.json()).toEqual({ cloudEmailAccess: ["lin@example.com"] });
+    expect(await getRes.json()).toMatchObject({ cloudEmailAccess: ["lin@example.com"] });
 
     await app.request("/dashboard-access", {
       method: "PUT",
@@ -83,7 +83,7 @@ describe("Dashboard-access API", () => {
     expect(await res.json()).toEqual({ ok: true });
 
     const getRes = await app.request("/dashboard-access");
-    expect(await getRes.json()).toEqual({
+    expect(await getRes.json()).toMatchObject({
       cloudEmailAccess: ["ada@example.com", "lin@example.com"],
     });
     expect([...dashboardAccessState.cloudEmails()].sort()).toEqual([
@@ -113,7 +113,7 @@ describe("Dashboard-access API", () => {
       visitorAccounts: {},
     });
     const getRes = await app.request("/dashboard-access");
-    expect(await getRes.json()).toEqual({ cloudEmailAccess: [] });
+    expect(await getRes.json()).toMatchObject({ cloudEmailAccess: [] });
   });
 
   it("saves the members, then hands the snapshot and Rome Cloud the same emails, the guardian's left out", async () => {
@@ -147,7 +147,7 @@ describe("Dashboard-access API", () => {
     expect(dashboardAccessState.isCloudEmailAllowed("owner@example.com")).toBe(true);
     expect(pushed).toEqual([{ emails: ["lin@example.com"], revision: 1 }]);
     const getRes = await app.request("/dashboard-access");
-    expect(await getRes.json()).toEqual({ cloudEmailAccess: ["lin@example.com"] });
+    expect(await getRes.json()).toMatchObject({ cloudEmailAccess: ["lin@example.com"] });
   });
 
   it("fails the save when the members cannot be written, and tells neither the snapshot nor Rome Cloud", async () => {

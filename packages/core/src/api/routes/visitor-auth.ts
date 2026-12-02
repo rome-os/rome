@@ -15,6 +15,12 @@ import { getInstanceOrigin, getRomeCloudOrigin } from "../../instance/rome-cloud
 import { createLogger } from "../../logger.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import { logStepFailure, memberContext, memberSignedIn } from "../../access/application/members.js";
+import {
+  invitePath,
+  isInviteToken,
+  redeemInvite,
+  tokenMatches,
+} from "../../access/team-invites.js";
 import type { ApiDeps } from "../deps.js";
 
 const log = createLogger("api:visitor-auth");
@@ -33,9 +39,12 @@ type PendingVisitorLogin = PendingVisitorLoginDraft & {
   expiresAt: number;
 };
 
+// `join` is a sign-in through an invite link: the account joins the team
+// unless it is on it already.
 type PendingVisitorLoginDraft =
   | { scope: "app"; appId: string; next: string }
-  | { scope: "dashboard"; next: string };
+  | { scope: "dashboard"; next: string }
+  | { scope: "join"; token: string; next: string };
 
 interface AccountSessionResponse {
   accountId?: unknown;
@@ -65,9 +74,11 @@ function dashboardErrorRedirect(reason: string): string {
 }
 
 function pendingErrorRedirect(entry: PendingVisitorLogin, reason: string): string {
-  return entry.scope === "app"
-    ? errorRedirect(entry.appId, reason)
-    : dashboardErrorRedirect(reason);
+  if (entry.scope === "app") return errorRedirect(entry.appId, reason);
+  if (entry.scope === "join") {
+    return `${invitePath(entry.token)}?visitor=error&reason=${encodeURIComponent(reason)}`;
+  }
+  return dashboardErrorRedirect(reason);
 }
 
 function fallbackNext(appId: string): string {
@@ -192,7 +203,8 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
       }
     | { ok: false; reason: "exchange"; status: number }
     | { ok: false; reason: "malformed" }
-    | { ok: false; reason: "forbidden"; email: string };
+    | { ok: false; reason: "forbidden"; email: string }
+    | { ok: false; reason: "invite" };
 
   // Both channels redeem a code here: the Rome Cloud exchange, the checks on
   // what it returns, the dashboard allow-list re-check, and the profile write.
@@ -227,6 +239,14 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
     if (entry.scope === "dashboard" && !deps.dashboardAccessState.isCloudEmailAllowed(email)) {
       return { ok: false, reason: "forbidden", email };
     }
+    // Someone already on the team signs in and leaves the link working.
+    if (
+      entry.scope === "join" &&
+      !deps.dashboardAccessState.isCloudEmailAllowed(email) &&
+      !(await redeemInvite(deps, entry.token, email))
+    ) {
+      return { ok: false, reason: "invite" };
+    }
 
     // Any visitor may also be on the dashboard list, so every sign-in keeps
     // the profile. Chat shows it beside their messages, and it names a member's
@@ -258,14 +278,39 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
     return { ok: true, accountId, email, avatarUrl, favorViewerToken };
   }
 
+  async function workingInvite(token: string) {
+    const invites = await deps.dashboardAccessStore.invites(Date.now());
+    return invites.find((invite) => tokenMatches(invite, token)) ?? null;
+  }
+
+  // Whether an invite link still works, and who made it. The join page asks
+  // before it offers to sign in.
+  app.get("/auth/visitor/invites/:token", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const token = c.req.param("token");
+    const invite = isInviteToken(token) ? await workingInvite(token) : null;
+    if (!invite) return c.json({ error: "invite_invalid" }, 404);
+    return c.json({
+      inviter: invite.inviter,
+      expiresAt: new Date(invite.expiresAt).toISOString(),
+    });
+  });
+
   app.post("/auth/visitor/start", async (c) => {
     const body = await c.req
-      .json<{ appId?: unknown; next?: unknown; scope?: unknown }>()
+      .json<{ appId?: unknown; next?: unknown; scope?: unknown; token?: unknown }>()
       .catch(() => null);
-    const scope = body?.scope === "dashboard" ? "dashboard" : "app";
+    const scope = body?.scope === "dashboard" || body?.scope === "join" ? body.scope : "app";
 
     let pendingEntry: PendingVisitorLoginDraft;
-    if (scope === "dashboard") {
+    if (scope === "join") {
+      // A used, ended or expired link is refused here, before Rome Cloud is asked.
+      const token = body?.token;
+      if (!isInviteToken(token) || !(await workingInvite(token))) {
+        return c.json({ error: "invite_invalid" }, 404);
+      }
+      pendingEntry = { scope: "join", token, next: "/" };
+    } else if (scope === "dashboard") {
       if (!deps.dashboardAccessState.hasSignInEmails()) {
         return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
       }
@@ -413,6 +458,7 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
       if (!redeemed.ok) {
         switch (redeemed.reason) {
           case "forbidden":
+          case "invite":
             log.info("native visitor sign-in refused: not on the dashboard allow-list");
             return c.json({ error: "not_allowed" }, 403);
           case "malformed":

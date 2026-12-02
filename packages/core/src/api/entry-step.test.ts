@@ -134,6 +134,7 @@ describe("the dashboard's entry step", () => {
       "GET /api/auth/me",
       "GET /api/auth/verify",
       "GET /api/auth/visitor/callback",
+      "GET /api/auth/visitor/invites/some-token",
       "GET /api/bootstrap",
       "GET /api/health",
       "GET /api/instance/enroll/callback",

@@ -82,6 +82,10 @@
       "reason": "Signing in through Rome Cloud, as the guardian or as a visitor."
     },
     {
+      "route": "GET /api/auth/visitor/invites/:token",
+      "reason": "The invite link's page asks whether its link still works before anyone signs in. The secret in the link is the credential."
+    },
+    {
       "route": "POST /api/auth/visitor/start",
       "reason": "Signing in through Rome Cloud, as the guardian or as a visitor."
     },

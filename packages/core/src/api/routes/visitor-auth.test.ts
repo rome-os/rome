@@ -18,7 +18,10 @@ import {
   roleOfAccount,
 } from "../../access/application/members.js";
 import { createCloudGuardian } from "../../access/guardian-auth-state.js";
-import { guardianAuth, identities } from "../../db/schema.js";
+import { guardianAuth, identities, settings } from "../../db/schema.js";
+import { eq } from "drizzle-orm";
+import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-config.js";
+import { newInvite } from "../../access/team-invites.js";
 import { entryStep } from "../../test/entry-step.js";
 
 const testDb = createTestDb();
@@ -633,5 +636,130 @@ describe("/api/auth/visitor — resending the allow-list after a new account sig
     const { app, resends } = await routeWith("lin@example.com");
     await browserSignIn(app);
     expect(resends()).toBe(0);
+  });
+});
+
+describe("/api/auth/visitor join through an invite link", () => {
+  beforeEach(() => {
+    testDb.db.delete(settings).where(eq(settings.key, DASHBOARD_ACCESS_SETTING_KEY)).run();
+  });
+
+  // The route and its deps over one fresh state, with a working link.
+  async function joinSetup(email: string, accountId = "acct-join") {
+    const deps = await buildTestDeps(testDb.db);
+    const state = new DashboardAccessState();
+    await state.load(testDb.db);
+    const pushed: number[] = [];
+    deps.visitorAllowListSync.push = (list) => void pushed.push(list.revision);
+    const joined: string[] = [];
+    const invite = newInvite("Ray", Date.now());
+    await deps.dashboardAccessStore.addInvite(invite, Date.now());
+    const app = new Hono();
+    app.route(
+      "/api",
+      visitorAuthRoutes(
+        {
+          ...deps,
+          dashboardAccessState: state,
+          teamInviteDelivery: {
+            email: async () => "sent",
+            joined: async (who) => void joined.push(who),
+          },
+        },
+        { fetchImpl: mockAccountSession(email, accountId) },
+      ),
+    );
+    return { app, deps, state, invite, pushed, joined };
+  }
+
+  async function startJoin(app: Hono, token: string): Promise<Response> {
+    return app.request("/api/auth/visitor/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: "join", token }),
+    });
+  }
+
+  async function signInThrough(app: Hono, token: string): Promise<Response> {
+    const start = await startJoin(app, token);
+    expect(start.status).toBe(200);
+    const { authorizeUrl } = (await start.json()) as { authorizeUrl: string };
+    const state = new URL(authorizeUrl).searchParams.get("state");
+    return app.request(`/api/auth/visitor/callback?state=${state}&code=abc`);
+  }
+
+  it("says whether a link works, and who made it", async () => {
+    const { app, invite } = await joinSetup("lin@example.com");
+    const good = await app.request(`/api/auth/visitor/invites/${invite.token}`);
+    expect(good.status).toBe(200);
+    expect(await good.json()).toMatchObject({ inviter: "Ray" });
+    const bad = await app.request(`/api/auth/visitor/invites/${"x".repeat(43)}`);
+    expect(bad.status).toBe(404);
+  });
+
+  it("refuses to start with a link that does not work", async () => {
+    const { app } = await joinSetup("lin@example.com");
+    expect((await startJoin(app, "x".repeat(43))).status).toBe(404);
+    expect((await startJoin(app, "short")).status).toBe(404);
+  });
+
+  it("makes the account a member, ends the link, and tells the guardian", async () => {
+    const { app, state, invite, pushed, joined } = await joinSetup("Lin@Example.com");
+
+    const res = await signInThrough(app, invite.token);
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/");
+    expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(state.isCloudEmailAllowed("lin@example.com")).toBe(true);
+    expect(
+      await roleOfAccount(memberContext(testDb.db), {
+        platform: "rome-cloud-email",
+        accountId: "lin@example.com",
+      }),
+    ).toBe("member");
+    expect(pushed).toHaveLength(1);
+    expect(joined).toEqual(["lin@example.com"]);
+    expect((await startJoin(app, invite.token)).status).toBe(404);
+  });
+
+  it("lets only the first sign-in through a link join", async () => {
+    const first = await joinSetup("lin@example.com");
+    const start = await startJoin(first.app, first.invite.token);
+    const { authorizeUrl } = (await start.json()) as { authorizeUrl: string };
+    const pendingState = new URL(authorizeUrl).searchParams.get("state");
+
+    // Someone else finishes through the same link while the first is away at Rome Cloud.
+    const other = new Hono();
+    other.route(
+      "/api",
+      visitorAuthRoutes(
+        { ...first.deps, dashboardAccessState: first.state },
+        { fetchImpl: mockAccountSession("grace@example.com", "acct-grace") },
+      ),
+    );
+    const otherRes = await signInThrough(other, first.invite.token);
+    expect(otherRes.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+
+    const late = await first.app.request(
+      `/api/auth/visitor/callback?state=${pendingState}&code=abc`,
+    );
+    expect(late.headers.get("location")).toBe(
+      `/join/${first.invite.token}?visitor=error&reason=invite`,
+    );
+    expect(late.headers.get("set-cookie")).toBeNull();
+    expect(first.state.isCloudEmailAllowed("lin@example.com")).toBe(false);
+  });
+
+  it("signs a member in without using up the link", async () => {
+    const { app, deps, state, invite } = await joinSetup("ada@example.com");
+    await deps.dashboardAccessStore.save({ cloudEmailAccess: ["ada@example.com"] });
+    await state.load(testDb.db);
+
+    const res = await signInThrough(app, invite.token);
+
+    expect(res.headers.get("location")).toBe("/");
+    const left = await deps.dashboardAccessStore.invites(Date.now());
+    expect(left.map((entry) => entry.id)).toEqual([invite.id]);
   });
 });
