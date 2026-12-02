@@ -100,7 +100,7 @@ const appDb = () => ({
 
 const QUIET_SWEEP: SweepReport = {
   removed: [],
-  freedBytes: 0,
+  freedBytes: null,
   kept: 0,
   vetoed: [],
   reviewFailed: false,
@@ -650,7 +650,7 @@ describe("dream skills", () => {
     deps.memoryDir = memoryDir;
     const sweep = rs.fn().mockResolvedValue({
       ...QUIET_SWEEP,
-      removed: [{ path: "/p/projects/default/repos/r1/head", freedBytes: 2 * 1024 ** 3 }],
+      removed: ["/p/projects/default/repos/r1/head"],
       freedBytes: 2 * 1024 ** 3,
     });
     deps.sweep = sweep;
