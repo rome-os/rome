@@ -1016,6 +1016,10 @@ final class AppModel {
             openDemo(.longChat)
             return
         }
+        if environment["ROME_DEMO"] == "voice" {
+            openDemo(.voice)
+            return
+        }
         if let origin = environment["ROME_LOCAL_ORIGIN"],
            let user = environment["ROME_LOCAL_USER"],
            let password = environment["ROME_LOCAL_PASSWORD"] {

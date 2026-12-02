@@ -247,16 +247,16 @@ struct VoiceSettingsGroup<Input: View>: View {
         SettingsRow(systemImage: "waveform", title: "Conversation voice") {
             HStack(spacing: 4) {
                 sampleButton
+                // System toggles: the check of the picked voice takes a column
+                // every row keeps, so the names line up, and a toggle keeps
+                // the description under each name, which a Picker's rows drop.
                 Menu {
                     ForEach(VoiceSpeaking.voices, id: \.self) { voice in
-                        Button {
-                            Task { await model.pick(voice: voice) }
-                        } label: {
-                            if voice == model.speaking?.voice {
-                                Label(voice, systemImage: "checkmark")
-                            } else {
-                                Text(verbatim: voice)
-                            }
+                        Toggle(isOn: Binding(
+                            get: { voice == model.speaking?.voice },
+                            set: { on in if on { Task { await model.pick(voice: voice) } } }
+                        )) {
+                            Text(verbatim: voice)
                             Text(verbatim: VoiceSpeaking.describe(voice))
                         }
                     }

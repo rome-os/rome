@@ -132,7 +132,9 @@ final class DemoBackend: RomeBackend {
     /// `longChat`: the full data with a main chat long enough to page, ending
     /// in a long digest that folds: what a cold launch from kept rows meets.
     /// It has more topic chats than the drawer's first page, too.
-    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat, olderTopics }
+    /// `voice`: the full data on a Rome that offers a voice conversation,
+    /// with a voice picked that is not the first.
+    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat, olderTopics, voice }
     private let variant: Variant
 
     init(variant: Variant = .full) {
@@ -966,6 +968,22 @@ final class DemoBackend: RomeBackend {
 
     func isGuardian() async -> Bool { variant != .visitor }
 
+    /// The voice a voice conversation speaks with, in the `voice` demo.
+    private var speaking = VoiceSpeaking(voice: "Grace", speed: 1)
+
+    func voiceConversationInfo() async throws -> VoiceConversationInfo? {
+        variant == .voice ? VoiceConversationInfo(available: true) : nil
+    }
+
+    func voiceSpeaking() async throws -> VoiceSpeaking {
+        variant == .voice ? speaking : .standard
+    }
+
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking {
+        if variant == .voice { self.speaking = speaking }
+        return speaking
+    }
+
     func apps() async throws -> [InstalledApp] {
         try await pause(0.3)
         let few = [
@@ -976,7 +994,7 @@ final class DemoBackend: RomeBackend {
             InstalledApp(id: "browser-automation", displayName: "Browser", description: "Ships with Rome", fullHref: "/full/apps/browser-automation", origin: "builtin"),
         ]
         switch variant {
-        case .full, .visitor, .updateOffered, .longChat, .olderTopics:
+        case .full, .visitor, .updateOffered, .longChat, .olderTopics, .voice:
             return few
         case .manyApps:
             let names = ["记账本", "Recipes", "Workout plan", "家庭相册", "Plant care", "Budget", "单词卡片", "Meal planner",
