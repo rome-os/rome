@@ -274,6 +274,39 @@ describe("voice conversation socket", () => {
     expect(listened).toBe(0);
   });
 
+  it("opens a judge of words said over the reply once the conversation starts, and closes it at the end", async () => {
+    const ear = standInTranscriber();
+    let opened = 0;
+    let closedJudges = 0;
+    const { client, messages, closed } = await connect({
+      listening: {
+        open: async () => ({
+          ok: true,
+          source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+        }),
+      },
+      speaker: standInSpeaker().source,
+      canTalkIn: async () => true,
+      send: async () => replyOf("好的。"),
+      judges: () => {
+        opened++;
+        return {
+          judge: async () => "backchannel",
+          close: () => {
+            closedJudges++;
+          },
+        };
+      },
+    });
+    client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
+    await until(() => messages.some((m) => m.type === "ready"), "ready");
+    expect(opened).toBe(1);
+    expect(closedJudges).toBe(0);
+    client.send(JSON.stringify({ type: "stop" }));
+    await closed;
+    expect(closedJudges).toBe(1);
+  });
+
   it("refuses a chat that cannot take spoken turns before opening any session", async () => {
     let listened = 0;
     let spoke = 0;

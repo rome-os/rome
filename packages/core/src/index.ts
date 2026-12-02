@@ -39,6 +39,7 @@ import { loadConfig } from "./config.js";
 import { createVoiceInputSource } from "./voice-input/index.js";
 import { createRomeCloudSpeechCredentials } from "./voice-output/rome-cloud-speech-credentials.js";
 import { createSpeakerSource } from "./voice-output/speaker-source.js";
+import { createOverSpeechJudge } from "./voice-conversation/over-speech.js";
 import { resolveCloudAuthEnabled } from "./access/cloud-auth-gate.js";
 import { createLogger } from "./logger.js";
 import {
@@ -2993,6 +2994,7 @@ async function main() {
       }),
       transcriptionUsage: usageRecorder,
       speaker: createSpeakerSource({ credentials: speechCredentials }),
+      overSpeechJudges: () => createOverSpeechJudge(modelResolver),
       speakingChanges,
       dashboardAccessStore,
       visitorAllowListSync,

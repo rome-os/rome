@@ -2,6 +2,7 @@ import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { ChatProviders } from "../webchat/chat-providers.js";
 import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
+import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
 import type { DeviceConnectionsRepository } from "../connections/device/repository.js";
@@ -288,6 +289,8 @@ export interface ApiDeps {
   voiceInput?: VoiceInputSource;
   /** Where voice conversation mode's speaking sessions come from. Only a conversation opens one. */
   speaker?: SpeakerSource;
+  /** Opens a judge, for one voice conversation, of what words said over Rome's reply mean. */
+  overSpeechJudges?: () => OverSpeechJudge;
   /** Tells voice conversations in progress that Settings or the agent picked another voice or speed. */
   speakingChanges?: SpeakingChanges;
   /** Whether the guardian is at a web dashboard, from its signals on the live-events socket. */
