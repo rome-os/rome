@@ -305,6 +305,22 @@ describe("the store's limits", () => {
 });
 
 describe("writes that fail or come late", () => {
+  it("saves the text when storing its files fails", async () => {
+    const put = IDBObjectStore.prototype.put;
+    rs.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["put"]>
+    ) {
+      if (this.name === "files") throw new Error("quota");
+      return put.apply(this, args);
+    });
+    save("chat-a", { text: "the words", uploads: [{ id: "u1", file: new File(["x"], "a.txt") }] });
+
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft("chat-a")).toMatchObject({ text: "the words", uploads: [] });
+  });
+
   it("saves the rest of a draft when one of its files cannot be read", async () => {
     const unreadable = new File(["x"], "gone.txt");
     unreadable.arrayBuffer = () => Promise.reject(new Error("changed on disk"));
@@ -438,6 +454,18 @@ describe("drafts in another tab", () => {
     });
 
     await otherTabSets("the old account's");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await settleChatDraftWritesForTests();
+
+    expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("keeps a draft cleared here while reading the other tab's change", async () => {
+    save("chat-a", { text: "first" });
+    await reloadChatDraftsForTests();
+    whileRefreshReads(() => clearChatDraft("chat-a"));
+
+    await otherTabSets("older there");
     await new Promise((resolve) => setTimeout(resolve, 100));
     await settleChatDraftWritesForTests();
 

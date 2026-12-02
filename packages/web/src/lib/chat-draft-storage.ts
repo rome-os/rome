@@ -423,9 +423,18 @@ function persist(key: string) {
       const tx = opened.transaction([DRAFTS, FILES], "readwrite");
       tx.objectStore(DRAFTS).put(row);
       for (const id of drop) tx.objectStore(FILES).delete(id);
-      // A file removed while it was read is not put back.
-      for (const file of files) if (storedFiles.has(file.id)) tx.objectStore(FILES).put(file);
       await done(tx);
+      // The files go on their own, so a full store costs them and not the text.
+      // A file removed while it was read is not put back.
+      const kept = files.filter((file) => storedFiles.has(file.id));
+      if (kept.length === 0) return;
+      try {
+        const fileTx = opened.transaction(FILES, "readwrite");
+        for (const file of kept) fileTx.objectStore(FILES).put(file);
+        await done(fileTx);
+      } catch {
+        for (const { id } of kept) if (storedFiles.get(id)?.draft === key) storedFiles.delete(id);
+      }
     },
     [...changed],
     // Files that did not land are written again by the next save.
@@ -540,6 +549,8 @@ export function restoreUnsentChatDraft(key: string, sent: SentDraft, authEpoch: 
 }
 
 export function clearChatDraft(key: string) {
+  // A clear is an edit too: a change read from another tab meanwhile is older.
+  edits.set(key, (edits.get(key) ?? 0) + 1);
   if (!loaded && removedBeforeLoad !== "all") removedBeforeLoad.add(key);
   if (drafts.delete(key) || [...storedFiles.values()].some((file) => file.draft === key)) {
     persist(key);
