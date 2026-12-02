@@ -32,6 +32,7 @@ import {
   isClaudeModel,
   offModel,
 } from "./compare-report.js";
+import { relayCounts } from "./compare-relay.js";
 import { drive } from "./drive.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { timedTurns } from "./timing.js";
@@ -272,6 +273,13 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
 
   const messages = await api.messages(chat.id);
   const { lines } = transcriptOf(messages);
+  // Everything the owner read over the whole chat, every step's answers included.
+  const read = messages
+    .filter((m) => !isOwnerText(m))
+    .map(shownText)
+    .filter((text) => text !== "");
+  const ownerName = (await api.ownerName().catch(() => null)) ?? undefined;
+  const relay = relayCounts(read, messages, ownerName);
   const { sentAt, after } = afterLastOwner(messages);
   const final = after.map(shownText).filter(Boolean).join("\n\n");
   const times = after.map((m) => atMs(m.createdAt));
@@ -364,6 +372,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     },
     ...(project ? { project } : {}),
     ...(code ? { code } : {}),
+    relay,
     latency: {
       firstSignMs,
       firstReplyMs: since(times[0]),
@@ -381,7 +390,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     );
   });
   log(
-    `${route ?? "plain"}; models ${JSON.stringify(result.models)}; first ${result.latency.firstReplyMs}ms, final ${result.latency.finalMs}ms; ${final.length} chars${result.notes.length ? `; ${result.notes.join("; ")}` : ""}`,
+    `${route ?? "plain"}; models ${JSON.stringify(result.models)}; first ${result.latency.firstReplyMs}ms, final ${result.latency.finalMs}ms; ${final.length} chars; read ${relay.readChars}, asked ${relay.asked}, 3rd person ${relay.thirdPerson}, internal ${relay.internal}${result.notes.length ? `; ${result.notes.join("; ")}` : ""}`,
   );
   return result;
 }

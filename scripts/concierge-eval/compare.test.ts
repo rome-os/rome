@@ -207,6 +207,19 @@ describe("compare judgments", () => {
   });
 });
 
+describe("compare relay table", () => {
+  it("shows what the owner read and was asked per config, only for runs that counted it", () => {
+    const relay = { readChars: 1200, asked: 1, thirdPerson: 2, internal: 0 };
+    const md = compareMarkdown([
+      run({ relay }),
+      run({ run: 2, relay: { ...relay, readChars: 800, thirdPerson: 0 } }),
+    ]);
+    expect(md).toContain("## What the owner read and was asked");
+    expect(md).toContain("| plain | 2 | 1000 | 1.0 | 1.0 | 0.0 |");
+    expect(compareMarkdown([run({})])).not.toContain("## What the owner read and was asked");
+  });
+});
+
 describe("compare models", () => {
   it("leaves out a run on a model that is not Claude, and says so", () => {
     const md = compareMarkdown([

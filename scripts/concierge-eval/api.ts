@@ -111,6 +111,12 @@ export class Api {
     return (text ? JSON.parse(text) : null) as T;
   }
 
+  /** The guardian's name, as onboarding saved it, or null when they gave none. */
+  async ownerName(): Promise<string | null> {
+    const me = await this.call<{ displayName?: string | null }>("GET", "/api/auth/me");
+    return me?.displayName?.trim() || null;
+  }
+
   /** Who the cookie signs in as: the guardian, or the call fails. */
   async checkGuardian(): Promise<void> {
     await this.call("GET", "/api/concierge/session");

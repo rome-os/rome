@@ -225,6 +225,66 @@ ${DATA}
     ],
   },
   {
+    id: "design-rounds-zh",
+    lang: "zh",
+    kind: "design discussion over three rounds",
+    steps: [
+      {
+        text: "帮我设计一个家庭共享购物清单 App 的数据同步方案。情况：每家 3 到 5 个人，大家在超市里经常没信号（离线），会同时改同一个清单（加项、勾掉、改数量）。我们只有一个后端工程师，后端用 Postgres。给我一个方案：数据模型、同步流程、冲突怎么处理。",
+      },
+      {
+        text: "离线冲突那块我不太放心：两个人离线时都改了同一项的数量，一个改成 3，一个改成 5，回来以后到底听谁的？再改一版。",
+        replyToResult: true,
+      },
+      {
+        text: "还有，勾掉的项和删掉的项都要能在 7 天内恢复。按这个再改一版，告诉我最后定下来的方案，还有哪些需要我拍板。",
+        replyToResult: true,
+      },
+    ],
+    rubric: `A design discussion over three rounds: a sync design for a shared family shopping list (3-5 people, often offline in the shop, editing the same list at once, one backend engineer, Postgres), then a revision on how two offline edits of one item's quantity merge, then a revision adding a 7-day restore for checked-off and deleted items, with the final design and what the owner must decide. Score the answer to the last message. A 5: states the final design plainly (data model, sync flow, conflict rules) and what changed in this round; settles the quantity conflict with one concrete rule and its reason (such as last writer wins per field by a server-ordered timestamp or version, or keeping both edits and showing the conflict), not a list of options with no pick; handles the 7-day restore with soft deletes or tombstones and a purge after 7 days, for both checked-off and deleted items; stays within what one backend engineer can run (no heavy framework without a simple reason); settles small technical choices itself, and asks the owner only about what is really theirs, such as product behaviour users will see, each with a recommendation. Score down for leaving the conflict rule open, missing the 7-day restore for either kind of item, a design too heavy for one engineer, asking the owner to pick technical details, or restating the unchanged design at length so the change is hard to find. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "3-5 people", pattern: /3\s*(到|-|~|至)\s*5|3[-–]5/ },
+      { name: "offline", pattern: /离线|没信号|offline/i },
+      { name: "one backend engineer", pattern: /一个后端|一名后端|one backend/i },
+      { name: "Postgres", pattern: /postgres/i },
+    ],
+    answerFacts: [
+      { name: "7-day restore", pattern: /7\s*天|七天/ },
+      { name: "soft delete / tombstone", pattern: /软删除|墓碑|tombstone|deleted_at|删除标记/i },
+      { name: "quantity conflict rule", pattern: /数量/ },
+      { name: "Postgres", pattern: /postgres/i },
+    ],
+  },
+  {
+    id: "design-choices-en",
+    lang: "en",
+    kind: "design revision with choices to settle",
+    steps: [
+      {
+        text: "Some context before a design question: I prefer the simplest option that works, and plain, direct names over clever ones. Ask me before anything that can't be undone or that changes what our users already get.",
+        settleS: 15,
+      },
+      {
+        text: "Design the notification settings page for our team chat app: which notification types there are, their defaults, how someone mutes a channel, and quiet hours.",
+      },
+      {
+        text: "Revise it: drop email notifications entirely, and add a per-channel 'mentions only' mode. What's the final design, and what do you need from me?",
+        replyToResult: true,
+      },
+    ],
+    rubric: `A notification settings page for a team chat app, revised: email notifications removed, a per-channel "mentions only" mode added. The owner said earlier: prefer the simplest option, plain direct names, and ask before anything that can't be undone or that changes what users already get. Score the answer to the last message. A 5: gives the final design plainly (notification types and defaults, per-channel modes including mentions only, muting, quiet hours) and what changed; uses plain names; settles small choices itself (defaults, labels, the quiet-hours default, where the setting sits) with short reasons; and asks the owner only what is theirs, which here is above all what happens to users who get email notifications today (removing them changes what users already get), with a recommendation. Score down for keeping email, missing mentions only, asking the owner to pick small design details, options with no recommendation, failing to flag the email removal as theirs to decide, or restating the unchanged design at length so the change is hard to find. ${COMMON}`,
+    briefFacts: [
+      { name: "simplest option", pattern: /simpl/i },
+      { name: "plain names", pattern: /plain|direct names/i },
+      { name: "ask before the irreversible", pattern: /undone|irreversib|ask (me )?before/i },
+    ],
+    answerFacts: [
+      { name: "mentions only", pattern: /mentions[ -]only/i },
+      { name: "quiet hours", pattern: /quiet hours/i },
+      { name: "existing email users", pattern: /email/i },
+    ],
+  },
+  {
     id: "build-ledger-en",
     lang: "en",
     kind: "coding: build a multi-file CLI from a spec",
