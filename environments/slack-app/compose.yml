@@ -131,8 +131,10 @@ services:
       - ${ENV_DIR}:/env:ro
     ports:
       - 127.0.0.1:${FAKE_GITHUB_PORT}:8080
+    # Its own network, which only the instances' forwarders join, so Rome
+    # Cloud and the relay still reach the real github.com for their installs.
     networks:
-      default:
+      github:
         aliases: [github.com, api.github.com, uploads.github.com, codeload.github.com, raw.githubusercontent.com]
 
   relay:
@@ -284,6 +286,7 @@ services:
     command: ["node", "/env/tools/forward.mjs", "${PANTHEON_PORT}=${CLOUD_TARGET}", "${FAKE_SLACK_PORT}=fake-slack:8080"]
     volumes:
       - ${ENV_DIR}:/env:ro
+    networks: [default, github]
     ports:
       - 127.0.0.1:${ROME_A_PORT}:8080
 
@@ -332,6 +335,7 @@ services:
     command: ["node", "/env/tools/forward.mjs", "${PANTHEON_PORT}=${CLOUD_TARGET}", "${FAKE_SLACK_PORT}=fake-slack:8080"]
     volumes:
       - ${ENV_DIR}:/env:ro
+    networks: [default, github]
     ports:
       - 127.0.0.1:${ROME_B_PORT}:8080
 
@@ -400,6 +404,10 @@ services:
       - 127.0.0.1
       - --port
       - "${BROWSER_PORT}"
+
+networks:
+  default:
+  github:
 
 volumes:
   postgres:
