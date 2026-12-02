@@ -8,7 +8,7 @@ import i18n from "@/i18n";
 import type { ChatComposerHandle, ChatComposerSnapshot } from "../ChatComposer";
 import { ConciergeComposer, type ConciergeComposerProps } from "./ConciergeComposer";
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
-import type { ReplyTarget } from "../reply/reply-draft";
+import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -24,6 +24,7 @@ function renderComposer(
   reply?: ReplyTarget,
   selector = true,
   ref?: React.Ref<ChatComposerHandle>,
+  comments?: Omit<DraftComment, "id">[],
 ) {
   rs.spyOn(globalThis, "fetch").mockImplementation(
     (async (input: RequestInfo | URL) =>
@@ -74,7 +75,7 @@ function renderComposer(
   });
   const tree = (next: Partial<ConciergeComposerProps>) => (
     <QueryClientProvider client={client}>
-      <ReplyDraftHarness initial={reply}>
+      <ReplyDraftHarness initial={reply} comments={comments}>
         <ConciergeComposer ref={ref} onSend={onSend} {...next} />
       </ReplyDraftHarness>
     </QueryClientProvider>
@@ -280,6 +281,53 @@ describe("ConciergeComposer", () => {
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("menuitem", { name: /Upload files/ })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: /Model/ })).toBeNull();
+  });
+});
+
+describe("ConciergeComposer comments", () => {
+  const comments = [
+    {
+      note: "why so short?",
+      quotes: [{ messageId: "a1", author: "agent" as const, quote: "nine to noon" }],
+    },
+  ];
+
+  it("sends comments without text, and clears them", async () => {
+    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    expect(await screen.findByRole("button", { name: "Remove comment" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0][0]).toMatchObject({ text: "", comments });
+    expect(screen.queryByRole("button", { name: "Remove comment" })).toBeNull();
+  });
+
+  it("puts the comments back when the send fails", async () => {
+    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    onSend.mockRejectedValueOnce(new Error("offline"));
+    await screen.findByRole("button", { name: "Remove comment" });
+
+    await userEvent.type(screen.getByPlaceholderText("Message"), "and lunch?{Enter}");
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("button", { name: "Remove comment" })).toBeTruthy();
+  });
+
+  it("keeps the comments when Esc drops the reply", async () => {
+    renderComposer(
+      {},
+      { messageId: "a1", author: "agent", preview: "Lisbon" },
+      true,
+      undefined,
+      comments,
+    );
+    await screen.findByRole("button", { name: "Cancel reply" });
+
+    await userEvent.type(screen.getByPlaceholderText("Message"), "{Escape}");
+
+    expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove comment" })).toBeTruthy();
   });
 });
 

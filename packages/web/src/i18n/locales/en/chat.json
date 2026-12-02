@@ -215,7 +215,18 @@
     "closeChain": "Close reply chain",
     "loadingChain": "Loading reply chain",
     "loadFailed": "Could not load the reply chain",
-    "retry": "Retry"
+    "retry": "Retry",
+    "chipPrefix": "Reply:"
+  },
+  "comment": {
+    "placeholder": "Ask Rome about this…",
+    "note": "Comment",
+    "add": "Add",
+    "save": "Save",
+    "edit": "Edit comment",
+    "remove": "Remove comment",
+    "preview": "Comment: {{note}}",
+    "noNote": "No comment, just the quote"
   },
   "senderGuardian": "Guardian",
   "inputState": {

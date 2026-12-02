@@ -68,6 +68,9 @@ What the owner says about text they selected in earlier messages of the chat, se
 - The message sends its comments as `comments`, a list of `{ note, quotes: [{ messageId, quote }] }`. Rome checks each quote as it checks a reply's selection, refuses the whole message when one fails, and stores each comment as a `comment` part after the reply's quote. A message of comments alone needs no text, stores no text part, and skips an open card as a typed message does.
 - The agent reads the comments in a `<comments>` block between the reply's `<reply_context>` and the `<current_message>`: each comment's quotes, one line per message as a reply's line, and its note.
 - Where only a message's text is read, such as a chat's history or the recent messages a renewed session is handed, a comment reads as one line ahead of the text: `On "<quote>" and "<quote>": <note>`.
+- The composer shows the reply and the comments in one row of chips above the field. The reply's chip reads "Reply:" and the first line of what it quotes. A comment's chip is a speech bubble and its note, or the first line of its first quote when the note is empty. Each chip's × drops it, and Escape drops the reply alone. Pressing a comment's chip previews its quotes and note, with Edit, Delete and Go to the original message.
+- Each chat keeps its comments while the dashboard is open, and loses them on a reload. A send that fails puts them back.
+- The owner's message shows each comment at the top of its bubble, under the reply's quote: the quotes, one muted block per message, and the note after a speech bubble. A message of comments alone shows a bubble without text. The phone shows the message without its comments.
 
 ## Place
 

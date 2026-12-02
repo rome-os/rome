@@ -1,42 +1,165 @@
-import { Reply, X } from "lucide-react";
+import { ArrowUpRight, MessageCircle, Pencil, Reply, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
+import { CHAT_POPOVER_FIT } from "@/components/chat/chat-overlay";
+import { ComposerChip } from "@/components/chat/composer/ComposerChip";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import { useReplyDraft } from "./reply-draft";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Textarea } from "@/components/ui/textarea";
+import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
+import { CommentQuotes } from "./CommentQuotes";
+import { useReplyDraft, type DraftComment } from "./reply-draft";
 import { quoteLine } from "./reply-source";
 
 /**
- * The bar across the top of a composer showing what the draft replies to, as
- * the quote it will become: a reply arrow, one muted line, and × at the end.
- * Renders nothing without a reply.
+ * The row across the top of a composer with what the next message carries:
+ * the reply, as "Reply:" and the first line of what it quotes, and each
+ * comment, as a speech bubble and its note (docs/domains/chats.md#comment).
+ * Each chip's × drops it. Renders nothing when the draft holds neither.
  */
 export function ReplyBar() {
   const { t } = useTranslation("chat");
   const draft = useReplyDraft();
   const target = draft?.target;
-  if (!draft || !target) return null;
+  const comments = draft?.comments ?? [];
+  if (!draft || (!target && comments.length === 0)) return null;
   return (
-    <div
-      data-reply-bar
-      title={target.preview}
-      className="mb-2 flex w-full min-w-0 items-center gap-2 pl-1 text-aux text-muted-foreground"
-    >
-      <Reply aria-hidden className="size-3.5 shrink-0 opacity-80" strokeWidth={1.75} />
-      <span className="min-w-0 flex-1 truncate">
-        {target.author === "automated" ? (
-          <>
-            <span className="text-badge">{target.name ?? t("senderAutomation")}</span>
-            <span aria-hidden> · </span>
-          </>
-        ) : null}
-        {quoteLine(target.preview)}
-      </span>
-      <IconButton
-        size="xs"
-        label={t("reply.dismiss")}
-        icon={<X />}
-        onClick={draft.dismiss ?? draft.clear}
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-      />
+    <div data-reply-bar className="mb-2 flex min-w-0 flex-wrap gap-1">
+      {target ? (
+        <ComposerChip
+          data-reply-chip
+          title={target.preview}
+          icon={<Reply aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
+          prefix={
+            target.author === "automated"
+              ? `${t("reply.chipPrefix")} ${target.name ?? t("senderAutomation")} ·`
+              : t("reply.chipPrefix")
+          }
+          removeLabel={t("reply.dismiss")}
+          onRemove={draft.dismiss ?? draft.dropReply}
+        >
+          {quoteLine(target.preview)}
+        </ComposerChip>
+      ) : null}
+      {comments.map((comment) => (
+        <CommentChip key={comment.id} comment={comment} />
+      ))}
     </div>
+  );
+}
+
+/** A comment's chip. Pressing it previews the comment, where it can be edited, dropped, or followed to what it quotes. */
+function CommentChip({ comment }: { comment: DraftComment }) {
+  const { t } = useTranslation("chat");
+  const draft = useReplyDraft();
+  const coarsePointer = useCoarsePointer();
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const label = comment.note || quoteLine(comment.quotes[0]?.quote ?? "");
+  const save = () => {
+    if (editing !== null) draft?.editComment?.(comment.id, editing.trim());
+    setEditing(null);
+  };
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setEditing(null);
+      }}
+    >
+      <ComposerChip
+        data-comment-chip
+        icon={<MessageCircle aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
+        removeLabel={t("comment.remove")}
+        onRemove={() => draft?.removeComment?.(comment.id)}
+      >
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={t("comment.preview", { note: label })}
+            className="max-w-full cursor-pointer truncate text-left outline-none focus-visible:underline"
+          >
+            {label}
+          </button>
+        </PopoverTrigger>
+      </ComposerChip>
+      <PopoverContent
+        side="top"
+        align="start"
+        collisionPadding={CHAT_POPOVER_FIT.collisionPadding}
+        className={`w-80 gap-2 ${CHAT_POPOVER_FIT.className}`}
+        data-comment-preview
+      >
+        <CommentQuotes quotes={comment.quotes} lines={3} />
+        {editing !== null ? (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              save();
+            }}
+          >
+            <Textarea
+              value={editing}
+              onChange={(event) => setEditing(event.target.value)}
+              onKeyDown={(event) => {
+                if (shouldSubmitOnEnter(event, { enterSends: !coarsePointer })) {
+                  event.preventDefault();
+                  save();
+                }
+              }}
+              rows={2}
+              placeholder={t("comment.placeholder")}
+              aria-label={t("comment.note")}
+              className="min-h-12 text-aux md:text-aux"
+              autoFocus
+            />
+            <div className="flex justify-end">
+              <Button type="submit" size="sm">
+                {t("comment.save")}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex items-start gap-2">
+            <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-ui">
+              {comment.note || <span className="text-muted-foreground">{t("comment.noNote")}</span>}
+            </p>
+            <div className="-mt-1 -mr-1 flex shrink-0 items-center">
+              <IconButton
+                size="xs"
+                label={t("comment.edit")}
+                icon={<Pencil />}
+                onClick={() => setEditing(comment.note)}
+                className="text-muted-foreground hover:text-foreground"
+              />
+              <IconButton
+                size="xs"
+                label={t("comment.remove")}
+                icon={<Trash2 />}
+                onClick={() => draft?.removeComment?.(comment.id)}
+                className="text-muted-foreground hover:text-foreground"
+              />
+              {draft?.show ? (
+                <IconButton
+                  size="xs"
+                  label={t("reply.jump")}
+                  icon={<ArrowUpRight />}
+                  onClick={() => {
+                    const first = comment.quotes[0];
+                    if (first) draft.show?.(first.messageId);
+                    setOpen(false);
+                  }}
+                  className="text-muted-foreground hover:text-foreground"
+                />
+              ) : null}
+            </div>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -103,6 +103,8 @@ import {
 import { ChatTimelineRail } from "@/components/chat/ChatTimelineRail";
 import {
   ReplyDraftProvider,
+  commentFormField,
+  commentParts,
   replyFormFields,
   useReplyDraftState,
 } from "@/components/chat/reply/reply-draft";
@@ -1065,10 +1067,17 @@ export function Chat({
     return () => floorEl.removeEventListener("wheel", wheel);
   }, [floorEl, mainSessionId, scrollerEl, chain.layer]);
 
+  const closeChain = chain.close;
+  // A comment's preview goes to what it quotes in the chat, out of a chain in focus.
+  const showInChat = useCallback(
+    (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
+    [closeChain, showQuotedMessage],
+  );
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
     sessionId: mainSessionId ?? null,
     jump: concierge ? chain.open : showQuotedMessage,
+    show: showInChat,
     onDismiss: chain.close,
     focusComposer: () => composerRef.current?.focus(),
   });
@@ -1076,7 +1085,6 @@ export function Chat({
   // Share chat picks every turn in a common chat. A Concierge chat holds its
   // owner's private history, so there it starts with none picked. Turns are
   // picked on the chat itself, so a reply chain in focus closes first.
-  const closeChain = chain.close;
   // Then to the newest message, where the guardian's words grow.
   const startVoiceInChat = useCallback(
     () => void closeChain().then(() => scrollToBottom("auto")),
@@ -2267,6 +2275,7 @@ export function Chat({
         : baseOptimisticText;
       const last = chain.focus && lastTextMessage(chain.focus.messages);
       const replyTo = snapshot.replyTo ?? (last ? targetOf(last) : undefined);
+      const comments = snapshot.comments ?? [];
       // The quote shows at once; the accepted row carries the server's snapshot of it.
       const optimisticContent = JSON.stringify([
         ...(replyTo
@@ -2280,6 +2289,7 @@ export function Chat({
               },
             ]
           : []),
+        ...commentParts(comments),
         { type: "text", content: optimisticText },
       ]);
       await runTurnLifecycle(
@@ -2300,6 +2310,7 @@ export function Chat({
               formData.set(name, value);
             }
           }
+          if (comments.length > 0) formData.set("comments", commentFormField(comments));
           for (const upload of snapshot.uploads) {
             formData.append("files", upload.file);
           }
