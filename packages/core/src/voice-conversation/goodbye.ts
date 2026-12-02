@@ -5,8 +5,15 @@
 // that also answer or decide something ("好的", "OK", "谢谢", "就这样吧") end
 // nothing alone: on a call with a secretary they are a reply.
 
-// Words that may come before the farewell: an answer, thanks, or "那我就先".
+// Words that may come before the farewell: an answer, thanks, "那我就先", or
+// "先这样". None ends anything alone: "就这样吧" is a decision.
 const LEADS = [
+  "先这样吧",
+  "先这样",
+  "就这样吧",
+  "就这样",
+  "这样吧",
+  "这样",
   "好的",
   "好吧",
   "好嘞",

@@ -342,6 +342,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
     speakAll(to, [...to.splitter.push(to.filter.end()), ...to.splitter.end()]);
     to.ended = true;
     update();
+    // A goodbye said while the reply was still coming waits for its end.
+    maybeLeave();
   };
 
   const replyIn = (language: ReplyLanguage): Reply => ({

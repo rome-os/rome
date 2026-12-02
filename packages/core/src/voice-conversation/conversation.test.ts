@@ -895,6 +895,30 @@ describe("saying goodbye", () => {
     }
   });
 
+  it("waits for a reply still coming when said back to its farewell, then ends as it has played", async () => {
+    const t = setup();
+    t.conversation.heard("我先去忙了", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "turn_start", turnId: "t1", agent: "core:main" } as StreamAgentEvent, {
+      type: "text_delta",
+      content: "好的，拜拜。",
+      agent: "core:main",
+    });
+    await settled();
+    t.speak(0, 1000);
+    t.conversation.heard("拜拜", "");
+    t.conversation.endpoint();
+    // The reply's stream ends with nothing more to say.
+    t.clock.advance(500);
+    t.turns[0]?.end();
+    await settled();
+    t.clock.advance(500 + FAREWELL_TAIL_MS - 1);
+    expect(t.ends()).toBe(0);
+    t.clock.advance(1);
+    expect(t.ends()).toBe(1);
+  });
+
   it("is not a turn that answers or asks", () => {
     const t = setup();
     for (const said of ["好的", "就这样吧", "要挂了吗？"]) {
