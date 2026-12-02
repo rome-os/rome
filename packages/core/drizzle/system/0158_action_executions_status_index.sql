@@ -1,0 +1,1 @@
+CREATE INDEX `idx_action_executions_status` ON `action_executions` (`status`);

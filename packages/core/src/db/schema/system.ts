@@ -1055,6 +1055,9 @@ export const actionExecutions = sqliteTable(
   (table) => [
     // The usage reporter pages through finished root executions in this order.
     index("idx_action_executions_finished").on(table.finishedAt, table.id),
+    // Boot ends `running` rows under the write lock (restart-recovery.ts).
+    // Without this it scans every execution, about 10 s on a 1.5 GB table.
+    index("idx_action_executions_status").on(table.status),
   ],
 );
 
