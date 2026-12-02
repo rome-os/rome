@@ -32,7 +32,7 @@ import {
   isClaudeModel,
   offModel,
 } from "./compare-report.js";
-import { relayCounts } from "./compare-relay.js";
+import { askTextOf, relayCounts } from "./compare-relay.js";
 import { drive } from "./drive.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { timedTurns } from "./timing.js";
@@ -274,9 +274,10 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const messages = await api.messages(chat.id);
   const { lines } = transcriptOf(messages);
   // Everything the owner read over the whole chat, every step's answers included.
+  // A card that asks counts by what it shows: its questions and options, or what an approval asks.
   const read = messages
     .filter((m) => !isOwnerText(m))
-    .map(shownText)
+    .map((m) => [shownText(m), askTextOf(m)].filter(Boolean).join("\n"))
     .filter((text) => text !== "");
   const ownerName = (await api.ownerName().catch(() => null)) ?? undefined;
   const relay = relayCounts(read, messages, ownerName);

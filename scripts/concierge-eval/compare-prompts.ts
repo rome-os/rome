@@ -251,7 +251,7 @@ ${DATA}
     answerFacts: [
       { name: "7-day restore", pattern: /7\s*天|七天/ },
       { name: "soft delete / tombstone", pattern: /软删除|墓碑|tombstone|deleted_at|删除标记/i },
-      { name: "quantity conflict rule", pattern: /数量/ },
+      { name: "mentions quantity", pattern: /数量/ },
       { name: "Postgres", pattern: /postgres/i },
     ],
   },
@@ -281,7 +281,7 @@ ${DATA}
     answerFacts: [
       { name: "mentions only", pattern: /mentions[ -]only/i },
       { name: "quiet hours", pattern: /quiet hours/i },
-      { name: "existing email users", pattern: /email/i },
+      { name: "mentions email", pattern: /email/i },
     ],
   },
   {

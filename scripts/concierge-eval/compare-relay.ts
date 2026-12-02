@@ -24,10 +24,16 @@ const INTERNAL = /\bConcierge\b|\btask chat\b|任务对话|任务聊天/gi;
 
 const count = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0;
 
-/** A name as a word of its own, in English or among Chinese characters. */
+/**
+ * A name as a word of its own. A Latin name must not run into other Latin
+ * letters or digits ("Erica" is not "Eric"), but Chinese is written without
+ * spaces, so Chinese characters next to it never matter ("Eric说", "让Eric来定").
+ * A name in Chinese characters has no such boundary at all.
+ */
 function namePattern(name: string): RegExp {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu");
+  if (!/^[\x20-\x7e]+$/.test(name)) return new RegExp(escaped, "gu");
+  return new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, "g");
 }
 
 /** Places `text` speaks of the owner in the third person. */
@@ -39,14 +45,44 @@ export function thirdPersonIn(text: string, ownerName?: string): number {
 /** Places `text` names the Concierge or a task chat. */
 export const internalIn = (text: string) => count(text, INTERNAL);
 
+type Card = {
+  kind?: string;
+  render?: { props?: { questions?: { question?: unknown; options?: unknown }[] } };
+  preview?: { title?: unknown; summary?: unknown; text?: unknown };
+};
+
+/** A task chat part that shows the owner a question or an approval, as the API sends it. */
+const isTaskAsk = (p: Record<string, unknown>) =>
+  p.type === "task_chat" &&
+  (p.show === "ask" || ["question", "approval"].includes(String((p.card as Card)?.kind)));
+
 /** Whether a message asks the owner something: a question card or an approval, its own or a task's. */
 export function asks(message: ChatMessage): boolean {
   return partsOf(message).some(
-    (p) =>
-      (p.type === "task_chat" && p.show === "ask") ||
-      p.type === "pending_interaction" ||
-      p.type === "approval_card",
+    (p) => isTaskAsk(p) || p.type === "pending_interaction" || p.type === "approval_card",
   );
+}
+
+/** What a card that asks shows the owner: each question with its options, or what an approval asks to do. */
+export function askTextOf(message: ChatMessage): string {
+  const lines: string[] = [];
+  const text = (value: unknown) => {
+    if (typeof value === "string" && value.trim()) lines.push(value.trim());
+  };
+  const fromCard = (card: Card | undefined) => {
+    for (const q of card?.render?.props?.questions ?? []) {
+      text(q.question);
+      if (Array.isArray(q.options)) q.options.forEach(text);
+    }
+    text(card?.preview?.title);
+    text(card?.preview?.summary);
+    text(card?.preview?.text);
+  };
+  for (const p of partsOf(message)) {
+    if (p.type === "pending_interaction" || p.type === "approval_card") fromCard(p as Card);
+    else if (isTaskAsk(p)) fromCard(p.card as Card | undefined);
+  }
+  return lines.join("\n");
 }
 
 /**
