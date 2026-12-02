@@ -316,6 +316,14 @@ final class Workspace {
     /// Why the last topic chat start failed, for the first bubble to say.
     private(set) var startFailure: SendFailure?
 
+    /// The working folders a new topic chat's blank page picked, kept on
+    /// this phone until its first message starts the chat with them, as the
+    /// web keeps its new topic draft.
+    var newTopicFolders: [WorkingFolder] {
+        get { access(keyPath: \.newTopicFolders); return NewTopicFolders(host: host).load() }
+        set { withMutation(keyPath: \.newTopicFolders) { NewTopicFolders(host: host).save(newValue) } }
+    }
+
     /// Starts a topic chat, then sends it its first message, in that order.
     /// Until the chat exists, the message is kept under the blank chat's
     /// draft key: a failed start or a kill does not lose it.
@@ -324,8 +332,9 @@ final class Workspace {
         if let blankKey { drafts.sending(chat: blankKey, inputId: startId, text: text, photos: images, fromComposer: fromComposer) }
         startFailure = nil
         let started: ConciergeChat
+        let folders = newTopicFolders
         do {
-            started = try await backend.startTopicChat()
+            started = try await backend.startTopicChat(workingFolders: folders)
         } catch {
             startFailure = SendFailure(error)
             // Back into the blank chat's draft: its composer shows it, or,
@@ -334,6 +343,8 @@ final class Workspace {
             return nil
         }
         let chat = started
+        // The chat holds them now; the next blank page starts with none.
+        if !folders.isEmpty { newTopicFolders = [] }
         topics.add(chat)
         let store = topicStore(chat.id)
         store.beginEmpty()
@@ -345,6 +356,22 @@ final class Workspace {
             drafts.discard(chat: blankKey)
         }
         return chat.id
+    }
+
+    /// A topic chat's settings, as the server has them.
+    func topicSettings(_ chatId: String) async throws -> TopicChatSettings {
+        try await backend.topicSettings(chatId: chatId)
+    }
+
+    /// Saves a topic chat's changed settings; a nil field stays. Throws the
+    /// server's refusal: 409 when the folders changed meanwhile.
+    func saveTopicSettings(_ chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
+        let saved = try await backend.updateTopicSettings(chatId: chatId, name: name, workingFolders: workingFolders, expected: expected)
+        if name != nil {
+            topics.rename(chatId, to: saved.name)
+            archivedTopics.rename(chatId, to: saved.name)
+        }
+        return saved
     }
 
     /// Renames a topic chat. Returns whether the server took it.
@@ -1500,6 +1527,7 @@ final class AppModel {
         RecentApps.removeAll()
         UpdateBannerStore.removeAll()
         TopicChatsFold.removeAll()
+        NewTopicFolders.removeAll()
         // The account picture, fetched through the shared session.
         URLCache.shared.removeAllCachedResponses()
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstance)

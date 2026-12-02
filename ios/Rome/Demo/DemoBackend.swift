@@ -264,6 +264,37 @@ final class DemoBackend: RomeBackend {
         return chat
     }
 
+    /// A project and a computer to pick working folders from.
+    func chatLocations() async throws -> ChatLocations {
+        try JSONDecoder().decode(ChatLocations.self, from: Data(#"{"projects":{"projects":[{"name":"default"},{"name":"website","displayName":"website"},{"name":"trip-notes","displayName":"trip-notes"}]},"devices":[{"id":"demo-mac","name":"MacBook Pro","platform":"macos"}]}"#.utf8))
+    }
+
+    func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing {
+        let here = path ?? "/Users/demo"
+        let names = here == "/Users/demo" ? ["code", "Documents", "Downloads"] : ["rome", "website"]
+        return DeviceFolderListing(path: here, parent: here == "/" ? nil : "/", entries: names.map { .init(name: $0, type: "dir") }, truncated: false)
+    }
+
+    /// Each topic chat's settings, as Settings changed them.
+    private var demoTopicSettings: [String: TopicChatSettings] = [:]
+
+    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+        if let settings = demoTopicSettings[chatId] { return settings }
+        let name = topicChats.first { $0.id == chatId }?.name ?? ""
+        return TopicChatSettings(name: name, workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")])
+    }
+
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
+        var settings = try await topicSettings(chatId: chatId)
+        if let name {
+            settings.name = name
+            if let index = topicChats.firstIndex(where: { $0.id == chatId }) { topicChats[index].name = name }
+        }
+        if let workingFolders { settings.workingFolders = workingFolders }
+        demoTopicSettings[chatId] = settings
+        return settings
+    }
+
     var origin: URL? { nil }
 
     /// Asset URLs only, as the instance writes them: `/projects/asset/<name>?path=…`.

@@ -26,8 +26,8 @@ struct TopicChatScreen: View {
     @State private var startFailed = false
     @State private var startFailure: SendFailure = .unknown
     @State private var startingImages: [ComposerImage] = []
-    /// Rename from the header, while its alert is up.
-    @State private var renaming: TopicRenameRequest?
+    /// Settings from the header, while its sheet is up.
+    @State private var settings: TopicSettingsRequest?
     /// Archive or Delete from the header, while it is read and asked.
     @State private var retiring: TopicRetireRequest?
     /// Unarchive from the archived chat's banner, while it is read and asked.
@@ -41,11 +41,10 @@ struct TopicChatScreen: View {
     /// composer, so nothing sent can bring it back unasked.
     private var archived: Bool { workspace.isArchivedTopic(chatId) }
 
-    /// A blank chat, or one whose transcript loaded empty.
-    private var showsStarters: Bool {
-        if archived { return false }
-        if let store { return ConciergeStarters.visible(loaded: store.readOnce, empty: store.rowsEmpty) }
-        return starting == nil
+    /// A chat whose transcript loaded empty shows the blank page too.
+    private var loadedBlank: Bool {
+        guard let store, !archived else { return false }
+        return BlankChatPage.shows(loaded: store.readOnce, empty: store.rowsEmpty)
     }
 
     var body: some View {
@@ -67,9 +66,10 @@ struct TopicChatScreen: View {
                     onMenu()
                 },
                 onAgent: { onAgent(chatId, $0) },
-                onRename: { title in
+                onSettings: {
                     guard let chatId else { return }
-                    renaming = TopicRenameRequest(chatId: chatId, name: title)
+                    composerFocused = false
+                    settings = TopicSettingsRequest(chatId: chatId)
                 },
                 onPin: { pinned in
                     guard let chatId else { return }
@@ -93,7 +93,9 @@ struct TopicChatScreen: View {
         }
         // Reply brings the keyboard up.
         .onChange(of: store?.replies) { composerFocused = true }
-        .topicRename($renaming, workspace: workspace)
+        .sheet(item: $settings) { asked in
+            TopicSettingsSheet(workspace: workspace, chatId: asked.chatId)
+        }
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()
@@ -124,15 +126,11 @@ struct TopicChatScreen: View {
                         .foregroundStyle(Palette.destructive)
                         .transition(.opacity)
                 }
-                if showsStarters {
-                    ConciergeStarters { send(text: $0.text) }
-                }
                 if !archived {
-                    TopicComposer(workspace: workspace, chatId: chatId, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false) { send() }
+                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false) { send() }
                 }
             }
             .shareModeComposer(store?.share)
-            .animation(.easeOut(duration: 0.2), value: showsStarters)
             .animation(.easeOut(duration: 0.2), value: store?.quote)
             .disabled(starting != nil)
             .padding(.horizontal, Metrics.pagePadding)
@@ -145,6 +143,14 @@ struct TopicChatScreen: View {
         .onAppear {
             store?.beginOpen()
             store?.start()
+        }
+        // A new topic chat is for typing: the field takes the keyboard once
+        // the page has slid in.
+        .task(id: chatId == nil) {
+            guard chatId == nil, !archived else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, chatId == nil else { return }
+            composerFocused = true
         }
         // A blank chat that just started its chat keeps this view.
         .onChange(of: chatId) { store?.start() }
@@ -168,7 +174,12 @@ struct TopicChatScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        if let store, store.loaded {
+        if loadedBlank {
+            BlankChatGreeting(headline: BlankChatCopy.topicHeadline, name: workspace.accountLabel)
+                .readableColumn()
+                .contentShape(Rectangle())
+                .onTapGesture { composerFocused = false }
+        } else if let store, store.loaded {
             TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store, visitor: workspace.isVisitor), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
                 SharedConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
             }
@@ -198,10 +209,14 @@ struct TopicChatScreen: View {
             Spinner(size: 22, color: Palette.sub)
             Spacer()
         } else {
-            // A blank topic chat: nothing but the composer.
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { composerFocused = false }
+            // A new topic chat: the blank page, with the working folders its
+            // first message will start it with.
+            BlankChatGreeting(headline: BlankChatCopy.topicHeadline, name: workspace.accountLabel) {
+                NewTopicFolderRow(workspace: workspace)
+            }
+            .readableColumn()
+            .contentShape(Rectangle())
+            .onTapGesture { composerFocused = false }
         }
     }
 
@@ -268,6 +283,9 @@ struct TopicChatScreen: View {
 private struct TopicComposer: View {
     let workspace: Workspace
     let chatId: String?
+    /// The chat's transcript, for Stop while a turn the guardian sees runs;
+    /// nil for a blank chat.
+    let store: TranscriptStore?
     @Binding var draft: String
     @Binding var focused: Bool
     let attachments: ComposerAttachments
@@ -288,7 +306,7 @@ private struct TopicComposer: View {
         let chat = chatId.flatMap(workspace.topics.chat)
         // Only "Message in <name>" is fitted.
         let name = inThread ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, onSend: onSend)
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, onSend: onSend, onStop: { store?.stopTurn() })
     }
 }
 
@@ -302,8 +320,8 @@ private struct TopicChatHeader: View {
     let onMenu: () -> Void
     /// The Agent page for this chat, on a tab or as it was last.
     let onAgent: (AgentTab?) -> Void
-    /// Rename, with the chat's current title.
-    let onRename: (String) -> Void
+    /// Settings: the chat's name and working folders.
+    let onSettings: () -> Void
     /// Pin (true) or unpin (false).
     let onPin: (Bool) -> Void
     /// Archive, with the chat's current title.
@@ -334,8 +352,8 @@ private struct TopicChatHeader: View {
                 let store = workspace.topicStore(id)
                 return store.threadFocus == nil ? nil : { store.closeThread() }
             },
-            // A blank chat has nothing to rename, pin, archive or delete yet.
-            onRename: menu.has(.rename) ? { onRename(title) } : nil,
+            // A blank chat has nothing to set, pin, archive or delete yet.
+            onSettings: menu.has(.settings) ? onSettings : nil,
             pinned: menu.has(.pin) && (chatId.map(workspace.topics.isPinned) ?? false),
             onPin: menu.has(.pin) ? onPin : nil,
             onArchive: menu.has(.archive) ? { onArchive(title) } : nil,
@@ -353,9 +371,9 @@ private struct TopicChatHeader: View {
 
 /// What a topic chat's header "…" offers for the chat itself, besides Share:
 /// a blank chat nothing yet; an archived one, as on the web,
-/// only Unarchive and Delete, since it is renamed and pinned once it is back.
+/// only Unarchive and Delete, since it is set up and pinned once it is back.
 struct TopicHeaderMenu: Equatable {
-    enum Item: Equatable, CaseIterable { case rename, pin, archive, unarchive, delete }
+    enum Item: Equatable, CaseIterable { case settings, pin, archive, unarchive, delete }
 
     let items: [Item]
 
@@ -365,7 +383,7 @@ struct TopicHeaderMenu: Equatable {
         } else if archived {
             items = [.unarchive, .delete]
         } else {
-            items = [.rename, .pin, .archive, .delete]
+            items = [.settings, .pin, .archive, .delete]
         }
     }
 
