@@ -446,9 +446,18 @@ function persist(key: string) {
   );
 }
 
-/** How many times this tab has changed the draft for `key`, to tell whether it changed since. */
-export function chatDraftVersion(key: string): number {
-  return edits.get(key) ?? 0;
+/**
+ * Empties each part of the draft for `key` that still holds what it held in
+ * `seen`, so a part changed since stays.
+ */
+export function clearUnchangedChatDraft(key: string, seen: ChatDraft) {
+  const current = loadChatDraft(key);
+  if (!current) return;
+  const patch: Partial<ChatDraft> = {};
+  for (const field of Object.keys(EMPTY) as (keyof ChatDraft)[]) {
+    if (current[field] === seen[field]) Object.assign(patch, { [field]: EMPTY[field] });
+  }
+  saveChatDraft(key, patch, memoryEpoch);
 }
 
 /** The draft kept for `key`, or null. */

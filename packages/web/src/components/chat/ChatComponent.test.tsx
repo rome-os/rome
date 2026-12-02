@@ -416,6 +416,31 @@ describe("ChatComponent new topic draft hand-off", () => {
     chatStub.enabled = false;
   });
 
+  it("hands its working folders to the chat its first send makes", async () => {
+    saveChatDraft(
+      NEW_TOPIC_DRAFT,
+      { workingFolders: [{ kind: "project", path: "website" }] },
+      currentAuthEpoch(),
+    );
+    const onSessionCreated = rs.fn();
+    const { fetchSpy } = renderChatComponent(
+      { onSessionCreated },
+      { sessions: [], projects: [] },
+      { pathname: "/chat", state: { conciergeTopic: true } },
+    );
+    const original = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST" && String(input) === "/api/concierge/chats")
+        return Response.json({ id: "topic-9", name: "New Chat", main: false, unread: 0 });
+      return original(input, init);
+    }) as typeof fetch);
+    await screen.findByRole("textbox");
+    await userEvent.setup().keyboard("Plan my week{Enter}");
+
+    await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith("topic-9"));
+    expect(loadChatDraft(NEW_TOPIC_DRAFT)).toBeNull();
+  });
+
   it("leaves a newer topic draft alone when the first send's chat is made late", async () => {
     const onSessionCreated = rs.fn();
     const { fetchSpy } = renderChatComponent(

@@ -15,8 +15,7 @@ import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState"
 import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
 import { getSession } from "@/lib/chat-api";
 import {
-  chatDraftVersion,
-  clearChatDraft,
+  clearUnchangedChatDraft,
   currentAuthEpoch,
   loadChatDraft,
   NEW_TOPIC_DRAFT,
@@ -325,7 +324,7 @@ export function ChatComponent({
   const mayBeConcierge = isConcierge || conciergeChats.length === 0;
   const startTopicChat = useCallback(async () => {
     setStartingTopic(true);
-    const version = chatDraftVersion(NEW_TOPIC_DRAFT);
+    const handed = loadChatDraft(NEW_TOPIC_DRAFT);
     try {
       const chat = await startConciergeTopicChat(
         draftFolders.map((folder) =>
@@ -334,9 +333,9 @@ export function ChatComponent({
             : { kind: "device", deviceId: folder.deviceId, path: folder.path },
         ),
       );
-      // The chat holds what the draft held, unless a newer topic draft took
-      // its place while the chat was made.
-      if (chatDraftVersion(NEW_TOPIC_DRAFT) === version) clearChatDraft(NEW_TOPIC_DRAFT);
+      // The chat holds what the draft held. A part changed while the chat was
+      // made, as by a newer topic draft, stays.
+      if (handed) clearUnchangedChatDraft(NEW_TOPIC_DRAFT, handed);
       void refreshTopicChats(queryClient);
       return chat.id;
     } finally {
