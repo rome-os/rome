@@ -224,9 +224,8 @@ export function useReplyDraftState({
     (sent: ReplyTarget | undefined, comments: DraftComment[]) => {
       changes.current += 1;
       if (sent) setTarget((current) => (current === sent ? null : current));
-      changeComments((current) =>
-        current.filter((comment) => !comments.some((gone) => gone.id === comment.id)),
-      );
+      // By the object sent, not its id: a note edited meanwhile was not sent.
+      changeComments((current) => current.filter((comment) => !comments.includes(comment)));
     },
     [setTarget, changeComments],
   );

@@ -65,6 +65,17 @@ describe("the draft's comments", () => {
     expect(result.current.target).toBeNull();
   });
 
+  it("keeps a note edited while the send was uploading", () => {
+    const { result } = renderHook(() => hook("c1"));
+    act(() => result.current.addComment?.({ quotes: [quote], note: "sent" }));
+    const sent = result.current.comments ?? [];
+    act(() => result.current.editComment?.(sent[0].id, "edited"));
+
+    act(() => result.current.clearSent?.(undefined, sent));
+
+    expect(result.current.comments?.map((comment) => comment.note)).toEqual(["edited"]);
+  });
+
   it("keeps a reply picked while the send was uploading", () => {
     const { result } = renderHook(() => hook("c1"));
     const sentReply = { messageId: "a1", author: "agent" as const, preview: "x" };
