@@ -128,9 +128,6 @@ enum Metrics {
     static let groupRadius: CGFloat = 16
     static let bigCardRadius: CGFloat = 18
     static let bubbleMaxWidthRatio: CGFloat = 0.78
-    /// The room a card leaves free on the right, so it stops short of the
-    /// column's edge. An agent's bubble and an agent card take the whole width.
-    static let bubbleInset: CGFloat = 64
     /// The widest a conversation runs, its page padding included. On a phone
     /// the screen is narrower; on an iPad the column stays this wide and
     /// centered, so a line never runs across the whole screen.
@@ -146,15 +143,19 @@ enum Metrics {
 }
 
 extension View {
-    /// The one width rule of a transcript: left aligned, and short of the
-    /// column's right edge by `Metrics.bubbleInset`, so the right edges of
-    /// cards line up. `full` takes the whole width, as an agent's bubble and
-    /// an agent card do. A light card or a bubble hugs its content inside this
-    /// width; an interactive card also asks `fillsBubbleWidth()` and takes all
-    /// of it. A tinted message's tint goes on before the width, so it hugs
-    /// the bubble.
-    func bubbleWidth(full: Bool = false) -> some View {
-        modifier(BubbleWidth(full: full))
+    /// The one width rule of a transcript: left aligned, up to the column's
+    /// right edge, so the right edges of cards and long bubbles line up. A
+    /// light card or a bubble hugs its content inside this width; an
+    /// interactive card also asks `fillsBubbleWidth()` and takes all of it.
+    /// A tinted message's tint goes on before the width, so it hugs the bubble.
+    func bubbleWidth() -> some View {
+        modifier(BubbleWidth())
+    }
+
+    /// Put inside a bubble's padding: text that wraps takes the whole width
+    /// it is offered, and text on one line keeps its own width.
+    func fillsWidthWhenWrapped() -> some View {
+        FillsWidthWhenWrapped { self }
     }
 
     /// Put before a card's background: the card takes the whole width
@@ -171,15 +172,30 @@ extension View {
 }
 
 private struct BubbleWidth: ViewModifier {
-    /// The chat's whole width, as an agent's bubble and an agent card take it.
-    let full: Bool
     @Environment(\.rowTinted) private var tinted
 
     func body(content: Content) -> some View {
         content
             .tinted(tinted)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, full ? 0 : Metrics.bubbleInset)
+    }
+}
+
+/// `fillsWidthWhenWrapped()`. Text breaks between words, so wrapped text is
+/// only as wide as its longest line, which can be well short of the width it
+/// was offered. A wrapped bubble then came out narrower than a bubble whose
+/// text fits on one line.
+private struct FillsWidthWhenWrapped: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let fitted = subview.sizeThatFits(proposal)
+        guard let width = proposal.width, width.isFinite else { return fitted }
+        let wraps = subview.sizeThatFits(.unspecified).width > width
+        return CGSize(width: wraps ? width : fitted.width, height: fitted.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: proposal.height))
     }
 }
 
