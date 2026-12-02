@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.12](https://github.com/rome-os/rome/compare/node-core-v0.1.11...node-core-v0.1.12) (2026-12-02)
+
+
+### Features
+
+* **computer-use:** animate cursor for pointer actions ([#2966](https://github.com/rome-os/rome/issues/2966)) ([20959fc](https://github.com/rome-os/rome/commit/20959fca964982140f7dbda5c13560307380df47))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.12
+
 ## [0.1.11](https://github.com/rome-os/rome/compare/node-core-v0.1.10...node-core-v0.1.11) (2026-12-02)
 
 
