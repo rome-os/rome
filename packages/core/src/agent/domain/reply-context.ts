@@ -47,3 +47,26 @@ export function withReplyContext(
 ): string {
   return [...replyContextSection(line), ...currentMessageSection(prompt, sender)].join("\n");
 }
+
+/** `text` with any tag of the comment blocks in it escaped, so a quote or a
+ *  note cannot close its block and open another. */
+function sealedComment(text: string): string {
+  return text.replace(/<(\/?\s*(?:comments|comment|quote|note|current_message)\b)/gi, "&lt;$1");
+}
+
+/** The `<comments>` block for the comments the sender sent with their message,
+ *  one string per line. Each comment holds its quoted lines, formatted by
+ *  {@link replyContextLine}, and its note. */
+export function commentsSection(comments: { quotes: string[]; note: string }[]): string[] {
+  return [
+    "<comments>",
+    "The sender selected these parts of earlier messages and commented on them. Each comment quotes what was selected, one quote per message, and its note says what they think or ask about it.",
+    ...comments.flatMap((comment) => [
+      "<comment>",
+      ...comment.quotes.map((quote) => `<quote>${sealedComment(quote)}</quote>`),
+      ...(comment.note.trim() ? [`<note>${sealedComment(comment.note.trim())}</note>`] : []),
+      "</comment>",
+    ]),
+    "</comments>",
+  ];
+}

@@ -199,6 +199,48 @@ export interface ReplyToPart {
   text: string;
 }
 
+/** Most comments one message carries, and most quotes one comment carries. */
+export const MAX_COMMENTS = 10;
+export const MAX_COMMENT_QUOTES = 10;
+
+/** One span of one message that a {@link CommentPart} quotes, snapshotted when sent. */
+export type CommentQuote = Omit<ReplyToPart, "type">;
+
+/** The owner's comment on text they selected in the chat, sent with their
+ * message. A selection across several messages quotes each message's part of
+ * it, and the one `note` is about all of them. `note` may be empty. */
+export interface CommentPart {
+  type: "comment";
+  quotes: CommentQuote[];
+  note: string;
+}
+
+/** What a comment asks for when it is sent: the messages and the text
+ * selected in each, with the note. */
+export interface CommentRequest {
+  note: string;
+  quotes: { messageId: string; quote: string }[];
+}
+
+/** The letters and digits of `text`, once Markdown's list markers and link
+ * targets are gone: the reading text a selection of rendered Markdown and
+ * its source have in common. */
+function readingLetters(text: string): string {
+  return text
+    .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
+    .replace(/^\s{0,3}(?:\d{1,9}[.)]\s+)/gm, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "")
+    .toLowerCase();
+}
+
+/** Whether `quote`, text selected in a rendered message, is part of `source`,
+ * the message's Markdown. Formatting, punctuation and spacing are ignored, so
+ * a selection across bold text, links or list items matches. */
+export function quoteIsPartOf(source: string, quote: string): boolean {
+  const letters = readingLetters(quote);
+  return letters.length > 0 && readingLetters(source).includes(letters);
+}
+
 /** Host-written notice of the Concierge chat's subscription quota failover. */
 export interface QuotaSwitchPart {
   type: "quota_switch";
@@ -335,6 +377,7 @@ export type TranscriptPart =
   | TaskChatPart
   | ConnectCardPart
   | ReplyToPart
+  | CommentPart
   | QuotaSwitchPart
   | ProviderFailurePart
   | ProviderOutagePart;
