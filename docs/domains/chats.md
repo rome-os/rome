@@ -70,7 +70,7 @@ What the owner says about text they selected in earlier messages of the chat, se
 - Where only a message's text is read, such as a chat's history or the recent messages a renewed session is handed, a comment reads as one line ahead of the text: `On "<quote>" and "<quote>": <note>`.
 - On the dashboard, a selection that rests on messages of the chat shows **Ask Rome** above it. Pressing it opens a card with the quotes, a note field and Add. Add, or Enter, puts the comment into the composer. A selection across several messages quotes each message's part, and a part that is not its message's text, such as a card, a control or a quote the bubble carries, is left out. A selection of more than 10 messages, or an 11th comment, shows why instead of Add. An agent turn quotes only its answer: its narration, tools and cards are left out. The reply chain layer takes no comments.
 - The composer shows the reply and the comments in one row of chips above the field. The reply's chip reads "Reply:" and the first line of what it quotes. A comment's chip is a speech bubble and its note, or the first line of its first quote when the note is empty. The chips are muted like the composer's folder chips. Each chip's × drops it, and Escape drops the reply alone. Pressing a comment's chip previews its quotes and note, with Edit, Delete and Close; pressing a quote goes to the original message. Editing a note offers Save and Cancel, and Escape cancels it.
-- The composer holds the comments until the message sends. Opening another chat or reloading drops them, as it drops the reply. A send that fails puts them back.
+- The composer holds the comments until the message sends. They are part of the chat's [draft](#draft), like the reply, so opening another chat or reloading keeps them. A send that fails puts them back.
 - The owner's message shows each comment at the top of its bubble, under the reply's quote: the quotes, one muted block per message, and the note after a speech bubble. A message of comments alone shows a bubble without text. The phone shows the message without its comments.
 
 ## Place
@@ -212,7 +212,7 @@ A place a [topic chat](#topic-chat)'s tasks can work in: a project, or a folder 
 
 - A topic chat holds a list of them, in its owner's order. The main chat has none.
 - Its owner edits the list in the topic chat's **Settings** dialog, which its ⋯ menus open: from its row in the [chat list](#chat-list) and from its header. The dialog also renames the chat, and picks folders with the composer's folder picker. Its owner can also ask the Concierge ("add ~/code/rome on my Mac to this topic"), which changes the same list.
-- A new topic chat's blank page, before its first message, greets the guardian as a new chat's does and shows its working folders in a row above the composer, with an Add working folder button that opens the same picker. Each folder shows by its name, a device folder with its device as a tag. Folders picked there start the chat with them when the first message is sent. If one fails its check, no chat starts: the message stays in the composer with the reason. The row hides once the chat has its first message, and shows only when there is a project besides the default one or a device. It is not a step of starting a topic chat: the chat can start with none.
+- A new topic chat's blank page, before its first message, greets the guardian as a new chat's does and shows its working folders in a row above the composer, with an Add working folder button that opens the same picker. Each folder shows by its name, a device folder with its device as a tag. Folders picked there start the chat with them when the first message is sent. They are part of the new topic's [draft](#draft), so they stay while another chat is open. If one fails its check, no chat starts: the message stays in the composer with the reason. The row hides once the chat has its first message, and shows only when there is a project besides the default one or a device. It is not a step of starting a topic chat: the chat can start with none.
 - The composer's folder is not a working folder. It is for the next message only, and the composer marks it "This message only". It wins over the list for that message, and the list never takes it in.
 - Adding a device folder checks it as starting a chat in it does: the device is online, allows remote execution, and lists the folder. A device folder already in the list stays while its device is offline.
 - Each Concierge turn in the topic chat reads the list. When the Concierge starts a task, it picks the folder the task works in: the one its owner picked in the composer, else one the message names, else the list's entry whose name or path the message points at, or the one obviously relevant entry, else none, and the task works in the default project. It never picks a folder outside the list on its own guess.
@@ -333,6 +333,17 @@ One thing a participant said or did in a chat.
 - Acting on a widget that asks something is a message of its own, from whoever did it, in the place the widget is in. It says what they meant, such as answering Q3, approving or picking a place, not how they did it: a button on one platform may be a typed reply on another. Without it, someone reading the chat later could not tell what was chosen.
 - Acting on a widget that only shows something, such as ticking off a meal on today's meals, is not a message. It changes the app the widget belongs to, and the chat shows the change only through the widget.
 - A delegate's reply is recorded as said by the agent on the guardian's behalf, under the guardian's account.
+
+## Draft
+
+What the dashboard's message box holds for one chat before Send: the text, the attachments, the [reply](#chat-thread), the [comments](#comment), the picked skill and folder, and, for a chat not made yet, its picks.
+
+- Each chat keeps one draft. Opening another chat and reloading the page keep it, and the chat shows it again when it opens. Unlike a [message](#message), a draft stays in the browser: Rome's server never sees it, and other devices and browsers do not share it.
+- A chat not made yet keeps a draft too. The New chat page keeps one, with its project or device folder and its agent. A [topic chat](#topic-chat) opened from the Concierge's plus keeps one, with the [working folders](#working-folder) picked on its blank page. The first send makes the chat, and the draft then belongs to that chat.
+- A send that the server accepts removes from the draft what went out. Anything added while it sent stays. A send that fails puts back what it took, except where something newer took its place.
+- Deleting or archiving the chat removes its draft. Logging out removes every draft in every tab.
+- The browser keeps up to 20 attachments, 50 MB in all, across every draft. A draft edited more recently keeps its files first. A file past either limit stays in the draft until the page reloads.
+- Drafts live in the browser's IndexedDB. A browser without it keeps drafts only until the page reloads.
 
 ## Share link
 

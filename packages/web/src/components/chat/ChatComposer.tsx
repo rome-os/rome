@@ -40,7 +40,7 @@ import type {
 } from "@/lib/chat-types";
 import { ErrorEventView } from "./entries/ErrorEventView";
 import { AgentMentionChip } from "./composer/AgentMentionChip";
-import { useChatDraft } from "./composer/use-chat-draft";
+import { useChatDraft, useSaveDraftField } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
 import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
 import { PendingUploadsList } from "./composer/PendingUploadsList";
@@ -80,6 +80,7 @@ import {
   type NewChatDraft,
   saveNewChatDraft,
 } from "@/lib/new-chat-draft-storage";
+import { clearSentChatDraft, NEW_CHAT_DRAFT } from "@/lib/chat-draft-storage";
 import { randomUUID } from "@/lib/random-uuid";
 import { chatSearchShortcutForPlatform } from "@/lib/chat-search-shortcut";
 import type { DraftDeviceFolder } from "@/lib/device-folder";
@@ -268,7 +269,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     return { authEpoch, storedDraft: persistNewChatDraft ? loadNewChatDraft() : null };
   });
   const draft = useChatDraft(chatId, storedDraft?.text);
-  const { text: inputText, setText: setInputText, sendEnded } = draft;
+  const { text: inputText, setText: setInputText, sendEnded, save: saveDraft } = draft;
   const sessionCreatedRef = useRef(false);
   // The send-time clear must not re-save the unchanged context in its effect.
   const skipNextDraftSaveRef = useRef(false);
@@ -283,7 +284,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     remove: removePendingUpload,
     cancel: cancelUpload,
     track: trackUpload,
-  } = usePendingAttachments();
+  } = usePendingAttachments(draft.saved?.uploads ?? storedDraft?.uploads);
 
   // When `pinnedAgentMention` is set, the session is already bound to an
   // agent — the `@` menu and the local draftAgentMention are inert.
@@ -328,8 +329,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   }, [hints]);
 
   const [draftSkill, setDraftSkill] = useState<SkillSelection | null>(
-    () => storedDraft?.skill ?? null,
+    () => draft.saved?.skill ?? storedDraft?.skill ?? null,
   );
+  // An open chat keeps its attachments and skill; a new chat keeps them in its own draft below.
+  useSaveDraftField(saveDraft, "uploads", pendingUploads);
+  useSaveDraftField(saveDraft, "skill", draftSkill);
 
   const { data: settings } = useSettings();
   const signedInProviders = useSignedInProviders();
@@ -403,8 +407,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       agentMention: draftAgentMention,
       skill: draftSkill,
       ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
+      uploads: pendingUploads,
     }),
-    [draftProjectName, draftDeviceFolder, draftAgentMention, draftSkill],
+    [draftProjectName, draftDeviceFolder, draftAgentMention, draftSkill, pendingUploads],
   );
   const { keep: keepChatDraft } = draft;
   const keepDraft = useCallback(
@@ -646,7 +651,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           skillName,
         };
         void invokeOnSend(snapshot)
-          .then(() => removeSentUploads(snapshot.uploads))
+          .then(() => {
+            removeSentUploads(snapshot.uploads);
+            // A new chat's draft no longer follows the tray once the send made the chat.
+            if (persistNewChatDraft)
+              clearSentChatDraft(NEW_CHAT_DRAFT, { uploads: snapshot.uploads });
+          })
           .catch(() => {
             // The imperative submit path leaves its inputs in place, so the
             // parent error banner is sufficient and the turn remains retryable.
@@ -671,6 +681,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       draftAgentMention,
       onSend,
       invokeOnSend,
+      persistNewChatDraft,
     ],
   );
 
@@ -760,12 +771,16 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         // Anything typed during the upload is newer than what was sent, so it
         // survives; only the exact text that went out is cleared.
         setInputText((current) => (current === rawText ? "" : current));
-        sendEnded(rawText, true);
+        sendEnded({ text: rawText, uploads, skill, reply: snapshot.replyTo, comments }, true);
       }
     } catch {
       failedSendRef.current = { inputId, text, uploads, skill, comments: sentComments };
       // Before the returns below: the field may be gone, but the chat keeps it.
-      if (clearsOptimistically) sendEnded(persistNewChatDraft ? rawText : text, false);
+      if (clearsOptimistically)
+        sendEnded(
+          { text: persistNewChatDraft ? rawText : text, skill, reply: snapshot.replyTo, comments },
+          false,
+        );
       // Words dictated while the send was pending are newer than what failed,
       // though they are not in the field's value until listening ends.
       const newer = Boolean(textareaRef.current?.value) || voiceActiveRef.current;
@@ -780,6 +795,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
             agentMention: draftAgentMention,
             skill,
             ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
+            uploads,
           },
           authEpoch,
         );

@@ -10,14 +10,17 @@ import {
 export function ReplyDraftHarness({
   initial,
   comments,
+  chatId = "chat-1",
   children,
 }: {
   initial?: ReplyTarget;
   comments?: Omit<DraftComment, "id">[];
+  /** The chat whose draft keeps the reply. */
+  chatId?: string;
   children: ReactNode;
 }) {
   const draft = useReplyDraftState({
-    chatId: "chat-1",
+    chatId,
     sessionId: "s1",
     jump: () => {},
     focusComposer: () => {},

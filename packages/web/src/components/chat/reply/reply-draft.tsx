@@ -1,4 +1,5 @@
 import type { CommentPart } from "@rome/api-types/chat";
+import { currentAuthEpoch, loadChatDraft, saveChatDraft } from "@/lib/chat-draft-storage";
 import { randomUUID } from "@/lib/random-uuid";
 import {
   createContext,
@@ -124,10 +125,16 @@ export function useReplyDraft(): ReplyDraft | null {
   return useContext(ReplyDraftContext);
 }
 
+/** The reply and the comments kept in `chatId`'s draft. */
+function stored(chatId: string | undefined) {
+  const draft = chatId ? loadChatDraft(chatId) : null;
+  return { chatId, target: draft?.reply ?? null, comments: draft?.comments ?? NO_COMMENTS };
+}
+
 /**
- * The draft state for one composer. The reply and the comments are dropped
- * when `chatId` changes, as they are when the chat closes. Picking a reply
- * focuses the composer through `focusComposer`.
+ * The draft state for one composer. The reply and the comments are part of
+ * `chatId`'s draft, so they are there again when the chat opens again.
+ * Picking a reply focuses the composer through `focusComposer`.
  */
 export function useReplyDraftState({
   chatId,
@@ -145,8 +152,33 @@ export function useReplyDraftState({
   onDismiss?: () => void;
   focusComposer: () => void;
 }): ReplyDraft {
-  const [target, setTarget] = useState<ReplyTarget | null>(null);
-  const [comments, changeComments] = useState<DraftComment[]>(NO_COMMENTS);
+  const [authEpoch] = useState(currentAuthEpoch);
+  // The reply and comments with the chat they belong to, so a new `chatId`
+  // never saves the last chat's as its own.
+  const [held, setHeld] = useState(() => stored(chatId));
+  if (held.chatId !== chatId) setHeld(stored(chatId));
+  const current = held.chatId === chatId ? held : stored(chatId);
+  const { target, comments } = current;
+  const setTarget = useCallback(
+    (next: ReplyTarget | null | ((current: ReplyTarget | null) => ReplyTarget | null)) =>
+      setHeld((held) => ({
+        ...held,
+        target: typeof next === "function" ? next(held.target) : next,
+      })),
+    [],
+  );
+  const changeComments = useCallback(
+    (next: DraftComment[] | ((current: DraftComment[]) => DraftComment[])) =>
+      setHeld((held) => ({
+        ...held,
+        comments: typeof next === "function" ? next(held.comments) : next,
+      })),
+    [],
+  );
+  useEffect(() => {
+    if (held.chatId)
+      saveChatDraft(held.chatId, { reply: held.target, comments: held.comments }, authEpoch);
+  }, [held, authEpoch]);
   const focusRef = useRef(focusComposer);
   focusRef.current = focusComposer;
   // Counts every change to the draft, so a late restore can tell whether the
@@ -156,12 +188,12 @@ export function useReplyDraftState({
   // Which chat the composer is in, counted, and the one the last send cleared.
   const chat = useRef(0);
   const chatAtClear = useRef(0);
-  useEffect(() => {
+  const shownChat = useRef(chatId);
+  if (shownChat.current !== chatId) {
+    shownChat.current = chatId;
     chat.current += 1;
     changes.current += 1;
-    setTarget(null);
-    changeComments(NO_COMMENTS);
-  }, [chatId]);
+  }
 
   const focus = useCallback(() => requestAnimationFrame(() => focusRef.current()), []);
   const set = useCallback(
@@ -170,18 +202,18 @@ export function useReplyDraftState({
       setTarget(next);
       if (!options?.quiet) focus();
     },
-    [focus],
+    [focus, setTarget],
   );
   const dropReply = useCallback(() => {
     changes.current += 1;
     setTarget(null);
-  }, []);
+  }, [setTarget]);
   const clear = useCallback(() => {
     dropReply();
     changeComments(NO_COMMENTS);
     chatAtClear.current = chat.current;
     return changes.current;
-  }, [dropReply]);
+  }, [dropReply, changeComments]);
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
   const dismiss = useCallback(() => {
@@ -202,22 +234,31 @@ export function useReplyDraftState({
       changes.current += 1;
       if (next) setTarget((current) => current ?? next);
     },
-    [],
+    [setTarget, changeComments],
   );
-  const addComment = useCallback((comment: Omit<DraftComment, "id">) => {
-    changes.current += 1;
-    changeComments((current) => [...current, { ...comment, id: randomUUID() }]);
-  }, []);
-  const editComment = useCallback((id: string, note: string) => {
-    changes.current += 1;
-    changeComments((current) =>
-      current.map((comment) => (comment.id === id ? { ...comment, note } : comment)),
-    );
-  }, []);
-  const removeComment = useCallback((id: string) => {
-    changes.current += 1;
-    changeComments((current) => current.filter((comment) => comment.id !== id));
-  }, []);
+  const addComment = useCallback(
+    (comment: Omit<DraftComment, "id">) => {
+      changes.current += 1;
+      changeComments((current) => [...current, { ...comment, id: randomUUID() }]);
+    },
+    [changeComments],
+  );
+  const editComment = useCallback(
+    (id: string, note: string) => {
+      changes.current += 1;
+      changeComments((current) =>
+        current.map((comment) => (comment.id === id ? { ...comment, note } : comment)),
+      );
+    },
+    [changeComments],
+  );
+  const removeComment = useCallback(
+    (id: string) => {
+      changes.current += 1;
+      changeComments((current) => current.filter((comment) => comment.id !== id));
+    },
+    [changeComments],
+  );
 
   return useMemo(
     () => ({

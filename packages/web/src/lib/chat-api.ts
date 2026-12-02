@@ -146,7 +146,10 @@ export async function archiveSession(
     headers: JSON_HEADERS,
     body: JSON.stringify({ archived, ...options }),
   });
-  return jsonOrThrow<ChatSession>(res);
+  const session = await jsonOrThrow<ChatSession>(res);
+  // An archived chat is read-only, so its unsent draft has nowhere to go.
+  if (archived) clearChatDraft(sessionId);
+  return session;
 }
 
 /** Pin or unpin a topic chat, which keeps it at the top of the chat list. */

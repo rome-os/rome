@@ -1063,7 +1063,7 @@ describe("New chat draft", () => {
     expect(loadNewChatDraft()).toEqual(created ? null : draft);
   });
 
-  it("restores storage after an attachment send fails before session creation", async () => {
+  it("restores storage, attachments included, after an attachment send fails before session creation", async () => {
     saveNewChatDraft(draft);
     const composerRef = createRef<ChatComposerHandle>();
     let rejectSend!: (error: Error) => void;
@@ -1083,13 +1083,18 @@ describe("New chat draft", () => {
     expect(input().disabled).toBe(true);
     expect(loadNewChatDraft()).toBeNull();
     await act(async () => rejectSend(new Error("create failed")));
-    await waitFor(() => expect(loadNewChatDraft()).toEqual(draft));
+    await waitFor(() =>
+      expect(loadNewChatDraft()).toEqual({
+        ...draft,
+        uploads: [{ id: expect.any(String), file: expect.any(File) }],
+      }),
+    );
     expect(input().value).toBe(draft.text);
     expect(input().disabled).toBe(false);
     first.unmount();
     renderComposer({ persistNewChatDraft: true });
     expect(input().value).toBe(draft.text);
-    expect(screen.queryByText("notes.txt")).toBeNull();
+    expect(screen.getByText("notes.txt")).toBeTruthy();
   });
 
   it.each([
