@@ -270,6 +270,8 @@ describe("the Concierge agent", () => {
       "cannot be undone or reaches outside Rome (merging, publishing, sending, paying)",
       "a change of scope",
       "ONE `ask_question` card: at most three options a question, your pick in `defaults`",
+      "Deliver the result first: the card ends your turn, so it is the turn's last call.",
+      "pass their pick on with `chat_send`",
     ])
       expect(theirs).toContain(text);
   });
