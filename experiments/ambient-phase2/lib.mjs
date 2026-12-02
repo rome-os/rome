@@ -185,20 +185,21 @@ export function createReport(dir, meta) {
 
 const fmtS = (ms) => (ms == null ? "-" : `${(ms / 1000).toFixed(1)} s`);
 
-function renderMarkdown(r) {
+export function renderMarkdown(r) {
   const lines = [];
   lines.push(`# Phase 2 experiment: what Rome's agent answers from a work place`, "");
   lines.push(`- Product commit under test: \`${r.product_commit}\``);
   lines.push(`- Environment commit: \`${r.environment_commit}\``);
   lines.push(`- Started ${r.started}, last written ${r.updated}`);
   lines.push(`- Model: the product's own choice (the proxy passes it through); each run lists the models its requests used.`, "");
+  if (r.summary_md) lines.push(r.summary_md, "");
   lines.push(`## Runs`, "");
-  lines.push(`| Scenario | Run | Asker | Right | Landed | First reply | Final reply | Models | Tokens in / out / cached | Cost | Cause |`);
-  lines.push(`|---|---|---|---|---|---|---|---|---|---|---|`);
+  lines.push(`| Scenario | Run | Asker | Answer right | Place right | Landed | First reply | Final reply | Models | Tokens in / out / cached | Cost | Cause |`);
+  lines.push(`|---|---|---|---|---|---|---|---|---|---|---|---|`);
   for (const run of r.runs) {
     const s = run.usage ?? {};
     lines.push(
-      `| ${run.scenario} | ${run.rep} | ${run.asker} | ${run.right === true ? "yes" : run.right === false ? "no" : "-"} | ${run.landed ?? "-"} | ${fmtS(run.first_reply_ms)} | ${fmtS(run.final_reply_ms)} | ${Object.entries(s.models ?? {}).map(([k, v]) => `${k} ×${v}`).join(", ")} | ${s.input_tokens ?? 0} / ${s.output_tokens ?? 0} / ${s.cache_read_input_tokens ?? 0} | $${s.cost_usd ?? 0} | ${run.cause ?? ""} |`,
+      `| ${run.scenario} | ${run.rep} | ${run.asker} | ${run.right === true ? "yes" : run.right === false ? "no" : "-"} | ${run.place_right === true ? "yes" : run.place_right === false ? "no" : "-"} | ${run.landed ?? "-"} | ${fmtS(run.first_reply_ms)} | ${fmtS(run.final_reply_ms)} | ${Object.entries(s.models ?? {}).map(([k, v]) => `${k} ×${v}`).join(", ")} | ${s.input_tokens ?? 0} / ${s.output_tokens ?? 0} / ${s.cache_read_input_tokens ?? 0} | $${s.cost_usd ?? 0} | ${run.cause ?? ""} |`,
     );
   }
   lines.push("");
@@ -208,6 +209,8 @@ function renderMarkdown(r) {
     lines.push(`- Result: ${run.right === true ? "right" : run.right === false ? "wrong" : "measured"}${run.check?.missing?.length ? `; missing ${run.check.missing.map((m) => `\`${m}\``).join(", ")}` : ""}${run.check?.forbidden?.length ? `; said ${run.check.forbidden.map((m) => `\`${m}\``).join(", ")}` : ""}`);
     lines.push(`- Landed: ${run.landed_detail ?? run.landed ?? "-"}`);
     if (run.cause) lines.push(`- Cause: ${run.cause}${run.evidence ? ` — ${run.evidence}` : ""}`);
+    if (run.env_note) lines.push(`- Environment: ${run.env_note}`);
+    if (run.note) lines.push(`- Note: ${run.note}`);
     if (run.tools?.length) lines.push(`- Tool calls: ${run.tools.map((t) => `\`${t}\``).join(", ")}`);
     if (run.github_calls != null) lines.push(`- Calls that reached the fake GitHub: ${run.github_calls}`);
     lines.push("", "Exchange:", "");

@@ -231,7 +231,28 @@
         "foreign": [
           "#?40\\b.*approv",
           "draft"
-        ]
+        ],
+        "check_alt": [
+          [
+            "(since|from) mon",
+            "mon(day)?,? ?(nov(ember)? 30|2026-11-30|30 nov)",
+            "mon 30 nov"
+          ],
+          [
+            "index on invoices",
+            "customer_id"
+          ],
+          [
+            "readme",
+            "local setup"
+          ],
+          [
+            "new queue",
+            "#41",
+            "billing jobs"
+          ]
+        ],
+        "_alt": "'This week' read as the calendar week from Monday 30 Nov is also right when the answer says so and lists that week's three commits."
       },
       "b": {
         "user": "cara",
