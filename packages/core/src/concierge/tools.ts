@@ -825,17 +825,18 @@ export async function buildConciergeTools(
         "This chat has no private messages. Say it without the secret, or tell them to ask you for it on the dashboard.",
       );
     }
-    // On a connection the model sees no message ids: a replyTo that names
-    // none of the chat's quotes the turn's message instead of failing, and
-    // none at all in a turn that reports one task replies to where that task
-    // was asked.
+    // On a connection the model sees no message ids, so a replyTo that names
+    // none of the chat's messages, such as an ask's ts without its thread,
+    // fails nothing. In a turn that reports one task, such a replyTo or none
+    // replies to the message the task was asked in, as Rome stored it, so the
+    // result lands in that message's thread. Elsewhere it quotes the turn's
+    // message.
+    const askedAt = onConnection ? await startMessageOf(context.getTurnReportedTask()) : undefined;
     const target = replyTo
       ? onConnection
-        ? ((await webchatRepo.getReplyTarget(chatId, replyTo)) ?? undefined)
+        ? ((await webchatRepo.getReplyTarget(chatId, replyTo)) ?? askedAt)
         : await requireReplyTarget(replyTo)
-      : onConnection
-        ? await startMessageOf(context.getTurnReportedTask())
-        : undefined;
+      : askedAt;
     const parts: Parameters<typeof webchatRepo.addBackendMessage>[2] = [
       { type: "text", content: text, ...(format === "long" ? { format } : {}) },
     ];

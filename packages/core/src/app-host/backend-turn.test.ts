@@ -602,6 +602,22 @@ describe("backend turn delivery", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    it("hands the runner the task a messaging turn reports on, as a webchat turn's", async () => {
+      const agentRunner = answered();
+      const runner = createBackendTurnRunner({
+        agentRunner,
+        channel: () => wechatWith(rs.fn<Send>(async (chatId) => ({ chatId }))),
+        chats,
+        replies: { send: async () => null },
+      });
+
+      await runner
+        .runAndDeliver({ ...params, reportedTask: "task-1" } as typeof params)
+        .catch(() => {});
+
+      expect(agentRunner.calls[0]).toMatchObject({ reportedTask: "task-1" });
+    });
+
     it("runs no turn whose reply no speaker can say, and sends nothing", async () => {
       const send = rs.fn<Send>(async (chatId) => ({ chatId }));
       const agentRunner = answered();
