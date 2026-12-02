@@ -23,11 +23,14 @@ export function UserMessageBubble({
   own,
   className,
   badge,
+  bubbleRef,
 }: {
   msg: ChatMessage;
   text: string;
   own: boolean;
   className?: string;
+  /** The bubble's element, as Ask Rome marks it for quoting. */
+  bubbleRef?: (element: HTMLDivElement | null) => void;
   /** Sits on the bubble's own surface, positioned against it, as a reaction does. Pass it, null included, to keep the bubble its anchor. */
   badge?: ReactNode;
 }) {
@@ -48,6 +51,7 @@ export function UserMessageBubble({
           reached the agent drops to the muted bubble, so its state border and
           icon read. */}
       <ChatBubble
+        ref={bubbleRef}
         tone={undelivered ? "muted" : own ? "sent" : "received"}
         className={cn(
           "transition-colors motion-reduce:transition-none",

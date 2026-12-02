@@ -39,7 +39,7 @@ export function QuotedReply({ part, from }: { part: ReplyToPart; from: string })
   );
   if (!draft?.jump) {
     return (
-      <div data-reply-quote={part.messageId} className={className}>
+      <div data-reply-quote={part.messageId} data-quote-skip className={className}>
         {quoted}
       </div>
     );
@@ -48,6 +48,7 @@ export function QuotedReply({ part, from }: { part: ReplyToPart; from: string })
     <button
       type="button"
       data-reply-quote={part.messageId}
+      data-quote-skip
       aria-label={t("reply.jump")}
       title={part.text}
       className={cn(className, "cursor-pointer hover:text-foreground", FOCUS_RING)}

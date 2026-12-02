@@ -17,7 +17,7 @@ export function CommentQuotes({
 }) {
   const { t } = useTranslation("chat");
   return (
-    <div className={cn("flex min-w-0 flex-col gap-1", className)}>
+    <div data-quote-skip className={cn("flex min-w-0 flex-col gap-1", className)}>
       {quotes.map((quote, index) => (
         <blockquote
           // A comment may quote one message twice, from two of its bubbles.

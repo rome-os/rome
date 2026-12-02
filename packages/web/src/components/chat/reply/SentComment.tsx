@@ -9,7 +9,7 @@ import { CommentQuotes } from "./CommentQuotes";
  */
 export function SentComment({ part }: { part: CommentPart }) {
   return (
-    <div data-comment className="mb-2 flex min-w-0 flex-col gap-1">
+    <div data-comment data-quote-skip className="mb-2 flex min-w-0 flex-col gap-1">
       <CommentQuotes
         quotes={part.quotes.map(({ text, ...quote }) => ({ ...quote, quote: text }))}
         lines={3}
