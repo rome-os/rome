@@ -547,6 +547,17 @@ export function createConversation(deps: ConversationDeps): Conversation {
       lateEcho = null;
       lateAfter = [];
       begun = false;
+      // A goodbye ends the conversation, and goes to no one. Said back to
+      // Rome's own farewell, or that farewell heard coming back, however long,
+      // it means both have said goodbye: Rome finishes, and says nothing more.
+      if (isGoodbye(text)) {
+        if (suspect && isEcho(text, late ? [...late, ...after] : echoAt(begunAt))) {
+          leaveAfterReply();
+        } else {
+          sayGoodbye(text);
+        }
+        return;
+      }
       // Rome's own words coming back are not a turn. A short answer is always
       // the guardian's: "No" or "香蕉" is likely to be part of what Rome just said.
       // Heard after the audio played, only Rome's whole last sentences are its
@@ -557,17 +568,6 @@ export function createConversation(deps: ConversationDeps): Conversation {
         (late ? isLateEcho(text, late, after) : isEcho(text, echoAt(begunAt)));
       if (!text || romes) {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
-        return;
-      }
-      // A goodbye ends the conversation, and goes to no one. Said back to
-      // Rome's own farewell, or that farewell heard coming back, it means both
-      // have said goodbye: Rome finishes, and says nothing more.
-      if (isGoodbye(text)) {
-        if (suspect && isEcho(text, late ? [...late, ...after] : echoAt(begunAt))) {
-          leaveAfterReply();
-        } else {
-          sayGoodbye(text);
-        }
         return;
       }
       drop();

@@ -873,18 +873,26 @@ describe("saying goodbye", () => {
   });
 
   it("ends without a second farewell when said back to Rome's own, or as it comes back", async () => {
-    const t = setup();
-    await answered(t, "我先去忙了", "好的，拜拜。");
-    // Heard while Rome's "拜拜" plays: its own voice, or the guardian's answer.
-    t.conversation.heard("拜拜", "");
-    t.conversation.endpoint();
-    expect(t.sent).toEqual(["我先去忙了"]);
-    expect(t.said.map((s) => s.text)).not.toContain(FAREWELL.zh);
-    // It ends once Rome's own words have played.
-    t.clock.advance(2000 + FAREWELL_TAIL_MS - 1);
-    expect(t.ends()).toBe(0);
-    t.clock.advance(1);
-    expect(t.ends()).toBe(1);
+    for (const [turn, reply, back] of [
+      ["我先去忙了", "好的，拜拜。", "拜拜"],
+      ["我先去忙了", "好的，拜拜。", "好的拜拜"],
+      ["That's all for now", "Okay, bye.", "Okay, bye."],
+    ] as const) {
+      const t = setup();
+      await answered(t, turn, reply);
+      const said = t.said.length;
+      // Heard while Rome's farewell plays: its own voice, or the guardian's answer.
+      t.conversation.heard(back, "");
+      t.conversation.endpoint();
+      expect(t.sent, back).toEqual([turn]);
+      // Rome says nothing more.
+      expect(t.said.length, back).toBe(said);
+      // It ends once Rome's own words have played.
+      t.clock.advance(2000 + FAREWELL_TAIL_MS - 1);
+      expect(t.ends(), back).toBe(0);
+      t.clock.advance(1);
+      expect(t.ends(), back).toBe(1);
+    }
   });
 
   it("is not a turn that answers or asks", () => {
