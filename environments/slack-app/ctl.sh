@@ -25,6 +25,7 @@
 #   environments/slack-app/ctl.sh github-calls [<since seq>]  (what reached the fake GitHub)
 #   environments/slack-app/ctl.sh github-connect rome-a|rome-b  (a GitHub connection to the fake)
 #   environments/slack-app/ctl.sh add-member rome-a|rome-b <Slack user id>  (a member, tied to that Slack account)
+#   environments/slack-app/ctl.sh link-guardian rome-a|rome-b  (the guardian's own Slack account, by an account code)
 #
 # github-seed loads repositories into the fake GitHub (fake-github/server.mjs)
 # and keeps the seed for its restarts; github-calls lists what reached it.
@@ -86,7 +87,7 @@ compose() { docker compose --env-file "$STATE_DIR/compose.env" -f "$ENV_DIR/comp
 action="${1:-}"
 svc="${2:-}"
 case "$action" in
-  stop | start | status | connect | wipe-chat | record | port | token-file | old-connections | old-rows | gateway-probe | as-instance | mailbox | find-secret | github-connect | add-member) case "$svc" in rome-a | rome-b) ;; *)
+  stop | start | status | connect | wipe-chat | record | port | token-file | old-connections | old-rows | gateway-probe | as-instance | mailbox | find-secret | github-connect | add-member | link-guardian) case "$svc" in rome-a | rome-b) ;; *)
     echo "instance must be rome-a or rome-b" >&2
     exit 2
     ;;
@@ -260,6 +261,14 @@ case "$action" in
     done
     compose exec -T -u rome -e HOME=/home/rome "$svc" gh auth status --hostname github.com >/dev/null 2>&1 && gh=true
     node -e 'const w=JSON.parse(process.argv[1]);console.log(JSON.stringify({...w, token_file: process.argv[2]==="true", gh_signed_in: process.argv[3]==="true"}))' "$written" "$token" "$gh"
+    ;;
+  link-guardian)
+    read -r team guardian < <(INDEX="$([ "$svc" = rome-a ] && echo 0 || echo 1)" node -e '
+      const w = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).workspaces[+process.env.INDEX];
+      console.log(w.id, w.members.find((m) => m.is_owner).id);' "$ENV_DIR/config/workspaces.json")
+    port_var="ROME_$(echo "${svc#rome-}" | tr a-z A-Z)_PORT"
+    exec node "$ENV_DIR/tools/link-account.mjs" "http://127.0.0.1:$(sed -n "s/^$port_var=//p" "$STATE_DIR/compose.env")" \
+      "$STATE_DIR/$svc-cookies.json" "http://127.0.0.1:$(sed -n 's/^FAKE_SLACK_PORT=//p' "$STATE_DIR/compose.env")" "$team" "$guardian"
     ;;
   add-member)
     user="${3:-}"
