@@ -103,6 +103,9 @@ createServer(async (req, res) => {
             // tells the Concierge, the main agent and a title request apart.
             system: systemHead(json.system),
             messages: Array.isArray(json.messages) ? json.messages.length : null,
+            // What the request ended with (the user's words or the tool
+            // results), so a reader sees what the agent was answering.
+            last_input: lastInput(json.messages),
           };
         }
         if (!passthrough) {
@@ -187,6 +190,20 @@ createServer(async (req, res) => {
 }).listen(port, () =>
   console.log(JSON.stringify({ msg: "model proxy listening", port, pinned, upstream })),
 );
+
+function lastInput(messages) {
+  const m = Array.isArray(messages) ? messages.at(-1) : null;
+  if (!m) return null;
+  const parts = typeof m.content === "string" ? [m.content] : (m.content ?? []).map((b) => {
+    if (b.type === "text") return b.text;
+    if (b.type === "tool_result") {
+      const c = typeof b.content === "string" ? b.content : (b.content ?? []).map((x) => x.text ?? "").join(" ");
+      return `[tool_result${b.is_error ? " error" : ""}] ${c}`;
+    }
+    return `[${b.type}]`;
+  });
+  return parts.join("\n").slice(-3000);
+}
 
 function systemHead(system) {
   const text = Array.isArray(system)

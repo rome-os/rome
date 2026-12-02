@@ -71,7 +71,13 @@ export function createUsage({ now = Date.now } = {}) {
         tokens() {
           if (!stream) {
             try {
-              return tokensOf(JSON.parse(text).usage);
+              const j = JSON.parse(text);
+              const out = tokensOf(j.usage);
+              const tools = (j.content ?? []).filter((b) => b.type === "tool_use").map((b) => ({ name: b.name, input: JSON.stringify(b.input).slice(0, 2000) }));
+              if (tools.length) out.tool_calls = tools;
+              const said = (j.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n").slice(0, 2000);
+              if (said) out.text = said;
+              return out;
             } catch {
               return {};
             }
@@ -79,6 +85,9 @@ export function createUsage({ now = Date.now } = {}) {
           // message_start carries the input side, message_delta the
           // running totals; a later value of a field replaces the earlier.
           let t = {};
+          // The tool calls and text the answer carried, so a reader sees what
+          // the agent did on each request.
+          const blocks = [];
           for (const line of text.split("\n")) {
             if (!line.startsWith("data:")) continue;
             let data;
@@ -88,8 +97,30 @@ export function createUsage({ now = Date.now } = {}) {
               continue;
             }
             if (data.type === "message_start") t = { ...t, ...tokensOf(data.message?.usage) };
-            if (data.type === "message_delta") t = { ...t, ...tokensOf(data.usage) };
+            if (data.type === "message_delta") {
+              t = { ...t, ...tokensOf(data.usage) };
+              if (data.delta?.stop_reason) t.stop_reason = data.delta.stop_reason;
+            }
+            if (data.type === "content_block_start") {
+              const b = data.content_block ?? {};
+              blocks[data.index] = { type: b.type, name: b.name, text: b.text ?? "", input: "" };
+            }
+            if (data.type === "content_block_delta" && blocks[data.index]) {
+              const d = data.delta ?? {};
+              if (d.type === "text_delta") blocks[data.index].text += d.text;
+              if (d.type === "input_json_delta") blocks[data.index].input += d.partial_json;
+            }
           }
+          const tools = blocks
+            .filter((b) => b && (b.type === "tool_use" || b.type === "server_tool_use"))
+            .map((b) => ({ name: b.name, input: b.input.slice(0, 2000) }));
+          const said = blocks
+            .filter((b) => b?.type === "text")
+            .map((b) => b.text)
+            .join("\n")
+            .slice(0, 2000);
+          if (tools.length) t.tool_calls = tools;
+          if (said) t.text = said;
           return t;
         },
       };
