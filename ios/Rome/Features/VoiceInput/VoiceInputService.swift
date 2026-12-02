@@ -82,8 +82,11 @@ final class VoiceInputService {
     }
 
     #if DEBUG
-    /// Snapshots: Settings as on an instance that offers a voice conversation.
-    func debugOfferConversation(_ offered: Bool = true) { conversationAvailable = offered }
+    /// Snapshots: Settings as on an instance that offers voice input and a voice conversation.
+    func debugOfferVoice(_ offered: Bool = true) {
+        available = offered
+        conversationAvailable = offered
+    }
     #endif
 
     func socketRequest() -> URLRequest? { backend.voiceInputSocket() }

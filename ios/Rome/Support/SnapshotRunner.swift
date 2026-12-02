@@ -366,15 +366,16 @@ enum SnapshotRunner {
                 model.debugCommand = .route([.taskChat(chatId: "chat-notion", title: "同步 Notion 数据库")])
             }
             await capture("11-settings", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([]) }
-            // Where a voice conversation is offered: its voice and speed. Offered
-            // once Settings is open, as opening it asks the demo, which offers none.
+            // Where voice input and a voice conversation are offered: the Voice
+            // group. Offered once Settings is open, as opening it asks the demo,
+            // which offers neither.
             if only.isEmpty || only.contains("11j-settings-conversation-voice") {
                 model.debugCommand = .settings([])
                 try? await Task.sleep(for: .seconds(1.5))
                 await capture("11j-settings-conversation-voice", style: styleName, in: directory, wait: 1.5) {
-                    model.workspace?.voiceInput.debugOfferConversation()
+                    model.workspace?.voiceInput.debugOfferVoice()
                 }
-                model.workspace?.voiceInput.debugOfferConversation(false)
+                model.workspace?.voiceInput.debugOfferVoice(false)
             }
             await capture("11b-settings-shared-links", style: styleName, in: directory, wait: 1.5) {
                 model.debugCommand = .settings([.sharedLinks])

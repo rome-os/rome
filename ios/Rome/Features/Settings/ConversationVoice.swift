@@ -203,71 +203,86 @@ final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate
     }
 }
 
-/// Settings' voice conversation group: the voice, with its sample button,
-/// and the speed. Shown only where a voice conversation is offered.
-struct ConversationVoiceRows: View {
+/// Settings' Voice group, as the web keeps voice input and voice
+/// conversations together: the voice input rows first, then, where a voice
+/// conversation is offered to the guardian, its voice with a sample button,
+/// and its speed.
+struct VoiceSettingsGroup<Input: View>: View {
+    /// The voice conversation's voice and speed show: the guardian's, where offered.
+    let speaks: Bool
+    @ViewBuilder let input: () -> Input
     @State private var model: ConversationVoiceModel
 
-    init(backend: RomeBackend) {
+    init(backend: RomeBackend, speaks: Bool, @ViewBuilder input: @escaping () -> Input) {
+        self.speaks = speaks
+        self.input = input
         _model = State(initialValue: ConversationVoiceModel(backend: backend))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SettingsGroup(header: "Voice conversation") {
-                SettingsRow(systemImage: "waveform", title: "Conversation voice") {
-                    HStack(spacing: 4) {
-                        sampleButton
-                        Menu {
-                            ForEach(VoiceSpeaking.voices, id: \.self) { voice in
-                                Button {
-                                    Task { await model.pick(voice: voice) }
-                                } label: {
-                                    if voice == model.speaking?.voice {
-                                        Label(voice, systemImage: "checkmark")
-                                    } else {
-                                        Text(verbatim: voice)
-                                    }
-                                    Text(verbatim: VoiceSpeaking.describe(voice))
-                                }
-                            }
-                        } label: {
-                            menuLabel(model.speaking?.voice ?? "")
-                        }
-                        .disabled(model.speaking == nil || model.saving)
-                        .accessibilityLabel("Conversation voice")
-                        .accessibilityValue(Text(verbatim: model.speaking?.voice ?? ""))
-                        .accessibilityIdentifier("conversation-voice")
-                    }
-                }
-                SettingsRow(systemImage: "gauge.with.dots.needle.50percent", title: "Conversation speed", last: true) {
-                    Menu {
-                        Picker("Conversation speed", selection: Binding(
-                            get: { model.speaking?.speed ?? 1 },
-                            set: { speed in Task { await model.pick(speed: speed) } }
-                        )) {
-                            ForEach(VoiceSpeaking.speeds, id: \.self) { speed in
-                                Text(verbatim: VoiceSpeaking.speedText(speed)).tag(speed)
-                            }
-                        }
-                    } label: {
-                        menuLabel(model.speaking.map { VoiceSpeaking.speedText($0.speed) } ?? "")
-                    }
-                    .disabled(model.speaking == nil || model.saving)
-                    .accessibilityLabel("Conversation speed")
-                    .accessibilityValue(Text(verbatim: model.speaking.map { VoiceSpeaking.speedText($0.speed) } ?? ""))
-                    .accessibilityIdentifier("conversation-speed")
-                }
+            SettingsGroup(header: "Voice") {
+                input()
+                if speaks { conversationRows }
             }
-            Text(verbatim: model.status)
-                .romeFont(13)
-                .foregroundStyle(model.failed || model.sampleFailed ? Palette.destructive : Palette.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
-                .accessibilityAddTraits(.updatesFrequently)
+            if speaks {
+                Text(verbatim: model.status)
+                    .romeFont(13)
+                    .foregroundStyle(model.failed || model.sampleFailed ? Palette.destructive : Palette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
         }
-        .task { await model.load() }
+        .task(id: speaks) { if speaks { await model.load() } }
         .onDisappear { model.stopSample() }
+    }
+
+    @ViewBuilder
+    private var conversationRows: some View {
+        SettingsRow(systemImage: "waveform", title: "Conversation voice") {
+            HStack(spacing: 4) {
+                sampleButton
+                Menu {
+                    ForEach(VoiceSpeaking.voices, id: \.self) { voice in
+                        Button {
+                            Task { await model.pick(voice: voice) }
+                        } label: {
+                            if voice == model.speaking?.voice {
+                                Label(voice, systemImage: "checkmark")
+                            } else {
+                                Text(verbatim: voice)
+                            }
+                            Text(verbatim: VoiceSpeaking.describe(voice))
+                        }
+                    }
+                } label: {
+                    menuLabel(model.speaking?.voice ?? "")
+                }
+                .disabled(model.speaking == nil || model.saving)
+                .accessibilityLabel("Conversation voice")
+                .accessibilityValue(Text(verbatim: model.speaking?.voice ?? ""))
+                .accessibilityIdentifier("conversation-voice")
+            }
+        }
+        SettingsRow(systemImage: "gauge.with.dots.needle.50percent", title: "Conversation speed", last: true) {
+            Menu {
+                Picker("Conversation speed", selection: Binding(
+                    get: { model.speaking?.speed ?? 1 },
+                    set: { speed in Task { await model.pick(speed: speed) } }
+                )) {
+                    ForEach(VoiceSpeaking.speeds, id: \.self) { speed in
+                        Text(verbatim: VoiceSpeaking.speedText(speed)).tag(speed)
+                    }
+                }
+            } label: {
+                menuLabel(model.speaking.map { VoiceSpeaking.speedText($0.speed) } ?? "")
+            }
+            .disabled(model.speaking == nil || model.saving)
+            .accessibilityLabel("Conversation speed")
+            .accessibilityValue(Text(verbatim: model.speaking.map { VoiceSpeaking.speedText($0.speed) } ?? ""))
+            .accessibilityIdentifier("conversation-speed")
+        }
     }
 
     /// Play, a spinner while the sample comes, then Stop while it plays.

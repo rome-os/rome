@@ -208,13 +208,33 @@ struct SettingsScreen: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                // How Rome speaks in a voice conversation, where one is offered:
-                // one setting for the whole Rome, so the guardian's alone.
-                if !workspace.isVisitor, workspace.voiceInput.conversationAvailable {
-                    ConversationVoiceRows(backend: workspace.backend)
-                        .padding(.horizontal, 16)
+                // Voice: the microphone voice input records from, and how Rome
+                // speaks in a voice conversation. That is one setting for the
+                // whole Rome, so the guardian's alone.
+                let speaks = !workspace.isVisitor && workspace.voiceInput.conversationAvailable
+                if workspace.voiceInput.available || speaks {
+                    VoiceSettingsGroup(backend: workspace.backend, speaks: speaks) {
+                        if workspace.voiceInput.available {
+                            // Only while Rome Cloud cannot serve voice input: why.
+                            if let problem = workspace.voiceInput.info?.problemText {
+                                SettingsRow(systemImage: "mic", title: "Voice input") {
+                                    Text(verbatim: problem)
+                                        .romeFont(15)
+                                        .foregroundStyle(Palette.sub)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Voice input")
+                                .accessibilityValue(Text(verbatim: problem))
+                                .accessibilityIdentifier("voice-input-place")
+                            }
+                            MicrophoneRow(last: !speaks)
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
-                // About: links, feedback, voice input and the version. Version
+                // About: links, feedback and the version. Version
                 // is always there, so the group never ends up empty.
                 SettingsGroup {
                     // Every link of the signed-in person, from all their
@@ -247,23 +267,6 @@ struct SettingsScreen: View {
                             }
                         }
                         .buttonStyle(RowPressStyle())
-                    }
-                    if workspace.voiceInput.available {
-                        // Only while Rome Cloud cannot serve voice input: why.
-                        if let problem = workspace.voiceInput.info?.problemText {
-                            SettingsRow(systemImage: "mic", title: "Voice input") {
-                                Text(verbatim: problem)
-                                    .romeFont(15)
-                                    .foregroundStyle(Palette.sub)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Voice input")
-                            .accessibilityValue(Text(verbatim: problem))
-                            .accessibilityIdentifier("voice-input-place")
-                        }
-                        MicrophoneRow()
                     }
                     SettingsRow(systemImage: "info.circle", title: "Version", last: true) {
                         Text(appVersion)
