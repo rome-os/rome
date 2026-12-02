@@ -85,7 +85,7 @@ describe("barge-in", () => {
   });
 
   it("tells Rome's own words from the guardian's", () => {
-    const said = "好的，我看了一下。CI 已经过了！";
+    const said = ["好的，我看了一下。", "CI 已经过了！"];
     expect(isEcho("CI已经过了", said)).toBe(true);
     expect(isEcho("停一下", said)).toBe(false);
     expect(isEcho("", said)).toBe(false);

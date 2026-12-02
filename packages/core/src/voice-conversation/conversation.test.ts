@@ -369,6 +369,22 @@ describe("voice conversation", () => {
     expect(t.sent).toEqual(["查一下天气", "我查一下明天"]);
   });
 
+  it("drops the echo of Rome's line when recognition adds a particle to it", async () => {
+    const t = setup();
+    t.conversation.heard("对话了吗", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "我查一下。\n" });
+    await settled();
+    t.speak(0, 800);
+    t.clock.advance(300);
+    t.conversation.heard("我查一下啊。", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["对话了吗"]);
+    expect(t.signals[0]?.aborted).toBe(false);
+  });
+
   it("drops an English short first line heard late, but sends part of a sentence as an answer", async () => {
     const t = setup();
     t.conversation.heard("check the build", "");
