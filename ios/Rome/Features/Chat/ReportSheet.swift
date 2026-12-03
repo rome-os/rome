@@ -13,21 +13,21 @@ struct ReportTarget: Identifiable, Equatable {
     /// The server caps feedback at 4,000 characters (`FEEDBACK_BODY_MAX`),
     /// counted as JavaScript counts them: UTF-16 units.
     static let bodyLimit = 4_000
-    /// The note and ids get a quarter of it at most; the reply keeps the rest.
+    /// The note gets a quarter of it at most; the reply keeps the rest.
     static let noteLimit = 1_000
 
     /// The feedback's text: what it is, the note, the ids, then the reply,
     /// cut at a character boundary to fit.
     func body(note: String) -> String {
-        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let head = Self.fit([
+        let note = Self.fit(note.trimmingCharacters(in: .whitespacesAndNewlines), units: Self.noteLimit)
+        let head = [
             "Reported reply (iOS)",
             "Reason: \(note.isEmpty ? "none given" : note)",
             "Chat: \(chatId)",
             "Message: \(messageId)",
             "",
             "",
-        ].joined(separator: "\n"), units: Self.noteLimit)
+        ].joined(separator: "\n")
         let room = Self.bodyLimit - head.utf16.count
         guard text.utf16.count > room else { return head + text }
         return head + Self.fit(text, units: room - 1) + "…"

@@ -47,19 +47,21 @@ import Testing
         #expect(AIDataSharing.of(nil, voice: nil).voiceLine.contains("its speech provider"))
     }
 
-    @Test func consentIsKeptPerInstance() throws {
+    @Test func consentIsKeptUntilSignOut() throws {
         let defaults = try #require(UserDefaults(suiteName: "AIDataSharingTests-\(UUID().uuidString)"))
         let consent = AIConsent(defaults: defaults)
         consent.debugAsk = false
-        #expect(consent.asks(instance: "a", isDemo: false))
-        consent.give(for: "a")
-        #expect(!consent.asks(instance: "a", isDemo: false))
-        #expect(consent.asks(instance: "b", isDemo: false), "another instance runs its own model")
-        // Kept across launches.
-        #expect(AIConsent(defaults: defaults).given(for: "a"))
-        // Demo data sends nothing, and with no instance there is none to ask for.
-        #expect(!consent.asks(instance: "b", isDemo: true))
-        #expect(!consent.asks(instance: nil, isDemo: false))
+        #expect(consent.asks(isDemo: false))
+        // Demo data sends nothing.
+        #expect(!consent.asks(isDemo: true))
+        consent.give()
+        #expect(!consent.asks(isDemo: false))
+        // Kept across launches, for every instance of the account.
+        #expect(AIConsent(defaults: defaults).given)
+        // Sign-out: the next account agrees again.
+        consent.forget()
+        #expect(consent.asks(isDemo: false))
+        #expect(!AIConsent(defaults: defaults).given)
     }
 }
 
@@ -88,5 +90,6 @@ import Testing
         // A note too long on its own still fits.
         let note = ReportTarget(chatId: "c", messageId: "m", text: "hi").body(note: String(repeating: "🙂", count: 3_000))
         #expect(note.utf16.count <= ReportTarget.bodyLimit)
+        #expect(note.contains("\nMessage: m\n\nhi"), "a long note never pushes out the ids")
     }
 }

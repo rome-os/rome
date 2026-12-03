@@ -127,8 +127,8 @@ struct RootView: View {
             // never shows Chat through while it fades in.
             if model.update.blocking {
                 Color.clear
-            } else if model.phase == .ready, let workspace = model.workspace, consent.asks(instance: model.currentInstanceID, isDemo: Self.isDemo(workspace)) {
-                // Before Chat, once per instance. Health, Calendar and the
+            } else if model.phase == .ready, let workspace = model.workspace, consent.asks(isDemo: Self.isDemo(workspace)) {
+                // Before Chat, once per account. Health, Calendar and the
                 // device's live answers wait for Agree too (`AppModel`).
                 AIConsentScreen(workspace: workspace) {
                     model.aiConsentGiven()
@@ -169,7 +169,7 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.3), value: model.update.blocking)
         .animation(.easeInOut(duration: 0.35), value: model.phase == .ready)
-        .animation(.easeInOut(duration: 0.35), value: consent.instances)
+        .animation(.easeInOut(duration: 0.35), value: consent.given)
         .tint(Palette.primary)
         .environment(\.today, today)
         // Also sent when the app comes back after the day turned.

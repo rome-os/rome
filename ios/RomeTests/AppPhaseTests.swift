@@ -26,24 +26,18 @@ import Testing
         #expect(model.node.isSignedIn)
     }
 
-    /// A cold launch comes to the front before an instance is chosen: the
-    /// device stays held until the open instance, and every other one the
-    /// guardian owns, has AI data consent. The connection answers them all.
-    @Test func theDeviceIsHeldUntilEveryOwnedInstanceHasConsent() async {
+    /// The device answers no live reads until the account agrees to the AI
+    /// data consent, from launch on, and again after sign-out.
+    @Test func theDeviceIsHeldUntilTheAccountHasConsent() async {
+        AIConsent.shared.forget()
         let model = AppModel()
         #expect(model.node.held)
         model.appDidBecomeActive()
         #expect(model.node.held, "coming to the front does not release it")
-        model.openDemo()
-        // demo-1 is open; demo-3 is owned too; demo-2 and demo-4 are visits.
-        #expect(model.currentInstanceID == "demo-1")
-        let others = AIConsent.shared.given(for: "demo-3")
         model.aiConsentGiven()
-        #expect(AIConsent.shared.given(for: "demo-1"))
-        #expect(model.node.held == !others, "another owned instance without consent keeps it held")
-        AIConsent.shared.give(for: "demo-3")
-        model.aiConsentGiven()
+        #expect(AIConsent.shared.given)
         #expect(!model.node.held)
+        AIConsent.shared.forget()
     }
 
     @Test func leavingTheSignedInPhasesClosesTheGame() {

@@ -69,19 +69,19 @@ struct AIDataSharing: Equatable {
     }
 }
 
-/// Whether the guardian agreed to send their data to the AI companies, per
-/// instance: each instance runs its own AI model. Kept on the phone, so a
-/// sign-out keeps it and a reinstall asks again.
+/// Whether the guardian agreed to send their data to the AI companies: once
+/// for the signed-in account, whichever instance it opens. Kept on the
+/// phone until sign-out, so the next account to sign in is asked again.
 @MainActor
 @Observable
 final class AIConsent {
     static let shared = AIConsent()
 
     /// Bumped when what the page says changes enough to ask again.
-    static let key = "aiDataConsent.v1"
+    static let key = "aiDataConsent.v2"
 
     @ObservationIgnored private let defaults: UserDefaults
-    private(set) var instances: Set<String>
+    private(set) var given: Bool
     #if DEBUG
     /// Snapshot runs and UI tests: the page shows over the demo too.
     var debugAsk = ProcessInfo.processInfo.environment["ROME_AI_CONSENT"] == "ask"
@@ -89,30 +89,33 @@ final class AIConsent {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        instances = Set(defaults.stringArray(forKey: Self.key) ?? [])
+        given = defaults.bool(forKey: Self.key)
         #if DEBUG
         // Runs against a local Rome (UI tests, `ROME_LOCAL_*`) start agreed,
         // unless they ask to see the page.
         let environment = ProcessInfo.processInfo.environment
-        if environment["ROME_LOCAL_ORIGIN"] != nil, environment["ROME_AI_CONSENT"] != "ask" { instances.insert("local") }
+        if environment["ROME_LOCAL_ORIGIN"] != nil, environment["ROME_AI_CONSENT"] != "ask" { given = true }
         #endif
     }
 
-    func given(for instance: String) -> Bool { instances.contains(instance) }
+    func give() {
+        given = true
+        defaults.set(true, forKey: Self.key)
+    }
 
-    func give(for instance: String) {
-        instances.insert(instance)
-        defaults.set(instances.sorted(), forKey: Self.key)
+    /// Sign-out: another person may sign in next.
+    func forget() {
+        given = false
+        defaults.removeObject(forKey: Self.key)
     }
 
     /// The page shows before Chat until the guardian agrees. The demo data
     /// sends nothing anywhere, so it opens straight to Chat.
-    func asks(instance: String?, isDemo: Bool) -> Bool {
+    func asks(isDemo: Bool) -> Bool {
         #if DEBUG
         if debugAsk { return true }
         #endif
-        guard !isDemo, let instance else { return false }
-        return !given(for: instance)
+        return !isDemo && !given
     }
 }
 
@@ -183,7 +186,7 @@ private struct AIDataSharingBody: View {
     }
 }
 
-/// Shown once per instance after sign-in, before Chat: Chat sends
+/// Shown once after sign-in, before Chat: Chat sends
 /// messages to the AI model, so nothing goes until the guardian agrees.
 /// The only other way on is to sign out.
 struct AIConsentScreen: View {
