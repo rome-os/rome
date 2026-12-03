@@ -90,6 +90,12 @@ final class AIConsent {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         instances = Set(defaults.stringArray(forKey: Self.key) ?? [])
+        #if DEBUG
+        // Runs against a local Rome (UI tests, `ROME_LOCAL_*`) start agreed,
+        // unless they ask to see the page.
+        let environment = ProcessInfo.processInfo.environment
+        if environment["ROME_LOCAL_ORIGIN"] != nil, environment["ROME_AI_CONSENT"] != "ask" { instances.insert("local") }
+        #endif
     }
 
     func given(for instance: String) -> Bool { instances.contains(instance) }

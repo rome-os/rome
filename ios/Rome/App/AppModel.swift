@@ -831,7 +831,7 @@ final class AppModel {
             let open = currentInstanceID.flatMap { id in (instances.first { $0.id == id } ?? Self.rememberedInstance().flatMap { $0.id == id ? $0 : nil }).map(Self.healthInstance) }
             health.select(open)
             calendarSync.select(open)
-            node.setHeld(currentInstanceID.map { !AIConsent.shared.given(for: $0) } ?? false)
+            node.setHeld(currentInstanceID.map { !AIConsent.shared.given(for: $0) } ?? true)
         }
     }
     private(set) var signInError: String?
@@ -948,6 +948,9 @@ final class AppModel {
             DeviceCapability(live: NodeFlag(), device: device),
         ]), device: device)
         connections = DeviceConnections(node: node)
+        // Held until an instance the guardian agreed for is open: a cold
+        // launch comes to the front before the instance is chosen.
+        node.setHeld(true)
         target.model = self
         node.onCredentialRejected = { [weak self] in self?.nodeCredentialRejected() }
         // A live Health answer leaves the app in front: the sync catches up,

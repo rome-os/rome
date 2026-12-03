@@ -26,6 +26,23 @@ import Testing
         #expect(model.node.isSignedIn)
     }
 
+    /// A cold launch comes to the front before an instance is chosen: the
+    /// device stays held until the open instance has AI data consent, so it
+    /// answers no live reads before Agree.
+    @Test func theDeviceIsHeldUntilTheOpenInstanceHasConsent() async {
+        let model = AppModel()
+        #expect(model.node.held)
+        model.appDidBecomeActive()
+        #expect(model.node.held, "coming to the front does not release it")
+        model.openDemo()
+        let instance = DemoBackend.instances[0].id
+        #expect(model.currentInstanceID == instance)
+        #expect(model.node.held == !AIConsent.shared.given(for: instance))
+        model.aiConsentGiven()
+        #expect(!model.node.held)
+        #expect(AIConsent.shared.given(for: instance))
+    }
+
     @Test func leavingTheSignedInPhasesClosesTheGame() {
         let model = AppModel()
         model.stackGame = StackGameLaunch(fromUpdate: true)

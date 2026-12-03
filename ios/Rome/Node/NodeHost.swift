@@ -112,7 +112,7 @@ final class NodeHost {
     private(set) var recent: [NodeAuditEntry] = []
 
     @ObservationIgnored private let credentials: NodeCredentials
-    @ObservationIgnored private var held = false
+    @ObservationIgnored private(set) var held = false
     @ObservationIgnored private let pingInterval: TimeInterval
     @ObservationIgnored private let pingTimeout: TimeInterval
     @ObservationIgnored private let executor: NodeExecutor
