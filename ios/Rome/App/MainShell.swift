@@ -258,6 +258,7 @@ struct MainShell: View {
                 .environment(\.openUsage, actions.openUsage)
                 .environment(\.connectDevice, model.deviceConnectAction)
                 .environment(\.openTaskChat, actions.openTaskChat)
+                .environment(\.returnToVoiceConversation, actions.returnToVoiceConversation)
                 .environment(\.agentZoom, agentZoom)
                 .environment(\.visibleChat, visibleChat)
                 .instancePageSheet(workspace: workspace, url: $page)
@@ -491,6 +492,11 @@ struct MainShell: View {
             agentPage = AgentRoute(tasksChatId: conciergeChatID, chatKey: conciergeChatID)
         }
         actions.openTaskChat.run = { path.append(.taskChat(chatId: $0.chatId, title: $0.title)) }
+        // A page's voice conversation line: that chat in front, as from the drawer.
+        actions.returnToVoiceConversation.run = { chat in
+            show(chat == workspace.concierge.sessionId ? .chat : .topic(chat))
+            closeDrawer()
+        }
         actions.openUsage.run = { _ in
             settingsPath = []
             showSettings = true

@@ -199,6 +199,10 @@ final class Workspace {
     let transcripts: TranscriptCache
     /// Voice input in this instance's message fields.
     let voiceInput: VoiceInputService
+    /// The one voice conversation, held here rather than by a message field,
+    /// so it goes on while the guardian opens another chat, Settings or the
+    /// drawer. It ends with the instance (`stop`).
+    let voiceConversation: VoiceConversationController
     /// The guardian's AI accounts and default model.
     let aiModel: AIModelStore
 
@@ -210,6 +214,7 @@ final class Workspace {
         // Kept on this phone only while the connection's account is signed in.
         self.drafts = drafts ?? DraftStore(instance: host, account: backend.account)
         voiceInput = VoiceInputService(backend: backend, instance: self.drafts.instance)
+        voiceConversation = VoiceConversationController()
         aiModel = AIModelStore(backend: backend)
         // Beside the drafts: a test's drafts in a temporary folder bring their transcripts along.
         transcripts = TranscriptCache(root: self.drafts.root.deletingLastPathComponent().appending(path: "Transcripts", directoryHint: .isDirectory), instance: self.drafts.instance, account: backend.account)
@@ -277,14 +282,16 @@ final class Workspace {
     /// transcripts, oldest first, except one that would lose something
     /// (`TranscriptStore.mayBeDropped`).
     func trimStores() {
-        Self.trim(&topicStores, recent: &recentTopics)
-        Self.trim(&taskStores, recent: &recentTasks)
+        // The chat a voice conversation talks in keeps showing its words.
+        let talking = voiceConversation.active ? voiceConversation.chatId : nil
+        Self.trim(&topicStores, recent: &recentTopics, keeping: talking)
+        Self.trim(&taskStores, recent: &recentTasks, keeping: talking)
     }
 
-    private static func trim(_ stores: inout [String: TranscriptStore], recent: inout [String]) {
+    private static func trim(_ stores: inout [String: TranscriptStore], recent: inout [String], keeping: String?) {
         var excess = stores.count - keptStores
         for chatId in recent where excess > 0 {
-            guard let store = stores[chatId], store.mayBeDropped else { continue }
+            guard chatId != keeping, let store = stores[chatId], store.mayBeDropped else { continue }
             stores[chatId] = nil
             store.close()
             excess -= 1
@@ -510,6 +517,8 @@ final class Workspace {
     }
 
     private func dropTopic(_ chatId: String) {
+        // A voice conversation in an archived or deleted chat has nowhere to send its turns.
+        if voiceConversation.active, voiceConversation.chatId == chatId { voiceConversation.end() }
         topics.remove(chatId)
         archivedTopics.remove(chatId)
         topicStores.removeValue(forKey: chatId)?.close()
@@ -720,6 +729,7 @@ final class Workspace {
     }
 
     func stop() {
+        voiceConversation.end()
         if let nameWatch { backend.events.unsubscribe(nameWatch) }
         nameWatch = nil
         taskChats.stop()

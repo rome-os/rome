@@ -7871,6 +7871,26 @@
         }
       }
     },
+    "Voice conversation in progress" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音对话进行中"
+          }
+        }
+      }
+    },
+    "Back to the voice conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到语音对话"
+          }
+        }
+      }
+    },
     "Voice conversation is not available right now" : {
       "localizations" : {
         "zh-Hans" : {
