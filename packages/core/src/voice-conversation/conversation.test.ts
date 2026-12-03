@@ -1200,6 +1200,24 @@ describe("words said over the reply, with a judge", () => {
     expect(t.sent).toEqual(["讲个故事"]);
   });
 
+  it("tells the judge only the sentences that have begun to play, though speech runs ahead", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    t.conversation.heard("讲个故事", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "从前有座山。山里有座庙。要再讲一个吗？" });
+    await settled();
+    for (let i = 0; i < 3; i++) t.speak(i, 3000);
+    t.conversation.heard("", "嗯");
+    expect(j.asked[0]?.saying).toEqual(["从前有座山。"]);
+    j.answer(0, "backchannel");
+    await settled();
+    t.clock.advance(3500);
+    t.conversation.heard("", "嗯，好");
+    expect(j.asked[1]?.saying).toEqual(["从前有座山。", "山里有座庙。"]);
+  });
+
   it("asks nothing of words said once Rome has finished speaking", async () => {
     const j = standInJudge();
     const t = setup({ judge: j.judge });

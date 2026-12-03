@@ -220,8 +220,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let stopTurnWait: (() => void) | null = null;
   // What the guardian said listening along, sent with their next turn.
   const held: string[] = [];
-  // Rome's last sentences that sounded, for the judge, however long ago.
-  let lastSaid: string[] = [];
+  // Rome's sentences sent to play, with when each starts to play, for the judge.
+  let lastSaid: { text: string; startsAt: number }[] = [];
   // A turn ended over the reply, while its verdict is awaited.
   let deciding: { text: string; cancel: () => void } | null = null;
 
@@ -333,7 +333,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
       const from = begun ? begunAt : now();
       spoken = spoken.filter((s) => from < (s.until ?? echoUntil));
       spoken.push({ text: head.text, until: null });
-      lastSaid = [...lastSaid, head.text].slice(-3);
+      // Speech runs ahead of playback: the judge hears of a sentence once it plays.
+      const startsAt = Math.max(playsUntil, toneUntil, now());
+      lastSaid = [...lastSaid, { text: head.text, startsAt }].slice(-50);
     }
     if (begun && lateEcho && lateAfter.at(-1) !== head) lateAfter.push(head);
     play(pcm);
@@ -535,8 +537,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
   const backOf = () =>
     lateEcho ? [...lateEcho, ...lateAfter.map((q) => q.text)] : echoAt(begunAt);
 
-  // What Rome says or last said, for the judge.
-  const saying = () => [...lastSaid];
+  // Rome's last sentences the guardian has heard begin, however long ago, for the judge.
+  const saying = () =>
+    lastSaid
+      .filter((s) => s.startsAt <= now())
+      .slice(-3)
+      .map((s) => s.text);
 
   // The guardian speaks over the reply: Rome stops it.
   const interrupt = () => {
