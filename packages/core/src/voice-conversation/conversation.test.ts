@@ -1218,7 +1218,7 @@ describe("words said over the reply, with a judge", () => {
     expect(j.asked[1]?.saying).toEqual(["从前有座山。", "山里有座庙。"]);
   });
 
-  it("forgets the sentences a stopped reply never played", async () => {
+  it("forgets the sentences a stopped reply never played, and what came before the guardian's turn", async () => {
     const j = standInJudge();
     const t = setup({ judge: j.judge });
     t.conversation.heard("讲个故事", "");
@@ -1241,7 +1241,20 @@ describe("words said over the reply, with a judge", () => {
     t.speak(2, 3000);
     t.clock.advance(2500);
     t.conversation.heard("", "嗯");
-    expect(j.asked.at(-1)?.saying).toEqual(["从前有座山。", "好的。"]);
+    // Nor what Rome said before the guardian's turn, such as a question it answered.
+    expect(j.asked.at(-1)?.saying).toEqual(["好的。"]);
+  });
+
+  it("does not ask about Rome's own words when recognition turns the words into them", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("", "从前有座小");
+    // While the question is out, recognition settles the words as Rome's own sentence.
+    t.conversation.heard("", "从前有座山");
+    j.answer(0, "unsure");
+    await settled();
+    expect(j.asked.map((a) => a.heard)).toEqual(["从前有座小"]);
   });
 
   it("asks nothing of words said once Rome has finished speaking", async () => {

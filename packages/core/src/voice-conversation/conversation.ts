@@ -595,7 +595,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
         }
         if (is === "backchannel") endTurnWait();
         const latest = `${settled}${pending}`;
-        if (!sameWords(latest, words) && audible()) ask(latest);
+        if (!sameWords(latest, words) && audible() && !isEcho(latest, backOf())) ask(latest);
       },
       (err: unknown) => {
         if (no !== turnNo || closed) return;
@@ -660,6 +660,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
       .trim();
     if (!text) return;
     drop();
+    // The guardian has had their say: what Rome said before, such as a
+    // question they answered, is not what their next words react to.
+    lastSaid = [];
     replies++;
     const to = replyIn(languageOf(text));
     reply = to;
