@@ -46,7 +46,7 @@ struct VoiceConversationMuteButton: View {
     }
 }
 
-/// Ends the voice conversation: a filled ×, in Send's place; beside Mute,
+/// Ends the voice conversation: a filled ×, in Send's place; before Mute,
 /// as Mute is drawn (`prominent` false), while Send holds that place.
 struct VoiceConversationEndButton: View {
     var prominent = true
@@ -67,8 +67,8 @@ struct VoiceConversationEndButton: View {
     }
 }
 
-/// Below the header of another page while a voice conversation runs: it
-/// goes on there. A tap on the line returns to its chat; the × ends it, the
+/// On another page while a voice conversation runs, in that page's banner
+/// column (`VoiceConversationReturnSlot`): it goes on there. A tap on the line returns to its chat; the × ends it, the
 /// only End outside that chat (another chat's field stays a plain one).
 struct VoiceConversationReturnBanner: View {
     /// Read here, so a mute redraws the line, not the page under it.
@@ -117,6 +117,38 @@ struct VoiceConversationReturnBanner: View {
         .background(Palette.elevated.opacity(0.9), in: Capsule())
         .background(.ultraThinMaterial, in: Capsule())
     }
+}
+
+/// A page's place for `VoiceConversationReturnBanner`, in the column where
+/// that page shows its own banners, so it covers neither the header nor what
+/// sits under it. It shows while a voice conversation talks in a chat other
+/// than the page's own (`chat`; nil for a page with none, such as Apps).
+struct VoiceConversationReturnSlot: View {
+    let workspace: Workspace
+    let chat: String?
+    /// Room below the line, on a page whose next row sits right under it.
+    var gap: CGFloat = 0
+    @Environment(\.returnToVoiceConversation) private var returnToChat
+
+    /// Whether a page whose chat is `chat` shows the line.
+    static func shows(running: Bool, in talking: String?, page chat: String?) -> Bool {
+        guard running, let talking else { return false }
+        return talking != chat
+    }
+
+    var body: some View {
+        let call = workspace.voiceConversation
+        if Self.shows(running: call.active, in: call.chatId, page: chat), let talking = call.chatId {
+            VoiceConversationReturnBanner(call: call) { returnToChat?.run(talking) }
+                .padding(.bottom, gap)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Shows the chat a voice conversation talks in; the shell sets it.
+    @Entry var returnToVoiceConversation: ShellAction<String, Void>? = nil
 }
 
 /// Why the last voice conversation ended on its own, above the field. A

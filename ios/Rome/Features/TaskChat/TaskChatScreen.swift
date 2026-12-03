@@ -40,8 +40,11 @@ struct TaskChatScreen: View {
         .task(id: "\(chatId)|\(visibleChat == chatId)") { if visibleChat == chatId { await store.readChatSession() } }
         .floatingTopBar { header }
         .overlay(alignment: .top) {
-            TranscriptBanners(store: store)
-                .padding(.top, 62)
+            VStack(spacing: 8) {
+                VoiceConversationReturnSlot(workspace: workspace, chat: chatId)
+                TranscriptBanners(store: store)
+            }
+            .padding(.top, 62)
         }
         .background(Palette.bg.ignoresSafeArea())
         .composerDraft(workspace.drafts, chat: chatId, text: $draft, attachments: attachments, transcript: store)

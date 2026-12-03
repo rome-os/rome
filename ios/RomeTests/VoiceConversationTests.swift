@@ -127,7 +127,7 @@ import Testing
     }
 
     /// In this chat's voice conversation the place holds its end, and Send
-    /// while typed words wait (End moves beside Mute then); Rome is stopped
+    /// while typed words wait (End moves before Mute then); Rome is stopped
     /// by talking over it, so Stop never shows.
     @Test func duringAConversationSendsPlaceHoldsEndOrSend() {
         #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false, inConversation: true) == .end)
@@ -156,18 +156,17 @@ import Testing
         #expect(!Composer.offersConversation(field: .chat, chat: "concierge", available: true, here: true, running: true))
     }
 
-    /// The line to return to a voice conversation shows on every page but its chat's.
+    /// The line to return to a voice conversation shows on every page but
+    /// its chat's: another chat, a task chat, Apps or Search (no chat).
     @Test func theReturnLineShowsAwayFromTheConversationsChat() {
-        let main = "main-server-id"
-        #expect(!MainShell.showsCallBanner(callChat: main, section: .chat, path: [], mainChat: main))
-        #expect(MainShell.showsCallBanner(callChat: "topic", section: .chat, path: [], mainChat: main))
-        #expect(!MainShell.showsCallBanner(callChat: "topic", section: .topic("topic"), path: [], mainChat: main))
-        #expect(MainShell.showsCallBanner(callChat: main, section: .topic("topic"), path: [], mainChat: main))
-        #expect(MainShell.showsCallBanner(callChat: main, section: .apps, path: [], mainChat: main))
-        #expect(MainShell.showsCallBanner(callChat: main, section: .search, path: [], mainChat: main))
-        #expect(MainShell.showsCallBanner(callChat: main, section: .newTopic(UUID()), path: [], mainChat: main))
-        // A task chat pushed over its chat.
-        #expect(MainShell.showsCallBanner(callChat: main, section: .chat, path: [.taskChat(chatId: "task", title: "Task")], mainChat: main))
+        #expect(!VoiceConversationReturnSlot.shows(running: true, in: "main", page: "main"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "main", page: "topic"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: "main"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: "task"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: nil))
+        // None runs, or it has no chat: no line.
+        #expect(!VoiceConversationReturnSlot.shows(running: false, in: "topic", page: "main"))
+        #expect(!VoiceConversationReturnSlot.shows(running: true, in: nil, page: "main"))
     }
 
     @Test func theSecondTapOfADoubleTapOnSendsPlaceIsDropped() {

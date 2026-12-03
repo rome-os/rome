@@ -62,7 +62,12 @@ struct AppsScreen: View {
             .padding(.bottom, 32)
         }
         .softTopScrollEdge()
-        .floatingTopBar { DrawerPageHeader(title: Text("Apps"), onMenu: onMenu) }
+        .floatingTopBar {
+            VStack(spacing: 0) {
+                DrawerPageHeader(title: Text("Apps"), onMenu: onMenu)
+                VoiceConversationReturnSlot(workspace: workspace, chat: nil, gap: 8)
+            }
+        }
         .pageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await load() }

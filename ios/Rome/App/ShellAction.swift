@@ -35,6 +35,8 @@ final class ShellActions {
     let openAgent = ShellAction<AgentTab?, Void> { _ in }
     /// A task chat opened from the main Chat, pushed over it.
     let openTaskChat = ShellAction<(chatId: String, title: String), Void> { _ in }
+    /// The chat a voice conversation talks in, in front, from another page's line.
+    let returnToVoiceConversation = ShellAction<String, Void> { _ in }
 
     func reset() {
         linkOpener.reset()
@@ -43,5 +45,6 @@ final class ShellActions {
         toggleNavigation.reset()
         openAgent.reset()
         openTaskChat.reset()
+        returnToVoiceConversation.reset()
     }
 }

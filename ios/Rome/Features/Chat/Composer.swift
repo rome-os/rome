@@ -4,7 +4,7 @@ import SwiftUI
 /// The capsule composer: a growing text field and one round control in
 /// Send's place, as in ChatGPT and Claude. It is Send once there is something
 /// to send; otherwise Stop while a turn runs, or the voice conversation where
-/// one is offered; during a conversation, its end, which moves beside Mute
+/// one is offered; during a conversation, its end, which moves before Mute
 /// while typed words wait to be sent.
 struct Composer: View {
     @Binding var text: String
@@ -327,14 +327,15 @@ struct Composer: View {
 
     /// Voice input, and Send's place: Send, or the turn's stop, or the voice
     /// conversation. During a voice conversation: Mute, and its end in Send's
-    /// place; typed words to send put Send there and End beside Mute.
+    /// place; typed words to send put Send there and End before Mute.
     @ViewBuilder private var controls: some View {
         if callHere, let call {
             Group {
-                VoiceConversationMuteButton(muted: call.muted) { call.toggleMute() }
+                // Before Mute, so the first typed letter leaves Mute where it was.
                 if hasDraft {
                     VoiceConversationEndButton(prominent: false) { tapSlot(.end) { call.end() } }
                 }
+                VoiceConversationMuteButton(muted: call.muted) { call.toggleMute() }
                 slot
             }
             .transition(.scale.combined(with: .opacity))

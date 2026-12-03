@@ -82,6 +82,7 @@ struct TopicChatScreen: View {
         }
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
+                VoiceConversationReturnSlot(workspace: workspace, chat: chatId)
                 if archived {
                     TopBanner(kind: .archived, text: String(localized: "This chat is archived"), actionTitle: String(localized: "Unarchive"), busy: restoring != nil, action: unarchive)
                     .transition(.opacity)

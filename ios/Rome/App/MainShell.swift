@@ -258,6 +258,7 @@ struct MainShell: View {
                 .environment(\.openUsage, actions.openUsage)
                 .environment(\.connectDevice, model.deviceConnectAction)
                 .environment(\.openTaskChat, actions.openTaskChat)
+                .environment(\.returnToVoiceConversation, actions.returnToVoiceConversation)
                 .environment(\.agentZoom, agentZoom)
                 .environment(\.visibleChat, visibleChat)
                 .instancePageSheet(workspace: workspace, url: $page)
@@ -452,55 +453,23 @@ struct MainShell: View {
         }
     }
 
-    /// A voice conversation in another chat, a widget link's notice and
-    /// Session expired, at the top of the page's column, one under another.
+    /// Session expired, at the top of the page's column.
+    @ViewBuilder
     private var banners: some View {
-        VStack(spacing: 8) {
-            if let chat = callElsewhere {
-                VoiceConversationReturnBanner(call: workspace.voiceConversation) { returnToCall(chat) }
-                    .readableColumn()
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            if let linkNotice {
-                TopBanner(kind: .error, text: linkNotice)
-                    .readableColumn()
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            if model.sessionExpired {
-                TopBanner(kind: .error, text: String(localized: "Session expired"), actionTitle: String(localized: "Sign in again")) {
-                    Task { await model.reauthenticate() }
-                }
+        if let linkNotice {
+            TopBanner(kind: .error, text: linkNotice)
                 .readableColumn()
+                .padding(.top, 58)
                 .transition(.move(edge: .top).combined(with: .opacity))
+        }
+        if model.sessionExpired {
+            TopBanner(kind: .error, text: String(localized: "Session expired"), actionTitle: String(localized: "Sign in again")) {
+                Task { await model.reauthenticate() }
             }
+            .readableColumn()
+            .padding(.top, 58)
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
-        .padding(.top, 58)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: callElsewhere)
-    }
-
-    /// The chat a voice conversation talks in, while the page shows another
-    /// (or none: Apps, Search, a blank chat); nil when none runs or it is in front.
-    private var callElsewhere: String? {
-        let call = workspace.voiceConversation
-        guard call.active, let chat = call.chatId else { return nil }
-        return Self.showsCallBanner(callChat: chat, section: section, path: path, mainChat: workspace.concierge.sessionId) ? chat : nil
-    }
-
-    /// Whether the page leaves out the chat `callChat` a voice conversation
-    /// talks in: the main Chat is `mainChat`, the server's id its field uses.
-    static func showsCallBanner(callChat: String, section: MainSection, path: [Route], mainChat: String) -> Bool {
-        guard path.isEmpty else { return true }
-        switch section {
-        case .chat: return callChat != mainChat
-        case .topic(let chatId): return callChat != chatId
-        case .search, .apps, .newTopic: return true
-        }
-    }
-
-    /// The banner's tap: the conversation's chat in front, as from the drawer.
-    private func returnToCall(_ chat: String) {
-        show(chat == workspace.concierge.sessionId ? .chat : .topic(chat))
-        closeDrawer()
     }
 
     @ViewBuilder
@@ -523,6 +492,11 @@ struct MainShell: View {
             agentPage = AgentRoute(tasksChatId: conciergeChatID, chatKey: conciergeChatID)
         }
         actions.openTaskChat.run = { path.append(.taskChat(chatId: $0.chatId, title: $0.title)) }
+        // A page's voice conversation line: that chat in front, as from the drawer.
+        actions.returnToVoiceConversation.run = { chat in
+            show(chat == workspace.concierge.sessionId ? .chat : .topic(chat))
+            closeDrawer()
+        }
         actions.openUsage.run = { _ in
             settingsPath = []
             showSettings = true

@@ -517,6 +517,8 @@ final class Workspace {
     }
 
     private func dropTopic(_ chatId: String) {
+        // A voice conversation in an archived or deleted chat has nowhere to send its turns.
+        if voiceConversation.active, voiceConversation.chatId == chatId { voiceConversation.end() }
         topics.remove(chatId)
         archivedTopics.remove(chatId)
         topicStores.removeValue(forKey: chatId)?.close()
