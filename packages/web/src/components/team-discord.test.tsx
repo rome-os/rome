@@ -65,6 +65,7 @@ describe("the Discord panel under each person's line on Settings → Team", () =
     cleanup();
     line(base, false);
     expect(screen.getByText("Not connected")).toBeTruthy();
+    // No "Connect more platforms" either: nobody connects for someone else.
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -104,5 +105,13 @@ describe("the Discord panel under each person's line on Settings → Team", () =
     line({ ...base, you: { userId: "7", name: "Mei", avatarUrl: null }, directHere: true }, true);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(calls).toContain("DELETE /api/connections/discord-app/account"));
+  });
+
+  it("offers more platforms beside the person's own panel, as coming soon", () => {
+    const calls = answering({});
+    line(base, true);
+    const more = screen.getByRole("button", { name: /Connect more platforms/ });
+    fireEvent.click(more);
+    expect(calls).toEqual([]);
   });
 });

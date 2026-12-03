@@ -7,8 +7,15 @@ import {
   openDiscordPage,
   reserveDiscordTab,
 } from "@/components/connections/discord-servers-section";
-import { DiscordIcon } from "@/components/brand-icons/connection-badges";
-import { Button } from "@/components/ui/button";
+import { ArrowLeftRight, Link2, Plus, Unlink } from "lucide-react";
+import {
+  DiscordIcon,
+  FeishuIcon,
+  TelegramIcon,
+  WhatsAppIcon,
+} from "@/components/brand-icons/connection-badges";
+import { SlackIcon } from "@/components/brand-icons/slack-icon";
+import { IconButton } from "@/components/ui/icon-button";
 import { fetchJson } from "@/lib/fetch-json";
 import { cn } from "@/lib/utils";
 
@@ -110,73 +117,104 @@ export function DiscordPanel({
   let actions: ReactNode = null;
   if (mine && !shown) {
     actions = (
-      <Button
-        type="button"
-        variant="outline"
+      <IconButton
         size="sm"
+        label={t("team.discord.connect")}
+        icon={<Link2 />}
         disabled={busy}
         onClick={() => void connect()}
-      >
-        {t("team.discord.connect")}
-      </Button>
+      />
     );
   } else if (mine) {
     actions = (
       <>
         {away && (
-          <Button
-            type="button"
-            variant="outline"
+          <IconButton
             size="sm"
+            label={t("team.discord.useHere")}
+            icon={<ArrowLeftRight />}
             disabled={busy}
             onClick={() => void connect()}
-          >
-            {t("team.discord.useHere")}
-          </Button>
+          />
         )}
-        <Button
-          type="button"
-          variant="ghost"
+        <IconButton
           size="sm"
+          label={t("team.discord.disconnect")}
+          icon={<Unlink />}
+          className="text-muted-foreground hover:text-foreground"
           disabled={busy}
           onClick={() => void disconnect()}
-        >
-          {t("team.discord.disconnect")}
-        </Button>
+        />
       </>
     );
   }
 
   return (
-    <div
-      className={cn(
-        "flex flex-col gap-1 rounded-8 px-3 py-2",
-        away
-          ? "bg-warning-bg"
-          : mine && !shown
-            ? "border border-dashed border-border-strong"
-            : "bg-surface-muted",
-      )}
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <DiscordIcon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="sr-only">Discord</span>
-        {shown?.avatarUrl && (
-          <img src={shown.avatarUrl} alt="" className="size-6 shrink-0 rounded-full" />
-        )}
-        <span
+    // Side by side, each a column of a grid that holds two on a dialog-wide
+    // row and three on a wider one, and one under the other on a phone.
+    <div className="@container">
+      <div className="grid grid-cols-1 gap-2 @xl:grid-cols-2 @4xl:grid-cols-3">
+        <div
           className={cn(
-            "flex min-w-24 flex-1 truncate text-ui",
-            shown ? "text-foreground" : "text-muted-foreground",
+            "flex min-h-11 w-full flex-col justify-center gap-1 rounded-8 px-3 py-2",
+            away
+              ? "bg-warning-bg"
+              : mine && !shown
+                ? "border border-dashed border-border-strong"
+                : "bg-surface-muted",
           )}
         >
-          {shown ? (shown.name ?? shown.userId) : t("team.discord.notConnected")}
-        </span>
-        {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
+          <div className="flex items-center gap-3">
+            <DiscordIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="sr-only">Discord</span>
+            {shown?.avatarUrl && (
+              <img src={shown.avatarUrl} alt="" className="size-6 shrink-0 rounded-full" />
+            )}
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-ui",
+                shown ? "text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {shown ? (shown.name ?? shown.userId) : t("team.discord.notConnected")}
+            </span>
+            {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+          </div>
+          {away && (
+            <span className="text-aux text-warning-fg">{t("team.discord.directElsewhere")}</span>
+          )}
+        </div>
+        {mine && <MorePlatforms />}
       </div>
-      {away && (
-        <span className="text-aux text-warning-fg">{t("team.discord.directElsewhere")}</span>
-      )}
     </div>
+  );
+}
+
+/** The platforms a person will connect here next. */
+const MORE_PLATFORMS = [
+  { name: "Slack", Icon: SlackIcon },
+  { name: "Feishu", Icon: FeishuIcon },
+  { name: "Telegram", Icon: TelegramIcon },
+  { name: "WhatsApp", Icon: WhatsAppIcon },
+] as const;
+
+/** "Connect more platforms": a card the size of the Discord panel, beside it
+ *  on a wide screen and under it on a phone, that answers it is coming soon. */
+function MorePlatforms() {
+  const { t } = useTranslation("settings");
+  return (
+    <button
+      type="button"
+      onClick={() => toast(t("team.discord.comingSoonAll"))}
+      className="flex min-h-11 w-full items-center gap-3 rounded-8 border border-dashed border-border-strong px-3 py-2 text-left text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground"
+    >
+      <Plus className="size-4 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1 truncate text-ui">{t("team.discord.morePlatforms")}</span>
+      <span className="flex shrink-0 items-center gap-1" aria-hidden>
+        {MORE_PLATFORMS.map(({ name, Icon }) => (
+          <Icon key={name} className="size-4 opacity-70" />
+        ))}
+      </span>
+    </button>
   );
 }
