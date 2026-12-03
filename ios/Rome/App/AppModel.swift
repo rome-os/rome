@@ -339,35 +339,44 @@ final class Workspace {
     func startTopicChat(firstMessage text: String, images: [ComposerImage] = [], blankKey: String? = nil, fromComposer: Bool = false) async -> String? {
         let startId = "start-\(UUID().uuidString)"
         if let blankKey { drafts.sending(chat: blankKey, inputId: startId, text: text, photos: images, fromComposer: fromComposer) }
-        startFailure = nil
-        let started: ConciergeChat
-        // An instance before working folders would drop them unsaid: they
-        // stay picked for one that takes them.
-        let picked = newTopicFolders
-        let folders = picked.isEmpty ? [] : (await WorkingFolderSupport.of(backend) ? picked : [])
-        do {
-            started = try await backend.startTopicChat(workingFolders: folders)
-        } catch {
-            startFailure = SendFailure(error)
+        guard let store = await startEmptyTopicChat() else {
             // Back into the blank chat's draft: its composer shows it, or,
             // if the guardian has left, the next blank chat does.
             if let blankKey { drafts.takeBack(chat: blankKey, inputId: startId) }
             return nil
         }
-        let chat = started
-        // The chat holds them now; the next blank page starts with none.
-        if !folders.isEmpty { newTopicFolders = [] }
-        topics.add(chat)
-        let store = topicStore(chat.id)
-        store.beginEmpty()
-        store.start()
         // The send keeps it under the new chat first, then the blank slot goes.
         store.send(text, images: images)
         if let blankKey {
             drafts.delivered(chat: blankKey, inputId: startId)
             drafts.discard(chat: blankKey)
         }
-        return chat.id
+        return store.sessionId
+    }
+
+    /// Starts a topic chat with nothing in it yet, in the blank page's
+    /// working folders: for a first message, or a voice conversation whose
+    /// first turn is spoken. nil when it could not, with `startFailure` set.
+    func startEmptyTopicChat() async -> TranscriptStore? {
+        startFailure = nil
+        // An instance before working folders would drop them unsaid: they
+        // stay picked for one that takes them.
+        let picked = newTopicFolders
+        let folders = picked.isEmpty ? [] : (await WorkingFolderSupport.of(backend) ? picked : [])
+        let chat: ConciergeChat
+        do {
+            chat = try await backend.startTopicChat(workingFolders: folders)
+        } catch {
+            startFailure = SendFailure(error)
+            return nil
+        }
+        // The chat holds them now; the next blank page starts with none.
+        if !folders.isEmpty { newTopicFolders = [] }
+        topics.add(chat)
+        let store = topicStore(chat.id)
+        store.beginEmpty()
+        store.start()
+        return store
     }
 
     /// A topic chat's settings, as the server has them.

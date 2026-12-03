@@ -581,6 +581,61 @@ import Testing
         #expect(controller.notice == nil)
     }
 
+    // MARK: A new topic chat's blank page
+
+    /// A new topic chat's blank page offers a conversation too: it makes
+    /// the chat once the microphone is allowed, then talks and shows its
+    /// words there.
+    @Test func aBlankPagesConversationMakesItsChatOnceTheMicrophoneIsOn() async throws {
+        #expect(Composer.offersConversation(field: .topicChat, chat: "blank-1", available: true, here: true))
+        let server = try SilentServer()
+        defer { server.stop() }
+        let audio = FakeAudio(allowed: true)
+        let words = WordsSink()
+        var made = 0
+        let controller = VoiceConversationController(makeAudio: { audio })
+        controller.start(request: try await server.request(), chat: "blank-1", makeChat: {
+            made += 1
+            #expect(audio.started == false)
+            return ("topic-new", words)
+        })
+        // The page's own field shows it while the chat is made.
+        #expect(controller.active)
+        #expect(controller.chatId == "blank-1")
+        await waitUntil { controller.chatId == "topic-new" }
+        await waitUntil { audio.started }
+        #expect(made == 1)
+        controller.heardSoFar("Plan a trip")
+        #expect(words.heard.last == "Plan a trip")
+        controller.end()
+    }
+
+    /// A refused microphone makes no empty chat, and says so on the page.
+    @Test func aRefusedMicrophoneMakesNoChat() async {
+        var made = 0
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: false) })
+        controller.start(request: Self.request, chat: "blank-1", makeChat: {
+            made += 1
+            return ("topic-new", nil)
+        })
+        await waitUntil { !controller.active }
+        #expect(made == 0)
+        #expect(controller.notice == .microphoneBlocked)
+        #expect(controller.chatId == "blank-1")
+    }
+
+    /// A chat that cannot be made ends the conversation with no line of its
+    /// own: the page says the chat could not start.
+    @Test func aChatThatCannotBeMadeEndsTheConversation() async {
+        let audio = FakeAudio(allowed: true)
+        let controller = VoiceConversationController(makeAudio: { audio })
+        controller.start(request: Self.request, chat: "blank-1", makeChat: { nil })
+        await waitUntil { !controller.active }
+        #expect(controller.notice == nil)
+        #expect(!audio.started)
+        #expect(audio.closed)
+    }
+
     @Test func theBarsFollowWhoeverIsTalking() {
         let audio = FakeAudio(allowed: true)
         audio.microphoneLevel = 0.4

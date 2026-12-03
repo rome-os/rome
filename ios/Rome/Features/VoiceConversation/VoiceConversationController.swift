@@ -67,7 +67,18 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         start(request: request, chat: chat, words: words)
     }
 
-    func start(request: URLRequest, chat: String, words: VoiceConversationWords? = nil, session: URLSession = .shared) {
+    /// Starts a voice conversation on a new topic chat's blank page, `draft`.
+    /// Once the microphone is allowed, `makeChat` makes the chat, and the
+    /// conversation talks in it from then on: a refused microphone makes
+    /// none. nil from `makeChat` ends the conversation without a notice.
+    func start(service: VoiceInputService, draft: String, makeChat: @escaping @MainActor () async -> (chat: String, words: VoiceConversationWords?)?) {
+        guard conversation == nil, let request = service.conversationSocketRequest() else { return }
+        start(request: request, chat: draft, makeChat: makeChat)
+    }
+
+    func start(request: URLRequest, chat: String, words: VoiceConversationWords? = nil,
+               makeChat: (@MainActor () async -> (chat: String, words: VoiceConversationWords?)?)? = nil,
+               session: URLSession = .shared) {
         guard conversation == nil else { return }
         self.words = words
         chatId = chat
@@ -85,9 +96,22 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         remote.current = self
         let audio = makeAudio()
         self.audio = audio
+        // The made chat is where the conversation's controls and words go.
+        var make: (@MainActor () async -> String?)?
+        if let makeChat {
+            make = { @MainActor [weak self] in
+                guard let made = await makeChat() else { return nil }
+                if let self, self.active {
+                    self.chatId = made.chat
+                    self.words = made.words
+                }
+                return made.chat
+            }
+        }
         let conversation = VoiceConversation(
             request: request,
             chatId: chat,
+            makeChat: make,
             audio: audio,
             session: session,
             handlers: .init(

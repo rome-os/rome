@@ -26,6 +26,8 @@ struct TopicChatScreen: View {
     @State private var startFailed = false
     @State private var startFailure: SendFailure = .unknown
     @State private var startingImages: [ComposerImage] = []
+    /// A voice conversation started on the blank page is making its chat.
+    @State private var startingVoice = false
     /// Settings from the header, while its sheet is up.
     @State private var settings: TopicSettingsRequest?
     /// Archive or Delete from the header, while it is read and asked.
@@ -83,7 +85,7 @@ struct TopicChatScreen: View {
         .overlay(alignment: .top) {
             TopicBannerColumn(workspace: workspace, chatId: chatId) {
                 VStack(spacing: 8) {
-                    VoiceConversationReturnSlot(workspace: workspace, chat: chatId)
+                    VoiceConversationReturnSlot(workspace: workspace, chat: chatId ?? draftKey)
                     if archived {
                         TopBanner(kind: .archived, text: String(localized: "This chat is archived"), actionTitle: String(localized: "Unarchive"), busy: restoring != nil, action: unarchive)
                         .transition(.opacity)
@@ -131,12 +133,13 @@ struct TopicChatScreen: View {
                         .transition(.opacity)
                 }
                 if !archived {
-                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, hasComments: !(store?.comments.isEmpty ?? true)) { send() }
+                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, hasComments: !(store?.comments.isEmpty ?? true), newChat: chatId == nil ? NewChatConversation(draft: draftKey, make: startForVoice) : nil) { send() }
                 }
             }
             .shareModeComposer(store?.share)
             .animation(.easeOut(duration: 0.2), value: store?.quote)
-            .disabled(starting != nil)
+            // One chat at a time: nothing is sent while a start makes it.
+            .disabled(starting != nil || startingVoice)
             .padding(.horizontal, Metrics.pagePadding)
             .readableColumn()
             .padding(.top, 6)
@@ -261,6 +264,21 @@ struct TopicChatScreen: View {
         send(text: text, images: images, fromComposer: true)
     }
 
+    /// Makes the chat for a voice conversation started on the blank page,
+    /// once the microphone is allowed, and shows it as a first send would.
+    private func startForVoice() async -> (chat: String, words: VoiceConversationWords?)? {
+        startingVoice = true
+        startFailed = false
+        defer { startingVoice = false }
+        guard let store = await workspace.startEmptyTopicChat() else {
+            startFailed = true
+            startFailure = workspace.startFailure ?? .unknown
+            return nil
+        }
+        onCreated(store.sessionId)
+        return (store.sessionId, store)
+    }
+
     /// Sends `text`, starting the chat first when this one is blank.
     private func send(text: String, images: [ComposerImage] = [], fromComposer: Bool = false) {
         if let store {
@@ -304,6 +322,8 @@ private struct TopicComposer: View {
     let sharing: Bool
     /// Comments wait for the send, so it may go with no text.
     var hasComments = false
+    /// The blank page's, while the chat is not made yet.
+    var newChat: NewChatConversation? = nil
     let onSend: () -> Void
     @Environment(\.visibleChat) private var visibleChat
     @Environment(\.offScreen) private var offScreen
@@ -316,7 +336,7 @@ private struct TopicComposer: View {
         let chat = chatId.flatMap(workspace.topics.chat)
         // Only "Message in <name>" is fitted.
         let name = inThread ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, hasComments: hasComments, voiceWords: store, call: workspace.voiceConversation, onSend: onSend, onStop: { store?.stopTurn() })
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, hasComments: hasComments, voiceWords: store, call: workspace.voiceConversation, newChat: newChat, onSend: onSend, onStop: { store?.stopTurn() })
     }
 }
 
