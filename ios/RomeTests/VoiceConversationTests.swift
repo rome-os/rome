@@ -599,14 +599,40 @@ import Testing
             #expect(audio.started == false)
             return ("topic-new", words)
         })
-        // The page's own field shows it while the chat is made.
+        // The page's own field shows it while the chat is made; no page can
+        // be returned to yet.
         #expect(controller.active)
         #expect(controller.chatId == "blank-1")
+        #expect(controller.makingChat)
         await waitUntil { controller.chatId == "topic-new" }
+        #expect(!controller.makingChat)
         await waitUntil { audio.started }
         #expect(made == 1)
         controller.heardSoFar("Plan a trip")
         #expect(words.heard.last == "Plan a trip")
+        controller.end()
+    }
+
+    /// A chat made for a conversation that ended meanwhile never lands on the
+    /// conversation started after it.
+    @Test func aChatMadeTooLateLeavesTheNextConversationAlone() async throws {
+        let server = try SilentServer()
+        defer { server.stop() }
+        let request = try await server.request()
+        let gate = MadeChatGate()
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) })
+        controller.start(request: request, chat: "blank-1", makeChat: { await gate.wait() })
+        await waitUntil { gate.waiting }
+        controller.end()
+        #expect(!controller.makingChat)
+        let words = WordsSink()
+        controller.start(request: request, chat: "topic-b", words: words)
+        gate.open(("topic-a", WordsSink()))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(controller.active)
+        #expect(controller.chatId == "topic-b")
+        controller.heardSoFar("Still here")
+        #expect(words.heard.last == "Still here")
         controller.end()
     }
 
@@ -770,6 +796,23 @@ private final class FakePresence: VoiceConversationPresence {
     func show() { shown += 1 }
     func setMuted(_ muted: Bool) { mutes.append(muted) }
     func hide() { hidden += 1 }
+}
+
+/// Holds a new topic chat's creation until the test lets it finish.
+@MainActor
+private final class MadeChatGate {
+    private(set) var waiting = false
+    private var made: (chat: String, words: VoiceConversationWords?)??
+
+    func wait() async -> (chat: String, words: VoiceConversationWords?)? {
+        waiting = true
+        while made == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        return made ?? nil
+    }
+
+    func open(_ made: (chat: String, words: VoiceConversationWords?)?) {
+        self.made = .some(made)
+    }
 }
 
 /// Records what a voice conversation hands its chat.
