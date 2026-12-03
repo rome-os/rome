@@ -197,7 +197,7 @@ describe("the Concierge agent", () => {
     const fullText = line(
       "- When the guardian, in a message this turn, asked for a task's full text",
     );
-    expect(fullText).toContain("send it with `answer_forward`");
+    expect(fullText).toContain("send it with `answer_forward`, with `replyTo` set to that message");
     expect(fullText).toContain(
       "Only when it refuses because the task has no answer with text, `chat_read` the answer",
     );
