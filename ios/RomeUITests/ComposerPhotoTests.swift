@@ -51,6 +51,11 @@ final class ComposerPhotoTests: XCTestCase {
     }
 
     @MainActor
+    private func tapInPlace(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    @MainActor
     func testANewTopicChatAddsAPhotoFromTheLibrary() {
         let app = launch()
         let navigation = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex.first { $0.isHittable }
@@ -66,10 +71,13 @@ final class ComposerPhotoTests: XCTestCase {
 
         let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", "Photo,")).firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 10), "the library shows no photo:\n\(app.debugDescription)")
-        photo.tap()
+        // The picker runs in another process: on iOS 26 its photos report
+        // not hittable though they are on screen, so the tap goes by place.
+        tapInPlace(photo)
         let done = app.navigationBars["Photos"].buttons.matching(NSPredicate(format: "label IN %@", ["Done", "Add"])).firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 5))
-        done.tap()
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 5), "picking the photo did not select it:\n\(app.debugDescription)")
+        tapInPlace(done)
         XCTAssertTrue(app.buttons["Remove photo"].firstMatch.waitForExistence(timeout: 15), "the picked photo is not in the field:\n\(app.debugDescription)")
     }
 
