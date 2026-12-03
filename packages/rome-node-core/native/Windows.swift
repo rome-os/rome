@@ -281,12 +281,15 @@ private func focusedRoot(_ app: AXUIElement) -> AXUIElement? {
     return (root as! AXUIElement)
 }
 
-private func boundsOfRoot(_ root: AXUIElement) -> CGRect? {
-    guard let position = attribute(root, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
-          let size = attribute(root, kAXSizeAttribute), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+private func boundsOfElement(_ element: AXUIElement) -> CGRect? {
+    let attributes = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
+    var values: CFArray?
+    guard AXUIElementCopyMultipleAttributeValues(element, attributes, [], &values) == .success,
+          let values = values as? [AnyObject], values.count == 2,
+          CFGetTypeID(values[0]) == AXValueGetTypeID(), CFGetTypeID(values[1]) == AXValueGetTypeID() else { return nil }
     var point = CGPoint.zero, dimensions = CGSize.zero
-    guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
-          AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return nil }
+    guard AXValueGetValue(values[0] as! AXValue, .cgPoint, &point),
+          AXValueGetValue(values[1] as! AXValue, .cgSize, &dimensions) else { return nil }
     let bounds = CGRect(origin: point, size: dimensions)
     return validBounds(bounds) ? bounds : nil
 }
@@ -296,7 +299,7 @@ private func eligibleRoot(_ root: AXUIElement, pid: pid_t) -> CGRect? {
     guard owner(root) == pid, attribute(root, kAXRoleAttribute) as? String == kAXWindowRole,
           attribute(root, kAXMinimizedAttribute) as? Bool == false,
           attribute(root, kAXModalAttribute) as? Bool != true else { return nil }
-    return boundsOfRoot(root)
+    return boundsOfElement(root)
 }
 
 func validBounds(_ bounds: CGRect) -> Bool {
@@ -739,21 +742,47 @@ final class Windows: @unchecked Sendable {
             throw Failure("invalid_value")
         }
 
+        // Read the frame before the final checks because AX can block and the action can move or dismiss the element.
+        let elementBounds = boundsOfElement(node)
         let latest = try revalidate(value)
         guard value.context.expires > ProcessInfo.processInfo.systemUptime,
               belongs(node, to: latest), actions(node, role: role).contains(action),
               text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
         try access.check()
-        let status = try value.capture.whileActive {
-            try live()
+        return try Self.dispatchAccessibilityAction(action, binding: id, window: latest.row, capture: value.capture,
+                                                    pointer: bindings.pointer, elementBounds: elementBounds, live: live) {
             if let property {
                 return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
             }
             let name = action == "press" ? kAXPressAction : action == "increment" ? kAXIncrementAction : kAXDecrementAction
             return AXUIElementPerformAction(node, name as CFString)
         }
+    }
+
+    static func accessibilityPointerFeedback(action: String, elementBounds: CGRect?,
+                                             windowBounds: CGRect) -> WindowInput.PointerFeedback? {
+        guard ["press", "set_value", "increment", "decrement"].contains(action),
+              let elementBounds, validBounds(elementBounds), validBounds(windowBounds) else { return nil }
+        let visible = elementBounds.intersection(windowBounds)
+        guard validBounds(visible) else { return nil }
+        let point = CGPoint(x: visible.midX, y: visible.midY)
+        guard point.x.isFinite, point.y.isFinite, windowBounds.contains(point) else { return nil }
+        return .click(point, .left, 1)
+    }
+
+    static func dispatchAccessibilityAction(_ action: String, binding id: String, window: WindowRow,
+                                            capture: any ControlCapture, pointer: any PointerOverlayControlling,
+                                            elementBounds: CGRect?, live: () throws -> Void,
+                                            perform: () throws -> AXError) throws -> [String: Any] {
+        let status = try capture.whileActive {
+            try live()
+            return try perform()
+        }
         if status == .cannotComplete { throw Failure("action_outcome_unknown") }
         guard status == .success else { throw Failure("action_rejected") }
+        if let feedback = accessibilityPointerFeedback(action: action, elementBounds: elementBounds, windowBounds: window.bounds) {
+            pointer.show(feedback, binding: id, window: window.id, pid: window.pid, bounds: window.bounds)
+        }
         return ["binding": id, "dispatched": true]
     }
 

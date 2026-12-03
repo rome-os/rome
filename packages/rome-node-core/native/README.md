@@ -497,6 +497,11 @@ for a checkbox, or a number within the slider's range. Increment and decrement
 operate on AX scroll bars. The helper checks membership and capabilities again
 before dispatch. Secure text fields withhold values and value actions.
 
+On success, `press`, `set_value`, `increment` and `decrement` show the virtual
+cursor at the center of the element's frame clipped to the bound window. If the
+frame is unavailable or has no area inside the window, the helper skips cursor
+feedback without affecting dispatch.
+
 ### Input actions
 
 Send these actions through `act` with the binding UUID and action name.

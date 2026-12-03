@@ -1,5 +1,6 @@
 #if SELF_TEST_BUILD
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import CoreMedia
 import CryptoKit
@@ -39,6 +40,8 @@ final class SelfTest {
         try test.pointerCurves()
         try test.pointerKinematics()
         try test.pointerFeedback()
+        try test.accessibilityPointerFrames()
+        try test.accessibilityDispatch()
         try test.pointerDragBurst()
         try test.pointerPulseBursts()
         try test.pointerTarget()
@@ -317,12 +320,113 @@ final class SelfTest {
     }
 
     private final class PointerRecorder: PointerOverlayControlling {
-        private let calls = OSAllocatedUnfairLock(initialState: [String]())
-        var hides: [String] { calls.withLock { $0 } }
+        struct Show: Equatable, Sendable {
+            let feedback: WindowInput.PointerFeedback
+            let binding: String
+            let window: CGWindowID
+            let pid: pid_t
+            let bounds: CGRect
+        }
 
-        func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {}
-        func hide(binding: String) { calls.withLock { $0.append(binding) } }
-        func hideAll() { calls.withLock { $0.append("all") } }
+        private let shown = OSAllocatedUnfairLock(initialState: [Show]())
+        private let hidden = OSAllocatedUnfairLock(initialState: [String]())
+        var shows: [Show] { shown.withLock { $0 } }
+        var hides: [String] { hidden.withLock { $0 } }
+
+        func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {
+            shown.withLock { $0.append(Show(feedback: feedback, binding: binding, window: window, pid: pid, bounds: bounds)) }
+        }
+        func hide(binding: String) { hidden.withLock { $0.append(binding) } }
+        func hideAll() { hide(binding: "all") }
+    }
+
+    private func accessibilityPointerFrames() throws {
+        let window = CGRect(x: -50, y: 80, width: 100, height: 100)
+        let inside = CGRect(x: -30, y: 100, width: 20, height: 10)
+        func feedback(_ frame: CGRect?, action: String = "press") -> WindowInput.PointerFeedback? {
+            Windows.accessibilityPointerFeedback(action: action, elementBounds: frame, windowBounds: window)
+        }
+        try expect(feedback(inside) == .click(CGPoint(x: -20, y: 105), .left, 1), "AX frame uses the global center")
+        let clipped = CGRect(x: -80, y: 70, width: 40, height: 20)
+        try expect(feedback(clipped) == .click(CGPoint(x: -45, y: 85), .left, 1), "AX frame uses the clipped center")
+        let sliverWindow = CGRect(x: -100, y: 0, width: 100, height: 100)
+        let sliver = CGRect(x: -1e-15, y: 10, width: 1e-15, height: 10)
+        try expect(Windows.accessibilityPointerFeedback(action: "press", elementBounds: sliver, windowBounds: sliverWindow) ==
+                   .click(CGPoint(x: -5e-16, y: 15), .left, 1), "AX feedback keeps a center just inside the window edge")
+        try expect(feedback(nil) == nil, "a missing AX frame has no pointer feedback")
+        try expect(feedback(inside, action: "click") == nil, "an unsupported AX action has no pointer feedback")
+
+        let invalid: [CGRect] = [
+            .null, .zero, .infinite,
+            CGRect(x: -20, y: 100, width: 0, height: 10),
+            CGRect(x: -20, y: 100, width: 10, height: 0),
+            CGRect(x: -20, y: 100, width: -10, height: 10),
+            CGRect(x: -20, y: 100, width: 10, height: -10),
+            CGRect(x: CGFloat.nan, y: 100, width: 10, height: 10),
+            CGRect(x: -20, y: 100, width: 10, height: CGFloat.infinity),
+        ]
+        for frame in invalid {
+            try expect(feedback(frame) == nil, "invalid AX element frame: \(frame)")
+            try expect(Windows.accessibilityPointerFeedback(action: "press", elementBounds: inside, windowBounds: frame) == nil,
+                       "invalid AX window bounds: \(frame)")
+        }
+        for (dx, dy): (CGFloat, CGFloat) in [(-100, 0), (100, 0), (0, -100), (0, 100)] {
+            try expect(feedback(window.offsetBy(dx: dx, dy: dy)) == nil, "edge contact has no pointer feedback")
+            try expect(feedback(window.offsetBy(dx: dx * 2, dy: dy * 2)) == nil, "a disjoint AX frame has no pointer feedback")
+        }
+    }
+
+    private func accessibilityDispatch() throws {
+        let window = WindowRow(id: 24, pid: 42, bounds: CGRect(x: 120, y: 80, width: 100, height: 100))
+        let frame = CGRect(x: 130, y: 100, width: 20, height: 10)
+        let binding = "ax-binding"
+        let expected = PointerRecorder.Show(feedback: .click(CGPoint(x: 140, y: 105), .left, 1),
+                                            binding: binding, window: window.id, pid: window.pid, bounds: window.bounds)
+
+        for action in ["press", "set_value", "increment", "decrement"] {
+            let capture = TestCapture(starts: true, onEnd: {})
+            try capture.start(check: {})
+            let successPointer = PointerRecorder()
+            let result = try Windows.dispatchAccessibilityAction(action, binding: binding, window: window, capture: capture,
+                                                                  pointer: successPointer, elementBounds: frame, live: {}) {
+                try expect(successPointer.shows.isEmpty, "\(action) performs the action before showing feedback")
+                return .success
+            }
+            try expect(result["binding"] as? String == binding && result["dispatched"] as? Bool == true,
+                       "\(action) returns the dispatch result")
+            try expect(successPointer.shows == [expected], "\(action) shows one click at the pre-action center")
+
+            let pointer = PointerRecorder()
+            func dispatch(_ frame: CGRect?, live: () throws -> Void = {},
+                          perform: () throws -> AXError) throws -> [String: Any] {
+                try Windows.dispatchAccessibilityAction(action, binding: binding, window: window, capture: capture,
+                                                         pointer: pointer, elementBounds: frame, live: live, perform: perform)
+            }
+            for unavailable in [nil, frame.offsetBy(dx: 200, dy: 0)] {
+                var performed = 0
+                let result = try dispatch(unavailable) {
+                    performed += 1
+                    return .success
+                }
+                try expect(performed == 1 && result["dispatched"] as? Bool == true && pointer.shows.isEmpty,
+                           "\(action) dispatches once without feedback for frame \(String(describing: unavailable))")
+            }
+            for (status, code): (AXError, String) in [
+                (.cannotComplete, "action_outcome_unknown"), (.failure, "action_rejected"), (.actionUnsupported, "action_rejected"),
+            ] {
+                try rejects(code) { _ = try dispatch(frame) { status } }
+                try expect(pointer.shows.isEmpty, "\(action) with \(status) has no pointer feedback")
+            }
+            try rejects("process_identity_changed") {
+                _ = try dispatch(frame, live: { throw Failure("process_identity_changed") }) { throw Failure("unexpected dispatch") }
+            }
+            try expect(pointer.shows.isEmpty, "\(action) with a liveness failure has no pointer feedback")
+            try rejects("dispatch_failed") { _ = try dispatch(frame) { throw Failure("dispatch_failed") } }
+            try expect(pointer.shows.isEmpty, "\(action) with a dispatch error has no pointer feedback")
+            capture.stop()
+            try rejects("binding_unavailable") { _ = try dispatch(frame) { throw Failure("unexpected dispatch") } }
+            try expect(pointer.shows.isEmpty, "\(action) with an inactive capture has no pointer feedback")
+        }
     }
 
     private func bindings() throws {
