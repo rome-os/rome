@@ -139,6 +139,8 @@ struct LoginView: View {
                             signInWithApple(result)
                         }
                         .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                        // The system button keeps its first style: a new one for each scheme.
+                        .id(colorScheme)
                         .frame(height: 54)
                         .clipShape(Capsule())
                         .disabled(model.phase == .signingIn)
