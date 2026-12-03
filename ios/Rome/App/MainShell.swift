@@ -35,6 +35,8 @@ enum SettingsRoute: Hashable {
     case sharedLinks
     /// What Rome sends to the AI companies, as the consent page said.
     case aiData
+    /// The members of this Rome.
+    case team
 }
 
 /// The signed-in app: Chat as the home screen, the drawer that pushes it aside,
@@ -699,6 +701,7 @@ struct MainShell: View {
                 onAIModel: { settingsPath.append(.aiModel) },
                 onSharedLinks: { settingsPath.append(.sharedLinks) },
                 onAIData: { settingsPath.append(.aiData) },
+                onTeam: { settingsPath.append(.team) },
                 onClose: { showSettings = false }
             )
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -733,6 +736,8 @@ struct MainShell: View {
                         SharedLinksScreen(store: workspace.sharedLinks)
                     case .aiData:
                         AIDataSharingScreen(workspace: workspace)
+                    case .team:
+                        TeamScreen(backend: workspace.backend)
                     }
                 }
                 .background(SwipeBackEnabler())

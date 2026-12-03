@@ -56,13 +56,23 @@ export function VoiceConversationMute({
   );
 }
 
-/** Ends the voice conversation: an ×, in Send's place. */
-export function VoiceConversationEnd({ onEnd }: { onEnd: () => void }) {
+/**
+ * Ends the voice conversation: an ×, filled in Send's place. `quiet` draws it
+ * plain beside Mute, while Send holds that place.
+ */
+export function VoiceConversationEnd({
+  onEnd,
+  quiet = false,
+}: {
+  onEnd: () => void;
+  quiet?: boolean;
+}) {
   const { t } = useTranslation("chat");
   const label = t("voiceConversation.end");
   return (
     <Button
       type="button"
+      variant={quiet ? "ghost" : "default"}
       size="icon-sm"
       aria-label={label}
       title={label}

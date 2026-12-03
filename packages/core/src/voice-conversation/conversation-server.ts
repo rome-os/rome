@@ -33,6 +33,7 @@ import { readVoiceTerms } from "../voice-input/voice-terms.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import { createConversation, type ReplyTurn } from "./conversation.js";
+import type { OverSpeechJudge } from "./over-speech.js";
 
 const log = createLogger("voice-conversation");
 
@@ -57,6 +58,11 @@ export interface VoiceConversationDeps {
   /** Sends the speaker's turn into `chatId` as the message `inputId`, and resolves with the turn that answers it. `signal` aborts once the conversation stops waiting. */
   send(chatId: string, text: string, inputId: string, signal: AbortSignal): Promise<ReplyTurn>;
   usage?: TranscriptionUsageSink | null;
+  /**
+   * Opens a judge for one conversation, of what words said over Rome's reply
+   * mean. Without one, a few words stop the reply.
+   */
+  judges?: () => OverSpeechJudge;
   voiceTerms?: () => Promise<string[]>;
   maxConversationMs?: number;
   /**
@@ -139,6 +145,8 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
   // Each spoken turn's hold on the chat, until its reply is read.
   const following = new Set<() => void>();
   let chatId: string | null = null;
+  // Opened once the conversation starts, for a chat that takes spoken turns.
+  let judge: OverSpeechJudge | null = null;
   // How it speaks: as picked when it starts, then as picked while it runs.
   let speaking: { voice?: string; speed?: number } = {};
   const unfollowSpeaking =
@@ -193,6 +201,14 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     fail: (reason) => close({ type: "error", reason }),
     // The guardian said goodbye: as their own end, the client shows no fault.
     end: () => close({ type: "ended" }),
+    ...(deps.judges
+      ? {
+          judge: (heard: string, saying: readonly string[], finished: boolean) =>
+            judge
+              ? judge.judge(heard, saying, finished)
+              : Promise.reject(new Error("No judge yet")),
+        }
+      : {}),
   });
 
   // Every listening session is a Rome Cloud session, so each one reports.
@@ -216,6 +232,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     if (alive) clearInterval(alive);
     if (limit) clearTimeout(limit);
     conversation.close();
+    judge?.close();
     stream?.abort();
     log.info("voice conversation ended", { outcome, bytes });
     reportUsage(outcome);
@@ -267,6 +284,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       return fail(spoken.reason === "not-configured" ? "unavailable" : "speaking-failed");
     }
     conversation.attach(spoken.session);
+    judge = deps.judges?.() ?? null;
     const [opened, terms] = await Promise.all([
       deps.listening.open(),
       Promise.resolve()

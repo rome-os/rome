@@ -382,6 +382,9 @@ enum SnapshotRunner {
             await capture("11b-settings-shared-links", style: styleName, in: directory, wait: 1.5) {
                 model.debugCommand = .settings([.sharedLinks])
             }
+            await capture("11k-settings-team", style: styleName, in: directory, wait: 1.5) {
+                model.debugCommand = .settings([.team])
+            }
             await capture("11x-settings-ai-data", style: styleName, in: directory, wait: 1.5) {
                 model.debugCommand = .settings([.aiData])
             }

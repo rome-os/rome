@@ -109,7 +109,7 @@ struct SettingsRow<Trailing: View>: View {
     }
 }
 
-/// Board 3: account, AI Tools, Connections, the app's
+/// Board 3: account, AI Tools, Connections, Team, the app's
 /// own settings and links, sign out. Groups carry no titles.
 struct SettingsScreen: View {
     let workspace: Workspace
@@ -118,6 +118,7 @@ struct SettingsScreen: View {
     var onAIModel: () -> Void = {}
     var onSharedLinks: () -> Void = {}
     var onAIData: () -> Void = {}
+    var onTeam: () -> Void = {}
     let onClose: () -> Void
 
     @Environment(AppModel.self) private var model
@@ -141,6 +142,9 @@ struct SettingsScreen: View {
                     .padding(.horizontal, 16)
                 }
                 SettingsGroup { ConnectionsRow(action: onConnections) }
+                    .padding(.horizontal, 16)
+                // Who else uses this Rome, and removing them.
+                SettingsGroup { TeamRow(action: onTeam) }
                     .padding(.horizontal, 16)
                 SettingsGroup {
                     SettingsRow(systemImage: "circle.lefthalf.filled", title: "Appearance") {

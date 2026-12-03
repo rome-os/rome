@@ -109,6 +109,10 @@ export interface ChatComposerSnapshot {
   // The message this turn replies to, sent as `replyToMessageId` (and
   // `replyQuote` for a selection).
   replyTo?: ReplyTarget;
+  // How a Concierge message meets a running turn, sent as `priority`. Unset,
+  // it supersedes the turn ("now"); during a voice conversation it joins the
+  // turn or waits for it ("next"), so the spoken reply is not cut off.
+  priority?: "now" | "next";
 }
 
 export interface ChatComposerSendControls {

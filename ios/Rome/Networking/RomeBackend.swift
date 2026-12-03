@@ -235,6 +235,11 @@ protocol RomeBackend: AnyObject, Sendable {
     func allShares() async throws -> [ChatShareLink]
     /// Revokes a share link: it stops opening.
     func revokeShare(id: String) async throws
+    /// The team's members, as Settings › Team on the web lists them.
+    func team() async throws -> TeamMembers
+    /// Removes one member: they lose access at once, and every pending
+    /// invite link ends too.
+    func removeMember(email: String) async throws
 }
 
 @MainActor
@@ -728,6 +733,16 @@ final class LiveBackend: RomeBackend {
         try await client.delete("/chat/shares/\(escape(id))")
     }
 
+    func team() async throws -> TeamMembers {
+        try await client.get("/dashboard-access")
+    }
+
+    /// One person, on the server, as the web's Team page removes them: a
+    /// person who joined after the list loaded stays.
+    func removeMember(email: String) async throws {
+        try await client.delete("/team/members/\(escape(email))")
+    }
+
     private func escape(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? value
     }
@@ -869,6 +884,8 @@ extension RomeBackend {
     func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink { throw APIError.notFound }
     func allShares() async throws -> [ChatShareLink] { [] }
     func revokeShare(id: String) async throws {}
+    func team() async throws -> TeamMembers { TeamMembers(cloudEmailAccess: []) }
+    func removeMember(email: String) async throws {}
 }
 
 /// The Concierge's name as the dashboard shows it: trimmed, and nil when

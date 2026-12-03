@@ -122,6 +122,9 @@ final class DemoBackend: RomeBackend {
     private var counter = 0
     /// Share links, by chat.
     private var shares: [String: [ChatShareLink]] = [:]
+    /// The team: two members who signed in, and one who has not yet.
+    private var members = ["maya@example.com", "leo.chen@example.com", "sam@studio.dev"]
+    private var joinedMembers: Set<String> = ["maya@example.com", "leo.chen@example.com"]
 
     /// `updateRequired`: the full data on a Rome below the app's minimum, so the
     /// update page shows; "Update now" brings it up to date after a few seconds.
@@ -452,6 +455,16 @@ final class DemoBackend: RomeBackend {
     func revokeShare(id: String) async throws {
         try await pause(0.2)
         for key in shares.keys { shares[key]?.removeAll { $0.id == id } }
+    }
+
+    func team() async throws -> TeamMembers {
+        try await pause(0.25)
+        return TeamMembers(cloudEmailAccess: members, joined: members.filter(joinedMembers.contains))
+    }
+
+    func removeMember(email: String) async throws {
+        try await pause(0.2)
+        members.removeAll { $0 == email }
     }
 
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn {
