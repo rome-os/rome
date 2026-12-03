@@ -220,6 +220,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let stopTurnWait: (() => void) | null = null;
   // What the guardian said listening along, sent with their next turn.
   const held: string[] = [];
+  // Rome's last sentences that sounded, for the judge, however long ago.
+  let lastSaid: string[] = [];
   // A turn ended over the reply, while its verdict is awaited.
   let deciding: { text: string; cancel: () => void } | null = null;
 
@@ -331,6 +333,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       const from = begun ? begunAt : now();
       spoken = spoken.filter((s) => from < (s.until ?? echoUntil));
       spoken.push({ text: head.text, until: null });
+      lastSaid = [...lastSaid, head.text].slice(-3);
     }
     if (begun && lateEcho && lateAfter.at(-1) !== head) lateAfter.push(head);
     play(pcm);
@@ -521,9 +524,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
     maybeLeave();
   };
 
-  // Rome is saying its reply: playing it, or between its sentences.
-  const replying = () =>
-    now() < playsUntil || (reply !== null && reply.said > 0 && (queue.length > 0 || !reply.ended));
+  // Rome can be heard speaking: its audio plays, or a sentence waits to. Not
+  // the quiet after its audio while the agent's turn ends, when what the
+  // guardian says is an answer, not words said over Rome.
+  const audible = () => now() < playsUntil || queue.length > 0;
 
   // Rome's words that may come back in the turn under way. A turn begun after
   // the audio keeps the sentences that could come back then, even once their
@@ -531,8 +535,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
   const backOf = () =>
     lateEcho ? [...lateEcho, ...lateAfter.map((q) => q.text)] : echoAt(begunAt);
 
-  // What Rome says, as far as its audio may still be heard, for the judge.
-  const saying = () => echoAt(now()).slice(-3);
+  // What Rome says or last said, for the judge.
+  const saying = () => [...lastSaid];
 
   // The guardian speaks over the reply: Rome stops it.
   const interrupt = () => {
@@ -578,12 +582,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
         if (unjudged) return;
         if (is === "interrupt") {
           endTurnWait();
-          if (replying()) interrupt();
+          if (audible() || (reply !== null && !reply.ended)) interrupt();
           return;
         }
         if (is === "backchannel") endTurnWait();
         const latest = `${settled}${pending}`;
-        if (!sameWords(latest, words) && replying()) ask(latest);
+        if (!sameWords(latest, words) && audible()) ask(latest);
       },
       (err: unknown) => {
         if (no !== turnNo || closed) return;
@@ -600,11 +604,6 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // holds the words for the guardian's next turn when they only listen along.
   // With no verdict in time, the turn stops the reply, as without a judge.
   const decide = (text: string, answer: Promise<OverSpeech>) => {
-    // An earlier turn still awaiting its verdict goes with this one.
-    if (deciding) {
-      take(text);
-      return;
-    }
     const startedAt = now();
     let done = false;
     const settle = (is: OverSpeech | null) => {
@@ -726,7 +725,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       }
       const back = backOf();
       if (deps.judge && !unjudged) {
-        if (!words.trim() || !replying()) return;
+        if (!words.trim() || !audible()) return;
         over = true;
         if (!isEcho(words, back)) ask(words);
       } else if (state === "speaking" && enoughWords(words) && !isEcho(words, back)) {
@@ -778,10 +777,21 @@ export function createConversation(deps: ConversationDeps): Conversation {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
         return;
       }
-      // Said over the reply, while it goes on: Rome goes on if the guardian only listens along.
+      // Said over Rome: Rome goes on if the guardian only listens along. Once
+      // Rome's audio has ended, only words already judged are held back.
       const judge = deps.judge;
-      if (!judge || !overReply || !replying()) {
+      const judged = (known && sameWords(known.words, text)) || (out && sameWords(out.words, text));
+      if (!judge || !overReply || !(audible() || judged || deciding)) {
         take(text);
+        return;
+      }
+      // A turn still awaiting its verdict goes with this one, judged as one.
+      const earlier = deciding;
+      if (earlier) {
+        deciding = null;
+        earlier.cancel();
+        const joined = `${earlier.text} ${text}`;
+        decide(joined, judge(joined, saying(), true));
         return;
       }
       // A verdict on the same words is kept, but not an `unsure` one: the

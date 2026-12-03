@@ -1144,6 +1144,62 @@ describe("words said over the reply, with a judge", () => {
     expect(t.sent).toEqual(["讲个故事"]);
   });
 
+  it("sends an answer said after Rome's audio, while the agent's turn is still ending, without judging it", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.speak(1, 1000);
+    // The audio has played, but the turn has not ended.
+    t.clock.advance(4500);
+    expect(t.states().at(-1)).toBe("thinking");
+    t.conversation.heard("好的", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(j.asked).toEqual([]);
+    expect(t.sent).toEqual(["讲个故事", "好的"]);
+  });
+
+  it("holds a backchannel judged while Rome spoke, though the turn ends after its audio", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.turns[0]?.end();
+    await settled();
+    t.conversation.heard("", "嗯");
+    j.answer(0, "backchannel");
+    await settled();
+    t.speak(1, 500);
+    t.clock.advance(5000);
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["讲个故事"]);
+    expect(t.stops()).toBe(0);
+  });
+
+  it("judges a turn that ends while the one before awaits its verdict together with it", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(j.asked.map((a) => [a.heard, a.finished])).toEqual([
+      ["嗯", false],
+      ["嗯", false],
+      ["嗯 嗯", true],
+    ]);
+    // Earlier questions failing leaves nothing unhandled.
+    j.fail(0);
+    j.fail(1);
+    j.answer(2, "backchannel");
+    await settled();
+    expect(t.stops()).toBe(0);
+    expect(t.sent).toEqual(["讲个故事"]);
+  });
+
   it("asks nothing of words said once Rome has finished speaking", async () => {
     const j = standInJudge();
     const t = setup({ judge: j.judge });
