@@ -10,24 +10,43 @@ struct ReportTarget: Identifiable, Equatable {
 
     var id: String { messageId }
 
-    /// The server caps feedback at 4,000 characters (`FEEDBACK_BODY_MAX`).
+    /// The server caps feedback at 4,000 characters (`FEEDBACK_BODY_MAX`),
+    /// counted as JavaScript counts them: UTF-16 units.
     static let bodyLimit = 4_000
+    /// The note and ids get a quarter of it at most; the reply keeps the rest.
+    static let noteLimit = 1_000
 
     /// The feedback's text: what it is, the note, the ids, then the reply,
-    /// cut to fit.
+    /// cut at a character boundary to fit.
     func body(note: String) -> String {
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let head = [
+        let head = Self.fit([
             "Reported reply (iOS)",
             "Reason: \(note.isEmpty ? "none given" : note)",
             "Chat: \(chatId)",
             "Message: \(messageId)",
             "",
             "",
-        ].joined(separator: "\n")
-        let room = max(0, Self.bodyLimit - head.count)
-        let reply = text.count > room ? String(text.prefix(max(0, room - 1))) + "…" : text
-        return String((head + reply).prefix(Self.bodyLimit))
+        ].joined(separator: "\n"), units: Self.noteLimit)
+        let room = Self.bodyLimit - head.utf16.count
+        guard text.utf16.count > room else { return head + text }
+        return head + Self.fit(text, units: room - 1) + "…"
+    }
+
+    /// The longest start of `text` whose UTF-16 length is at most `units`,
+    /// never splitting a character.
+    static func fit(_ text: String, units: Int) -> String {
+        guard text.utf16.count > units else { return text }
+        var used = 0
+        var end = text.startIndex
+        for index in text.indices {
+            let next = text.index(after: index)
+            let size = text[index..<next].utf16.count
+            if used + size > units { break }
+            used += size
+            end = next
+        }
+        return String(text[..<end])
     }
 
     /// The ids again, as fields, for triage to read without parsing the text.

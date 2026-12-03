@@ -831,6 +831,7 @@ final class AppModel {
             let open = currentInstanceID.flatMap { id in (instances.first { $0.id == id } ?? Self.rememberedInstance().flatMap { $0.id == id ? $0 : nil }).map(Self.healthInstance) }
             health.select(open)
             calendarSync.select(open)
+            node.setHeld(currentInstanceID.map { !AIConsent.shared.given(for: $0) } ?? false)
         }
     }
     private(set) var signInError: String?
@@ -1648,6 +1649,9 @@ final class AppModel {
         }
         #endif
         guard cloud.hasCredential else { return nil }
+        // Nothing personal leaves the phone before the guardian agrees to
+        // send it to the AI companies; the sync waits and runs after Agree.
+        guard AIConsent.shared.given(for: instanceId) else { return nil }
         guard let instance = currentInstanceID == nil ? Self.rememberedInstance() : currentInstance, instance.id == instanceId, !instance.isVisitor,
               let origin = URL(string: instance.origin), let session = cloud.storedSession(for: instance),
               session.cookie == InstanceSession.guardianCookie
@@ -1873,6 +1877,16 @@ final class AppModel {
                 .map(\.request.identifier)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }
+    }
+
+    /// The guardian agreed to send their data to the AI companies on the open
+    /// instance (`AIConsentScreen`): the device and the syncs it held start.
+    func aiConsentGiven() {
+        guard let currentInstanceID else { return }
+        AIConsent.shared.give(for: currentInstanceID)
+        node.setHeld(false)
+        health.instanceOpened()
+        calendarSync.instanceOpened()
     }
 
     /// Back in front: what the screens show may be behind, whether or not the

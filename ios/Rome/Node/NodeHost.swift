@@ -112,6 +112,7 @@ final class NodeHost {
     private(set) var recent: [NodeAuditEntry] = []
 
     @ObservationIgnored private let credentials: NodeCredentials
+    @ObservationIgnored private var held = false
     @ObservationIgnored private let pingInterval: TimeInterval
     @ObservationIgnored private let pingTimeout: TimeInterval
     @ObservationIgnored private let executor: NodeExecutor
@@ -243,6 +244,14 @@ final class NodeHost {
         sync()
     }
 
+    /// Held while the open instance has no AI data consent
+    /// (`AIConsent`): the device answers nothing until the guardian agrees.
+    func setHeld(_ value: Bool) {
+        guard value != held else { return }
+        held = value
+        sync()
+    }
+
     /// Signed out, or the sign-in was rejected: disconnect, and stay off.
     func accountEnded() {
         accountOver = true
@@ -252,7 +261,7 @@ final class NodeHost {
     /// Starts, restarts or stops the connection to match the switch, the
     /// sign-in (a credential, and the app's phase) and the app being in front. Safe to call at any time.
     func sync() {
-        guard anyLive, !accountOver, isSignedIn, let credential = credentials.deviceCredential else {
+        guard anyLive, !accountOver, isSignedIn, !held, let credential = credentials.deviceCredential else {
             stop()
             return
         }

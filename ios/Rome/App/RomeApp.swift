@@ -128,10 +128,10 @@ struct RootView: View {
             if model.update.blocking {
                 Color.clear
             } else if model.phase == .ready, let workspace = model.workspace, consent.asks(instance: model.currentInstanceID, isDemo: Self.isDemo(workspace)) {
-                // Before Chat, once per instance: nothing is sent to the AI
-                // model until the guardian agrees.
+                // Before Chat, once per instance. Health, Calendar and the
+                // device's live answers wait for Agree too (`AppModel`).
                 AIConsentScreen(workspace: workspace) {
-                    if let instance = model.currentInstanceID { consent.give(for: instance) }
+                    model.aiConsentGiven()
                     #if DEBUG
                     consent.debugAsk = false
                     #endif

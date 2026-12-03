@@ -73,11 +73,20 @@ import Testing
         #expect(target.context == ["kind": .string("report"), "chatId": .string("chat-1"), "messageId": .string("msg-9")])
     }
 
-    /// The server refuses feedback past 4,000 characters, so a long reply is cut.
+    /// The server refuses feedback past 4,000 UTF-16 units, so a long reply
+    /// is cut, emoji included, never inside a character.
     @Test func aLongReplyIsCutToTheServersLimit() {
-        let target = ReportTarget(chatId: "c", messageId: "m", text: String(repeating: "x", count: 10_000))
-        let body = target.body(note: String(repeating: "n", count: 300))
-        #expect(body.count <= ReportTarget.bodyLimit)
-        #expect(body.hasSuffix("…"))
+        for unit in ["x", "👍🏽", "家👨‍👩‍👧"] {
+            let text = String(repeating: unit, count: 5_000)
+            let body = ReportTarget(chatId: "c", messageId: "m", text: text).body(note: String(repeating: "n", count: 300))
+            #expect(body.utf16.count <= ReportTarget.bodyLimit)
+            #expect(body.hasSuffix("…"))
+            // Whole characters only: the cut reply is a start of the reply.
+            let reply = String(body.dropLast()).components(separatedBy: "\n\n").last ?? ""
+            #expect(text.hasPrefix(reply) && !reply.isEmpty)
+        }
+        // A note too long on its own still fits.
+        let note = ReportTarget(chatId: "c", messageId: "m", text: "hi").body(note: String(repeating: "🙂", count: 3_000))
+        #expect(note.utf16.count <= ReportTarget.bodyLimit)
     }
 }
