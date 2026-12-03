@@ -1,22 +1,3 @@
 {
-  "entries": [
-    {
-      "tier": "background",
-      "reason": "Topic chat Settings and working folders read and write a topic chat's settings and start a new topic chat in its picked folders.",
-      "pr": 2976,
-      "server": "#2931"
-    },
-    {
-      "tier": "background",
-      "reason": "Comments on selected text are sent with a message, and a message of comments alone needs no text.",
-      "pr": 2979,
-      "server": "#2950"
-    },
-    {
-      "tier": "background",
-      "reason": "The working folder picker creates folders on a computer and asks for hidden entries marked, so search finds them.",
-      "pr": 2982,
-      "server": "#2981"
-    }
-  ]
+  "entries": []
 }
