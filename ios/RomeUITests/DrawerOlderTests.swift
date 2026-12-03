@@ -106,10 +106,20 @@ final class DrawerOlderTests: XCTestCase {
         XCTAssertFalse(car.exists && car.isHittable)
         archived.tap()
         XCTAssertTrue(car.waitForExistence(timeout: 5))
-        waitOnScreen(app, car)
-        car.press(forDuration: 1)
-        XCTAssertTrue(app.buttons["Unarchive"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Delete"].exists)
+        // A press that falls in a stop of the app on a busy CI runner lands
+        // as a tap, which opens the chat and closes the drawer, as in
+        // `DrawerSwipeTests.openMenu`. So each try first opens the drawer
+        // again. The open chat keeps Archived open. The archived chat's page
+        // has an Unarchive button of its own, so the menu is told by Delete.
+        let delete = app.buttons["Delete"].firstMatch
+        for _ in 0..<3 {
+            openDrawer(app)
+            waitOnScreen(app, car)
+            car.press(forDuration: 1)
+            if delete.waitForExistence(timeout: 10) { break }
+        }
+        XCTAssertTrue(delete.exists, "the menu never showed Delete")
+        XCTAssertTrue(app.buttons["Unarchive"].exists)
         XCTAssertFalse(app.buttons["Pin"].exists)
         XCTAssertFalse(app.buttons["Rename"].exists)
     }
