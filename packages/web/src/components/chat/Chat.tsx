@@ -2310,7 +2310,7 @@ export function Chat({
           if (snapshot.largeModelSelection)
             formData.set("largeModelSelection", snapshot.largeModelSelection);
           formData.set("reasoningEffort", snapshot.reasoningEffort);
-          if (concierge) formData.set("priority", "now");
+          if (concierge) formData.set("priority", snapshot.priority ?? "now");
           // An explicit reply wins; otherwise a focused chain supplies its last
           // text message without changing the composer's reply draft.
           if (replyTo) {
