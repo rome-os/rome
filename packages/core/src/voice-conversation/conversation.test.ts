@@ -1218,6 +1218,32 @@ describe("words said over the reply, with a judge", () => {
     expect(j.asked[1]?.saying).toEqual(["从前有座山。", "山里有座庙。"]);
   });
 
+  it("forgets the sentences a stopped reply never played", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    t.conversation.heard("讲个故事", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "从前有座山。要再讲一个吗？" });
+    await settled();
+    for (let i = 0; i < 2; i++) t.speak(i, 3000);
+    t.clock.advance(1000);
+    // Stopped before its question played.
+    t.conversation.heard("", "换一个");
+    j.answer(0, "interrupt");
+    await settled();
+    t.conversation.heard("换一个", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[1]?.push({ type: "text_delta", content: "好的。" });
+    t.turns[1]?.end();
+    await settled();
+    t.speak(2, 3000);
+    t.clock.advance(2500);
+    t.conversation.heard("", "嗯");
+    expect(j.asked.at(-1)?.saying).toEqual(["从前有座山。", "好的。"]);
+  });
+
   it("asks nothing of words said once Rome has finished speaking", async () => {
     const j = standInJudge();
     const t = setup({ judge: j.judge });

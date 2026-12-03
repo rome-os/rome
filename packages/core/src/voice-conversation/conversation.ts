@@ -405,6 +405,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
     reply = null;
     const unplayed = now() < Math.max(playsUntil, toneUntil) || queue.some((q) => q.started);
     queue.length = 0;
+    // Sentences that had not begun to play never will: the guardian never hears them.
+    lastSaid = lastSaid.filter((s) => s.startsAt <= now());
     playsUntil = 0;
     toneUntil = 0;
     // The client drops the audio not played, so only the recognition tail can come back.
