@@ -760,7 +760,9 @@
       "connectFailed": "Couldn't open Discord. Try again.",
       "disconnectFailed": "Couldn't disconnect Discord. Try again.",
       "notConnected": "Not connected",
-      "guardian": "Guardian"
+      "guardian": "Guardian",
+      "morePlatforms": "Connect more platforms",
+      "comingSoonAll": "More platforms are coming soon."
     }
   },
   "aiTools": {

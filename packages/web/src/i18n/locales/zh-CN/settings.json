@@ -760,7 +760,9 @@
       "connectFailed": "无法打开 Discord，请重试。",
       "disconnectFailed": "无法断开 Discord，请重试。",
       "notConnected": "未连接",
-      "guardian": "守护者"
+      "guardian": "守护者",
+      "morePlatforms": "连接更多平台",
+      "comingSoonAll": "更多平台敬请期待。"
     }
   },
   "aiTools": {
