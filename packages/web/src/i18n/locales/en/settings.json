@@ -79,7 +79,7 @@
     "warningBody": "Send it only from your own account, and share it with nobody. Whoever sends it gets your access to Rome.",
     "errorTitle": "Could not get a code",
     "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian for an invite link.",
-    "discordNote": "To connect a Discord account, choose Connect Discord under your name in Settings → Team. It needs no code."
+    "discordNote": "For Rome's own Discord bot, connect your account with Connect Discord under your name in Settings → Team. It needs no code."
   },
   "connections": {
     "loading": "Loading connections",

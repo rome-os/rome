@@ -79,7 +79,7 @@
     "warningBody": "只从你自己的账号发送，不要分享给任何人。谁发送了它，谁就得到你在 Rome 的权限。",
     "errorTitle": "无法获取代码",
     "noPerson": "这个登录不属于这个 Rome 上的任何人。请向守护者要一个邀请链接。",
-    "discordNote": "要连接 Discord 账号，请在 设置 → 团队 里你的名字下面选择“连接 Discord”，不需要代码。"
+    "discordNote": "Rome 官方 Discord bot 的账号不用代码：在 设置 → 团队 里你的名字下面选择“连接 Discord”。"
   },
   "connections": {
     "loading": "正在加载连接",

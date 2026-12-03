@@ -437,6 +437,7 @@ import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
+  DISCORD_APP_KIND,
   deliverDiscordFrame,
   discordApp,
   isDiscordFrame,
@@ -2447,7 +2448,9 @@ async function main() {
         undefined,
       requester: requestRomeCloudAccount,
       isOn: () =>
-        connectionRegistry.all().some((connection) => connection.connectionKind === "discord_app"),
+        connectionRegistry
+          .all()
+          .some((connection) => connection.connectionKind === DISCORD_APP_KIND),
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
       accountLinked: (link) => teamDiscordAccounts.linked(link),
       accounts: {
@@ -2561,6 +2564,7 @@ async function main() {
         tell: answerUnknownSenders({
           registry: connectionRegistry,
           publicOrigin: () => getConfiguredInstanceOrigin(),
+          connectsOnTeam: (connectionKind) => connectionKind === DISCORD_APP_KIND,
         }),
         isRomes: (account) =>
           connectedAccounts.get({ platform: account.platform, accountId: account.id }) !== null,

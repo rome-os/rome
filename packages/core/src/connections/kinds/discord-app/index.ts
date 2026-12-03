@@ -9,6 +9,7 @@ import { type DiscordAppRoutesDeps, discordAppRoutes } from "./http/routes.js";
 export { deliverDiscordFrame, isDiscordFrame } from "./drain.js";
 export { romeCloudDiscordApp } from "./worker.js";
 export type { DiscordAppDescriptorDeps } from "./descriptor.js";
+export { DISCORD_APP_KIND } from "./descriptor.js";
 
 export type { DiscordAppAccountLink } from "./adapter.js";
 
