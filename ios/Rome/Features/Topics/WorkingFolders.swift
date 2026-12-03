@@ -32,6 +32,26 @@ struct NewTopicFolders {
     }
 }
 
+/// Whether an instance takes working folders: a version known to be at or
+/// above the release that brought them, whatever the app's minimums are
+/// (the app runs below the background minimum while it updates). The demo
+/// data always does. Asked only when a new topic chat starts, so the blank
+/// page's folder row never waits for it.
+enum WorkingFolderSupport {
+    static func at(_ version: String?) -> Bool {
+        guard let version, UpdateGate.isVersion(version) else { return false }
+        return UpdateGate.isSupported(version, minimum: UpdateGate.workingFoldersInstanceVersion)
+    }
+
+    @MainActor
+    static func of(_ backend: RomeBackend) async -> Bool {
+        #if DEBUG
+        if backend is DemoBackend { return true }
+        #endif
+        return at(try? await backend.buildInfo().version)
+    }
+}
+
 extension [WorkingFolder] {
     /// The list with `folder` added once, at the end.
     func adding(_ folder: WorkingFolder) -> [WorkingFolder] {

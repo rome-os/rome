@@ -338,7 +338,7 @@ function TeamCard({
   return (
     <section className="divide-y divide-border overflow-hidden rounded-12 border border-border bg-surface">
       <header className="flex items-center gap-2 px-4 py-3">
-        <h3 className="text-ui font-medium text-foreground">{title}</h3>
+        <h3 className="text-section text-foreground">{title}</h3>
         <Badge variant="muted" className="h-5 min-w-5 justify-center">
           {count}
         </Badge>
@@ -450,7 +450,7 @@ function InviteRow({ onCreated }: { onCreated: () => void }) {
 
   return (
     <div className="space-y-2 bg-surface-muted/40 px-4 py-3">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-4">
         <span
           aria-hidden
           className="flex size-8 shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground"
@@ -486,16 +486,16 @@ function InviteRow({ onCreated }: { onCreated: () => void }) {
           {sending ? t("team.invite.sending") : t("team.invite.send")}
         </Button>
       </div>
-      {error && <p className="pl-11 text-aux text-destructive-fg">{error}</p>}
+      {error && <p className="pl-12 text-aux text-destructive-fg">{error}</p>}
       {handOver && (
         <div
           role="status"
-          className="relative space-y-3 rounded-12 border border-warning/30 bg-warning-bg px-4 py-3 sm:ml-11"
+          className="relative space-y-3 rounded-12 border border-warning/30 bg-warning-bg px-4 py-3 sm:ml-12"
         >
           <div className="flex items-start gap-3 pr-8">
             <TriangleAlert className="mt-1 size-4 shrink-0 text-warning-fg" aria-hidden />
             <div className="min-w-0 space-y-1">
-              <p className="text-ui font-medium text-foreground">
+              <p className="text-section text-foreground">
                 {handOver.to
                   ? t("team.invite.notDelivered", { email: handOver.to })
                   : t("team.invite.noEmail")}

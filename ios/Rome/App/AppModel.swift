@@ -341,7 +341,10 @@ final class Workspace {
         if let blankKey { drafts.sending(chat: blankKey, inputId: startId, text: text, photos: images, fromComposer: fromComposer) }
         startFailure = nil
         let started: ConciergeChat
-        let folders = newTopicFolders
+        // An instance before working folders would drop them unsaid: they
+        // stay picked for one that takes them.
+        let picked = newTopicFolders
+        let folders = picked.isEmpty ? [] : (await WorkingFolderSupport.of(backend) ? picked : [])
         do {
             started = try await backend.startTopicChat(workingFolders: folders)
         } catch {
