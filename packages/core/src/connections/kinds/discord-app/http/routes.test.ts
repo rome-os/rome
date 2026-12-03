@@ -5,7 +5,9 @@ import { discordAppRoutes } from "./routes.js";
 
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
 
-function app(over: Partial<DiscordAppCloud> = {}) {
+type Deps = Parameters<typeof discordAppRoutes>[0];
+
+function app(over: Partial<DiscordAppCloud> = {}, deps: Partial<Deps> = {}) {
   const cloud = {
     bindings: async () => ({
       servers: [{ serverId: "5", serverName: "Lab", createdAt: 1 }],
@@ -17,12 +19,27 @@ function app(over: Partial<DiscordAppCloud> = {}) {
     installUrl: async (byAccountId?: string) =>
       `https://discord.com/oauth2/authorize${byAccountId ? `?by=${byAccountId}` : ""}`,
     removeServer: async () => ({ removed: true, left: false }),
+    accountLinkUrl: async ({ personId, byAccountId }: { personId: string; byAccountId?: string }) =>
+      `https://discord.com/oauth2/authorize?person=${personId}&by=${byAccountId ?? ""}`,
+    removeUser: async () => ({ removed: true }),
     ...over,
   } as DiscordAppCloud;
   return discordAppRoutes({
     cloud,
     nameOf: async (userId) => (userId === "7" ? "Ray" : undefined),
     requester: async () => "acct-member",
+    isOn: () => true,
+    person: async () => "person-1",
+    accounts: {
+      of: async (personId) =>
+        personId === "person-1" ? { userId: "7", name: "ray", avatarUrl: null } : null,
+      teamNames: async () => ({
+        "mei@example.test": { userId: "8", name: "Mei", avatarUrl: null },
+      }),
+      guardian: async () => ({ name: "Ray", discord: null }),
+      unlinked: async () => {},
+    },
+    ...deps,
   });
 }
 
@@ -91,5 +108,105 @@ describe("the dashboard's routes for Rome's Discord bot", () => {
     }).request("/connections/discord-app/servers");
     expect(down.status).toBe(502);
     expect(await down.json()).toMatchObject({ error: "Discord is unavailable right now." });
+  });
+});
+
+describe("each person's own Discord account, for Settings → Team", () => {
+  it("shows the person's account, whether their direct messages come here, and the team's names", async () => {
+    const response = await app().request("/connections/discord-app/team");
+    expect(await response.json()).toEqual({
+      on: true,
+      you: { userId: "7", name: "ray", avatarUrl: null },
+      directHere: true,
+      guardian: { name: "Ray", discord: null },
+      members: { "mei@example.test": { userId: "8", name: "Mei", avatarUrl: null } },
+    });
+    const elsewhere = await app({
+      bindings: async () => ({ servers: [], users: [{ userId: "8", createdAt: 1 }] }),
+    }).request("/connections/discord-app/team");
+    expect(((await elsewhere.json()) as { directHere: unknown }).directHere).toBe(false);
+  });
+
+  it("says nothing of direct messages when the Worker can't say or the bot is off", async () => {
+    const down = await app({
+      bindings: async () => {
+        throw new DiscordAppRefused("http_503", "Discord is unavailable right now.", 503);
+      },
+    }).request("/connections/discord-app/team");
+    expect(((await down.json()) as { directHere: unknown }).directHere).toBeNull();
+    const off = await app({}, { isOn: () => false }).request("/connections/discord-app/team");
+    expect(await off.json()).toMatchObject({ on: false, directHere: null });
+  });
+
+  it("hands the signed-in person a link that names them twice", async () => {
+    const response = await app().request("/connections/discord-app/account-link", {
+      method: "POST",
+      headers: SAME_ORIGIN,
+    });
+    expect(await response.json()).toEqual({
+      url: "https://discord.com/oauth2/authorize?person=person-1&by=acct-member",
+    });
+  });
+
+  it("refuses a link or a disconnect to anyone but the person's own browser", async () => {
+    const nobody = app({}, { person: async () => null });
+    for (const [path, method] of [
+      ["/connections/discord-app/account-link", "POST"],
+      ["/connections/discord-app/account", "DELETE"],
+    ] as const) {
+      expect((await nobody.request(path, { method, headers: SAME_ORIGIN })).status).toBe(403);
+      const crossSite = await app().request(path, {
+        method,
+        headers: { "sec-fetch-site": "cross-site", origin: "https://evil.test" },
+      });
+      expect(crossSite.status).toBe(403);
+    }
+  });
+
+  it("disconnects: the direct messages stop first, then the account belongs to nobody", async () => {
+    const steps: string[] = [];
+    const response = await app(
+      {
+        removeUser: async (userId: string) => {
+          steps.push(`stop ${userId}`);
+          return { removed: true };
+        },
+      },
+      {
+        accounts: {
+          of: async () => ({ userId: "7", name: "ray", avatarUrl: null }),
+          teamNames: async () => ({}),
+          guardian: async () => ({ name: null, discord: null }),
+          unlinked: async (personId, userId) => {
+            steps.push(`forget ${personId} ${userId}`);
+          },
+        },
+      },
+    ).request("/connections/discord-app/account", { method: "DELETE", headers: SAME_ORIGIN });
+    expect(await response.json()).toEqual({ removed: true });
+    expect(steps).toEqual(["stop 7", "forget person-1 7"]);
+  });
+
+  it("keeps the account when the Worker refuses to stop its direct messages", async () => {
+    let forgot = false;
+    const response = await app(
+      {
+        removeUser: async () => {
+          throw new DiscordAppRefused("http_503", "Discord is unavailable right now.", 503);
+        },
+      },
+      {
+        accounts: {
+          of: async () => ({ userId: "7", name: "ray", avatarUrl: null }),
+          teamNames: async () => ({}),
+          guardian: async () => ({ name: null, discord: null }),
+          unlinked: async () => {
+            forgot = true;
+          },
+        },
+      },
+    ).request("/connections/discord-app/account", { method: "DELETE", headers: SAME_ORIGIN });
+    expect(response.status).toBe(502);
+    expect(forgot).toBe(false);
   });
 });

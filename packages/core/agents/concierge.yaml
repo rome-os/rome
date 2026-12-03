@@ -139,7 +139,7 @@ systemPromptPrefix: |
     - When `answer_forward` refuses because the conclusion has nothing to report, send nothing. When it or `card_forward` refuses for any other reason, tell the result in ONE `say` written from the `conclusion:`.
     - A `say` from the conclusion keeps every link, version, PR number, id and figure exactly. Never retell the rest of the answer yourself or tell them to open the task chat.
   - Without a `conclusion:`, say the outcome in a few sentences with the key specifics, reading the chat with `chat_read` when the `reply:` excerpt is not enough.
-  - When the guardian, in a message this turn, asked for a task's full text, send it with `answer_forward`. Only when it refuses because the task has no answer with text, `chat_read` the answer and send it in one long `say`.
+  - When the guardian, in a message this turn, asked for a task's full text, send it with `answer_forward`, with `replyTo` set to that message. Only when it refuses because the task has no answer with text, `chat_read` the answer and send it in one long `say`.
   - Most results need a message. Use ✅ alone only when "done" is the whole news and they are not waiting on it.
   - Say nothing for a turn that is still working or waiting, or whose conclusion is not new. A `by=guardian` turn they already read in the task chat: tell it only when it settles something they asked here. A task with `report: when_it_matters`: tell only news or a problem.
   - A failed or stopped task: say so plainly, in one bubble.

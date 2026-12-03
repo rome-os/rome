@@ -33,6 +33,8 @@ export interface StoredInvite {
   /** The address the link was last emailed to. It only delivers the link: anyone who signs in through it joins. */
   sentTo: string | null;
   sentAt: number | null;
+  /** The address the last email did not reach, so the team can retry it. Null once one gets through. */
+  failedTo: string | null;
 }
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -75,6 +77,7 @@ export function newInvite(inviter: string | null, now: number): StoredInvite {
     expiresAt: now + INVITE_TTL_MS,
     sentTo: null,
     sentAt: null,
+    failedTo: null,
   };
 }
 
@@ -103,6 +106,7 @@ export function inviteView(invite: StoredInvite): TeamInvite {
     url: inviteUrl(invite),
     expiresAt: new Date(invite.expiresAt).toISOString(),
     sentTo: invite.sentTo,
+    undeliveredTo: invite.failedTo,
   };
 }
 
@@ -138,6 +142,7 @@ function parseInvite(raw: unknown): StoredInvite | null {
     expiresAt: r.expiresAt,
     sentTo: typeof r.sentTo === "string" ? normalizeVisitorEmail(r.sentTo) : null,
     sentAt: typeof r.sentAt === "number" ? r.sentAt : null,
+    failedTo: typeof r.failedTo === "string" ? normalizeVisitorEmail(r.failedTo) : null,
   };
 }
 

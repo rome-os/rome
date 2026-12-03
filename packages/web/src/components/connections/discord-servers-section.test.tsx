@@ -92,7 +92,7 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(summary?.classList.contains("max-w-md")).toBe(true);
     expect(summary?.contains(screen.getByText(title))).toBe(true);
     expect(await screen.findByText("Ray's Lab")).toBeTruthy();
-    expect(screen.getByText("Direct messages enabled for Ray · @Rome in a channel.")).toBeTruthy();
+    expect(screen.getByText("@Rome in a channel.")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /Disconnect/ })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
   });
@@ -109,13 +109,13 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(calls).not.toContain("GET /api/connections/discord-app/servers");
   });
 
-  it("lists servers and the people who enabled direct messages", async () => {
+  it("lists servers, and leaves each person's Discord account to Settings → Team", async () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
     });
     section();
     expect(await screen.findByText("Ray's Lab")).toBeTruthy();
-    expect(screen.getByText("Direct messages enabled for Ray · @Rome in a channel.")).toBeTruthy();
+    expect(screen.getByText("@Rome in a channel.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add to server" })).toBeTruthy();
   });
 

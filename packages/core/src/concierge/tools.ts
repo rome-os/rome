@@ -189,6 +189,7 @@ function compactTask(
       ? {
           schedule: {
             at: schedule.at,
+            ...(schedule.tzid ? { tzid: schedule.tzid } : {}),
             ...(schedule.days ? { days: schedule.days } : {}),
             report: schedule.report,
             ...(details ? { brief: schedule.brief } : {}),
@@ -234,7 +235,15 @@ const SCHEDULE_PARAMETER = {
     "Run this task again and again: at each time, Rome sends `brief` into the task's own task chat, without a turn of yours, and the result comes back to you as any task's does. Between runs the task is later. On chat_update, null removes the schedule.",
   required: ["at"],
   properties: {
-    at: { type: "string", description: 'Local time in the guardian\'s zone, "HH:MM".' },
+    at: {
+      type: "string",
+      description: 'Local time in tzid, or the owner\'s zone when absent, "HH:MM".',
+    },
+    tzid: {
+      type: ["string", "null"],
+      description:
+        'IANA time zone such as "Asia/Taipei". Pins this task to that zone, independent of the owner. On chat_update, omission keeps the current choice; null returns to the owner\'s zone.',
+    },
     days: {
       type: "array",
       items: { type: "string", enum: [...SCHEDULE_WEEKDAYS] },
@@ -712,6 +721,15 @@ export async function buildConciergeTools(
     return target;
   };
 
+  // The message `replyTo` names, which a message the Concierge says replies
+  // to. On a connection the model sees no message ids: a replyTo that names
+  // none of the chat's is none instead of a refusal.
+  const replyTargetOf = async (replyTo: string | undefined) => {
+    if (!replyTo) return undefined;
+    if (!onConnection) return await requireReplyTarget(replyTo);
+    return (await webchatRepo.getReplyTarget(currentTurn().chatId, replyTo)) ?? undefined;
+  };
+
   // Task `taskId`'s start message, which its results and cards reply to
   // (docs/domains/chats.md#chat-thread), or undefined when it has none here.
   const startMessageOf = async (taskId: string | undefined) => {
@@ -832,13 +850,9 @@ export async function buildConciergeTools(
         "This chat has no private messages. Say it without the secret, or tell them to ask you for it on the dashboard.",
       );
     }
-    // On a connection the model sees no message ids: a replyTo that names
-    // none of the chat's quotes the turn's message instead of failing.
-    const target = replyTo
-      ? onConnection
-        ? ((await webchatRepo.getReplyTarget(chatId, replyTo)) ?? undefined)
-        : await requireReplyTarget(replyTo)
-      : undefined;
+    // On a connection, a replyTo that names none of the chat's messages
+    // quotes the turn's message.
+    const target = await replyTargetOf(replyTo);
     const parts: Parameters<typeof webchatRepo.addBackendMessage>[2] = [
       { type: "text", content: text, ...(format === "long" ? { format } : {}) },
     ];
@@ -963,7 +977,8 @@ export async function buildConciergeTools(
   // Forwards the question or approval `waitedOn` of task chat `taskChatId` as
   // the card itself: a task card that shows what it waits on and settles in
   // its task chat, so both chats show the same card and its one outcome
-  // (docs/domains/chats.md#task). It replies to the task's start message.
+  // (docs/domains/chats.md#task). It replies to `replyTo`, else to the
+  // task's start message.
   // Where this chat cannot draw cards, a question goes as a message, which
   // the guardian answers in words; `card_forward` refuses an approval there
   // before it gets here. Forwarding it twice in one turn is one message.
@@ -973,13 +988,14 @@ export async function buildConciergeTools(
     cardId: string,
     title: string,
     line: string,
+    replyTo?: Parameters<typeof addMessage>[1],
   ) => {
     const { chatId, turnId } = currentTurn();
-    const key = sayKey(`card:${cardId}`, undefined);
+    const key = sayKey(`card:${cardId}`, replyTo?.id);
     const repeated = service.saidInTurn(turnId, key);
     if (repeated) return repeated;
     const task = await tasks.repo.findBySession(taskChatId);
-    const start = await startMessageOf(task?.id);
+    const start = replyTo ?? (await startMessageOf(task?.id));
     // A card replies with no quote, as a forwarded result card does.
     const id =
       context.widgets === "card"
@@ -1008,17 +1024,22 @@ export async function buildConciergeTools(
   // Forwards the card message `cardId` of a task chat, as it is: Rome issues
   // it again here, checked as `show_card` checks one, so it never rests on
   // the task chat's stored part. It is a message of its own, as every card
-  // is, replying to the task's start message with no quote. Where this chat
+  // is, replying with no quote to `replyTo`, else to the task's start message. Where this chat
   // cannot draw cards, the card's plain-text line goes as a message instead.
-  // Forwarding the same card twice in one turn is one message, as a repeated
-  // `say` is.
-  const forwardCard = async (card: AgentCardPart, cardId: string, from: ForwardedFrom) => {
+  // Forwarding the same card twice in one turn to the same message is one
+  // message, as a repeated `say` is.
+  const forwardCard = async (
+    card: AgentCardPart,
+    cardId: string,
+    from: ForwardedFrom,
+    replyTo?: Parameters<typeof addMessage>[1],
+  ) => {
     const { chatId, turnId } = currentTurn();
-    const key = sayKey(`card:${cardId}`, undefined);
+    const key = sayKey(`card:${cardId}`, replyTo?.id);
     const repeated = service.saidInTurn(turnId, key);
     if (repeated) return repeated;
     const task = await tasks.repo.findBySession(from.chatId);
-    const start = await startMessageOf(task?.id);
+    const start = replyTo ?? (await startMessageOf(task?.id));
     let id: string;
     if (context.widgets === "card") {
       const issued = agentCardPart(card.ui, card.text, `forward-${randomUUID()}`);
@@ -1041,7 +1062,7 @@ export async function buildConciergeTools(
       service.noteSaid(task.id);
       await writeStatus("settle", () => tasks.resultSaid(task.id));
     }
-    await settleAnswered(undefined, task?.id);
+    await settleAnswered(replyTo?.id, task?.id);
     // The push shows the task's title and a preview of the card's line (the
     // guardian's call, 2026-11-14). A secret is kept off the lock screen only
     // by `say … private`.
@@ -1065,11 +1086,17 @@ export async function buildConciergeTools(
   };
 
   // Forwards the final answer of task chat `taskChatId` as it is: its body,
-  // which the guardian reads whole, as one long message replying to the
-  // task's start message, then each card that answer showed. Everything that
-  // can refuse comes before anything is said. Forwarding the same answer
-  // twice in one turn is one message.
-  const forwardAnswer = async (taskChatId: string, title: string, isPrivate: boolean) => {
+  // which the guardian reads whole, as one long message replying to
+  // `replyTo`, else to the task's start message, then each card that answer
+  // showed, replying to the same message. Everything that can refuse comes
+  // before anything is said. Forwarding the same answer twice in one turn
+  // to the same message is one message.
+  const forwardAnswer = async (
+    taskChatId: string,
+    title: string,
+    isPrivate: boolean,
+    replyTo: string | undefined,
+  ) => {
     const { chatId, turnId } = currentTurn();
     if (onConnection && isPrivate) {
       throw new Error(
@@ -1108,18 +1135,19 @@ export async function buildConciergeTools(
         "Its answer holds nothing beyond its conclusion. Nothing was sent: tell the result from the conclusion with say.",
       );
     }
-    const key = sayKey(`answer:${answer.id}`, undefined);
+    const named = await replyTargetOf(replyTo);
+    const key = sayKey(`answer:${answer.id}`, named?.id);
     const task = await tasks.repo.findBySession(taskChatId);
+    const target = named ?? (await startMessageOf(task?.id));
     let messageId = service.saidInTurn(turnId, key);
     if (!messageId) {
-      const start = await startMessageOf(task?.id);
-      messageId = await addMessage([{ type: "text", content: body, format: "long" }], start);
+      messageId = await addMessage([{ type: "text", content: body, format: "long" }], target);
       service.keepSaid(turnId, key, messageId);
       if (task) {
         service.noteSaid(task.id);
         await writeStatus("settle", () => tasks.resultSaid(task.id));
       }
-      await settleAnswered(undefined, task?.id);
+      await settleAnswered(named?.id, task?.id);
       // The push names the task only: the body may hold a secret no one marked.
       said(chatId, turnId, null, isPrivate, title);
     }
@@ -1129,7 +1157,7 @@ export async function buildConciergeTools(
     const cardsNotSent: Array<{ cardId: string; reason: string }> = [];
     for (const card of final.cards) {
       try {
-        cards.push(await forwardCard(card.card, card.id, { chatId: taskChatId, title }));
+        cards.push(await forwardCard(card.card, card.id, { chatId: taskChatId, title }, named));
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         cardsNotSent.push({ cardId: card.id, reason });
@@ -1654,7 +1682,7 @@ export async function buildConciergeTools(
             }
             if (!service.deps.schedules) throw new Error("Rome cannot schedule tasks here");
             const kept = args.schedule === null ? null : await service.deps.schedules.of(chatId);
-            schedule = parseTaskSchedule(args.schedule, kept?.brief);
+            schedule = parseTaskSchedule(args.schedule, kept?.brief, kept?.tzid);
             // A changed schedule keeps the skill its runs were started with.
             if (schedule && kept?.skill) schedule.skill = kept.skill;
           }
@@ -1854,16 +1882,17 @@ export async function buildConciergeTools(
         "A task's question card or approval goes as the card itself: the guardian answers or decides it here or in the task chat, and both show the one outcome. Only the guardian's tap on the card decides an approval, and a vault approval still asks for their PIN there; you never decide one. An approval already decided, or one this chat cannot show as a card, is refused and nothing is sent. " +
         "To send several cards, call it once for each: every card is a message of its own. Any card of a task chat started from this Concierge chat can go, from any turn. " +
         "An id that names no such card is refused and nothing is sent: then tell the result yourself with say, replying to the task's start message. " +
-        "The message replies to the task's start message and leaves it where it is, so several cards all reply to the same one.",
+        "The message replies to the task's start message, or to the message replyTo names, and leaves the task's start where it is, so several cards all reply to the same one.",
       inputSchema: {
         type: "object",
         required: ["cardId"],
-        properties: { cardId: { type: "string" } },
+        properties: { cardId: { type: "string" }, replyTo: REPLY_TO_PARAMETER },
       },
       handler: (input) =>
         runTool("card_forward", input, async (args) => {
           const cardId = requireString(args, "cardId");
           currentTurn();
+          const replyTo = await replyTargetOf(optionalString(args, "replyTo"));
           const found = await messages.cardIn(cardId);
           const holder = found ? await webchatRepo.getSession(found.chatId) : undefined;
           // A task's question card or approval goes as itself: the same card,
@@ -1883,6 +1912,7 @@ export async function buildConciergeTools(
                 cardId,
                 chat.name,
                 question.line,
+                replyTo,
               );
               return { forwarded: context.widgets === "card" ? "card" : "card_text", messageId };
             }
@@ -1906,6 +1936,7 @@ export async function buildConciergeTools(
                 cardId,
                 chat.name,
                 approval.line,
+                replyTo,
               );
               return { forwarded: "card", messageId };
             }
@@ -1917,17 +1948,19 @@ export async function buildConciergeTools(
             );
           }
           const chat = await requireOwnTaskChat(found.chatId);
-          const messageId = await forwardCard(found.card, cardId, {
-            chatId: found.chatId,
-            title: chat.name,
-          });
+          const messageId = await forwardCard(
+            found.card,
+            cardId,
+            { chatId: found.chatId, title: chat.name },
+            replyTo,
+          );
           return { forwarded: context.widgets === "card" ? "card" : "card_text", messageId };
         }),
     },
     {
       name: "answer_forward",
       description:
-        "Send the guardian a task chat's latest final answer as it is, by the task's chatId: Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, then every card that answer showed, each a message of its own. " +
+        "Send the guardian a task chat's latest final answer as it is, by the task's chatId: Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, or to the message replyTo names, then every card that answer showed, each a message of its own replying to the same message. " +
         "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
         "Send nothing that repeats it.",
       inputSchema: {
@@ -1941,6 +1974,7 @@ export async function buildConciergeTools(
               ? "Refused here: this chat has no private messages."
               : "Set when the answer holds a code, password, token or other secret, as its conclusion says. The phone never shows a forwarded answer, only the task's name.",
           },
+          replyTo: REPLY_TO_PARAMETER,
         },
       },
       handler: (input) =>
@@ -1952,6 +1986,7 @@ export async function buildConciergeTools(
             taskChatId,
             chat.name,
             args.private === true,
+            optionalString(args, "replyTo"),
           );
           return {
             forwarded: "answer",

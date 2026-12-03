@@ -1,6 +1,6 @@
 // A task's repeating schedule: every day, or on some weekdays, at a time in its
-// owner's zone, its brief goes straight into its own task chat, with no
-// Concierge turn. The work comes back the way any task's does. A schedule is a
+// owner's zone or a fixed zone, its brief goes into its own task chat, with
+// no Concierge turn. The work comes back the way any task's does. A schedule is a
 // routine on the routine engine, one per task, keyed by the task chat's id
 // (docs/adrs/scheduled-tasks.md).
 
@@ -13,6 +13,7 @@ import { TASK_SCHEDULE_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import type { Routine, ScheduleTrigger } from "../routines/types.js";
 import { toRoutine } from "../db/repositories/routines.js";
 import { createLogger } from "../logger.js";
+import { parseTimeZone } from "../lib/timezone.js";
 import type { ConciergeOwner } from "../webchat/owner.js";
 
 const log = createLogger("concierge-task-schedule");
@@ -32,8 +33,10 @@ export type ScheduleReport = (typeof SCHEDULE_REPORTS)[number];
 
 /** When a task runs, and what each run sends and reports. */
 export interface TaskSchedule {
-  /** Local time in the owner's zone, "HH:MM". */
+  /** Local time in `tzid`, or the owner's zone when absent, "HH:MM". */
   at: string;
+  /** An explicit fixed IANA zone; absent schedules follow their owner. */
+  tzid?: string;
   /** The weekdays it runs on; every day when absent. */
   days?: ScheduleWeekday[];
   report: ScheduleReport;
@@ -71,9 +74,14 @@ const CRON_DAY: Record<ScheduleWeekday, number> = {
 /**
  * Reads a schedule from a tool's arguments: an object sets it, null removes
  * it. `brief` is the one to keep when the object leaves it out. Throws a
- * message the Concierge can act on.
+ * message the Concierge can act on. An omitted zone keeps `keptTzid`; null
+ * returns to the owner's zone.
  */
-export function parseTaskSchedule(raw: unknown, brief: string | undefined): TaskSchedule | null {
+export function parseTaskSchedule(
+  raw: unknown,
+  brief: string | undefined,
+  keptTzid?: string,
+): TaskSchedule | null {
   if (raw === null) return null;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error('schedule must be an object such as { "at": "12:25" }, or null to remove it');
@@ -83,6 +91,17 @@ export function parseTaskSchedule(raw: unknown, brief: string | undefined): Task
   const match = /^(\d{1,2}):(\d{2})$/.exec(at);
   if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) {
     throw new Error('schedule.at must be a local time "HH:MM", such as "12:25"');
+  }
+  const zone = value.tzid === undefined ? keptTzid : value.tzid;
+  let tzid: string | undefined;
+  if (zone !== undefined && zone !== null) {
+    const parsed = parseTimeZone(zone);
+    if (!parsed || /^[+-]/.test(parsed)) {
+      throw new Error(
+        'schedule.tzid must be an IANA time zone, such as "Asia/Taipei", or null to follow the owner',
+      );
+    }
+    tzid = parsed;
   }
   let days: ScheduleWeekday[] | undefined;
   if (value.days !== undefined && value.days !== null) {
@@ -110,6 +129,7 @@ export function parseTaskSchedule(raw: unknown, brief: string | undefined): Task
   const [hour, minute] = at.split(":");
   return {
     at: `${hour.padStart(2, "0")}:${minute}`,
+    ...(tzid ? { tzid } : {}),
     ...(days ? { days } : {}),
     report: report as ScheduleReport,
     brief: kept,
@@ -142,6 +162,7 @@ export function scheduleOfRoutine(routine: Routine): (TaskSchedule & { taskId: s
   return {
     taskId: args.chatId,
     at: routine.trigger.localTime,
+    ...(typeof args.tzid === "string" ? { tzid: routine.trigger.tzid } : {}),
     ...(days ? { days } : {}),
     report: args.report === "when_it_matters" ? "when_it_matters" : "every_run",
     brief: args.brief,
@@ -189,16 +210,21 @@ export class TaskSchedules {
     task: { id: string; title: string; owner: ConciergeOwner },
     schedule: TaskSchedule,
   ): Promise<void> {
-    // The guardian's floats with the guardian's zone, as every floating
-    // routine does; a visitor's is fixed to their own.
     const floating = task.owner === "guardian";
-    const trigger = triggerOf(schedule, await this.deps.timezoneOf(task.owner), floating);
+    const trigger = triggerOf(
+      schedule,
+      schedule.tzid ?? (await this.deps.timezoneOf(task.owner)),
+      !schedule.tzid && floating,
+    );
     // The task is the one source of truth for where a run goes: its task
     // chat and the Concierge chat it reports to are read from its row.
     const args = {
       chatId: task.id,
       report: schedule.report,
       brief: schedule.brief,
+      // A visitor's owner-bound schedule also uses a fixed trigger. Keep the
+      // explicit choice apart so an owner-zone change leaves it alone.
+      ...(schedule.tzid ? { tzid: schedule.tzid } : {}),
       ...(schedule.skill ? { skill: schedule.skill } : {}),
     };
     const key = taskScheduleKey(task.id);
@@ -226,7 +252,7 @@ export class TaskSchedules {
   /**
    * Moves owner `owner`'s fixed schedules to their new zone `timezone`, so
    * each still runs at its local time there. The guardian's float, and follow
-   * their zone on their own.
+   * their zone on their own. Explicit fixed zones stay where they are.
    */
   async rezone(owner: ConciergeOwner, timezone: string): Promise<void> {
     for (const routine of await this.deps.routines.listRoutines()) {
@@ -236,6 +262,7 @@ export class TaskSchedules {
         routine.actionName !== CONCIERGE_TASK_RUN_ACTION ||
         trigger.type !== "schedule" ||
         trigger.tzMode !== "fixed" ||
+        typeof (routine.args as Record<string, unknown>).tzid === "string" ||
         trigger.tzid === timezone ||
         typeof taskId !== "string" ||
         (await this.deps.ownerOf(taskId)) !== owner

@@ -51,7 +51,7 @@ it("lists devices independently of the settings request", async () => {
       { id: "two", name: "Desktop", platform: "linux", status: "not_connected" },
     ],
   }));
-  expect(await screen.findByText("Linux · Not connected")).toBeTruthy();
+  expect(await screen.findByText("Not connected")).toBeTruthy();
   expect(screen.getByRole("link", { name: /Desktop/ }).getAttribute("href")).toBe(
     "/settings/devices/two",
   );
@@ -66,7 +66,7 @@ it("shows a device that could not be checked as unknown", async () => {
       { id: "two", name: "Desktop", platform: "linux", status: "unknown" },
     ],
   }));
-  expect(await screen.findByText("Linux · Unknown")).toBeTruthy();
+  expect(await screen.findByText("Unknown")).toBeTruthy();
 });
 
 it("drops the device list when a later read cannot reach the service", async () => {
@@ -517,7 +517,7 @@ describe("this device in the Mac app", () => {
     // One card: the flag sits on the account's device, not on a card of its own.
     expect(screen.getAllByText("This device")).toHaveLength(1);
     expect(screen.getAllByText("RayBook")).toHaveLength(1);
-    expect(screen.getByText("macOS · Connected")).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
     await userEvent.click(menu);
     await userEvent.click(await screen.findByRole("menuitem", { name: "Disconnect" }));
     await userEvent.click(
@@ -530,9 +530,9 @@ describe("this device in the Mac app", () => {
   it("follows the status the app pushes", async () => {
     const { push } = installBridge();
     renderDevices(online);
-    await screen.findByText("macOS · Connected");
+    await screen.findByText("Connected");
     act(() => push({ state: "offline", deviceId: "this-mac", name: "RayBook.local" }));
-    expect(await screen.findByText("macOS · Not connected")).toBeTruthy();
+    expect(await screen.findByText("Not connected")).toBeTruthy();
   });
 
   it("draws the cards once the app names this computer, with it first", async () => {

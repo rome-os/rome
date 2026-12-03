@@ -5,6 +5,7 @@ import type { UnknownSenderMessage } from "../../participation/unknown-senders.j
 import {
   ANSWERED_KEPT,
   answerUnknownSenders,
+  unknownDiscordSenderAnswer,
   unknownSenderAnswer,
 } from "./unknown-sender-answer.js";
 
@@ -27,6 +28,10 @@ function harness(
     fails?: boolean;
     /** What the private send throws instead of sending. */
     refuses?: Error;
+    /** The connection's kind. */
+    kind?: string;
+    /** Whether Rome's own Discord bot (`discord_app`) connects on Settings → Team. */
+    connectsOnTeam?: boolean;
   } = {},
 ) {
   const sent: Sent[] = [];
@@ -64,7 +69,7 @@ function harness(
   };
   const connection = {
     id: "conn-1",
-    connectionKind: "slack_app",
+    connectionKind: options.kind ?? "slack_app",
     withTalker: (call: (live: typeof talker) => unknown) => call(talker),
   } as unknown as Connection;
   const tell = answerUnknownSenders({
@@ -76,6 +81,7 @@ function harness(
     },
     publicOrigin: () => (options.origin === undefined ? ORIGIN : options.origin),
     now: () => clock,
+    ...(options.connectsOnTeam ? { connectsOnTeam: (kind: string) => kind === "discord_app" } : {}),
   });
   return {
     tell,
@@ -110,6 +116,19 @@ describe("answerUnknownSenders", () => {
       { chatId: "D1", text: unknownSenderAnswer(LINK), replyToMessageId: "1.2" },
     ]);
     expect(sent[0]?.text).toContain(LINK);
+  });
+
+  it("points an account on Rome's own Discord bot at Settings → Team, where it connects with no code", async () => {
+    const { tell, sent } = harness({ kind: "discord_app", connectsOnTeam: true });
+    await tell({ ...message(), sender: { platform: "discord", id: "100000000000000001" } });
+    expect(sent[0]?.text).toBe(unknownDiscordSenderAnswer(`${ORIGIN}/settings/team`));
+    expect(sent[0]?.text).not.toContain("code");
+  });
+
+  it("keeps the code for an account on a guardian's own Discord bot", async () => {
+    const { tell, sent } = harness({ kind: "discord", connectsOnTeam: true });
+    await tell({ ...message(), sender: { platform: "discord", id: "100000000000000001" } });
+    expect(sent[0]?.text).toBe(unknownSenderAnswer(LINK));
   });
 
   it("answers an account again only after 24 hours", async () => {

@@ -138,6 +138,13 @@ export const TABS = [
 
 type Tab = (typeof TABS)[number];
 
+// Favors is hidden from the Settings menu while the feature is not offered.
+// `/settings/favors` still opens it, so the feature keeps working for anyone with the link.
+const HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(["Favors"]);
+
+/** The tabs the Settings menu lists, in order. */
+export const MENU_TABS: readonly Tab[] = TABS.filter((tab) => !HIDDEN_TABS.has(tab));
+
 // Only these tabs read what `loadAll` fetches (/api/settings). Team, Connections,
 // Devices and Favors own their requests, and Appearance reads the theme/i18n context, so neither the initial settings load
 // nor a settings failure has anything to say about them — gating every tab on one

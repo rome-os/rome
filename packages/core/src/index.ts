@@ -74,7 +74,11 @@ import { createUsageAppDirectory } from "./usage/app-directory.js";
 import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attribution.js";
 import { UsageRecorder } from "./usage/recorder.js";
 import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
-import { type SessionActor, withoutSessionActor } from "./access/session-actor.js";
+import {
+  currentSessionActor,
+  type SessionActor,
+  withoutSessionActor,
+} from "./access/session-actor.js";
 import type { TeamActor } from "./access/team.js";
 import { reportBootVersion, commitBootVersion } from "./instance/boot-version-report.js";
 import { getBuildInfo } from "./build-info.js";
@@ -299,6 +303,8 @@ import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
+import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
+import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
 import { createAppStartedDispatcher } from "./apps/app-started.js";
 import { AgentSessionBridge } from "./core/agent-session-bridge.js";
@@ -431,6 +437,7 @@ import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
+  DISCORD_APP_KIND,
   deliverDiscordFrame,
   discordApp,
   isDiscordFrame,
@@ -2418,6 +2425,8 @@ async function main() {
     // oauth_pending_attempts table for the begin-redirect + return-leg redeem.
     db,
   });
+  // The Discord accounts people connect in Settings → Team.
+  const teamDiscordAccounts = discordAccounts(db, accountProfilesRepo);
   // The kinds of connection laid out under connections/kinds/. Leaving a kind
   // out is deleting its line.
   const connectionKinds: KindMount[] = [
@@ -2438,6 +2447,26 @@ async function main() {
         (await createIdentity(db).personOf({ platform: "discord", accountId: userId }))?.name ??
         undefined,
       requester: requestRomeCloudAccount,
+      isOn: () =>
+        connectionRegistry
+          .all()
+          .some((connection) => connection.connectionKind === DISCORD_APP_KIND),
+      person: async () => ownBrowserPerson(db, await currentSessionActor()),
+      accountLinked: (link) => teamDiscordAccounts.linked(link),
+      accounts: {
+        of: (personId) => teamDiscordAccounts.of(personId),
+        teamNames: () => teamDiscordAccounts.byEmail([...dashboardAccessState.cloudEmails()]),
+        guardian: async () => {
+          const personId = await guardianPerson(db);
+          const account = personId ? await teamDiscordAccounts.of(personId) : null;
+          const name = await settingsRepo.get<unknown>("guardianName");
+          return {
+            name: typeof name === "string" && name ? name : null,
+            discord: account,
+          };
+        },
+        unlinked: (personId, userId) => teamDiscordAccounts.unlinked(personId, userId),
+      },
     }),
     linkedin({
       syncSink: refreshingAfter(
@@ -2535,6 +2564,7 @@ async function main() {
         tell: answerUnknownSenders({
           registry: connectionRegistry,
           publicOrigin: () => getConfiguredInstanceOrigin(),
+          connectsOnTeam: (connectionKind) => connectionKind === DISCORD_APP_KIND,
         }),
         isRomes: (account) =>
           connectedAccounts.get({ platform: account.platform, accountId: account.id }) !== null,

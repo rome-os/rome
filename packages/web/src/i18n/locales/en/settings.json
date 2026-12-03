@@ -78,7 +78,8 @@
     "warningTitle": "This code is yours alone",
     "warningBody": "Send it only from your own account, and share it with nobody. Whoever sends it gets your access to Rome.",
     "errorTitle": "Could not get a code",
-    "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian for an invite link."
+    "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian for an invite link.",
+    "discordNote": "For Rome's own Discord bot, connect your account with Connect Discord under your name in Settings → Team. It needs no code."
   },
   "connections": {
     "loading": "Loading connections",
@@ -650,8 +651,7 @@
       "servers": "Servers",
       "empty": "Add Rome to a server to @mention it in channels.",
       "manage": "More",
-      "disconnect": "Disconnect Discord",
-      "linkedAs": "Direct messages enabled for {{name}}"
+      "disconnect": "Disconnect Discord"
     },
     "telegramUser": {
       "fallbackName": "Telegram user",
@@ -709,43 +709,60 @@
   },
   "team": {
     "members": {
-      "title": "People",
-      "description": "People here can use this Rome as you do.",
-      "placeholder": "name@example.com",
-      "empty": "Only you can use this Rome until you invite someone.",
-      "joined": "Joined",
+      "title": "Members",
+      "description": "Everyone on the team can see and do everything in this Rome, including inviting and removing members.",
+      "empty": "No one else yet. Invite someone to share this Rome.",
+      "active": "Active",
       "notSignedIn": "Not signed in yet",
+      "notSignedInHint": "Added by email. Gets in by signing in with this address.",
       "actions": "Actions for {{name}}",
       "removeAction": "Remove",
+      "removeTitle": "Remove {{email}}?",
+      "removeBody": "They lose access to this Rome at once. Every pending invite link ends too, so send new ones to anyone still invited.",
       "saveFailedFallback": "Failed to save the team.",
       "loadFailed": "Failed to load the team"
     },
     "invite": {
-      "open": "Invite",
-      "title": "Invite someone",
       "emailLabel": "Email",
+      "placeholder": "Invite by email — name@example.com",
       "invalidEmail": "Enter a valid email address.",
       "send": "Send invite",
       "sending": "Sending…",
       "sentTo": "Invite sent to {{email}}",
-      "emailFailed": "The email couldn't be sent. Send this link yourself.",
-      "emailUnavailable": "This Rome can't send email. Send this link yourself.",
       "linkLabel": "Invite link",
       "copy": "Copy",
       "copiedShort": "Copied",
-      "done": "Done",
+      "done": "Dismiss",
       "tooMany": "Up to 20 invite links can wait at once. Revoke one first.",
       "failed": "Couldn't create the invite. Please try again.",
+      "pendingTitle": "Pending invites",
       "rowLink": "Invite link",
-      "rowSentTo": "Sent to {{email}}",
-      "expires": "Expires {{when}}",
-      "actions": "Invite link actions",
+      "sentMeta": "Invite sent · expires {{when}}",
+      "linkMeta": "Not emailed · expires {{when}}",
       "copyAction": "Copy link",
-      "resendAction": "Resend email",
+      "resendAction": "Resend",
       "revokeAction": "Revoke",
+      "revokeLabel": "Revoke the invite for {{name}}",
       "copied": "Link copied",
-      "revoked": "Invite link revoked",
-      "cooldown": "Wait a minute before sending this invite again."
+      "revoked": "Invite revoked",
+      "cooldown": "Wait a minute before sending this invite again.",
+      "notDelivered": "Couldn't email {{email}}",
+      "noEmail": "This Rome can't send email",
+      "handOverBody": "The invite was created. Copy the link below and send it to them yourself.",
+      "undeliveredMeta": "Email not delivered · share the link yourself",
+      "retryAction": "Retry email"
+    },
+    "discord": {
+      "connect": "Connect Discord",
+      "directElsewhere": "Direct messages go to another Rome.",
+      "useHere": "Use this Rome",
+      "disconnect": "Disconnect",
+      "connectFailed": "Couldn't open Discord. Try again.",
+      "disconnectFailed": "Couldn't disconnect Discord. Try again.",
+      "notConnected": "Not connected",
+      "guardian": "Guardian",
+      "morePlatforms": "Connect more platforms",
+      "comingSoonAll": "More platforms are coming soon."
     }
   },
   "aiTools": {
@@ -799,15 +816,15 @@
       "apiKeyNeedsUpdate": "API key needs update",
       "signedInWith": "Signed in with <1>{{method}}</1>",
       "signedIn": "Signed in",
-      "accountType": "Account type: <1>{{type}}</1>"
+      "justNow": "just now"
     },
     "authSource": {
       "environmentApiKey": "Environment API key"
     },
     "usage": {
       "unavailable": "Usage is unavailable right now.",
-      "fiveHour": "5H USED",
-      "sevenDay": "7D USED",
+      "fiveHour": "5-hour window",
+      "sevenDay": "7-day window",
       "resetsIn": "Resets in <1>{{time}}</1>"
     },
     "logIn": "Log in",
@@ -898,7 +915,8 @@
       "creditsBecomeDefaultStay": "Rome credits become the default for new chats. Existing chats stay on {{leaving}} and wait until you log in again.",
       "pause": "Chats pause until you log in again.",
       "pauseOrCredits": "Chats pause until you log in again, or until you switch every chat to Rome credits."
-    }
+    },
+    "lastChecked": "Last checked {{time}}"
   },
   "advanced": {
     "presentationMode": {
@@ -1014,7 +1032,7 @@
     "uptimePrefix": "running for {{uptime}}",
     "buildPrefix": "build {{sha}} · built {{builtAt}}",
     "computerUse": {
-      "title": "Computer Use",
+      "title": "Browser Use",
       "refresh": "Refresh",
       "loadFailed": "Could not refresh browser connections",
       "loading": "Checking browser connections…",

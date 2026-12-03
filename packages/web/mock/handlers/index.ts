@@ -1697,6 +1697,17 @@ const upgradeStatus = (): Omit<UpgradeStatus, "receivedAt"> => ({
   serverNow: Date.now(),
 });
 
+/** A Discord avatar for the mock, drawn inline so the mock needs no network. */
+const mockAvatar = (color: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${color}"/><circle cx="32" cy="26" r="12" fill="#fff"/><rect x="14" y="42" width="36" height="16" rx="8" fill="#fff"/></svg>`,
+  )}`;
+
+/** The mock's signed-in person's Discord account, for Settings → Team. */
+const mockTeamDiscord: {
+  you: { userId: string; name: string; avatarUrl: string } | null;
+} = { you: null };
+
 /** A server icon for the mock, drawn inline so the mock needs no network. */
 const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6f5e"/><stop offset="1" stop-color="#7cc4a4"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><path d="M18 70 L40 40 L54 58 L64 46 L80 70 Z" fill="#f4efe4"/><circle cx="68" cy="28" r="8" fill="#f4efe4"/></svg>',
@@ -2156,7 +2167,7 @@ export const handlers = [
       ],
     }),
   ),
-  // Rome's own Discord bot: the servers and accounts bound to this Rome.
+  // Rome's own Discord bot: the servers bound to this Rome.
   http.get("/api/connections/discord-app/servers", () =>
     HttpResponse.json({
       servers: [
@@ -2173,7 +2184,6 @@ export const handlers = [
           createdAt: Date.now(),
         },
       ],
-      users: [{ userId: "300000000000000001", name: "Mock Member", createdAt: Date.now() }],
     }),
   ),
   http.post("/api/connections/discord-app/install-link", () =>
@@ -2182,6 +2192,36 @@ export const handlers = [
   http.delete("/api/connections/discord-app/servers/:serverId", () =>
     HttpResponse.json({ removed: true, left: true }),
   ),
+  // Settings → Team: the signed-in person's Discord account and the team's.
+  // Connect opens Discord's page; Disconnect clears the account, Connect brings
+  // it back on the next read, so both rows of the mock can be seen.
+  http.get("/api/connections/discord-app/team", () =>
+    HttpResponse.json({
+      on: true,
+      you: mockTeamDiscord.you,
+      directHere: mockTeamDiscord.you ? false : null,
+      guardian: { name: "Ray", discord: mockTeamDiscord.you },
+      members: {
+        "partner@example.com": {
+          userId: "300000000000000001",
+          name: "Partner",
+          avatarUrl: mockAvatar("#3ba55c"),
+        },
+      },
+    }),
+  ),
+  http.post("/api/connections/discord-app/account-link", () => {
+    mockTeamDiscord.you = {
+      userId: "300000000000000002",
+      name: "Mei",
+      avatarUrl: mockAvatar("#eb459e"),
+    };
+    return HttpResponse.json({ url: "https://discord.com/oauth2/authorize?client_id=mock" });
+  }),
+  http.delete("/api/connections/discord-app/account", () => {
+    mockTeamDiscord.you = null;
+    return HttpResponse.json({ removed: true });
+  }),
   // An authorized grant is what puts Disconnect on a card, so seeding the three
   // above without this would make every one of those buttons fail locally.
   // Teardown is real here, the way the route runs it: the grant relocks and
