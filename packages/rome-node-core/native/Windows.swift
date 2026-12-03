@@ -746,7 +746,7 @@ final class Windows: @unchecked Sendable {
         let elementBounds = boundsOfElement(node)
         return try Self.dispatchAccessibilityAction(action, binding: id, window: match.row, capture: value.capture,
                                                     pointer: bindings.pointer, elementBounds: elementBounds,
-                                                    approachUntil: value.context.expires - 0.1, live: { try checkLive(value) },
+                                                    approachUntil: value.context.expires - 0.1, live: live,
                                                     revalidate: {
             let latest = try revalidate(value)
             guard value.context.expires > ProcessInfo.processInfo.systemUptime,
@@ -780,8 +780,12 @@ final class Windows: @unchecked Sendable {
                                             live: () throws -> Void, revalidate: () throws -> WindowRow,
                                             perform: () throws -> AXError) throws -> [String: Any] {
         if let feedback = accessibilityPointerFeedback(action: action, elementBounds: elementBounds, windowBounds: window.bounds) {
-            // Shorten the glide rather than let it expire the element reference.
-            try pointer.approachAndWait(feedback.point, binding: id, window: window, until: limit, live: live)
+            // Shorten the glide rather than let it expire the element reference. The capture check stays out of
+            // `live` because `live` also runs inside `whileActive`, whose lock `isActive` takes again.
+            try pointer.approachAndWait(feedback.point, binding: id, window: window, until: limit) {
+                try live()
+                guard capture.isActive else { throw Failure("binding_unavailable") }
+            }
         }
         let latest = try revalidate()
         let status = try capture.whileActive {

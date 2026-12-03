@@ -288,7 +288,13 @@ final class SelfTest {
         private let output: ScreenControlCapture.Output
         private(set) var startCount = 0
         private(set) var stopCount = 0
-        private(set) var isActive = false
+        private(set) var reentered = false
+        private var inside = false
+        private var active = false
+        var isActive: Bool {
+            if inside { reentered = true }
+            return active
+        }
         let starts: Bool
 
         init(starts: Bool, onEnd: @escaping @Sendable () -> Void) {
@@ -300,22 +306,25 @@ final class SelfTest {
             startCount += 1
             try check()
             guard starts else { throw Failure("capture_failed") }
-            isActive = output.didStart()
+            active = output.didStart()
         }
 
+        // The real capture holds a non-recursive lock here, so reading isActive inside would deadlock.
         func whileActive<T>(_ body: () throws -> T) throws -> T {
-            guard isActive else { throw Failure("binding_unavailable") }
+            guard active else { throw Failure("binding_unavailable") }
+            inside = true
+            defer { inside = false }
             return try body()
         }
 
         func stop() {
             stopCount += 1
-            isActive = false
+            active = false
             _ = output.end(notify: false)
         }
 
         func systemStop() {
-            isActive = false
+            active = false
             _ = output.end(notify: true)
         }
     }
@@ -462,6 +471,24 @@ final class SelfTest {
             }, revalidate: { throw Failure("unexpected revalidation") }) { throw Failure("unexpected dispatch") }
         }
         try expect(pointer.events == ["approach \(expected.feedback.point)"], "AX cancellation during the wait skips dispatch")
+
+        let lost = TestCapture(starts: true, onEnd: {})
+        try lost.start(check: {})
+        let lostPointer = PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 1)
+        try rejects("binding_unavailable") {
+            _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: lost,
+                                                         pointer: lostPointer, elementBounds: frame, live: { lost.stop() },
+                                                         revalidate: { throw Failure("unexpected revalidation") }) {
+                throw Failure("unexpected dispatch")
+            }
+        }
+        try expect(lostPointer.events == ["approach \(expected.feedback.point)"], "AX capture loss during the wait skips dispatch")
+        let checked = TestCapture(starts: true, onEnd: {})
+        try checked.start(check: {})
+        _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: checked,
+                                                    pointer: PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 0.05),
+                                                    elementBounds: frame, live: {}, revalidate: { window }) { .success }
+        try expect(!checked.reentered, "AX dispatch never reads capture state inside its capture lock")
 
         let moved = WindowRow(id: window.id, pid: window.pid, bounds: window.bounds.offsetBy(dx: 40, dy: 0))
         let movedPointer = PointerRecorder(arrival: 0)
