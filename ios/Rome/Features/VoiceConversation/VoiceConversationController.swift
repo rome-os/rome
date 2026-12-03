@@ -2,6 +2,17 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
+/// Where a voice conversation's words show: the chat it talks in.
+@MainActor
+protocol VoiceConversationWords: AnyObject {
+    /// The guardian's words not sent yet, as they grow; empty shows none.
+    func voiceHeard(_ words: String)
+    /// Rome sent the guardian's turn to the chat as the message `inputId`.
+    func voiceTurnSent(_ text: String, inputId: String)
+    /// The chat refused a turn, so nothing sent in this conversation was stored.
+    func voiceTurnsRefused()
+}
+
 /// One message field's voice conversation: whether it runs, Rome's state,
 /// mute, and why the last one ended on its own. As in a call, it goes on with
 /// the screen locked or another app in front (the `audio` background mode). A
@@ -27,6 +38,10 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     @ObservationIgnored private let remote: VoiceConversationRemote
     /// Where the app's trips to the background and audio interruptions are told.
     @ObservationIgnored private let center: NotificationCenter
+    /// The chat that shows the guardian's words as they are heard, then sent.
+    @ObservationIgnored weak var words: VoiceConversationWords?
+    /// What Rome has heard of the guardian's turn, not sent yet.
+    @ObservationIgnored private var heard = ""
 
     init(noticeTimer: VoiceNoticeTimer = VoiceNoticeTimer(), center: NotificationCenter = .default,
          makeAudio: @escaping @MainActor () -> VoiceConversationAudio = VoiceConversationAudios.make,
@@ -41,13 +56,15 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
 
     /// Starts a voice conversation in `chat`. Does nothing while one runs, or
     /// without a signed-in instance.
-    func start(service: VoiceInputService, chat: String) {
+    func start(service: VoiceInputService, chat: String, words: VoiceConversationWords? = nil) {
         guard conversation == nil, let request = service.conversationSocketRequest() else { return }
-        start(request: request, chat: chat)
+        start(request: request, chat: chat, words: words)
     }
 
-    func start(request: URLRequest, chat: String, session: URLSession = .shared) {
+    func start(request: URLRequest, chat: String, words: VoiceConversationWords? = nil, session: URLSession = .shared) {
         guard conversation == nil else { return }
+        self.words = words
+        heard = ""
         notice = nil
         noticeTimer.cancel()
         state = .listening
@@ -67,8 +84,10 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
             audio: audio,
             session: session,
             handlers: .init(
-                onState: { [weak self] state in self?.state = state },
-                onEnded: { [weak self] reason in self?.ended(reason) }
+                onState: { [weak self] state in self?.changed(state) },
+                onEnded: { [weak self] reason in self?.ended(reason) },
+                onHeard: { [weak self] words in self?.heardSoFar(words) },
+                onTurn: { [weak self] text, inputId in self?.words?.voiceTurnSent(text, inputId: inputId) }
             )
         )
         self.conversation = conversation
@@ -120,7 +139,28 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         dismissNotice()
     }
 
+    func changed(_ state: VoiceConversationState) {
+        self.state = state
+        showHeard()
+    }
+
+    func heardSoFar(_ words: String) {
+        heard = words
+        showHeard()
+    }
+
+    /// The words heard, in the chat. None while Rome speaks: what is heard
+    /// then may be Rome's own voice, so they wait until it stops.
+    private func showHeard() {
+        words?.voiceHeard(state == .speaking ? "" : heard)
+    }
+
     private func ended(_ reason: VoiceConversationStopReason?) {
+        heard = ""
+        words?.voiceHeard("")
+        // A refused turn stored nothing: the chat drops what showed it as sent.
+        if reason == .chatRefused { words?.voiceTurnsRefused() }
+        words = nil
         conversation = nil
         audio = nil
         active = false

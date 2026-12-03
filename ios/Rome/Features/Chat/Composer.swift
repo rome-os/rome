@@ -32,6 +32,8 @@ struct Composer: View {
     var conversationHere = true
     /// Comments wait for the send: a message of comments alone is one too.
     var hasComments = false
+    /// The chat that shows a voice conversation's words as they are heard.
+    var voiceWords: VoiceConversationWords? = nil
     let onSend: () -> Void
     var onStop: () -> Void = {}
 
@@ -336,7 +338,7 @@ struct Composer: View {
                         focused = false
                         // Listening's old notice would hide what the conversation says.
                         voice.edited(service: voiceInput, chat: voiceKey)
-                        conversation.start(service: voiceInput, chat: voiceKey)
+                        conversation.start(service: voiceInput, chat: voiceKey, words: voiceWords)
                     }
                 }
                 .transition(.scale.combined(with: .opacity))

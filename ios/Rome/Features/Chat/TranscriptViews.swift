@@ -189,7 +189,7 @@ struct UserBubble: View {
                             .markBadge(mark)
                     }
                 }
-                .opacity(pending == .sending ? 0.55 : 1)
+                .opacity(pending == .sending || pending == .heard ? 0.55 : 1)
                 // Behind the photos and the bubble, not the row.
                 .tinted(tinted)
                 .threadFocusHitArea()

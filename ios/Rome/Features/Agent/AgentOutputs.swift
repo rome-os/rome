@@ -146,6 +146,43 @@ extension ChatOutput {
     }
 }
 
+/// The Outputs tab's filters, as the web offers them: Media holds pictures,
+/// videos and audio, Files everything else. They show only once a chat holds
+/// more than ten outputs, always all three and in this order.
+/// docs/domains/chats.md#outputs
+enum OutputsFilter: CaseIterable, Hashable {
+    case all, files, media
+
+    /// The filters show only past this many outputs.
+    static let shownFrom = 10
+
+    static func of(_ output: ChatOutput) -> OutputsFilter {
+        switch output.type {
+        case .picture, .video, .audio: return .media
+        default: return .files
+        }
+    }
+
+    /// The outputs it shows; at ten or fewer the whole list shows, whatever was picked.
+    func apply(to outputs: [ChatOutput]) -> [ChatOutput] {
+        guard outputs.count > Self.shownFrom, self != .all else { return outputs }
+        return outputs.filter { Self.of($0) == self }
+    }
+
+    var label: String {
+        switch self {
+        case .all: return String(localized: "All")
+        case .files: return String(localized: "Files")
+        case .media: return String(localized: "Media")
+        }
+    }
+
+    /// What the list says when the filter leaves nothing.
+    var emptyText: String {
+        self == .media ? String(localized: "No pictures, videos or audio yet.") : String(localized: "No files yet.")
+    }
+}
+
 /// The Agent page's Outputs tab: the files the chat's agent wrote or showed,
 /// under Today and Earlier, newest first, as the Tasks tab lists its rows.
 /// A tap opens one as a chat's link to it opens (`linkedFileViewer`).
@@ -156,6 +193,7 @@ struct AgentOutputsView: View {
 
     @State private var opening: LinkedFileRequest?
     @State private var notice: String?
+    @State private var filter: OutputsFilter = .all
 
     var body: some View {
         TimelineView(.everyMinute) { context in
@@ -163,6 +201,7 @@ struct AgentOutputsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: store?.chatId) { await store?.open() }
+        .onChange(of: store?.chatId) { filter = .all }
         .overlay(alignment: .top) {
             if let notice {
                 TopBanner(kind: .error, text: notice)
@@ -241,11 +280,22 @@ struct AgentOutputsView: View {
     }
 
     private func list(_ store: ChatOutputsStore, now: Date) -> some View {
-        let today = store.outputs.filter { Self.isToday($0, now: now) }
-        let earlier = store.outputs.filter { !Self.isToday($0, now: now) }
+        let filtered = store.outputs.count > OutputsFilter.shownFrom
+        let active = filtered ? filter : .all
+        let shown = active.apply(to: store.outputs)
+        let today = shown.filter { Self.isToday($0, now: now) }
+        let earlier = shown.filter { !Self.isToday($0, now: now) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if filtered { filters(active) }
                 if store.indexing { indexingNote }
+                if shown.isEmpty {
+                    // Only a filter can leave nothing: All shows the whole list.
+                    Text(verbatim: active.emptyText)
+                        .romeFont(15)
+                        .foregroundStyle(Palette.sub)
+                        .padding(.horizontal, 6)
+                }
                 if !today.isEmpty { section("Today", today, now: now) }
                 if !earlier.isEmpty { section("Earlier", earlier, now: now) }
             }
@@ -254,6 +304,31 @@ struct AgentOutputsView: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+    }
+
+    /// All, Files and Media as chips; the picked one is filled.
+    private func filters(_ active: OutputsFilter) -> some View {
+        HStack(spacing: 8) {
+            ForEach(OutputsFilter.allCases, id: \.self) { option in
+                let picked = option == active
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { filter = option }
+                } label: {
+                    Text(verbatim: option.label)
+                        .romeFont(14, picked ? .semibold : .medium)
+                        .foregroundStyle(picked ? Palette.fg : Palette.sub)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 34)
+                        .background(picked ? Palette.fillStrong : Color.clear, in: Capsule())
+                        .overlay { if !picked { Capsule().strokeBorder(Palette.hair, lineWidth: 1) } }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressScaleStyle())
+                .accessibilityAddTraits(picked ? [.isSelected] : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Show"))
     }
 
     static func isToday(_ output: ChatOutput, now: Date, calendar: Calendar = .current) -> Bool {

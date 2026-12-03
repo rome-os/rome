@@ -141,13 +141,17 @@ final class TopicChatsStore {
                 if let sessions = await listed {
                     var pins: [String: Date] = [:]
                     for session in sessions {
-                        if let at = RomeDate.parse(session.activityAt) { lastActive[session.id] = at }
+                        if let at = RomeDate.parse(session.activityAt), lastActive[session.id] != at { lastActive[session.id] = at }
                         if let at = session.pinnedAt.flatMap(RomeDate.parse) { pins[session.id] = at }
                     }
-                    pinnedAt = pins
+                    // Written only when it changed: every drawer row reads it,
+                    // and a write redraws them all, which can cut short a press
+                    // or a swipe on a row (an unchanged list each time the drawer opens).
+                    if pins != pinnedAt { pinnedAt = pins }
                 }
                 if let all {
-                    mainChatId = all.first { $0.main }?.id
+                    let main = all.first { $0.main }?.id
+                    if main != mainChatId { mainChatId = main }
                     // A chat whose event came after the list was asked for keeps the event.
                     for chat in all where chat.activity != nil && (activityHeard[chat.id] ?? .distantPast) < asked {
                         setActivity(chat.activity, for: chat.id)
@@ -344,7 +348,7 @@ final class TopicChatsStore {
     private func apply(_ list: [ConciergeChat]) {
         let list = Self.resorted(list, lastActive: lastActive, pinnedAt: pinnedAt)
         if list != chats { chats = list }
-        loaded = true
+        if !loaded { loaded = true }
         // An open chat the list did not hold yet is decided before it is read.
         decideOpen()
         let ids = Self.liveIDs(list)

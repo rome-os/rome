@@ -143,6 +143,21 @@ enum MessagePart: Hashable, Sendable {
         let trigger: Trigger
         /// The key the routine is created with; nil on a card written before keys.
         let routineKey: String?
+        /// What `POST /routines` creates it from, as the card holds it: the
+        /// trigger as written, the action it fires and its arguments. Nil
+        /// when the card lacks them, so it cannot be turned on here.
+        var spec: Spec? = nil
+        /// What the action's own preview says it will do, beyond its title:
+        /// the message it sends or its summary, then its channel or fields.
+        /// Shown before the routine is turned on, as the web's Details shows it.
+        var previewBody: String? = nil
+        var previewFields: [ApprovalPart.Field] = []
+
+        struct Spec: Hashable, Sendable {
+            let trigger: JSONValue
+            let actionName: String
+            let args: JSONValue
+        }
     }
 
     struct ForwardedFrom: Hashable, Sendable {
@@ -157,6 +172,11 @@ enum MessagePart: Hashable, Sendable {
         let summary: String?
         let fields: [Field]
         let storedStatus: String?
+
+        /// A request for vault secrets: it is approved with the guardian's
+        /// PIN, which only the dashboard takes, so the app cannot approve it.
+        var needsPIN: Bool { actionName == Self.vaultApply }
+        static let vaultApply = "system:vault_apply"
 
         struct Field: Hashable, Sendable {
             let label: String
@@ -349,15 +369,31 @@ enum MessagePart: Hashable, Sendable {
         // The action's own preview says what really fires; Chat's prose is the fallback.
         let preview = draft["preview"]
         var then = draft["thenSummary"]?.string ?? ""
+        var body: String?
+        var fields: [ApprovalPart.Field] = []
         switch preview?["kind"]?.string {
         case "generic":
             if let title = preview?["title"]?.string, !title.isEmpty { then = title }
+            body = preview?["summary"]?.string
+            fields = (preview?["fields"]?.array ?? []).compactMap { field in
+                guard let label = field["label"]?.string, let value = field["value"]?.string else { return nil }
+                return ApprovalPart.Field(label: label, value: value)
+            }
         case "sensitive_message":
             then = String(localized: "Send a message")
+            body = preview?["text"]?.string
+            if let channel = preview?["channel"]?.string, !channel.isEmpty {
+                fields = [.init(label: String(localized: "Channel"), value: channel)]
+            }
         default:
             break
         }
         let filter = draft["filterSummary"]?.string
+        var spec: RoutineDraftPart.Spec?
+        if let trigger = draft["trigger"], trigger["type"]?.string != nil,
+           let action = draft["actionName"]?.string, !action.isEmpty {
+            spec = .init(trigger: trigger, actionName: action, args: draft["args"] ?? .object([:]))
+        }
         return RoutineDraftPart(
             toolUseId: toolUseId,
             name: name,
@@ -366,7 +402,10 @@ enum MessagePart: Hashable, Sendable {
             filterSummary: filter?.isEmpty == false ? filter : nil,
             thenSummary: then,
             trigger: trigger,
-            routineKey: key
+            routineKey: key,
+            spec: spec,
+            previewBody: body?.isEmpty == false ? body : nil,
+            previewFields: fields
         )
     }
 

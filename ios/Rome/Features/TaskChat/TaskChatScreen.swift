@@ -159,7 +159,7 @@ struct TaskChatScreen: View {
     /// hint while the chat does not follow the default.
     private func footer(_ store: TranscriptStore) -> AnyView? {
         let running = store.running && store.loaded
-        let hint = PinnedHintLine.footer(store, visitor: workspace.isVisitor)
+        let hint = PinnedHintLine.footer(store)
         guard running || hint != nil else { return nil }
         return AnyView(VStack(spacing: 0) {
             if running { runningLine(store) }

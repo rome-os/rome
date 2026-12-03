@@ -179,13 +179,13 @@ struct TopicChatScreen: View {
         if loadedBlank, let store {
             BlankChatGreeting(headline: BlankChatCopy.topicHeadline, name: workspace.accountLabel) {
                 // A pinned chat always says so, an empty one too.
-                if let hint = PinnedHintLine.footer(store, visitor: workspace.isVisitor) { hint }
+                if let hint = PinnedHintLine.footer(store) { hint }
             }
                 .readableColumn()
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
         } else if let store, store.loaded {
-            TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store, visitor: workspace.isVisitor), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
+            TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
                 SharedConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
             }
                         .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }
@@ -314,7 +314,7 @@ private struct TopicComposer: View {
         let chat = chatId.flatMap(workspace.topics.chat)
         // Only "Message in <name>" is fitted.
         let name = inThread ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, hasComments: hasComments, onSend: onSend, onStop: { store?.stopTurn() })
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, hasComments: hasComments, voiceWords: store, onSend: onSend, onStop: { store?.stopTurn() })
     }
 }
 

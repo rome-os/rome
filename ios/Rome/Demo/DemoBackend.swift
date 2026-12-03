@@ -132,7 +132,9 @@ final class DemoBackend: RomeBackend {
     /// `longChat`: the full data with a main chat long enough to page, ending
     /// in a long digest that folds: what a cold launch from kept rows meets.
     /// It has more topic chats than the drawer's first page, too.
-    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat, olderTopics }
+    /// `voice`: the full data on a Rome that offers a voice conversation,
+    /// with a voice picked that is not the first.
+    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat, olderTopics, voice }
     private let variant: Variant
 
     init(variant: Variant = .full) {
@@ -713,13 +715,20 @@ final class DemoBackend: RomeBackend {
             )
         }
         let price = ChatOutput.Source(chatId: "chat-price", name: "价格追踪：发提醒邮件")
+        // More than ten, so the tab offers its filters.
         return [
             output("out-plan", "written", "京都行程.md", mime: "text/markdown", minutesAgo: 12),
             output("out-hotel", "shown", "hotel.jpg", link: "/projects/demo/trip/hotel.jpg", mime: "image/jpeg", minutesAgo: 40),
+            output("out-route", "shown", "route-map.jpg", link: "/projects/demo/trip/hotel.jpg", mime: "image/jpeg", minutesAgo: 90),
             output("out-prices", "written", "price-history.csv", mime: "text/csv", minutesAgo: 150, from: price),
             output("out-kitchen", "shown", "kitchen.jpg", link: "/projects/demo/home/kitchen.jpg", mime: "image/jpeg", minutesAgo: 2 * 1440),
             output("out-report", "written", "weekly_report.pdf", mime: "application/pdf", minutesAgo: 3 * 1440),
+            output("out-receipts", "written", "receipts-november.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", minutesAgo: 4 * 1440),
             output("out-script", "written", "rename-photos.py", mime: "text/x-python", minutesAgo: 5 * 1440, missing: true),
+            output("out-voice", "shown", "voice-note.m4a", mime: "audio/mp4", minutesAgo: 6 * 1440),
+            output("out-menu", "written", "dinner-menu.html", mime: "text/html", minutesAgo: 7 * 1440),
+            output("out-garden", "shown", "garden.mp4", mime: "video/mp4", minutesAgo: 8 * 1440),
+            output("out-notes", "written", "reading-notes.md", mime: "text/markdown", minutesAgo: 9 * 1440),
         ]
     }
 
@@ -971,6 +980,22 @@ final class DemoBackend: RomeBackend {
 
     func isGuardian() async -> Bool { variant != .visitor }
 
+    /// The voice a voice conversation speaks with, in the `voice` demo.
+    private var speaking = VoiceSpeaking(voice: "Grace", speed: 1)
+
+    func voiceConversationInfo() async throws -> VoiceConversationInfo? {
+        variant == .voice ? VoiceConversationInfo(available: true) : nil
+    }
+
+    func voiceSpeaking() async throws -> VoiceSpeaking {
+        variant == .voice ? speaking : .standard
+    }
+
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking {
+        if variant == .voice { self.speaking = speaking }
+        return speaking
+    }
+
     func apps() async throws -> [InstalledApp] {
         try await pause(0.3)
         let few = [
@@ -981,7 +1006,7 @@ final class DemoBackend: RomeBackend {
             InstalledApp(id: "browser-automation", displayName: "Browser", description: "Ships with Rome", fullHref: "/full/apps/browser-automation", origin: "builtin"),
         ]
         switch variant {
-        case .full, .visitor, .updateOffered, .longChat, .olderTopics:
+        case .full, .visitor, .updateOffered, .longChat, .olderTopics, .voice:
             return few
         case .manyApps:
             let names = ["记账本", "Recipes", "Workout plan", "家庭相册", "Plant care", "Budget", "单词卡片", "Meal planner",
@@ -1005,9 +1030,19 @@ final class DemoBackend: RomeBackend {
     /// Services connected so far; GitHub is from the start.
     private var connected: [String: String] = ["github": "lin-dev"]
 
+    /// Routines turned on from a card in the demo.
+    private var madeRoutines: [RoutineRef] = []
+
     func routines() async throws -> [RoutineRef] {
         if variant == .visitor { throw APIError.server(status: 403, message: nil) }
-        return [RoutineRef(id: "r-books", name: "每周读书小结", key: "chat-routine:books", enabled: true)]
+        return [RoutineRef(id: "r-books", name: "每周读书小结", key: "chat-routine:books", enabled: true)] + madeRoutines
+    }
+
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef {
+        try await pause(0.6)
+        let made = RoutineRef(id: "r-\(madeRoutines.count + 1)", name: body["name"]?.string, key: body["key"]?.string, enabled: true)
+        madeRoutines.append(made)
+        return made
     }
 
     func connectors() async throws -> [ConnectorState] {
@@ -1700,7 +1735,16 @@ final class DemoBackend: RomeBackend {
             ], at: at(11, 2), session: routine),
             // The AI tools card was answered on the web: its row says Done.
             parts([.object(["type": .string("interaction_result"), "toolUseId": .string("ai-1"), "output": .object(["connected": .bool(true)])])], at: at(11, 3), session: routine, role: "user"),
+            // A request for vault secrets: approved with the PIN, on the web only.
+            parts([.object([
+                "type": .string("approval_card"), "approvalId": .string("ap-vault"), "actionName": .string(MessagePart.ApprovalPart.vaultApply), "status": .string("pending"),
+                "preview": .object(["kind": .string("secret_access"), "title": .string("使用保险库里的密钥"), "summary": .string("读取出版社后台的账号，查本周的新书目录"), "fields": .array([
+                    .object(["label": .string("密钥"), "value": .string("PUBLISHER_LOGIN")]),
+                    .object(["label": .string("时长"), "value": .string("15 分钟")]),
+                ])]),
+            ])], at: at(11, 4), session: routine),
         ]
+        approvals["ap-vault"] = ApprovalRecord(id: "ap-vault", status: "pending")
         // What goes wrong: a limit before a turn ran, a turn that failed midway, a
         // switch of model, and messages the instance could not hand over.
         func marked(_ message: ChatMessage, _ reaction: String?, status: String? = nil, inputState: String? = nil, turn: String? = nil) -> ChatMessage {

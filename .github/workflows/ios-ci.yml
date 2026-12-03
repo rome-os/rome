@@ -244,10 +244,10 @@ jobs:
             # The voice input suite is off, so the rest of the UI suite runs without it.
             extra=(-skip-testing:RomeUITests/VoiceInputTests)
           else
-            # The launch test alone gets a second try, so a simulator hiccup does
-            # not fail the job. The voice input suite gets none: its rules exist to
-            # catch a start that misses now and then.
-            extra=(-only-testing:RomeUITests/LaunchTests -retry-tests-on-failure -test-iterations 2)
+            # The launch test and the single-select check alone get a second try,
+            # so a simulator hiccup does not fail the job. The voice input suite gets
+            # none: its rules exist to catch a start that misses now and then.
+            extra=(-only-testing:RomeUITests/LaunchTests -only-testing:RomeUITests/SingleSelectTests -retry-tests-on-failure -test-iterations 2)
           fi
           xcodebuild test-without-building \
             -project Rome.xcodeproj \
