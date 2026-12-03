@@ -299,16 +299,16 @@ describe("AI Tools refresh", () => {
 
     render(<AiToolsPanel showUsage />);
     const user = userEvent.setup();
-    expect(await screen.findByText("100")).toBeTruthy();
+    expect(await screen.findByText("100%")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Usage is unavailable right now.",
     );
-    expect(screen.queryByText("100")).toBeNull();
-    expect(screen.getByText("29")).toBeTruthy();
+    expect(screen.queryByText("100%")).toBeNull();
+    expect(screen.getByText("29%")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await screen.findByText("2")).toBeTruthy();
+    expect(await screen.findByText("2%")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -498,6 +498,57 @@ describe("AI Tools provider presentation", () => {
     expect(screen.getByRole("button", { name: "Browser" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Device code" })).toBeTruthy();
     expect(chatgpt.compareDocumentPosition(claude) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("puts the default first", async () => {
+    let state = {
+      claude: { loggedIn: true },
+      codex: { loggedIn: false },
+      provider: "anthropic",
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        return ok({ claude: state.claude, codex: state.codex });
+      }
+      if (url === "/api/ai-tools/default") {
+        return ok({
+          defaultProvider: {
+            provider: state.provider,
+            signedIn: {
+              anthropic: state.claude.loggedIn,
+              openai: state.codex.loggedIn,
+              rome_credits: false,
+            },
+            followingChats: 0,
+            romeCreditsUsable: false,
+          },
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        return ok({ providers: [], configured: null });
+      }
+      return ok({});
+    }) as typeof fetch);
+
+    const { unmount } = render(<AiToolsPanel showUsage />);
+    await screen.findByText("Default");
+    expect(
+      screen.getByText("Claude").compareDocumentPosition(screen.getByText("ChatGPT")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    unmount();
+
+    state = { claude: { loggedIn: true }, codex: { loggedIn: true }, provider: "openai" };
+    render(<AiToolsPanel showUsage />);
+    await screen.findByText("Default");
+    await waitFor(() =>
+      expect(
+        screen.getByText("ChatGPT").compareDocumentPosition(screen.getByText("Claude")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy(),
+    );
+    expect(screen.getByRole("button", { name: "Set as default" })).toBeTruthy();
   });
 
   it("shows the API provider logo and source instead of Claude login controls", async () => {

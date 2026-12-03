@@ -10,7 +10,7 @@ import {
   listAnthropicCompatibleProviderSummaries,
   type AnthropicCompatibleProviderSummary,
 } from "@rome/api-types/anthropic-compatible-providers";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import type { ComputerUseStatus } from "@rome/api-types/computer-use";
 import type { VoiceInputInfo } from "@rome/api-types/voice-input";
 import type { VoiceConversationInfo } from "@rome/api-types/voice-conversation";
@@ -62,30 +62,178 @@ const disconnectedBrowserLastSeen = fromNow(-2 * HOUR);
 
 // Connection states sampled from the source instance. Account identifiers are
 // synthetic and quota windows stay relative to the fixture clock.
+//
+// Windows are anchored to load, not to a date. A quota that resets in the past
+// reads as expired and the panel drops the countdown entirely, so a literal
+// timestamp would silently stop exercising these meters the day after it was
+// written.
+const usageWindow = (usedPercent: number, resetsInMs: number) => ({
+  usedPercent,
+  remainingPercent: 100 - usedPercent,
+  resetsAt: fromNow(resetsInMs),
+});
+const claudeUsage = (
+  fiveHour = usageWindow(0, 4 * HOUR + 33 * MINUTE),
+  sevenDay = usageWindow(0, 5 * DAY + 16 * HOUR),
+): NonNullable<AIToolStatus["usage"]> => ({
+  checkedAt: fromNow(-5 * MINUTE),
+  source: "claude-cli",
+  fiveHour,
+  sevenDay,
+});
+const claudeMax = (usage = claudeUsage()): AIToolStatus => ({
+  loggedIn: true,
+  email: "guardian@example.com",
+  authMethod: "claude.ai",
+  accountType: "max",
+  usage,
+});
+const chatgptPlus: AIToolStatus = {
+  loggedIn: true,
+  email: "guardian@example.com",
+  authMode: "chatgpt",
+  accountType: "plus",
+  usage: {
+    checkedAt: fromNow(-40 * MINUTE),
+    source: "codex app-server",
+    credits: { hasCredits: true, unlimited: false, balance: "1240" },
+    fiveHour: usageWindow(18, 3 * HOUR),
+    sevenDay: usageWindow(41, 2 * DAY + 4 * HOUR),
+  },
+};
+
+/**
+ * One AI Tools state per name. `?aiTools=<name>` on the mock dashboard's URL
+ * seeds it at load, so each card state opens directly; without it the first
+ * one stands. Writes still go through the stores below.
+ */
+interface AiToolsMockState {
+  claude: AIToolStatus;
+  codex: AIToolStatus;
+  configured?: AnthropicCompatibleConfiguredSummary;
+  defaultProvider: DefaultModelProvider | null;
+  note?: DefaultProviderState["note"];
+  credits?: RomeCreditsView | null;
+  /** How the status read answers: slow keeps the first load showing. */
+  status?: "slow" | "fails";
+}
+
+const minimax: AnthropicCompatibleConfiguredSummary = {
+  provider: "minimax",
+  providerName: "MiniMax",
+  hasApiKey: true,
+  updatedAt: fromNow(-3 * DAY),
+};
+
+const AI_TOOLS_MOCK_STATES: Record<string, AiToolsMockState> = {
+  // Claude Max connected and the default, ChatGPT not connected.
+  claude: { claude: claudeMax(), codex: { loggedIn: false }, defaultProvider: "anthropic" },
+  // Both signed in, ChatGPT the default: Claude offers "Set as default".
+  both: { claude: claudeMax(), codex: chatgptPlus, defaultProvider: "openai" },
+  // Use ahead of the window's time: amber on the 5-hour window, red on the week.
+  pace: {
+    claude: claudeMax(
+      claudeUsage(usageWindow(40, 3 * HOUR + 10 * MINUTE), usageWindow(83, 2 * DAY)),
+    ),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // The 5-hour window is used up.
+  limit: {
+    claude: claudeMax(
+      claudeUsage(usageWindow(100, 2 * HOUR + 10 * MINUTE), usageWindow(64, 4 * DAY)),
+    ),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // The usage read failed.
+  "usage-error": {
+    claude: claudeMax({
+      checkedAt: fromNow(-2 * MINUTE),
+      source: "claude oauth usage",
+      error: "Claude usage request failed with HTTP 429",
+    }),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // Signed in, usage not read yet.
+  "usage-missing": {
+    claude: { ...claudeMax(), usage: undefined },
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // Claude's sign-in was revoked; it stays the default.
+  reauth: {
+    claude: { loggedIn: false, needsReauth: true },
+    codex: chatgptPlus,
+    defaultProvider: "anthropic",
+  },
+  // Claude on a MiniMax key, ChatGPT on an OpenAI API key.
+  "api-key": {
+    claude: { loggedIn: true, authMethod: "stored-compatible", accountType: "MiniMax" },
+    codex: { loggedIn: true, authMode: "apikey", accountType: "api_key" },
+    configured: minimax,
+    defaultProvider: "anthropic",
+  },
+  // The saved MiniMax key was refused.
+  "api-key-expired": {
+    claude: { loggedIn: false, needsReauth: true, authMethod: "stored-compatible" },
+    codex: { loggedIn: false },
+    configured: { ...minimax, needsReauth: true },
+    defaultProvider: "anthropic",
+  },
+  // A key from Rome's environment.
+  "env-key": {
+    claude: { loggedIn: true, authMethod: "environment", accountType: "API key" },
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // No account: Rome credits run the chats.
+  none: {
+    claude: { loggedIn: false },
+    codex: { loggedIn: false },
+    defaultProvider: "rome_credits",
+  },
+  // No account and no Rome credits.
+  "none-no-credits": {
+    claude: { loggedIn: false },
+    codex: { loggedIn: false },
+    defaultProvider: null,
+    credits: null,
+  },
+  // Claude was logged out, so ChatGPT took the default.
+  note: {
+    claude: { loggedIn: false },
+    codex: chatgptPlus,
+    defaultProvider: "openai",
+    note: { from: "anthropic", to: "openai", at: fromNow(-10 * MINUTE) },
+  },
+  // The first status read has not answered.
+  loading: {
+    claude: claudeMax(),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+    status: "slow",
+  },
+  // The status read fails.
+  "status-error": {
+    claude: claudeMax(),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+    status: "fails",
+  },
+};
+
+const aiToolsMockState =
+  AI_TOOLS_MOCK_STATES[
+    typeof window === "undefined"
+      ? ""
+      : (new URLSearchParams(window.location.search).get("aiTools") ?? "")
+  ] ?? AI_TOOLS_MOCK_STATES.claude;
+
 const aiToolStatus: Record<string, AIToolStatus> = {
-  claude: {
-    loggedIn: true,
-    email: "guardian@example.com",
-    authMethod: "claude.ai",
-    accountType: "max",
-    usage: {
-      checkedAt: fromNow(-5 * MINUTE),
-      source: "claude-cli",
-      // Windows are anchored to load, not to a date. A quota that resets in the
-      // past reads as expired and the panel drops the countdown entirely, so a
-      // literal timestamp would silently stop exercising these meters the day
-      // after it was written.
-      fiveHour: {
-        usedPercent: 0,
-        remainingPercent: 100,
-        resetsAt: fromNow(4 * HOUR + 33 * MINUTE),
-      },
-      sevenDay: { usedPercent: 0, remainingPercent: 100, resetsAt: fromNow(5 * DAY + 16 * HOUR) },
-    },
-  },
-  codex: {
-    loggedIn: false,
-  },
+  claude: aiToolsMockState.claude,
+  codex: aiToolsMockState.codex,
 };
 
 // The real catalog, not a copy of it. Building the summaries through the same
@@ -94,31 +242,37 @@ const aiToolStatus: Record<string, AIToolStatus> = {
 const anthropicProviders: AnthropicCompatibleProviderSummary[] =
   listAnthropicCompatibleProviderSummaries();
 
-// Starts unconfigured: a configured Anthropic-compatible provider takes over
-// the Claude row, which would hide the subscription state seeded above. The
-// configured branch is one dialog away, and the PUT below makes it stick.
-let configuredAnthropic: AnthropicCompatibleConfiguredSummary | null = null;
+// Unconfigured unless the state names a key: a configured Anthropic-compatible
+// provider takes over the Claude card. The PUT below makes one stick.
+let configuredAnthropic: AnthropicCompatibleConfiguredSummary | null =
+  aiToolsMockState.configured ?? null;
 
 // The signup grant is US$10. Part of it is spent so the meter has something to
 // show.
-const romeCredits: RomeCreditsView = {
-  grantedMicros: "10000000",
-  balanceMicros: "7420000",
-  availableMicros: "7420000",
-  enabled: true,
-  models: ["gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"],
-};
+const romeCredits: RomeCreditsView | null =
+  aiToolsMockState.credits === undefined
+    ? {
+        grantedMicros: "10000000",
+        balanceMicros: "7420000",
+        availableMicros: "7420000",
+        enabled: true,
+        models: ["gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"],
+      }
+    : aiToolsMockState.credits;
 
 // ── Default provider ───────────────────────────────────
 
-let defaultProvider: DefaultModelProvider | null = "anthropic";
-let defaultNote: DefaultProviderState["note"] = undefined;
+let defaultProvider: DefaultModelProvider | null = aiToolsMockState.defaultProvider;
+let defaultNote: DefaultProviderState["note"] = aiToolsMockState.note;
 
 const defaultProviderState = (): DefaultProviderState => {
-  const anthropic = aiToolStatus.claude?.loggedIn === true;
-  const openai = aiToolStatus.codex?.loggedIn === true;
+  // A sign-in that expired still counts, as it does in core.
+  const signedIn = (status: AIToolStatus | undefined) =>
+    status?.loggedIn === true || status?.needsReauth === true;
+  const anthropic = signedIn(aiToolStatus.claude);
+  const openai = signedIn(aiToolStatus.codex);
   // Rome credits run chats only while no AI account is logged in.
-  const romeCreditsUsable = hasUsableRomeCredits(romeCredits);
+  const romeCreditsUsable = romeCredits !== null && hasUsableRomeCredits(romeCredits);
   return {
     provider: defaultProvider,
     signedIn: { anthropic, openai, rome_credits: !anthropic && !openai && romeCreditsUsable },
@@ -491,13 +645,28 @@ export const settingsHandlers = [
       ],
     } satisfies ComputerUseStatus),
   ),
-  http.get("/api/ai-tools/status", () =>
-    HttpResponse.json({
+  http.get("/api/ai-tools/status", async () => {
+    if (aiToolsMockState.status === "slow") await delay("infinite");
+    if (aiToolsMockState.status === "fails") {
+      return HttpResponse.json({ error: "Status unavailable" }, { status: 500 });
+    }
+    return HttpResponse.json({
       ...aiToolStatus,
       anthropicCompatible: configuredAnthropic,
       defaultProvider: defaultProviderState(),
-    }),
-  ),
+    });
+  }),
+  // A refresh reads the accounts again. The pause shows its pending state.
+  http.post("/api/ai-tools/refresh", async () => {
+    await delay(1500);
+    for (const status of Object.values(aiToolStatus)) {
+      if (status.usage) status.usage = { ...status.usage, checkedAt: fromNow(0) };
+    }
+    return HttpResponse.json({
+      claude: aiToolStatus.claude,
+      codex: aiToolStatus.codex,
+    });
+  }),
   http.get("/api/ai-tools/default", () =>
     HttpResponse.json({ defaultProvider: defaultProviderState() }),
   ),
