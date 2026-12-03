@@ -71,7 +71,7 @@ final class AccountCheckProtocol: URLProtocol, @unchecked Sendable {
         let (cloud, store) = auth(401)
         let model = AppModel(cloud: cloud, images: StoredImageCache())
         model.debugSetPhase(.ready)
-        await model.accountPageClosed()
+        await model.accountPageClosed(hadCredential: true)
         #expect(model.phase == .signedOut)
         #expect(store.items.isEmpty)
     }
@@ -80,7 +80,7 @@ final class AccountCheckProtocol: URLProtocol, @unchecked Sendable {
         let (cloud, store) = auth(200)
         let model = AppModel(cloud: cloud, images: StoredImageCache())
         model.debugSetPhase(.ready)
-        await model.accountPageClosed()
+        await model.accountPageClosed(hadCredential: true)
         #expect(model.phase == .ready)
         #expect(store.value(CloudCredential.self, for: "cloud.credential") != nil)
     }
@@ -90,7 +90,24 @@ final class AccountCheckProtocol: URLProtocol, @unchecked Sendable {
         let (cloud, _) = auth(401, credential: false)
         let model = AppModel(cloud: cloud, images: StoredImageCache())
         model.debugSetPhase(.ready)
-        await model.accountPageClosed()
+        await model.accountPageClosed(hadCredential: false)
         #expect(model.phase == .ready)
+    }
+
+    /// Another call's 401 took the credential while the page was open: the
+    /// account is over all the same, and its data goes.
+    @Test func aCredentialRefusedMeanwhileSignsOut() async {
+        let (cloud, _) = auth(200, credential: false)
+        let model = AppModel(cloud: cloud, images: StoredImageCache())
+        model.debugSetPhase(.ready)
+        await model.accountPageClosed(hadCredential: true)
+        #expect(model.phase == .signedOut)
+    }
+
+    /// Signed in with no Rome to open, the page under Try again offers it too.
+    @Test func theSignedInPageWithoutARomeOffersDeletion() {
+        #expect(LoginView.deletesAccount(in: .noInstance))
+        #expect(LoginView.deletesAccount(in: .stopped(instanceName: "Mine")))
+        #expect(!LoginView.deletesAccount(in: .signedOut))
     }
 }

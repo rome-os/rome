@@ -284,7 +284,7 @@ struct SettingsScreen: View {
                     Button { confirmSignOut = true } label: { destructiveLabel("Sign out") }
                         .buttonStyle(RowPressStyle())
                     Rectangle().fill(Palette.hair).frame(height: 0.5).padding(.horizontal, 14)
-                    Button(action: openAccountPage) { destructiveLabel("Delete account") }
+                    Button { AccountDeletion.openPage(webAuthenticationSession, model: model) } label: { destructiveLabel("Delete account") }
                         .buttonStyle(RowPressStyle())
                         .accessibilityHint("Opens your Rome Cloud account page")
                 }
@@ -391,24 +391,6 @@ struct SettingsScreen: View {
         Image(systemName: "arrow.up.right")
             .romeFont(13, .semibold)
             .foregroundStyle(Palette.sub)
-    }
-
-    /// Rome Cloud's account page, where the account is deleted. It opens in
-    /// the browser session the sign-in shares with Safari, so the guardian
-    /// is already signed in there; the page lists what must go first (a
-    /// hosted Rome, a plan) and asks for the email to confirm. Once the page
-    /// closes, an account deleted there signs this phone out.
-    private func openAccountPage() {
-        let url = CloudPages.account(origin: model.cloud.origin)
-        Task {
-            // The page never calls back: the guardian closes it either way.
-            _ = try? await webAuthenticationSession.authenticate(
-                using: url,
-                callbackURLScheme: CloudAuth.callbackScheme,
-                preferredBrowserSession: .shared
-            )
-            await model.accountPageClosed()
-        }
     }
 
     /// The switch moves at once and settles on what the system and the

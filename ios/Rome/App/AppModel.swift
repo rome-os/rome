@@ -1525,10 +1525,13 @@ final class AppModel {
     }
 
     /// Rome Cloud's account page closed. An account deleted there is over
-    /// here too: the phone signs out as from Settings. Without a Cloud
-    /// credential (demo data, a local Rome) there is no account to check.
-    func accountPageClosed() async {
-        guard cloud.hasCredential, await cloud.accountExists() == false else { return }
+    /// here too: the phone signs out as from Settings. `hadCredential`: the
+    /// page opened with a Cloud credential. Without one (demo data, a local
+    /// Rome) there is no account to check. A credential gone since then was
+    /// refused meanwhile, by another call's 401: signed out as well.
+    func accountPageClosed(hadCredential: Bool) async {
+        guard hadCredential else { return }
+        if cloud.hasCredential, await cloud.accountExists() != false { return }
         await signOut()
     }
 

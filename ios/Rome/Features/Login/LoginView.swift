@@ -151,10 +151,28 @@ struct LoginView: View {
                     .background(Palette.dangerSoft, in: Capsule())
                 }
                 SecondaryButton(title: "Try again") { Task { await model.retry() } }
-                signOutButton
+                HStack(spacing: 24) {
+                    signOutButton
+                    if Self.deletesAccount(in: model.phase) {
+                        Button("Delete account") { AccountDeletion.openPage(webAuthenticationSession, model: model) }
+                            .romeFont(17)
+                            .foregroundStyle(Palette.destructive)
+                            .frame(height: 44)
+                            .accessibilityHint("Opens your Rome Cloud account page")
+                    }
+                }
             default:
                 EmptyView()
             }
+        }
+    }
+
+    /// Signed in with no Rome to open (none yet, or stopped): Settings is
+    /// out of reach, so this page offers Delete account itself.
+    static func deletesAccount(in phase: AppModel.Phase) -> Bool {
+        switch phase {
+        case .noInstance, .stopped: return true
+        default: return false
         }
     }
 
