@@ -92,19 +92,19 @@
       }
     },
     "NSMicrophoneUsageDescription" : {
-      "comment" : "Asked before the first voice input in a message field",
+      "comment" : "Asked before the first voice input or voice conversation",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome uses the microphone to turn your speech into text"
+            "value" : "Rome sends your voice to its servers to turn it into text and to talk with you in voice conversations."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome 使用麦克风将你的语音转成文字"
+            "value" : "Rome 会将你的语音发送到其服务器，用于转成文字以及与你进行语音对话。"
           }
         }
       }
