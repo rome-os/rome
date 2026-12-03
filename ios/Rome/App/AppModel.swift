@@ -1268,18 +1268,60 @@ final class AppModel {
         case .success(let url):
             do {
                 try await cloud.completeSignIn(request, callback: url)
-                // Possibly another account: the last one's workspace goes now,
-                // before its data is wiped, so nothing of it writes again.
-                leaveAccount()
-                forgetAccountData()
-                // After the wipe, so the device starts with this account's defaults.
-                node.accountStarted()
-                await openInstance(preferring: nil)
+                await didSignIn()
             } catch {
                 signInError = (error as? LocalizedError)?.errorDescription ?? String(localized: "Sign-in did not finish")
                 phase = .signedOut
             }
         }
+    }
+
+    /// A new Rome Cloud credential is kept: open its account.
+    private func didSignIn() async {
+        // Possibly another account: the last one's workspace goes now,
+        // before its data is wiped, so nothing of it writes again.
+        leaveAccount()
+        forgetAccountData()
+        // After the wipe, so the device starts with this account's defaults.
+        node.accountStarted()
+        await openInstance(preferring: nil)
+    }
+
+    /// A new Apple Account's signup: Rome Cloud's page for it, opened in the
+    /// browser, which ends in the browser sign-in `request`.
+    struct AppleSignUp {
+        let request: CloudSignInRequest
+        let url: URL
+    }
+
+    /// Sign in with Apple gave its one-time code. A known account opens at
+    /// once; a new one comes back as the signup to open in the browser, whose
+    /// callback then goes to `finishSignIn`.
+    func signInWithApple(code: String, givenName: String?, familyName: String?) async -> AppleSignUp? {
+        signInError = nil
+        browserSignIn = nil
+        phase = .signingIn
+        do {
+            switch try await cloud.signInWithApple(code: code, givenName: givenName, familyName: familyName) {
+            case .signedIn:
+                await didSignIn()
+                return nil
+            case .signUp(let ticket):
+                let request = cloud.beginSignIn()
+                return AppleSignUp(request: request, url: CloudAuth.appleSignUpURL(origin: cloud.origin, ticket: ticket, resuming: request))
+            }
+        } catch {
+            signInError = (error as? LocalizedError)?.errorDescription ?? String(localized: "Sign-in did not finish")
+            phase = .signedOut
+            return nil
+        }
+    }
+
+    /// Apple's sheet ended before Rome Cloud saw a code. Closing it is no error.
+    func appleSignInFailed(canceled: Bool) {
+        browserSignIn = nil
+        signInError = canceled ? nil : String(localized: "Sign in with Apple did not finish")
+        phase = .signedOut
     }
 
     /// Picks and opens an instance. The one this device opened last wins, then

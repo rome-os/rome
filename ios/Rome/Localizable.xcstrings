@@ -6263,6 +6263,36 @@
         }
       }
     },
+    "Sign in with Apple did not finish" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能完成通过 Apple 登录"
+          }
+        }
+      }
+    },
+    "Sign in with Apple is not available right now" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法通过 Apple 登录"
+          }
+        }
+      }
+    },
+    "This Apple Account is linked to another Rome account" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Apple 账户已关联另一个 Rome 账户"
+          }
+        }
+      }
+    },
     "Sign out" : {
       "localizations" : {
         "zh-Hans" : {

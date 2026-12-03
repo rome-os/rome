@@ -63,6 +63,11 @@ enum AuthError: Error, Equatable, LocalizedError {
     case sessionRejected
     case network
     case invalidResponse
+    /// Rome Cloud cannot take a Sign in with Apple now (not set up, or Apple
+    /// did not answer).
+    case appleUnavailable
+    /// This Apple Account is already the sign-in of another Rome account.
+    case appleAccountConflict
 
     var errorDescription: String? {
         switch self {
@@ -76,6 +81,8 @@ enum AuthError: Error, Equatable, LocalizedError {
         case .sessionRejected: return String(localized: "Sign-in did not finish")
         case .network: return String(localized: "Could not reach Rome Cloud")
         case .invalidResponse: return String(localized: "Invalid sign-in response")
+        case .appleUnavailable: return String(localized: "Sign in with Apple is not available right now")
+        case .appleAccountConflict: return String(localized: "This Apple Account is linked to another Rome account")
         }
     }
 }
@@ -175,15 +182,88 @@ final class CloudAuth {
         let (data, status) = try await perform(urlRequest)
         guard (200..<300).contains(status) else { throw AuthError.sessionRejected }
         guard let body = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let token = body["access_token"]?.string, !token.isEmpty,
+              let credential = Self.credential(from: body)
+        else { throw AuthError.invalidResponse }
+        keep(credential)
+    }
+
+    /// The device credential in a token answer, the browser sign-in's or Sign in with Apple's.
+    nonisolated static func credential(from body: JSONValue) -> CloudCredential? {
+        guard let token = body["access_token"]?.string, !token.isEmpty,
               body["token_type"]?.string == "Bearer",
               let device = body["device_session_id"]?.string, !device.isEmpty
-        else { throw AuthError.invalidResponse }
+        else { return nil }
+        return CloudCredential(accessToken: token, deviceSessionId: device)
+    }
+
+    private func keep(_ credential: CloudCredential) {
         // The new credential may be another account's: nothing begun or kept
         // under the last one survives it.
         endAccount()
         forgetInstanceSessions()
-        store.set(CloudCredential(accessToken: token, deviceSessionId: device), for: Key.credential)
+        store.set(credential, for: Key.credential)
+    }
+
+    // MARK: Sign in with Apple
+
+    /// What Rome Cloud made of a Sign in with Apple: this phone is signed in,
+    /// or the Apple Account is new and signs up in the browser with `ticket`.
+    enum AppleSignIn: Equatable, Sendable {
+        case signedIn
+        case signUp(ticket: String)
+    }
+
+    /// Hands Apple's one-time code to Rome Cloud, which redeems it at Apple.
+    /// Apple gives the name only on the first sign-in, so it goes along then.
+    func signInWithApple(code: String, givenName: String?, familyName: String?) async throws -> AppleSignIn {
+        var body: [String: JSONValue] = [
+            "code": .string(code),
+            "bundle_id": .string(Bundle.main.bundleIdentifier ?? ""),
+            // Rome Cloud keeps at most 80 characters of a device's name.
+            "device_name": .string(String(UIDevice.current.name.prefix(80))),
+            "device_model": .string(UIDevice.current.model),
+            "os_version": .string(UIDevice.current.systemVersion),
+        ]
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            body["app_version"] = .string(version)
+        }
+        if let givenName, !givenName.isEmpty { body["given_name"] = .string(String(givenName.prefix(120))) }
+        if let familyName, !familyName.isEmpty { body["family_name"] = .string(String(familyName.prefix(120))) }
+        var request = URLRequest(url: origin.appending(path: "v1/mobile/apple"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(JSONValue.object(body))
+        let (data, status) = try await perform(request)
+        let answer = try? JSONDecoder().decode(JSONValue.self, from: data)
+        switch status {
+        case 200..<300: break
+        case 409: throw AuthError.appleAccountConflict
+        // An older Rome Cloud without the route, or one not set up for Apple.
+        case 404, 502, 503: throw AuthError.appleUnavailable
+        default: throw AuthError.sessionRejected
+        }
+        guard let answer else { throw AuthError.invalidResponse }
+        if let credential = Self.credential(from: answer) {
+            keep(credential)
+            return .signedIn
+        }
+        guard let ticket = answer["signup_ticket"]?.string, !ticket.isEmpty else { throw AuthError.invalidResponse }
+        return .signUp(ticket: ticket)
+    }
+
+    /// Where a new Apple Account finishes signing up: Rome Cloud's own page
+    /// for a Rome address, which then resumes `request`, the browser
+    /// sign-in, so the phone gets its credential the usual way.
+    nonisolated static func appleSignUpURL(origin: URL, ticket: String, resuming request: CloudSignInRequest) -> URL {
+        let authorize = URLComponents(url: request.authorizeURL, resolvingAgainstBaseURL: false)
+        let resume = (authorize?.percentEncodedPath ?? "/oauth2/authorize") + "?" + (authorize?.percentEncodedQuery ?? "")
+        // Each value fully escaped: `queryItems` leaves `&` and `=` of the resumed request as they are.
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        func escaped(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "" }
+        var components = URLComponents(url: origin.appending(path: "api/auth/apple/continue"), resolvingAgainstBaseURL: false)!
+        components.percentEncodedQuery = "ticket=\(escaped(ticket))&returnTo=\(escaped(resume))"
+        return components.url!
     }
 
     /// The signed-in account is over: instance sign-ins still running are
