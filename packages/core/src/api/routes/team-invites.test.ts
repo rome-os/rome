@@ -114,6 +114,26 @@ describe("Team invites API", () => {
     expect(listed.invites).toHaveLength(1);
   });
 
+  it("remembers the address a failed email did not reach, and retries it at once", async () => {
+    outcome = "failed";
+    const app = appFor(guardian);
+    const made = await create(app, { email: "lin@example.com" });
+    expect(made.body.invite.undeliveredTo).toBe("lin@example.com");
+    let listed = await (await app.request("/dashboard-access")).json();
+    expect(listed.invites[0]).toMatchObject({ sentTo: null, undeliveredTo: "lin@example.com" });
+
+    // Nothing went out, so the retry need not wait a minute.
+    outcome = "sent";
+    const retry = await app.request(`/team/invites/${made.body.invite.id}/resend`, {
+      method: "POST",
+    });
+    expect(retry.status).toBe(200);
+    expect((await retry.json()).email).toBe("sent");
+    expect(sent.map((mail) => mail.to)).toEqual(["lin@example.com", "lin@example.com"]);
+    listed = await (await app.request("/dashboard-access")).json();
+    expect(listed.invites[0]).toMatchObject({ sentTo: "lin@example.com", undeliveredTo: null });
+  });
+
   it("does not email from a Rome with no public address", async () => {
     delete process.env.PANTHEON_INSTANCE_ORIGIN;
     const made = await create(appFor(guardian), { email: "lin@example.com" });

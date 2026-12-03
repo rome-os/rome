@@ -36,6 +36,11 @@ export interface TeamInvite {
   expiresAt: string;
   /** The address the link was last emailed to, or null when it was only copied. */
   sentTo: string | null;
+  /**
+   * The address the link's last email did not reach, or null. Cleared once an
+   * email to it gets through. Absent from an instance that predates it.
+   */
+  undeliveredTo?: string | null;
 }
 
 /** `GET /api/dashboard-access`. */

@@ -168,13 +168,52 @@ describe("NodeDevices", () => {
     render(<NodeDevices url="ws://rome.test/ws/node" devices={devices} navigation={nav} />);
     const cards = await screen.findAllByRole("listitem");
     expect(cards.map((card) => card.textContent)).toEqual([
-      "WorkstationLinux · Connected",
-      "LaptopmacOS · Not connected",
+      "WorkstationLinux Connected",
+      "LaptopmacOS Not connected",
     ]);
+    // The dot shows whether each is connected. The words are for screen readers only.
+    expect(within(cards[0]!).getByText("Connected").className).toContain("sr-only");
     expect(await within(cards[0]!).findByRole("img", { name: "3 commands in 24 h" })).toBeTruthy();
     expect(within(cards[1]!).getByRole("img", { name: "0 commands in 24 h" })).toBeTruthy();
     await userEvent.click(screen.getByText("Workstation"));
     expect(nav.navigate).toHaveBeenCalledWith("/devices/dev-1");
+  });
+
+  it("tells devices with one name apart by when each was last active", async () => {
+    serve([]);
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    render(
+      <NodeDevices
+        url="ws://rome.test/ws/node"
+        devices={[
+          { ...devices[0]!, lastUsedAt: ago(60_000) },
+          {
+            id: "p-1",
+            name: "iPhone",
+            platform: "ios",
+            status: "not_connected",
+            lastUsedAt: ago(3 * 3_600_000),
+          },
+          {
+            id: "p-2",
+            name: "iPhone",
+            platform: "ios",
+            status: "not_connected",
+            lastUsedAt: ago(3 * 86_400_000),
+          },
+          { id: "p-3", name: "iPhone", platform: "ios", status: "not_connected", lastUsedAt: null },
+        ]}
+        navigation={navigation()}
+      />,
+    );
+    await screen.findByText("Workstation");
+    // A connected device is active now, as its dot shows, so it gets no time.
+    expect(screen.getAllByRole("listitem").map((card) => card.textContent)).toEqual([
+      "WorkstationLinux Connected",
+      "iPhoneiOS · Last active 3 hours ago Not connected",
+      "iPhoneiOS · Last active 3 days ago Not connected",
+      "iPhoneiOS Not connected",
+    ]);
   });
 
   it("says on a device's card when its audit log is unavailable", async () => {
@@ -290,9 +329,7 @@ describe("NodeDevices", () => {
       />,
     );
     expect(names()).toEqual(["Online", "Idle", "Newer", "Older", "New"]);
-    expect(
-      within(screen.getAllByRole("listitem")[0]!).getByText("Linux · Not connected"),
-    ).toBeTruthy();
+    expect(within(screen.getAllByRole("listitem")[0]!).getByText("Not connected")).toBeTruthy();
   });
 
   it("lists the devices when the socket closes before any counts", async () => {
@@ -416,7 +453,7 @@ describe("this device", () => {
     // The account's name wins over the app's, and the app's state over the account's.
     expect(within(cards[0]!).getByText("Laptop")).toBeTruthy();
     expect(within(cards[0]!).getByText("This device")).toBeTruthy();
-    expect(within(cards[0]!).getByText("macOS · Connected")).toBeTruthy();
+    expect(within(cards[0]!).getByText("Connected")).toBeTruthy();
     expect(screen.getAllByText("This device")).toHaveLength(1);
     const menu = within(screen.getAllByRole("listitem")[0]!).getByRole("button", {
       name: "Device actions",
@@ -528,7 +565,8 @@ describe("this device", () => {
       />,
     );
     expect(screen.getByText("本机")).toBeTruthy();
-    expect(screen.getByText("macOS · 未连接")).toBeTruthy();
+    expect(screen.getByText("macOS")).toBeTruthy();
+    expect(screen.getByText("未连接")).toBeTruthy();
     expect(screen.getByRole("button", { name: "设备操作" })).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
   });

@@ -7,6 +7,8 @@ export interface NodeDevice {
   /** `linux`, `darwin`, `win32`, or another platform name. Picks the icon. */
   platform?: string | null;
   status?: NodeDeviceStatus;
+  /** When the device last reached Rome Cloud, as an ISO time. Shown while it is not connected. */
+  lastUsedAt?: string | null;
   /** The device's audit log. While unavailable, the device refuses remote actions. */
   audit?: { state: "ok" | "unavailable"; message?: string };
 }

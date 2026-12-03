@@ -26,7 +26,8 @@ function readEmail(body: unknown): string | null | undefined {
 export function teamInvitesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
-  // Emails the link to `to` from this Rome's own mailbox and records it.
+  // Emails the link to `to` from this Rome's own mailbox and records it: the
+  // address it reached, or the one it did not, so the team can retry it.
   async function emailInvite(invite: StoredInvite, to: string): Promise<InviteMailOutcome> {
     const url = inviteUrl(invite);
     if (!url || !deps.teamInviteDelivery) return "unavailable";
@@ -34,11 +35,12 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
       to,
       ...inviteEmail({ inviter: invite.inviter, url, expiresAt: invite.expiresAt }),
     });
-    if (outcome === "sent") {
-      await deps.dashboardAccessStore.updateInvite(invite.id, Date.now(), (current) => ({
-        ...current,
-        sentTo: to,
-      }));
+    if (outcome === "sent" || outcome === "failed") {
+      await deps.dashboardAccessStore.updateInvite(invite.id, Date.now(), (current) =>
+        outcome === "sent"
+          ? { ...current, sentTo: to, failedTo: null }
+          : { ...current, failedTo: to },
+      );
     }
     return outcome;
   }
@@ -65,11 +67,29 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
     }
     if (!email) return c.json(answer(invite), 201);
     const outcome = await emailInvite(invite, email);
-    return c.json(answer({ ...invite, sentTo: outcome === "sent" ? email : null }, outcome), 201);
+    if (outcome !== "sent") {
+      // Nothing went out, so a retry need not wait for the cooldown.
+      await deps.dashboardAccessStore.updateInvite(invite.id, Date.now(), (current) =>
+        current.sentAt === now ? { ...current, sentAt: null } : current,
+      );
+    }
+    return c.json(
+      answer(
+        {
+          ...invite,
+          sentTo: outcome === "sent" ? email : null,
+          failedTo: outcome === "failed" ? email : null,
+        },
+        outcome,
+      ),
+      201,
+    );
   });
 
-  // The cooldown counts from the last email that went out: a failed send
-  // gives back the time it claimed, so the inviter can try again at once.
+  // Emails the link again: to the address its last email did not reach, else
+  // to the one it reached. The cooldown counts from the last email that went
+  // out: a failed send gives back the time it claimed, so the inviter can try
+  // again at once.
   app.post("/team/invites/:id/resend", async (c) => {
     const id = c.req.param("id");
     const now = Date.now();
@@ -78,7 +98,7 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
       before: null as number | null,
     };
     const invite = await deps.dashboardAccessStore.updateInvite(id, now, (current) => {
-      if (!current.sentTo) claim.refusal = "not_found";
+      if (!(current.failedTo ?? current.sentTo)) claim.refusal = "not_found";
       else if (current.sentAt !== null && now - current.sentAt < RESEND_COOLDOWN_MS) {
         claim.refusal = "resend_cooldown";
       }
@@ -86,10 +106,10 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
       claim.before = current.sentAt;
       return { ...current, sentAt: now };
     });
-    if (!invite?.sentTo || claim.refusal === "not_found")
-      return c.json({ error: "not_found" }, 404);
+    const to = invite?.failedTo ?? invite?.sentTo;
+    if (!invite || !to || claim.refusal === "not_found") return c.json({ error: "not_found" }, 404);
     if (claim.refusal === "resend_cooldown") return c.json({ error: "resend_cooldown" }, 429);
-    const outcome = await emailInvite(invite, invite.sentTo);
+    const outcome = await emailInvite(invite, to);
     if (outcome !== "sent") {
       await deps.dashboardAccessStore.updateInvite(id, Date.now(), (current) =>
         current.sentAt === now ? { ...current, sentAt: claim.before } : current,
