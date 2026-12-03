@@ -158,7 +158,7 @@ private struct TopicRestoreModifier: ViewModifier {
     }
 }
 
-/// Pin or Unpin, as the header's "…", a drawer row's swipe and its menu show it.
+/// Pin or Unpin, as the header's "…" and a drawer row's menu show it.
 struct TopicPinButton: View {
     let pinned: Bool
     let action: () -> Void
