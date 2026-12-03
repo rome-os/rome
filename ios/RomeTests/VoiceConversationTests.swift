@@ -126,6 +126,49 @@ import Testing
         #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: true, offersConversation: true) == nil)
     }
 
+    /// In this chat's voice conversation the place holds its end, and Send
+    /// while typed words wait (End moves before Mute then); Rome is stopped
+    /// by talking over it, so Stop never shows.
+    @Test func duringAConversationSendsPlaceHoldsEndOrSend() {
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false, inConversation: true) == .end)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: false, inConversation: true) == .end)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: false, inConversation: true) == .send)
+        // Send cleared the field and End came back: the second tap of a double tap is dropped.
+        let start = Date(timeIntervalSince1970: 1_000)
+        #expect(Composer.dropsSlotTap(.end, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .send, at: start)))
+    }
+
+    /// While a conversation talks in one chat, another chat's field is a
+    /// plain one: typed words get Send, no Mute or End shows there, and no
+    /// second conversation is offered.
+    @Test func anotherChatsFieldStaysPlainDuringAConversation() {
+        #expect(Composer.conversationTalksHere(running: true, in: "chat", chat: "chat"))
+        #expect(!Composer.conversationTalksHere(running: true, in: "chat", chat: "other"))
+        #expect(!Composer.conversationTalksHere(running: true, in: "chat", chat: nil))
+        #expect(!Composer.conversationTalksHere(running: false, in: "chat", chat: "chat"))
+        let here = Composer.conversationTalksHere(running: true, in: "chat", chat: "other")
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: false, listening: false, offersConversation: false, inConversation: here) == .send)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: false, inConversation: here) == .send)
+        // Empty, it holds Stop while that chat's turn runs, else nothing: never End.
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: false, inConversation: here) == .stop)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false, inConversation: here) == nil)
+        #expect(!Composer.offersConversation(field: .topicChat, chat: "other", available: true, here: true, running: true))
+        #expect(!Composer.offersConversation(field: .chat, chat: "concierge", available: true, here: true, running: true))
+    }
+
+    /// The line to return to a voice conversation shows on every page but
+    /// its chat's: another chat, a task chat, Apps or Search (no chat).
+    @Test func theReturnLineShowsAwayFromTheConversationsChat() {
+        #expect(!VoiceConversationReturnSlot.shows(running: true, in: "main", page: "main"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "main", page: "topic"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: "main"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: "task"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: nil))
+        // None runs, or it has no chat: no line.
+        #expect(!VoiceConversationReturnSlot.shows(running: false, in: "topic", page: "main"))
+        #expect(!VoiceConversationReturnSlot.shows(running: true, in: nil, page: "main"))
+    }
+
     @Test func theSecondTapOfADoubleTapOnSendsPlaceIsDropped() {
         let start = Date(timeIntervalSince1970: 1_000)
         let sent = Composer.SlotTap(control: .send, at: start)
@@ -257,8 +300,10 @@ import Testing
         #expect(!controller.active)
         #expect(controller.notice == .interrupted)
         #expect(audio.resumed == 0)
-        // Leaving the chat takes a line that goes by itself down with it.
-        controller.leave()
+        // Leaving another chat leaves it; leaving its own takes a line that goes by itself down.
+        controller.left("other")
+        #expect(controller.notice == .interrupted)
+        controller.left("chat")
         #expect(controller.notice == nil)
     }
 
@@ -478,17 +523,62 @@ import Testing
         #expect(audio.closed)
     }
 
-    @Test func openingAThreadOrAReplyEndsTheConversationWithNoLine() async {
+    /// The conversation is the instance's, not a field's: leaving its chat
+    /// (another chat, Settings, the drawer, a thread) and edits in other chats
+    /// leave it running. Only End ends it.
+    @Test func leavingItsChatKeepsTheConversationGoing() {
         let audio = FakeAudio(allowed: true)
         let controller = VoiceConversationController(makeAudio: { audio })
         controller.start(request: Self.request, chat: "chat")
-        controller.fieldMoved(here: true)
+        #expect(controller.chatId == "chat")
+        controller.left("chat")
+        controller.left("other")
+        controller.edited(in: "other")
         #expect(controller.active)
-        // Its turns would go to the chat itself, where the thread hides them.
-        controller.fieldMoved(here: false)
+        #expect(!audio.closed)
+        controller.end()
         #expect(!controller.active)
-        #expect(controller.notice == nil)
         #expect(audio.closed)
+        // The chat it talked in stays named, for the notice of how it ended.
+        #expect(controller.chatId == "chat")
+    }
+
+    /// Back in its chat, perhaps with a new store, the words heard show there
+    /// again; another chat's field takes nothing.
+    @Test func itsChatComingBackShowsTheWordsAgain() {
+        let first = WordsSink()
+        let again = WordsSink()
+        let elsewhere = WordsSink()
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) })
+        controller.start(request: Self.request, chat: "chat", words: first)
+        controller.heardSoFar("Book a")
+        controller.attach(words: elsewhere, in: "other")
+        controller.attach(words: elsewhere, in: nil)
+        controller.heardSoFar("Book a table")
+        #expect(first.heard.last == "Book a table")
+        #expect(elsewhere.heard.isEmpty)
+        controller.attach(words: again, in: "chat")
+        #expect(again.heard.last == "Book a table")
+        controller.end()
+        // Ended, it attaches to nothing.
+        let late = WordsSink()
+        controller.attach(words: late, in: "chat")
+        #expect(late.heard.isEmpty)
+    }
+
+    /// A notice shows in the chat the conversation ended in: only that chat's
+    /// own edit takes a fault's line down.
+    @Test func aNoticeBelongsToTheChatItEndedIn() async {
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: false) })
+        controller.start(request: Self.request, chat: "chat")
+        await waitUntil { !controller.active }
+        #expect(controller.notice == .microphoneBlocked)
+        controller.edited(in: "other")
+        controller.edited(in: nil)
+        controller.left("chat")
+        #expect(controller.notice == .microphoneBlocked)
+        controller.edited(in: "chat")
+        #expect(controller.notice == nil)
     }
 
     @Test func theBarsFollowWhoeverIsTalking() {

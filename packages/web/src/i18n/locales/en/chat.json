@@ -617,6 +617,7 @@
     "createTitle": "Create project",
     "createPlaceholder": "New project name",
     "createButton": "Create",
+    "connectOnCreate": "Sync with a GitHub repo after creating",
     "createAction": "Create project",
     "searchPlaceholder": "Search projects…",
     "listLabel": "Projects",

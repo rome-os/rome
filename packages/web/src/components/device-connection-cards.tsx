@@ -151,14 +151,13 @@ export function LinkDeviceMenu() {
     <>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          {/* Leaves room for SettingsDialog's close button at mid-width viewports. */}
-          <Button ref={trigger} size="sm" className="sm:max-lg:mr-10">
+          <Button ref={trigger} size="sm">
             <Plus data-icon="inline-start" aria-hidden />
             {t("devices.setup.linkDevice")}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          align="end"
+          align="start"
           onCloseAutoFocus={(event) => {
             if (openingGuide.current) event.preventDefault();
             openingGuide.current = false;

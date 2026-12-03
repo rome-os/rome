@@ -194,6 +194,7 @@ struct SearchScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             DrawerPageHeader(title: Text("Search"), onMenu: onMenu)
+            VoiceConversationReturnSlot(workspace: workspace, chat: nil, gap: 8)
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").romeFont(16, .medium).foregroundStyle(Palette.sub)

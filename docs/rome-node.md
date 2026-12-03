@@ -43,7 +43,11 @@ to stderr instead.
 ## Device status in Settings
 
 Settings → Devices shows the caller connection, connected device count, and each
-device's name, platform, and status. Each card's menu renames the device or removes
+device's name, platform, and status. The status is the dot on the device's icon,
+with no words beside it. A device that is not connected also shows when it was
+last active, from the `last_used_at` of Cloud's device list, which moves each
+time the device signs in to Cloud. It tells apart devices with the same name.
+**Link device** sits under the cards. Each card's menu renames the device or removes
 it. Removing a device is one step. Cloud ends its token at once, the Gateway
 disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard

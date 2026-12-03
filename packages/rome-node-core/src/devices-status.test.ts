@@ -32,6 +32,30 @@ it("distinguishes replies, unavailable targets, and timeouts", async () => {
   expect(run).toHaveBeenCalledWith("online", "system.info", {}, 3000);
 });
 
+it("passes on when each device last reached Rome Cloud, in ISO form or null", async () => {
+  const reader = new DeviceStatusReader({
+    getStatus: () => "online",
+    list: async () => ({
+      items: [
+        { id: "a", last_used_at: "2026-12-01T10:00:00.000Z" },
+        { id: "b", last_used_at: null },
+        { id: "old" },
+        // An offset, as many serializers write it, and a value that is no time.
+        { id: "offset", last_used_at: "2026-12-01T10:00:00.123456+00:00" },
+        { id: "junk", last_used_at: "yesterday-ish" },
+      ],
+    }),
+    run: async (): Promise<ActionResponse> => ({ type: "response", ok: true, result: {} }),
+  });
+  expect((await reader.read()).devices.map((device) => device.lastUsedAt)).toEqual([
+    "2026-12-01T10:00:00.000Z",
+    null,
+    undefined,
+    "2026-12-01T10:00:00.123Z",
+    null,
+  ]);
+});
+
 it("passes on the audit status each device reports in system.info", async () => {
   const reader = new DeviceStatusReader({
     getStatus: () => "online",

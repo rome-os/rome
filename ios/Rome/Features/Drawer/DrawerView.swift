@@ -274,6 +274,7 @@ struct DrawerView: View {
             .environment(\.defaultMinListRowHeight, 1)
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
+            .background { LeftSwipeCatcher() }
             .frame(maxHeight: .infinity)
             .topicRetire($retiring, workspace: workspace, onRetired: onTopicGone)
             .topicRestore($restoring, workspace: workspace)
@@ -465,6 +466,91 @@ private struct TopicItem: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(accessibilityValue)
         .accessibilityIdentifier("topic-chat")
+    }
+}
+
+/// Makes a swipe to the left on the topic chat rows do nothing. No row has
+/// a trailing swipe action, so nothing claimed that drag, and the row's
+/// button took the touch up as a tap: the chat opened and the drawer closed.
+/// A pan on the list claims a drag that starts leftward, as the leading
+/// swipe claims one rightward. Claiming it cancels the row's touch and keeps
+/// the drawer's own drag off it. Rightward and vertical drags stay the
+/// list's. Drawn behind the List, whose collection view it finds by frame.
+private struct LeftSwipeCatcher: UIViewRepresentable {
+    func makeUIView(context: Context) -> CatcherView { CatcherView() }
+    func updateUIView(_ view: CatcherView, context: Context) {}
+
+    final class CatcherView: UIView {
+        private let pan = LeftPan()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            attach()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            // The List lays its collection view out after this view.
+            DispatchQueue.main.async { [weak self] in self?.attach() }
+        }
+
+        private func attach() {
+            guard window != nil, bounds.width > 0, let list = list() else { return }
+            if pan.view !== list { list.addGestureRecognizer(pan) }
+        }
+
+        /// The collection view drawn in this view's frame: the List's.
+        private func list() -> UICollectionView? {
+            let frame = convert(bounds, to: nil)
+            var ancestor = superview
+            while let view = ancestor {
+                if let found = Self.collection(in: view, matching: frame) { return found }
+                ancestor = view.superview
+            }
+            return nil
+        }
+
+        private static func collection(in view: UIView, matching frame: CGRect) -> UICollectionView? {
+            if let list = view as? UICollectionView {
+                let other = list.convert(list.bounds, to: nil)
+                if abs(other.minX - frame.minX) < 2, abs(other.minY - frame.minY) < 2, abs(other.width - frame.width) < 2 { return list }
+            }
+            for subview in view.subviews {
+                if let found = collection(in: subview, matching: frame) { return found }
+            }
+            return nil
+        }
+    }
+
+    /// Begins only for a drag that starts on a row, more leftward than up
+    /// or down. Below the rows the drawer's own drag still closes it.
+    final class LeftPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+        init() {
+            super.init(target: nil, action: nil)
+            delegate = self
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let list = view as? UICollectionView else { return false }
+            let move = translation(in: list)
+            guard move.x < 0, abs(move.x) > abs(move.y) else { return false }
+            let now = location(in: list)
+            return list.indexPathForItem(at: CGPoint(x: now.x - move.x, y: now.y - move.y)) != nil
+        }
+
+        /// The list's own pans go first: its scroll, and the swipe that
+        /// closes a row's Pin left showing.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+            other.view === view && other is UIPanGestureRecognizer
+        }
     }
 }
 

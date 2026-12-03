@@ -7,7 +7,7 @@ import { X } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
-import { normalizeTab, TABS, tabToSlug } from "./SettingsTabPage";
+import { MENU_TABS, normalizeTab, TABS, tabToSlug } from "./SettingsTabPage";
 import "./settings-flat.css";
 
 /**
@@ -54,7 +54,7 @@ export default function SettingsDialog({
         <DialogTitle className="px-2 pt-1 text-section">{t("page.title")}</DialogTitle>
         <nav aria-label={t("page.title")} className="overflow-x-auto">
           <ul className="flex gap-1 sm:flex-col">
-            {TABS.map((tab) => {
+            {MENU_TABS.map((tab) => {
               const slug = tabToSlug(tab);
               const active = slug === activeSlug;
               return (

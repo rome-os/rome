@@ -76,7 +76,7 @@ struct ChatScreen: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     CommentChips(store: store)
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty, voiceWords: store) {
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
                         if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply, comments: store.comments) {
@@ -229,8 +229,8 @@ private struct ChatHeaderFade: ViewModifier {
     }
 }
 
-/// What shows under the main Chat's header: the access notice, the store's
-/// banners and the push prompt. It reads their state itself, and the status
+/// What shows under the main Chat's header: a voice conversation in a topic
+/// chat, the access notice, the store's banners and the push prompt. It reads their state itself, and the status
 /// the header's capsule hangs under it with.
 private struct ChatBanners: View {
     let workspace: Workspace
@@ -251,12 +251,14 @@ private struct ChatBanners: View {
     /// Something shows below the header row.
     static func shows(workspace: Workspace, store: TranscriptStore, model: AppModel) -> Bool {
         model.accessNotice != nil || TranscriptBanners.shows(store) || offersPush(workspace, model)
+            || VoiceConversationReturnSlot.shows(running: workspace.voiceConversation.active, in: workspace.voiceConversation.chatId, page: workspace.concierge.sessionId)
     }
 
     private var offersPush: Bool { Self.offersPush(workspace, model) }
 
     var body: some View {
         VStack(spacing: 8) {
+            VoiceConversationReturnSlot(workspace: workspace, chat: workspace.concierge.sessionId)
             if let hint = model.accessNotice {
                 TopBanner(kind: .info, text: hint)
                     .onTapGesture { model.accessNotice = nil }
