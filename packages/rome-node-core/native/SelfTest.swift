@@ -332,20 +332,20 @@ final class SelfTest {
         private let shown = OSAllocatedUnfairLock(initialState: [Show]())
         private let hidden = OSAllocatedUnfairLock(initialState: [String]())
         private let log = OSAllocatedUnfairLock(initialState: [String]())
-        private let arrival: TimeInterval?
+        private let arrival: TimeInterval
         var shows: [Show] { shown.withLock { $0 } }
         var hides: [String] { hidden.withLock { $0 } }
         var events: [String] { log.withLock { $0 } }
 
-        init(arrival: TimeInterval? = nil) { self.arrival = arrival }
+        init(arrival: TimeInterval = 0) { self.arrival = arrival }
 
         func record(_ event: String) { log.withLock { $0.append(event) } }
 
-        func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) -> TimeInterval? {
+        func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect,
+                      until limit: TimeInterval) -> TimeInterval {
             record("approach \(point)")
-            return arrival
+            return min(arrival, limit)
         }
-        func finishApproach(binding: String) { record("arrival") }
         func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {
             record("show")
             shown.withLock { $0.append(Show(feedback: feedback, binding: binding, window: window, pid: pid, bounds: bounds)) }
@@ -414,7 +414,7 @@ final class SelfTest {
                        "\(action) returns the dispatch result")
             try expect(successPointer.shows == [expected], "\(action) shows one click at the pre-action center")
             let approach = "approach \(expected.feedback.point)"
-            try expect(successPointer.events == [approach, "arrival", "revalidate", "perform", "show"],
+            try expect(successPointer.events == [approach, "revalidate", "perform", "show"],
                        "\(action) approaches before final checks and shows the click after dispatch")
 
             let pointer = PointerRecorder()
@@ -440,7 +440,7 @@ final class SelfTest {
                 try expect(pointer.shows.isEmpty, "\(action) with \(status) has no pointer feedback")
             }
             try expect(pointer.events == Array(repeating: approach, count: 3),
-                       "\(action) skips the wait when the overlay reports no arrival")
+                       "\(action) skips the wait when the cursor has already arrived")
             try rejects("process_identity_changed") {
                 _ = try dispatch(frame, live: { throw Failure("process_identity_changed") }) { throw Failure("unexpected dispatch") }
             }
@@ -1154,14 +1154,38 @@ final class SelfTest {
 
     private func pointerApproach() throws {
         let bounds = CGRect(x: -100, y: -100, width: 650, height: 200)
-        let point = CGPoint(x: 120, y: 0)
-        var animation = PointerAnimation(point: .zero, now: 1, bounds: bounds)
-        let arrival = animation.approach(point, at: 1, reduceMotion: false)
-        let motion = PointerMotion(from: .zero, to: point, at: 1, bounds: bounds, reduceMotion: false, seed: 1)
-        try expect(arrival == motion.endsAt && animation.position(at: arrival) == point,
-                   "the pointer arrives at the destination when its motion ends")
+        let a = CGPoint.zero, b = CGPoint(x: 400, y: 0), c = CGPoint(x: 0, y: 80)
+        var plan = GlidePlan()
+        try expect(plan.arrival(at: a, binding: "p", now: 1, reduceMotion: false) == 1,
+                   "the first approach on a binding has no glide because the overlay appears at its target")
+        let toB = plan.arrival(at: b, binding: "p", now: 1, reduceMotion: false)
+        try expect(toB == 1 + PointerMotion.glideDuration(distance: 400), "the glide budget follows the distance")
+        let midway = 1 + (toB - 1) / 2
+        let toC = plan.arrival(at: c, binding: "p", now: midway, reduceMotion: false)
+        try expect(abs(toC - midway - PointerMotion.glideDuration(distance: hypot(200, 80))) < 1e-9,
+                   "a redirect budgets from the estimated mid-glide position")
+        try expect(plan.arrival(at: b, binding: "p", now: toC, reduceMotion: true) == toC,
+                   "reduced motion has no glide budget")
+        plan.clear(binding: "p")
+        try expect(plan.arrival(at: c, binding: "p", now: toC, reduceMotion: false) == toC,
+                   "a hidden binding starts without a glide")
 
-        var now: TimeInterval = 1
+        var animation = PointerAnimation(point: a, now: 1, bounds: bounds)
+        animation.receive(.approach(b, toB), at: 1, reduceMotion: false)
+        try expect(animation.position(at: toB) == b && animation.position(at: toB - 0.05) != b,
+                   "the overlay arrives exactly at the requested deadline")
+        let before = animation.position(at: midway)
+        animation.receive(.approach(c, toC), at: midway, reduceMotion: false)
+        let path = stride(from: midway, through: toC, by: 1.0 / 240).map { animation.position(at: $0) }
+        try expect(hypot(animation.position(at: midway).x - before.x, animation.position(at: midway).y - before.y) < 0.001 &&
+                   path.allSatisfy { $0.x < 300 } && animation.position(at: toC) == c,
+                   "a redirect bends from the current position toward the new target without reaching the old one")
+
+        let late = toC + 1
+        animation.receive(.approach(a, late - 0.1), at: late, reduceMotion: false)
+        try expect(animation.position(at: late) == a, "a deadline that has passed places the cursor immediately")
+
+        var now = late
         var sleeps: [TimeInterval] = []
         var liveChecks = 0
         func wait(_ arrival: TimeInterval, live: () throws -> Void) throws {
@@ -1170,10 +1194,12 @@ final class SelfTest {
                 now += $0
             })
         }
+        let arrival = now + 0.2
+        animation.receive(.approach(b, arrival), at: now, reduceMotion: false)
         try wait(arrival) { liveChecks += 1 }
         try expect(now == arrival && sleeps.count > 1 && sleeps.allSatisfy { $0 > 0 && $0 <= 0.016 } &&
                    liveChecks == sleeps.count - 1, "the wait checks liveness between slices and stops at arrival")
-        animation.receive(.click(point, .left, 1), at: now, reduceMotion: false)
+        animation.receive(.click(b, .left, 1), at: now, reduceMotion: false)
         try expect(animation.click?.startedAt == arrival && animation.click?.visibleCue(at: now)?.progress == 0,
                    "a click at arrival starts its pulse immediately")
 
@@ -1181,26 +1207,29 @@ final class SelfTest {
         let cutoff = now + 0.5
         try wait(now + 10) {}
         try expect(now == cutoff, "the pointer wait is capped at 500 ms")
+        var limited = GlidePlan()
+        _ = limited.arrival(at: a, binding: "p", now: now, reduceMotion: false)
+        try expect(limited.arrival(at: b, binding: "p", now: now, reduceMotion: false, until: now + 0.05) == now + 0.05,
+                   "a caller's limit shortens the glide itself, not only the wait")
+        limited.settle(at: c, binding: "p", now: now)
+        try expect(limited.arrival(at: c, binding: "p", now: now, reduceMotion: false) == now,
+                   "a finished drag leaves the cursor at its end point")
 
-        sleeps.removeAll()
-        let reducedArrival = animation.approach(.zero, at: now, reduceMotion: true)
-        try wait(reducedArrival) { throw Failure("unexpected liveness check") }
-        try expect(reducedArrival == now && animation.position(at: now) == .zero && sleeps.isEmpty,
-                   "reduced motion places the cursor immediately without sleeping")
+        let slow = PointerMotion(from: a, to: b, at: now, bounds: bounds, reduceMotion: false, deadline: now + 0.4)
+        try expect(slow.retarget(to: b, at: now, reduceMotion: false, deadline: now + 0.2).endsAt == now + 0.2 &&
+                   slow.retarget(to: b, at: now, reduceMotion: false, deadline: now + 0.6).endsAt == now + 0.4,
+                   "an earlier deadline for the same target shortens the glide and a later one keeps it")
+        try expect(PointerMotion(from: a, to: b, at: now, bounds: bounds, reduceMotion: false, deadline: .infinity).endsAt == now,
+                   "a non-finite deadline places the cursor immediately")
 
-        animation.receive(.dragStart(.zero, .left), at: now, reduceMotion: false)
-        animation.receive(.dragEnd(point), at: now, reduceMotion: false)
-        let afterDrag = animation.approach(CGPoint(x: 240, y: 0), at: now, reduceMotion: false)
-        try expect(afterDrag > now && animation.pressed == nil && animation.position(at: afterDrag) == CGPoint(x: 240, y: 0),
+        animation.receive(.dragStart(a, .left), at: now, reduceMotion: false)
+        animation.receive(.dragEnd(c), at: now, reduceMotion: false)
+        animation.receive(.approach(b, now + 0.2), at: now, reduceMotion: false)
+        try expect(animation.pressed == nil && animation.position(at: now + 0.2) == b,
                    "an approach right after a dispatched drag ends the visual drag and glides to the new target")
-        animation.receive(.dragStart(.zero, .left), at: now, reduceMotion: true)
-        try expect(animation.approach(point, at: now, reduceMotion: true) == now && animation.position(at: now) == point,
-                   "reduced motion places the cursor at the new target even behind a drag")
-
-        let limit = now + 0.05
-        sleeps.removeAll()
-        try waitForPointerArrival(now + 0.3, until: limit, live: {}, now: { now }, sleep: { now += $0 })
-        try expect(now == limit, "the wait stops at the caller's limit")
+        animation.receive(.dragStart(a, .left), at: now, reduceMotion: true)
+        animation.receive(.approach(c, now + 0.2), at: now, reduceMotion: true)
+        try expect(animation.position(at: now) == c, "reduced motion places the cursor at the new target even behind a drag")
     }
 
     private func pointerFeedback() throws {

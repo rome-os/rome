@@ -561,18 +561,23 @@ submission. The target application decides how to handle those events.
 
 ### Pointer feedback
 
-The virtual cursor arrives at the target before the helper dispatches a pointer
-or Accessibility action. For a drag, it approaches the starting point before
-mouse-down. The helper runs its final checks as soon as the cursor arrives,
-with a target of dispatch within 100 ms. Successful clicks and scrolls show
-their cues after dispatch.
+Before it dispatches a pointer or Accessibility action, the helper sets an
+arrival time for the virtual cursor, sends the glide to the overlay without
+waiting for it, and sleeps until that time. It then runs its final checks and
+dispatches. The overlay bends its current path toward the newest target and
+finishes one frame before the arrival time, even when the request reaches it
+late. If the overlay stalls, the action still dispatches on time. The final
+checks usually take a few milliseconds, which keeps dispatch within the 100 ms
+target, but slow Accessibility or window-server calls can take longer. For a
+drag, the cursor approaches the starting point before mouse-down. Successful
+clicks and scrolls show their cues after dispatch.
 
-The glide scales with distance and lasts 120–400 ms for a straight path or
-120–450 ms for a curved path. With Reduce Motion enabled, the cursor moves
-immediately. The wait lasts at most 500 ms, ends early when the operation is
-cancelled, and for an Accessibility action stops 100 ms before the element
-reference expires. A new action ends any drag the cursor is still replaying.
-The helper skips the wait when the overlay is unavailable.
+The helper estimates where the cursor is from the glides it requested. The
+glide lasts 120–400 ms depending on that distance. The first action on a
+binding and every action with Reduce Motion enabled have no glide. The wait
+lasts at most 500 ms and ends early when the operation is cancelled. For an
+Accessibility action, the glide ends 100 ms before the element reference
+expires. A new action ends any drag the cursor is still replaying.
 
 ### Capture
 

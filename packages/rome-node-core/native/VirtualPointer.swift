@@ -1,11 +1,12 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import os
 
 protocol PointerOverlayControlling: AnyObject, Sendable {
-    // Returns the arrival in system uptime, or nil when the overlay cannot approach now.
-    func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) -> TimeInterval?
-    func finishApproach(binding: String)
+    // Starts a glide without waiting for the overlay and returns its arrival in system uptime, no later than the limit.
+    func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect,
+                  until limit: TimeInterval) -> TimeInterval
     func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect)
     func hide(binding: String)
     func hideAll()
@@ -15,18 +16,53 @@ extension PointerOverlayControlling {
     // Blocks the calling window worker until the cursor arrives. Calling it on the main thread would stall the overlay.
     func approachAndWait(_ point: CGPoint, binding: String, window: WindowRow, until limit: TimeInterval = .infinity,
                          live: () throws -> Void) throws {
-        guard let arrival = approach(point, binding: binding, window: window.id, pid: window.pid, bounds: window.bounds)
-        else { return }
-        try waitForPointerArrival(arrival, until: limit, live: live)
-        finishApproach(binding: binding)
+        let arrival = approach(point, binding: binding, window: window.id, pid: window.pid, bounds: window.bounds,
+                               until: limit)
+        try waitForPointerArrival(arrival, live: live)
     }
 }
 
-func waitForPointerArrival(_ arrival: TimeInterval, until limit: TimeInterval = .infinity, live: () throws -> Void,
+// Estimates where each binding's cursor is from the glides already requested, so the worker never asks the overlay.
+struct GlidePlan {
+    private struct Glide {
+        let from: CGPoint
+        let to: CGPoint
+        let start: TimeInterval
+        let arrival: TimeInterval
+    }
+
+    private var glides: [String: Glide] = [:]
+
+    mutating func arrival(at point: CGPoint, binding: String, now: TimeInterval, reduceMotion: Bool,
+                          until limit: TimeInterval = .infinity) -> TimeInterval {
+        var from = point
+        if let glide = glides[binding] {
+            let progress = glide.arrival > now ? CGFloat((now - glide.start) / (glide.arrival - glide.start)) : 1
+            from = CGPoint(x: glide.from.x + (glide.to.x - glide.from.x) * progress,
+                           y: glide.from.y + (glide.to.y - glide.from.y) * progress)
+        }
+        // A new overlay appears at its first target, so only a known position needs a glide.
+        let duration = reduceMotion || PointerMotion.sameDestination(from, point)
+            ? 0 : PointerMotion.glideDuration(distance: hypot(point.x - from.x, point.y - from.y))
+        let arrival = max(now, min(now + duration, limit))
+        glides[binding] = Glide(from: from, to: point, start: now, arrival: arrival)
+        return arrival
+    }
+
+    // A drag ends where its last event landed, whatever glide preceded it.
+    mutating func settle(at point: CGPoint, binding: String, now: TimeInterval) {
+        glides[binding] = Glide(from: point, to: point, start: now, arrival: now)
+    }
+
+    mutating func clear(binding: String) { glides.removeValue(forKey: binding) }
+    mutating func clearAll() { glides.removeAll() }
+}
+
+func waitForPointerArrival(_ arrival: TimeInterval, live: () throws -> Void,
                            now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                            sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) throws {
     let start = now()
-    let deadline = min(arrival, start + 0.5, limit)
+    let deadline = min(arrival, start + 0.5)
     var current = start
     while current < deadline {
         sleep(min(deadline - current, 0.016))
@@ -293,60 +329,54 @@ final class VirtualPointer: PointerOverlayControlling {
     }
 
     private let storage = Storage()
+    private let glides = OSAllocatedUnfairLock(initialState: GlidePlan())
 
     deinit {
         let storage = storage
         DispatchQueue.main.async { storage.tearDown() }
     }
 
-    func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) -> TimeInterval? {
-        onMain {
-            self.present(.move(point), binding: binding, target: Target(window: window, pid: pid),
-                         bounds: bounds, approaching: true)
+    func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect,
+                  until limit: TimeInterval) -> TimeInterval {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let arrival = glides.withLock {
+            $0.arrival(at: point, binding: binding, now: ProcessInfo.processInfo.systemUptime,
+                       reduceMotion: reduceMotion, until: limit)
         }
-    }
-
-    func finishApproach(binding: String) {
-        // Submit the final position before dispatch even if the frame timer has yet to tick.
-        onMain {
-            guard let overlay = self.storage.overlays[binding] else { return }
-            _ = overlay.update(at: ProcessInfo.processInfo.systemUptime,
-                               mainDisplayHeight: CGDisplayBounds(CGMainDisplayID()).height,
-                               reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-        }
-    }
-
-    private func onMain<T: Sendable>(_ body: @MainActor () -> T) -> T {
-        if Thread.isMainThread { return MainActor.assumeIsolated(body) }
-        return DispatchQueue.main.sync { body() }
+        // Frames tick at 60 Hz, so ending a frame early puts the final position on screen before dispatch.
+        show(.approach(point, arrival - 1.0 / 60), binding: binding, window: window, pid: pid, bounds: bounds)
+        return arrival
     }
 
     func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {
+        switch feedback {
+        case .dragEnd(let point), .dragCancel(let point):
+            glides.withLock { $0.settle(at: point, binding: binding, now: ProcessInfo.processInfo.systemUptime) }
+        default:
+            break
+        }
         DispatchQueue.main.async {
-            _ = self.present(feedback, binding: binding, target: Target(window: window, pid: pid), bounds: bounds)
+            self.present(feedback, binding: binding, target: Target(window: window, pid: pid), bounds: bounds)
         }
     }
 
     func hide(binding: String) {
+        glides.withLock { $0.clear(binding: binding) }
         DispatchQueue.main.async { self.dismiss(binding) }
     }
 
     func hideAll() {
+        glides.withLock { $0.clearAll() }
         DispatchQueue.main.async { self.storage.tearDown() }
     }
 
     @MainActor
-    private func present(_ feedback: WindowInput.PointerFeedback, binding: String, target: Target,
-                         bounds: CGRect, approaching: Bool = false) -> TimeInterval? {
-        guard NSApp != nil else { return nil }
+    private func present(_ feedback: WindowInput.PointerFeedback, binding: String, target: Target, bounds: CGRect) {
+        guard NSApp != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let overlay: Overlay
         if let existing = storage.overlays[binding], existing.target == target {
-            if approaching, !target.isVisible(in: Windows.onScreen() ?? []) {
-                dismiss(binding)
-                return nil
-            }
             overlay = existing
         } else {
             // Preserve any remembered idle anchor until the new target is verified visible.
@@ -354,24 +384,17 @@ final class VirtualPointer: PointerOverlayControlling {
             if wasReplaced { dismiss(binding) }
             guard target.isVisible(in: Windows.onScreen() ?? []) else {
                 storage.idleHistory.clear(binding: binding)
-                return nil
+                return
             }
             let start = storage.idleHistory.takeStart(for: binding, target: target, bounds: bounds, fallback: feedback.point)
             overlay = Overlay(target: target, point: start.point, now: now, bounds: bounds, seed: start.seed)
             storage.overlays[binding] = overlay
         }
         overlay.animation.bounds = bounds
-        let arrival: TimeInterval?
-        if approaching {
-            arrival = overlay.animation.approach(feedback.point, at: now, reduceMotion: reduceMotion)
-        } else {
-            overlay.animation.receive(feedback, at: now, reduceMotion: reduceMotion)
-            arrival = nil
-        }
+        overlay.animation.receive(feedback, at: now, reduceMotion: reduceMotion)
         let animating = overlay.update(at: now, mainDisplayHeight: CGDisplayBounds(CGMainDisplayID()).height,
                                        reduceMotion: reduceMotion)
         if animating || storage.timer == nil { schedule(every: 1.0 / 60) }
-        return overlay.cursor.isVisible ? arrival : nil
     }
 
     @MainActor

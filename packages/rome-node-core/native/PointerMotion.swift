@@ -101,8 +101,13 @@ struct PointerMotion {
     private let timingTable: TimingTable?
     private let initialProgressSpeed: CGFloat
 
+    static func glideDuration(distance: CGFloat) -> TimeInterval {
+        min(0.40, max(0.12, 0.06 + 0.012 * sqrt(distance)))
+    }
+
+    // A deadline replaces the distance-based duration so the cursor arrives when the caller dispatches.
     init(from: CGPoint, to: CGPoint, at now: TimeInterval, bounds: CGRect, reduceMotion: Bool,
-         followingDrag: Bool = false, seed: UInt64 = 0, initialVelocity: CGVector = .zero) {
+         followingDrag: Bool = false, seed: UInt64 = 0, initialVelocity: CGVector = .zero, deadline: TimeInterval? = nil) {
         self.from = from
         self.to = to
         self.bounds = bounds
@@ -114,10 +119,12 @@ struct PointerMotion {
         let directDuration: TimeInterval
         if reduceMotion || distance == 0 {
             directDuration = 0
+        } else if let deadline {
+            directDuration = deadline.isFinite ? max(0, deadline - now) : 0
         } else if followingDrag {
             directDuration = min(0.45, max(0.04, 0.02 * sqrt(distance)))
         } else {
-            directDuration = min(0.40, max(0.12, 0.06 + 0.012 * sqrt(distance)))
+            directDuration = Self.glideDuration(distance: distance)
         }
         let span = hypot(bounds.width, bounds.height)
         guard directDuration > 0, !followingDrag, bounds.contains(from), bounds.contains(to),
@@ -138,7 +145,7 @@ struct PointerMotion {
             return
         }
         let effectiveDistance = max(distance, table.arcLength * 0.85)
-        let curvedDuration = min(0.45, max(0.12, 0.06 + 0.012 * sqrt(effectiveDistance)))
+        let curvedDuration = deadline == nil ? min(0.45, max(0.12, 0.06 + 0.012 * sqrt(effectiveDistance))) : directDuration
         let first = plan.curves[0]
         let tangent = Self.derivative(first.controls)[0]
         let tangentLength = hypot(tangent.x, tangent.y) / first.range
@@ -316,13 +323,15 @@ struct PointerMotion {
     }
     #endif
 
+    // Starts from the current position and velocity, so a new destination bends the path mid-glide.
     func retarget(to point: CGPoint, at now: TimeInterval, bounds: CGRect? = nil,
-                  reduceMotion: Bool, followingDrag: Bool = false) -> Self {
+                  reduceMotion: Bool, followingDrag: Bool = false, deadline: TimeInterval? = nil) -> Self {
         let bounds = bounds ?? self.bounds
-        if Self.sameDestination(to, point), now >= endsAt || (bounds == self.bounds && !reduceMotion) { return self }
+        if Self.sameDestination(to, point),
+           now >= endsAt || (bounds == self.bounds && !reduceMotion && deadline.map { $0 >= endsAt } != false) { return self }
         let current = sample(at: now)
         return Self(from: current.position, to: point, at: now, bounds: bounds, reduceMotion: reduceMotion,
-                    followingDrag: followingDrag, seed: seed &+ 1, initialVelocity: current.velocity)
+                    followingDrag: followingDrag, seed: seed &+ 1, initialVelocity: current.velocity, deadline: deadline)
     }
 
     private static func roundedElbow(at elbow: CGPoint, to end: CGPoint, halfWidth: CGFloat) -> [Curve] {
@@ -553,15 +562,6 @@ struct PointerAnimation {
 
     func position(at now: TimeInterval) -> CGPoint { motion.position(at: now) }
 
-    // Input on a binding is serialized, so any drag still animating has already been dispatched.
-    mutating func approach(_ point: CGPoint, at now: TimeInterval, reduceMotion: Bool) -> TimeInterval {
-        idleSince = nil
-        drag = nil
-        queuedDrags.removeAll()
-        motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion)
-        return max(now, motion.endsAt)
-    }
-
     func isAnimating(at now: TimeInterval) -> Bool {
         now < motion.endsAt || drag != nil || !queuedDrags.isEmpty || click != nil || scroll != nil
     }
@@ -587,6 +587,11 @@ struct PointerAnimation {
         idleSince = nil
         let point = feedback.point
         switch feedback {
+        case .approach(_, let deadline):
+            // Input on a binding is serialized, so any drag still animating has already been dispatched.
+            drag = nil
+            queuedDrags.removeAll()
+            motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion, deadline: deadline)
         case .dragStart(_, let button):
             let next = Drag(button: button, start: point)
             if drag != nil {

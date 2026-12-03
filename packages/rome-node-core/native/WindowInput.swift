@@ -41,10 +41,12 @@ struct WindowInput {
         case dragEnd(CGPoint)
         case dragCancel(CGPoint)
         case scroll(CGPoint, Int32, Int32)
+        // Glide to the point so the cursor arrives at the deadline, given in system uptime.
+        case approach(CGPoint, TimeInterval)
 
         var point: CGPoint {
             switch self {
-            case .move(let point), .click(let point, _, _), .dragStart(let point, _),
+            case .move(let point), .approach(let point, _), .click(let point, _, _), .dragStart(let point, _),
                  .dragMove(let point), .dragEnd(let point), .dragCancel(let point), .scroll(let point, _, _):
                 return point
             }

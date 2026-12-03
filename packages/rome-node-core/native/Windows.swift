@@ -780,7 +780,7 @@ final class Windows: @unchecked Sendable {
                                             live: () throws -> Void, revalidate: () throws -> WindowRow,
                                             perform: () throws -> AXError) throws -> [String: Any] {
         if let feedback = accessibilityPointerFeedback(action: action, elementBounds: elementBounds, windowBounds: window.bounds) {
-            // Cut the wait short rather than let the glide expire the element reference.
+            // Shorten the glide rather than let it expire the element reference.
             try pointer.approachAndWait(feedback.point, binding: id, window: window, until: limit, live: live)
         }
         let latest = try revalidate()
