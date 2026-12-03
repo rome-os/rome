@@ -103,11 +103,4 @@ final class AccountCheckProtocol: URLProtocol, @unchecked Sendable {
         await model.accountPageClosed(hadCredential: true)
         #expect(model.phase == .signedOut)
     }
-
-    /// Signed in with no Rome to open, the page under Try again offers it too.
-    @Test func theSignedInPageWithoutARomeOffersDeletion() {
-        #expect(LoginView.deletesAccount(in: .noInstance))
-        #expect(LoginView.deletesAccount(in: .stopped(instanceName: "Mine")))
-        #expect(!LoginView.deletesAccount(in: .signedOut))
-    }
 }

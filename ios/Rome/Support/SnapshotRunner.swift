@@ -756,6 +756,8 @@ enum SnapshotRunner {
             // Accessibility text: the sign-in and update pages scroll above their buttons.
             model.dynamicTypeOverride = .accessibility3
             await capture("35-login-ax3", style: styleName, in: directory, wait: 1) { model.debugSetPhase(.signedOut) }
+            // Signed in with no Rome running: Sign out and Delete account stack.
+            await capture("35b-login-stopped-ax3", style: styleName, in: directory, wait: 1) { model.debugSetPhase(.stopped(instanceName: String(localized: "My Rome"))) }
             await capture("36-update-ax3", style: styleName, in: directory, wait: 2) { model.openDemo(.updateRequired) }
             await capture("36b-update-background-ax3", style: styleName, in: directory, wait: 2) {
                 model.demoMinimums = .init(blocking: DemoBackend.offeredFromVersion, background: DemoBackend.releasedVersion)
