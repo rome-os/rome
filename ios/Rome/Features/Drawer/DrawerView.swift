@@ -530,7 +530,8 @@ private struct LeftSwipeCatcher: UIViewRepresentable {
         }
     }
 
-    /// Begins only for a drag that starts more leftward than up or down.
+    /// Begins only for a drag that starts on a row, more leftward than up
+    /// or down. Below the rows the drawer's own drag still closes it.
     final class LeftPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
         init() {
             super.init(target: nil, action: nil)
@@ -538,8 +539,17 @@ private struct LeftSwipeCatcher: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            let move = translation(in: view)
-            return move.x < 0 && abs(move.x) > abs(move.y)
+            guard let list = view as? UICollectionView else { return false }
+            let move = translation(in: list)
+            guard move.x < 0, abs(move.x) > abs(move.y) else { return false }
+            let now = location(in: list)
+            return list.indexPathForItem(at: CGPoint(x: now.x - move.x, y: now.y - move.y)) != nil
+        }
+
+        /// The list's own pans go first: its scroll, and the swipe that
+        /// closes a row's Pin left showing.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+            other.view === view && other is UIPanGestureRecognizer
         }
     }
 }

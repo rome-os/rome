@@ -142,6 +142,50 @@ final class DrawerSwipeTests: XCTestCase {
         XCTAssertTrue(onScreen(app, row) && row.isHittable, "the swipe closed the drawer")
     }
 
+    /// A swipe to the left still closes a Pin that a short swipe left showing.
+    @MainActor
+    func testSwipeLeftClosesAShowingPin() {
+        let app = launch()
+        openDrawer(app)
+        let row = row(app, topic)
+        // Where the row sits before it slides: the swipe back starts in the
+        // drawer, not on the page the slid row reaches.
+        let frame = row.frame
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)))
+        let pin = app.buttons["Pin"].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 15))
+        let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: frame.minX + frame.width * 0.8, dy: frame.midY))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.minX + frame.width * 0.3, dy: frame.midY)))
+        waitFor("exists == false", pin)
+        XCTAssertFalse(row.isSelected, "the swipe opened the chat")
+        XCTAssertTrue(onScreen(app, row) && row.isHittable, "the swipe closed the drawer")
+    }
+
+    /// Below the rows, a swipe to the left still closes the drawer: the
+    /// list is empty there once folded.
+    @MainActor
+    func testSwipeLeftBelowTheRowsClosesTheDrawer() throws {
+        let app = launch()
+        openDrawer(app)
+        let header = app.buttons["topic-chats-header"].firstMatch
+        if header.value as? String == "Expanded" { header.tap() }
+        waitFor("value BEGINSWITH %@", header, "Collapsed")
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.7))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)))
+        waitFor("isHittable == false", header)
+        // The fold persists: unfold again for the next test.
+        let button = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
+            .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
+        button.tap()
+        waitOnScreen(app, header)
+        waitFor("isHittable == true", header)
+        header.tap()
+        waitFor("value == %@", header, "Expanded")
+    }
+
     @MainActor
     func testPressAndHoldOffersRenamePinArchiveAndDelete() {
         let app = launch()
