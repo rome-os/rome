@@ -663,7 +663,7 @@ function LoadingRows() {
 /**
  * A Concierge chat's task list: one list of groups, Needs you, Active, Later,
  * Scheduled and Ended, each a titled card of rows, with an empty group left
- * out. Ended starts folded and shows the newest rows first. Each row's ⋯
+ * out. Ended starts open, folds on its heading, and shows the newest rows first. Each row's ⋯
  * menu holds its few actions; Delete and Unfollow ask first, and the rest apply at once
  * and show pending until the list reads again. It reads again whenever the
  * server says something in it changed.
@@ -680,7 +680,7 @@ export function TaskList({
   onOpenTask?: (taskChatId: string, name: string) => void;
 }) {
   const { t } = useTranslation("chat");
-  const [endedOpen, setEndedOpen] = useState(false);
+  const [endedOpen, setEndedOpen] = useState(true);
   // Older ended rows "Show more" read, past the first page, and the next page's cursor.
   const [older, setOlder] = useState<{ items: TaskListItem[]; cursor: string | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);

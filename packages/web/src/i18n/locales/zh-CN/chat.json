@@ -626,6 +626,7 @@
     "clearSearch": "清除搜索",
     "noProjectsFound": "在 {{path}} 中未找到项目。",
     "noMatches": "没有匹配的项目。",
+    "noProjects": "还没有项目。",
     "noMatchesQuery": "没有项目匹配 “{{query}}”。",
     "noProjectSelected": "未选择项目",
     "errors": {

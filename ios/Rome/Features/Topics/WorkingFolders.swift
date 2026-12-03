@@ -74,22 +74,21 @@ enum WorkingFolderCopy {
 }
 
 /// A new topic chat's working folders on its blank page: quiet chips, each
-/// with its remove button, and a dashed Add. With no project but the default
-/// one and no computer, there is nothing to pick, so it shows nothing; on an
-/// instance before working folders, neither.
+/// with its remove button, and a dashed Add. It shows with nothing to pick
+/// too, where Add opens on New Project; on an instance before working
+/// folders, it shows nothing.
 struct NewTopicFolderRow: View {
     let workspace: Workspace
     var disabled = false
-    @State private var locations: ChatLocations?
     @State private var supported = false
     @State private var picking = false
 
     var body: some View {
         let folders = workspace.newTopicFolders
         // A stack, not a Group: a Group with nothing in it runs no `.task`,
-        // so the places would never be read.
+        // so the instance would never be asked.
         VStack(alignment: .leading, spacing: 0) {
-            if supported, locations?.hasPlaces == true || !folders.isEmpty {
+            if supported {
                 LeadingFlow(spacing: 8) {
                     ForEach(folders) { folder in
                         WorkingFolderChip(folder: folder, disabled: disabled) {
@@ -112,10 +111,7 @@ struct NewTopicFolderRow: View {
                 .transition(.opacity)
             }
         }
-        .task {
-            supported = await WorkingFolderSupport.of(workspace.backend)
-            if supported { locations = try? await workspace.backend.chatLocations() }
-        }
+        .task { supported = await WorkingFolderSupport.of(workspace.backend) }
         .sheet(isPresented: $picking) {
             WorkingFolderPicker(backend: workspace.backend) { picked in
                 workspace.newTopicFolders = workspace.newTopicFolders.adding(picked)
@@ -179,7 +175,8 @@ enum FolderPickerRoute: Hashable {
 /// Picks one working folder, as the web's picker does: it starts at Rome
 /// Cloud and each computer, then lists Rome Cloud's projects or a computer's
 /// folders a level at a time. With no computer it lists the projects at
-/// once. The default project is no folder, so it is not offered.
+/// once, and with no project either it opens on New Project. The default
+/// project is no folder, so it is not offered.
 struct WorkingFolderPicker: View {
     let backend: RomeBackend
     /// The levels it opens on; the snapshot pass shows each one.
@@ -226,7 +223,7 @@ struct WorkingFolderPicker: View {
     @ViewBuilder private var first: some View {
         if let locations, (locations.devices ?? []).isEmpty {
             // Nothing but Rome Cloud: its projects are the first level.
-            ProjectPickerList(backend: backend, locations: $locations, onPick: pick)
+            ProjectPickerList(backend: backend, locations: $locations, startNaming: !locations.hasPlaces, onPick: pick)
         } else {
             List {
                 if let locations {
@@ -276,6 +273,8 @@ enum WorkingFolderSearch {
 private struct ProjectPickerList: View {
     let backend: RomeBackend
     @Binding var locations: ChatLocations?
+    /// Asks for a new project's name as it opens: there is nothing to pick.
+    var startNaming = false
     let onPick: (WorkingFolder) -> Void
     @State private var search = ""
     @State private var naming = false
@@ -327,6 +326,12 @@ private struct ProjectPickerList: View {
             TextField("Project name", text: $name)
             Button("Cancel", role: .cancel) {}
             Button("Create") { create() }
+        }
+        .task {
+            if startNaming {
+                name = ""
+                naming = true
+            }
         }
     }
 

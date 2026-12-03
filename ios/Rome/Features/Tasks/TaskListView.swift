@@ -9,7 +9,8 @@ import SwiftUI
 struct TaskListView: View {
     let store: TaskListStore?
     let onOpenChat: (ConciergeTask.LinkedChat) -> Void
-    @State private var endedOpen = false
+    /// Ended starts open; its heading folds it.
+    @State private var endedOpen = true
     /// The action waiting on its alert.
     @State private var confirming: TaskListConfirm?
 

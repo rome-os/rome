@@ -368,7 +368,6 @@ describe("TaskList", () => {
     expect(more.className).toContain("opacity-0");
     expect(more.className).toContain("group-hover/row:opacity-100");
     // An ended task has none.
-    fireEvent.click(screen.getByRole("button", { name: /^Ended/ }));
     expect(within(rowOf("Old work")).queryAllByRole("button")).toEqual([]);
   });
 
@@ -457,7 +456,6 @@ describe("TaskList", () => {
     );
     renderList();
     await screen.findByRole("region", { name: "Ended" });
-    fireEvent.click(screen.getByRole("button", { name: /^Ended/ }));
     const glyph = (title: string) => rowOf(title).querySelector("svg")?.getAttribute("class") ?? "";
     expect(glyph("Pick a hotel")).toContain("lucide-circle-alert");
     expect(rowOf("Review PRs").querySelector(".rome-status-spin")).toBeTruthy();
@@ -515,7 +513,7 @@ describe("TaskList", () => {
     renderList();
     const ended = await screen.findByRole("region", { name: "Ended" });
     // The heading counts every ended row, though one page was read.
-    fireEvent.click(within(ended).getByRole("button", { name: `Ended ${ENDED_PAGE + 5}` }));
+    expect(within(ended).getByRole("button", { name: `Ended ${ENDED_PAGE + 5}` })).toBeTruthy();
     expect(within(ended).getAllByRole("listitem")).toHaveLength(ENDED_PAGE + 1);
     expect(within(ended).getByText("Ended 0")).toBeTruthy();
     expect(within(ended).queryByText(`Ended ${ENDED_PAGE}`)).toBeNull();
@@ -533,7 +531,6 @@ describe("TaskList", () => {
     );
     renderList();
     const ended = await screen.findByRole("region", { name: "Ended" });
-    fireEvent.click(within(ended).getByRole("button", { name: `Ended ${ENDED_PAGE + 1}` }));
     fireEvent.click(within(ended).getByRole("button", { name: "Show 1 more" }));
     expect(await within(ended).findByText(`Ended ${ENDED_PAGE}`)).toBeTruthy();
     // Another task ends: the old twentieth row leaves the first page.
@@ -564,7 +561,6 @@ describe("TaskList", () => {
     );
     renderList();
     const ended = await screen.findByRole("region", { name: "Ended" });
-    fireEvent.click(within(ended).getByRole("button", { name: `Ended ${ENDED_PAGE + 1}` }));
     fireEvent.click(within(ended).getByRole("button", { name: "Show 1 more" }));
     expect(await within(ended).findByText(`Ended ${ENDED_PAGE}`)).toBeTruthy();
     const before = reads();
@@ -586,7 +582,6 @@ describe("TaskList", () => {
     );
     renderList();
     const ended = await screen.findByRole("region", { name: "Ended" });
-    fireEvent.click(within(ended).getByRole("button", { name: `Ended ${ENDED_PAGE + 1}` }));
     fireEvent.click(within(ended).getByRole("button", { name: "Show 1 more" }));
     expect(await within(ended).findByText(`Ended ${ENDED_PAGE}`)).toBeTruthy();
     // The newest ended task is renamed: same row, same place.
@@ -809,6 +804,17 @@ describe("TaskList", () => {
       data: { chatId: "concierge" },
     });
     await waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  it("opens Ended at first and folds it on its heading", async () => {
+    renderList();
+    const ended = await screen.findByRole("region", { name: "Ended" });
+    const toggle = within(ended).getByRole("button", { name: /^Ended\b/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(within(ended).getByText("Old work")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(ended).queryByText("Old work")).toBeNull();
   });
 
   it("uses muted aux type on group headings and the collapsible Ended toggle without extra weight", async () => {

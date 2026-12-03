@@ -268,7 +268,7 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
             loading: false,
           }
         : {
-            text: t("project.noMatches"),
+            text: searchQuery.trim() ? t("project.noMatches") : t("project.noProjects"),
             loading: false,
           };
 
