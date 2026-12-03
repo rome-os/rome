@@ -497,6 +497,12 @@ for a checkbox, or a number within the slider's range. Increment and decrement
 operate on AX scroll bars. The helper checks membership and capabilities again
 before dispatch. Secure text fields withhold values and value actions.
 
+For `press`, `set_value`, `increment` and `decrement`, the virtual cursor
+approaches the center of the element's frame clipped to the bound window.
+Successful dispatch shows a click ripple there unless the window moved during
+the approach. If the frame is unavailable or has no area inside the window, the
+helper skips cursor feedback.
+
 ### Input actions
 
 Send these actions through `act` with the binding UUID and action name.
@@ -552,6 +558,28 @@ stops after mouse-down, the helper sends mouse-up at the last dispatched
 point if the process identity still matches. A failure can leave earlier
 events dispatched. A successful `dispatched:true` confirms event
 submission. The target application decides how to handle those events.
+
+### Pointer feedback
+
+Before it dispatches a pointer or Accessibility action, the helper sets an
+arrival time for the virtual cursor, sends the glide to the overlay without
+waiting for it, and sleeps until that time. It then runs its final checks and
+dispatches. The overlay bends its current path toward the newest target and
+finishes one frame before the arrival time, even when the request reaches it
+late. If the overlay stalls, the action still dispatches on time. The final
+checks usually take a few milliseconds, which keeps dispatch within the 100 ms
+target, but slow Accessibility or window-server calls can take longer. For a
+drag, the cursor approaches the starting point before mouse-down. Successful
+clicks and scrolls show their cues after dispatch. The overlay stays just above
+the target window. Input can raise the target above it, so the overlay
+restacks every frame while a cue or drag press plays.
+
+The helper estimates where the cursor is from the glides it requested. The
+glide lasts 120–400 ms depending on that distance. The first action on a
+binding and every action with Reduce Motion enabled have no glide. The wait
+lasts at most 500 ms and ends early when the operation is cancelled. For an
+Accessibility action, the glide ends 100 ms before the element reference
+expires. A new action ends any drag the cursor is still replaying.
 
 ### Capture
 

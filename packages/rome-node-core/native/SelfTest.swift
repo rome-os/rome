@@ -1,5 +1,6 @@
 #if SELF_TEST_BUILD
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import CoreMedia
 import CryptoKit
@@ -38,8 +39,11 @@ final class SelfTest {
         try test.pointerMotion()
         try test.pointerCurves()
         try test.pointerKinematics()
+        try test.pointerApproach()
         try test.pointerFeedback()
-        try test.pointerDragBurst()
+        try test.accessibilityPointerFrames()
+        try test.accessibilityDispatch()
+        try test.pointerDrag()
         try test.pointerPulseBursts()
         try test.pointerTarget()
         try MainActor.assumeIsolated {
@@ -284,7 +288,13 @@ final class SelfTest {
         private let output: ScreenControlCapture.Output
         private(set) var startCount = 0
         private(set) var stopCount = 0
-        private(set) var isActive = false
+        private(set) var reentered = false
+        private var inside = false
+        private var active = false
+        var isActive: Bool {
+            if inside { reentered = true }
+            return active
+        }
         let starts: Bool
 
         init(starts: Bool, onEnd: @escaping @Sendable () -> Void) {
@@ -296,33 +306,205 @@ final class SelfTest {
             startCount += 1
             try check()
             guard starts else { throw Failure("capture_failed") }
-            isActive = output.didStart()
+            active = output.didStart()
         }
 
+        // The real capture holds a non-recursive lock here, so reading isActive inside would deadlock.
         func whileActive<T>(_ body: () throws -> T) throws -> T {
-            guard isActive else { throw Failure("binding_unavailable") }
+            guard active else { throw Failure("binding_unavailable") }
+            inside = true
+            defer { inside = false }
             return try body()
         }
 
         func stop() {
             stopCount += 1
-            isActive = false
+            active = false
             _ = output.end(notify: false)
         }
 
         func systemStop() {
-            isActive = false
+            active = false
             _ = output.end(notify: true)
         }
     }
 
     private final class PointerRecorder: PointerOverlayControlling {
-        private let calls = OSAllocatedUnfairLock(initialState: [String]())
-        var hides: [String] { calls.withLock { $0 } }
+        struct Show: Equatable, Sendable {
+            let feedback: WindowInput.PointerFeedback
+            let binding: String
+            let window: CGWindowID
+            let pid: pid_t
+            let bounds: CGRect
+        }
 
-        func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {}
-        func hide(binding: String) { calls.withLock { $0.append(binding) } }
-        func hideAll() { calls.withLock { $0.append("all") } }
+        private let shown = OSAllocatedUnfairLock(initialState: [Show]())
+        private let hidden = OSAllocatedUnfairLock(initialState: [String]())
+        private let log = OSAllocatedUnfairLock(initialState: [String]())
+        private let arrival: TimeInterval
+        var shows: [Show] { shown.withLock { $0 } }
+        var hides: [String] { hidden.withLock { $0 } }
+        var events: [String] { log.withLock { $0 } }
+
+        init(arrival: TimeInterval = 0) { self.arrival = arrival }
+
+        func record(_ event: String) { log.withLock { $0.append(event) } }
+
+        func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect,
+                      until limit: TimeInterval) -> TimeInterval {
+            record("approach \(point)")
+            return min(arrival, limit)
+        }
+        func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {
+            record("show")
+            shown.withLock { $0.append(Show(feedback: feedback, binding: binding, window: window, pid: pid, bounds: bounds)) }
+        }
+        func hide(binding: String) { hidden.withLock { $0.append(binding) } }
+        func hideAll() { hide(binding: "all") }
+    }
+
+    private func accessibilityPointerFrames() throws {
+        let window = CGRect(x: -50, y: 80, width: 100, height: 100)
+        let inside = CGRect(x: -30, y: 100, width: 20, height: 10)
+        func feedback(_ frame: CGRect?, action: String = "press") -> WindowInput.PointerFeedback? {
+            Windows.accessibilityPointerFeedback(action: action, elementBounds: frame, windowBounds: window)
+        }
+        try expect(feedback(inside) == .click(CGPoint(x: -20, y: 105), .left, 1), "AX frame uses the global center")
+        let clipped = CGRect(x: -80, y: 70, width: 40, height: 20)
+        try expect(feedback(clipped) == .click(CGPoint(x: -45, y: 85), .left, 1), "AX frame uses the clipped center")
+        let sliverWindow = CGRect(x: -100, y: 0, width: 100, height: 100)
+        let sliver = CGRect(x: -1e-15, y: 10, width: 1e-15, height: 10)
+        try expect(Windows.accessibilityPointerFeedback(action: "press", elementBounds: sliver, windowBounds: sliverWindow) ==
+                   .click(CGPoint(x: -5e-16, y: 15), .left, 1), "AX feedback keeps a center just inside the window edge")
+        try expect(feedback(nil) == nil, "a missing AX frame has no pointer feedback")
+        try expect(feedback(inside, action: "click") == nil, "an unsupported AX action has no pointer feedback")
+
+        let invalid: [CGRect] = [
+            .null, .zero, .infinite,
+            CGRect(x: -20, y: 100, width: 0, height: 10),
+            CGRect(x: -20, y: 100, width: 10, height: 0),
+            CGRect(x: -20, y: 100, width: -10, height: 10),
+            CGRect(x: -20, y: 100, width: 10, height: -10),
+            CGRect(x: CGFloat.nan, y: 100, width: 10, height: 10),
+            CGRect(x: -20, y: 100, width: 10, height: CGFloat.infinity),
+        ]
+        for frame in invalid {
+            try expect(feedback(frame) == nil, "invalid AX element frame: \(frame)")
+            try expect(Windows.accessibilityPointerFeedback(action: "press", elementBounds: inside, windowBounds: frame) == nil,
+                       "invalid AX window bounds: \(frame)")
+        }
+        for (dx, dy): (CGFloat, CGFloat) in [(-100, 0), (100, 0), (0, -100), (0, 100)] {
+            try expect(feedback(window.offsetBy(dx: dx, dy: dy)) == nil, "edge contact has no pointer feedback")
+            try expect(feedback(window.offsetBy(dx: dx * 2, dy: dy * 2)) == nil, "a disjoint AX frame has no pointer feedback")
+        }
+    }
+
+    private func accessibilityDispatch() throws {
+        let window = WindowRow(id: 24, pid: 42, bounds: CGRect(x: 120, y: 80, width: 100, height: 100))
+        let frame = CGRect(x: 130, y: 100, width: 20, height: 10)
+        let binding = "ax-binding"
+        let expected = PointerRecorder.Show(feedback: .click(CGPoint(x: 140, y: 105), .left, 1),
+                                            binding: binding, window: window.id, pid: window.pid, bounds: window.bounds)
+
+        for action in ["press", "set_value", "increment", "decrement"] {
+            let capture = TestCapture(starts: true, onEnd: {})
+            try capture.start(check: {})
+            let successPointer = PointerRecorder(arrival: 0)
+            let result = try Windows.dispatchAccessibilityAction(action, binding: binding, window: window, capture: capture,
+                                                                  pointer: successPointer, elementBounds: frame, live: {},
+                                                                  revalidate: {
+                successPointer.record("revalidate")
+                return window
+            }) {
+                successPointer.record("perform")
+                return .success
+            }
+            try expect(result["binding"] as? String == binding && result["dispatched"] as? Bool == true,
+                       "\(action) returns the dispatch result")
+            try expect(successPointer.shows == [expected], "\(action) shows one click at the pre-action center")
+            let approach = "approach \(expected.feedback.point)"
+            try expect(successPointer.events == [approach, "revalidate", "perform", "show"],
+                       "\(action) approaches before final checks and shows the click after dispatch")
+
+            let pointer = PointerRecorder()
+            func dispatch(_ frame: CGRect?, live: () throws -> Void = {},
+                          perform: () throws -> AXError) throws -> [String: Any] {
+                try Windows.dispatchAccessibilityAction(action, binding: binding, window: window, capture: capture,
+                                                         pointer: pointer, elementBounds: frame, live: live,
+                                                         revalidate: { window }, perform: perform)
+            }
+            for unavailable in [nil, frame.offsetBy(dx: 200, dy: 0)] {
+                var performed = 0
+                let result = try dispatch(unavailable) {
+                    performed += 1
+                    return .success
+                }
+                try expect(performed == 1 && result["dispatched"] as? Bool == true && pointer.events.isEmpty,
+                           "\(action) dispatches once without feedback for frame \(String(describing: unavailable))")
+            }
+            for (status, code): (AXError, String) in [
+                (.cannotComplete, "action_outcome_unknown"), (.failure, "action_rejected"), (.actionUnsupported, "action_rejected"),
+            ] {
+                try rejects(code) { _ = try dispatch(frame) { status } }
+                try expect(pointer.shows.isEmpty, "\(action) with \(status) has no pointer feedback")
+            }
+            try expect(pointer.events == Array(repeating: approach, count: 3),
+                       "\(action) skips the wait when the cursor has already arrived")
+            try rejects("process_identity_changed") {
+                _ = try dispatch(frame, live: { throw Failure("process_identity_changed") }) { throw Failure("unexpected dispatch") }
+            }
+            try expect(pointer.shows.isEmpty, "\(action) with a liveness failure has no pointer feedback")
+            try rejects("dispatch_failed") { _ = try dispatch(frame) { throw Failure("dispatch_failed") } }
+            try expect(pointer.shows.isEmpty, "\(action) with a dispatch error has no pointer feedback")
+            capture.stop()
+            try rejects("binding_unavailable") { _ = try dispatch(frame) { throw Failure("unexpected dispatch") } }
+            try expect(pointer.shows.isEmpty, "\(action) with an inactive capture has no pointer feedback")
+        }
+
+        let capture = TestCapture(starts: true, onEnd: {})
+        try capture.start(check: {})
+        let pointer = PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 1)
+        try rejects("session_stopped") {
+            _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,
+                                                         pointer: pointer, elementBounds: frame, live: {
+                throw Failure("session_stopped")
+            }, revalidate: { throw Failure("unexpected revalidation") }) { throw Failure("unexpected dispatch") }
+        }
+        try expect(pointer.events == ["approach \(expected.feedback.point)"], "AX cancellation during the wait skips dispatch")
+
+        let lost = TestCapture(starts: true, onEnd: {})
+        try lost.start(check: {})
+        let lostPointer = PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 1)
+        try rejects("binding_unavailable") {
+            _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: lost,
+                                                         pointer: lostPointer, elementBounds: frame, live: { lost.stop() },
+                                                         revalidate: { throw Failure("unexpected revalidation") }) {
+                throw Failure("unexpected dispatch")
+            }
+        }
+        try expect(lostPointer.events == ["approach \(expected.feedback.point)"], "AX capture loss during the wait skips dispatch")
+        let checked = TestCapture(starts: true, onEnd: {})
+        try checked.start(check: {})
+        _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: checked,
+                                                    pointer: PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 0.05),
+                                                    elementBounds: frame, live: {}, revalidate: { window }) { .success }
+        try expect(!checked.reentered, "AX dispatch never reads capture state inside its capture lock")
+
+        let moved = WindowRow(id: window.id, pid: window.pid, bounds: window.bounds.offsetBy(dx: 40, dy: 0))
+        let movedPointer = PointerRecorder(arrival: 0)
+        let movedResult = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,
+                                                                  pointer: movedPointer, elementBounds: frame, live: {},
+                                                                  revalidate: { moved }) { .success }
+        try expect(movedResult["dispatched"] as? Bool == true && movedPointer.shows.isEmpty,
+                   "AX dispatch skips the ripple when the window moved during the approach")
+
+        let start = ProcessInfo.processInfo.systemUptime
+        let lateArrival = PointerRecorder(arrival: start + 10)
+        _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,
+                                                    pointer: lateArrival, elementBounds: frame, approachUntil: start,
+                                                    live: {}, revalidate: { window }) { .success }
+        try expect(ProcessInfo.processInfo.systemUptime - start < 0.1 && lateArrival.shows == [expected],
+                   "AX dispatch stops waiting at the element reference limit")
     }
 
     private func bindings() throws {
@@ -694,12 +876,12 @@ final class SelfTest {
         func motion(_ dx: CGFloat, reduceMotion: Bool = false) -> PointerMotion {
             PointerMotion(from: origin, to: CGPoint(x: origin.x + dx, y: origin.y), at: 10, bounds: .zero, reduceMotion: reduceMotion)
         }
-        try expect(motion(0).duration == 0 && motion(1).duration == 0.28, "pointer duration handles stationary and short moves")
-        try expect(abs(motion(100).duration - 0.44) < 1e-12 && abs(motion(400).duration - 0.68) < 1e-12 &&
-                   motion(900).duration == 0.88,
+        try expect(motion(0).duration == 0 && motion(1).duration == 0.12, "pointer duration handles stationary and short moves")
+        try expect(abs(motion(100).duration - 0.18) < 1e-12 && abs(motion(400).duration - 0.30) < 1e-12 &&
+                   motion(900).duration == 0.40,
                    "pointer duration scales with distance up to its cap")
         let diagonal = PointerMotion(from: .zero, to: CGPoint(x: 180, y: 240), at: 0, bounds: .zero, reduceMotion: false)
-        try expect(diagonal.duration == 0.20 + 0.024 * sqrt(300.0), "pointer duration uses Euclidean distance")
+        try expect(diagonal.duration == 0.06 + 0.012 * sqrt(300.0), "pointer duration uses Euclidean distance")
         let glide = motion(400)
         let xs = (0...20).map { glide.position(at: 10 + Double($0) * glide.duration / 20).x }
         try expect(xs.first == origin.x && xs.last == glide.to.x && abs(xs[10] - 100) < 1e-9 &&
@@ -719,8 +901,9 @@ final class SelfTest {
         let farDrag = PointerMotion(from: .zero, to: CGPoint(x: 800, y: 0), at: 0,
                                     bounds: CGRect(x: 0, y: 0, width: 1000, height: 200),
                                     reduceMotion: false, followingDrag: true)
+        let dragDistance = hypot(longDrag.to.x - longDrag.from.x, longDrag.to.y - longDrag.from.y)
         try expect(shortDrag.duration == 0.04 &&
-                   longDrag.duration > 0.15 && longDrag.duration < retargeted.duration &&
+                   longDrag.duration == 0.02 * sqrt(dragDistance) &&
                    farDrag.duration == 0.45,
                    "drag follow stays snappy on short live steps and scales with distance up to 0.45s")
         let nearby = CGPoint(x: glide.to.x + 0.25, y: glide.to.y)
@@ -812,8 +995,10 @@ final class SelfTest {
                    "a two-point retarget carries the full incoming velocity vector")
         let shortStep = 1e-9
         let shortNext = short.position(at: retargetTime + shortStep)
-        try expect(hypot((shortNext.x - shortStart.position.x) / shortStep - incoming.velocity.dx,
-                         (shortNext.y - shortStart.position.y) / shortStep - incoming.velocity.dy) < 0.01,
+        let shortLater = short.position(at: retargetTime + 2 * shortStep)
+        let shortDX = (4 * (shortNext.x - shortStart.position.x) - (shortLater.x - shortStart.position.x)) / (2 * shortStep)
+        let shortDY = (4 * (shortNext.y - shortStart.position.y) - (shortLater.y - shortStart.position.y)) / (2 * shortStep)
+        try expect(hypot(shortDX - incoming.velocity.dx, shortDY - incoming.velocity.dy) < 0.01,
                    "the short retarget leaves along the incoming velocity")
         let shortPoints = times.map { short.position(at: retargetTime + $0 * short.duration) }
         try expect(shortPoints.first == incoming.position && shortPoints.last == shortTarget &&
@@ -850,7 +1035,6 @@ final class SelfTest {
     private func pointerKinematics() throws {
         let bounds = CGRect(x: -1_100, y: -700, width: 1_800, height: 1_400)
         let from = CGPoint(x: -650, y: 0), to = CGPoint.zero
-        let rate = 120.0
         func speed(_ sample: PointerMotion.Sample) -> CGFloat { hypot(sample.velocity.dx, sample.velocity.dy) }
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
         func curvature(_ samples: [PointerMotion.Sample], at i: Int) -> CGFloat {
@@ -900,11 +1084,11 @@ final class SelfTest {
         let arcSeed: UInt64 = 7
         for seed in [elbowSeed, arcSeed] {
             let motion = PointerMotion(from: from, to: to, at: 0, bounds: bounds, reduceMotion: false, seed: seed)
-            let frames = Int(motion.duration * rate)
-            let samples = (0...frames).map { motion.sample(at: Double($0) / rate) } + [motion.sample(at: motion.endsAt)]
+            let frames = 110
+            let samples = (0...frames).map { motion.sample(at: Double($0) / Double(frames) * motion.duration) }
             let speeds = samples.map(speed)
             let arcLength = zip(samples, samples.dropFirst()).reduce(0.0) { $0 + distance($1.0.position, $1.1.position) }
-            let expectedDuration = 0.20 + 0.024 * sqrt(max(650, arcLength * 0.85))
+            let expectedDuration = min(0.45, max(0.12, 0.06 + 0.012 * sqrt(max(650, arcLength * 0.85))))
             try expect(abs(motion.duration - expectedDuration) < 0.001, "curved motion paces its sampled arc length")
             try expect(samples.first?.position == from && samples.last?.position == to && speeds.first == 0 && speeds.last == 0,
                        "curved motion starts and ends at rest at the exact points")
@@ -922,10 +1106,9 @@ final class SelfTest {
                 try expect(zip(samples, samples.dropFirst()).allSatisfy { $0.position.x < $1.position.x },
                            "the rounded elbow advances through both legs without backtracking")
             } else {
-                let approach = apex - 12, exit = apex + 8
                 let apexCurvature = curvature(samples, at: apex)
-                try expect([approach, exit].allSatisfy {
-                    curvature(samples, at: $0) < 0.25 * apexCurvature && speeds[apex] < 0.9 * speeds[$0]
+                try expect([(1..<apex), ((apex + 1)..<frames)].allSatisfy { leg in
+                    leg.contains { curvature(samples, at: $0) < 0.25 * apexCurvature && speeds[apex] < 0.9 * speeds[$0] }
                 }, "the arc moves faster on its flatter approach and exit than at the curvature apex")
                 let uniform = (0...1_000).map { motion.uniformParameterSample(at: CGFloat($0) / 1_000) }
                 let reference = try require(uniform.min {
@@ -937,7 +1120,7 @@ final class SelfTest {
                            "arc speed changes smoothly across adjacent frames")
             }
 
-            let time = seed == elbowSeed ? Double(apex) / rate : motion.duration * 0.35
+            let time = motion.duration * (seed == elbowSeed ? Double(apex) / Double(frames) : 0.35)
             let before = motion.sample(at: time)
             let redirected = motion.retarget(to: CGPoint(x: 350, y: 200), at: time, reduceMotion: false)
             let after = redirected.sample(at: time)
@@ -996,6 +1179,86 @@ final class SelfTest {
         }
     }
 
+    private func pointerApproach() throws {
+        let bounds = CGRect(x: -100, y: -100, width: 650, height: 200)
+        let a = CGPoint.zero, b = CGPoint(x: 400, y: 0), c = CGPoint(x: 0, y: 80)
+        var plan = GlidePlan()
+        try expect(plan.arrival(at: a, binding: "p", now: 1, reduceMotion: false) == 1,
+                   "the first approach on a binding has no glide because the overlay appears at its target")
+        let toB = plan.arrival(at: b, binding: "p", now: 1, reduceMotion: false)
+        try expect(toB == 1 + PointerMotion.glideDuration(distance: 400), "the glide budget follows the distance")
+        let midway = 1 + (toB - 1) / 2
+        let toC = plan.arrival(at: c, binding: "p", now: midway, reduceMotion: false)
+        try expect(abs(toC - midway - PointerMotion.glideDuration(distance: hypot(200, 80))) < 1e-9,
+                   "a redirect budgets from the estimated mid-glide position")
+        try expect(plan.arrival(at: b, binding: "p", now: toC, reduceMotion: true) == toC,
+                   "reduced motion has no glide budget")
+        plan.clear(binding: "p")
+        try expect(plan.arrival(at: c, binding: "p", now: toC, reduceMotion: false) == toC,
+                   "a hidden binding starts without a glide")
+
+        var animation = PointerAnimation(point: a, now: 1, bounds: bounds)
+        animation.receive(.approach(b, toB), at: 1, reduceMotion: false)
+        try expect(animation.position(at: toB) == b && animation.position(at: toB - 0.05) != b,
+                   "the overlay arrives exactly at the requested deadline")
+        let before = animation.position(at: midway)
+        animation.receive(.approach(c, toC), at: midway, reduceMotion: false)
+        let path = stride(from: midway, through: toC, by: 1.0 / 240).map { animation.position(at: $0) }
+        try expect(hypot(animation.position(at: midway).x - before.x, animation.position(at: midway).y - before.y) < 0.001 &&
+                   path.allSatisfy { $0.x < 300 } && animation.position(at: toC) == c,
+                   "a redirect bends from the current position toward the new target without reaching the old one")
+
+        let late = toC + 1
+        animation.receive(.approach(a, late - 0.1), at: late, reduceMotion: false)
+        try expect(animation.position(at: late) == a, "a deadline that has passed places the cursor immediately")
+
+        var now = late
+        var sleeps: [TimeInterval] = []
+        var liveChecks = 0
+        func wait(_ arrival: TimeInterval, live: () throws -> Void) throws {
+            try waitForPointerArrival(arrival, live: live, now: { now }, sleep: {
+                sleeps.append($0)
+                now += $0
+            })
+        }
+        let arrival = now + 0.2
+        animation.receive(.approach(b, arrival), at: now, reduceMotion: false)
+        try wait(arrival) { liveChecks += 1 }
+        try expect(now == arrival && sleeps.count > 1 && sleeps.allSatisfy { $0 > 0 && $0 <= 0.016 } &&
+                   liveChecks == sleeps.count - 1, "the wait checks liveness between slices and stops at arrival")
+        animation.receive(.click(b, .left, 1), at: now, reduceMotion: false)
+        try expect(animation.click?.startedAt == arrival && animation.click?.visibleCue(at: now)?.progress == 0,
+                   "a click at arrival starts its pulse immediately")
+
+        sleeps.removeAll()
+        let cutoff = now + 0.5
+        try wait(now + 10) {}
+        try expect(now == cutoff, "the pointer wait is capped at 500 ms")
+        var limited = GlidePlan()
+        _ = limited.arrival(at: a, binding: "p", now: now, reduceMotion: false)
+        try expect(limited.arrival(at: b, binding: "p", now: now, reduceMotion: false, until: now + 0.05) == now + 0.05,
+                   "a caller's limit shortens the glide itself, not only the wait")
+        limited.settle(at: c, binding: "p", now: now)
+        try expect(limited.arrival(at: c, binding: "p", now: now, reduceMotion: false) == now,
+                   "a finished drag leaves the cursor at its end point")
+
+        let slow = PointerMotion(from: a, to: b, at: now, bounds: bounds, reduceMotion: false, deadline: now + 0.4)
+        try expect(slow.retarget(to: b, at: now, reduceMotion: false, deadline: now + 0.2).endsAt == now + 0.2 &&
+                   slow.retarget(to: b, at: now, reduceMotion: false, deadline: now + 0.6).endsAt == now + 0.4,
+                   "an earlier deadline for the same target shortens the glide and a later one keeps it")
+        try expect(PointerMotion(from: a, to: b, at: now, bounds: bounds, reduceMotion: false, deadline: .infinity).endsAt == now,
+                   "a non-finite deadline places the cursor immediately")
+
+        animation.receive(.dragStart(a, .left), at: now, reduceMotion: false)
+        animation.receive(.dragEnd(c), at: now, reduceMotion: false)
+        animation.receive(.approach(b, now + 0.2), at: now, reduceMotion: false)
+        try expect(animation.pressed == nil && animation.position(at: now + 0.2) == b,
+                   "an approach right after a dispatched drag ends the visual drag and glides to the new target")
+        animation.receive(.dragStart(a, .left), at: now, reduceMotion: true)
+        animation.receive(.approach(c, now + 0.2), at: now, reduceMotion: true)
+        try expect(animation.position(at: now) == c, "reduced motion places the cursor at the new target even behind a drag")
+    }
+
     private func pointerFeedback() throws {
         let bounds = CGRect(x: -100, y: -100, width: 650, height: 200)
         let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0)
@@ -1033,7 +1296,7 @@ final class SelfTest {
                    "reduced motion removes drag travel while retaining the pressed phase")
 
         var scroll = PointerAnimation(point: .zero, now: 0, bounds: bounds)
-        let arrival = PointerMotion(from: .zero, to: a, at: 0, bounds: bounds, reduceMotion: false).endsAt
+        let arrival = PointerMotion(from: .zero, to: a, at: 0, bounds: bounds, reduceMotion: false, seed: 1).endsAt
         let firstArrivedFrame = Int(ceil(arrival * 60))
         let scrollFrames = (0..<30).map { index in
             let time = Double(index) / 60
@@ -1049,12 +1312,14 @@ final class SelfTest {
         scroll.advance(to: 0.53, reduceMotion: false)
         try expect(scroll.position(at: 0.53) != a && scroll.scroll?.point == a &&
                    scroll.scroll?.visibleCue(at: 0.53) != nil, "scroll stays visible at its anchor during a move")
-        let settled = PointerMotion(from: a, to: b, at: 0.5, bounds: bounds, reduceMotion: false).endsAt
+        let settled = PointerMotion(from: a, to: b, at: 0.5, bounds: bounds, reduceMotion: false, seed: 2).endsAt
         scroll.advance(to: settled, reduceMotion: false)
-        try expect(scroll.scroll == nil, "scroll expires after the last event")
         try expect(scroll.position(at: settled) == b, "cursor reaches the next scroll anchor")
-        scroll.receive(.scroll(b, 0, 12), at: settled, reduceMotion: false)
-        try expect(scroll.scroll?.visibleCue(at: settled) != nil, "scroll at the current position is visible immediately")
+        let afterScroll = 29.0 / 60 + 0.40 + 1.0 / 120
+        scroll.advance(to: afterScroll, reduceMotion: false)
+        try expect(scroll.scroll == nil, "scroll expires after the last event")
+        scroll.receive(.scroll(b, 0, 12), at: afterScroll, reduceMotion: false)
+        try expect(scroll.scroll?.visibleCue(at: afterScroll) != nil, "scroll at the current position is visible immediately")
 
         var click = PointerAnimation(point: .zero, now: 0, bounds: bounds)
         let clickArrival = PointerMotion(from: .zero, to: a, at: 0, bounds: bounds, reduceMotion: false, seed: 1).endsAt
@@ -1065,9 +1330,10 @@ final class SelfTest {
         try expect(click.position(at: whileGliding).x > a.x && click.position(at: whileGliding).x < b.x &&
                    click.click?.point == a && click.click?.visibleCue(at: whileGliding)?.kind == .press(.middle, 2),
                    "click ripple appears at its anchor while the cursor glides to a different point")
-        click.receive(.scroll(b, 0, 12), at: 0.60, reduceMotion: false)
-        click.advance(to: 0.75, reduceMotion: false)
-        try expect(click.click?.visibleCue(at: 0.75) != nil && click.scroll?.visibleCue(at: 0.75) != nil,
+        let duringClick = clickArrival + 0.25
+        click.receive(.scroll(b, 0, 12), at: duringClick, reduceMotion: false)
+        click.advance(to: duringClick, reduceMotion: false)
+        try expect(click.click?.visibleCue(at: duringClick) != nil && click.scroll?.visibleCue(at: duringClick) != nil,
                    "click and scroll remain visible on independent timelines")
         let beforeClickExpiry = clickArrival + 0.32 - 1.0 / 120
         click.advance(to: beforeClickExpiry, reduceMotion: false)
@@ -1092,149 +1358,45 @@ final class SelfTest {
         try expect(multiClick.position(at: multiArrival) == a &&
                    multiClick.click?.visibleCue(at: multiArrival)?.kind == .press(.left, 3),
                    "multi-click ripple plays at arrival with the final click count")
-
-        var dragThenClick = PointerAnimation(point: .zero, now: 0, bounds: bounds)
-        let clickTarget = CGPoint(x: 420, y: 20)
-        dragThenClick.receive(.dragStart(a, .left), at: 0, reduceMotion: false)
-        dragThenClick.receive(.dragMove(b), at: 0.008, reduceMotion: false)
-        dragThenClick.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
-        dragThenClick.receive(.click(clickTarget, .left, 1), at: 0.02, reduceMotion: false)
-        var sawDragPress = false
-        var clickDuringDrag = false
-        var clickBeforeArrival = false
-        var clickAtArrival = false
-        for step in 1...150 {
-            let time = Double(step) / 60
-            dragThenClick.advance(to: time, reduceMotion: false)
-            let pos = dragThenClick.position(at: time)
-            let cue = dragThenClick.click?.visibleCue(at: time)
-            if dragThenClick.pressed == .left {
-                sawDragPress = true
-                if cue != nil { clickDuringDrag = true }
-            }
-            if cue != nil {
-                if hypot(pos.x - clickTarget.x, pos.y - clickTarget.y) > 1 {
-                    clickBeforeArrival = true
-                } else {
-                    clickAtArrival = true
-                }
-            }
-        }
-        try expect(sawDragPress && !clickDuringDrag && !clickBeforeArrival && clickAtArrival,
-                   "a click arriving during a drag waits until the drag ends and the cursor glides to the click point")
     }
 
-    private func pointerDragBurst() throws {
-        let bounds = CGRect(x: -100, y: -100, width: 650, height: 200)
-        let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0), c = CGPoint(x: 410, y: 0)
-        var drag = PointerAnimation(point: .zero, now: 0, bounds: bounds)
-        drag.receive(.dragStart(a, .right), at: 0, reduceMotion: false)
-        drag.receive(.dragMove(b), at: 0.008, reduceMotion: false)
-        drag.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
-        drag.advance(to: 1.0 / 60, reduceMotion: false)
-        drag.receive(.dragStart(b, .left), at: 0.025, reduceMotion: false)
-        drag.receive(.dragMove(c), at: 0.032, reduceMotion: false)
-        drag.advance(to: 2.0 / 60, reduceMotion: false)
-        drag.receive(.dragEnd(c), at: 0.034, reduceMotion: false)
-
+    private func pointerDrag() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let start = CGPoint(x: 1050, y: 100), end = CGPoint(x: 1100, y: 100)
+        var drag = PointerAnimation(point: CGPoint(x: 50, y: 100), now: 0, bounds: bounds, seed: 7)
+        drag.advance(to: 0, reduceMotion: false)
+        drag.receive(.dragStart(start, .right), at: 0, reduceMotion: false)
+        drag.receive(.dragMove(end), at: 0.002, reduceMotion: false)
+        drag.receive(.dragEnd(end), at: 0.004, reduceMotion: false)
         var cancelled = drag
-        cancelled.receive(.dragCancel(c), at: 0.035, reduceMotion: false)
-        let frames = (3...90).map { index in
-            let time = Double(index) / 60
-            drag.advance(to: time, reduceMotion: false)
-            cancelled.advance(to: time, reduceMotion: false)
-            return (point: drag.position(at: time), pressed: drag.pressed, cancelled: cancelled.pressed)
-        }
-        let presses = frames.compactMap(\.pressed)
-        try expect(presses.first == .right && presses.last == .left &&
-                   presses.filter { $0 == .right }.count >= 7 && presses.filter { $0 == .left }.count >= 7 &&
-                   frames.contains { $0.point == b && $0.pressed == .right } &&
-                   frames.contains { $0.point == c && $0.pressed == .left },
-                   "fast drags 25 ms apart show both pressed phases in order and reach both endpoints")
-        try expect(frames.allSatisfy { $0.cancelled == nil }, "cancelling a drag clears the active and queued presses")
+        cancelled.receive(.dragCancel(end), at: 0.005, reduceMotion: false)
 
-        let wideBounds = CGRect(x: -100, y: -100, width: 1_300, height: 300)
-        let burst: [(frame: Int, button: WindowInput.Button, start: CGPoint, end: CGPoint)] = [
-            (0, .left, CGPoint(x: 900, y: 0), CGPoint(x: 990, y: 30)),
-            (30, .right, CGPoint(x: 640, y: 0), CGPoint(x: 480, y: 30)),
-            (45, .middle, CGPoint(x: 330, y: 0), CGPoint(x: 250, y: 30)),
-        ]
-        var queued = PointerAnimation(point: .zero, now: 0, bounds: wideBounds)
-        let burstFrames = (0...220).map { index in
-            let time = Double(index) / 60
-            if let event = burst.first(where: { $0.frame == index }) {
-                queued.receive(.dragStart(event.start, event.button), at: time, reduceMotion: false)
-            }
-            if let event = burst.first(where: { $0.frame + 1 == index }) {
-                queued.receive(.dragMove(event.end), at: time - 0.002, reduceMotion: false)
-                queued.receive(.dragEnd(event.end), at: time - 0.001, reduceMotion: false)
-            }
-            queued.advance(to: time, reduceMotion: false)
-            return (point: queued.position(at: time), pressed: queued.pressed)
-        }
-        let burstPresses = burstFrames.compactMap(\.pressed)
-        let pressOrder = [burstPresses.first].compactMap { $0 } +
-            zip(burstPresses, burstPresses.dropFirst()).compactMap { $0 == $1 ? nil : $1 }
-        try expect(pressOrder == burst.map(\.button) && burst.allSatisfy { event in
-            let pressed = burstFrames.filter { $0.pressed == event.button }
-            return pressed.count >= 7 && pressed.first?.point == event.start && pressed.last?.point == event.end
-        }, "drags starting at 0.00, 0.50, and 0.75 seconds each show at least seven pressed frames in order")
-
-        let idleBounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
-        var longQueue = PointerAnimation(point: CGPoint(x: 50, y: 100), now: 0, bounds: idleBounds, seed: 7)
-        longQueue.advance(to: 0, reduceMotion: false)
-        let longDrags: [(at: TimeInterval, button: WindowInput.Button, start: CGPoint, end: CGPoint)] = [
-            (0.00, .left, CGPoint(x: 1050, y: 100), CGPoint(x: 1100, y: 100)),
-            (0.10, .right, CGPoint(x: 100, y: 300), CGPoint(x: 150, y: 300)),
-            (0.20, .middle, CGPoint(x: 1100, y: 500), CGPoint(x: 1150, y: 500)),
-            (0.30, .left, CGPoint(x: 100, y: 700), CGPoint(x: 150, y: 700)),
-        ]
-        var nextLong = 0
-        var longRuns: [(button: WindowInput.Button, count: Int, first: CGPoint, last: CGPoint)] = []
+        var pressed: [CGPoint] = []
         var firstIdle: TimeInterval?
         var firstFade: TimeInterval?
         var firstDismiss: TimeInterval?
-        for step in 0...540 {
+        var cancelledPress = false
+        for step in 1...540 {
             let time = Double(step) / 60
-            while nextLong < longDrags.count, longDrags[nextLong].at <= time + 1e-9 {
-                let d = longDrags[nextLong]
-                longQueue.receive(.dragStart(d.start, d.button), at: d.at, reduceMotion: false)
-                longQueue.receive(.dragMove(d.end), at: d.at + 0.002, reduceMotion: false)
-                longQueue.receive(.dragEnd(d.end), at: d.at + 0.004, reduceMotion: false)
-                nextLong += 1
-            }
-            longQueue.advance(to: time, reduceMotion: false)
-            let point = longQueue.position(at: time)
-            if let button = longQueue.pressed {
-                if let last = longRuns.indices.last, longRuns[last].button == button {
-                    longRuns[last].count += 1
-                    longRuns[last].last = point
-                } else {
-                    longRuns.append((button, 1, point, point))
-                }
-            }
-            if nextLong == longDrags.count, firstIdle == nil, !longQueue.isAnimating(at: time) {
-                firstIdle = time
-            }
-            if firstFade == nil, longQueue.idleOpacity(at: time, reduceMotion: false) < 1 {
-                firstFade = time
-            }
-            if firstDismiss == nil, longQueue.shouldDismiss(at: time) {
-                firstDismiss = time
-            }
+            drag.advance(to: time, reduceMotion: false)
+            cancelled.advance(to: time, reduceMotion: false)
+            if drag.pressed == .right { pressed.append(drag.position(at: time)) }
+            if cancelled.pressed != nil { cancelledPress = true }
+            if firstIdle == nil, !drag.isAnimating(at: time) { firstIdle = time }
+            if firstFade == nil, drag.idleOpacity(at: time, reduceMotion: false) < 1 { firstFade = time }
+            if firstDismiss == nil, drag.shouldDismiss(at: time) { firstDismiss = time }
         }
-        let idleStart = try require(firstIdle, "idle timing begins after all queued drags finish")
+        try expect(pressed.count >= 7 && pressed.first == start && pressed.last == end,
+                   "a fast drag shows at least seven pressed frames from its start to its end")
+        try expect(!cancelledPress, "cancelling a drag clears its press")
+        let idleStart = try require(firstIdle, "idle timing begins after the drag finishes")
         let fadeStart = try require(firstFade, "idle fade begins after the idle hold")
         let dismissAt = try require(firstDismiss, "overlay dismisses after the fade completes")
         let expectedFade = idleStart + PointerAnimation.idleDuration - PointerAnimation.fadeDuration
         let expectedDismiss = idleStart + PointerAnimation.idleDuration
-        try expect(longRuns.count == longDrags.count && zip(longRuns, longDrags).allSatisfy { run, drag in
-            run.button == drag.button && run.count >= 7 && run.first == drag.start && run.last == drag.end
-        }, "four queued long drags each play in order with at least seven pressed frames and matching endpoints")
-        try expect(idleStart > 3.5 &&
-                   fadeStart > expectedFade - 1e-9 && fadeStart <= expectedFade + 1.0 / 60 + 1e-9 &&
+        try expect(fadeStart > expectedFade - 1e-9 && fadeStart <= expectedFade + 1.0 / 60 + 1e-9 &&
                    dismissAt >= expectedDismiss - 1e-9 && dismissAt <= expectedDismiss + 1.0 / 60 + 1e-9,
-                   "idle fade starts at 2.6s and dismissal triggers at 2.8s after the last queued drag finishes")
+                   "idle fade starts at 2.6s and dismissal triggers at 2.8s after the drag finishes")
     }
 
     private func pointerPulseBursts() throws {
@@ -1409,27 +1571,35 @@ final class SelfTest {
         var checks: [CGPoint?] = []
         var feedback: [WindowInput.PointerFeedback] = []
         var eventsAtFeedback: [Int] = []
+        var order: [String] = []
         var releases = 0
         var lookup: (String, CGEventFlags) -> (CGKeyCode, CGEventFlags)? = { _, _ in nil }
         let identity = try ProcessIdentity.read(getpid())
         let staleIdentity = ProcessIdentity(pid: identity.pid, uid: identity.uid, seconds: identity.seconds + 1,
                                             microseconds: identity.microseconds, executable: identity.executable,
                                             generation: identity.generation)
-        func run(_ action: WindowInput, limit: Int = .max, releaseIdentity: ProcessIdentity = identity) throws {
+        func run(_ action: WindowInput, limit: Int = .max, releaseIdentity: ProcessIdentity = identity,
+                 wait: () throws -> Void = {}) throws {
             events.removeAll()
             checks.removeAll()
             feedback.removeAll()
             eventsAtFeedback.removeAll()
+            order.removeAll()
             releases = 0
             try action.execute(window: target, locate: { try WindowInput.global($0, in: bounds) },
                                lookupKey: lookup, send: { point, batch in
                 guard checks.count < limit else { throw Failure("session_stopped") }
+                order.append(batch.isEmpty ? "check" : "post")
                 checks.append(point)
                 events += batch
             }, release: { event in
                 releases += 1
                 try WindowInput.releaseDrag(event, identity: releaseIdentity) { events.append($0) }
+            }, approach: { point in
+                order.append("approach \(point)")
+                try wait()
             }, onPointer: {
+                order.append("show")
                 feedback.append($0)
                 eventsAtFeedback.append(events.count)
             })
@@ -1448,6 +1618,9 @@ final class SelfTest {
                    clickNumbers[4] == clickNumbers[5] && Set(clickNumbers).count == 3, "each click has a paired event number")
         try expect(feedback == [.click(point, .middle, 1), .click(point, .middle, 2), .click(point, .middle, 3)] &&
                    eventsAtFeedback == [2, 4, 6], "multi-click reports each dispatched pair")
+        let approach = "approach \(point)"
+        try expect(order == [approach, "post", "show", "post", "show", "post", "show"],
+                   "multi-click approaches once before posting and reports each pair afterwards")
         try run(action("click", ["x": 10, "y": 20]))
         try expect(feedback == [.click(point, .left, 1)] && eventsAtFeedback == [2], "single click reports its button")
         try rejects("session_stopped") {
@@ -1457,8 +1630,18 @@ final class SelfTest {
         try run(action("move", ["x": 10, "y": 20]))
         try expect(events.map(\.type) == [.mouseMoved] && checks == [point], "move validates and posts one event")
         try expect(feedback == [.move(point)] && eventsAtFeedback == [1], "move reports the dispatched global point")
+        try expect(order == [approach, "post", "show"], "move approaches before posting and reports afterwards")
         try rejects("session_stopped") { try run(action("move", ["x": 10, "y": 20]), limit: 0) }
-        try expect(feedback.isEmpty, "rejected move gives no feedback")
+        try expect(order == [approach] && feedback.isEmpty, "rejected move gives no feedback after approaching")
+        try rejects("binding_unavailable") {
+            try run(action("move", ["x": 10, "y": 20])) {
+                var now: TimeInterval = 1
+                try waitForPointerArrival(1.2, live: { throw Failure("binding_unavailable") },
+                                          now: { now }, sleep: { now += $0 })
+            }
+        }
+        try expect(order == [approach] && checks.isEmpty && feedback.isEmpty,
+                   "liveness failure during the approach stops input before dispatch")
         let drag = try action("drag", ["x": 10, "y": 20, "toX": 20, "toY": 40, "steps": 2, "button": "right"])
         try run(drag)
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseDragged, .rightMouseUp],
@@ -1471,6 +1654,8 @@ final class SelfTest {
         let partialDrag: [WindowInput.PointerFeedback] = [.dragStart(point, .right), .dragMove(middleGlobal)]
         try expect(feedback == partialDrag + [.dragMove(endGlobal), .dragEnd(endGlobal)] && eventsAtFeedback == [1, 2, 3, 4],
                    "drag feedback tracks the dispatched coordinates and release")
+        try expect(order == [approach, "check", "post", "show", "post", "show", "post", "show", "post", "show"],
+                   "drag approaches the start before the endpoint precheck and mouse-down")
         try rejects("session_stopped") { try run(drag, limit: 3) }
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseUp] && releases == 1 &&
                    events.last?.location == midpoint, "interrupted drag releases once at the last point and skips further moves")
@@ -1494,6 +1679,7 @@ final class SelfTest {
                    events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -12 &&
                    events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == 5, "scroll direction uses pixel units")
         try expect(feedback == [.scroll(point, -5, 12)] && eventsAtFeedback == [1], "scroll feedback uses the request's direction")
+        try expect(order == [approach, "post", "show"], "scroll approaches before posting and reports afterwards")
         try rejects("session_stopped") { try run(action("scroll", ["x": 10, "y": 20, "deltaX": 0, "deltaY": 12]), limit: 0) }
         try expect(feedback.isEmpty, "rejected scroll gives no feedback")
 
