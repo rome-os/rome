@@ -249,11 +249,17 @@ describe("voice conversation in the Concierge's message field", () => {
   });
 
   it("sends typed words during a conversation, with End beside Mute until the field empties", async () => {
-    const sent: string[] = [];
+    const sent: Array<[string, string | undefined]> = [];
     renderComposer(true, undefined, {
       chatId: "concierge",
-      onSend: (snapshot) => sent.push(snapshot.text),
+      onSend: (snapshot) => sent.push([snapshot.text, snapshot.priority]),
     });
+    // Outside a conversation a message supersedes the running turn, as the chat sends by default.
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "before" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(sent).toEqual([["before", undefined]]);
+    sent.length = 0;
+    later();
     fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
     // Files can be added as in any turn.
     expect(
@@ -275,7 +281,8 @@ describe("voice conversation in the Concierge's message field", () => {
 
     later();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(sent).toEqual(["https://rome.test/pr/1"]);
+    // It joins the turn Rome is answering, or waits for it: the spoken reply is not cut off.
+    expect(sent).toEqual([["https://rome.test/pr/1", "next"]]);
     // The conversation goes on, and End is back in Send's place.
     expect(conversation.ended).toBe(0);
     expect(document.querySelector("[data-voice-conversation-capsule]")).toBeTruthy();

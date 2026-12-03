@@ -255,8 +255,11 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         replyTo,
         skillName,
         comments,
+        // During a voice conversation a message joins the turn Rome is
+        // answering, or waits for it, rather than cutting off what it says.
+        ...(conversation.active ? { priority: "next" as const } : {}),
       }),
-      [reasoningEffort],
+      [reasoningEffort, conversation.active],
     );
 
     const runSend = useCallback(async () => {
@@ -402,8 +405,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     // while a turn runs, or else the voice conversation. The field is wider
     // for having no Send while empty.
     const offersConversation = conversation.available && !voice.active && !(isStreaming && onStop);
-    // Typed words or files sent during a conversation go as an ordinary
-    // message, as in ChatGPT; its End moves beside Mute meanwhile.
+    // Typed words or files sent during a conversation go as a message, as in
+    // ChatGPT (see `snapshotOf`); its End moves beside Mute meanwhile.
     const endInSlot = conversation.active && empty && !uploadInFlight;
     const tapSlot = useSlotTap();
     const sendLabel = isStreaming ? t("composer.sendWhileRunningTitle") : t("composer.sendTitle");

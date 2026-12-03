@@ -519,6 +519,25 @@ rs.mock("@/components/chat/composer/ConciergeComposer", () => ({
               .catch(() => {})
           }
         />
+        <button
+          type="button"
+          data-testid="concierge-send-in-conversation"
+          onClick={() =>
+            void props
+              .onSend?.(
+                {
+                  text: "typed in a call",
+                  uploads: [],
+                  reasoningEffort: "medium",
+                  projectPath: "",
+                  // As the real composer does during a voice conversation.
+                  priority: "next",
+                },
+                { onUploadProgress: () => {}, signal: new AbortController().signal },
+              )
+              .catch(() => {})
+          }
+        />
         {props.startChat ? (
           <button
             type="button"
@@ -2823,6 +2842,18 @@ describe("Chat draft", () => {
 });
 
 describe("Chat voice conversation words", () => {
+  it("sends a Concierge message to supersede the running turn, but to join it during a voice conversation", async () => {
+    rs.mocked(postSessionTurn).mockResolvedValue({ ok: false, error: "intercepted" });
+    renderChat(<Chat sessionId="concierge" variant="concierge" />);
+    fireEvent.click(await screen.findByTestId("concierge-send-button"));
+    await waitFor(() => expect(postSessionTurn).toHaveBeenCalledTimes(1));
+    expect((rs.mocked(postSessionTurn).mock.calls[0][1] as FormData).get("priority")).toBe("now");
+
+    fireEvent.click(screen.getByTestId("concierge-send-in-conversation"));
+    await waitFor(() => expect(postSessionTurn).toHaveBeenCalledTimes(2));
+    expect((rs.mocked(postSessionTurn).mock.calls[1][1] as FormData).get("priority")).toBe("next");
+  });
+
   it("brings the newest message into view when a conversation starts in a chat scrolled up", async () => {
     stickToBottom.isAtBottom = false;
     renderChat(<Chat sessionId="concierge" variant="concierge" />);
