@@ -107,10 +107,12 @@ describe("Dashboard-access API", () => {
 
     expect(pushed.map((list) => list.revision)).toEqual([1, 2, 3]);
     expect(pushed[2]).toEqual({ emails: [], revision: 3 });
+    // The last save removed someone, which also ends every pending link.
     expect(await deps.settingsRepo.get(DASHBOARD_ACCESS_SETTING_KEY)).toEqual({
       cloudEmailAccess: [],
       revision: 3,
       visitorAccounts: {},
+      invites: [],
     });
     const getRes = await app.request("/dashboard-access");
     expect(await getRes.json()).toMatchObject({ cloudEmailAccess: [] });

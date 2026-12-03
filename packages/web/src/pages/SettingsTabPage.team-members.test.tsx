@@ -32,6 +32,8 @@ interface BackendOptions {
   /** What an invite's email comes back as. */
   emailOutcome?: "sent" | "failed" | "unavailable";
   createError?: string;
+  /** Holds every invite request until it settles. */
+  pendingCreate?: Promise<void>;
   /** How many loads of the team fail before one succeeds. */
   failedLoads?: number;
 }
@@ -68,13 +70,21 @@ function mockBackend(options: BackendOptions = {}) {
       }
       return ok(team);
     }
+    const member = url.match(/^\/api\/team\/members\/([^/]+)$/);
+    if (member && method === "DELETE") {
+      const email = decodeURIComponent(member[1]);
+      team.cloudEmailAccess = team.cloudEmailAccess.filter((entry) => entry !== email);
+      return ok({ ok: true });
+    }
     if (url === "/api/team/invites" && method === "POST") {
+      if (options.pendingCreate) await options.pendingCreate;
       if (options.createError) return respond(409, { error: options.createError });
       const email = (body as { email?: string }).email;
       const sent = email !== undefined && (options.emailOutcome ?? "sent") === "sent";
       const invite: TeamInvite = {
         id: `invite-${team.invites.length + 1}`,
         path: `/join/${TOKEN}`,
+        url: null,
         expiresAt: new Date(Date.now() + 7 * DAY).toISOString(),
         sentTo: sent ? (email ?? null) : null,
       };
@@ -123,6 +133,7 @@ describe("SettingsPage Team tab", () => {
           {
             id: "invite-1",
             path: `/join/${TOKEN}`,
+            url: null,
             expiresAt: new Date(Date.now() + 6 * DAY + 60_000).toISOString(),
             sentTo: "grace@example.com",
           },
@@ -182,6 +193,25 @@ describe("SettingsPage Team tab", () => {
     expect(field.value).toBe(`https://team.example/join/${TOKEN}`);
   });
 
+  it("sends once when Enter is pressed again while the invite is on its way", async () => {
+    let release = () => {};
+    const pendingCreate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { calls } = mockBackend({ pendingCreate });
+    renderSettings("/settings/team");
+    const user = userEvent.setup();
+
+    const dialog = await openInvite(user);
+    const field = within(dialog).getByLabelText("Email");
+    await user.type(field, "lin@example.com{Enter}");
+    await user.type(field, "{Enter}{Enter}");
+    release();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+  });
+
   it("refuses an invalid address without asking core", async () => {
     const { calls } = mockBackend();
     renderSettings("/settings/team");
@@ -207,7 +237,7 @@ describe("SettingsPage Team tab", () => {
     ).toBeTruthy();
   });
 
-  it("removes a person and saves the remaining list", async () => {
+  it("removes only the chosen person, on the server", async () => {
     const { calls } = mockBackend({
       team: { cloudEmailAccess: ["ada@example.com", "lin@example.com"] },
     });
@@ -218,12 +248,8 @@ describe("SettingsPage Team tab", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
 
     await waitFor(() =>
-      expect(calls.filter((call) => call.method === "PUT")).toEqual([
-        {
-          method: "PUT",
-          url: "/api/dashboard-access",
-          body: { cloudEmailAccess: ["ada@example.com"] },
-        },
+      expect(calls.filter((call) => call.method !== "GET")).toEqual([
+        { method: "DELETE", url: "/api/team/members/lin%40example.com", body: undefined },
       ]),
     );
     await waitFor(() => expect(screen.queryByText("lin@example.com")).toBeNull());
@@ -236,6 +262,7 @@ describe("SettingsPage Team tab", () => {
           {
             id: "invite-1",
             path: `/join/${TOKEN}`,
+            url: null,
             expiresAt: new Date(Date.now() + 6 * DAY).toISOString(),
             sentTo: null,
           },

@@ -57,5 +57,14 @@ export function dashboardAccessRoutes(deps: ApiDeps): Hono {
     return c.json({ ok: true });
   });
 
+  // Removes one member. The Team page uses it instead of the whole-list PUT,
+  // so a person who joined through a link after the page loaded stays.
+  app.delete("/team/members/:email", async (c) => {
+    const saved = await deps.dashboardAccessStore.removeMember(c.req.param("email"));
+    await deps.dashboardAccessState.load(deps.db);
+    deps.visitorAllowListSync.push(saved);
+    return c.json({ ok: true });
+  });
+
   return app;
 }

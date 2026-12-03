@@ -28,6 +28,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A Rome has at most one guardian, and the guardian's role never ends.** No second person becomes guardian, and the guardian is never removed or made a member. Case: a request to remove the guardian is refused.
 - **An invite link lets in one person.** Case: a second person who signs in through a link that someone already used is refused, and a member who signs in through it leaves it working.
+- **Removing a member ends every pending invite link.** Every member sees the pending links, so a link kept by a removed member would let them back in. Case: a member is removed, and the link they copied the day before answers that it is gone.
 - **Inviting never tells whether an address has a Rome Cloud account.** Case: an invite to an address without an account is sent and listed the same way as one to an address with an account.
 - **Whoever was not let in stays out.** Without a role, someone has access only to an app that the guardian shared, and when Rome cannot tell who is asking, the answer is no. Case: an app shared with anyone who has the link opens that app only, never the dashboard.
 - **The last decision counts at once.** Access answers from the roles and the shares as they are when it is asked, and it keeps no earlier answer. Case: a member who was removed a minute ago is refused at their next request.

@@ -88,6 +88,7 @@ function standInBackend() {
       const invite = {
         id: `invite-${state.saves.length}`,
         path: `/join/${"v".repeat(43)}`,
+        url: null,
         expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
         sentTo: body.email ?? null,
       };

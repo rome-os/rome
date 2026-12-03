@@ -30,6 +30,8 @@ export interface TeamInvite {
   id: string;
   /** The link's path on this Rome, `/join/<secret>`. */
   path: string;
+  /** The link's full public address, or null when this Rome has none another person can open. */
+  url: string | null;
   /** When the link stops working, ISO 8601. */
   expiresAt: string;
   /** The address the link was last emailed to, or null when it was only copied. */

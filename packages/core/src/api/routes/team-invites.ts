@@ -4,36 +4,17 @@ import {
   inviteEmail,
   inviterName,
   type InviteMailOutcome,
+  inviteUrl,
   inviteView,
-  invitePath,
   newInvite,
   RESEND_COOLDOWN_MS,
   type StoredInvite,
 } from "../../access/team-invites.js";
 import { normalizeVisitorEmail } from "../../access/visitor-email.js";
-import { getConfiguredInstanceOrigin } from "../../instance/rome-cloud-origin.js";
-import { isLoopbackHostname } from "@rome-os/libs/net";
 import type { ApiDeps } from "../deps.js";
 
 // Invite links: the team makes one, copies it, or has this Rome email it from
 // its own mailbox. Who signs in through a link joins (visitor-auth.ts).
-
-/** The public address of this Rome, or null when it has none that another person can open. */
-function publicOrigin(): string | null {
-  const origin = getConfiguredInstanceOrigin();
-  if (!origin) return null;
-  try {
-    return isLoopbackHostname(new URL(origin).hostname) ? null : origin;
-  } catch {
-    return null;
-  }
-}
-
-/** The link's full address, or null when this Rome has no public one. */
-function inviteUrl(invite: StoredInvite): string | null {
-  const origin = publicOrigin();
-  return origin ? new URL(invitePath(invite.token), origin).toString() : null;
-}
 
 /** The email's request body field: absent, or one email address. Undefined for a malformed one. */
 function readEmail(body: unknown): string | null | undefined {
@@ -87,23 +68,34 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
     return c.json(answer({ ...invite, sentTo: outcome === "sent" ? email : null }, outcome), 201);
   });
 
+  // The cooldown counts from the last email that went out: a failed send
+  // gives back the time it claimed, so the inviter can try again at once.
   app.post("/team/invites/:id/resend", async (c) => {
+    const id = c.req.param("id");
     const now = Date.now();
-    const resend = { cooling: false };
-    const invite = await deps.dashboardAccessStore.updateInvite(
-      c.req.param("id"),
-      now,
-      (current) => {
-        if (current.sentAt !== null && now - current.sentAt < RESEND_COOLDOWN_MS) {
-          resend.cooling = true;
-          return current;
-        }
-        return { ...current, sentAt: now };
-      },
-    );
-    if (!invite?.sentTo) return c.json({ error: "not_found" }, 404);
-    if (resend.cooling) return c.json({ error: "resend_cooldown" }, 429);
-    return c.json(answer(invite, await emailInvite(invite, invite.sentTo)));
+    const claim = {
+      refusal: null as "not_found" | "resend_cooldown" | null,
+      before: null as number | null,
+    };
+    const invite = await deps.dashboardAccessStore.updateInvite(id, now, (current) => {
+      if (!current.sentTo) claim.refusal = "not_found";
+      else if (current.sentAt !== null && now - current.sentAt < RESEND_COOLDOWN_MS) {
+        claim.refusal = "resend_cooldown";
+      }
+      if (claim.refusal) return current;
+      claim.before = current.sentAt;
+      return { ...current, sentAt: now };
+    });
+    if (!invite?.sentTo || claim.refusal === "not_found")
+      return c.json({ error: "not_found" }, 404);
+    if (claim.refusal === "resend_cooldown") return c.json({ error: "resend_cooldown" }, 429);
+    const outcome = await emailInvite(invite, invite.sentTo);
+    if (outcome !== "sent") {
+      await deps.dashboardAccessStore.updateInvite(id, Date.now(), (current) =>
+        current.sentAt === now ? { ...current, sentAt: claim.before } : current,
+      );
+    }
+    return c.json(answer(invite, outcome));
   });
 
   app.delete("/team/invites/:id", async (c) => {

@@ -114,8 +114,12 @@ export class DashboardAccessStore {
     const stored = settingValue(tx, DASHBOARD_ACCESS_SETTING_KEY);
     const revision = readDashboardAccessRevision(stored) + 1;
     const members = memberContextWithinTx(tx);
+    const before = memberEmailsWithinTx(members);
     invitedEmailsSavedWithinTx(members, config.cloudEmailAccess);
     const emails = memberEmailsWithinTx(members);
+    // A removed member may hold a pending link, since every member sees them
+    // all. Removal ends every pending link, so it ends their access at once.
+    const removedSomeone = before.some((email) => !emails.includes(email));
     // An email taken off the list forgets its account, so adding it back
     // counts its next sign-in as a new account.
     const listed = new Set(emails);
@@ -131,8 +135,26 @@ export class DashboardAccessStore {
       cloudEmailAccess: emails,
       revision,
       visitorAccounts,
+      ...(removedSomeone ? { invites: [] } : {}),
     });
     return { emails, revision };
+  }
+
+  /**
+   * Removes the member behind `email`, as a save of the current members
+   * without it does, in one transaction. Answers the list under its new
+   * revision. A sign-in through a link that lands meanwhile stays a member,
+   * since this reads the members inside the same transaction.
+   */
+  removeMember(email: string): Promise<VisitorAllowList> {
+    const normalized = normalizeVisitorEmail(email);
+    return this.serialize(async () =>
+      this.db.transaction((tx) => {
+        const current = memberEmailsWithinTx(memberContextWithinTx(tx));
+        const kept = current.filter((entry) => entry !== normalized);
+        return this.saveWithinTx(tx, { cloudEmailAccess: kept });
+      }),
+    );
   }
 
   /**

@@ -8,6 +8,8 @@ import type { DashboardAccessState } from "./dashboard-access-state.js";
 import type { DashboardAccessStore, VisitorAllowList } from "./dashboard-access-store.js";
 import type { TeamActor } from "./team.js";
 import { normalizeVisitorEmail } from "./visitor-email.js";
+import { getConfiguredInstanceOrigin } from "../instance/rome-cloud-origin.js";
+import { isLoopbackHostname } from "@rome-os/libs/net";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("team-invites");
@@ -76,11 +78,29 @@ export function newInvite(inviter: string | null, now: number): StoredInvite {
   };
 }
 
+/** The public address of this Rome, or null when it has none that another person can open. */
+function publicOrigin(): string | null {
+  const origin = getConfiguredInstanceOrigin();
+  if (!origin) return null;
+  try {
+    return isLoopbackHostname(new URL(origin).hostname) ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+/** The link's full address, or null when this Rome has no public one. */
+export function inviteUrl(invite: StoredInvite): string | null {
+  const origin = publicOrigin();
+  return origin ? new URL(invitePath(invite.token), origin).toString() : null;
+}
+
 /** An invite link as the team sees it. */
 export function inviteView(invite: StoredInvite): TeamInvite {
   return {
     id: invite.id,
     path: invitePath(invite.token),
+    url: inviteUrl(invite),
     expiresAt: new Date(invite.expiresAt).toISOString(),
     sentTo: invite.sentTo,
   };

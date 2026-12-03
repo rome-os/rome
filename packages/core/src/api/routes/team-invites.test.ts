@@ -186,4 +186,92 @@ describe("Team invites API", () => {
     });
     expect(res.status).toBe(403);
   });
+
+  const tokenOf = (invite: TeamInvite) => invite.path.replace("/join/", "");
+
+  it("lists each link with its public address", async () => {
+    const app = appFor(guardian);
+    const made = await create(app);
+    const listed = await (await app.request("/dashboard-access")).json();
+    expect(listed.invites[0].url).toBe(`https://team.example${made.body.invite.path}`);
+  });
+
+  it("removes only the chosen member, keeping someone who joined since the page loaded", async () => {
+    const app = appFor(guardian);
+    await deps.dashboardAccessStore.save({ cloudEmailAccess: ["ada@example.com"] });
+    const made = await create(app);
+    // Lin joins through the link after the Team page read [ada].
+    expect(
+      await deps.dashboardAccessStore.redeemInvite(
+        tokenOf(made.body.invite),
+        "lin@example.com",
+        Date.now(),
+      ),
+    ).not.toBeNull();
+
+    const res = await app.request(`/team/members/${encodeURIComponent("ada@example.com")}`, {
+      method: "DELETE",
+    });
+
+    expect(res.status).toBe(200);
+    const listed = await (await app.request("/dashboard-access")).json();
+    expect(listed.cloudEmailAccess).toEqual(["lin@example.com"]);
+  });
+
+  it("ends every pending link when a member is removed, so they cannot come back through one", async () => {
+    const app = appFor(guardian);
+    await deps.dashboardAccessStore.save({ cloudEmailAccess: ["ada@example.com"] });
+    const made = await create(app);
+
+    await app.request(`/team/members/${encodeURIComponent("ada@example.com")}`, {
+      method: "DELETE",
+    });
+
+    expect(
+      await deps.dashboardAccessStore.redeemInvite(
+        tokenOf(made.body.invite),
+        "ada@example.com",
+        Date.now(),
+      ),
+    ).toBeNull();
+    const listed = await (await app.request("/dashboard-access")).json();
+    expect(listed.invites).toEqual([]);
+  });
+
+  it("keeps pending links when a save removes nobody", async () => {
+    const app = appFor(guardian);
+    await create(app);
+    await deps.dashboardAccessStore.save({ cloudEmailAccess: ["ada@example.com"] });
+    const listed = await (await app.request("/dashboard-access")).json();
+    expect(listed.invites).toHaveLength(1);
+  });
+
+  it("lets the inviter retry at once after a resend failed", async () => {
+    const app = appFor(guardian);
+    const made = await create(app, { email: "lin@example.com" });
+    await deps.dashboardAccessStore.updateInvite(made.body.invite.id, Date.now(), (invite) => ({
+      ...invite,
+      sentAt: Date.now() - RESEND_COOLDOWN_MS - 1,
+    }));
+    const resend = () =>
+      app.request(`/team/invites/${made.body.invite.id}/resend`, { method: "POST" });
+
+    outcome = "failed";
+    expect((await (await resend()).json()).email).toBe("failed");
+    outcome = "sent";
+    const retry = await resend();
+    expect(retry.status).toBe(200);
+    expect((await retry.json()).email).toBe("sent");
+  });
+
+  it("does not resend a link that was never emailed", async () => {
+    const app = appFor(guardian);
+    const made = await create(app);
+    const res = await app.request(`/team/invites/${made.body.invite.id}/resend`, {
+      method: "POST",
+    });
+    expect(res.status).toBe(404);
+    const [stored] = await deps.dashboardAccessStore.invites(Date.now());
+    expect(stored.sentAt).toBeNull();
+  });
 });

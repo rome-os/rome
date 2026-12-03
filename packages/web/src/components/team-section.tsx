@@ -94,12 +94,12 @@ export function TeamSection() {
     }
   }
 
+  // Removes one person on the server, so someone who joined through a link
+  // after this page loaded is never dropped with them.
   function removeMember(email: string) {
-    const emails = team.data?.cloudEmailAccess ?? [];
     void act(async () => {
-      await fetchJson("/api/dashboard-access", {
-        method: "PUT",
-        json: { cloudEmailAccess: emails.filter((entry) => entry !== email) },
+      await fetchJson(`/api/team/members/${encodeURIComponent(email)}`, {
+        method: "DELETE",
         fallback: t("team.members.saveFailedFallback"),
       });
     });
@@ -138,7 +138,7 @@ export function TeamSection() {
   }
 
   async function copyLink(invite: TeamInvite) {
-    if (await copy(fullUrl(invite.path))) toast.success(t("team.invite.copied"));
+    if (await copy(fullUrl(invite.path, invite.url))) toast.success(t("team.invite.copied"));
   }
 
   if (team.isPending) return null;
@@ -332,6 +332,8 @@ function InviteDialog({
   // Makes the link and emails it. When the email cannot go, the dialog hands
   // the link over to send another way.
   async function send() {
+    // Enter in the field could send again while the first request runs.
+    if (sending) return;
     const to = email.trim();
     if (!EMAIL_RE.test(to)) {
       setError(t("team.invite.invalidEmail"));
@@ -387,6 +389,7 @@ function InviteDialog({
           <DialogBody>
             <Input
               ref={emailRef}
+              readOnly={sending}
               type="email"
               aria-label={t("team.invite.emailLabel")}
               size="md"

@@ -164,6 +164,7 @@ const dashboardAccess: DashboardAccessView = {
     {
       id: "invite-1",
       path: "/join/mock-invite-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      url: null,
       expiresAt: fromNow(6 * DAY),
       sentTo: "friend@example.com",
     },
@@ -176,6 +177,7 @@ function mockInvite(sentTo: string | null): TeamInvite {
   return {
     id,
     path: `/join/${id.padEnd(43, "x").slice(0, 43)}`,
+    url: null,
     expiresAt: fromNow(7 * DAY),
     sentTo,
   };
@@ -570,6 +572,13 @@ export const settingsHandlers = [
     const invite = dashboardAccess.invites.find((entry) => entry.id === params.id);
     if (!invite?.sentTo) return HttpResponse.json({ error: "not_found" }, { status: 404 });
     return HttpResponse.json({ invite, url: null, email: "sent" } satisfies TeamInviteResult);
+  }),
+  http.delete("/api/team/members/:email", ({ params }) => {
+    const email = decodeURIComponent(String(params.email));
+    dashboardAccess.cloudEmailAccess = dashboardAccess.cloudEmailAccess.filter((e) => e !== email);
+    dashboardAccess.joined = dashboardAccess.joined.filter((e) => e !== email);
+    dashboardAccess.invites = [];
+    return HttpResponse.json({ ok: true });
   }),
   http.delete("/api/team/invites/:id", ({ params }) => {
     const before = dashboardAccess.invites.length;

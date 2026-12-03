@@ -30,6 +30,6 @@ The team invites with a link that works once, for 7 days. Whoever signs in throu
 
 Inviting needs no knowledge of the person's sign-in address, and no part of Rome learns whether an address has an account. The guardian learns a person's email only when that person signs in.
 
-A forwarded link lets in whoever uses it first. The guardian is told who joined, and removing the member ends their access at once.
+A forwarded link lets in whoever uses it first. The guardian is told who joined, and removing the member ends their access at once. Removing anyone also ends every pending link, since every member can see them, so the team sends new links to the people still invited.
 
 Future diffs must respect three things. A link never lets in a second person. Nothing that invites answers differently for an address with an account and one without. The email that delivers a link never decides who may use it.
