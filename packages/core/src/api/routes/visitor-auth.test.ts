@@ -645,7 +645,11 @@ describe("/api/auth/visitor join through an invite link", () => {
   });
 
   // The route and its deps over one fresh state, with a working link.
-  async function joinSetup(email: string, accountId = "acct-join") {
+  async function joinSetup(
+    email: string,
+    accountId = "acct-join",
+    notify?: (who: string) => Promise<void>,
+  ) {
     const deps = await buildTestDeps(testDb.db);
     const state = new DashboardAccessState();
     await state.load(testDb.db);
@@ -663,7 +667,7 @@ describe("/api/auth/visitor join through an invite link", () => {
           dashboardAccessState: state,
           teamInviteDelivery: {
             email: async () => "sent",
-            joined: async (who) => void joined.push(who),
+            joined: notify ?? (async (who) => void joined.push(who)),
           },
         },
         { fetchImpl: mockAccountSession(email, accountId) },
@@ -721,6 +725,21 @@ describe("/api/auth/visitor join through an invite link", () => {
     expect(pushed).toHaveLength(1);
     expect(joined).toEqual(["lin@example.com"]);
     expect((await startJoin(app, invite.token)).status).toBe(404);
+  });
+
+  it("signs the new member in without waiting for the guardian's push", async () => {
+    // A push that never settles, as a stalled notify service would.
+    const { app, state, invite } = await joinSetup(
+      "lin@example.com",
+      "acct-join",
+      () => new Promise<void>(() => {}),
+    );
+
+    const res = await signInThrough(app, invite.token);
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(state.isCloudEmailAllowed("lin@example.com")).toBe(true);
   });
 
   it("lets only the first sign-in through a link join", async () => {

@@ -260,8 +260,14 @@ export async function redeemInvite(
   await deps.dashboardAccessState.load(deps.db);
   deps.visitorAllowListSync.push(saved);
   log.info("member joined through an invite link", { revision: saved.revision });
-  await deps.teamInviteDelivery?.joined(email).catch((err: unknown) => {
-    log.warn("join notice not sent", { error: err instanceof Error ? err.message : String(err) });
-  });
+  // The sign-in goes on without waiting: a slow push must not hold the new
+  // member at the callback. A failed push is only logged.
+  void Promise.resolve()
+    .then(() => deps.teamInviteDelivery?.joined(email))
+    .catch((err: unknown) => {
+      log.warn("join notice not sent", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
   return true;
 }
