@@ -39,6 +39,9 @@ struct Composer: View {
     /// wherever it talks; nil (demo data, previews) offers none. It outlives
     /// this field: leaving the chat does not end it.
     var call: VoiceConversationController? = nil
+    /// A new topic chat's blank page, which has no chat yet: a voice
+    /// conversation started here makes it. nil elsewhere.
+    var newChat: NewChatConversation? = nil
     let onSend: () -> Void
     var onStop: () -> Void = {}
 
@@ -90,9 +93,13 @@ struct Composer: View {
     }
     private var showsExpansion: Bool { (overflows || expanded) && !voice.active && !callHere }
 
+    /// Where a voice conversation started here talks: the chat, or a blank
+    /// page's draft until its chat is made.
+    private var conversationKey: String? { voiceKey ?? newChat?.draft }
+
     /// The voice conversation talks in this field's chat: its capsule, Mute and End show here.
     private var callHere: Bool {
-        Self.conversationTalksHere(running: call?.active ?? false, in: call?.chatId, chat: voiceKey)
+        Self.conversationTalksHere(running: call?.active ?? false, in: call?.chatId, chat: conversationKey)
     }
 
     /// Whether a voice conversation runs in `chat`, this field's. In another
@@ -105,16 +112,17 @@ struct Composer: View {
 
     /// Why this chat's last voice conversation ended on its own, if it did.
     private var callNotice: VoiceConversationStopReason? {
-        guard let call, !call.active, let voiceKey, call.chatId == voiceKey else { return nil }
+        guard let call, !call.active, let conversationKey, call.chatId == conversationKey else { return nil }
         return call.notice
     }
 
     /// Whether this field offers a voice conversation: Chat and topic chats,
-    /// on an instance that offers one, outside a thread or a reply.
+    /// a new one's blank page included, on an instance that offers one,
+    /// outside a thread or a reply.
     /// One at a time: none is offered while one runs in another chat.
     private var offersConversation: Bool {
         guard let call else { return false }
-        return Self.offersConversation(field: voiceField, chat: voiceKey, available: voiceInput?.conversationAvailable ?? false, here: conversationHere, running: call.active)
+        return Self.offersConversation(field: voiceField, chat: conversationKey, available: voiceInput?.conversationAvailable ?? false, here: conversationHere, running: call.active)
     }
 
     static func offersConversation(field: VoiceInputField, chat: String?, available: Bool, here: Bool, running: Bool = false) -> Bool {
@@ -177,7 +185,7 @@ struct Composer: View {
                 onReturn: returnSends,
                 onEdit: {
                     voice.edited(service: voiceInput, chat: voiceKey)
-                    call?.edited(in: voiceKey)
+                    call?.edited(in: conversationKey)
                 },
                 expanded: expanded,
                 compactWidth: compactWidth,
@@ -256,21 +264,21 @@ struct Composer: View {
             guard onScreen else { return }
             voice.arrive(service: voiceInput, chat: voiceKey)
             // Back in the chat a voice conversation talks in, perhaps with a new store.
-            call?.attach(words: voiceWords, in: voiceKey)
+            call?.attach(words: voiceWords, in: conversationKey)
         }
         // A voice conversation goes on when its field leaves: only its own notice may go.
         .onDisappear {
             voice.leave(service: voiceInput, chat: voiceKey)
-            call?.left(voiceKey)
+            call?.left(conversationKey)
         }
         .onChange(of: voice.state) { voice.stateShown() }
         .onChange(of: onScreen) { _, now in
             if now {
                 voice.arrive(service: voiceInput, chat: voiceKey)
-                call?.attach(words: voiceWords, in: voiceKey)
+                call?.attach(words: voiceWords, in: conversationKey)
             } else {
                 voice.leave(service: voiceInput, chat: voiceKey)
-                call?.left(voiceKey)
+                call?.left(conversationKey)
                 expanded = false
             }
         }
@@ -321,7 +329,7 @@ struct Composer: View {
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments
             else { return }
             voice.edited(service: voiceInput, chat: voiceKey)
-            call?.edited(in: voiceKey)
+            call?.edited(in: conversationKey)
             onSend()
         }
     }
@@ -344,7 +352,7 @@ struct Composer: View {
             if let voiceInput, showsVoiceInput {
                 VoiceInputButton(state: voice.state) {
                     // A conversation's old notice would hide what listening says.
-                    call?.edited(in: voiceKey)
+                    call?.edited(in: conversationKey)
                     voice.toggle(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
                 }
             }
@@ -371,13 +379,17 @@ struct Composer: View {
             .buttonStyle(PressScaleStyle(scale: 0.9))
             .transition(.scale.combined(with: .opacity))
         case .voice:
-            if let voiceInput, let voiceKey {
+            if let voiceInput, voiceKey != nil || newChat != nil {
                 VoiceConversationButton {
                     tapSlot(.voice) {
                         focused = false
                         // Listening's old notice would hide what the conversation says.
                         voice.edited(service: voiceInput, chat: voiceKey)
-                        call?.start(service: voiceInput, chat: voiceKey, words: voiceWords)
+                        if let voiceKey {
+                            call?.start(service: voiceInput, chat: voiceKey, words: voiceWords)
+                        } else if let newChat {
+                            call?.start(service: voiceInput, draft: newChat.draft, makeChat: newChat.make)
+                        }
                     }
                 }
                 .transition(.scale.combined(with: .opacity))
@@ -413,7 +425,7 @@ struct Composer: View {
         Button {
             tapSlot(.send) {
                 voice.edited(service: voiceInput, chat: voiceKey)
-                call?.edited(in: voiceKey)
+                call?.edited(in: conversationKey)
                 onSend()
             }
         } label: {
@@ -483,6 +495,14 @@ struct Composer: View {
         .disabled(attachments.isFull || voice.active || callHere)
         .accessibilityLabel("Add photos")
     }
+}
+
+/// A new topic chat's blank page, for a voice conversation started on it:
+/// `draft` keys the page until `make` makes its chat, which answers the chat
+/// and where its words show, or nil when it could not.
+struct NewChatConversation {
+    let draft: String
+    let make: @MainActor () async -> (chat: String, words: VoiceConversationWords?)?
 }
 
 /// The photos waiting in the composer, each with an ×.
