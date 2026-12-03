@@ -823,7 +823,9 @@ final class AppModel {
             if widgetRequest?.instanceId != currentInstanceID { widgetRequest = nil }
         }
     }
-    private(set) var instances: [CloudInstance] = []
+    private(set) var instances: [CloudInstance] = [] {
+        didSet { holdDeviceUntilConsent() }
+    }
     private(set) var currentInstanceID: String? {
         // Each Rome has its own Health sync: the one open now syncs.
         didSet {
@@ -831,7 +833,7 @@ final class AppModel {
             let open = currentInstanceID.flatMap { id in (instances.first { $0.id == id } ?? Self.rememberedInstance().flatMap { $0.id == id ? $0 : nil }).map(Self.healthInstance) }
             health.select(open)
             calendarSync.select(open)
-            node.setHeld(currentInstanceID.map { !AIConsent.shared.given(for: $0) } ?? true)
+            holdDeviceUntilConsent()
         }
     }
     private(set) var signInError: String?
@@ -1882,12 +1884,21 @@ final class AppModel {
         }
     }
 
+    /// The device connection belongs to the account and answers every
+    /// instance the guardian owns, whichever asks, so it stays held until
+    /// the open instance and each owned one have AI data consent.
+    private func holdDeviceUntilConsent() {
+        guard let currentInstanceID else { return node.setHeld(true) }
+        let owned = instances.filter { !$0.isVisitor }.map(\.id) + [currentInstanceID]
+        node.setHeld(!owned.allSatisfy { AIConsent.shared.given(for: $0) })
+    }
+
     /// The guardian agreed to send their data to the AI companies on the open
     /// instance (`AIConsentScreen`): the device and the syncs it held start.
     func aiConsentGiven() {
         guard let currentInstanceID else { return }
         AIConsent.shared.give(for: currentInstanceID)
-        node.setHeld(false)
+        holdDeviceUntilConsent()
         health.instanceOpened()
         calendarSync.instanceOpened()
     }
