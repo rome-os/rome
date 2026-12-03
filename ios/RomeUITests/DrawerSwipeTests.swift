@@ -125,8 +125,9 @@ final class DrawerSwipeTests: XCTestCase {
         waitFor("NOT (value CONTAINS %@)", self.row(app, topic), "Pinned")
     }
 
-    /// A swipe to the left shows no buttons: Archive and Delete were too
-    /// easy to set off there.
+    /// A swipe to the left does nothing: no buttons, as Archive and Delete
+    /// were too easy to set off there, and no tap either. The chat stays
+    /// closed and the drawer stays open.
     @MainActor
     func testSwipeLeftOffersNothing() {
         let app = launch()
@@ -136,6 +137,9 @@ final class DrawerSwipeTests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)))
         XCTAssertFalse(app.buttons["Archive"].waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["Delete"].exists)
+        keep("swipe-left-nothing")
+        XCTAssertFalse(row.isSelected, "the swipe opened the chat")
+        XCTAssertTrue(onScreen(app, row) && row.isHittable, "the swipe closed the drawer")
     }
 
     @MainActor
