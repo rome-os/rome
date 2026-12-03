@@ -78,7 +78,7 @@
     "warningTitle": "这个代码只属于你",
     "warningBody": "只从你自己的账号发送，不要分享给任何人。谁发送了它，谁就得到你在 Rome 的权限。",
     "errorTitle": "无法获取代码",
-    "noPerson": "这个登录不属于这个 Rome 上的任何人。请让守护者邀请你的邮箱。"
+    "noPerson": "这个登录不属于这个 Rome 上的任何人。请向守护者要一个邀请链接。"
   },
   "connections": {
     "loading": "正在加载连接",
@@ -711,19 +711,41 @@
     "members": {
       "title": "成员",
       "description": "这里的人可以像你一样使用这个 Rome。",
-      "peopleCount_one": "{{count}} 人",
-      "peopleCount_other": "{{count}} 人",
-      "inputLabel": "对方 Rome 账号的邮箱",
       "placeholder": "name@example.com",
-      "add": "添加",
-      "empty": "添加成员之前，只有你能使用这个 Rome。",
-      "remove": "移除 {{email}}",
-      "invalidEmails": "邮箱地址无效：{{emails}}",
-      "savedFlash": "团队已保存",
+      "empty": "邀请别人之前，只有你能使用这个 Rome。",
+      "joined": "已加入",
+      "notSignedIn": "还没登录过",
+      "actions": "{{name}} 的操作",
+      "removeAction": "移除",
       "saveFailedFallback": "保存团队失败。",
-      "loadFailed": "加载团队失败",
-      "tooMany": "最多允许 {{limit}} 个邮箱",
-      "emailTooLong": "邮箱超过 {{limit}} 个字符"
+      "loadFailed": "加载团队失败"
+    },
+    "invite": {
+      "open": "邀请",
+      "title": "邀请别人",
+      "emailLabel": "邮箱",
+      "invalidEmail": "请输入有效的邮箱地址。",
+      "send": "发送邀请",
+      "sending": "正在发送…",
+      "sentTo": "邀请已发到 {{email}}",
+      "emailFailed": "邮件没发出去，请你自己发这个链接。",
+      "emailUnavailable": "这个 Rome 不能发邮件，请你自己发这个链接。",
+      "linkLabel": "邀请链接",
+      "copy": "复制",
+      "copiedShort": "已复制",
+      "done": "完成",
+      "tooMany": "最多同时有 20 个待接受的邀请链接，请先撤销一个。",
+      "failed": "邀请没能创建，请重试。",
+      "rowLink": "邀请链接",
+      "rowSentTo": "已发给 {{email}}",
+      "expires": "{{when}}过期",
+      "actions": "邀请链接的操作",
+      "copyAction": "复制链接",
+      "resendAction": "重发邮件",
+      "revokeAction": "撤销",
+      "copied": "链接已复制",
+      "revoked": "邀请链接已撤销",
+      "cooldown": "请等一分钟再重发这个邀请。"
     }
   },
   "aiTools": {

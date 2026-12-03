@@ -1,10 +1,10 @@
 // @rstest-environment jsdom
 // Rule 1, the page's half, for the team verifier (packages/core/src/test/team):
 // in the dashboard as the guardian sees it, Settings has a Team entry, and
-// entering an email there and saving puts it on the dashboard email list the
-// backend holds. The backend is a stand-in that keeps the list in memory,
-// answers the settings read with none set, and every other read with 404. The result goes to the verifier's out
-// folder; the run script reads the verdict from it.
+// entering an email there and sending sends that address an invite link. The
+// backend is a stand-in that keeps the team in memory, answers the settings
+// read with none set, and every other read with 404. The result goes to the
+// verifier's out folder; the run script reads the verdict from it.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,7 +52,7 @@ function json(status: number, body: unknown): Response {
 /** The backend as the dashboard reaches it: signed in as the guardian, with the
  *  dashboard email list in memory and empty settings. */
 function standInBackend() {
-  const state = { list: [] as string[], saves: [] as unknown[] };
+  const state = { list: [] as string[], invited: [] as string[], saves: [] as unknown[] };
   rs.spyOn(globalThis, "fetch").mockImplementation((async (
     input: RequestInfo | URL,
     init?: RequestInit,
@@ -79,7 +79,20 @@ function standInBackend() {
         state.list = body.cloudEmailAccess ?? [];
         return json(200, { cloudEmailAccess: state.list });
       }
-      return json(200, { cloudEmailAccess: state.list });
+      return json(200, { cloudEmailAccess: state.list, joined: [], invites: [] });
+    }
+    if (url.pathname === "/api/team/invites" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { email?: string };
+      state.saves.push(body);
+      if (body.email) state.invited.push(body.email);
+      const invite = {
+        id: `invite-${state.saves.length}`,
+        path: `/join/${"v".repeat(43)}`,
+        url: null,
+        expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        sentTo: body.email ?? null,
+      };
+      return json(201, { invite, url: null, ...(body.email ? { email: "sent" } : {}) });
     }
     return json(404, { error: "not_found" });
   }) as typeof fetch);
@@ -122,9 +135,10 @@ function renderDashboardAt(path: string) {
 }
 
 /**
- * Opens Settings, follows the entry named `entry`, enters the email on that
- * page and saves it the way the page offers (Enter, or a Save, Invite, Add or
- * Send button). Records each step and writes them to `out`.
+ * Opens Settings, follows the entry named `entry`, opens the invite form when
+ * the page has one, enters the email and sends it the way the page offers
+ * (Enter, or a Save, Invite, Add or Send button). Records each step and writes
+ * them to `out`.
  */
 async function driveSettings(entry: RegExp, out: string): Promise<void> {
   const steps: Step[] = [];
@@ -148,25 +162,30 @@ async function driveSettings(entry: RegExp, out: string): Promise<void> {
     }
     await user.click(link as HTMLElement);
 
+    const opener = await screen
+      .findByRole("button", { name: /^invite$/i }, { timeout: 5_000 })
+      .catch(() => null);
+    if (opener) await user.click(opener);
+
     const input = await screen
       .findByRole("textbox", { name: /email/i }, { timeout: 5_000 })
       .catch(() => null);
     if (!record("the page has an email field", input !== null)) return;
     await user.type(input as HTMLElement, `${TEAMMATE_EMAIL}{Enter}`);
 
-    const saved = () => backend.list.includes(TEAMMATE_EMAIL);
+    const saved = () => backend.invited.includes(TEAMMATE_EMAIL);
     const settle = (timeout: number) =>
       waitFor(() => (saved() ? undefined : Promise.reject(new Error("not saved"))), {
         timeout,
       }).catch(() => {});
     await settle(1_500);
     if (!saved()) {
-      const button = screen.queryByRole("button", { name: /save|invite|add|send/i });
+      const button = screen.queryByRole("button", { name: /save|send|add/i });
       if (button) await user.click(button);
       await settle(3_000);
     }
     record(
-      "entering the email and saving puts it on the dashboard list",
+      "entering the email and sending sends it an invite link",
       saved(),
       `saves=${JSON.stringify(backend.saves)}`,
     );
@@ -184,6 +203,6 @@ async function driveSettings(entry: RegExp, out: string): Promise<void> {
   }
 }
 
-it("Settings > Team saves an email to the dashboard list", async () => {
+it("Settings > Team sends an invite link to an email", async () => {
   await driveSettings(/^team$/i, join(OUT_DIR, "web.json"));
 }, 30_000);

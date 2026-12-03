@@ -23,6 +23,7 @@ const ConnectPage = lazy(() => import("./pages/ConnectPage"));
 const OnboardPage = lazy(() => import("./pages/OnboardPage"));
 const CallbackPage = lazy(() => import("./pages/CallbackPage"));
 const SharePage = lazy(() => import("./pages/share/SharePage"));
+const JoinPage = lazy(() => import("./pages/JoinPage"));
 const AssistantsPage = lazy(() => import("./pages/AssistantsPage"));
 const MemoryPage = lazy(() => import("./pages/MemoryPage"));
 const ProjectsPage = lazy(() => import("./pages/ProjectsPage"));
@@ -106,6 +107,8 @@ export default function App() {
 
           {/* Public, login-free shared chat — outside AuthGate (no session). */}
           <Route path="/share/:token" element={<SharePage />} />
+          {/* An invite link: public, the link is the credential. */}
+          <Route path="/join/:token" element={<JoinPage />} />
 
           {/* Dev-only /dev index + one route per DEV_ROUTES entry. Whole block
               compiles out of production (import.meta.env.DEV is statically

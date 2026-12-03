@@ -340,6 +340,7 @@ import { Permissions } from "./access/permissions.js";
 import { loadAppPermissions } from "./apps/app-permissions.js";
 import { DashboardAccessState } from "./access/dashboard-access-state.js";
 import { DashboardAccessStore } from "./access/dashboard-access-store.js";
+import { teamInviteDelivery } from "./access/team-invites.js";
 import {
   VisitorAllowListSync,
   syncStoredVisitorAllowList,
@@ -3001,6 +3002,11 @@ async function main() {
       speakingChanges,
       dashboardAccessStore,
       visitorAllowListSync,
+      teamInviteDelivery: teamInviteDelivery({
+        send: (mail) => mailProvider.send(mail),
+        provision: () => mailProvider.provision(),
+        notify: (body) => notifyClient.send({ body }),
+      }),
       phoneWatching,
       dashboardActivity,
       relayDrainer,

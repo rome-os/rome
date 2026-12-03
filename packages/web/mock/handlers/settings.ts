@@ -39,6 +39,9 @@ import {
   DASHBOARD_ACCESS_MAX_EMAIL_LENGTH,
   DASHBOARD_ACCESS_MAX_EMAILS,
   checkDashboardAccessLimits,
+  type DashboardAccessView,
+  type TeamInvite,
+  type TeamInviteResult,
 } from "@rome/api-types/dashboard-access";
 
 // Settings-page fixtures: the AI Tools tab and the access-control sections of
@@ -160,9 +163,31 @@ export const publicAccess: { config: PublicAccessConfig } = {
 };
 
 /** Who may reach the dashboard itself over Rome Cloud, independent of any app. */
-const dashboardAccess: { cloudEmailAccess: string[] } = {
+const dashboardAccess: DashboardAccessView = {
   cloudEmailAccess: ["partner@example.com", "sitter@example.com"],
+  joined: ["partner@example.com"],
+  invites: [
+    {
+      id: "invite-1",
+      path: "/join/mock-invite-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      url: null,
+      expiresAt: fromNow(6 * DAY),
+      sentTo: "friend@example.com",
+    },
+  ],
 };
+
+/** A link the mock makes: a fixed-length secret, as core's has. */
+function mockInvite(sentTo: string | null): TeamInvite {
+  const id = `invite-${Math.random().toString(36).slice(2, 10)}`;
+  return {
+    id,
+    path: `/join/${id.padEnd(43, "x").slice(0, 43)}`,
+    url: null,
+    expiresAt: fromNow(7 * DAY),
+    sentTo,
+  };
+}
 
 // ── Favors ─────────────────────────────────────────────
 
@@ -569,6 +594,45 @@ export const settingsHandlers = [
     dashboardAccess.cloudEmailAccess = body.cloudEmailAccess;
     return HttpResponse.json(dashboardAccess);
   }),
+  // An email to an address on example.com is sent; any other address fails, so
+  // the mock shows both endings of the invite dialog.
+  http.post("/api/team/invites", async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as { email?: string };
+    const email = body.email?.trim().toLowerCase() || null;
+    const sent = email !== null && email.endsWith("@example.com");
+    const invite = mockInvite(sent ? email : null);
+    dashboardAccess.invites.push(invite);
+    const result: TeamInviteResult = {
+      invite,
+      url: null,
+      ...(email ? { email: sent ? "sent" : "failed" } : {}),
+    };
+    return HttpResponse.json(result, { status: 201 });
+  }),
+  http.post("/api/team/invites/:id/resend", ({ params }) => {
+    const invite = dashboardAccess.invites.find((entry) => entry.id === params.id);
+    if (!invite?.sentTo) return HttpResponse.json({ error: "not_found" }, { status: 404 });
+    return HttpResponse.json({ invite, url: null, email: "sent" } satisfies TeamInviteResult);
+  }),
+  http.delete("/api/team/members/:email", ({ params }) => {
+    const email = decodeURIComponent(String(params.email));
+    dashboardAccess.cloudEmailAccess = dashboardAccess.cloudEmailAccess.filter((e) => e !== email);
+    dashboardAccess.joined = dashboardAccess.joined.filter((e) => e !== email);
+    dashboardAccess.invites = [];
+    return HttpResponse.json({ ok: true });
+  }),
+  http.delete("/api/team/invites/:id", ({ params }) => {
+    const before = dashboardAccess.invites.length;
+    dashboardAccess.invites = dashboardAccess.invites.filter((entry) => entry.id !== params.id);
+    return dashboardAccess.invites.length < before
+      ? HttpResponse.json({ ok: true })
+      : HttpResponse.json({ error: "not_found" }, { status: 404 });
+  }),
+  http.get("/api/auth/visitor/invites/:token", ({ params }) =>
+    dashboardAccess.invites.some((entry) => entry.path === `/join/${String(params.token)}`)
+      ? HttpResponse.json({ inviter: "Ray", expiresAt: fromNow(6 * DAY) })
+      : HttpResponse.json({ error: "invite_invalid" }, { status: 404 }),
+  ),
   http.get("/api/favors/balance", () => HttpResponse.json(favorBalance)),
   // The envelopes carry the cursors the real routes return, even though the
   // Favors tab reads only `requests` and `entries` — a fixture that drops them

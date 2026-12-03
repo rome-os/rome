@@ -46,10 +46,10 @@ Identity uses no other part of Rome. The common layer that every part uses, such
 ### Decided against
 
 - **A role on a person.** Identity would then answer two questions, and every part that only asks who is behind an account would depend on roles.
-- **Rome Cloud's own id for a user as the account of a sign-in, in place of the email address.** The guardian invites a person by email address before that person has signed in, and Rome Cloud's id is known only at sign-in. Rome would need one more step that joins the invited address to the id, and an exception for the guardian.
+- **Rome Cloud's own id for a user as the account of a sign-in, in place of the email address.** A person can be invited by email address before that person has signed in, and Rome Cloud's id is known only at sign-in. Rome would need one more step that joins the invited address to the id, and an exception for the guardian.
 
 ### Accepted limits
 
 - **An email address that passes to someone else still belongs to the same person in Rome.** It stays so until that person is removed. Case: a member leaves their company, and the company gives the address to a new employee. The new employee signs in to Rome as that member.
-- **A new sign-in address belongs to nobody, also when a known person moved to it.** The guardian must invite the new address.
+- **A new sign-in address belongs to nobody, also when a known person moved to it.** The guardian must invite the person again.
 - **An account code proves only that the sender had the code.** Case: Mei gives her code to Lin, and Lin sends it from Lin's Telegram account. That account is then recorded as Mei's.

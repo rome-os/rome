@@ -21,6 +21,13 @@ import {
   type DashboardAccessConfig,
 } from "./dashboard-access-config.js";
 import { normalizeVisitorEmail } from "./visitor-email.js";
+import { checkDashboardAccessLimits } from "@rome/api-types/dashboard-access";
+import {
+  MAX_PENDING_INVITES,
+  readInvites,
+  type StoredInvite,
+  tokenMatches,
+} from "./team-invites.js";
 
 /** The dashboard allow-list as Rome Cloud receives it, with the revision it was saved under. */
 export interface VisitorAllowList {
@@ -107,8 +114,12 @@ export class DashboardAccessStore {
     const stored = settingValue(tx, DASHBOARD_ACCESS_SETTING_KEY);
     const revision = readDashboardAccessRevision(stored) + 1;
     const members = memberContextWithinTx(tx);
+    const before = memberEmailsWithinTx(members);
     invitedEmailsSavedWithinTx(members, config.cloudEmailAccess);
     const emails = memberEmailsWithinTx(members);
+    // A removed member may hold a pending link, since every member sees them
+    // all. Removal ends every pending link, so it ends their access at once.
+    const removedSomeone = before.some((email) => !emails.includes(email));
     // An email taken off the list forgets its account, so adding it back
     // counts its next sign-in as a new account.
     const listed = new Set(emails);
@@ -124,8 +135,26 @@ export class DashboardAccessStore {
       cloudEmailAccess: emails,
       revision,
       visitorAccounts,
+      ...(removedSomeone ? { invites: [] } : {}),
     });
     return { emails, revision };
+  }
+
+  /**
+   * Removes the member behind `email`, as a save of the current members
+   * without it does, in one transaction. Answers the list under its new
+   * revision. A sign-in through a link that lands meanwhile stays a member,
+   * since this reads the members inside the same transaction.
+   */
+  removeMember(email: string): Promise<VisitorAllowList> {
+    const normalized = normalizeVisitorEmail(email);
+    return this.serialize(async () =>
+      this.db.transaction((tx) => {
+        const current = memberEmailsWithinTx(memberContextWithinTx(tx));
+        const kept = current.filter((entry) => entry !== normalized);
+        return this.saveWithinTx(tx, { cloudEmailAccess: kept });
+      }),
+    );
   }
 
   /**
@@ -183,6 +212,95 @@ export class DashboardAccessStore {
       });
       return true;
     });
+  }
+
+  /** The invite links that still work at `now`. */
+  async invites(now: number): Promise<StoredInvite[]> {
+    return readInvites(await this.settingsRepo.get(DASHBOARD_ACCESS_SETTING_KEY), now);
+  }
+
+  /** The emails of the members who have signed in at least once. */
+  async joinedEmails(): Promise<string[]> {
+    const stored = await this.settingsRepo.get(DASHBOARD_ACCESS_SETTING_KEY);
+    return Object.keys(readVisitorAccounts(stored)).sort();
+  }
+
+  /**
+   * Keeps a new invite link, and drops the expired ones. False, keeping
+   * nothing, when {@link MAX_PENDING_INVITES} links already wait to be used.
+   */
+  addInvite(invite: StoredInvite, now: number): Promise<boolean> {
+    return this.writeInvites(now, (invites) => {
+      if (invites.length >= MAX_PENDING_INVITES) return null;
+      return [...invites, invite];
+    }).then((written) => written !== null);
+  }
+
+  /** Changes one working link with `change`. Null when no working link has `id`. */
+  updateInvite(
+    id: string,
+    now: number,
+    change: (invite: StoredInvite) => StoredInvite,
+  ): Promise<StoredInvite | null> {
+    let updated: StoredInvite | null = null;
+    return this.writeInvites(now, (invites) => {
+      const index = invites.findIndex((invite) => invite.id === id);
+      if (index < 0) return null;
+      updated = change(invites[index]);
+      return invites.map((invite, i) => (i === index ? (updated as StoredInvite) : invite));
+    }).then(() => updated);
+  }
+
+  /** Ends one link. False when no working link has `id`. */
+  removeInvite(id: string, now: number): Promise<boolean> {
+    return this.writeInvites(now, (invites) => {
+      const kept = invites.filter((invite) => invite.id !== id);
+      return kept.length === invites.length ? null : kept;
+    }).then((written) => written !== null);
+  }
+
+  /**
+   * Makes `email` a member and ends the working link whose secret is `token`,
+   * in one transaction, and answers the list under its new revision, as a
+   * save does. Null, changing nothing, when no working link has that secret,
+   * the email is not one, or the team is full. A second sign-in through the
+   * same link finds it gone.
+   */
+  redeemInvite(token: string, email: string, now: number): Promise<VisitorAllowList | null> {
+    const normalized = normalizeVisitorEmail(email);
+    if (!normalized) return Promise.resolve(null);
+    return this.serialize(async () =>
+      this.db.transaction((tx) => {
+        const stored = settingValue(tx, DASHBOARD_ACCESS_SETTING_KEY);
+        const invites = readInvites(stored, now);
+        const used = invites.find((invite) => tokenMatches(invite, token));
+        if (!used) return null;
+        const emails = [...memberEmailsWithinTx(memberContextWithinTx(tx)), normalized];
+        if (checkDashboardAccessLimits(emails)) return null;
+        putSetting(tx, DASHBOARD_ACCESS_SETTING_KEY, {
+          ...asRecord(stored),
+          invites: invites.filter((invite) => invite !== used),
+        });
+        return this.saveWithinTx(tx, { cloudEmailAccess: emails });
+      }),
+    );
+  }
+
+  // Writes the working links `change` returns, dropping the expired ones. A
+  // null from `change` writes nothing and is answered as is.
+  private writeInvites(
+    now: number,
+    change: (invites: StoredInvite[]) => StoredInvite[] | null,
+  ): Promise<StoredInvite[] | null> {
+    return this.serialize(async () =>
+      this.db.transaction((tx) => {
+        const stored = settingValue(tx, DASHBOARD_ACCESS_SETTING_KEY);
+        const next = change(readInvites(stored, now));
+        if (next === null) return null;
+        putSetting(tx, DASHBOARD_ACCESS_SETTING_KEY, { ...asRecord(stored), invites: next });
+        return next;
+      }),
+    );
   }
 
   private serialize<T>(write: () => Promise<T>): Promise<T> {

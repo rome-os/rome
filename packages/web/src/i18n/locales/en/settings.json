@@ -78,7 +78,7 @@
     "warningTitle": "This code is yours alone",
     "warningBody": "Send it only from your own account, and share it with nobody. Whoever sends it gets your access to Rome.",
     "errorTitle": "Could not get a code",
-    "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian to invite your email."
+    "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian for an invite link."
   },
   "connections": {
     "loading": "Loading connections",
@@ -711,19 +711,41 @@
     "members": {
       "title": "People",
       "description": "People here can use this Rome as you do.",
-      "peopleCount_one": "{{count}} person",
-      "peopleCount_other": "{{count}} people",
-      "inputLabel": "Email of their Rome account",
       "placeholder": "name@example.com",
-      "add": "Add",
-      "empty": "Only you can use this Rome until you add someone.",
-      "remove": "Remove {{email}}",
-      "invalidEmails": "Invalid email address: {{emails}}",
-      "savedFlash": "Team saved",
+      "empty": "Only you can use this Rome until you invite someone.",
+      "joined": "Joined",
+      "notSignedIn": "Not signed in yet",
+      "actions": "Actions for {{name}}",
+      "removeAction": "Remove",
       "saveFailedFallback": "Failed to save the team.",
-      "loadFailed": "Failed to load the team",
-      "tooMany": "Up to {{limit}} emails allowed",
-      "emailTooLong": "Email longer than {{limit}} characters"
+      "loadFailed": "Failed to load the team"
+    },
+    "invite": {
+      "open": "Invite",
+      "title": "Invite someone",
+      "emailLabel": "Email",
+      "invalidEmail": "Enter a valid email address.",
+      "send": "Send invite",
+      "sending": "Sending…",
+      "sentTo": "Invite sent to {{email}}",
+      "emailFailed": "The email couldn't be sent. Send this link yourself.",
+      "emailUnavailable": "This Rome can't send email. Send this link yourself.",
+      "linkLabel": "Invite link",
+      "copy": "Copy",
+      "copiedShort": "Copied",
+      "done": "Done",
+      "tooMany": "Up to 20 invite links can wait at once. Revoke one first.",
+      "failed": "Couldn't create the invite. Please try again.",
+      "rowLink": "Invite link",
+      "rowSentTo": "Sent to {{email}}",
+      "expires": "Expires {{when}}",
+      "actions": "Invite link actions",
+      "copyAction": "Copy link",
+      "resendAction": "Resend email",
+      "revokeAction": "Revoke",
+      "copied": "Link copied",
+      "revoked": "Invite link revoked",
+      "cooldown": "Wait a minute before sending this invite again."
     }
   },
   "aiTools": {
