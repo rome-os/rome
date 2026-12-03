@@ -176,7 +176,7 @@ export function ListB({ members, chosen, choose, remove, saving }: ListProps) {
     <div className="grid grid-cols-[13rem_1fr]">
       <ul
         aria-label={t("memberAccounts.title")}
-        className="flex flex-col gap-0.5 border-r border-border bg-surface-muted/40 p-1.5"
+        className="flex flex-col gap-0.5 border-r border-border p-1.5"
       >
         {members.map((each) => {
           const selected = each.personId === member?.personId;
