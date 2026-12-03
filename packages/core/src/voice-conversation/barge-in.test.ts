@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { isEcho, isLateEcho } from "./barge-in.js";
+import { isEcho, isLateEcho, sameWords } from "./barge-in.js";
 
 describe("late echo", () => {
   it("is Rome's last sentence, or its last few, whole", () => {
@@ -65,5 +65,13 @@ describe("echo with particles", () => {
   it("is several of Rome's sentences whole with a particle after them, or with a symbol", () => {
     expect(isEcho("好的我查一下啊", ["好的。", "我查一下。"])).toBe(true);
     expect(isEcho("我查一下啊～", ["我查一下。"])).toBe(true);
+  });
+});
+
+describe("same words", () => {
+  it("are the same whatever their case, spaces and punctuation", () => {
+    expect(sameWords("嗯", "嗯，")).toBe(true);
+    expect(sameWords("OK", " ok. ")).toBe(true);
+    expect(sameWords("嗯", "嗯对")).toBe(false);
   });
 });

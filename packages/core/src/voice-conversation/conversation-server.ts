@@ -203,8 +203,10 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     end: () => close({ type: "ended" }),
     ...(deps.judges
       ? {
-          judge: (heard: string, saying: readonly string[]) =>
-            judge ? judge.judge(heard, saying) : Promise.reject(new Error("No judge yet")),
+          judge: (heard: string, saying: readonly string[], finished: boolean) =>
+            judge
+              ? judge.judge(heard, saying, finished)
+              : Promise.reject(new Error("No judge yet")),
         }
       : {}),
   });

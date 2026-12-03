@@ -55,12 +55,12 @@ function scriptedTurn() {
 
 /** A judge of words said over the reply, whose verdicts the test gives. */
 function standInJudge() {
-  const asked: { heard: string; saying: readonly string[] }[] = [];
+  const asked: { heard: string; saying: readonly string[]; finished: boolean }[] = [];
   const answers: { resolve: (is: OverSpeech) => void; reject: (err: Error) => void }[] = [];
   return {
     asked,
-    judge: (heard: string, saying: readonly string[]) => {
-      asked.push({ heard, saying });
+    judge: (heard: string, saying: readonly string[], finished: boolean) => {
+      asked.push({ heard, saying, finished });
       return new Promise<OverSpeech>((resolve, reject) => answers.push({ resolve, reject }));
     },
     /** Gives the verdict on question `index`. */
@@ -74,7 +74,9 @@ function standInJudge() {
 }
 
 function setup(
-  options: { judge?: (heard: string, saying: readonly string[]) => Promise<OverSpeech> } = {},
+  options: {
+    judge?: (heard: string, saying: readonly string[], finished: boolean) => Promise<OverSpeech>;
+  } = {},
 ) {
   let at = 0;
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
@@ -968,37 +970,72 @@ describe("words said over the reply, with a judge", () => {
     expect(t.states().at(-1)).toBe("speaking");
   }
 
-  it("goes on speaking when the guardian only listens along, and sends the words once the reply ends", async () => {
+  it("goes on speaking when the guardian only listens along, and sends the words with their next turn", async () => {
     const j = standInJudge();
     const t = setup({ judge: j.judge });
     await speaking(t);
 
     t.conversation.heard("", "嗯");
     // The model is asked about the words, with what Rome is saying.
-    expect(j.asked).toEqual([{ heard: "嗯", saying: ["从前有座山。"] }]);
+    expect(j.asked).toEqual([{ heard: "嗯", saying: ["从前有座山。"], finished: false }]);
     j.answer(0, "backchannel");
     await settled();
+    // The same words with punctuation are not asked about again.
     t.conversation.heard("嗯，", "");
-    // New words are asked about again.
-    expect(j.asked.map((a) => a.heard)).toEqual(["嗯", "嗯，"]);
-    j.answer(1, "backchannel");
-    await settled();
     t.conversation.endpoint();
+    expect(j.asked).toHaveLength(1);
     await settled();
     expect(t.stops()).toBe(0);
     expect(t.messages.filter((m) => m.type === "clear")).toEqual([]);
     expect(t.sent).toEqual(["讲个故事"]);
     expect(t.states().at(-1)).toBe("speaking");
 
-    // The rest of the reply is still said and played.
+    // The rest of the reply is still said and played, and the words wait.
     t.turns[0]?.end();
     await settled();
     t.speak(1, 1000);
-    t.clock.advance(3000);
+    t.clock.advance(5000);
     expect(t.sent).toEqual(["讲个故事"]);
+    // They go to the chat with the guardian's next turn.
+    t.conversation.heard("那庙里有谁", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["讲个故事", "嗯， 那庙里有谁"]);
+  });
+
+  it("asks again, told the turn has ended, when the words so far were too few to tell", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("", "OK");
+    j.answer(0, "unsure");
+    await settled();
+    t.conversation.heard("OK", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(j.asked.map((a) => [a.heard, a.finished])).toEqual([
+      ["OK", false],
+      ["OK", true],
+    ]);
+    j.answer(1, "backchannel");
+    await settled();
+    expect(t.stops()).toBe(0);
+    expect(t.sent).toEqual(["讲个故事"]);
+  });
+
+  it("bounds how long Rome talks over the guardian, however many questions their words take", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("", "那个");
     t.clock.advance(1000);
-    // Then the words go to the chat, for the agent to answer as it sees fit.
-    expect(t.sent).toEqual(["讲个故事", "嗯，"]);
+    j.answer(0, "unsure");
+    await settled();
+    t.conversation.heard("", "那个我想");
+    expect(j.asked).toHaveLength(2);
+    // The wait runs from the first question, not from each.
+    t.clock.advance(OVER_SPEECH_WAIT_MS - 1000);
+    expect(t.stops()).toBe(1);
   });
 
   it("stops at once for a short word the model takes as the turn", async () => {

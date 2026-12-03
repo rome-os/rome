@@ -19,7 +19,7 @@ import type { StreamAgentEvent } from "@rome-os/app-runtime";
 import { isWorkingTool, WORKING_GRACE_MS } from "../concierge/message-status.js";
 import { createLogger } from "../logger.js";
 import type { SpeakerListener, SpeakerSession } from "../voice-output/speaker.js";
-import { enoughWords, isEcho, isLateEcho } from "./barge-in.js";
+import { enoughWords, isEcho, isLateEcho, sameWords } from "./barge-in.js";
 import { isGoodbye } from "./goodbye.js";
 import type { OverSpeech } from "./over-speech.js";
 import { createSentenceSplitter, type SentenceSplitter } from "./sentences.js";
@@ -70,7 +70,8 @@ const FAILED = {
   en: "Something went wrong. The details are in the chat.",
 };
 /**
- * How long the judge of words said over a reply may take. Past it, the word
+ * How long Rome talks over the guardian while the judge of their words has no
+ * verdict, or waits for the verdict on a turn they ended. Past it, the word
  * count decides, as without a judge, so speaking over Rome still stops it.
  */
 export const OVER_SPEECH_WAIT_MS = 1_500;
@@ -122,10 +123,11 @@ export interface ConversationDeps {
   end(): void;
   /**
    * What words said while Rome speaks mean: listening along, or taking the
-   * turn. `saying` is what Rome says, its latest sentences last. Without one,
-   * three Chinese characters or two English words stop Rome.
+   * turn. `saying` is what Rome says, its latest sentences last. `finished`:
+   * the guardian ended the turn, so the verdict is never `unsure`. Without
+   * one, three Chinese characters or two English words stop Rome.
    */
-  judge?: (heard: string, saying: readonly string[]) => Promise<OverSpeech>;
+  judge?: (heard: string, saying: readonly string[], finished: boolean) => Promise<OverSpeech>;
   /** Runs `fn` after `ms`, and returns the cancel. */
   schedule?: (ms: number, fn: () => void) => () => void;
   now?: () => number;
@@ -212,7 +214,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let unjudged = false;
   // Counts the guardian's turns, so a verdict on an earlier one is let go.
   let turnNo = 0;
-  // What the guardian said listening along, sent once the reply has ended.
+  // Ends Rome's wait for a verdict on the words said over it: once it runs
+  // out, the word count decides. Only listening along ends it, so the wait is
+  // bounded however many questions the words take.
+  let stopTurnWait: (() => void) | null = null;
+  // What the guardian said listening along, sent with their next turn.
   const held: string[] = [];
   // A turn ended over the reply, while its verdict is awaited.
   let deciding: { text: string; cancel: () => void } | null = null;
@@ -298,10 +304,6 @@ export function createConversation(deps: ConversationDeps): Conversation {
       stopTone();
       stopTone = null;
     }
-    // Words said listening along go to the chat once the reply has ended,
-    // unless the guardian is saying more, which they then go with.
-    const answered = reply === null || (reply.ended && queue.length === 0);
-    if (held.length > 0 && answered && !playing && !begun && !deciding && !leaving) take();
   };
 
   const play = (pcm: Uint8Array) => {
@@ -492,7 +494,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // that has played, or at the latest after `FAREWELL_LIMIT_MS`.
   const sayGoodbye = (text: string) => {
     log.info("guardian said goodbye");
-    // Words held for the end of the reply, or awaiting a verdict, go to no one.
+    // Words held for the next turn, or awaiting a verdict, go to no one.
     held.length = 0;
     deciding?.cancel();
     deciding = null;
@@ -539,9 +541,15 @@ export function createConversation(deps: ConversationDeps): Conversation {
     drop();
   };
 
+  const endTurnWait = () => {
+    stopTurnWait?.();
+    stopTurnWait = null;
+  };
+
   // The judge failed or was slow on this turn: the word count decides, as without a judge.
   const unjudge = () => {
     unjudged = true;
+    endTurnWait();
     const words = `${settled}${pending}`;
     if (state === "speaking" && enoughWords(words) && !isEcho(words, backOf())) interrupt();
   };
@@ -550,33 +558,34 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // the latest words are asked once its verdict comes.
   const ask = (words: string) => {
     const judge = deps.judge;
-    if (!judge || asking || verdict?.words === words) return;
+    if (!judge || asking || (verdict && sameWords(verdict.words, words))) return;
     const no = turnNo;
     const startedAt = now();
-    const answer = judge(words, saying());
+    const answer = judge(words, saying(), false);
     asking = { words, answer };
-    const stopWait = schedule(OVER_SPEECH_WAIT_MS, () => {
-      if (no !== turnNo || asking?.answer !== answer) return;
+    stopTurnWait ??= schedule(OVER_SPEECH_WAIT_MS, () => {
+      stopTurnWait = null;
+      if (no !== turnNo || closed || leaving) return;
       log.warn("over-speech judge slow");
       unjudge();
     });
     answer.then(
       (is) => {
-        stopWait();
         if (no !== turnNo || closed || leaving) return;
         asking = null;
         verdict = { words, is };
         log.info("over-speech judged", { verdict: is, ms: now() - startedAt });
         if (unjudged) return;
         if (is === "interrupt") {
+          endTurnWait();
           if (replying()) interrupt();
           return;
         }
+        if (is === "backchannel") endTurnWait();
         const latest = `${settled}${pending}`;
-        if (latest !== words && replying()) ask(latest);
+        if (!sameWords(latest, words) && replying()) ask(latest);
       },
       (err: unknown) => {
-        stopWait();
         if (no !== turnNo || closed) return;
         asking = null;
         log.warn("over-speech judge failed", {
@@ -588,8 +597,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
   };
 
   // A turn ended over the reply: Rome goes on while the verdict comes, and
-  // holds the words when the guardian only listens along. With no verdict in
-  // time, the turn stops the reply, as without a judge.
+  // holds the words for the guardian's next turn when they only listen along.
+  // With no verdict in time, the turn stops the reply, as without a judge.
   const decide = (text: string, answer: Promise<OverSpeech>) => {
     // An earlier turn still awaiting its verdict goes with this one.
     if (deciding) {
@@ -633,7 +642,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     });
   };
 
-  // Sends the guardian's words as a turn, after any held while the reply went
+  // Sends the guardian's words as a turn, after any held while a reply went
   // on or awaiting a verdict, and stops what Rome still says.
   function take(said?: string) {
     const earlier = deciding;
@@ -744,6 +753,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       verdict = null;
       asking = null;
       unjudged = false;
+      endTurnWait();
       turnNo++;
       // A goodbye ends the conversation, and goes to no one. Said back to
       // Rome's own farewell, or that farewell heard coming back, however long,
@@ -766,21 +776,24 @@ export function createConversation(deps: ConversationDeps): Conversation {
         (late ? isLateEcho(text, late, after) : isEcho(text, echoAt(begunAt)));
       if (!text || romes) {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
-        // Words held for the end of a reply that was stopped go now.
-        update();
         return;
       }
       // Said over the reply, while it goes on: Rome goes on if the guardian only listens along.
-      if (!deps.judge || !overReply || !replying()) {
+      const judge = deps.judge;
+      if (!judge || !overReply || !replying()) {
         take(text);
         return;
       }
+      // A verdict on the same words is kept, but not an `unsure` one: the
+      // turn has ended, so the judge is asked again, told so.
+      const finished = (is: OverSpeech) =>
+        is === "unsure" ? judge(text, saying(), true) : Promise.resolve(is);
       const answer =
-        known && known.words.trim() === text
-          ? Promise.resolve(known.is)
-          : out && out.words.trim() === text
-            ? out.answer
-            : deps.judge(text, saying());
+        known && sameWords(known.words, text)
+          ? finished(known.is)
+          : out && sameWords(out.words, text)
+            ? out.answer.then(finished)
+            : judge(text, saying(), true);
       decide(text, answer);
     },
 

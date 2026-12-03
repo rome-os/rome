@@ -19,6 +19,9 @@ export function enoughWords(heard: string): boolean {
 
 const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
+/** Whether `a` and `b` are the same words, whatever their case, spaces and punctuation. */
+export const sameWords = (a: string, b: string) => normalize(a) === normalize(b);
+
 // Particles recognition adds after Rome's words coming back, as in
 // "我查一下啊": they are not words Rome said, nor words of the guardian's.
 const PARTICLES = /[啊嗯呀吧呢哦噢哈嘛呃哎唉欸诶]+$/u;
