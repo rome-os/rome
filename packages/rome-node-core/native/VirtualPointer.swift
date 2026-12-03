@@ -261,6 +261,8 @@ final class VirtualPointer: PointerOverlayControlling {
             }
             click = updatePulse(animation.click, panel: click)
             scroll = updatePulse(animation.scroll, panel: scroll)
+            // Input raises the target above these same-level panels, so restack every frame while it can.
+            if animation.click != nil || animation.scroll != nil || animation.pressed != nil { reorder() }
             return animation.needsHighFrequency(at: now, reduceMotion: reduceMotion)
         }
 

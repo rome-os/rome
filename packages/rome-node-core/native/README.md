@@ -570,7 +570,9 @@ late. If the overlay stalls, the action still dispatches on time. The final
 checks usually take a few milliseconds, which keeps dispatch within the 100 ms
 target, but slow Accessibility or window-server calls can take longer. For a
 drag, the cursor approaches the starting point before mouse-down. Successful
-clicks and scrolls show their cues after dispatch.
+clicks and scrolls show their cues after dispatch. The overlay stays just above
+the target window. Input can raise the target above it, so the overlay
+restacks every frame while a cue or drag press plays.
 
 The helper estimates where the cursor is from the glides it requested. The
 glide lasts 120–400 ms depending on that distance. The first action on a
