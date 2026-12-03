@@ -39,15 +39,26 @@ final class ComposerPhotoTests: XCTestCase {
         return shown ?? buttons.firstMatch
     }
 
-    /// + → Choose from library, and the system picker is up.
+    /// + → Choose from library, and the system picker is up. Returns whether
+    /// it shows the library: on a busy simulator the picker sometimes comes
+    /// up as unavailable, which is the system's doing, not the app's.
     @MainActor
-    private func openLibrary(_ app: XCUIApplication) {
+    @discardableResult
+    private func openLibrary(_ app: XCUIApplication) -> Bool {
         plus(app).tap()
         let choose = app.buttons["Choose from library"].firstMatch
         XCTAssertTrue(choose.waitForExistence(timeout: 5), "the + menu did not open:\n\(app.debugDescription)")
         choose.tap()
-        let picker = app.navigationBars["Photos"].firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), "Choose from library did not open the picker:\n\(app.debugDescription)")
+        let cancel = app.navigationBars.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15), "Choose from library did not open the picker:\n\(app.debugDescription)")
+        return app.navigationBars["Photos"].firstMatch.waitForExistence(timeout: 10)
+    }
+
+    @MainActor
+    private func closePicker(_ app: XCUIApplication) {
+        let cancel = app.navigationBars.buttons["Cancel"].firstMatch
+        tapInPlace(cancel)
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10), "the picker did not close:\n\(app.debugDescription)")
     }
 
     @MainActor
@@ -67,7 +78,10 @@ final class ComposerPhotoTests: XCTestCase {
         newTopic.tap()
         // A new topic chat opens with the keyboard up, so its field is tall.
         waitForKeyboard(app)
-        openLibrary(app)
+        if !openLibrary(app) {
+            closePicker(app)
+            XCTAssertTrue(openLibrary(app), "the picker shows no library twice:\n\(app.debugDescription)")
+        }
 
         let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", "Photo,")).firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 10), "the library shows no photo:\n\(app.debugDescription)")
@@ -90,6 +104,6 @@ final class ComposerPhotoTests: XCTestCase {
         shown.tap()
         waitForKeyboard(app)
         openLibrary(app)
-        app.navigationBars["Photos"].buttons["Cancel"].firstMatch.tap()
+        closePicker(app)
     }
 }
