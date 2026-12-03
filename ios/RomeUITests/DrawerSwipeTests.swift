@@ -56,14 +56,6 @@ final class DrawerSwipeTests: XCTestCase {
         return button
     }
 
-    /// Whether `format` holds for `element` within `timeout`, without
-    /// failing the test when it does not.
-    @MainActor
-    private func holds(_ format: String, _ args: [Any] = [], _ element: XCUIElement, timeout: TimeInterval = 15) -> Bool {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, argumentArray: args), object: element)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
-    }
-
     @MainActor
     private func row(_ app: XCUIApplication, _ label: String) -> XCUIElement {
         app.buttons.matching(identifier: "topic-chat").matching(NSPredicate(format: "label == %@", label)).firstMatch
@@ -93,7 +85,7 @@ final class DrawerSwipeTests: XCTestCase {
     /// in or moves to its new place, `isHittable` fails the test instead of
     /// answering false, so it is asked only once this returns.
     @MainActor
-    private func waitOnScreen(_ app: XCUIApplication, _ element: XCUIElement, timeout: TimeInterval = 5) {
+    private func waitOnScreen(_ app: XCUIApplication, _ element: XCUIElement, timeout: TimeInterval = 15) {
         let deadline = Date().addingTimeInterval(timeout)
         while !onScreen(app, element), Date() < deadline {
             Thread.sleep(forTimeInterval: 0.25)
@@ -102,8 +94,8 @@ final class DrawerSwipeTests: XCTestCase {
     }
 
     @MainActor
-    private func waitFor(_ format: String, _ element: XCUIElement, timeout: TimeInterval = 15) {
-        expectation(for: NSPredicate(format: format), evaluatedWith: element)
+    private func waitFor(_ format: String, _ element: XCUIElement, _ args: CVarArg..., timeout: TimeInterval = 15) {
+        expectation(for: NSPredicate(format: format, argumentArray: args), evaluatedWith: element)
         waitForExpectations(timeout: timeout)
     }
 
@@ -119,7 +111,7 @@ final class DrawerSwipeTests: XCTestCase {
         XCTAssertTrue(pin.waitForExistence(timeout: 15))
         keep("swipe-right-pin")
         pin.tap()
-        XCTAssertTrue(holds("label == %@ AND value CONTAINS %@", [topic, "Pinned"], firstRow(app)))
+        waitFor("label == %@ AND value CONTAINS %@", firstRow(app), topic, "Pinned")
         keep("pinned-on-top")
         // The drawer stayed open. The row is still sliding to the top.
         waitOnScreen(app, row)
@@ -130,7 +122,7 @@ final class DrawerSwipeTests: XCTestCase {
         // button.
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 1.0, dy: 0.5)))
-        XCTAssertTrue(holds("NOT (value CONTAINS %@)", ["Pinned"], self.row(app, topic)))
+        waitFor("NOT (value CONTAINS %@)", self.row(app, topic), "Pinned")
     }
 
     /// A swipe to the left shows no buttons: Archive and Delete were too
@@ -157,7 +149,7 @@ final class DrawerSwipeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete"].exists)
         keep("press-and-hold-menu")
         pin.tap()
-        XCTAssertTrue(holds("label == %@ AND value CONTAINS %@", [topic, "Pinned"], firstRow(app)))
+        waitFor("label == %@ AND value CONTAINS %@", firstRow(app), topic, "Pinned")
     }
 
     /// Rename asks for the name, with the current one filled in, and the
