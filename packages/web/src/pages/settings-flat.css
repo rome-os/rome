@@ -6,7 +6,6 @@
    a card's hairline alone marks it. */
 [data-settings-flat] {
   --surface: var(--app-canvas);
-  --color-surface: var(--app-canvas);
   background-color: var(--app-canvas);
 }
 
@@ -30,4 +29,9 @@
 [data-settings-flat] [data-slot="form-rows"] > :not(:has(~ :not([hidden]))),
 [data-settings-flat] [data-settings-rows] > :not(:has(~ :not([hidden]))) {
   border-bottom-width: 0;
+}
+/* A switch's hit area reaches past its end. With no side inset, that would run
+   past the row's right edge, so it stops at the switch's own end. */
+[data-settings-flat] [data-slot="form-row"] [data-slot="switch"]::after {
+  inset-inline-end: 0;
 }
