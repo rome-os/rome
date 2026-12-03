@@ -559,11 +559,14 @@ export function createConversation(deps: ConversationDeps): Conversation {
   };
 
   // The judge failed or was slow on this turn: the word count decides, as without a judge.
+  // Words too few for the word count to stop Rome are left to the verdict
+  // asked when the turn ends, so a late end does not cut a lone "嗯".
   const unjudge = () => {
-    unjudged = true;
     endTurnWait();
     const words = `${settled}${pending}`;
-    if (state === "speaking" && enoughWords(words) && !isEcho(words, backOf())) interrupt();
+    if (!enoughWords(words)) return;
+    unjudged = true;
+    if (state === "speaking" && !isEcho(words, backOf())) interrupt();
   };
 
   // Asks the judge about the turn's words so far. With a question already out,
@@ -590,6 +593,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
         if (unjudged) return;
         if (is === "interrupt") {
           endTurnWait();
+          // The words may have become Rome's own since they were asked about.
+          if (isEcho(`${settled}${pending}`, backOf())) return;
           if (audible() || (reply !== null && !reply.ended)) interrupt();
           return;
         }
@@ -620,7 +625,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
       stopWait();
       deciding = null;
       if (closed || leaving) return;
-      if (is !== "backchannel") {
+      // With the reply already stopped, nothing goes on: the words go now.
+      if (is !== "backchannel" || reply === null) {
         take(text);
         return;
       }
