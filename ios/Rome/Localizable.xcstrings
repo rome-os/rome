@@ -8713,16 +8713,6 @@
         }
       }
     },
-    "Sent to your Rome and your AI model, whose terms apply · Never sold or used for ads · Delete anytime · [Privacy Policy](https://romeos.cc/privacy)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发送到你的 Rome 和你的 AI 模型，适用其条款 · 绝不出售，也不用于广告 · 随时可删除 · [隐私政策](https://romeos.cc/privacy)"
-          }
-        }
-      }
-    },
     "Daily health summary" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8899,6 +8889,236 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你选了 %@"
+          }
+        }
+      }
+    },
+    "Sent to your Rome and the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply · Never sold or used for ads · Delete anytime · [Privacy Policy](https://romeos.cc/privacy)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到你的 Rome 和它使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT），适用其条款 · 绝不出售，也不用于广告 · 随时可删除 · [隐私政策](https://romeos.cc/privacy)"
+          }
+        }
+      }
+    },
+    "Anthropic (Claude)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anthropic（Claude）"
+          }
+        }
+      }
+    },
+    "OpenAI (ChatGPT)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenAI（ChatGPT）"
+          }
+        }
+      }
+    },
+    "%@ or %@, whichever your Rome uses" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 或 %@（以你的 Rome 实际使用的为准）"
+          }
+        }
+      }
+    },
+    "%@ and %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 和 %@"
+          }
+        }
+      }
+    },
+    "Sent to %@ to write your Agent's replies." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送给 %@，用来生成你的 Agent 的回复。"
+          }
+        }
+      }
+    },
+    "Sent through Rome Cloud to its speech provider to turn it into text and speak replies. The text then goes to %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "经 Rome Cloud 发送给它的语音服务商，用来转成文字和朗读回复。转出的文字再发送给 %@。"
+          }
+        }
+      }
+    },
+    "Sent through Rome Cloud to %@ to turn it into text and speak replies. The text then goes to %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "经 Rome Cloud 发送给 %@，用来转成文字和朗读回复。转出的文字再发送给 %@。"
+          }
+        }
+      }
+    },
+    "Only what you allow. Sent to %@ when your Agent needs it to answer you." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只发送你允许的数据。你的 Agent 需要用它来回答你时，会发送给 %@。"
+          }
+        }
+      }
+    },
+    "What Rome sends, and to whom" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 发送什么、发给谁"
+          }
+        }
+      }
+    },
+    "Messages and photos" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消息和照片"
+          }
+        }
+      }
+    },
+    "Your voice" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的语音"
+          }
+        }
+      }
+    },
+    "Health, calendar and location" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "健康、日历和位置"
+          }
+        }
+      }
+    },
+    "Your Agent's replies come from an AI model run by another company. To answer you, Rome sends what you share to your Rome, and from there to the companies below." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Agent 的回复由其他公司运行的 AI 模型生成。为了回答你，Rome 会把你分享的内容发送到你的 Rome，再由它发送给下面这些公司。"
+          }
+        }
+      }
+    },
+    "Your Rome can use %@ or %@, as AI Tools shows. Their terms apply. Never sold or used for ads. [Privacy Policy](https://romeos.cc/privacy)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Rome 可以使用 %@ 或 %@，具体见 AI 工具。适用其条款。绝不出售，也不用于广告。[隐私政策](https://romeos.cc/privacy)"
+          }
+        }
+      }
+    },
+    "AI and your data" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 与你的数据"
+          }
+        }
+      }
+    },
+    "Agree and continue" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同意并继续"
+          }
+        }
+      }
+    },
+    "Report reply" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "举报回复"
+          }
+        }
+      }
+    },
+    "Reported. Thank you." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已举报，谢谢。"
+          }
+        }
+      }
+    },
+    "Reply: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回复：%@"
+          }
+        }
+      }
+    },
+    "What's wrong with it? (optional)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有什么问题？（选填）"
+          }
+        }
+      }
+    },
+    "The Rome team gets this reply and your note." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 团队会收到这条回复和你的说明。"
+          }
+        }
+      }
+    },
+    "Report" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "举报"
           }
         }
       }

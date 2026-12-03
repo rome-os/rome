@@ -28,7 +28,8 @@ extension EnvironmentValues {
 /// The guardian's bubble: coral, right-aligned, fully round. Photos sent with
 /// it sit above the text.
 /// The long-press menu of a message bubble: its time on top, then Reply
-/// where a message can be replied to, Copy, Select text and Share.
+/// where a message can be replied to, Copy, Select text and Share, and
+/// Report apart on the Agent's replies.
 struct BubbleMenu {
     /// When the message was written; nil leaves the title out.
     var date: Date? = nil
@@ -38,6 +39,8 @@ struct BubbleMenu {
     var onShare: (() -> Void)? = nil
     /// A message that did not go through: its reason and what to do come first.
     var problem: SendProblem? = nil
+    /// Reports the reply as objectionable; nil on the guardian's own messages.
+    var onReport: (() -> Void)? = nil
 }
 
 /// The menu's items, shared by both bubbles.
@@ -70,6 +73,11 @@ private struct BubbleMenuItems: View {
             }
         } header: {
             if let date = menu.date { Text(verbatim: RelativeTime.separator(date)) }
+        }
+        if let onReport = menu.onReport {
+            Section {
+                Button(action: onReport) { Label("Report", systemImage: "exclamationmark.bubble") }
+            }
         }
         }
     }

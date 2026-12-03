@@ -109,6 +109,16 @@ extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var today = Calendar.current.startOfDay(for: .now)
+    private let consent = AIConsent.shared
+
+    /// The demo data reaches no AI model, so it asks for no consent.
+    private static func isDemo(_ workspace: Workspace) -> Bool {
+        #if DEBUG
+        return workspace.backend is DemoBackend
+        #else
+        return false
+        #endif
+    }
 
     var body: some View {
         ZStack {
@@ -117,6 +127,17 @@ struct RootView: View {
             // never shows Chat through while it fades in.
             if model.update.blocking {
                 Color.clear
+            } else if model.phase == .ready, let workspace = model.workspace, consent.asks(instance: model.currentInstanceID, isDemo: Self.isDemo(workspace)) {
+                // Before Chat, once per instance: nothing is sent to the AI
+                // model until the guardian agrees.
+                AIConsentScreen(workspace: workspace) {
+                    if let instance = model.currentInstanceID { consent.give(for: instance) }
+                    #if DEBUG
+                    consent.debugAsk = false
+                    #endif
+                }
+                .id(ObjectIdentifier(workspace))
+                .transition(.opacity)
             } else if model.phase == .ready, let workspace = model.workspace {
                 MainShell(workspace: workspace)
                     .environment(\.assetLoader) { [backend = workspace.backend] path, width in try await backend.asset(path: path, width: width) }
@@ -148,6 +169,7 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.3), value: model.update.blocking)
         .animation(.easeInOut(duration: 0.35), value: model.phase == .ready)
+        .animation(.easeInOut(duration: 0.35), value: consent.instances)
         .tint(Palette.primary)
         .environment(\.today, today)
         // Also sent when the app comes back after the day turned.

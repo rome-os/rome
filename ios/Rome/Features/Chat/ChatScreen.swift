@@ -354,6 +354,14 @@ struct ConciergeRow: View, Equatable {
         return BubbleMenu(date: info.date, onReply: onReply, onShare: onShare)
     }
 
+    /// The Agent's reply also takes Report.
+    private func replyMenu(_ text: String) -> BubbleMenu {
+        var menu = self.menu
+        let actions = store.actions
+        if let id = row.messageId { menu.onReport = { actions.report(messageId: id, text: text) } }
+        return menu
+    }
+
     var body: some View {
         content.environment(\.rowTinted, tinted)
     }
@@ -370,7 +378,7 @@ struct ConciergeRow: View, Equatable {
                        mark: info.mark,
                        quote: info.quote, onQuote: quoteAction(), comments: info.comments)
         case .agentText(_, let text, _, let forwardedFrom, let position):
-            AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, onOpenChat: { openChat($0, $1) }, menu: menu,
+            AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, onOpenChat: { openChat($0, $1) }, menu: replyMenu(text),
                         quote: info.quote, onQuote: quoteAction())
         case .sourceLabel(_, let text):
             SourceLabelLine(text: text)

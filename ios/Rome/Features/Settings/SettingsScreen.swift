@@ -117,6 +117,7 @@ struct SettingsScreen: View {
     let onConnections: () -> Void
     var onAIModel: () -> Void = {}
     var onSharedLinks: () -> Void = {}
+    var onAIData: () -> Void = {}
     let onClose: () -> Void
 
     @Environment(AppModel.self) private var model
@@ -241,6 +242,15 @@ struct SettingsScreen: View {
                     // chats: no chat screen lists them.
                     Button(action: onSharedLinks) {
                         SettingsRow(systemImage: "link", title: "Shared links") {
+                            Image(systemName: "chevron.right")
+                                .romeFont(13, .semibold)
+                                .foregroundStyle(Palette.sub)
+                        }
+                    }
+                    .buttonStyle(RowPressStyle())
+                    // What goes to the AI companies, as the consent page said.
+                    Button(action: onAIData) {
+                        SettingsRow(systemImage: "hand.raised", title: "AI and your data") {
                             Image(systemName: "chevron.right")
                                 .romeFont(13, .semibold)
                                 .foregroundStyle(Palette.sub)

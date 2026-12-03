@@ -8,13 +8,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome sends your calendar events to your Rome and your AI model, whose terms apply, so your Agent can tell you what's on and when you're free, and adds or changes events when you ask it to."
+            "value" : "Rome sends your calendar events to your Rome and to the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply, so your Agent can tell you what's on and when you're free, and adds or changes events when you ask it to."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome 会把你的日历事件发送到你的 Rome 和你的 AI 模型（适用其条款），让你的 Agent 能告诉你有哪些安排、什么时候有空，并在你要求时添加或修改事件。"
+            "value" : "Rome 会把你的日历事件发送到你的 Rome 和它使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT，适用其条款），让你的 Agent 能告诉你有哪些安排、什么时候有空，并在你要求时添加或修改事件。"
           }
         }
       }
@@ -26,13 +26,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome uses the camera for photos you send in a chat."
+            "value" : "Rome uses the camera for photos you send in a chat. Photos you send go to your Rome and to the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT)."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome 用相机拍摄你在聊天中发送的照片。"
+            "value" : "Rome 用相机拍摄你在聊天中发送的照片。你发送的照片会传到你的 Rome 和它使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT）。"
           }
         }
       }
@@ -44,13 +44,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome sends the Health data you allow, such as your steps, sleep and heart rate, to your Rome and your AI model, whose terms apply, so your Agent can answer questions about your health."
+            "value" : "Rome sends the Health data you allow, such as your steps, sleep and heart rate, to your Rome and to the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply, so your Agent can answer questions about your health."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome 会把你允许的健康数据（例如步数、睡眠和心率）发送到你的 Rome 和你的 AI 模型（适用其条款），让你的 Agent 能回答与你健康有关的问题。"
+            "value" : "Rome 会把你允许的健康数据（例如步数、睡眠和心率）发送到你的 Rome 和它使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT，适用其条款），让你的 Agent 能回答与你健康有关的问题。"
           }
         }
       }
@@ -80,13 +80,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When your Agent needs it to answer you, Rome sends your current location to your Rome and your AI model, for that answer only."
+            "value" : "When your Agent needs it to answer you, Rome sends your current location to your Rome and to the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT), for that answer only."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当你的 Agent 需要用你的位置来回答你时，Rome 会把你当前的位置发送给你的 Rome 和你的 AI 模型，只用于这一次回答。"
+            "value" : "当你的 Agent 需要用你的位置来回答你时，Rome 会把你当前的位置发送给你的 Rome 和它使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT），只用于这一次回答。"
           }
         }
       }
