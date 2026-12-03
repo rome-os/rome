@@ -58,6 +58,8 @@ struct TaskChatScreen: View {
                 voiceKey: chatId,
                 voiceField: .taskChat,
                 onScreen: visibleChat == chatId && !store.share.isSelecting,
+                // None starts here; voice input waits while one talks elsewhere.
+                call: workspace.voiceConversation,
                 onSend: {
                     guard !attachments.isPreparing else { return }
                     if store.send(draft, images: attachments.images, fromComposer: true) {

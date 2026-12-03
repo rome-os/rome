@@ -46,22 +46,76 @@ struct VoiceConversationMuteButton: View {
     }
 }
 
-/// Ends the voice conversation: an ×, in Send's place.
+/// Ends the voice conversation: a filled ×, in Send's place; beside Mute,
+/// as Mute is drawn (`prominent` false), while Send holds that place.
 struct VoiceConversationEndButton: View {
+    var prominent = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .romeFont(16, .bold)
-                .foregroundStyle(.white)
+                .romeFont(prominent ? 16 : 17, prominent ? .bold : .medium)
+                .foregroundStyle(prominent ? Color.white : Palette.sub)
                 .frame(width: 36, height: 36)
-                .background(Palette.primary, in: Circle())
+                .background(prominent ? Palette.primary : Color.clear, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(PressScaleStyle(scale: 0.9))
         .accessibilityLabel("End the voice conversation")
         .accessibilityIdentifier("voice-conversation-end")
+    }
+}
+
+/// Below the header of another page while a voice conversation runs: it
+/// goes on there. A tap on the line returns to its chat; the × ends it, the
+/// only End outside that chat (another chat's field stays a plain one).
+struct VoiceConversationReturnBanner: View {
+    /// Read here, so a mute redraws the line, not the page under it.
+    let call: VoiceConversationController
+    let onReturn: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onReturn) {
+                HStack(spacing: 7) {
+                    Image(systemName: call.muted ? "mic.slash.fill" : "waveform")
+                        .romeFont(13, .semibold)
+                        .foregroundStyle(Palette.primary)
+                    Text("Voice conversation in progress")
+                        .romeFont(14, .medium)
+                        .foregroundStyle(Palette.fg)
+                        .lineLimit(1)
+                    Text("Back")
+                        .romeFont(13, .semibold)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(Palette.primary, in: Capsule())
+                }
+                .padding(.leading, 12)
+                .frame(minHeight: 34)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Back to the voice conversation")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("voice-conversation-return")
+            Button { call.end() } label: {
+                Image(systemName: "xmark")
+                    .romeFont(12, .bold)
+                    .foregroundStyle(Palette.sub)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.9))
+            .accessibilityLabel("End the voice conversation")
+            .accessibilityIdentifier("voice-conversation-return-end")
+        }
+        .padding(.trailing, 4)
+        .background(Palette.elevated.opacity(0.9), in: Capsule())
+        .background(.ultraThinMaterial, in: Capsule())
     }
 }
 

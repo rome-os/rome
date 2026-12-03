@@ -76,7 +76,7 @@ struct ChatScreen: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     CommentChips(store: store)
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty, voiceWords: store) {
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
                         if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply, comments: store.comments) {
