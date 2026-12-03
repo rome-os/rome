@@ -2,16 +2,10 @@ import { useMemo, useRef, type ReactNode } from "react";
 import { Badge } from "@rome-os/ui/badge";
 import { Card } from "@rome-os/ui/card";
 import { cn } from "@rome-os/ui/cn";
-import {
-  Section,
-  SectionActions,
-  SectionHeader,
-  SectionHeading,
-  SectionTitle,
-} from "@rome-os/ui/page";
+import { Section, SectionHeader, SectionHeading, SectionTitle } from "@rome-os/ui/page";
 import { DeviceMenu } from "./device-manage.js";
 import { platformOf } from "./format.js";
-import { messagesFor, plural, type NodeUiMessages } from "./messages.js";
+import { format, messagesFor, plural, type NodeUiMessages } from "./messages.js";
 import { DeviceIcon, NavLink, useNow } from "./parts.js";
 import { Sparkline } from "./sparkline.js";
 import { BUCKET_MS, BUCKETS, statsByPeer, windowStart, type DeviceStats } from "./stats.js";
@@ -35,7 +29,7 @@ export interface NodeDevicesProps {
   manage?: NodeDeviceManage;
   /** True while the host reads `devices`. */
   loading?: boolean;
-  /** The host's link action and setup content when there are no devices. */
+  /** The host's link action, under the cards, and setup content when there are no devices. */
   setup?: { action: ReactNode; empty: ReactNode };
 }
 
@@ -61,15 +55,30 @@ function ServiceProblem({ socket, m }: { socket: NodeSocket; m: NodeUiMessages }
   );
 }
 
-/** The device's name, platform, and connection. */
+/** "3 days ago", "5 minutes ago", in `locale`. A time ahead of now reads as now. */
+function ago(iso: string, locale: string | undefined): string {
+  const seconds = Math.min(0, Math.round((Date.parse(iso) - Date.now()) / 1_000));
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  if (seconds > -60) return rtf.format(seconds, "second");
+  if (seconds > -3_600) return rtf.format(Math.ceil(seconds / 60), "minute");
+  if (seconds > -86_400) return rtf.format(Math.ceil(seconds / 3_600), "hour");
+  return rtf.format(Math.ceil(seconds / 86_400), "day");
+}
+
+/**
+ * The device's name, platform, and when it was last active. The dot on its icon tells whether
+ * it is connected, so the words say so only to a screen reader.
+ */
 function Identity({
   device,
   self,
   m,
+  locale,
 }: {
   device: NodeDevice;
   self: NodeThisDevice | undefined;
   m: NodeUiMessages;
+  locale: string | undefined;
 }) {
   const platform = platformOf(device.platform).label;
   // The app that connects this computer knows its state before Rome Cloud does.
@@ -78,12 +87,14 @@ function Identity({
       ? "connected"
       : "not_connected"
     : device.status;
-  const statusText =
-    self?.state === "connecting" || self?.state === "disabled"
-      ? m.thisDevice[self.state]
-      : status
-        ? m.status[status]
-        : null;
+  // This computer's own states have no dot of their own, so they stay in words.
+  const selfText =
+    self?.state === "connecting" || self?.state === "disabled" ? m.thisDevice[self.state] : null;
+  // Tells apart devices with the same name. A connected one is active now, as its dot shows.
+  const lastActive =
+    status !== "connected" && !selfText && device.lastUsedAt
+      ? format(m.card.lastActive, { when: ago(device.lastUsedAt, locale) })
+      : null;
   return (
     <span className="flex min-w-0 flex-1 items-center gap-3">
       <DeviceIcon platform={device.platform} status={status} />
@@ -97,7 +108,8 @@ function Identity({
           )}
         </span>
         <span className="block truncate text-aux text-muted-foreground">
-          {[platform, statusText].filter(Boolean).join(" · ")}
+          {[platform, selfText, lastActive].filter(Boolean).join(" · ")}
+          {status && !selfText && <span className="sr-only"> {m.status[status]}</span>}
         </span>
         {device.audit?.state === "unavailable" && (
           <span
@@ -143,6 +155,7 @@ export function NodeDeviceCard({
       navigation={navigation}
       manage={manage}
       m={messagesFor(locale)}
+      locale={locale}
     />
   );
 }
@@ -153,6 +166,7 @@ function DeviceCard({
   navigation,
   manage,
   m,
+  locale,
   chart,
 }: {
   device: NodeDevice;
@@ -160,6 +174,7 @@ function DeviceCard({
   navigation: NodeNavigation | undefined;
   manage?: NodeDeviceManage;
   m: NodeUiMessages;
+  locale: string | undefined;
   chart?: ReactNode;
 }) {
   const menu = Boolean(manage || self);
@@ -168,8 +183,8 @@ function DeviceCard({
   const body = (
     <span className={cn("@container min-w-0 flex-1", menu && "pr-10")}>
       <span className="flex items-center gap-3">
-        <Identity device={device} self={self} m={m} />
-        {chart && <span className="hidden @2xs:contents">{chart}</span>}
+        <Identity device={device} self={self} m={m} locale={locale} />
+        {chart && <span className="hidden @sm:contents">{chart}</span>}
       </span>
     </span>
   );
@@ -302,7 +317,6 @@ export function NodeDevices({
           </SectionTitle>
           <ServiceProblem socket={socket} m={m} />
         </SectionHeading>
-        {!showSetup && setup && <SectionActions>{setup.action}</SectionActions>}
       </SectionHeader>
 
       {ready && !supported && (
@@ -321,6 +335,7 @@ export function NodeDevices({
                 navigation={navigation}
                 manage={manage}
                 m={m}
+                locale={locale}
                 chart={
                   settled ? supported && chartOf(statsOf(device), since, m, locale) : CHART_SLOT
                 }
@@ -329,6 +344,9 @@ export function NodeDevices({
           ))}
         </ul>
       )}
+
+      {/* Under the cards, so linking another device comes after the ones already linked. */}
+      {!showSetup && setup && <div>{setup.action}</div>}
     </Section>
   );
 }

@@ -628,9 +628,7 @@ export const ProjectSelector = forwardRef(function ProjectSelector(
                     </Button>
                   </div>
                   <label className="mt-2 flex cursor-pointer items-center justify-between gap-2 px-1 text-aux text-muted-foreground">
-                    <span>
-                      {t("project.connectOnCreate", "Connect to a source after creating")}
-                    </span>
+                    <span>{t("project.connectOnCreate")}</span>
                     <Switch checked={connectOnCreate} onCheckedChange={setConnectOnCreate} />
                   </label>
                 </div>

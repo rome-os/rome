@@ -32,25 +32,6 @@ struct NewTopicFolders {
     }
 }
 
-/// Whether an instance takes working folders: a version known to be at or
-/// above the release that brought them, whatever the app's minimums are
-/// (the app runs below the background minimum while it updates). The demo
-/// data always does.
-enum WorkingFolderSupport {
-    static func at(_ version: String?) -> Bool {
-        guard let version, UpdateGate.isVersion(version) else { return false }
-        return UpdateGate.isSupported(version, minimum: UpdateGate.workingFoldersInstanceVersion)
-    }
-
-    @MainActor
-    static func of(_ backend: RomeBackend) async -> Bool {
-        #if DEBUG
-        if backend is DemoBackend { return true }
-        #endif
-        return at(try? await backend.buildInfo().version)
-    }
-}
-
 extension [WorkingFolder] {
     /// The list with `folder` added once, at the end.
     func adding(_ folder: WorkingFolder) -> [WorkingFolder] {
@@ -80,38 +61,29 @@ enum WorkingFolderCopy {
 struct NewTopicFolderRow: View {
     let workspace: Workspace
     var disabled = false
-    @State private var supported = false
     @State private var picking = false
 
     var body: some View {
         let folders = workspace.newTopicFolders
-        // A stack, not a Group: a Group with nothing in it runs no `.task`,
-        // so the instance would never be asked.
-        VStack(alignment: .leading, spacing: 0) {
-            if supported {
-                LeadingFlow(spacing: 8) {
-                    ForEach(folders) { folder in
-                        WorkingFolderChip(folder: folder, disabled: disabled) {
-                            workspace.newTopicFolders = folders.filter { !$0.same(folder) }
-                        }
-                    }
-                    Button { picking = true } label: {
-                        Label(WorkingFolderCopy.add, systemImage: "plus")
-                            .labelStyle(.titleAndIcon)
-                            .romeFont(13, .medium)
-                            .foregroundStyle(Palette.sub)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 30)
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.sub.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressScaleStyle())
-                    .disabled(disabled)
+        LeadingFlow(spacing: 8) {
+            ForEach(folders) { folder in
+                WorkingFolderChip(folder: folder, disabled: disabled) {
+                    workspace.newTopicFolders = folders.filter { !$0.same(folder) }
                 }
-                .transition(.opacity)
             }
+            Button { picking = true } label: {
+                Label(WorkingFolderCopy.add, systemImage: "plus")
+                    .labelStyle(.titleAndIcon)
+                    .romeFont(13, .medium)
+                    .foregroundStyle(Palette.sub)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 30)
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.sub.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
+            .disabled(disabled)
         }
-        .task { supported = await WorkingFolderSupport.of(workspace.backend) }
         .sheet(isPresented: $picking) {
             WorkingFolderPicker(backend: workspace.backend) { picked in
                 workspace.newTopicFolders = workspace.newTopicFolders.adding(picked)
@@ -623,10 +595,6 @@ struct TopicSettingsSheet: View {
     }
 
     private func load() async {
-        guard await WorkingFolderSupport.of(workspace.backend) else {
-            useNameOnly()
-            return
-        }
         do {
             let settings = try await workspace.topicSettings(chatId)
             loaded = settings

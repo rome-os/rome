@@ -617,6 +617,7 @@
     "createTitle": "创建项目",
     "createPlaceholder": "新项目名称",
     "createButton": "创建",
+    "connectOnCreate": "创建后与 GitHub 仓库同步",
     "createAction": "创建项目",
     "searchPlaceholder": "搜索项目…",
     "listLabel": "项目列表",

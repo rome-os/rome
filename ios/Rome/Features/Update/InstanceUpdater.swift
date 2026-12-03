@@ -28,9 +28,6 @@ enum UpdateGate {
     /// minimums: the app runs below the background one while it updates.
     /// Share links (#1976).
     static let shareLinksInstanceVersion = "1.1.191"
-    /// Topic chat settings and working folders (#2931), and starting a
-    /// topic chat in them (#2935, 1.1.236).
-    static let workingFoldersInstanceVersion = "1.1.236"
 
     /// The two minimums an updater goes by; tests and snapshot runs pass others.
     struct Minimums: Equatable {

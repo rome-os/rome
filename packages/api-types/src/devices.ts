@@ -20,6 +20,11 @@ export const devicesStatusSchema = z.object({
       name: z.string(),
       platform: z.string().nullable(),
       status: z.enum(["connected", "not_connected", "unknown"]),
+      /**
+       * When the device last reached Rome Cloud with its sign-in. Null when it
+       * never has, absent from a device service that predates it.
+       */
+      lastUsedAt: z.iso.datetime().nullable().optional(),
       /** The device's own audit log. While unavailable, the device refuses remote actions. */
       audit: z
         .object({

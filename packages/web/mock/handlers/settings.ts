@@ -178,7 +178,7 @@ const dashboardAccess: DashboardAccessView = {
 };
 
 /** A link the mock makes: a fixed-length secret, as core's has. */
-function mockInvite(sentTo: string | null): TeamInvite {
+function mockInvite(sentTo: string | null, undeliveredTo: string | null = null): TeamInvite {
   const id = `invite-${Math.random().toString(36).slice(2, 10)}`;
   return {
     id,
@@ -186,6 +186,7 @@ function mockInvite(sentTo: string | null): TeamInvite {
     url: null,
     expiresAt: fromNow(7 * DAY),
     sentTo,
+    undeliveredTo,
   };
 }
 
@@ -383,14 +384,43 @@ export const pickerDevices: DeviceList["devices"] = [
   { id: "linux", name: "Development workstation", platform: "linux" },
   { id: "windows", name: "Windows PC", platform: "windows" },
   { id: "build", name: "Build server", platform: "linux" },
+  { id: "iphone-a", name: "iPhone 18", platform: "ios" },
+  { id: "iphone-b", name: "iPhone 18", platform: "ios" },
 ];
 
 /** `/api/devices`. Rename and remove change it until the mock reloads. */
 const statusDevices: DevicesStatus["devices"] = [
   { id: "mac", name: "MacBook Pro", platform: "macos", status: "connected" },
   { id: "linux", name: "Development workstation", platform: "linux", status: "connected" },
-  { id: "windows", name: "Windows PC", platform: "windows", status: "not_connected" },
-  { id: "build", name: "Build server", platform: "linux", status: "not_connected" },
+  {
+    id: "windows",
+    name: "Windows PC",
+    platform: "windows",
+    status: "not_connected",
+    lastUsedAt: fromNow(-2 * HOUR),
+  },
+  {
+    id: "build",
+    name: "Build server",
+    platform: "linux",
+    status: "not_connected",
+    lastUsedAt: fromNow(-12 * DAY),
+  },
+  // Two phones with one name, told apart by when each was last active.
+  {
+    id: "iphone-a",
+    name: "iPhone 18",
+    platform: "ios",
+    status: "not_connected",
+    lastUsedAt: fromNow(-25 * MINUTE),
+  },
+  {
+    id: "iphone-b",
+    name: "iPhone 18",
+    platform: "ios",
+    status: "not_connected",
+    lastUsedAt: fromNow(-3 * DAY),
+  },
 ];
 
 // The System app serves these; the mock keeps whatever the page last saved.
@@ -595,12 +625,12 @@ export const settingsHandlers = [
     return HttpResponse.json(dashboardAccess);
   }),
   // An email to an address on example.com is sent; any other address fails, so
-  // the mock shows both endings of the invite dialog.
+  // the mock shows both endings of an invite.
   http.post("/api/team/invites", async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as { email?: string };
     const email = body.email?.trim().toLowerCase() || null;
     const sent = email !== null && email.endsWith("@example.com");
-    const invite = mockInvite(sent ? email : null);
+    const invite = mockInvite(sent ? email : null, sent ? null : email);
     dashboardAccess.invites.push(invite);
     const result: TeamInviteResult = {
       invite,
@@ -611,7 +641,11 @@ export const settingsHandlers = [
   }),
   http.post("/api/team/invites/:id/resend", ({ params }) => {
     const invite = dashboardAccess.invites.find((entry) => entry.id === params.id);
-    if (!invite?.sentTo) return HttpResponse.json({ error: "not_found" }, { status: 404 });
+    const to = invite?.undeliveredTo ?? invite?.sentTo;
+    if (!invite || !to) return HttpResponse.json({ error: "not_found" }, { status: 404 });
+    // A retry gets through, so the mock shows the row turn back to sent.
+    invite.sentTo = to;
+    invite.undeliveredTo = null;
     return HttpResponse.json({ invite, url: null, email: "sent" } satisfies TeamInviteResult);
   }),
   http.delete("/api/team/members/:email", ({ params }) => {

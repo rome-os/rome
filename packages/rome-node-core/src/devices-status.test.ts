@@ -32,6 +32,25 @@ it("distinguishes replies, unavailable targets, and timeouts", async () => {
   expect(run).toHaveBeenCalledWith("online", "system.info", {}, 3000);
 });
 
+it("passes on when each device last reached Rome Cloud, from the list", async () => {
+  const reader = new DeviceStatusReader({
+    getStatus: () => "online",
+    list: async () => ({
+      items: [
+        { id: "a", last_used_at: "2026-12-01T10:00:00.000Z" },
+        { id: "b", last_used_at: null },
+        { id: "old" },
+      ],
+    }),
+    run: async (): Promise<ActionResponse> => ({ type: "response", ok: true, result: {} }),
+  });
+  expect((await reader.read()).devices.map((device) => device.lastUsedAt)).toEqual([
+    "2026-12-01T10:00:00.000Z",
+    null,
+    undefined,
+  ]);
+});
+
 it("passes on the audit status each device reports in system.info", async () => {
   const reader = new DeviceStatusReader({
     getStatus: () => "online",
