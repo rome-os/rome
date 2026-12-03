@@ -67,40 +67,34 @@ final class AccountCheckProtocol: URLProtocol, @unchecked Sendable {
         #expect(store.value(CloudCredential.self, for: "cloud.credential") != nil)
     }
 
-    @Test func aDeletedAccountSignsThePhoneOut() async {
-        let (cloud, store) = auth(401)
+    // `accountEnded`, not `accountPageClosed`: the sign-out it leads to
+    // wipes the app's shared defaults and files, which the suites running
+    // beside this one write to.
+    @Test func aDeletedAccountHasEnded() async {
+        let (cloud, _) = auth(401)
         let model = AppModel(cloud: cloud, images: StoredImageCache())
-        model.debugSetPhase(.ready)
-        await model.accountPageClosed(hadCredential: true)
-        #expect(model.phase == .signedOut)
-        #expect(store.items.isEmpty)
+        #expect(await model.accountEnded(hadCredential: true))
     }
 
-    @Test func anAccountStillThereStaysSignedIn() async {
+    @Test func anAccountStillThereHasNotEnded() async {
         let (cloud, store) = auth(200)
         let model = AppModel(cloud: cloud, images: StoredImageCache())
-        model.debugSetPhase(.ready)
-        await model.accountPageClosed(hadCredential: true)
-        #expect(model.phase == .ready)
+        #expect(await !model.accountEnded(hadCredential: true))
         #expect(store.value(CloudCredential.self, for: "cloud.credential") != nil)
     }
 
     /// Demo data and a local Rome have no Cloud account to check.
-    @Test func withoutACredentialNothingChanges() async {
+    @Test func withoutACredentialNothingHasEnded() async {
         let (cloud, _) = auth(401, credential: false)
         let model = AppModel(cloud: cloud, images: StoredImageCache())
-        model.debugSetPhase(.ready)
-        await model.accountPageClosed(hadCredential: false)
-        #expect(model.phase == .ready)
+        #expect(await !model.accountEnded(hadCredential: false))
     }
 
     /// Another call's 401 took the credential while the page was open: the
-    /// account is over all the same, and its data goes.
-    @Test func aCredentialRefusedMeanwhileSignsOut() async {
+    /// account is over all the same.
+    @Test func aCredentialRefusedMeanwhileHasEnded() async {
         let (cloud, _) = auth(200, credential: false)
         let model = AppModel(cloud: cloud, images: StoredImageCache())
-        model.debugSetPhase(.ready)
-        await model.accountPageClosed(hadCredential: true)
-        #expect(model.phase == .signedOut)
+        #expect(await model.accountEnded(hadCredential: true))
     }
 }
