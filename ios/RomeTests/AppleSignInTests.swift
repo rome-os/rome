@@ -59,7 +59,7 @@ final class AppleRouteProtocol: URLProtocol, @unchecked Sendable {
         let auth = auth(store)
         let generation = auth.accountGeneration
 
-        let outcome = try await auth.signInWithApple(code: "apple-code", givenName: "Ada", familyName: "Lovelace")
+        let outcome = try await auth.signInWithApple(code: "apple-code", givenName: "Ada", familyName: "Lovelace", resuming: auth.beginSignIn())
 
         #expect(outcome == .signedIn)
         #expect(store.value(CloudCredential.self, for: "cloud.credential")?.accessToken == "rmd_apple")
@@ -84,7 +84,7 @@ final class AppleRouteProtocol: URLProtocol, @unchecked Sendable {
         let auth = auth(store)
 
         // Apple gives no name after the first sign-in: none is sent.
-        let outcome = try await auth.signInWithApple(code: "apple-code", givenName: nil, familyName: "")
+        let outcome = try await auth.signInWithApple(code: "apple-code", givenName: nil, familyName: "", resuming: auth.beginSignIn())
 
         #expect(outcome == .signUp(ticket: "ticket-1"))
         #expect(store.data(for: "cloud.credential") == nil)
@@ -104,7 +104,8 @@ final class AppleRouteProtocol: URLProtocol, @unchecked Sendable {
         AppleRouteProtocol.answer(status, #"{"error":"x"}"#)
         let store = MemoryStore()
         await #expect(throws: error) {
-            try await auth(store).signInWithApple(code: "c", givenName: nil, familyName: nil)
+            let client = auth(store)
+            _ = try await client.signInWithApple(code: "c", givenName: nil, familyName: nil, resuming: client.beginSignIn())
         }
         #expect(store.items.isEmpty)
     }
@@ -112,25 +113,33 @@ final class AppleRouteProtocol: URLProtocol, @unchecked Sendable {
     @Test func anAnswerWithNeitherCredentialNorTicketIsInvalid() async throws {
         AppleRouteProtocol.answer(200, #"{"access_token":"t","token_type":"mac"}"#)
         await #expect(throws: AuthError.invalidResponse) {
-            try await auth(MemoryStore()).signInWithApple(code: "c", givenName: nil, familyName: nil)
+            let client = auth(MemoryStore())
+            _ = try await client.signInWithApple(code: "c", givenName: nil, familyName: nil, resuming: client.beginSignIn())
         }
     }
 
-    /// The signup page resumes the app's own authorize request, query and all.
-    @Test func theSignUpLinkCarriesTheTicketAndTheAuthorizeRequest() throws {
+    /// Rome Cloud gets the app's own request: its PKCE challenge and state.
+    @Test func theAppsRequestGoesAlongForANewAccountsSignup() async throws {
+        AppleRouteProtocol.answer(200, #"{"signup_ticket":"t"}"#)
         let auth = auth(MemoryStore())
         let request = auth.beginSignIn()
-        let url = CloudAuth.appleSignUpURL(origin: Self.cloud, ticket: "t+1/=", resuming: request)
+        _ = try await auth.signInWithApple(code: "c", givenName: nil, familyName: nil, resuming: request)
 
+        let body = try #require(try JSONDecoder().decode(JSONValue.self, from: AppleRouteProtocol.seen.first?.httpBody ?? Data()))
+        let authorize = try #require(URLComponents(url: request.authorizeURL, resolvingAgainstBaseURL: false))
+        let items = Dictionary((authorize.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+        #expect(body["code_challenge"]?.string == items["code_challenge"])
+        #expect(body["state"]?.string == items["state"])
+    }
+
+    /// The signup link carries only the ticket, fully escaped.
+    @Test func theSignUpLinkCarriesOnlyTheTicket() throws {
+        let url = CloudAuth.appleSignUpURL(origin: Self.cloud, ticket: "t+1/=")
         let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
         #expect(url.host() == "romeos.cc")
         #expect(components.path == "/api/auth/apple/continue")
-        let items = Dictionary((components.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
-        #expect(items.count == 2)
-        #expect(items["ticket"] == "t+1/=")
-        let authorize = try #require(URLComponents(url: request.authorizeURL, resolvingAgainstBaseURL: false))
-        #expect(items["returnTo"] == "/oauth2/authorize?" + (authorize.percentEncodedQuery ?? ""))
-        // A `+` left raw would read as a space on the server.
+        #expect(components.queryItems?.map(\.name) == ["ticket"])
+        #expect(components.queryItems?.first?.value == "t+1/=")
         #expect(components.percentEncodedQuery?.contains("+") == false)
     }
 }

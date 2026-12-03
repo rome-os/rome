@@ -93,6 +93,7 @@ struct CloudSignInRequest: Sendable {
     let callbackScheme: String
     fileprivate let verifier: String
     fileprivate let state: String
+    fileprivate let challenge: String
 }
 
 @MainActor
@@ -157,7 +158,8 @@ final class CloudAuth {
             authorizeURL: components.url!,
             callbackScheme: Self.callbackScheme,
             verifier: verifier,
-            state: state
+            state: state,
+            challenge: challenge
         )
     }
 
@@ -215,9 +217,13 @@ final class CloudAuth {
 
     /// Hands Apple's one-time code to Rome Cloud, which redeems it at Apple.
     /// Apple gives the name only on the first sign-in, so it goes along then.
-    func signInWithApple(code: String, givenName: String?, familyName: String?) async throws -> AppleSignIn {
+    /// `request` is the browser sign-in a new account's signup ends in: Rome
+    /// Cloud keeps its challenge and state and hands its code back to the app.
+    func signInWithApple(code: String, givenName: String?, familyName: String?, resuming request: CloudSignInRequest) async throws -> AppleSignIn {
         var body: [String: JSONValue] = [
             "code": .string(code),
+            "code_challenge": .string(request.challenge),
+            "state": .string(request.state),
             "bundle_id": .string(Bundle.main.bundleIdentifier ?? ""),
             // Rome Cloud keeps at most 80 characters of a device's name.
             "device_name": .string(String(UIDevice.current.name.prefix(80))),
@@ -253,16 +259,13 @@ final class CloudAuth {
     }
 
     /// Where a new Apple Account finishes signing up: Rome Cloud's own page
-    /// for a Rome address, which then resumes `request`, the browser
-    /// sign-in, so the phone gets its credential the usual way.
-    nonisolated static func appleSignUpURL(origin: URL, ticket: String, resuming request: CloudSignInRequest) -> URL {
-        let authorize = URLComponents(url: request.authorizeURL, resolvingAgainstBaseURL: false)
-        let resume = (authorize?.percentEncodedPath ?? "/oauth2/authorize") + "?" + (authorize?.percentEncodedQuery ?? "")
-        // Each value fully escaped: `queryItems` leaves `&` and `=` of the resumed request as they are.
-        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        func escaped(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "" }
+    /// for a Rome address. It ends by sending the code for the request given
+    /// to `signInWithApple` to the app's callback, as the browser sign-in does.
+    nonisolated static func appleSignUpURL(origin: URL, ticket: String) -> URL {
         var components = URLComponents(url: origin.appending(path: "api/auth/apple/continue"), resolvingAgainstBaseURL: false)!
-        components.percentEncodedQuery = "ticket=\(escaped(ticket))&returnTo=\(escaped(resume))"
+        // Fully escaped: `queryItems` would leave a `+` that reads as a space.
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        components.percentEncodedQuery = "ticket=" + (ticket.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")
         return components.url!
     }
 

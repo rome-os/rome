@@ -1301,14 +1301,15 @@ final class AppModel {
         signInError = nil
         browserSignIn = nil
         phase = .signingIn
+        // Begun now: a new account's signup ends in this request's callback.
+        let request = cloud.beginSignIn()
         do {
-            switch try await cloud.signInWithApple(code: code, givenName: givenName, familyName: familyName) {
+            switch try await cloud.signInWithApple(code: code, givenName: givenName, familyName: familyName, resuming: request) {
             case .signedIn:
                 await didSignIn()
                 return nil
             case .signUp(let ticket):
-                let request = cloud.beginSignIn()
-                return AppleSignUp(request: request, url: CloudAuth.appleSignUpURL(origin: cloud.origin, ticket: ticket, resuming: request))
+                return AppleSignUp(request: request, url: CloudAuth.appleSignUpURL(origin: cloud.origin, ticket: ticket))
             }
         } catch {
             signInError = (error as? LocalizedError)?.errorDescription ?? String(localized: "Sign-in did not finish")
