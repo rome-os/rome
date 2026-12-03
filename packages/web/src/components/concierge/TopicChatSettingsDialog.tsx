@@ -21,7 +21,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useChatLocations } from "@/hooks/use-chat-locations";
-import { useProjectCreator } from "@/hooks/use-project-creator";
+import { nothingToPick, useProjectCreator } from "@/hooks/use-project-creator";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
 import { ChatApiError, getTopicChatSettings, updateTopicChatSettings } from "@/lib/chat-api";
@@ -84,6 +84,7 @@ export function TopicChatSettingsDialog({ open, chatId, onClose }: TopicChatSett
   const creator = useProjectCreator({
     menuOpen: pickerOpen,
     onCreated: (project) => add({ kind: "project", path: project.name }),
+    startOnForm: nothingToPick(locations.query.data),
   });
 
   useEffect(() => {

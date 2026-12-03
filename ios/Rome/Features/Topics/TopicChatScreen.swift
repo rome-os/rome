@@ -366,7 +366,8 @@ private struct TopicChatHeader: View {
             onPin: menu.has(.pin) ? onPin : nil,
             onArchive: menu.has(.archive) ? { onArchive(title) } : nil,
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
-            onDelete: menu.has(.delete) ? { onDelete(title) } : nil
+            onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
+            blank: chatId == nil
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status

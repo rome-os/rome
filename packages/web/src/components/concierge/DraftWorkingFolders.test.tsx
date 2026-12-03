@@ -34,10 +34,31 @@ afterEach(() => {
 });
 
 describe("DraftWorkingFolders", () => {
-  it("shows nothing when there is no place to pick but the default project", () => {
+  it("opens on Create project when there is no place to pick but the default project", async () => {
     locations.data = catalog(["default"]);
-    const { container } = render(<DraftWorkingFolders folders={[]} onChange={() => {}} />);
-    expect(container.textContent).toBe("");
+    const fetchSpy = rs
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        Response.json({ name: "launch", path: "/projects/launch" }, { status: 201 }),
+      );
+    const onChange = rs.fn();
+    const user = userEvent.setup();
+    render(<DraftWorkingFolders folders={[]} onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Add working folder" }));
+    expect(await screen.findByText("No projects yet.")).toBeTruthy();
+    await user.type(await screen.findByPlaceholderText("New project name"), "launch{Enter}");
+    await screen.findByRole("group", { name: "Topic working folders" });
+    expect(onChange).toHaveBeenCalledWith([{ kind: "project", path: "launch" }]);
+    fetchSpy.mockRestore();
+  });
+
+  it("opens on the list when there is a project to pick", async () => {
+    locations.data = catalog(["default", "rome"]);
+    const user = userEvent.setup();
+    render(<DraftWorkingFolders folders={[]} onChange={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "Add working folder" }));
+    expect(await screen.findByText("Create project")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("New project name")).toBeNull();
   });
 
   it("lists the picked folders by name, the device as a tag, each removable, with a way to add one", async () => {

@@ -626,6 +626,7 @@
     "clearSearch": "Clear search",
     "noProjectsFound": "No projects found in {{path}}.",
     "noMatches": "No matching projects.",
+    "noProjects": "No projects yet.",
     "noMatchesQuery": "No projects match “{{query}}”.",
     "noProjectSelected": "no project selected",
     "errors": {

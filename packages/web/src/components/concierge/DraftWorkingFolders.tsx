@@ -6,7 +6,7 @@ import { ComposerChip } from "@/components/chat/composer/ComposerChip";
 import { ProjectSelector } from "@/components/project-selector";
 import { Button } from "@/components/ui/button";
 import { useChatLocations } from "@/hooks/use-chat-locations";
-import { useProjectCreator } from "@/hooks/use-project-creator";
+import { nothingToPick, useProjectCreator } from "@/hooks/use-project-creator";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
 import { deviceFolderName } from "@/lib/device-folder";
@@ -30,7 +30,7 @@ interface DraftWorkingFoldersProps {
  * first message, which starts the chat with them
  * (docs/domains/chats.md#working-folder). Once the chat exists, its Settings
  * dialog changes them. With no project but the default one and no device,
- * there is nothing to pick, so it shows nothing.
+ * the picker opens on Create project, so a first project starts here.
  */
 export function DraftWorkingFolders({
   folders,
@@ -41,16 +41,13 @@ export function DraftWorkingFolders({
   const locations = useChatLocations(true);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const data = locations.query.data;
+  const projects = data?.projects.projects ?? [];
   const creator = useProjectCreator({
     menuOpen: pickerOpen,
     onCreated: (project) => add({ kind: "project", path: project.name }),
+    startOnForm: nothingToPick(data),
   });
-  const data = locations.query.data;
-  const projects = data?.projects.projects ?? [];
-  const hasPlaces =
-    projects.some((project) => project.name !== DEFAULT_PROJECT_NAME) ||
-    (data?.devices?.length ?? 0) > 0;
-  if (!hasPlaces && folders.length === 0) return null;
 
   const add = (folder: WorkingFolder) => {
     if (!folders.some((other) => sameFolder(other, folder))) onChange([...folders, folder]);

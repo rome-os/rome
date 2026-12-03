@@ -444,6 +444,9 @@ struct ChatHeader: View {
     /// An archived topic chat's Unarchive, in place of Archive.
     var onUnarchive: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
+    /// A topic chat before its first message: the right holds nothing, since
+    /// it has no outputs, settings or anything to share until the chat exists.
+    var blank = false
 
     var body: some View {
         // The row is as tall as the identity with its name alone, so the
@@ -462,6 +465,9 @@ struct ChatHeader: View {
                 }
                 .accessibilityIdentifier("close-reply-chain")
                 .frame(width: ChatHeaderButtons.width, alignment: .trailing)
+            } else if blank {
+                // As wide as the capsule, so the identity stays in the middle.
+                Color.clear.frame(width: ChatHeaderButtons.width, height: 44)
             } else {
             ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
@@ -702,8 +708,7 @@ enum MenuTitle {
 
 /// The right of a chat's header: one glass capsule holding Tasks and "…".
 /// Tasks opens the Agent page on its Tasks tab, with a dot while a task needs
-/// the guardian; a chat with no task list yet (a blank topic chat) has "…"
-/// alone, as the web does. "…" holds what else the Agent page shows (Outputs),
+/// the guardian; a blank topic chat shows neither (`ChatHeader.blank`). "…" holds what else the Agent page shows (Outputs),
 /// then what is done to the chat: a topic chat's Settings and Pin
 /// or Unpin, then Share, then Archive and Delete. An archived topic chat has
 /// Share, Unarchive and Delete. The main Chat is only shared. Every link is
