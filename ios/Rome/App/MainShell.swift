@@ -33,6 +33,8 @@ enum SettingsRoute: Hashable {
     case aiModel
     /// Every share link of the signed-in person.
     case sharedLinks
+    /// The members of this Rome.
+    case team
 }
 
 /// The signed-in app: Chat as the home screen, the drawer that pushes it aside,
@@ -696,6 +698,7 @@ struct MainShell: View {
                 onConnections: { settingsPath.append(.connections) },
                 onAIModel: { settingsPath.append(.aiModel) },
                 onSharedLinks: { settingsPath.append(.sharedLinks) },
+                onTeam: { settingsPath.append(.team) },
                 onClose: { showSettings = false }
             )
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -728,6 +731,8 @@ struct MainShell: View {
                         AIModelScreen(store: workspace.aiModel, backend: workspace.backend)
                     case .sharedLinks:
                         SharedLinksScreen(store: workspace.sharedLinks)
+                    case .team:
+                        TeamScreen(backend: workspace.backend)
                     }
                 }
                 .background(SwipeBackEnabler())
