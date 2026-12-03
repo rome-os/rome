@@ -442,6 +442,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
               ? { follow: deps.phoneWatching.watch.bind(deps.phoneWatching) }
               : {}),
             usage: deps.transcriptionUsage ?? null,
+            ...(deps.overSpeechJudges ? { judges: deps.overSpeechJudges } : {}),
           })
         : null;
       server.on("error", (err) => {
