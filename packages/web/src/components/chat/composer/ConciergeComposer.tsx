@@ -397,10 +397,14 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       !draftSkill &&
       !replyDraft?.comments?.length;
     // Send's place, at the row's end, holds one control at a time, as in
-    // ChatGPT and Claude: Send once there is something to send; otherwise Stop
-    // while a turn runs, or else the voice conversation; during a
-    // conversation, its end. The field is wider for having no Send while empty.
+    // ChatGPT and Claude: Send once there is something to send, during a voice
+    // conversation too; otherwise the conversation's end while one runs, Stop
+    // while a turn runs, or else the voice conversation. The field is wider
+    // for having no Send while empty.
     const offersConversation = conversation.available && !voice.active && !(isStreaming && onStop);
+    // Typed words or files sent during a conversation go as an ordinary
+    // message, as in ChatGPT; its End moves beside Mute meanwhile.
+    const endInSlot = conversation.active && empty && !uploadInFlight;
     const tapSlot = useSlotTap();
     const sendLabel = isStreaming ? t("composer.sendWhileRunningTitle") : t("composer.sendTitle");
     const showModel = !!modelSelection;
@@ -663,7 +667,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   muted={conversation.muted}
                   onToggle={conversation.toggleMute}
                 />
-                <VoiceConversationEnd onEnd={() => tapSlot("end", conversation.end)} />
+                {/* Send's place holds Send or the upload's cancel: End waits beside Mute. */}
+                {endInSlot ? null : (
+                  <VoiceConversationEnd quiet onEnd={() => tapSlot("end", conversation.end)} />
+                )}
               </>
             ) : null}
             {/* Hidden while voice input is on, so its square is never mistaken for voice input's. */}
@@ -680,7 +687,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 <span aria-hidden="true" className="inline-block size-2.5 bg-foreground" />
               </Button>
             )}
-            {conversation.active ? null : uploadInFlight ? (
+            {uploadInFlight ? (
               <Button
                 variant="secondary"
                 size="icon-sm"
@@ -720,6 +727,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               >
                 <ArrowUp aria-hidden />
               </Button>
+            ) : conversation.active ? (
+              <VoiceConversationEnd onEnd={() => tapSlot("end", conversation.end)} />
             ) : offersConversation ? (
               <VoiceConversationButton
                 onStart={() =>
