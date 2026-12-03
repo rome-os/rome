@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
@@ -20,8 +20,11 @@ import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ComputerUseBridge } from "./bridge.js";
+import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
 import {
+  authorizationPayload,
+  type AuthorizationChallenge,
   controllerFingerprint,
   createProof,
   type JsonObject,
@@ -66,7 +69,12 @@ function testController() {
 }
 
 function mockHelper(
-  options: { handshake?: HandshakeMode; socketMode?: number; autoStatus?: boolean } = {},
+  options: {
+    handshake?: HandshakeMode;
+    socketMode?: number;
+    autoStatus?: boolean;
+    recipient?: { nodeId: string; peerId: string };
+  } = {},
 ) {
   const events = new EventEmitter();
   const stalled = new Set<unknown>();
@@ -133,6 +141,15 @@ function mockHelper(
             ...(params.controller
               ? {
                   status: "challenge_required",
+                  ...(options.recipient &&
+                    params.controller.certificateChain && {
+                      authVersion: 2,
+                      verifiedOrigin: "rome_cloud",
+                      certificateDigest: createHash("sha256")
+                        .update(Buffer.from(params.controller.certificateChain[0], "base64"))
+                        .digest("hex"),
+                      ...options.recipient,
+                    }),
                   challenge: Buffer.alloc(32, 1).toString("base64"),
                   fingerprint:
                     options.handshake === "wrong_fingerprint"
@@ -276,6 +293,42 @@ describe("Computer Use Unix socket bridge", () => {
       expect(signed).toBe(false);
       expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
     }
+  });
+
+  it("refuses a legacy helper challenge when the controller presented a certificate", async () => {
+    const helper = mockHelper();
+    const controller = {
+      ...testController(),
+      certificateChain: ["AAAA"],
+      nodeId: "node",
+      peerId: "peer",
+    };
+    await expect(helper.start({ controller })).rejects.toMatchObject({
+      code: "invalid_certificate",
+    });
+    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
+    expect(existsSync(helper.stateDir)).toBe(false);
+  });
+
+  it.each([
+    "nodeId",
+    "peerId",
+  ] as const)("rejects a different %s before asking the controller to sign", async (field) => {
+    const recipient = { nodeId: "target-node", peerId: "requesting-peer" };
+    const helper = mockHelper({ recipient: { ...recipient, [field]: "unexpected" } });
+    let signed = false;
+    const controller = {
+      ...testController(),
+      ...recipient,
+      certificateChain: ["AAAA"],
+      sign: () => {
+        signed = true;
+        return Buffer.alloc(64);
+      },
+    };
+    await expect(helper.start({ controller })).rejects.toMatchObject({ code: "auth_failed" });
+    expect(helper.received).toMatchObject([{ method: "hello", params: { controller: recipient } }]);
+    expect(signed).toBe(false);
   });
 
   it("rejects a controller grant whose scope differs from the signed challenge", async () => {
@@ -647,11 +700,37 @@ it.skipIf(!canBuildNative)(
       code: "invalid_helper_bundle",
     });
 
-    for (const controller of [undefined, testController()]) {
-      let stateDir = "";
-      let helperExit: Promise<unknown[]> | undefined;
-      const bridge = await ComputerUseBridge.launch({
+    const certificates: Record<string, string> = JSON.parse(
+      readFileSync(
+        new URL("../../native/fixtures/cloud-certificates.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    // RFC 8032 test vector 1 is the controller key named in the fixture certificates.
+    const privateKey = createPrivateKey({
+      key: Buffer.from(
+        "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+        "hex",
+      ),
+      format: "der",
+      type: "pkcs8",
+    });
+    const cloud = {
+      nodeId: "target-node",
+      peerId: instance.toLowerCase(),
+      scope: "remote" as const,
+      label: "Requester claim",
+      publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      certificateChain: [certificates.chained, certificates.intermediate],
+      sign: (payload: Buffer) => sign(null, payload, privateKey),
+    };
+    let stateDir = "";
+    let helperExit: Promise<unknown[]> | undefined;
+    let trustFixtureRoots = false;
+    const launch = (controller?: LaunchOptions["controller"], options?: LaunchOptions) =>
+      ComputerUseBridge.launch({
         appPath,
+        ...options,
         controller,
         includeAccess: true,
         locale: "ja-JP",
@@ -668,6 +747,7 @@ it.skipIf(!canBuildNative)(
               "--self-test-server",
               stateDir,
               "allow",
+              ...(trustFixtureRoots ? ["--trust-fixture-roots"] : []),
             ],
             { stdio: ["ignore", "ignore", "pipe"] },
           );
@@ -675,6 +755,13 @@ it.skipIf(!canBuildNative)(
           child.stderr?.on("data", (data) => process.stderr.write(data));
         },
       });
+    await expect(launch(cloud)).rejects.toMatchObject({ code: "invalid_certificate" });
+    expect(existsSync(stateDir)).toBe(false);
+    await helperExit;
+    trustFixtureRoots = true;
+    for (const controller of [undefined, testController(), cloud]) {
+      const bridge = await launch(controller);
+      expect(bridge.verifiedOrigin).toBe(controller === cloud ? "rome_cloud" : undefined);
       cleanups.push(() => bridge.close());
       expect(bridge.helperPid).toBeGreaterThan(0);
       expect(bridge.initialAccess).toEqual({ status: "authorized", revision: 1 });
@@ -690,6 +777,86 @@ it.skipIf(!canBuildNative)(
       bridge.close();
       expect(existsSync(stateDir)).toBe(false);
       expect(await helperExit).toEqual([0, null]);
+    }
+    for (const certificateChain of [
+      ["AAAA"],
+      [certificates.expired],
+      [certificates.longLived],
+      [certificates.foreignLeaf, certificates.foreignRoot],
+    ]) {
+      await expect(launch({ ...cloud, certificateChain })).rejects.toMatchObject({
+        code: "invalid_certificate",
+      });
+      expect(existsSync(stateDir)).toBe(false);
+      await helperExit;
+    }
+    await expect(
+      launch({
+        ...testController(),
+        nodeId: cloud.nodeId,
+        peerId: cloud.peerId,
+        certificateChain: cloud.certificateChain,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_certificate" });
+    await helperExit;
+    await expect(
+      launch({
+        ...cloud,
+        sign: (payload) =>
+          cloud.sign(
+            Buffer.from(
+              payload.toString().split("\n").slice(0, 8).join("\n").replace("-v2", "-v1"),
+            ),
+          ),
+      }),
+    ).rejects.toMatchObject({ code: "auth_failed" });
+    await helperExit;
+
+    const host = new ComputerUseHost({
+      deviceId: () => cloud.nodeId,
+      discover: async () => appPath,
+      launch: (options) => launch(options.controller, options),
+    });
+    cleanups.push(() => host.disconnect());
+    async function call(action: string, args: unknown) {
+      const operation = host.prepare(action, instance, args)!;
+      try {
+        return (await operation.run()).response;
+      } finally {
+        operation.release();
+      }
+    }
+    for (const certificateChain of [undefined, cloud.certificateChain]) {
+      const controller = { publicKey: cloud.publicKey, certificateChain };
+      const first = await call("computer.request_access", { controller });
+      if (!first.ok) throw new Error(first.error.code);
+      const challenge = first.result as AuthorizationChallenge & {
+        challengeId: string;
+        hostPid: number;
+      };
+      expect(challenge.authVersion).toBe(certificateChain ? 2 : 1);
+      if (certificateChain)
+        expect(challenge).toMatchObject({ nodeId: cloud.nodeId, peerId: cloud.peerId });
+      const payload = authorizationPayload(challenge, challenge.hostPid, {
+        ...controller,
+        scope: "remote",
+        ...(certificateChain && { nodeId: cloud.nodeId, peerId: cloud.peerId }),
+      });
+      const second = await call("computer.request_access", {
+        challengeId: challenge.challengeId,
+        signature: cloud.sign(payload).toString("base64"),
+      });
+      expect(second).toMatchObject({ result: { status: "pending_consent" } });
+      await expect
+        .poll(() => call("computer.status", {}))
+        .toMatchObject({
+          result: {
+            status: "authorized",
+            ...(certificateChain && { verifiedOrigin: "rome_cloud" }),
+          },
+        });
+      host.disconnect();
+      await helperExit;
     }
   },
   270_000,

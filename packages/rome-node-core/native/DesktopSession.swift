@@ -196,6 +196,15 @@ extension ConsentDecision {
     }
 }
 
+extension SessionAuthorization {
+    var menuSource: String {
+        let locale = prompt.locale
+        let name = locale.sourceLabel(label)
+        guard prompt.controller != nil else { return name }
+        return String(format: locale[prompt.verifiedOrigin == nil ? .menuUnverifiedSource : .menuVerifiedSource], name)
+    }
+}
+
 extension ConsentPrompt {
     var accessText: String { locale[.access] }
 
@@ -241,7 +250,7 @@ func auditDisplayValue(_ text: String) -> String {
 }
 
 @MainActor
-private final class ConsentAccessory {
+final class ConsentAccessory {
     let view = NSView()
     private let stack = NSStackView()
     private let width: CGFloat = 248
@@ -308,7 +317,17 @@ private final class ConsentAccessory {
             key.spacing = 8
             append(key)
         }
-        if let name = prompt.claimedSource {
+        if let origin = prompt.verifiedOrigin {
+            let symbol = NSImage(systemSymbolName: "checkmark.seal.fill", accessibilityDescription: nil)
+            let icon = NSImageView()
+            icon.image = symbol
+            icon.contentTintColor = .systemGreen
+            let source = label("\(locale[.verifiedSource]): \(origin.name)", width: width - 22)
+            let row = NSStackView(views: [icon, source])
+            row.orientation = .horizontal
+            row.spacing = 6
+            append(row)
+        } else if let name = prompt.claimedSource {
             append(label("\(locale[.claimedSource]): \(locale.sourceLabel(name))", color: .secondaryLabelColor))
         }
 
@@ -766,16 +785,20 @@ final class DesktopSession: NSObject, NSMenuDelegate, NSApplicationDelegate {
 
     func showStatus(_ authorization: SessionAuthorization) -> Bool {
         guard DesktopAccess.consoleAvailable(Windows.onScreen()) else { return false }
-        self.authorization = authorization
-        let locale = authorization.prompt.locale
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem = item
         guard let button = item.button else { return false }
-        button.title = locale[.menuTitle]
+        button.title = authorization.prompt.locale[.menuTitle]
+        item.menu = makeStatusMenu(authorization)
+        return true
+    }
 
+    func makeStatusMenu(_ authorization: SessionAuthorization) -> NSMenu {
+        self.authorization = authorization
+        let locale = authorization.prompt.locale
         let menu = NSMenu()
         menu.delegate = self
-        menu.addItem(withTitle: locale.sourceLabel(authorization.label), action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: authorization.menuSource, action: nil, keyEquivalent: "")
         if let fingerprint = authorization.prompt.controller?.key.fingerprint {
             menu.addItem(withTitle: locale.keyFingerprint(fingerprint), action: nil, keyEquivalent: "")
         }
@@ -783,8 +806,7 @@ final class DesktopSession: NSObject, NSMenuDelegate, NSApplicationDelegate {
         menu.addItem(.separator())
         let stop = menu.addItem(withTitle: locale[.stop], action: #selector(stopSession), keyEquivalent: "")
         stop.target = self
-        item.menu = menu
-        return true
+        return menu
     }
 
     func updateBinding(_ count: Int) {
@@ -802,7 +824,7 @@ final class DesktopSession: NSObject, NSMenuDelegate, NSApplicationDelegate {
         revocationItems.forEach { menu.removeItem($0) }
         revocationItems.removeAll()
         if let record = authorization.persistent {
-            let title = String(format: locale[.revokeCurrent], locale.sourceLabel(record.label), locale.keyFingerprint(record.fingerprint))
+            let title = String(format: locale[.revokeCurrent], authorization.menuSource, locale.keyFingerprint(record.fingerprint))
             revocationItems.append(menu.addItem(withTitle: title, action: #selector(revokeCurrent), keyEquivalent: ""))
         }
         if (try? store.list().isEmpty) != true {

@@ -299,10 +299,17 @@ struct ConsentPrompt: Sendable {
 
     var interruption: Failure { Failure(DispatchTime.now() >= deadline ? "consent_expired" : "cancelled") }
 
-    var claimedSource: String? { controller?.label }
+    var verifiedOrigin: VerifiedOrigin? { controller?.certified?.leaf.origin }
+    func unverifiedLabel(_ raw: String?) -> String? {
+        guard verifiedOrigin == nil, let label = raw.flatMap(sanitizeLabel),
+              label.caseInsensitiveCompare(VerifiedOrigin.romeCloud.name) != .orderedSame else { return nil }
+        return label
+    }
+
+    var claimedSource: String? { unverifiedLabel(controller?.label) }
 
     var label: String {
-        claimedSource ?? sanitizeLabel(URL(fileURLWithPath: host.executable).lastPathComponent) ?? locale[.source]
+        verifiedOrigin?.name ?? claimedSource ?? unverifiedLabel(URL(fileURLWithPath: host.executable).lastPathComponent) ?? locale[.source]
     }
 }
 
@@ -311,11 +318,12 @@ struct SessionAuthorization: Sendable {
     var persistent: TrustedKeyRecord?
     var enrolled = false
 
-    var label: String { persistent?.label ?? prompt.label }
+    var label: String { prompt.unverifiedLabel(persistent?.label) ?? prompt.label }
 
     var result: [String: Any] {
         var result: [String: Any] = ["auth": persistent == nil ? "session" : "persistent", "locale": prompt.locale.rawValue]
         if let controller = prompt.controller {
+            result["verifiedOrigin"] = prompt.verifiedOrigin?.rawValue
             result["label"] = label
             result["scope"] = controller.scope.rawValue
             result["fingerprint"] = controller.key.fingerprint
@@ -334,14 +342,19 @@ struct SessionAuthorization: Sendable {
 // A provider must stop waiting when canContinue returns false.
 typealias ConsentProvider = @Sendable (_ prompt: ConsentPrompt, _ canContinue: @escaping @Sendable () -> Bool) throws -> ConsentDecision
 
-private func authorize(_ prompt: ConsentPrompt, store: any TrustedKeyStore, consent: ConsentProvider,
-                       canContinue: @escaping @Sendable () -> Bool) throws -> SessionAuthorization {
+func authorize(_ prompt: ConsentPrompt, store: any TrustedKeyStore, consent: ConsentProvider,
+               canContinue: @escaping @Sendable () -> Bool) throws -> SessionAuthorization {
     var authorization = SessionAuthorization(prompt: prompt)
     guard canContinue() else { throw prompt.interruption }
-    if let controller = prompt.controller,
-       let record = try store.lookup(publicKey: controller.key.base64), record.scope == controller.scope {
-        authorization.persistent = record
-        return authorization
+    if let controller = prompt.controller {
+        do {
+            if let record = try store.lookup(publicKey: controller.key.base64), record.scope == controller.scope {
+                authorization.persistent = record
+                return authorization
+            }
+        } catch let failure as Failure where failure.code == "key_store_unavailable" && prompt.mode == .sessionOnly {
+            // A release without the Keychain entitlement can still ask for this session.
+        }
     }
     let decision = try consent(prompt, canContinue)
     guard canContinue() else { throw prompt.interruption }
@@ -349,7 +362,7 @@ private func authorize(_ prompt: ConsentPrompt, store: any TrustedKeyStore, cons
         throw Failure("consent_denied")
     }
     if decision == .allowPersistent, let controller = prompt.controller {
-        let record = TrustedKeyRecord(key: controller.key, label: controller.label, scope: controller.scope)
+        let record = TrustedKeyRecord(key: controller.key, label: prompt.label, scope: controller.scope)
         try store.enroll(record)
         authorization.persistent = record
         authorization.enrolled = true
@@ -359,6 +372,7 @@ private func authorize(_ prompt: ConsentPrompt, store: any TrustedKeyStore, cons
 
 func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
            admission: Admission, desktop: DesktopSession?, store: any TrustedKeyStore, consent: ConsentProvider,
+           cloudTrust: RomeCloudTrust = .production,
            permissionChecks: PermissionChecks? = nil,
            worker: DispatchQueue = DispatchQueue(label: "rome.computer-use.window", qos: .userInitiated)) throws {
     defer { listener.removeSocket() }
@@ -403,9 +417,9 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         return
     }
     let hello: Hello
-    do { hello = try Hello(helloData, preferred: Locale.preferredLanguages) }
+    do { hello = try Hello(helloData, preferred: Locale.preferredLanguages, cloudTrust: cloudTrust) }
     catch {
-        try connection.sendNow(Wire.failure(first.id, "invalid_request"))
+        try connection.sendNow(Wire.failure(first.id, (error as? Failure)?.code ?? "invalid_request"))
         return
     }
     let instance = UUID().uuidString
@@ -419,6 +433,13 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         let challenge = ControllerChallenge(instance: instance, helper: helper, host: host.pid, controller: controller, mode: hello.mode)
         var reply = identification
         reply["status"] = "challenge_required"
+        if let certified = controller.certified {
+            reply["authVersion"] = 2
+            reply["verifiedOrigin"] = certified.leaf.origin.rawValue
+            reply["certificateDigest"] = certified.leaf.digest
+            reply["nodeId"] = certified.nodeId
+            reply["peerId"] = certified.peerId
+        }
         reply["challenge"] = challenge.base64
         reply["fingerprint"] = controller.key.fingerprint
         reply["locale"] = hello.locale.rawValue
@@ -458,6 +479,14 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         }
 
         guard let id = try awaitSignature() else { return }
+        // A leaf or intermediate can expire while the remote signer holds the challenge.
+        if let chain = hello.certificateChain {
+            do { _ = try cloudTrust.verify(chain, key: controller.key) }
+            catch {
+                try connection.sendNow(Wire.failure(id, "invalid_certificate"))
+                return
+            }
+        }
         authorizedID = id
     } else {
         authorizedID = first.id
