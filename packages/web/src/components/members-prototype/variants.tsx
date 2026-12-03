@@ -176,7 +176,7 @@ export function ListB({ members, chosen, choose, remove, saving }: ListProps) {
     <div className="grid grid-cols-[13rem_1fr]">
       <ul
         aria-label={t("memberAccounts.title")}
-        className="flex flex-col gap-0.5 border-r border-border p-1.5"
+        className="flex flex-col gap-1 border-r border-border p-2"
       >
         {members.map((each) => {
           const selected = each.personId === member?.personId;
@@ -188,7 +188,7 @@ export function ListB({ members, chosen, choose, remove, saving }: ListProps) {
                 onClick={() => choose(each.personId)}
                 className={cn(
                   PRESSABLE_ROW,
-                  "flex items-center gap-2.5 rounded-8 px-2.5 py-2",
+                  "flex items-center gap-2 rounded-8 px-3 py-2",
                   selected && "bg-surface-muted",
                 )}
               >
@@ -235,11 +235,11 @@ export function ListC({ members, chosen, choose, remove, saving }: ListProps) {
       <table className="w-full border-collapse">
         <thead>
           <tr className="border-b border-border">
-            <th className="px-4 py-2.5 text-left text-aux font-normal text-muted-foreground">
+            <th className="px-4 py-2 text-left text-aux font-normal text-muted-foreground">
               {t("memberAccounts.title")}
             </th>
             {platforms.map((platform) => (
-              <th key={platform} className="px-1.5 py-2.5" title={platform}>
+              <th key={platform} className="px-2 py-2" title={platform}>
                 <span className="flex justify-center">
                   <PlatformMark platform={platform} size="sm" />
                 </span>
@@ -264,14 +264,14 @@ export function ListC({ members, chosen, choose, remove, saving }: ListProps) {
                 className={cn(PRESSABLE_ROW, "cursor-pointer")}
               >
                 <td className="px-4 py-3">
-                  <span className="flex items-center gap-2.5">
+                  <span className="flex items-center gap-2">
                     <MemberAvatar member={each} />
                     <span className="truncate text-ui text-foreground">{displayName(each)}</span>
                     {each.role === "guardian" ? <RoleBadge role={each.role} /> : null}
                   </span>
                 </td>
                 {platforms.map((platform) => (
-                  <td key={platform} className="px-1.5 py-3 text-center">
+                  <td key={platform} className="px-2 py-3 text-center">
                     {held.has(platform) ? (
                       <Check className="mx-auto size-4 text-foreground" aria-label={platform} />
                     ) : (

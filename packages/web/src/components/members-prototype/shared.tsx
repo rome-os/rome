@@ -98,7 +98,7 @@ export function AccountList({ member }: { member: MemberView }) {
       {accounts.map((account) => (
         <li
           key={`${account.platform}:${account.accountId}`}
-          className="flex items-center gap-3 px-4 py-2.5"
+          className="flex items-center gap-3 px-4 py-2"
         >
           <PlatformMark platform={account.platform} />
           <span className="w-28 shrink-0 text-ui text-foreground">
