@@ -85,8 +85,12 @@ test("the settings dialog stays open while its folder picker closes", async ({ p
   const frame = (await dialog.boundingBox())!;
   await dialog.getByRole("button", { name: "Add folder" }).click();
   await expect(picker).toBeVisible();
-  await page.mouse.click(frame.x + frame.width - 24, frame.y + frame.height / 2);
-  await expect(picker).toBeHidden();
+  // Radix starts listening for an outside click a tick after the popover
+  // opens, so a click that lands first is not seen. Click again until it is.
+  await expect(async () => {
+    await page.mouse.click(frame.x + frame.width - 24, frame.y + frame.height / 2);
+    await expect(picker).toBeHidden({ timeout: 1000 });
+  }).toPass();
   await expect(dialog).toBeVisible();
 
   const rows = dialog.locator("li");

@@ -105,11 +105,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'if (actor.kind === "guardian" && guardian) {',
       '} else if (actor.kind === "visitor") {',
       'actor?.kind === "guardian" &&',
+      'const role = sender.kind === "guardian" ? "guardian" : "member";',
     ],
-    why: "labels who said it",
-  },
-  "packages/core/src/api/routes/webchat-reply.ts": {
-    lines: [': (name ?? (author === "guardian" ? "Guardian" : "Rome")),'],
     why: "labels who said it",
   },
   "packages/core/src/app-host/api.ts": {
