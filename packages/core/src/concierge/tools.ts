@@ -189,6 +189,7 @@ function compactTask(
       ? {
           schedule: {
             at: schedule.at,
+            ...(schedule.tzid ? { tzid: schedule.tzid } : {}),
             ...(schedule.days ? { days: schedule.days } : {}),
             report: schedule.report,
             ...(details ? { brief: schedule.brief } : {}),
@@ -234,7 +235,15 @@ const SCHEDULE_PARAMETER = {
     "Run this task again and again: at each time, Rome sends `brief` into the task's own task chat, without a turn of yours, and the result comes back to you as any task's does. Between runs the task is later. On chat_update, null removes the schedule.",
   required: ["at"],
   properties: {
-    at: { type: "string", description: 'Local time in the guardian\'s zone, "HH:MM".' },
+    at: {
+      type: "string",
+      description: 'Local time in tzid, or the owner\'s zone when absent, "HH:MM".',
+    },
+    tzid: {
+      type: ["string", "null"],
+      description:
+        'IANA time zone such as "Asia/Taipei". Pins this task to that zone, independent of the owner. On chat_update, omission keeps the current choice; null returns to the owner\'s zone.',
+    },
     days: {
       type: "array",
       items: { type: "string", enum: [...SCHEDULE_WEEKDAYS] },
@@ -1673,7 +1682,7 @@ export async function buildConciergeTools(
             }
             if (!service.deps.schedules) throw new Error("Rome cannot schedule tasks here");
             const kept = args.schedule === null ? null : await service.deps.schedules.of(chatId);
-            schedule = parseTaskSchedule(args.schedule, kept?.brief);
+            schedule = parseTaskSchedule(args.schedule, kept?.brief, kept?.tzid);
             // A changed schedule keeps the skill its runs were started with.
             if (schedule && kept?.skill) schedule.skill = kept.skill;
           }
