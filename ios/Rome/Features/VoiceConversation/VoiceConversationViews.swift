@@ -123,6 +123,8 @@ struct VoiceConversationReturnBanner: View {
 /// that page shows its own banners, so it covers neither the header nor what
 /// sits under it. It shows while a voice conversation talks in a chat other
 /// than the page's own (`chat`; nil for a page with none, such as Apps).
+/// Where the shell sets no way back, as in a task chat inside the Agent
+/// page's cover, it shows nothing, as over Settings or an app.
 struct VoiceConversationReturnSlot: View {
     let workspace: Workspace
     let chat: String?
@@ -138,8 +140,8 @@ struct VoiceConversationReturnSlot: View {
 
     var body: some View {
         let call = workspace.voiceConversation
-        if Self.shows(running: call.active, in: call.chatId, page: chat), let talking = call.chatId {
-            VoiceConversationReturnBanner(call: call) { returnToChat?.run(talking) }
+        if let returnToChat, Self.shows(running: call.active, in: call.chatId, page: chat), let talking = call.chatId {
+            VoiceConversationReturnBanner(call: call) { returnToChat.run(talking) }
                 .padding(.bottom, gap)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }

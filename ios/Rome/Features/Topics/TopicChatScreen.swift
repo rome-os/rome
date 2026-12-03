@@ -81,15 +81,16 @@ struct TopicChatScreen: View {
             )
         }
         .overlay(alignment: .top) {
-            VStack(spacing: 8) {
-                VoiceConversationReturnSlot(workspace: workspace, chat: chatId)
-                if archived {
-                    TopBanner(kind: .archived, text: String(localized: "This chat is archived"), actionTitle: String(localized: "Unarchive"), busy: restoring != nil, action: unarchive)
-                    .transition(.opacity)
+            TopicBannerColumn(workspace: workspace, chatId: chatId) {
+                VStack(spacing: 8) {
+                    VoiceConversationReturnSlot(workspace: workspace, chat: chatId)
+                    if archived {
+                        TopBanner(kind: .archived, text: String(localized: "This chat is archived"), actionTitle: String(localized: "Unarchive"), busy: restoring != nil, action: unarchive)
+                        .transition(.opacity)
+                    }
+                    if let store { TranscriptBanners(store: store) }
                 }
-                if let store { TranscriptBanners(store: store) }
             }
-            .padding(.top, 70)
             .animation(.easeOut(duration: 0.2), value: archived)
         }
         // Reply brings the keyboard up.
@@ -398,4 +399,20 @@ struct TopicHeaderMenu: Equatable {
     }
 
     func has(_ item: Item) -> Bool { items.contains(item) }
+}
+
+/// A topic chat's banners, below its header row and, while the chat works,
+/// the status capsule that hangs under it, as in the main Chat
+/// (`ChatBanners`). It reads the status itself, so a status change moves
+/// the banners and never redraws the transcript.
+private struct TopicBannerColumn<Content: View>: View {
+    let workspace: Workspace
+    let chatId: String?
+    @ViewBuilder var content: () -> Content
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let status = workspace.topics.activity(for: chatId)?.statusLine != nil
+        content().padding(.top, 70 + (status ? ChatIdentity.statusHeight(for: dynamicTypeSize) : 0))
+    }
 }
