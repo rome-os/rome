@@ -759,13 +759,23 @@ export class DiscordAdapter {
     const botId = this.client.user?.id;
     if (!botId) return;
 
-    const text = discordInboundText(
-      message.content,
-      (id) =>
-        // The account's own name, not a server nickname, so it reads the
-        // same in every server and matches the name the agent is told.
-        message.mentions.users.get(id)?.displayName ?? message.mentions.users.get(id)?.username,
-    );
+    // Discord suggests the bot's own role next to the bot when someone types
+    // its name. A mention of that role reads as a mention of the bot.
+    const botRole = isDm ? undefined : message.guild?.roles.botRoleFor(botId)?.id;
+    const roleToken = botRole ? `<@&${botRole}>` : undefined;
+    const viaRole = roleToken !== undefined && message.content.includes(roleToken);
+    const content = viaRole
+      ? message.content.replaceAll(roleToken, `<@${botId}>`)
+      : message.content;
+    const mentioned = new Set(message.mentions.users.keys());
+    if (viaRole) mentioned.add(botId);
+
+    const text = discordInboundText(content, (id) => {
+      // The account's own name, not a server nickname, so it reads the
+      // same in every server and matches the name the agent is told.
+      const user = message.mentions.users.get(id) ?? (id === botId ? this.client.user : undefined);
+      return user?.displayName ?? user?.username;
+    });
 
     let threadName: string | undefined;
     if (!isDm && "name" in message.channel) {
@@ -805,8 +815,9 @@ export class DiscordAdapter {
       },
       content: { text, attachments: this.extractAttachments(message) },
       receivedBy: botId,
-      // Users only: @everyone, @here and roles mention no one account.
-      mentions: [...message.mentions.users.keys()],
+      // Users only, and the bot for its own role: @everyone, @here and other
+      // roles mention no one account.
+      mentions: [...mentioned],
       ...(replyToMessageId
         ? {
             replyTo: {
