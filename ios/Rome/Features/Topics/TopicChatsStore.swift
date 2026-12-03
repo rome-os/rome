@@ -146,7 +146,7 @@ final class TopicChatsStore {
                     }
                     // Written only when it changed: every drawer row reads it,
                     // and a write redraws them all, which can cut short a press
-                    // or a swipe on a row (an unchanged list each time the drawer opens).
+                    // on a row (an unchanged list each time the drawer opens).
                     if pins != pinnedAt { pinnedAt = pins }
                 }
                 if let all {

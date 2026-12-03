@@ -36,9 +36,6 @@ struct DrawerView: View {
         return unread > 0 ? Text("Collapsed") + Text(verbatim: ", ") + Text("\(unread) unread") : Text("Collapsed")
     }
 
-    /// How long a row's swipe takes to close after one of its actions.
-    static let swipeCloseDelay = 0.6
-
     private func pin(_ id: String, _ pinned: Bool) {
         Task { await workspace.pinTopic(id, pinned: pinned) }
     }
@@ -58,12 +55,10 @@ struct DrawerView: View {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25), change)
     }
 
-    /// A row of the current list, or of Older (`swipe` false): only the
-    /// current list's rows swipe to pin. Older's rows sit indented under it.
-    @ViewBuilder
-    private func topicRow(_ chat: ConciergeChat, swipe: Bool = true) -> some View {
+    /// A row of the current list, or of Older (`nested`), indented under it.
+    private func topicRow(_ chat: ConciergeChat, nested: Bool = false) -> some View {
         let pinned = workspace.topics.isPinned(chat.id)
-        let row = TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, nested: !swipe) {
+        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, nested: nested) {
             onSection(.topic(chat.id))
         }
         // A row sliding to its new place goes over the rows it passes,
@@ -71,24 +66,11 @@ struct DrawerView: View {
         // would cover its shadow.
         .zIndex(workspace.topics.moving == chat.id ? 2 : section == .topic(chat.id) ? 1 : 0)
         .drawerRow()
-        if swipe {
-            // Right: pin or unpin, all the way across too. The row
-            // moves once its swipe has closed: moved while it is
-            // still closing, the list fades the row out and in.
-            row.swipeActions(edge: .leading, allowsFullSwipe: true) {
-                TopicPinButton(pinned: pinned) {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.swipeCloseDelay) { pin(chat.id, !pinned) }
-                }
-                .tint(Palette.primary)
-            }
-            .contextMenu { topicMenu(chat, pinned: pinned) }
-        } else {
-            row.contextMenu { topicMenu(chat, pinned: pinned) }
-        }
+        .contextMenu { topicMenu(chat, pinned: pinned) }
     }
 
     /// An archived chat's row: it opens read only, and its menu unarchives
-    /// or deletes it. No swipe. Indented under Archived (`nested`).
+    /// or deletes it. Indented under Archived (`nested`).
     private func archivedRow(_ chat: ConciergeChat, nested: Bool = true) -> some View {
         TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true, nested: nested) {
             onSection(.topic(chat.id))
@@ -101,8 +83,8 @@ struct DrawerView: View {
         }
     }
 
-    /// No swipe to the left on any row: Archive and Delete, too easy to
-    /// set off by accident there, are in the menu.
+    /// No row has swipe actions: Pin, Archive and Delete are seldom used,
+    /// and are in the menu.
     @ViewBuilder
     private func topicMenu(_ chat: ConciergeChat, pinned: Bool) -> some View {
         Button {
@@ -188,9 +170,8 @@ struct DrawerView: View {
             .padding(.leading, 12)
             .padding(.top, 6)
 
-            // A List, for each row's swipe to Pin; it draws as the plain
-            // stack of rows it was: no separators, insets or backgrounds of
-            // its own, and the same 2 pt between rows.
+            // A List drawn as a plain stack of rows: no separators, insets
+            // or backgrounds of its own, and 2 pt between rows.
             let topics = workspace.topics
             let chats = topics.chats
             let archived = workspace.archivedTopics.chats
@@ -229,7 +210,7 @@ struct DrawerView: View {
                     .accessibilityIdentifier("older-topic-chats-header")
                     .drawerRow()
                     if topics.olderExpanded {
-                        ForEach(groups.older.prefix(olderShown)) { chat in topicRow(chat, swipe: false) }
+                        ForEach(groups.older.prefix(olderShown)) { chat in topicRow(chat, nested: true) }
                         if olderShown < groups.older.count {
                             Color.clear
                                 .frame(height: 1)
@@ -274,7 +255,7 @@ struct DrawerView: View {
             .environment(\.defaultMinListRowHeight, 1)
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .background { LeftSwipeCatcher() }
+            .background { SidewaysDragCatcher() }
             .frame(maxHeight: .infinity)
             .topicRetire($retiring, workspace: workspace, onRetired: onTopicGone)
             .topicRestore($restoring, workspace: workspace)
@@ -469,19 +450,19 @@ private struct TopicItem: View {
     }
 }
 
-/// Makes a swipe to the left on the topic chat rows do nothing. No row has
-/// a trailing swipe action, so nothing claimed that drag, and the row's
-/// button took the touch up as a tap: the chat opened and the drawer closed.
-/// A pan on the list claims a drag that starts leftward, as the leading
-/// swipe claims one rightward. Claiming it cancels the row's touch and keeps
-/// the drawer's own drag off it. Rightward and vertical drags stay the
-/// list's. Drawn behind the List, whose collection view it finds by frame.
-private struct LeftSwipeCatcher: UIViewRepresentable {
+/// Keeps a sideways drag on the topic chat list from opening a chat. No row
+/// has a swipe action, so nothing in the list claimed that drag, and the
+/// row's button took the touch up as a tap. A pan on the list claims a drag
+/// that starts more sideways than up or down, which cancels the row's touch,
+/// and lets the drawer's own drag run beside it, so a drag to the left still
+/// closes the drawer. Vertical drags stay the list's scroll. Drawn behind the
+/// List, whose collection view it finds by frame.
+private struct SidewaysDragCatcher: UIViewRepresentable {
     func makeUIView(context: Context) -> CatcherView { CatcherView() }
     func updateUIView(_ view: CatcherView, context: Context) {}
 
     final class CatcherView: UIView {
-        private let pan = LeftPan()
+        private let pan = SidewaysPan()
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -530,26 +511,22 @@ private struct LeftSwipeCatcher: UIViewRepresentable {
         }
     }
 
-    /// Begins only for a drag that starts on a row, more leftward than up
-    /// or down. Below the rows the drawer's own drag still closes it.
-    final class LeftPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    final class SidewaysPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
         init() {
             super.init(target: nil, action: nil)
             delegate = self
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let list = view as? UICollectionView else { return false }
-            let move = translation(in: list)
-            guard move.x < 0, abs(move.x) > abs(move.y) else { return false }
-            let now = location(in: list)
-            return list.indexPathForItem(at: CGPoint(x: now.x - move.x, y: now.y - move.y)) != nil
+            let move = translation(in: view)
+            return abs(move.x) > abs(move.y)
         }
 
-        /// The list's own pans go first: its scroll, and the swipe that
-        /// closes a row's Pin left showing.
-        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-            other.view === view && other is UIPanGestureRecognizer
+        /// The drawer's drag, outside the list, runs beside this pan. The
+        /// list's own recognizers, the rows' included, give way to it.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            guard let list = view, let otherView = other.view else { return false }
+            return !otherView.isDescendant(of: list)
         }
     }
 }

@@ -1,8 +1,9 @@
 import XCTest
 
-/// The drawer's topic chat rows: swipe right to pin, no swipe to the left,
-/// press and hold for Rename, Pin, Archive and Delete, on the demo data. The
-/// drawer still closes from the page beside it. Each check keeps a screenshot.
+/// The drawer's topic chat rows: no swipe actions, press and hold for Rename,
+/// Pin, Archive and Delete, on the demo data. A sideways drag never opens a
+/// chat, and the drawer still closes with a drag to the left, on a row or on
+/// the page beside it. Each check keeps a screenshot.
 final class DrawerSwipeTests: XCTestCase {
     /// A demo topic chat with no unread replies, so its pin shows.
     private let topic = "读书笔记"
@@ -99,91 +100,38 @@ final class DrawerSwipeTests: XCTestCase {
         waitForExpectations(timeout: timeout)
     }
 
+    /// A swipe to the right on a row does nothing: no Pin, no tap. The chat
+    /// stays closed and the drawer stays open.
     @MainActor
-    func testSwipeRightPinsAndUnpins() {
+    func testSwipeRightOffersNothing() {
         let app = launch()
         openDrawer(app)
         let row = row(app, topic)
-        // A short swipe stops at Pin.
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)))
-        let pin = app.buttons["Pin"].firstMatch
-        XCTAssertTrue(pin.waitForExistence(timeout: 15))
-        keep("swipe-right-pin")
-        pin.tap()
-        waitFor("label == %@ AND value CONTAINS %@", firstRow(app), topic, "Pinned")
-        keep("pinned-on-top")
-        // The drawer stayed open. The row is still sliding to the top.
-        waitOnScreen(app, row)
-        waitFor("isHittable == true", row)
-
-        // A full swipe takes the action at once. A drag across the whole row
-        // is a full swipe every time; a quick flick sometimes only opens the
-        // button.
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 1.0, dy: 0.5)))
-        waitFor("NOT (value CONTAINS %@)", self.row(app, topic), "Pinned")
+        XCTAssertFalse(app.buttons["Pin"].waitForExistence(timeout: 2))
+        keep("swipe-right-nothing")
+        XCTAssertFalse(row.isSelected, "the swipe opened the chat")
+        XCTAssertTrue(onScreen(app, row) && row.isHittable, "the swipe closed the drawer")
     }
 
-    /// A swipe to the left does nothing: no buttons, as Archive and Delete
-    /// were too easy to set off there, and no tap either. The chat stays
-    /// closed and the drawer stays open.
+    /// A swipe to the left on a row closes the drawer, as anywhere else on
+    /// it, and opens nothing: no Archive or Delete, and no tap.
     @MainActor
-    func testSwipeLeftOffersNothing() {
+    func testSwipeLeftClosesTheDrawerAndOpensNothing() throws {
         let app = launch()
-        openDrawer(app)
         let row = row(app, topic)
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)))
-        XCTAssertFalse(app.buttons["Archive"].waitForExistence(timeout: 2))
+        if row.waitForExistence(timeout: 3), row.isHittable {
+            throw XCTSkip("A wide window keeps the drawer beside the page.")
+        }
+        openDrawer(app)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+        waitFor("isHittable == false", row)
+        keep("swipe-left-closes")
+        XCTAssertFalse(app.buttons["Archive"].exists)
         XCTAssertFalse(app.buttons["Delete"].exists)
-        keep("swipe-left-nothing")
         XCTAssertFalse(row.isSelected, "the swipe opened the chat")
-        XCTAssertTrue(onScreen(app, row) && row.isHittable, "the swipe closed the drawer")
-    }
-
-    /// A swipe to the left still closes a Pin that a short swipe left showing.
-    @MainActor
-    func testSwipeLeftClosesAShowingPin() {
-        let app = launch()
-        openDrawer(app)
-        let row = row(app, topic)
-        // Where the row sits before it slides: the swipe back starts in the
-        // drawer, not on the page the slid row reaches.
-        let frame = row.frame
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)))
-        let pin = app.buttons["Pin"].firstMatch
-        XCTAssertTrue(pin.waitForExistence(timeout: 15))
-        let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-        origin.withOffset(CGVector(dx: frame.minX + frame.width * 0.8, dy: frame.midY))
-            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.minX + frame.width * 0.3, dy: frame.midY)))
-        waitFor("exists == false", pin)
-        XCTAssertFalse(row.isSelected, "the swipe opened the chat")
-        XCTAssertTrue(onScreen(app, row) && row.isHittable, "the swipe closed the drawer")
-    }
-
-    /// Below the rows, a swipe to the left still closes the drawer: the
-    /// list is empty there once folded.
-    @MainActor
-    func testSwipeLeftBelowTheRowsClosesTheDrawer() throws {
-        let app = launch()
-        openDrawer(app)
-        let header = app.buttons["topic-chats-header"].firstMatch
-        if header.value as? String == "Expanded" { header.tap() }
-        waitFor("value BEGINSWITH %@", header, "Collapsed")
-        let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.7))
-            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)))
-        waitFor("isHittable == false", header)
-        // The fold persists: unfold again for the next test.
-        let button = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
-            .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
-        button.tap()
-        waitOnScreen(app, header)
-        waitFor("isHittable == true", header)
-        header.tap()
-        waitFor("value == %@", header, "Expanded")
     }
 
     @MainActor
