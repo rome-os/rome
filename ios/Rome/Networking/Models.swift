@@ -1019,6 +1019,19 @@ struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
     var date: Date? { createdAt.flatMap(RomeDate.parse) }
 }
 
+// MARK: - Team
+
+/// `GET /dashboard-access`: the people of this Rome's team (its members), by
+/// email, and which of them have signed in. Pending invite links ride along
+/// in the answer; the app does not read them.
+struct TeamMembers: Codable, Equatable, Sendable {
+    /// The members' emails.
+    var cloudEmailAccess: [String]
+    /// The members' emails that have signed in at least once; nil from an
+    /// instance before invite links (#2970).
+    var joined: [String]? = nil
+}
+
 // MARK: - Personal data
 
 /// The answer of `POST /personal-data/ingest`.

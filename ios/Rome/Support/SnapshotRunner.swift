@@ -382,6 +382,9 @@ enum SnapshotRunner {
             await capture("11b-settings-shared-links", style: styleName, in: directory, wait: 1.5) {
                 model.debugCommand = .settings([.sharedLinks])
             }
+            await capture("11k-settings-team", style: styleName, in: directory, wait: 1.5) {
+                model.debugCommand = .settings([.team])
+            }
             // The AI Tools row in each state, then its page and the two logins.
             for (name, preview) in [("11c-settings-ai-ready", DemoBackend.AIModelPreview.ready), ("11d-settings-ai-paused", .paused), ("11e-settings-ai-login", .needsLogin), ("11f-settings-ai-not-set-up", .notSetUp), ("11g-settings-ai-credits", .credits)] {
                 await capture(name, style: styleName, in: directory, wait: 1.2) {

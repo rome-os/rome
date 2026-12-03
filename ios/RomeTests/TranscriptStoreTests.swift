@@ -291,6 +291,28 @@ final class FakeBackend: RomeBackend {
         shareLinks.removeAll { $0.id == id }
     }
 
+    /// The team as the instance holds it; a set error fails the read.
+    var teamMembers = TeamMembers(cloudEmailAccess: [])
+    var teamError: APIError?
+    /// Every email a removal asked for, in order.
+    var removedMembers: [String] = []
+    /// Set, every removal fails with it.
+    var removeMemberError: APIError?
+    /// Runs inside a removal, before it answers.
+    var duringRemoveMember: (() async -> Void)?
+
+    func team() async throws -> TeamMembers {
+        if let teamError { throw teamError }
+        return teamMembers
+    }
+
+    func removeMember(email: String) async throws {
+        removedMembers.append(email)
+        await duringRemoveMember?()
+        if let removeMemberError { throw removeMemberError }
+        teamMembers.cloudEmailAccess.removeAll { $0 == email }
+    }
+
     /// The files of the last send.
     var sentFiles: [OutgoingFile] = []
 
