@@ -41,6 +41,57 @@ export function isSignedBy(body: Uint8Array, signature: string, depositKey: stri
   return received.length === expected.length && timingSafeEqual(received, expected);
 }
 
+/** A Discord account a person of this Rome connected through Rome Cloud, as
+ *  the Worker deposits it: the person, as this Rome named them when it asked
+ *  for the link, and the account Discord read. */
+export interface DiscordAppAccountLink {
+  personId: string;
+  userId: string;
+  username: string;
+  globalName: string | null;
+  /** The account's avatar on Discord's CDN, Discord's default one included. */
+  avatarUrl: string;
+}
+
+/** An account's avatar on Discord's CDN, from its avatar hash. Without a
+ *  hash, or with anything that is not one, it is the default avatar Discord
+ *  itself shows for the account, so nothing else ends up in the URL. */
+function avatarUrl(userId: string, hash: unknown): string {
+  if (typeof hash === "string" && /^(a_)?[0-9a-f]{32}$/.test(hash)) {
+    return `https://cdn.discordapp.com/avatars/${userId}/${hash}.png?size=64`;
+  }
+  return `https://cdn.discordapp.com/embed/avatars/${(BigInt(userId) >> 22n) % 6n}.png`;
+}
+
+/** The account link in a deposit's body, or null when the body is no account
+ *  link. An account link has `kind`, which no message has. */
+function accountLinkOf(value: unknown): DiscordAppAccountLink | null | "invalid" {
+  const raw = value as {
+    kind?: unknown;
+    personId?: unknown;
+    account?: { id?: unknown; username?: unknown; globalName?: unknown; avatar?: unknown };
+  } | null;
+  if (raw?.kind === undefined) return null;
+  if (
+    raw.kind !== "account" ||
+    typeof raw.personId !== "string" ||
+    !raw.personId ||
+    typeof raw.account?.id !== "string" ||
+    !SNOWFLAKE.test(raw.account.id)
+  )
+    return "invalid";
+  return {
+    personId: raw.personId,
+    userId: raw.account.id,
+    username: typeof raw.account.username === "string" ? raw.account.username : "",
+    globalName:
+      typeof raw.account.globalName === "string" && raw.account.globalName
+        ? raw.account.globalName
+        : null,
+    avatarUrl: avatarUrl(raw.account.id, raw.account.avatar),
+  };
+}
+
 function isDeposit(value: unknown): value is DiscordAppDeposit {
   const deposit = value as Partial<DiscordAppDeposit> | null;
   return (
@@ -101,6 +152,10 @@ export interface DiscordAppAdapterConfig {
   botUsername: string;
   depositKey: string;
   cloud: DiscordAppCloud;
+  /** Hands on an account link the Worker deposited, and answers the words to
+   *  send that account in a direct message, or null for none. The adapter
+   *  never decides whose the account is. */
+  accountLinked?: (link: DiscordAppAccountLink) => Promise<string | null>;
 }
 
 /** What a frame came to, as the drain reads an HTTP status. */
@@ -122,8 +177,9 @@ export class DiscordAppAdapter {
   }
 
   /**
-   * One drained frame. 401 for a frame the Worker did not sign for this
-   * instance and 400 for one that is no message, both dropped for good. Every
+   * One drained frame: a message, or an account link. 401 for a frame the
+   * Worker did not sign for this instance and 400 for one that is neither,
+   * both dropped for good. Every
    * other frame answers 200, also when Rome could not take its message (not
    * started): that is logged, and the mailbox is
    * never asked to deliver it again.
@@ -136,6 +192,12 @@ export class DiscordAppAdapter {
     let deposit: unknown;
     try {
       const raw = JSON.parse(new TextDecoder().decode(body));
+      const link = accountLinkOf(raw);
+      if (link === "invalid") return { status: 400 };
+      if (link) {
+        await this.accountLinked(link);
+        return { status: 200 };
+      }
       // Worker v2 uses sender so a v1 instance refuses it instead of linking everyone as guardian.
       // Reading a v1 deposit here is safe: this adapter never says whose an account is.
       deposit = raw && typeof raw === "object" ? { ...raw, sender: raw.sender ?? raw.author } : raw;
@@ -157,6 +219,29 @@ export class DiscordAppAdapter {
       });
     }
     return { status: 200 };
+  }
+
+  /**
+   * Hands an account link on and sends the account the answer in a direct
+   * message. Never throws: the link is answered 200 either way, and a direct
+   * message Discord refuses is only logged.
+   */
+  private async accountLinked(link: DiscordAppAccountLink): Promise<void> {
+    const handle = this.config.accountLinked;
+    if (!handle) {
+      log.warn("discord account link dropped: nothing takes it");
+      return;
+    }
+    try {
+      const answer = await handle(link);
+      if (!answer) return;
+      const channelId = await this.config.cloud.openDirect(link.userId);
+      await this.config.cloud.send({ channelId, content: answer });
+    } catch (error) {
+      log.warn("discord account link: could not finish", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /** Shows the bot typing in `chatId`. Discord drops it after about ten

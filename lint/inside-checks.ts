@@ -39,11 +39,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     why: "only the guardian resets the vault, and a shell never types its PIN",
   },
   "packages/core/src/api/routes/account-codes.ts": {
-    lines: [
-      'if (actor.kind === "guardian") {',
-      'return (await access.members()).find((m) => m.role === "guardian")?.personId ?? null;',
-      'if (actor.kind === "guardian" && actor.via !== "cookie") {',
-    ],
+    lines: ['if (actor.kind === "guardian" && actor.via !== "cookie") {'],
     why: "links an account to the guardian's person",
   },
   "packages/core/src/personal-data/routes.ts": {

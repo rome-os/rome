@@ -5,6 +5,7 @@ import type { UnknownSenderMessage } from "../../participation/unknown-senders.j
 import {
   ANSWERED_KEPT,
   answerUnknownSenders,
+  unknownDiscordSenderAnswer,
   unknownSenderAnswer,
 } from "./unknown-sender-answer.js";
 
@@ -110,6 +111,13 @@ describe("answerUnknownSenders", () => {
       { chatId: "D1", text: unknownSenderAnswer(LINK), replyToMessageId: "1.2" },
     ]);
     expect(sent[0]?.text).toContain(LINK);
+  });
+
+  it("points a Discord account at Settings → Team, where it connects with no code", async () => {
+    const { tell, sent } = harness();
+    await tell({ ...message(), sender: { platform: "discord", id: "100000000000000001" } });
+    expect(sent[0]?.text).toBe(unknownDiscordSenderAnswer(`${ORIGIN}/settings/team`));
+    expect(sent[0]?.text).not.toContain("code");
   });
 
   it("answers an account again only after 24 hours", async () => {

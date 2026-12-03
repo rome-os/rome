@@ -12,6 +12,10 @@ const log = createLogger("unknown-sender-answer");
 /** The dashboard page where a person gets a code for their account. */
 export const CONNECT_ACCOUNT_PATH = "/connect-account";
 
+/** The dashboard page where a person connects their Discord account, with no
+ *  code: Settings → Team. */
+export const TEAM_PATH = "/settings/team";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 
@@ -25,6 +29,22 @@ export function unknownSenderAnswer(link: string): string {
     "This account is not connected to anyone on this Rome yet. " +
     `If you use this Rome, open ${link}, get a code, and send it to me in a direct message.`
   );
+}
+
+/** The answer to a Discord account, with this Rome's Settings → Team page as
+ *  `link`: a Discord account is connected there, with no code. */
+export function unknownDiscordSenderAnswer(link: string): string {
+  return (
+    "This Discord account is not connected to anyone on this Rome yet. " +
+    `If you use this Rome, open ${link} and choose Connect Discord under your name.`
+  );
+}
+
+/** What to answer `platform`'s account, on the Rome at `origin`. */
+function answerOn(platform: string, origin: string): string {
+  return platform === "discord"
+    ? unknownDiscordSenderAnswer(`${origin}${TEAM_PATH}`)
+    : unknownSenderAnswer(`${origin}${CONNECT_ACCOUNT_PATH}`);
 }
 
 export interface UnknownSenderAnswerDeps {
@@ -78,7 +98,7 @@ export function answerUnknownSenders(
     // the send is not answered too.
     accounts.take(account, at);
 
-    const text = unknownSenderAnswer(`${origin}${CONNECT_ACCOUNT_PATH}`);
+    const text = answerOn(message.sender.platform, origin);
     try {
       const connection = deps.registry.get(message.connectionId);
       const reply = { replyToMessageId: message.platformMessageId };

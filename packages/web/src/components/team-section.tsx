@@ -31,6 +31,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { DiscordPanel, useTeamDiscord } from "@/components/team-discord";
+import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { cn } from "@/lib/utils";
 import { FetchJsonError, fetchJson } from "@/lib/fetch-json";
@@ -82,6 +84,8 @@ export function TeamSection() {
   const { t } = useTranslation("settings");
   const queryClient = useQueryClient();
   const team = useTeam();
+  const discord = useTeamDiscord();
+  const identity = useDashboardIdentity();
   const expiresIn = useExpiresIn();
   const { copy } = useCopyFeedback();
   const [busy, setBusy] = useState(false);
@@ -167,15 +171,47 @@ export function TeamSection() {
 
   const { cloudEmailAccess: emails, joined, invites } = team.data;
   const joinedSet = new Set(joined);
+  const discordNames = discord.data?.members ?? {};
+  const me = identity.data;
+  const myEmail = me?.kind === "visitor" ? me.email.toLowerCase() : null;
+  const guardian = discord.data?.on ? discord.data.guardian : null;
+  const guardianRow = guardian && (
+    <TeamRow
+      mark={
+        <Avatar>
+          <AvatarFallback className="bg-primary/15 text-primary">
+            {(guardian.name ?? t("team.discord.guardian"))[0]?.toUpperCase()}
+          </AvatarFallback>
+        </Avatar>
+      }
+      name={guardian.name ?? t("team.discord.guardian")}
+      below={
+        <DiscordPanel
+          discord={discord.data}
+          mine={me?.kind === "guardian"}
+          account={guardian.discord ?? undefined}
+        />
+      }
+      end={
+        <Badge variant="muted" className="shrink-0">
+          {t("team.discord.guardian")}
+        </Badge>
+      }
+    />
+  );
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-4">
       <TeamCard title={t("team.members.title")} count={emails.length}>
         <InviteRow onCreated={() => void refresh()} />
+        {guardianRow && emails.length === 0 && (
+          <ul className="divide-y divide-border">{guardianRow}</ul>
+        )}
         {emails.length === 0 ? (
           <p className="px-4 py-3 text-ui text-muted-foreground">{t("team.members.empty")}</p>
         ) : (
           <ul aria-label={t("team.members.title")} className="divide-y divide-border">
+            {guardianRow}
             {emails.map((email) => {
               const signedIn = joinedSet.has(email);
               return (
@@ -190,6 +226,13 @@ export function TeamSection() {
                   }
                   name={email}
                   detail={signedIn ? undefined : t("team.members.notSignedInHint")}
+                  below={
+                    <DiscordPanel
+                      discord={discord.data}
+                      mine={email.toLowerCase() === myEmail}
+                      account={discordNames[email]}
+                    />
+                  }
                   end={
                     <>
                       <StatusPill
@@ -365,6 +408,7 @@ function TeamRow({
   name,
   detail,
   detailTone,
+  below,
   end,
 }: {
   mark: ReactNode;
@@ -372,27 +416,33 @@ function TeamRow({
   detail?: string;
   /** Paints the detail when it asks the team to act. */
   detailTone?: "warning";
+  /** A block on its own line under the row, as wide as it, such as the
+   *  person's Discord account. */
+  below?: ReactNode;
   end: ReactNode;
 }) {
   return (
-    // On a phone the row has no room for the address beside its actions, so
-    // the actions wrap under it, to the right.
-    <li className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-      {mark}
-      <span className="flex min-w-40 flex-1 flex-col">
-        <span className="truncate text-ui text-foreground">{name}</span>
-        {detail && (
-          <span
-            className={cn(
-              "text-aux sm:truncate",
-              detailTone === "warning" ? "text-warning-fg" : "text-muted-foreground",
-            )}
-          >
-            {detail}
-          </span>
-        )}
-      </span>
-      <div className="ml-auto flex shrink-0 items-center gap-2">{end}</div>
+    <li className="flex flex-col gap-3 px-4 py-3">
+      {/* On a phone the row has no room for the address beside its actions, so
+          the actions wrap under it, to the right. */}
+      <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
+        {mark}
+        <span className="flex min-w-40 flex-1 flex-col">
+          <span className="truncate text-ui text-foreground">{name}</span>
+          {detail && (
+            <span
+              className={cn(
+                "text-aux sm:truncate",
+                detailTone === "warning" ? "text-warning-fg" : "text-muted-foreground",
+              )}
+            >
+              {detail}
+            </span>
+          )}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-2">{end}</div>
+      </div>
+      {below}
     </li>
   );
 }

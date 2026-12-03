@@ -55,6 +55,14 @@ describe("the dashboard's entry step", () => {
       depositUrl: async () => null,
       nameOf: async () => undefined,
       requester: async () => undefined,
+      isOn: () => false,
+      person: async () => null,
+      accounts: {
+        of: async () => null,
+        teamNames: async () => ({}),
+        guardian: async () => ({ name: null, discord: null }),
+        unlinked: async () => {},
+      },
     });
     const wired = { ...deps, connectionKinds: [discord] };
     app = buildApp(wired, { port: 0, host: "127.0.0.1" }).app;

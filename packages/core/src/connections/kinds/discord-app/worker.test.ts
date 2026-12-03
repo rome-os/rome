@@ -155,6 +155,38 @@ describe("the Discord gateway Worker and Rome Cloud, as the instance calls them"
     ).rejects.toBeInstanceOf(DiscordAppRefused);
   });
 
+  it("asks Rome Cloud for a person's account link, naming them twice", async () => {
+    const { cloud, calls } = answering(200, { url: "https://discord.com/oauth2/authorize?y=1" });
+    expect(await cloud.accountLinkUrl({ personId: "person-1", byAccountId: "acct-member" })).toBe(
+      "https://discord.com/oauth2/authorize?y=1",
+    );
+    expect(calls[0]).toMatchObject({
+      url: "https://cloud.test/api/instance/discord/link-url",
+      method: "POST",
+      body: { personId: "person-1", byAccountId: "acct-member" },
+    });
+    await expect(
+      answering(200, { url: "https://evil.test/" }).cloud.accountLinkUrl({ personId: "p" }),
+    ).rejects.toThrow();
+  });
+
+  it("stops one account's direct messages and opens a direct message, by Discord ids only", async () => {
+    const stop = answering(200, { removed: true });
+    expect(await stop.cloud.removeUser("123")).toEqual({ removed: true });
+    expect(stop.calls[0]).toMatchObject({
+      url: "https://discord.romeos.io/v1/bindings/users/123",
+      method: "DELETE",
+    });
+    const open = answering(200, { id: "456", type: 1 });
+    expect(await open.cloud.openDirect("123")).toBe("456");
+    expect(open.calls[0]).toMatchObject({
+      url: "https://discord.romeos.io/v1/discord/users/@me/channels",
+      method: "POST",
+      body: { recipient_id: "123" },
+    });
+    await expect(stop.cloud.removeUser("../x")).rejects.toThrow();
+  });
+
   it("reads this instance's servers through the proxy, with icons only from icon hashes", async () => {
     const { cloud, calls } = answering(200, [
       { id: "500000000000000005", name: "Lab", icon: "a".repeat(32) },

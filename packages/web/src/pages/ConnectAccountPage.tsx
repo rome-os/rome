@@ -127,8 +127,9 @@ export default function ConnectAccountPage() {
     <PageShell>
       <PageBody>
         <PageHeader title={t("connectAccount.title")} />
-        <Measure>
+        <Measure className="space-y-2">
           <p className="text-ui">{t("connectAccount.intro")}</p>
+          <p className="text-ui text-muted-foreground">{t("connectAccount.discordNote")}</p>
         </Measure>
 
         {live ? (

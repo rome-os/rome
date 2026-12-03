@@ -18,6 +18,9 @@ function cloud(over: Partial<DiscordAppCloud> = {}): DiscordAppCloud {
     react: async () => {},
     unreact: async () => {},
     installUrl: async () => "https://discord.com/oauth2/authorize",
+    accountLinkUrl: async () => "https://discord.com/oauth2/authorize",
+    removeUser: async () => ({ removed: true }),
+    openDirect: async () => "8",
     ...over,
   };
 }

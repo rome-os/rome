@@ -193,3 +193,104 @@ describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
     );
   });
 });
+
+describe("a Discord account a person connected, as the Worker deposits it", () => {
+  const link = {
+    kind: "account",
+    personId: "person-1",
+    account: {
+      id: GUARDIAN,
+      username: "ray",
+      globalName: "Ray",
+      avatar: "0123456789abcdef0123456789abcdef",
+    },
+  };
+
+  function linking(answer: string | null, calls: unknown[] = []) {
+    const cloud = {
+      openDirect: async (userId: string) => {
+        calls.push(["open", userId]);
+        return "555555555555555555";
+      },
+      send: async (input: unknown) => {
+        calls.push(["send", input]);
+        return { id: "sent" };
+      },
+    } as unknown as DiscordAppCloud;
+    return new DiscordAppAdapter({
+      botId: BOT,
+      botUsername: "Rome",
+      depositKey: KEY,
+      cloud,
+      accountLinked: async (taken) => {
+        calls.push(["linked", taken]);
+        return answer;
+      },
+    });
+  }
+
+  it("hands the link on, never as a message, and sends the account the answer", async () => {
+    const calls: unknown[] = [];
+    const bot = linking("connected", calls);
+    const delivered: Message[] = [];
+    bot.start((message) => delivered.push(message));
+    const { bytes, signature } = frame(link);
+    expect(await bot.ingest(bytes, signature)).toEqual({ status: 200 });
+    expect(delivered).toEqual([]);
+    expect(calls).toEqual([
+      [
+        "linked",
+        {
+          personId: "person-1",
+          userId: GUARDIAN,
+          username: "ray",
+          globalName: "Ray",
+          avatarUrl: `https://cdn.discordapp.com/avatars/${GUARDIAN}/0123456789abcdef0123456789abcdef.png?size=64`,
+        },
+      ],
+      ["open", GUARDIAN],
+      ["send", { channelId: "555555555555555555", content: "connected" }],
+    ]);
+  });
+
+  it("sends nothing when there is nothing to say, and acknowledges a refused direct message", async () => {
+    const quiet: unknown[] = [];
+    const { bytes, signature } = frame(link);
+    expect(await linking(null, quiet).ingest(bytes, signature)).toEqual({ status: 200 });
+    expect(quiet).toHaveLength(1);
+    const cloud = {
+      openDirect: async () => {
+        throw new Error("Discord refused");
+      },
+    } as unknown as DiscordAppCloud;
+    const refused = new DiscordAppAdapter({
+      botId: BOT,
+      botUsername: "Rome",
+      depositKey: KEY,
+      cloud,
+      accountLinked: async () => "connected",
+    });
+    expect(await refused.ingest(bytes, signature)).toEqual({ status: 200 });
+  });
+
+  it("names Discord's default avatar for an account that set none", async () => {
+    const calls: unknown[] = [];
+    const { bytes, signature } = frame({ ...link, account: { id: GUARDIAN, avatar: null } });
+    await linking(null, calls).ingest(bytes, signature);
+    expect((calls[0] as [string, { avatarUrl: string }])[1].avatarUrl).toBe(
+      `https://cdn.discordapp.com/embed/avatars/${(BigInt(GUARDIAN) >> 22n) % 6n}.png`,
+    );
+  });
+
+  it("refuses an unsigned link and one that names no account", async () => {
+    const calls: unknown[] = [];
+    const bot = linking("connected", calls);
+    const unsigned = frame(link, "b".repeat(64));
+    expect(await bot.ingest(unsigned.bytes, unsigned.signature)).toEqual({ status: 401 });
+    const broken = frame({ ...link, account: { id: "not-an-id" } });
+    expect(await bot.ingest(broken.bytes, broken.signature)).toEqual({ status: 400 });
+    const unknownKind = frame({ ...link, kind: "other" });
+    expect(await bot.ingest(unknownKind.bytes, unknownKind.signature)).toEqual({ status: 400 });
+    expect(calls).toEqual([]);
+  });
+});
