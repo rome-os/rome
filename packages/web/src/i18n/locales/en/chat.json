@@ -63,9 +63,6 @@
       "findingMessage": "Finding message…"
     },
     "messageDetails": "Message details",
-    "chooseFolder": "Choose folder…",
-    "removeFolder": "Remove folder",
-    "folderThisMessage": "This message only",
     "draftFolders": "Topic working folders",
     "addWorkingFolder": "Add working folder",
     "composerMenu": "Add files or change the model",

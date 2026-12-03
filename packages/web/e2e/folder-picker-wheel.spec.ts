@@ -28,14 +28,6 @@ const entries: { name: string; open: (page: Page) => Promise<void> }[] = [
     },
   },
   {
-    name: "main chat + menu",
-    open: async (page) => {
-      await openAgentTab(page);
-      await page.getByRole("button", { name: "Add files or change the model" }).click();
-      await page.getByRole("menuitem", { name: "Choose folder…" }).click();
-    },
-  },
-  {
     name: "new topic page",
     open: async (page) => {
       await openAgentTab(page);

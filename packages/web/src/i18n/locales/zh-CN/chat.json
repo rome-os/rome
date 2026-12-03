@@ -63,9 +63,6 @@
       "findingMessage": "正在查找消息…"
     },
     "messageDetails": "消息详情",
-    "chooseFolder": "选择文件夹…",
-    "removeFolder": "移除文件夹",
-    "folderThisMessage": "仅本条",
     "draftFolders": "话题工作目录",
     "addWorkingFolder": "添加工作目录",
     "composerMenu": "添加文件或切换模型",
