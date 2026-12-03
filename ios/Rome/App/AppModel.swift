@@ -1524,6 +1524,14 @@ final class AppModel {
         phase = .signedOut
     }
 
+    /// Rome Cloud's account page closed. An account deleted there is over
+    /// here too: the phone signs out as from Settings. Without a Cloud
+    /// credential (demo data, a local Rome) there is no account to check.
+    func accountPageClosed() async {
+        guard cloud.hasCredential, await cloud.accountExists() == false else { return }
+        await signOut()
+    }
+
     /// The account that was signed in is over: its workspace stops at once
     /// and its connection sends no cookie. Work it began finds its account
     /// ended (`CloudAuth.account`) and keeps nothing.
@@ -2081,7 +2089,7 @@ final class AppModel {
     var debugCommand: DebugCommand?
     /// Text size the snapshot runner forces, to check large Dynamic Type.
     var dynamicTypeOverride: DynamicTypeSize?
-    /// The part of the Apple Health page the snapshot runner scrolls to: "end", or the top.
+    /// The part of a long page (Apple Health, Settings) the snapshot runner scrolls to: "end", or the top.
     var debugHealthScroll: String?
 
     func debugSetPhase(_ phase: Phase) {

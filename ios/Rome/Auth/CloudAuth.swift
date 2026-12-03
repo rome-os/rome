@@ -80,6 +80,14 @@ enum AuthError: Error, Equatable, LocalizedError {
     }
 }
 
+/// Rome Cloud's pages the app opens.
+enum CloudPages {
+    /// The account page, with Delete account.
+    static func account(origin: URL) -> URL { origin.appending(path: "dashboard/account") }
+    static func privacy(origin: URL) -> URL { origin.appending(path: "privacy") }
+    static func terms(origin: URL) -> URL { origin.appending(path: "terms") }
+}
+
 /// A started Cloud sign-in: the URL to open and what checks its callback.
 struct CloudSignInRequest: Sendable {
     let authorizeURL: URL
@@ -443,6 +451,20 @@ final class CloudAuth {
         let request = Self.deviceRequest(origin: origin, accessToken: credential.accessToken, method: method, body: try JSONEncoder().encode(body))
         let (_, status) = try await perform(request)
         guard (200..<300).contains(status) else { throw AuthError.sessionRejected }
+    }
+
+    /// Whether Rome Cloud still has this phone's account: false once it
+    /// refuses the credential, as it does for a deleted account (the
+    /// credential goes, as on any 401); nil when it cannot say.
+    func accountExists() async -> Bool? {
+        do {
+            let (_, status) = try await cloudExchange("v1/instances")
+            return (200..<300).contains(status) ? true : nil
+        } catch AuthError.cloudUnauthorized {
+            return false
+        } catch {
+            return nil
+        }
     }
 
     func signOut() async {

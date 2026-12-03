@@ -2695,6 +2695,16 @@
         }
       }
     },
+    "Delete account" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除账号"
+          }
+        }
+      }
+    },
     "Delete all Apple Health data this %@ sent to your Rome?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3913,16 +3923,6 @@
         }
       }
     },
-    "Manage on the web" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Web 上管理"
-          }
-        }
-      }
-    },
     "Manual routine" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5013,6 +5013,16 @@
         }
       }
     },
+    "Opens your Rome Cloud account page" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开你的 Rome Cloud 账号页面"
+          }
+        }
+      }
+    },
     "Operations" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5249,6 +5259,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在准备登录…"
+          }
+        }
+      }
+    },
+    "Privacy policy" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐私政策"
           }
         }
       }
@@ -6879,6 +6899,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Chat 里说说你想要什么，Rome 会把它做成应用。"
+          }
+        }
+      }
+    },
+    "Terms of service" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务条款"
           }
         }
       }

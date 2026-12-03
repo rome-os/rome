@@ -368,6 +368,14 @@ enum SnapshotRunner {
                 model.debugCommand = .route([.taskChat(chatId: "chat-notion", title: "同步 Notion 数据库")])
             }
             await capture("11-settings", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([]) }
+            // Settings is longer than a screen: its end, with Sign out and Delete account.
+            if only.isEmpty || only.contains("11k-settings-end") {
+                model.debugHealthScroll = nil
+                model.debugCommand = .settings([])
+                try? await Task.sleep(for: .seconds(1.5))
+                await capture("11k-settings-end", style: styleName, in: directory, wait: 1) { model.debugHealthScroll = "end" }
+                model.debugHealthScroll = nil
+            }
             // Where voice input and a voice conversation are offered: the Voice
             // group. Offered once Settings is open, as opening it asks the demo,
             // which offers neither.
