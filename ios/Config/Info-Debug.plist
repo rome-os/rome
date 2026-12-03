@@ -34,7 +34,7 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Debug builds write test data to Health in the Simulator.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Rome uses the microphone to turn your speech into text</string>
+	<string>Rome sends your voice to its servers to turn it into text and to talk with you in voice conversations.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Rome uses the camera for photos you send in a chat.</string>
 	<key>RomeAPNsEnvironment</key>
