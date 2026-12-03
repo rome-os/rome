@@ -95,6 +95,12 @@ describe("SenderLabels", () => {
     ]);
     expect(asked.map((account) => account.id).sort()).toEqual(["ana", "bob"]);
   });
+
+  it("reads a message that showed no name by its account's own id", async () => {
+    const labels = new SenderLabels(async () => null);
+    const [message] = await labels.read([line(1, null, { platform: "email", id: "bo@x.com" })]);
+    expect(message.sender).toBe("bo@x.com");
+  });
 });
 
 describe("SenderLabels over memberOfAccount", () => {

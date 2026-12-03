@@ -136,11 +136,7 @@ import {
   refreshTaskInputActor,
   type TaskInputClaim,
 } from "../../webchat/task-input-actor.js";
-import {
-  resolveChatSenders,
-  resolveAutomatedSender,
-  automatedMessageNotice,
-} from "./chat-senders.js";
+import { resolveAutomatedSender, resolveChatSenders, whoWrote } from "./chat-senders.js";
 import { artifactLocalName, isCoreMainAgentId } from "../../apps/artifact-id.js";
 import { automatedSenderId, automatedSource } from "../../webchat/automated-source.js";
 import {
@@ -4619,21 +4615,24 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : modelPrompt;
     // The quote rides this input's own prompt, so a steered or queued input
     // keeps it.
-    // A message a person writes in a Concierge chat names them, the owner too,
-    // since every member writes there.
+    // Every dashboard message names who wrote it, as a connected account's
+    // message does: a person, or what sent it for them. In a Concierge chat
+    // that tells the members apart, since every member writes there.
     const sender =
-      isConciergeChat(session) && !saidBy && actor
+      automated ??
+      (!saidBy && actor
         ? (await resolveChatSenders(deps, new Map([["", actor]]))).get("")
-        : undefined;
-    const writer = sender ? { name: sender.name ?? sender.kind } : null;
-    const quoted = [
-      ...(reply ? replyContextSection(reply.promptLine) : []),
+        : undefined);
+    const writer = {
+      id: inputId,
+      at: new Date(receivedAtMs),
+      who: sender ? whoWrote(sender) : null,
+    };
+    const quotedPrompt = [
+      ...(reply ? replyContextSection(reply.promptElement) : []),
       ...(comments ? commentsSection(comments.prompt) : []),
-    ];
-    const quotedPrompt =
-      quoted.length > 0 || writer
-        ? [...quoted, ...currentMessageSection(turnPrompt, writer)].join("\n")
-        : turnPrompt;
+      ...currentMessageSection(turnPrompt, writer),
+    ].join("\n");
     const repliedPrompt =
       body.spoken === true ? `${SPOKEN_TURN_NOTE}\n\n${quotedPrompt}` : quotedPrompt;
     // Prepend `<workspace_context>` for this turn only. Lives on the
@@ -4648,9 +4647,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const contextPrompt = workspaceSection
       ? `${workspaceSection}\n\n${repliedPrompt}`
       : repliedPrompt;
-    const noticedPrompt = automated
-      ? `${automatedMessageNotice(automated)}\n\n${contextPrompt}`
-      : contextPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -4658,7 +4654,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       : null;
     const conciergeHeader =
       conciergeChat && deps.concierge ? await deps.concierge.turnHeader(conciergeChat) : null;
-    let promptText = conciergeHeader ? `${conciergeHeader}\n\n${noticedPrompt}` : noticedPrompt;
+    let promptText = conciergeHeader ? `${conciergeHeader}\n\n${contextPrompt}` : contextPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
@@ -4852,10 +4848,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // per-turn lines after them never hide an unchanged one.
       const sticky = workspaceSection ? `${conciergeHeader}\n${workspaceSection}` : conciergeHeader;
       const now = (await deps.concierge?.nowLine?.(sessionId)) ?? "";
-      const body = automated
-        ? `${automatedMessageNotice(automated)}\n\n${repliedPrompt}`
-        : repliedPrompt;
-      promptText = `${sticky}\n${stopped ? `${stopped}\n` : ""}${line}${now ? `\n${now}` : ""}\n\n${body}`;
+      promptText = `${sticky}\n${stopped ? `${stopped}\n` : ""}${line}${now ? `\n${now}` : ""}\n\n${repliedPrompt}`;
     }
 
     // Whether the chat's session was still open: a turn on it starts warm.

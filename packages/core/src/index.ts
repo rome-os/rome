@@ -1589,6 +1589,11 @@ async function main() {
       }),
       chatInstructions: taskChatInstructions({ webchatRepo }),
       ownAccountName: ownAccountNames(connectionRegistry),
+      // Rome is the dashboard's platform (docs/domains/chats.md).
+      platformOfChannel: (channel) => {
+        const platform = platformOfChannel(channel);
+        return platform === "webchat" ? "dashboard" : platform;
+      },
       sessionTracing: romeSessionTracing,
       turnUsage: new TurnUsageReporter({ usage: usageRecorder, apps: appCatalog }),
       folders: agentFolders(),

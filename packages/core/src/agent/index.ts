@@ -77,7 +77,8 @@ export type {
 export {
   commentsSection,
   currentMessageSection,
-  replyContextLine,
+  type MessageFields,
+  messageElement,
   replyContextSection,
 } from "./domain/reply-context.js";
 export type {
