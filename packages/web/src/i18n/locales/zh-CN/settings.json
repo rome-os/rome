@@ -799,15 +799,15 @@
       "apiKeyNeedsUpdate": "API 密钥需要更新",
       "signedInWith": "已通过 <1>{{method}}</1> 登录",
       "signedIn": "已登录",
-      "accountType": "账号类型：<1>{{type}}</1>"
+      "justNow": "刚刚"
     },
     "authSource": {
       "environmentApiKey": "运行环境中的 API 密钥"
     },
     "usage": {
       "unavailable": "用量暂时不可用。",
-      "fiveHour": "5 小时已用",
-      "sevenDay": "7 天已用",
+      "fiveHour": "5 小时窗口",
+      "sevenDay": "7 天窗口",
       "resetsIn": "<1>{{time}}</1> 后重置"
     },
     "logIn": "登录",
@@ -898,7 +898,8 @@
       "creditsBecomeDefaultStay": "新聊天默认使用 Rome 额度。已有聊天留在 {{leaving}}，等你重新登录。",
       "pause": "聊天会暂停，直到你重新登录。",
       "pauseOrCredits": "聊天会暂停，直到你重新登录，或让所有聊天改用 Rome 额度。"
-    }
+    },
+    "lastChecked": "上次检查：{{time}}"
   },
   "advanced": {
     "presentationMode": {
