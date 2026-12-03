@@ -8,6 +8,7 @@ import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
 import { normalizeTab, TABS, tabToSlug } from "./SettingsTabPage";
+import "./settings-flat.css";
 
 /**
  * Settings, over the page the guardian came from: a menu of its sections beside
@@ -35,6 +36,7 @@ export default function SettingsDialog({
       open
       onClose={close}
       size="lg"
+      data-settings-flat=""
       initialFocusRef={section}
       // Spread, since the kit's prop list leaves this out: in a drilled-in view,
       // Escape steps back one level rather than leaving Settings.
@@ -78,7 +80,7 @@ export default function SettingsDialog({
       <div
         ref={section}
         tabIndex={-1}
-        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-background outline-none"
+        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-app-canvas outline-none"
       >
         <SettingsBackContext.Provider value={back}>{children}</SettingsBackContext.Provider>
       </div>

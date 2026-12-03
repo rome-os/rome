@@ -607,8 +607,10 @@ function UsageBar({
       {resetText && markerLeft !== null && (
         <div className="relative mt-1 h-4">
           <span
-            className="absolute -translate-x-1/2 whitespace-nowrap text-aux text-muted-foreground"
-            style={{ left: `${markerLeft}%` }}
+            className="absolute whitespace-nowrap text-aux text-muted-foreground"
+            // Shift by the marker's own share, so the label is centred on a
+            // middle marker and stays inside the bar at either end.
+            style={{ left: `${markerLeft}%`, transform: `translateX(-${markerLeft}%)` }}
           >
             <Trans
               i18nKey={resetsInLabel}
@@ -1120,7 +1122,10 @@ export function AiToolsPanel({
     <PanelMeasure>
       <PanelSection>
         {showHeader && <DefaultProviderNote state={defaultProvider} />}
-        <div className="divide-y divide-border overflow-hidden rounded-8 border border-border bg-surface">
+        <div
+          data-settings-rows=""
+          className="divide-y divide-border overflow-hidden rounded-8 border border-border bg-surface"
+        >
           {showRomeCredits && romeCredits && statusLoaded && noAccountLoggedIn && (
             <RomeCreditsRow
               credits={romeCredits}

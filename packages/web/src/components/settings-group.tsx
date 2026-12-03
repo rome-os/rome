@@ -3,7 +3,7 @@ import { useId, type ComponentProps, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export interface SettingsGroupProps extends Omit<ComponentProps<typeof Section>, "title"> {
-  /** Group label seated above the inset surface, aligned to its 16px row inset. */
+  /** Group heading, on the same left edge as the rows below it. */
   title: ReactNode;
   /** Optional id for the heading when a caller links `aria-labelledby` explicitly. */
   titleId?: string;
@@ -12,10 +12,8 @@ export interface SettingsGroupProps extends Omit<ComponentProps<typeof Section>,
 /**
  * A titled group of settings rows or cards.
  *
- * Aligns the group heading to the 16px text inset of `FormRow` and `Card`
- * (`px-4`), renders it in the quieter `text-aux` group-header role in muted
- * ink, and seats it 8px (`gap-2`) above its surface — matching the native iOS
- * `SettingsGroup` layout.
+ * The group has no surface of its own: the heading, in the `text-section`
+ * role, sits 4px (`gap-1`) above rows that share its left edge.
  */
 export function SettingsGroup({
   title,
@@ -33,11 +31,11 @@ export function SettingsGroup({
     <Section
       aria-label={ariaLabel}
       aria-labelledby={ariaLabel ? ariaLabelledBy : (ariaLabelledBy ?? headingId)}
-      className={cn("gap-2", className)}
+      className={cn("gap-1", className)}
       {...props}
     >
-      <SectionHeader className="px-4">
-        <SectionTitle id={headingId} className="text-aux text-muted-foreground">
+      <SectionHeader>
+        <SectionTitle id={headingId} className="text-section text-foreground">
           {title}
         </SectionTitle>
       </SectionHeader>
@@ -47,14 +45,14 @@ export function SettingsGroup({
 }
 
 /**
- * Explanatory note seated below a settings group surface, aligned to the same
- * 16px text inset as the group heading and rows.
+ * Explanatory note below a settings group, on the same left edge as its
+ * heading and rows.
  */
 export function SettingsGroupFooter({ className, ...props }: ComponentProps<"p">) {
   return (
     <p
       data-slot="settings-group-footer"
-      className={cn("px-4 text-aux [text-wrap-style:pretty] text-muted-foreground", className)}
+      className={cn("pt-1 text-aux [text-wrap-style:pretty] text-muted-foreground", className)}
       {...props}
     />
   );

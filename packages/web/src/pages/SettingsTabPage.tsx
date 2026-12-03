@@ -526,7 +526,7 @@ function FavorRequestRow({
   const declineBusy = busy === `decline:${request.id}`;
 
   return (
-    <div className="border-b border-border px-4 py-4 last:border-b-0">
+    <div className="border-b border-border py-4 last:border-b-0">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -711,7 +711,7 @@ function FavorsSection() {
   const history = requests.filter((request) => request.status !== "pending");
 
   return (
-    <Section>
+    <Section className="gap-8">
       <div className="grid gap-3 sm:grid-cols-3">
         <Card>
           <CardContent>
@@ -745,15 +745,15 @@ function FavorsSection() {
         </Card>
       </div>
 
-      <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+      <Section className="gap-1">
+        <div className="flex items-center justify-between gap-3">
           <h3 className="text-section text-foreground">Recharge</h3>
           <CreditCard className="size-4 text-muted-foreground" />
         </div>
         {packs.length === 0 ? (
-          <p className="px-4 py-4 text-ui text-muted-foreground">No recharge packs configured.</p>
+          <p className="py-4 text-ui text-muted-foreground">No recharge packs configured.</p>
         ) : (
-          <div className="grid gap-2 p-4 sm:grid-cols-2">
+          <div className="grid gap-2 py-4 sm:grid-cols-2">
             {packs.map((pack) => (
               <Button
                 key={pack.id}
@@ -781,12 +781,12 @@ function FavorsSection() {
         )}
       </Section>
 
-      <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-        <div className="border-b border-border px-4 py-3">
+      <Section className="gap-1">
+        <div>
           <h3 className="text-section text-foreground">Awaiting your payment decision</h3>
         </div>
         {pending.length === 0 ? (
-          <p className="px-4 py-4 text-ui text-muted-foreground">No pending favor requests.</p>
+          <p className="py-4 text-ui text-muted-foreground">No pending favor requests.</p>
         ) : (
           pending.map((request) => (
             <FavorRequestRow
@@ -802,8 +802,8 @@ function FavorsSection() {
       </Section>
 
       {failed.length > 0 && (
-        <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-          <div className="border-b border-border px-4 py-3">
+        <Section className="gap-1">
+          <div>
             <h3 className="text-section text-foreground">Failed owner-side actions</h3>
           </div>
           {failed.map((request) => (
@@ -819,12 +819,12 @@ function FavorsSection() {
         </Section>
       )}
 
-      <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-        <div className="border-b border-border px-4 py-3">
+      <Section className="gap-1">
+        <div>
           <h3 className="text-section text-foreground">Paid action requests</h3>
         </div>
         {history.length === 0 ? (
-          <p className="px-4 py-4 text-ui text-muted-foreground">No paid action requests yet.</p>
+          <p className="py-4 text-ui text-muted-foreground">No paid action requests yet.</p>
         ) : (
           history.map((request) => (
             <FavorRequestRow
@@ -839,16 +839,16 @@ function FavorsSection() {
         )}
       </Section>
 
-      <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-        <div className="border-b border-border px-4 py-3">
+      <Section className="gap-1">
+        <div>
           <h3 className="text-section text-foreground">Ledger</h3>
         </div>
         {ledger.length === 0 ? (
-          <p className="px-4 py-4 text-ui text-muted-foreground">No ledger entries yet.</p>
+          <p className="py-4 text-ui text-muted-foreground">No ledger entries yet.</p>
         ) : (
           <div className="divide-y divide-border">
             {ledger.map((entry) => (
-              <div key={entry.id} className="flex items-center justify-between gap-4 px-4 py-3">
+              <div key={entry.id} className="flex items-center justify-between gap-4 py-3">
                 <div className="min-w-0">
                   <p className="truncate text-ui text-foreground">
                     {favorLedgerKindLabel(entry.kind)}
