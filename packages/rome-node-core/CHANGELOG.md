@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.14](https://github.com/rome-os/rome/compare/node-core-v0.1.13...node-core-v0.1.14) (2026-12-03)
+
+
+### Features
+
+* **computer-use:** verify Rome Cloud origin in consent ([#2969](https://github.com/rome-os/rome/issues/2969)) ([7d6b89c](https://github.com/rome-os/rome/commit/7d6b89ce906a97d1211879f7ca3fd0d321a060f0))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.14
+
 ## [0.1.13](https://github.com/rome-os/rome/compare/node-core-v0.1.12...node-core-v0.1.13) (2026-12-02)
 
 
