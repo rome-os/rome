@@ -541,7 +541,7 @@ function UsageWindowTile({
   window: UsageWindowStatus | undefined;
   windowKey: "fiveHour" | "sevenDay";
 }) {
-  const { t } = useTranslation("settings");
+  useMinuteTick();
   const usagePercent = window?.usedPercent;
   const timePercent = getTimeElapsedPercent(window?.resetsAt, windowKey);
   const tone = getUsageTone(usagePercent, timePercent);
@@ -558,7 +558,7 @@ function UsageWindowTile({
     <div className="min-w-0 rounded-8 border border-border bg-surface-muted/50 px-4 py-3">
       <div className="flex items-baseline justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span className="text-ui font-medium text-foreground">{label}</span>
+          <span className="text-ui text-foreground">{label}</span>
           {resetText && (
             <span className="text-aux text-muted-foreground tabular-nums">
               <Trans
@@ -570,7 +570,7 @@ function UsageWindowTile({
           )}
         </div>
         <span
-          className={`text-ui font-medium tabular-nums ${
+          className={`text-ui tabular-nums ${
             !hasUsage
               ? "text-muted-foreground"
               : tone === "warning" || tone === "destructive"
@@ -658,6 +658,17 @@ function useMinuteTick() {
     const id = window.setInterval(() => setTick((tick) => tick + 1), 60_000);
     return () => window.clearInterval(id);
   }, []);
+}
+
+/** "Last checked 5 min. ago", beside Refresh. */
+function LastChecked({ at }: { at: string | undefined }) {
+  const { t, i18n } = useTranslation("settings");
+  useMinuteTick();
+  const time = checkedAgo(at, i18n.language, t);
+  if (!time) return null;
+  return (
+    <span className="text-ui text-muted-foreground">{t("aiTools.lastChecked", { time })}</span>
+  );
 }
 
 /** A provider card's status pill. */
@@ -763,8 +774,7 @@ export function AiToolsPanel({
   showHeader = true,
   onConnectedChange,
 }: AiToolsPanelProps) {
-  const { t, i18n } = useTranslation("settings");
-  useMinuteTick();
+  const { t } = useTranslation("settings");
   const providerName = useProviderName();
   const uid = useId();
   const [terminalPreset, setTerminalPreset] = useState<string | null>(null);
@@ -1162,14 +1172,17 @@ export function AiToolsPanel({
   const PanelSection = showHeader ? Section : Fragment;
 
   // The default first, the rest in their listed order.
+  // As the Default badge decides it: a default whose sign-in expired keeps its place.
   const defaultStatusKey =
     defaultProvider?.provider === "anthropic"
       ? "claude"
       : defaultProvider?.provider === "openai"
         ? "codex"
         : null;
+  const sortsFirst = (statusKey: AiToolProviderId) =>
+    statusKey === defaultStatusKey && toolStatus[statusKey]?.loggedIn === true;
   const orderedProviders = [...visibleProviders].sort(
-    (a, b) => Number(b.statusKey === defaultStatusKey) - Number(a.statusKey === defaultStatusKey),
+    (a, b) => Number(sortsFirst(b.statusKey)) - Number(sortsFirst(a.statusKey)),
   );
   // The latest usage read across the signed-in accounts, for "Last checked".
   const lastCheckedAt = orderedProviders
@@ -1178,7 +1191,6 @@ export function AiToolsPanel({
     .map((status) => status?.usage?.checkedAt)
     .filter((at): at is string => at !== undefined && !Number.isNaN(Date.parse(at)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-  const lastChecked = checkedAgo(lastCheckedAt, i18n.language, t);
 
   return (
     <PanelMeasure>
@@ -1462,11 +1474,7 @@ export function AiToolsPanel({
                 {refreshError}
               </p>
             ) : null}
-            {lastChecked && (
-              <span className="text-ui text-muted-foreground">
-                {t("aiTools.lastChecked", { time: lastChecked })}
-              </span>
-            )}
+            {showUsage && <LastChecked at={lastCheckedAt} />}
             <Button
               type="button"
               variant="outline"
