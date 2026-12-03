@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
@@ -69,7 +69,12 @@ function testController() {
 }
 
 function mockHelper(
-  options: { handshake?: HandshakeMode; socketMode?: number; autoStatus?: boolean } = {},
+  options: {
+    handshake?: HandshakeMode;
+    socketMode?: number;
+    autoStatus?: boolean;
+    recipient?: { nodeId: string; peerId: string };
+  } = {},
 ) {
   const events = new EventEmitter();
   const stalled = new Set<unknown>();
@@ -136,6 +141,15 @@ function mockHelper(
             ...(params.controller
               ? {
                   status: "challenge_required",
+                  ...(options.recipient &&
+                    params.controller.certificateChain && {
+                      authVersion: 2,
+                      verifiedOrigin: "rome_cloud",
+                      certificateDigest: createHash("sha256")
+                        .update(Buffer.from(params.controller.certificateChain[0], "base64"))
+                        .digest("hex"),
+                      ...options.recipient,
+                    }),
                   challenge: Buffer.alloc(32, 1).toString("base64"),
                   fingerprint:
                     options.handshake === "wrong_fingerprint"
@@ -283,12 +297,38 @@ describe("Computer Use Unix socket bridge", () => {
 
   it("refuses a legacy helper challenge when the controller presented a certificate", async () => {
     const helper = mockHelper();
-    const controller = { ...testController(), certificateChain: ["AAAA"] };
+    const controller = {
+      ...testController(),
+      certificateChain: ["AAAA"],
+      nodeId: "node",
+      peerId: "peer",
+    };
     await expect(helper.start({ controller })).rejects.toMatchObject({
       code: "invalid_certificate",
     });
     expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
     expect(existsSync(helper.stateDir)).toBe(false);
+  });
+
+  it.each([
+    "nodeId",
+    "peerId",
+  ] as const)("rejects a different %s before asking the controller to sign", async (field) => {
+    const recipient = { nodeId: "target-node", peerId: "requesting-peer" };
+    const helper = mockHelper({ recipient: { ...recipient, [field]: "unexpected" } });
+    let signed = false;
+    const controller = {
+      ...testController(),
+      ...recipient,
+      certificateChain: ["AAAA"],
+      sign: () => {
+        signed = true;
+        return Buffer.alloc(64);
+      },
+    };
+    await expect(helper.start({ controller })).rejects.toMatchObject({ code: "auth_failed" });
+    expect(helper.received).toMatchObject([{ method: "hello", params: { controller: recipient } }]);
+    expect(signed).toBe(false);
   });
 
   it("rejects a controller grant whose scope differs from the signed challenge", async () => {
@@ -676,6 +716,8 @@ it.skipIf(!canBuildNative)(
       type: "pkcs8",
     });
     const cloud = {
+      nodeId: "target-node",
+      peerId: instance.toLowerCase(),
       scope: "remote" as const,
       label: "Requester claim",
       publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
@@ -684,6 +726,7 @@ it.skipIf(!canBuildNative)(
     };
     let stateDir = "";
     let helperExit: Promise<unknown[]> | undefined;
+    let trustFixtureRoots = false;
     const launch = (controller?: LaunchOptions["controller"], options?: LaunchOptions) =>
       ComputerUseBridge.launch({
         appPath,
@@ -704,6 +747,7 @@ it.skipIf(!canBuildNative)(
               "--self-test-server",
               stateDir,
               "allow",
+              ...(trustFixtureRoots ? ["--trust-fixture-roots"] : []),
             ],
             { stdio: ["ignore", "ignore", "pipe"] },
           );
@@ -711,6 +755,10 @@ it.skipIf(!canBuildNative)(
           child.stderr?.on("data", (data) => process.stderr.write(data));
         },
       });
+    await expect(launch(cloud)).rejects.toMatchObject({ code: "invalid_certificate" });
+    expect(existsSync(stateDir)).toBe(false);
+    await helperExit;
+    trustFixtureRoots = true;
     for (const controller of [undefined, testController(), cloud]) {
       const bridge = await launch(controller);
       expect(bridge.verifiedOrigin).toBe(controller === cloud ? "rome_cloud" : undefined);
@@ -733,6 +781,7 @@ it.skipIf(!canBuildNative)(
     for (const certificateChain of [
       ["AAAA"],
       [certificates.expired],
+      [certificates.longLived],
       [certificates.foreignLeaf, certificates.foreignRoot],
     ]) {
       await expect(launch({ ...cloud, certificateChain })).rejects.toMatchObject({
@@ -742,7 +791,12 @@ it.skipIf(!canBuildNative)(
       await helperExit;
     }
     await expect(
-      launch({ ...testController(), certificateChain: cloud.certificateChain }),
+      launch({
+        ...testController(),
+        nodeId: cloud.nodeId,
+        peerId: cloud.peerId,
+        certificateChain: cloud.certificateChain,
+      }),
     ).rejects.toMatchObject({ code: "invalid_certificate" });
     await helperExit;
     await expect(
@@ -759,6 +813,7 @@ it.skipIf(!canBuildNative)(
     await helperExit;
 
     const host = new ComputerUseHost({
+      deviceId: () => cloud.nodeId,
       discover: async () => appPath,
       launch: (options) => launch(options.controller, options),
     });
@@ -780,9 +835,12 @@ it.skipIf(!canBuildNative)(
         hostPid: number;
       };
       expect(challenge.authVersion).toBe(certificateChain ? 2 : 1);
+      if (certificateChain)
+        expect(challenge).toMatchObject({ nodeId: cloud.nodeId, peerId: cloud.peerId });
       const payload = authorizationPayload(challenge, challenge.hostPid, {
         ...controller,
         scope: "remote",
+        ...(certificateChain && { nodeId: cloud.nodeId, peerId: cloud.peerId }),
       });
       const second = await call("computer.request_access", {
         challengeId: challenge.challengeId,

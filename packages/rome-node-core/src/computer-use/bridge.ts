@@ -15,6 +15,7 @@ import {
   type JsonObject,
   type HelperAccess,
   isCertificateChain,
+  isController,
   makeRequest,
   type Method,
   parseResponse,
@@ -161,7 +162,9 @@ export class ComputerUseBridge {
       label: controller.label,
       scope: controller.scope,
       certificateChain: controller.certificateChain?.slice(),
+      ...(controller.certificateChain && { nodeId: controller.nodeId, peerId: controller.peerId }),
     };
+    if (claim && !isController(claim)) throw new ComputerUseError("invalid_request");
     const { socket, secret, cleanup } = await launchHelper(options);
     const bridge = new ComputerUseBridge(socket, cleanup, requestTimeout);
     const abort =
@@ -218,6 +221,8 @@ export class ComputerUseBridge {
                   authVersion: 2,
                   verifiedOrigin: result.verifiedOrigin,
                   certificateDigest: result.certificateDigest,
+                  nodeId: result.nodeId,
+                  peerId: result.peerId,
                 }
               : { authVersion: 1 }),
           };

@@ -11,6 +11,18 @@ import os
 import Security
 
 final class SelfTest {
+    private static let certificateDate = Date(timeIntervalSince1970: 1_800_000_000)
+
+    static func cloudTrust(trustFixtureRoots: Bool) throws -> RomeCloudTrust {
+        var roots = RomeCloudTrust.productionRoots
+        if trustFixtureRoots {
+            guard let old = RomeCloudTrust.fixtures["rootA"], let new = RomeCloudTrust.fixtures["rootB"] else {
+                throw Failure("invalid_certificate")
+            }
+            roots = [old, new]
+        }
+        return RomeCloudTrust(roots: roots, verifyDate: certificateDate)
+    }
     private var assertions = 0
     private static let verifiedRemoteSigning = TrustedRemoteOverlay.SigningIdentity(
         teamID: "PU9BNSBJW7", identifier: "com.netease.uuremote.server", flags: SecCodeSignatureFlags.runtime.rawValue
@@ -2124,19 +2136,42 @@ final class SelfTest {
         let direct = try cert("direct")
         let intermediate = try cert("intermediate")
         let chained = try cert("chained")
-        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let date = SelfTest.certificateDate
         func verify(_ chain: [String], _ pins: [String], at time: Date = date) throws -> OriginCertificate {
-            try RomeCloudTrust.verify(chain, key: key, roots: pins, date: time)
+            try RomeCloudTrust(roots: pins, verifyDate: time).verify(chain, key: key)
         }
         let proof = try verify([direct], roots)
         try expect(proof.origin == .romeCloud && proof.digest.count == 64, "direct leaf binds Rome Cloud and its digest")
         try expect(try verify([chained, intermediate], roots).origin == .romeCloud, "rotated root verifies the intermediate")
+        let rotation = try [chained, intermediate, cert("crossSignedRootB")]
+        try expect(try verify(rotation, [roots[0]]).origin == .romeCloud, "the old pin verifies the cross-signed root")
+        try expect(try verify(rotation, roots).origin == .romeCloud, "both pins allow the shorter path to the new root")
+        try rejects("invalid_certificate") { _ = try verify([chained], roots) }
+        let path = try [chained, intermediate, roots[1]].map { encoded in
+            let der = try require(Data(base64Encoded: encoded), "path fixture DER")
+            return try require(SecCertificateCreateWithData(nil, der as CFData), "path fixture certificate")
+        }
+        try expect(!RomeCloudTrust.accepts(path: path, supplied: [path[0]], anchors: [path[2]]),
+                   "an evaluated path cannot borrow its intermediate from the Keychain")
+        try rejects("invalid_certificate") { _ = try verify([direct], [direct]) }
+        try rejects("invalid_certificate") { _ = try verify([cert("longLived")], roots) }
+        try rejects("invalid_certificate") { _ = try SelfTest.cloudTrust(trustFixtureRoots: false).verify([direct], key: key) }
+        try expect(try verify([cert("yearBoundary")], roots, at: Date(timeIntervalSince1970: 2_524_564_800)).origin == .romeCloud,
+                   "leaf validity can span UTCTime and GeneralizedTime")
+        func time(_ tag: UInt8, _ value: String) -> Data { Data([tag, UInt8(value.utf8.count)] + value.utf8) }
+        let start = time(0x17, "270115000000Z")
+        for end in [start, time(0x17, "270114235959Z"), time(0x17, "270122000001Z"), time(0x17, "2701150100Z"),
+                    time(0x17, "270115010000+0100"), time(0x17, "270115006000Z"), time(0x17, "27011501000xZ"),
+                    time(0x18, "20270230000000Z"), time(0x18, "20270115010000.0Z"), time(0x16, "270115010000Z")] {
+            try rejects("invalid_certificate") { try RomeCloudTrust.checkValidity(start + end) }
+        }
+        try RomeCloudTrust.checkValidity(time(0x17, "500101000000Z") + time(0x18, "19500102000000Z"))
         try rejects("invalid_certificate") { _ = try verify([chained, intermediate], [roots[0]]) }
         try rejects("invalid_certificate") { _ = try verify([direct], []) }
         try rejects("invalid_certificate") { _ = try verify([direct], roots, at: Date(timeIntervalSince1970: 1_500_000_000)) }
         try rejects("invalid_certificate") { _ = try verify([cert("expired")], roots) }
         let random = try ControllerKey(Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString())
-        try rejects("invalid_certificate") { _ = try RomeCloudTrust.verify([direct], key: random, roots: roots, date: date) }
+        try rejects("invalid_certificate") { _ = try RomeCloudTrust(roots: roots, verifyDate: date).verify([direct], key: random) }
         let foreign = try [cert("foreignLeaf"), cert("foreignRoot")]
         for chain in [foreign, [try cert("caLeaf")], [try cert("missingSAN")], [try cert("wrongSAN")],
                       [direct, intermediate], [direct, direct, direct, direct, direct], [], [""], ["AAAA"],
@@ -2147,32 +2182,15 @@ final class SelfTest {
         damaged[damaged.count - 1] ^= 1
         try rejects("invalid_certificate") { _ = try verify([damaged.base64EncodedString()], roots) }
 
-        // RFC 8032 test vector 1 signs the transcript with the key named in the leaf SAN.
-        let seed = Data([0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4,
-                         0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60])
-        let signer = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
-        let controller = ControllerClaim(key: key, label: "Controller", scope: .remote, certificate: proof)
-        let challenge = ControllerChallenge(instance: "instance", helper: 123, host: 456, controller: controller, mode: .sessionOnly)
-        let fields = ["rome-computer-use-auth-v2", "instance", "123", "456", challenge.base64,
-                      key.base64, "remote", "session_only", "rome_cloud", proof.digest]
-        func signed(_ fields: [String]) throws -> String {
-            try signer.signature(for: Data(fields.joined(separator: "\n").utf8)).base64EncodedString()
-        }
-        try expect(try challenge.verifies(signed(fields)), "v2 binds the certified controller")
-        for position in [0, 8, 9] {
-            var altered = fields
-            altered[position] += "x"
-            try expect(try !challenge.verifies(signed(altered)), "version, origin and certificate digest must match")
-        }
-
+        let certified = CertifiedController(leaf: proof, nodeId: "target-node", peerId: "requesting-peer")
         let host = try ProcessIdentity.read(getpid())
         try MainActor.assumeIsolated {
-            try statusMenuSources(key: key, proof: proof, host: host)
+            try statusMenuSources(key: key, proof: certified, host: host)
             @MainActor func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
             for (locale, title) in [(HelperLocale.en, "Verified source"), (.zhHans, "已验证来源"),
-                                    (.zhHant, "已驗證來源"), (.ja, "確認済みの送信元")] {
-                for certificate in [nil, proof] {
-                    let controller = ControllerClaim(key: key, label: "Untrusted label", scope: .remote, certificate: certificate)
+                                    (.zhHant, "已驗證來源"), (.ja, "確認済みの接続元")] {
+                for certificate in [nil, certified] {
+                    let controller = ControllerClaim(key: key, label: "Untrusted label", scope: .remote, certified: certificate)
                     let prompt = ConsentPrompt(locale: locale, mode: .sessionOnly, controller: controller,
                                                host: host, signingSummary: nil, deadline: .now())
                     let views = descendants(ConsentAccessory(prompt: prompt).view)
@@ -2184,19 +2202,30 @@ final class SelfTest {
                                "only the unverified dialog shows the controller label")
                     try expect(icons.count == (certificate == nil ? 1 : 2), "verified source renders its seal")
                 }
+                for label in ["Rome Cloud", "  rome   cloud  "] {
+                    let controller = ControllerClaim(key: key, label: label, scope: .remote)
+                    let prompt = ConsentPrompt(locale: locale, mode: .sessionOnly, controller: controller,
+                                               host: host, signingSummary: nil, deadline: .now())
+                    let views = descendants(ConsentAccessory(prompt: prompt).view)
+                    let text = views.compactMap { ($0 as? NSTextField)?.stringValue }
+                    try expect(prompt.claimedSource == nil && !text.contains { $0.contains(locale[.claimedSource]) || $0.contains("Rome Cloud") },
+                               "unverified consent omits a claim to the reserved name")
+                    try expect(text.contains(prompt.fingerprintLines!) && views.compactMap { ($0 as? NSImageView)?.image }.count == 1,
+                               "unverified consent keeps the fingerprint and omits the seal")
+                }
             }
         }
     }
 
-    @MainActor private func statusMenuSources(key: ControllerKey, proof: OriginCertificate, host: ProcessIdentity) throws {
+    @MainActor private func statusMenuSources(key: ControllerKey, proof: CertifiedController, host: ProcessIdentity) throws {
         let translations: [(HelperLocale, String, String)] = [
             (.en, "Verified Source", "Unverified Source"), (.zhHans, "已验证来源", "未验证来源"),
             (.zhHant, "已驗證來源", "未驗證來源"), (.ja, "確認済みの接続元", "未確認の接続元"),
         ]
         for (locale, verified, unverified) in translations {
             let store = MemoryKeychainItems().store
-            func session(_ label: String, _ certificate: OriginCertificate?, _ decision: ConsentDecision) throws -> SessionAuthorization {
-                let claim = ControllerClaim(key: key, label: label, scope: .remote, certificate: certificate)
+            func session(_ label: String, _ certificate: CertifiedController?, _ decision: ConsentDecision) throws -> SessionAuthorization {
+                let claim = ControllerClaim(key: key, label: label, scope: .remote, certified: certificate)
                 let prompt = ConsentPrompt(locale: locale, mode: .sessionOrPersistent, controller: claim,
                                            host: host, signingSummary: nil, deadline: .now() + .seconds(60))
                 return try authorize(prompt, store: store, consent: { _, _ in decision }, canContinue: { true })
@@ -2221,13 +2250,18 @@ final class SelfTest {
             try expect(desk.enrolled, "the user enrolled the unverified controller")
             try checkMenu(session("Rome Cloud", nil, .deny), source: unverified, label: "Desk Controller", excluding: "Rome Cloud")
             try store.revokeAll()
+            let fallback = URL(fileURLWithPath: host.executable).lastPathComponent
+            for label in ["Rome Cloud", "  rome   cloud  "] {
+                try checkMenu(session(label, nil, .allowPersistent), source: unverified, label: fallback, excluding: "Rome Cloud")
+                try store.revokeAll()
+            }
             let enrolled = try session("Fake Label", proof, .allowPersistent)
             try expect(enrolled.enrolled && (try store.lookup(publicKey: key.base64))?.label == "Rome Cloud",
                        "verified enrollment stores the source shown at consent")
             try checkMenu(enrolled, source: verified)
             let reused = try session("Rome Cloud", nil, .deny)
             try expect(reused.persistent != nil && !reused.enrolled, "the unverified session reuses the enrolled key")
-            try checkMenu(reused, source: unverified)
+            try checkMenu(reused, source: unverified, label: fallback, excluding: "Rome Cloud")
             try store.enroll(TrustedKeyRecord(key: key, label: "Fake Label", scope: .remote))
             try checkMenu(session("Fake Label", proof, .deny), source: verified)
         }
@@ -2757,12 +2791,13 @@ final class SelfTest {
                    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0,
                    "controller fixture has a bounded read")
         try expect(try socketAddress(path + "/helper.sock", { connect(fd, $0, $1) }) == 0, "connect controller socket")
+        let trust = try SelfTest.cloudTrust(trustFixtureRoots: true)
         done.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             defer { done.leave() }
             do {
                 try serve(listener: listener, host: host, handshake: Handshake(key: key, host: host.pid),
-                          admission: admission, desktop: nil, store: store, consent: consent, permissionChecks: permissions,
+                          admission: admission, desktop: nil, store: store, consent: consent, cloudTrust: trust, permissionChecks: permissions,
                           worker: worker)
             } catch {
                 _ = admission.stop((error as? Failure)?.code ?? "internal_error")
@@ -2991,6 +3026,8 @@ final class SelfTest {
 
         for chain: Any in [NSNull(), [], ["AAAA"], [try require(RomeCloudTrust.fixtures["direct"], "leaf for a different key")]] {
             var claim: [String: Any] = controller
+            claim["nodeId"] = "target-node"
+            claim["peerId"] = "requesting-peer"
             claim["certificateChain"] = chain
             try withControllerSocket(path, store: store, consent: invalid.provider(.allowSession)) { fd, _, key in
                 try failed(hello(fd, key, ["controller": claim]), "invalid_certificate")
@@ -2998,6 +3035,48 @@ final class SelfTest {
             }
         }
         try expect(invalid.prompts.isEmpty, "invalid certificates close the socket before consent")
+
+        // RFC 8032 test vector 1 signs the transcript with the key named in the leaf SAN.
+        let seed = Data([0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4,
+                         0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60])
+        let signer = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+        let certifiedKey = signer.publicKey.rawRepresentation.base64EncodedString()
+        let leaf = try require(RomeCloudTrust.fixtures["direct"], "certified controller leaf")
+        let digest = SHA256.hash(data: try require(Data(base64Encoded: leaf), "leaf DER")).map { String(format: "%02x", $0) }.joined()
+        let certified: [String: Any] = ["publicKey": certifiedKey, "label": "Cloud", "scope": "remote", "certificateChain": [leaf],
+                                         "nodeId": "target-node", "peerId": "requesting-peer"]
+        for (field, value): (String, Any?) in [("nodeId", nil), ("peerId", nil), ("nodeId", "node\n"), ("peerId", "a\rb"),
+                                              ("nodeId", ""), ("peerId", "a\u{7f}"), ("nodeId", String(repeating: "x", count: 129)),
+                                              ("peerId", "é"), ("scope", "local")] {
+            var claim = certified
+            claim[field] = value
+            try withControllerSocket(path, store: store, consent: invalid.provider(.allowSession)) { fd, _, key in
+                try failed(hello(fd, key, ["controller": claim]), "invalid_request")
+                try closed(fd)
+            }
+        }
+        let approved = ConsentProbe()
+        for changedField: Int? in [0, 8, 9, 10, 11, nil] {
+            try withControllerSocket(path, store: store, consent: approved.provider(.allowSession)) { fd, _, key in
+                let reply = try result(hello(fd, key, ["controller": certified]))
+                try expect(reply["authVersion"] as? Int == 2 && reply["nodeId"] as? String == "target-node" &&
+                           reply["peerId"] as? String == "requesting-peer", "v2 echoes both recipient IDs")
+                let instance = try require(reply["instance"] as? String, "v2 instance")
+                let nonce = try require(reply["challenge"] as? String, "v2 challenge")
+                var fields = ["rome-computer-use-auth-v2", instance, String(getpid()), String(getpid()), nonce, certifiedKey,
+                              "remote", "session_only", "rome_cloud", digest, "target-node", "requesting-peer"]
+                if let changedField { fields[changedField] += "x" }
+                let signature = try signer.signature(for: Data(fields.joined(separator: "\n").utf8))
+                let grant = try answer(fd, signature)
+                if changedField != nil {
+                    try failed(grant, "auth_failed")
+                    try closed(fd)
+                } else {
+                    try expect(try result(grant)["verifiedOrigin"] as? String == "rome_cloud", "v2 grants the verified source")
+                }
+            }
+        }
+        try expect(invalid.prompts.isEmpty && approved.prompts.count == 1, "only the matching v2 signature reaches consent")
 
         let unavailable = KeychainTrustedKeyStore(accessGroup: nil, items: MemoryKeychainItems())
         let once = ConsentProbe()

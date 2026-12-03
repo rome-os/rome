@@ -87,11 +87,17 @@ enum ConsentMode: String, Decodable, Sendable {
     }
 }
 
+struct CertifiedController: Sendable {
+    let leaf: OriginCertificate
+    let nodeId: String
+    let peerId: String
+}
+
 struct ControllerClaim: Sendable {
     let key: ControllerKey
     let label: String
     let scope: ControllerScope
-    var certificate: OriginCertificate? = nil
+    var certified: CertifiedController? = nil
 }
 
 struct Hello {
@@ -112,8 +118,10 @@ struct Hello {
             let label: String
             let scope: ControllerScope
             let certificateChain: [String]?
+            let nodeId: String?
+            let peerId: String?
 
-            enum CodingKeys: CodingKey { case publicKey, label, scope, certificateChain }
+            enum CodingKeys: CodingKey { case publicKey, label, scope, certificateChain, nodeId, peerId }
 
             init(from decoder: Decoder) throws {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -125,7 +133,13 @@ struct Hello {
                         throw Failure("invalid_certificate")
                     }
                     certificateChain = chain
-                } else { certificateChain = nil }
+                    nodeId = try fields.decode(String.self, forKey: .nodeId)
+                    peerId = try fields.decode(String.self, forKey: .peerId)
+                } else {
+                    certificateChain = nil
+                    nodeId = nil
+                    peerId = nil
+                }
             }
         }
 
@@ -150,7 +164,7 @@ struct Hello {
         }
     }
 
-    init(_ data: Data, preferred: [String]) throws {
+    init(_ data: Data, preferred: [String], cloudTrust: RomeCloudTrust = .production) throws {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch let failure as Failure { throw failure }
@@ -162,12 +176,20 @@ struct Hello {
         certificateChain = options.controller?.certificateChain
         if let claim = options.controller, let label = sanitizeLabel(claim.label) {
             let key = try ControllerKey(claim.publicKey)
-            let certificate = try claim.certificateChain.map { try RomeCloudTrust.verify($0, key: key) }
-            controller = ControllerClaim(key: key, label: label, scope: claim.scope, certificate: certificate)
+            let certified = try claim.certificateChain.map { chain in
+                guard claim.scope == .remote, let nodeId = claim.nodeId, let peerId = claim.peerId,
+                      Self.validRecipientId(nodeId), Self.validRecipientId(peerId) else { throw Failure("invalid_request") }
+                return CertifiedController(leaf: try cloudTrust.verify(chain, key: key), nodeId: nodeId, peerId: peerId)
+            }
+            controller = ControllerClaim(key: key, label: label, scope: claim.scope, certified: certified)
         } else {
             guard options.controller == nil, mode == .sessionOnly else { throw Failure("invalid_request") }
             controller = nil
         }
+    }
+
+    private static func validRecipientId(_ value: String) -> Bool {
+        (1...128).contains(value.utf8.count) && value.utf8.allSatisfy { (0x21...0x7e).contains($0) }
     }
 }
 
@@ -183,10 +205,12 @@ struct ControllerChallenge: Sendable {
         expires = now + .seconds(60)
         key = controller.key
         var fields = [
-            controller.certificate == nil ? "rome-computer-use-auth-v1" : "rome-computer-use-auth-v2", instance, String(helper), String(host),
+            controller.certified == nil ? "rome-computer-use-auth-v1" : "rome-computer-use-auth-v2", instance, String(helper), String(host),
             base64, controller.key.base64, controller.scope.rawValue, mode.rawValue,
         ]
-        if let certificate = controller.certificate { fields += [certificate.origin.rawValue, certificate.digest] }
+        if let certified = controller.certified {
+            fields += [certified.leaf.origin.rawValue, certified.leaf.digest, certified.nodeId, certified.peerId]
+        }
         payload = Data(fields.joined(separator: "\n").utf8)
     }
 

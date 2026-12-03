@@ -49,7 +49,11 @@ interface AccessRequest {
   signature?: unknown;
 }
 
-function accessRequest(args: unknown): AccessRequest | undefined {
+function accessRequest(
+  args: unknown,
+  peer: string,
+  deviceId?: () => string | undefined,
+): AccessRequest | undefined {
   if (args === undefined) return {};
   if (!isRecord(args)) return;
   const keys = Object.keys(args);
@@ -64,7 +68,12 @@ function accessRequest(args: unknown): AccessRequest | undefined {
     )
   )
     return;
-  const claim = { label: "Remote controller", ...args.controller, scope: "remote" };
+  const claim = {
+    label: "Remote controller",
+    ...args.controller,
+    scope: "remote",
+    ...(args.controller.certificateChain !== undefined && { nodeId: deviceId?.(), peerId: peer }),
+  };
   if (isController(claim)) return { controller: claim };
 }
 
@@ -105,6 +114,7 @@ type Bridge = Pick<
 export type EnsureComputerUseHelper = (options?: { force?: boolean }) => Promise<boolean>;
 
 export interface HelperOptions {
+  deviceId?: () => string | undefined;
   computerUseLocale?: () => string | undefined;
   ensureHelper?: EnsureComputerUseHelper;
   strictBundledAppPath?: boolean;
@@ -232,7 +242,7 @@ export class ComputerUseHost {
   private readonly operations = {
     "computer.request_access": {
       usage:
-        "{} requests local approval. With {controller: {publicKey, label?, certificateChain?}}, sign the returned challenge for remote scope and session_only, then send {challengeId, signature}.",
+        "{} requests local approval. With {controller: {publicKey, label?, certificateChain?}}, check the v2 nodeId and peerId against the target device and your own peer ID before signing. Sign for remote scope and session_only, then send {challengeId, signature}.",
       run: async (session, input) => {
         // prepare validates the request before reserving or replacing a session.
         const args = input as AccessRequest;
@@ -436,7 +446,7 @@ export class ComputerUseHost {
         title: "Window Control",
         state,
         personal: true,
-        controllerAuthVersions: [1, 2],
+        controllerAuthVersions: [1],
         actions: Object.keys(this.operations),
       },
       actions: advertised.map(([action]) => action),
@@ -459,7 +469,7 @@ export class ComputerUseHost {
       session = undefined;
     }
     const requesting = action === "computer.request_access";
-    const access = requesting ? accessRequest(args) : undefined;
+    const access = requesting ? accessRequest(args, peer, this.deps.deviceId) : undefined;
     const starting = access !== undefined && access.challengeId === undefined;
     const restarting = starting && session?.stop ? session : undefined;
     const cancelRevision = restarting?.cancelRevision;

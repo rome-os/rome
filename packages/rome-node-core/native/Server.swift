@@ -299,11 +299,17 @@ struct ConsentPrompt: Sendable {
 
     var interruption: Failure { Failure(DispatchTime.now() >= deadline ? "consent_expired" : "cancelled") }
 
-    var verifiedOrigin: VerifiedOrigin? { controller?.certificate?.origin }
-    var claimedSource: String? { verifiedOrigin == nil ? controller?.label : nil }
+    var verifiedOrigin: VerifiedOrigin? { controller?.certified?.leaf.origin }
+    func unverifiedLabel(_ raw: String?) -> String? {
+        guard verifiedOrigin == nil, let label = raw.flatMap(sanitizeLabel),
+              label.caseInsensitiveCompare(VerifiedOrigin.romeCloud.name) != .orderedSame else { return nil }
+        return label
+    }
+
+    var claimedSource: String? { unverifiedLabel(controller?.label) }
 
     var label: String {
-        verifiedOrigin?.name ?? claimedSource ?? sanitizeLabel(URL(fileURLWithPath: host.executable).lastPathComponent) ?? locale[.source]
+        verifiedOrigin?.name ?? claimedSource ?? unverifiedLabel(URL(fileURLWithPath: host.executable).lastPathComponent) ?? locale[.source]
     }
 }
 
@@ -312,7 +318,7 @@ struct SessionAuthorization: Sendable {
     var persistent: TrustedKeyRecord?
     var enrolled = false
 
-    var label: String { prompt.verifiedOrigin?.name ?? persistent?.label ?? prompt.label }
+    var label: String { prompt.unverifiedLabel(persistent?.label) ?? prompt.label }
 
     var result: [String: Any] {
         var result: [String: Any] = ["auth": persistent == nil ? "session" : "persistent", "locale": prompt.locale.rawValue]
@@ -366,6 +372,7 @@ func authorize(_ prompt: ConsentPrompt, store: any TrustedKeyStore, consent: Con
 
 func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
            admission: Admission, desktop: DesktopSession?, store: any TrustedKeyStore, consent: ConsentProvider,
+           cloudTrust: RomeCloudTrust = .production,
            permissionChecks: PermissionChecks? = nil,
            worker: DispatchQueue = DispatchQueue(label: "rome.computer-use.window", qos: .userInitiated)) throws {
     defer { listener.removeSocket() }
@@ -410,7 +417,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         return
     }
     let hello: Hello
-    do { hello = try Hello(helloData, preferred: Locale.preferredLanguages) }
+    do { hello = try Hello(helloData, preferred: Locale.preferredLanguages, cloudTrust: cloudTrust) }
     catch {
         try connection.sendNow(Wire.failure(first.id, (error as? Failure)?.code ?? "invalid_request"))
         return
@@ -426,10 +433,12 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         let challenge = ControllerChallenge(instance: instance, helper: helper, host: host.pid, controller: controller, mode: hello.mode)
         var reply = identification
         reply["status"] = "challenge_required"
-        if let certificate = controller.certificate {
+        if let certified = controller.certified {
             reply["authVersion"] = 2
-            reply["verifiedOrigin"] = certificate.origin.rawValue
-            reply["certificateDigest"] = certificate.digest
+            reply["verifiedOrigin"] = certified.leaf.origin.rawValue
+            reply["certificateDigest"] = certified.leaf.digest
+            reply["nodeId"] = certified.nodeId
+            reply["peerId"] = certified.peerId
         }
         reply["challenge"] = challenge.base64
         reply["fingerprint"] = controller.key.fingerprint
@@ -472,7 +481,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         guard let id = try awaitSignature() else { return }
         // A leaf or intermediate can expire while the remote signer holds the challenge.
         if let chain = hello.certificateChain {
-            do { _ = try RomeCloudTrust.verify(chain, key: controller.key) }
+            do { _ = try cloudTrust.verify(chain, key: controller.key) }
             catch {
                 try connection.sendNow(Wire.failure(id, "invalid_certificate"))
                 return

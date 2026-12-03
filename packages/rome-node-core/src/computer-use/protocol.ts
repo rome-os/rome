@@ -121,6 +121,8 @@ export interface ControllerClaim {
   label: string;
   scope: "remote" | "local";
   certificateChain?: string[];
+  nodeId?: string;
+  peerId?: string;
 }
 
 interface HelperIdentity {
@@ -132,8 +134,20 @@ interface HelperIdentity {
 export type VerifiedOrigin = "rome_cloud";
 
 type AuthVersion =
-  | { authVersion?: 1; verifiedOrigin?: never; certificateDigest?: never }
-  | { authVersion: 2; verifiedOrigin: VerifiedOrigin; certificateDigest: string };
+  | {
+      authVersion?: 1;
+      verifiedOrigin?: never;
+      certificateDigest?: never;
+      nodeId?: never;
+      peerId?: never;
+    }
+  | {
+      authVersion: 2;
+      verifiedOrigin: VerifiedOrigin;
+      certificateDigest: string;
+      nodeId: string;
+      peerId: string;
+    };
 
 export type AuthorizationChallenge = Pick<HelperIdentity, "instance" | "helperPid"> & {
   challenge: string;
@@ -341,11 +355,22 @@ export function isCertificateChain(value: unknown): value is string[] {
   return true;
 }
 
+function isRecipientId(value: unknown): value is string {
+  return (
+    typeof value === "string" && value.length > 0 && value.length <= 128 && !/[^!-~]/.test(value)
+  );
+}
+
 export function isController(value: unknown): value is ControllerClaim {
   return (
     isObject(value) &&
-    hasOnlyKeys(value, "publicKey", "label", "scope", "certificateChain") &&
-    (value.certificateChain === undefined || isCertificateChain(value.certificateChain)) &&
+    hasOnlyKeys(value, "publicKey", "label", "scope", "certificateChain", "nodeId", "peerId") &&
+    (value.certificateChain === undefined
+      ? value.nodeId === undefined && value.peerId === undefined
+      : isCertificateChain(value.certificateChain) &&
+        value.scope === "remote" &&
+        isRecipientId(value.nodeId) &&
+        isRecipientId(value.peerId)) &&
     isControllerKey(value.publicKey) &&
     isLabel(value.label) &&
     isScope(value.scope)
@@ -531,14 +556,20 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
           "authVersion",
           "verifiedOrigin",
           "certificateDigest",
+          "nodeId",
+          "peerId",
         ) &&
           ((result.authVersion === 2 &&
             result.verifiedOrigin === "rome_cloud" &&
+            isRecipientId(result.nodeId) &&
+            isRecipientId(result.peerId) &&
             typeof result.certificateDigest === "string" &&
             /^[0-9a-f]{64}$/.test(result.certificateDigest)) ||
             ((result.authVersion === undefined || result.authVersion === 1) &&
               result.verifiedOrigin === undefined &&
-              result.certificateDigest === undefined)) &&
+              result.certificateDigest === undefined &&
+              result.nodeId === undefined &&
+              result.peerId === undefined)) &&
           !!decodeBase64(challenge) &&
           isFingerprint(fingerprint)
       : hasOnlyKeys(result, ...keys, "auth", "access") &&
@@ -758,10 +789,11 @@ export function controllerFingerprint(publicKey: string): string {
   return hex.slice(0, 32).toUpperCase().match(/.{4}/g)!.join("-");
 }
 
+/** For v2, supply the addressed device and the signer's own peer ID from the request context. */
 export function authorizationPayload(
   hello: AuthorizationChallenge,
   hostPid: number,
-  controller: Pick<ControllerClaim, "publicKey" | "scope" | "certificateChain">,
+  controller: Omit<ControllerClaim, "label">,
   mode: ConsentMode = "session_only",
 ): Buffer {
   if (hello.authVersion !== undefined && hello.authVersion !== 1 && hello.authVersion !== 2)
@@ -785,6 +817,14 @@ export function authorizationPayload(
         hello.certificateDigest
     )
       throw new ComputerUseError("invalid_certificate");
+    if (
+      controller.scope !== "remote" ||
+      !isRecipientId(hello.nodeId) ||
+      !isRecipientId(hello.peerId)
+    )
+      throw new ComputerUseError("invalid_request");
+    if (hello.nodeId !== controller.nodeId || hello.peerId !== controller.peerId)
+      throw new ComputerUseError("auth_failed");
   } else if (
     controller.certificateChain !== undefined ||
     hello.verifiedOrigin !== undefined ||
@@ -802,7 +842,9 @@ export function authorizationPayload(
       controller.publicKey,
       controller.scope,
       mode,
-      ...(hello.authVersion === 2 ? [hello.verifiedOrigin, hello.certificateDigest] : []),
+      ...(hello.authVersion === 2
+        ? [hello.verifiedOrigin, hello.certificateDigest, hello.nodeId, hello.peerId]
+        : []),
     ].join("\n"),
   );
 }

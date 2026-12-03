@@ -751,7 +751,7 @@ it("routes JSON and PNG by peer and writes only metadata to the host audit", asy
           title: "Window Control",
           state: "needs_permission",
           personal: true,
-          controllerAuthVersions: [1, 2],
+          controllerAuthVersions: [1],
           actions: expect.arrayContaining(["computer.windows", "computer.observe"]),
         },
       ],
@@ -1521,6 +1521,7 @@ it("completes a peer-bound remote challenge once, before starting consent", asyn
   const key = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
   const certificateChain = [Buffer.from("leaf").toString("base64")];
   const digest = createHash("sha256").update("leaf").digest("hex");
+  const recipient = { nodeId: "target-node", peerId: peer };
   const hello: AuthorizationChallenge = {
     instance: randomUUID(),
     helperPid: 456,
@@ -1528,11 +1529,13 @@ it("completes a peer-bound remote challenge once, before starting consent", asyn
     authVersion: 2,
     verifiedOrigin: "rome_cloud",
     certificateDigest: digest,
+    ...recipient,
   };
   let holdConsent: (() => void) | undefined;
   let now = 0;
   let launches = 0;
-  const host = new ComputerUseHost({ now: () => now });
+  const request = "computer.request_access";
+  const host = new ComputerUseHost({ now: () => now, deviceId: () => recipient.nodeId });
   mock.launch.mockImplementation(
     async (options: Parameters<typeof ComputerUseBridge.launch>[0]) => {
       launches++;
@@ -1540,7 +1543,13 @@ it("completes a peer-bound remote challenge once, before starting consent", asyn
       if (!options.controller) throw new Error("expected a controller");
       const claim = options.controller;
       expect(options.consentMode).toBe("session_only");
-      expect(claim).toMatchObject({ publicKey: key, scope: "remote", certificateChain });
+      expect(claim).toMatchObject({
+        publicKey: key,
+        scope: "remote",
+        certificateChain,
+        ...recipient,
+      });
+      expect(await runHost(host, request, {})).toMatchObject(error("busy"));
       await claim.sign(authorizationPayload(hello, process.pid, claim), options.signal!, hello);
       if (holdConsent)
         await new Promise<void>((resolve) => {
@@ -1550,7 +1559,6 @@ it("completes a peer-bound remote challenge once, before starting consent", asyn
     },
   );
   cleanups.push(() => host.disconnect());
-  const request = "computer.request_access";
   const begin = async () => {
     const reply = await runHost(host, request, {
       controller: { publicKey: key, certificateChain },
@@ -1560,9 +1568,9 @@ it("completes a peer-bound remote challenge once, before starting consent", asyn
       result: { status: "challenge_required", hostPid: process.pid, ...hello },
     });
     if (!reply.ok) throw new Error("missing challenge");
-    return reply.result as AuthorizationChallenge & { challengeId: string; hostPid: number };
+    return reply.result as typeof hello & { challengeId: string; hostPid: number };
   };
-  const response = (challenge: Awaited<ReturnType<typeof begin>>) => ({
+  const response = (challenge: Awaited<ReturnType<typeof begin>>, expected = recipient) => ({
     challengeId: challenge.challengeId,
     signature: sign(
       null,
@@ -1570,10 +1578,16 @@ it("completes a peer-bound remote challenge once, before starting consent", asyn
         publicKey: key,
         scope: "remote",
         certificateChain,
+        ...expected,
       }),
       privateKey,
     ).toString("base64"),
   });
+  const mismatched = await begin();
+  const otherRecipient = { nodeId: "other-node", peerId: other };
+  const wrongRecipient = response({ ...mismatched, ...otherRecipient }, otherRecipient);
+  expect(await runHost(host, request, wrongRecipient)).toMatchObject(error("auth_failed"));
+  expect(await runHost(host, "computer.status")).toMatchObject({ result: { status: "idle" } });
   const first = await begin();
   now += 1_000;
   expect(await runHost(host, request, {})).toMatchObject({
@@ -1592,7 +1606,7 @@ it("completes a peer-bound remote challenge once, before starting consent", asyn
   expect(await runHost(host, request, { controller: { publicKey: key } })).toMatchObject(
     error("busy"),
   );
-  expect(launches).toBe(1);
+  expect(launches).toBe(2);
   const awaitingAudit = host.prepare(request, peer, finish)!;
   try {
     expect(
@@ -1650,11 +1664,11 @@ it("completes a peer-bound remote challenge once, before starting consent", asyn
   await expect
     .poll(() => runHost(host, "computer.status"))
     .toMatchObject({ result: { status: "authorized", verifiedOrigin: "rome_cloud" } });
-  expect(launches).toBe(5);
+  expect(launches).toBe(6);
 });
 
 it("returns the helper's certificate rejection to the first request and releases the peer", async () => {
-  const host = new ComputerUseHost();
+  const host = new ComputerUseHost({ deviceId: () => "target-node" });
   cleanups.push(() => host.disconnect());
   mock.launch
     .mockRejectedValueOnce(new ComputerUseError("invalid_certificate"))
@@ -1682,10 +1696,41 @@ it("returns the helper's certificate rejection to the first request and releases
   expect(mock.launch.mock.calls[1][0]).not.toHaveProperty("controller");
 });
 
+it("uses the executor device and gateway peer for certified requests before helper discovery", async () => {
+  let deviceId: string | undefined;
+  const host = executor(noAudit, undefined, { deviceId: () => deviceId });
+  const request = "computer.request_access";
+  const controller = {
+    publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+    certificateChain: ["AAAA"],
+  };
+  expect(await host.json(request, { controller })).toMatchObject(error("invalid_request"));
+  deviceId = "local-device";
+  for (const supplied of [{ nodeId: deviceId }, { peerId: peer }]) {
+    expect(await host.json(request, { controller: { ...controller, ...supplied } })).toMatchObject(
+      error("invalid_request"),
+    );
+    expect(await host.json(request, { controller, ...supplied })).toMatchObject(
+      error("invalid_request"),
+    );
+  }
+  expect(mock.discover).not.toHaveBeenCalled();
+  expect(mock.launch).not.toHaveBeenCalled();
+  mock.launch.mockRejectedValue(new ComputerUseError("invalid_certificate"));
+  expect(await host.json(request, { controller }, other)).toMatchObject(
+    error("invalid_certificate"),
+  );
+  expect(mock.launch.mock.calls[0][0].controller).toMatchObject({
+    ...controller,
+    nodeId: deviceId,
+    peerId: other,
+  });
+});
+
 it("limits helper launches per peer across pre-challenge failures without holding active slots", async () => {
   rs.useFakeTimers();
   cleanups.push(() => rs.useRealTimers());
-  const host = new ComputerUseHost({ now: Date.now });
+  const host = new ComputerUseHost({ now: Date.now, deviceId: () => "target-node" });
   cleanups.push(() => host.disconnect());
   const request = "computer.request_access";
   const controller = {

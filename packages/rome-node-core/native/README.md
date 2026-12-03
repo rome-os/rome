@@ -153,6 +153,10 @@ The helper accepts these fields on a controller.
 | `label` | A display name for the source. The helper removes control and direction markers, collapses whitespace, and keeps up to 64 characters. |
 | `scope` | `remote` or `local`, according to where the caller keeps the private key |
 | `certificateChain` | Optional array of 1 to 4 X.509 certificates, leaf first, followed by its issuers in order. Use canonical standard Base64 of DER, up to 16 KiB per decoded certificate. |
+| `nodeId` | With a certificate chain, the host supplies its own device ID. |
+| `peerId` | With a certificate chain, the host supplies the requesting peer ID from the authenticated gateway session. |
+
+A certified controller requires `remote` scope. Each ID must contain 1 to 128 printable ASCII bytes from `!` through `~`.
 
 The helper rejects an invalid controller, an empty sanitized label, an
 unknown mode, or a mode that requires a missing controller with
@@ -195,7 +199,7 @@ sending the next request.
 
 After a valid signature, a key already authorized for the same scope starts
 a persistent session without a dialog. This applies to all three modes.
-For an uncertified controller, the grant reply includes the stored label.
+For an uncertified controller, the grant reply uses the stored label unless it names Rome Cloud.
 A new key or a scope change requires a
 dialog with the choices for the requested mode. Session approval leaves
 the Keychain untouched. Persistent approval saves the key and scope before
@@ -211,7 +215,8 @@ The `authorize` reply includes `auth` (`session` or `persistent`),
 The helper verifies `certificateChain` with Apple's basic X.509 policy against
 the dedicated public roots in [RomeCloudTrust.swift](RomeCloudTrust.swift).
 It checks the supplied path offline, including signatures and validity dates.
-The leaf must be an end-entity certificate. Its Subject Alternative Name must
+The leaf must be an end-entity certificate with a lifetime of at most seven days.
+Its Subject Alternative Name must
 include a URI with this exact prefix followed by the raw 32-byte controller
 public key in unpadded Base64url.
 
@@ -224,18 +229,32 @@ every presented chain. To enable issuance, the maintainers of
 `amantru/rome-cloud` supply the public root certificate. Add its DER as one
 canonical Base64 string in that array. For a PEM certificate, use the Base64
 body with the line breaks removed. The signed helper carries the pins.
-Only the self-test build includes the fixture certificates.
+Only the self-test build includes the fixture certificates. Its test server trusts the fixture roots only with `--trust-fixture-roots`.
 
 Rome Cloud can renew leaves and intermediates under the same root. To rotate a
 root, first release helpers with both pins. Continue issuing chains under the old
 root until the targeted helpers have the new pin. Then switch issuers. Remove
 the retired pin in a later helper release after its chains have expired.
 
-For a valid chain, the challenge carries `authVersion: 2`,
-`verifiedOrigin: "rome_cloud"` and `certificateDigest`, the lowercase hex
-SHA-256 digest of the leaf DER. Sign the same eight fields as v1 with
-`rome-computer-use-auth-v2` on the first line, then append two more lines,
-`rome_cloud` and the digest. Use one LF between fields and no final newline.
+For a valid chain, the challenge carries `authVersion: 2`, `verifiedOrigin: "rome_cloud"`, `certificateDigest`, `nodeId`, and `peerId`.
+The digest is the lowercase hex SHA-256 digest of the leaf DER.
+The helper echoes both IDs from `hello.controller`. Sign these UTF-8 fields with one LF between fields and no final newline.
+
+```text
+rome-computer-use-auth-v2
+<instance>
+<decimal helperPid>
+<decimal hostPid>
+<challenge>
+<publicKey>
+<scope>
+<consentMode>
+<verifiedOrigin>
+<certificateDigest>
+<nodeId>
+<peerId>
+```
+
 After the signature arrives, the helper checks the chain again before consent.
 The successful grant includes `verifiedOrigin: "rome_cloud"`.
 The helper rejects a bad chain with `invalid_certificate` and a bad signature
@@ -243,20 +262,26 @@ with `auth_failed` before opening the dialog.
 
 ### Remote controller handshake
 
-In `system.info`, the `computer_use` capability advertises `controllerAuthVersions: [1, 2]`.
+In `system.info`, the `computer_use` capability advertises `controllerAuthVersions: [1]` while `productionRoots` is empty.
+When the helper ships production roots, change the advertised versions to `[1, 2]`.
 On that host, call `computer.request_access` with
 `{controller: {publicKey, label?, certificateChain?}}`. The host sets
 `scope` to `remote` and `consentMode` to `session_only`. A
 `challenge_required` response contains `challengeId`, `instance`, `helperPid`,
 `hostPid`, `challenge` and `authVersion`. For v2 it also contains the
-verified origin and leaf digest. Use `authorizationPayload` from
-`@rome-os/node-core` to build the bytes to sign. From the same peer, send
+verified origin, leaf digest, and both IDs.
+Before signing, Rome Cloud checks that `nodeId` matches the device it addressed and `peerId` matches its own gateway peer ID.
+Pass both expected IDs from the outgoing request context in the controller argument to `authorizationPayload` from `@rome-os/node-core`.
+The function rejects either mismatch before producing the bytes to sign.
+These checks prevent another node from relaying a challenge for a different device or requesting peer.
+From the same peer, send
 `{challengeId, signature}` to the same action within 60 seconds. A challenge
 accepts one signature attempt. A wrong peer, unknown challenge ID, or invalid
 signature returns `auth_failed`. Malformed action arguments return `invalid_request`. Poll `computer.status` with the returned
 `requestId` for the consent outcome. Calling `computer.request_access` with
-`{}` returns the current snapshot, including a pending challenge. With no
-active request, it starts session consent. A second controller request
+`{}` returns the current snapshot, including a pending challenge.
+After a `{controller}` request, `computer.request_access({})` returns `busy` until the helper issues its challenge.
+With no active request, it starts session consent. A second controller request
 returns `busy` while the peer has an active request.
 
 Each peer can launch the helper up to 64 times in ten minutes. A certificate
@@ -310,7 +335,8 @@ The alert shows the verified host process and PID, the full canonical
 executable path, and available code-signing information. If a controller
 proved possession of its key, the alert shows its fingerprint alongside
 those fields. A certified controller shows a seal and **Verified source: Rome Cloud**.
-An uncertified controller shows its display name under **Claimed by requester**. All fields appear directly in
+An uncertified controller shows its display name under **Claimed by requester** unless the name matches Rome Cloud regardless of case.
+All fields appear directly in
 the alert without scrolling or expanding a section.
 
 The fingerprint is the first 16 bytes of SHA-256 of the raw public key.

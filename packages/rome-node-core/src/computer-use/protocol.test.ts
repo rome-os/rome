@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, sign, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { encodeFrame } from "./frames.js";
 import { RELEASE_SIGNING_REQUIREMENT } from "./launch.js";
@@ -345,10 +345,16 @@ it("serializes hello and constructs the exact controller authorization transcrip
   );
 });
 
-it("bounds certificate chains and binds the v2 transcript to the exact leaf", () => {
+it("bounds certificate chains and binds the v2 transcript to the leaf, node and peer", () => {
   const der = Buffer.alloc(16_384, 123);
   const certificateChain = [der.toString("base64")];
-  const claim = { ...controller, certificateChain };
+  const keys = generateKeyPairSync("ed25519");
+  const publicKey = keys.publicKey
+    .export({ format: "der", type: "spki" })
+    .subarray(-32)
+    .toString("base64");
+  const recipient = { nodeId: "target-node", peerId: "requesting-peer" };
+  const claim = { ...controller, publicKey, certificateChain, ...recipient };
   const hello = {
     instance,
     helperPid: 34,
@@ -356,6 +362,7 @@ it("bounds certificate chains and binds the v2 transcript to the exact leaf", ()
     authVersion: 2,
     verifiedOrigin: "rome_cloud",
     certificateDigest: createHash("sha256").update(der).digest("hex"),
+    ...recipient,
   } as const;
   const frame = (chain: string[]) =>
     makeRequest("1", "hello", {
@@ -390,11 +397,30 @@ it("bounds certificate chains and binds the v2 transcript to the exact leaf", ()
     { verifiedOrigin: "other" },
     { certificateDigest: undefined },
     { certificateDigest: "A".repeat(64) },
+    { nodeId: undefined },
+    { peerId: undefined },
   ]) {
     expect(() => parseResponse({ ...reply, result: { ...result, ...invalid } }, "hello")).toThrow(
       "invalid_frame",
     );
   }
+  for (const field of ["nodeId", "peerId"] as const) {
+    for (const id of [undefined, "", "a\n", "a\rb", "a\u0000", "a\u007f", "é", "x".repeat(129)]) {
+      const invalid = { [field]: id };
+      expect(() =>
+        makeRequest("1", "hello", { ...params.hello, controller: { ...claim, ...invalid } }),
+      ).toThrow("invalid_request");
+      expect(() => parseResponse({ ...reply, result: { ...result, ...invalid } }, "hello")).toThrow(
+        "invalid_frame",
+      );
+    }
+  }
+  expect(() =>
+    makeRequest("1", "hello", { ...params.hello, controller: { ...claim, scope: "local" } }),
+  ).toThrow("invalid_request");
+  expect(() => authorizationPayload(hello, 12, { ...claim, scope: "local" })).toThrow(
+    "invalid_request",
+  );
   expect(authorizationPayload(hello, 12, claim).toString()).toBe(
     [
       "rome-computer-use-auth-v2",
@@ -407,8 +433,17 @@ it("bounds certificate chains and binds the v2 transcript to the exact leaf", ()
       "session_only",
       "rome_cloud",
       hello.certificateDigest,
+      recipient.nodeId,
+      recipient.peerId,
     ].join("\n"),
   );
+  const signature = sign(null, authorizationPayload(hello, 12, claim), keys.privateKey);
+  for (const change of [{ nodeId: "other-node" }, { peerId: "other-peer" }]) {
+    const altered = { ...hello, ...change };
+    expect(() => authorizationPayload(altered, 12, claim)).toThrow("auth_failed");
+    const payload = authorizationPayload(altered, 12, { ...claim, ...change });
+    expect(verify(null, payload, keys.publicKey, signature)).toBe(false);
+  }
   expect(() =>
     authorizationPayload({ instance, helperPid: 34, challenge: mac }, 12, claim),
   ).toThrow("invalid_certificate");

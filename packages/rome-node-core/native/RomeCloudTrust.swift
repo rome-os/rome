@@ -13,14 +13,17 @@ struct OriginCertificate: Sendable {
     let digest: String
 }
 
-enum RomeCloudTrust {
+struct RomeCloudTrust: Sendable {
     // Add amantru/rome-cloud's public root DER as Base64 here. Ship both roots before switching issuers.
     static let productionRoots: [String] = []
+    static let production = RomeCloudTrust(roots: productionRoots)
+    let roots: [String]
     private static let invalid = Failure("invalid_certificate")
     private static let maxBytes = 16 * 1024
     private static let uriPrefix = "urn:rome:computer-use:origin:rome-cloud:ed25519:"
 
-    #if SELF_TEST && SELF_TEST_BUILD
+    #if SELF_TEST_BUILD
+    var verifyDate: Date?
     static let fixtures: [String: String] = {
         guard let url = Bundle.main.url(forResource: "cloud-certificates", withExtension: "json"),
               let data = try? Data(contentsOf: url),
@@ -29,35 +32,37 @@ enum RomeCloudTrust {
     }()
     #endif
 
-    static func verify(_ chain: [String], key: ControllerKey) throws -> OriginCertificate {
-        #if SELF_TEST && SELF_TEST_BUILD
-        guard let a = fixtures["rootA"], let b = fixtures["rootB"] else { throw invalid }
-        return try verify(chain, key: key, roots: [a, b])
-        #else
-        return try verify(chain, key: key, roots: productionRoots)
-        #endif
-    }
-
-    static func verify(_ chain: [String], key: ControllerKey, roots: [String], date: Date? = nil) throws -> OriginCertificate {
-        guard !roots.isEmpty, (1...4).contains(chain.count) else { throw invalid }
-        let anchors = try roots.map(certificate)
-        let certificates = try chain.map(certificate)
+    func verify(_ chain: [String], key: ControllerKey) throws -> OriginCertificate {
+        guard !roots.isEmpty, (1...4).contains(chain.count) else { throw Self.invalid }
+        let anchors = try roots.map(Self.certificate)
+        let certificates = try chain.map(Self.certificate)
+        // The wire format orders issuers leaf first. SecTrust can ignore an unrelated supplied certificate.
+        for (child, parent) in zip(certificates, certificates.dropFirst()) {
+            guard let issuer = SecCertificateCopyNormalizedIssuerSequence(child),
+                  let subject = SecCertificateCopyNormalizedSubjectSequence(parent), CFEqual(issuer, subject) else { throw Self.invalid }
+        }
         var result: SecTrust?
         guard SecTrustCreateWithCertificates(certificates as CFArray, SecPolicyCreateBasicX509(), &result) == errSecSuccess,
               let trust = result,
               SecTrustSetAnchorCertificates(trust, anchors as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
-              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess else { throw invalid }
-        if let date, SecTrustSetVerifyDate(trust, date as CFDate) != errSecSuccess { throw invalid }
-        // SecTrust can reorder, ignore, or supplement intermediates. Accept only the supplied path plus its pin.
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess else { throw Self.invalid }
+        #if SELF_TEST_BUILD
+        if let verifyDate, SecTrustSetVerifyDate(trust, verifyDate as CFDate) != errSecSuccess { throw Self.invalid }
+        #endif
         guard SecTrustEvaluateWithError(trust, nil),
               let path = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              path.count == certificates.count || path.count == certificates.count + 1,
-              path.starts(with: certificates, by: { CFEqual($0, $1) }),
-              let root = path.last, anchors.contains(where: { CFEqual(root, $0) }) else { throw invalid }
+              Self.accepts(path: path, supplied: certificates, anchors: anchors) else { throw Self.invalid }
         let leaf = SecCertificateCopyData(certificates[0]) as Data
-        try checkLeaf(leaf, key: key)
+        try Self.checkLeaf(leaf, key: key)
         return OriginCertificate(origin: .romeCloud, digest: SHA256.hash(data: leaf).map { String(format: "%02x", $0) }.joined())
+    }
+
+    // SecTrust can stop at a newer pin or find an intermediate in the Keychain.
+    static func accepts(path: [SecCertificate], supplied: [SecCertificate], anchors: [SecCertificate]) -> Bool {
+        guard path.count >= 2, let leaf = supplied.first, CFEqual(path[0], leaf),
+              let root = path.last, anchors.contains(where: { CFEqual(root, $0) }) else { return false }
+        return path.dropLast().allSatisfy { cert in supplied.contains(where: { CFEqual(cert, $0) }) }
     }
 
     private static func certificate(_ base64: String) throws -> SecCertificate {
@@ -74,7 +79,10 @@ enum RomeCloudTrust {
         var cert = try DER.sequence(der)
         var tbs = DER(try cert.read(0x30))
         if tbs.bytes.first == 0xa0 { _ = try tbs.read(0xa0) }
-        for tag: UInt8 in [0x02, 0x30, 0x30, 0x30, 0x30, 0x30] { _ = try tbs.read(tag) }
+        for tag: UInt8 in [0x02, 0x30, 0x30] { _ = try tbs.read(tag) }
+        try checkValidity(tbs.read(0x30))
+        _ = try tbs.read(0x30) // subject
+        _ = try tbs.read(0x30) // subjectPublicKeyInfo
         for tag: UInt8 in [0x81, 0x82] where tbs.bytes.first == tag { _ = try tbs.read(tag) }
         var extensions = try DER.sequence(tbs.read(0xa3))
         guard tbs.bytes.isEmpty else { throw invalid }
@@ -112,6 +120,13 @@ enum RomeCloudTrust {
         guard bound else { throw invalid }
     }
 
+    static func checkValidity(_ contents: Data) throws {
+        var validity = DER(contents)
+        let notBefore = try validity.readTime()
+        let lifetime = try validity.readTime().timeIntervalSince(notBefore)
+        guard validity.bytes.isEmpty, lifetime > 0, lifetime <= 7 * 24 * 60 * 60 else { throw invalid }
+    }
+
     private struct DER {
         var bytes: Data
         init(_ bytes: Data) { self.bytes = bytes }
@@ -121,6 +136,22 @@ enum RomeCloudTrust {
             let contents = try outer.read(0x30)
             guard outer.bytes.isEmpty else { throw invalid }
             return DER(contents)
+        }
+
+        mutating func readTime() throws -> Date {
+            guard let tag = bytes.first, tag == 0x17 || tag == 0x18 else { throw invalid }
+            let raw = try read(tag)
+            guard raw.count == (tag == 0x17 ? 13 : 15), raw.last == 0x5a,
+                  raw.dropLast().allSatisfy({ (48...57).contains($0) }) else { throw invalid }
+            var digits = String(decoding: raw.dropLast(), as: UTF8.self)
+            // RFC 5280 maps UTCTime years 50–99 to 1950–1999.
+            if tag == 0x17 { digits = (digits.prefix(2) < "50" ? "20" : "19") + digits }
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.timeZone = TimeZone(secondsFromGMT: 0)
+            format.dateFormat = "yyyyMMddHHmmss"
+            guard let date = format.date(from: digits), format.string(from: date) == digits else { throw invalid }
+            return date
         }
 
         mutating func read(_ tag: UInt8) throws -> Data {
