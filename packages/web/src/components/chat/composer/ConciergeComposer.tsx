@@ -313,13 +313,18 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           comments: sentComments,
         };
         if (clearsOptimistically) {
-          // Text typed or dictated while the send was pending is newer than
-          // what failed. Dictated words are not in the field until listening ends.
-          setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
           sendEnded({ text, skill, reply: replyTo, comments }, false);
-          setPendingUploads(uploads);
-          setDraftSkill(skill);
-          if (replyTo || comments.length > 0) replyDraft?.restore(replyTo, clearedAt, comments);
+          if (textareaRef.current?.value === "" && !voiceActiveRef.current) {
+            // Text typed or dictated while the send was pending survives a
+            // failure; only an empty field takes the failed text and its
+            // context back. Dictated words are not in the field until listening
+            // ends.
+            setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
+            // Keep anything the guardian added since the send.
+            setPendingUploads((current) => (current.length === 0 ? uploads : current));
+            setDraftSkill((current) => (current === null ? skill : current));
+            if (replyTo || comments.length > 0) replyDraft?.restore(replyTo, clearedAt, comments);
+          }
         }
       }
     }, [
