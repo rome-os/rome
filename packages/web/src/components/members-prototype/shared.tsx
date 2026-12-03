@@ -7,6 +7,7 @@ import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { fetchJson } from "@/lib/fetch-json";
+import { cn } from "@/lib/utils";
 
 /** The platform of a Rome Cloud sign-in's account, as Identity names it. */
 export const SIGN_IN_PLATFORM = "rome-cloud-email";
@@ -75,13 +76,16 @@ export function useMembers() {
   return { members, load, reload };
 }
 
+/** A platform's mark in one neutral tone: brand colors on every row add up to
+ *  too many colors on one screen, so the shape alone names the platform. */
 export function PlatformMark({ platform, size = "md" }: { platform: string; size?: "sm" | "md" }) {
   return (
     <ConnectionBrandBadge
       connection={badgeOf(platform)}
-      className={
-        size === "sm" ? "h-6 w-6 [&_svg]:h-3.5 [&_svg]:w-3.5" : "h-7 w-7 [&_svg]:h-4 [&_svg]:w-4"
-      }
+      className={cn(
+        "border border-border bg-surface-muted text-muted-foreground [&_svg]:grayscale",
+        size === "sm" ? "h-6 w-6 [&_svg]:h-3.5 [&_svg]:w-3.5" : "h-7 w-7 [&_svg]:h-4 [&_svg]:w-4",
+      )}
     />
   );
 }
@@ -117,7 +121,7 @@ export function MemberAvatar({ member, size = "sm" }: { member: MemberView; size
   return (
     <Avatar size={size}>
       {member.avatarUrl ? <AvatarImage src={member.avatarUrl} alt="" /> : null}
-      <AvatarFallback className="bg-primary/15 text-primary">
+      <AvatarFallback className="bg-surface-muted text-muted-foreground">
         {displayName(member)[0]?.toUpperCase()}
       </AvatarFallback>
     </Avatar>
@@ -126,11 +130,7 @@ export function MemberAvatar({ member, size = "sm" }: { member: MemberView; size
 
 export function RoleBadge({ role }: { role: MemberView["role"] }) {
   const { t } = useTranslation("settings");
-  return (
-    <Badge variant={role === "guardian" ? "brand" : "muted"}>
-      {t(`memberAccounts.role.${role}`)}
-    </Badge>
-  );
+  return <Badge variant="muted">{t(`memberAccounts.role.${role}`)}</Badge>;
 }
 
 /** The rows of a list a guardian clicks: hover fill and an inset focus outline. */
