@@ -303,6 +303,35 @@ describe("ConciergeComposer comments", () => {
     expect(await screen.findByRole("button", { name: "Remove comment" })).toBeTruthy();
   });
 
+  it("puts failed comments back when newer text replaced the failed message, without putting the reply back", async () => {
+    let rejectSend!: (error: Error) => void;
+    const { onSend } = renderComposer(
+      {},
+      { messageId: "a1", author: "agent", preview: "Lisbon" },
+      true,
+      undefined,
+      comments,
+    );
+    onSend.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    );
+    await screen.findByRole("button", { name: "Cancel reply" });
+    await screen.findByRole("button", { name: "Remove comment" });
+
+    const box = screen.getByPlaceholderText("Message") as HTMLTextAreaElement;
+    await userEvent.type(box, "and lunch?{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    await userEvent.type(box, "newer text");
+    await act(async () => rejectSend(new Error("offline")));
+
+    expect(box.value).toBe("newer text");
+    expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove comment" })).toBeTruthy();
+  });
+
   it("sends an edited comment after a failed send as a new message", async () => {
     const { onSend } = renderComposer({}, undefined, true, undefined, comments);
     onSend.mockRejectedValueOnce(new Error("offline"));

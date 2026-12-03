@@ -274,7 +274,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const skipNextDraftSaveRef = useRef(false);
   const {
     uploads: pendingUploads,
-    set: setPendingUploads,
     removeSent: removeSentUploads,
     inFlight: uploadInFlight,
     inFlightRef: uploadInFlightRef,
@@ -733,7 +732,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     let clearedAt: number | undefined;
     if (clearsOptimistically) {
       setInputText("");
-      setPendingUploads([]);
       setDraftSkill(null);
       clearedAt = replyDraft?.clear();
     }
@@ -791,26 +789,28 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           {
             ...currentDraft,
             skill: currentDraft.skill ?? skill,
-            uploads: currentDraft.uploads?.length ? currentDraft.uploads : uploads,
           },
           authEpoch,
         );
       }
-      if (clearsOptimistically && textareaRef.current?.value === "" && !voiceActiveRef.current) {
-        // Text typed or dictated while the send was pending survives a failure;
-        // only an empty field takes the failed text and its context back.
-        setInputText((current) =>
-          current === "" && !voiceActiveRef.current
-            ? persistNewChatDraft
-              ? rawText
-              : text
-            : current,
-        );
-        // Keep anything the guardian added since the send.
-        setPendingUploads((current) => (current.length === 0 ? uploads : current));
-        setDraftSkill((current) => (current === null ? skill : current));
-        if (snapshot.replyTo || comments.length > 0) {
-          replyDraft?.restore(snapshot.replyTo, clearedAt, comments);
+      if (clearsOptimistically) {
+        const fieldEmpty = textareaRef.current?.value === "" && !voiceActiveRef.current;
+        if (fieldEmpty) {
+          // Text typed or dictated while the send was pending survives a failure;
+          // only an empty field takes the failed text and its skill back.
+          setInputText((current) =>
+            current === "" && !voiceActiveRef.current
+              ? persistNewChatDraft
+                ? rawText
+                : text
+              : current,
+          );
+          // Keep anything the guardian added since the send.
+          setDraftSkill((current) => (current === null ? skill : current));
+        }
+        // Comments always come back; the reply only when the field stayed empty.
+        if ((fieldEmpty && snapshot.replyTo) || comments.length > 0) {
+          replyDraft?.restore(fieldEmpty ? snapshot.replyTo : undefined, clearedAt, comments);
         }
       }
       // Nothing to restore otherwise — a cancelled or failed upload never
@@ -822,7 +822,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     authEpoch,
     inputText,
     pendingUploads,
-    setPendingUploads,
     removeSentUploads,
     draftSkill,
     draftModelSelection,

@@ -19,7 +19,7 @@ import {
   type ChatComposerSendControls,
 } from "./ChatComposer";
 import { ReplyDraftHarness } from "./reply/reply-draft-harness";
-import { useReplyDraft, type ReplyTarget } from "./reply/reply-draft";
+import { useReplyDraft, type DraftComment, type ReplyTarget } from "./reply/reply-draft";
 
 // The composer reads this once each time it renders.
 const composerRenders = rs.hoisted(() => ({ count: 0 }));
@@ -1348,7 +1348,11 @@ describe("composer reply", () => {
     );
   }
 
-  function renderWithReply(onSend: ChatComposerProps["onSend"], pickable?: ReplyTarget) {
+  function renderWithReply(
+    onSend: ChatComposerProps["onSend"],
+    pickable?: ReplyTarget,
+    comments?: Omit<DraftComment, "id">[],
+  ) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) =>
       String(input) === "/api/settings"
@@ -1357,7 +1361,7 @@ describe("composer reply", () => {
     render(
       <MemoryRouter>
         <QueryClientProvider client={queryClient}>
-          <ReplyDraftHarness initial={reply}>
+          <ReplyDraftHarness initial={reply} comments={comments}>
             {pickable ? <ReplyPicker target={pickable} /> : null}
             <ChatComposer onSend={onSend} />
           </ReplyDraftHarness>
@@ -1414,6 +1418,36 @@ describe("composer reply", () => {
 
     expect(textarea.value).toBe("newer text");
     expect(screen.queryByText("Fly to Lisbon.")).toBeNull();
+  });
+
+  it("puts failed comments back when newer text replaced the failed message, without putting the reply back", async () => {
+    stubCoarsePointer(false);
+    const comments: Omit<DraftComment, "id">[] = [
+      {
+        note: "why so short?",
+        quotes: [{ messageId: "a1", author: "agent", quote: "Fly to Lisbon." }],
+      },
+    ];
+    let rejectSend!: (error: Error) => void;
+    const onSend = rs.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    );
+    renderWithReply(onSend, undefined, comments);
+    await screen.findByText("Fly to Lisbon.");
+    await screen.findByRole("button", { name: "Remove comment" });
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "and then?" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    fireEvent.input(textarea, { target: { value: "newer text" } });
+    await act(async () => rejectSend(new Error("offline")));
+
+    expect(textarea.value).toBe("newer text");
+    expect(screen.queryByText("Fly to Lisbon.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove comment" })).toBeTruthy();
   });
 
   it("does not put the reply back after the guardian changed the reply draft during a pending send", async () => {
