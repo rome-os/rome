@@ -489,7 +489,6 @@ struct PointerMotion {
 
 struct PointerAnimation {
     private static let minimumPressDuration: TimeInterval = 0.12
-    private static let maximumQueuedDrags = 8
 
     struct Cue: Equatable {
         enum Kind: Equatable {
@@ -528,7 +527,6 @@ struct PointerAnimation {
         var destination: CGPoint
         var visibleSince: TimeInterval?
         var ended = false
-        var nextFeedback: WindowInput.PointerFeedback?
         var minimumPressEndsAt: TimeInterval {
             visibleSince.map { $0 + PointerAnimation.minimumPressDuration } ?? .infinity
         }
@@ -545,7 +543,6 @@ struct PointerAnimation {
 
     private var motion: PointerMotion
     private var drag: Drag?
-    private var queuedDrags: [Drag] = []
     private var idleSince: TimeInterval?
     private(set) var click: Pulse?
     private(set) var scroll: Pulse?
@@ -563,7 +560,7 @@ struct PointerAnimation {
     func position(at now: TimeInterval) -> CGPoint { motion.position(at: now) }
 
     func isAnimating(at now: TimeInterval) -> Bool {
-        now < motion.endsAt || drag != nil || !queuedDrags.isEmpty || click != nil || scroll != nil
+        now < motion.endsAt || drag != nil || click != nil || scroll != nil
     }
 
     func idleOpacity(at now: TimeInterval, reduceMotion: Bool) -> CGFloat {
@@ -590,47 +587,23 @@ struct PointerAnimation {
         case .approach(_, let deadline):
             // Input on a binding is serialized, so any drag still animating has already been dispatched.
             drag = nil
-            queuedDrags.removeAll()
             motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion, deadline: deadline)
         case .dragStart(_, let button):
-            let next = Drag(button: button, start: point)
-            if drag != nil {
-                if let tail = queuedDrags.indices.last {
-                    queuedDrags[tail].ended = true
-                } else {
-                    drag?.ended = true
-                }
-                if queuedDrags.count == Self.maximumQueuedDrags { queuedDrags.removeFirst() }
-                queuedDrags.append(next)
-            } else {
-                beginDrag(next, at: now, reduceMotion: reduceMotion)
-            }
+            drag = Drag(button: button, start: point)
+            motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion)
         case .dragMove, .dragEnd:
             let ended: Bool
             if case .dragEnd = feedback { ended = true } else { ended = false }
-            if let tail = queuedDrags.indices.last {
-                queuedDrags[tail].destination = point
-                if ended { queuedDrags[tail].ended = true }
-            } else {
-                drag?.destination = point
-                if ended { drag?.ended = true }
-                if pressed != nil {
-                    motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion, followingDrag: true)
-                }
+            drag?.destination = point
+            if ended { drag?.ended = true }
+            if pressed != nil {
+                motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion, followingDrag: true)
             }
         case .dragCancel:
             drag = nil
-            queuedDrags.removeAll()
             motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion)
         case .move, .click, .scroll:
-            if let tail = queuedDrags.indices.last {
-                queuedDrags[tail].nextFeedback = feedback
-                return
-            }
-            if drag != nil {
-                drag?.nextFeedback = feedback
-                return
-            }
+            drag = nil
             motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion)
             let arrival = max(now, motion.endsAt)
             switch feedback {
@@ -654,15 +627,7 @@ struct PointerAnimation {
             motion = motion.retarget(to: motion.to, at: now, reduceMotion: true)
         }
         if let drag, drag.ended, now >= max(drag.minimumPressEndsAt, motion.endsAt + 1.0 / 60) {
-            if !queuedDrags.isEmpty {
-                let next = queuedDrags.removeFirst()
-                beginDrag(next, at: now, reduceMotion: reduceMotion)
-            } else {
-                self.drag = nil
-                if let next = drag.nextFeedback {
-                    receive(next, at: now, reduceMotion: reduceMotion)
-                }
-            }
+            self.drag = nil
         }
         if let drag, drag.visibleSince == nil, now >= motion.endsAt {
             // Keep the approach to the drag start even when the entire drag arrives before a frame.
@@ -676,10 +641,5 @@ struct PointerAnimation {
         } else if idleSince == nil {
             idleSince = now
         }
-    }
-
-    private mutating func beginDrag(_ drag: Drag, at now: TimeInterval, reduceMotion: Bool) {
-        self.drag = drag
-        motion = motion.retarget(to: drag.start, at: now, bounds: bounds, reduceMotion: reduceMotion)
     }
 }

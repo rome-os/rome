@@ -43,7 +43,7 @@ final class SelfTest {
         try test.pointerFeedback()
         try test.accessibilityPointerFrames()
         try test.accessibilityDispatch()
-        try test.pointerDragBurst()
+        try test.pointerDrag()
         try test.pointerPulseBursts()
         try test.pointerTarget()
         try MainActor.assumeIsolated {
@@ -1358,148 +1358,45 @@ final class SelfTest {
         try expect(multiClick.position(at: multiArrival) == a &&
                    multiClick.click?.visibleCue(at: multiArrival)?.kind == .press(.left, 3),
                    "multi-click ripple plays at arrival with the final click count")
-
-        var dragThenClick = PointerAnimation(point: .zero, now: 0, bounds: bounds)
-        let clickTarget = CGPoint(x: 420, y: 20)
-        dragThenClick.receive(.dragStart(a, .left), at: 0, reduceMotion: false)
-        dragThenClick.receive(.dragMove(b), at: 0.008, reduceMotion: false)
-        dragThenClick.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
-        dragThenClick.receive(.click(clickTarget, .left, 1), at: 0.02, reduceMotion: false)
-        var sawDragPress = false
-        var clickDuringDrag = false
-        var clickBeforeArrival = false
-        var clickAtArrival = false
-        for step in 1...150 {
-            let time = Double(step) / 60
-            dragThenClick.advance(to: time, reduceMotion: false)
-            let pos = dragThenClick.position(at: time)
-            let cue = dragThenClick.click?.visibleCue(at: time)
-            if dragThenClick.pressed == .left {
-                sawDragPress = true
-                if cue != nil { clickDuringDrag = true }
-            }
-            if cue != nil {
-                if hypot(pos.x - clickTarget.x, pos.y - clickTarget.y) > 1 {
-                    clickBeforeArrival = true
-                } else {
-                    clickAtArrival = true
-                }
-            }
-        }
-        try expect(sawDragPress && !clickDuringDrag && !clickBeforeArrival && clickAtArrival,
-                   "a click arriving during a drag waits until the drag ends and the cursor glides to the click point")
     }
 
-    private func pointerDragBurst() throws {
-        let bounds = CGRect(x: -100, y: -100, width: 650, height: 200)
-        let a = CGPoint(x: 120, y: 0), b = CGPoint(x: 280, y: 0), c = CGPoint(x: 410, y: 0)
-        var drag = PointerAnimation(point: .zero, now: 0, bounds: bounds)
-        drag.receive(.dragStart(a, .right), at: 0, reduceMotion: false)
-        drag.receive(.dragMove(b), at: 0.008, reduceMotion: false)
-        drag.receive(.dragEnd(b), at: 0.009, reduceMotion: false)
-        drag.advance(to: 1.0 / 60, reduceMotion: false)
-        drag.receive(.dragStart(b, .left), at: 0.025, reduceMotion: false)
-        drag.receive(.dragMove(c), at: 0.032, reduceMotion: false)
-        drag.advance(to: 2.0 / 60, reduceMotion: false)
-        drag.receive(.dragEnd(c), at: 0.034, reduceMotion: false)
-
+    private func pointerDrag() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let start = CGPoint(x: 1050, y: 100), end = CGPoint(x: 1100, y: 100)
+        var drag = PointerAnimation(point: CGPoint(x: 50, y: 100), now: 0, bounds: bounds, seed: 7)
+        drag.advance(to: 0, reduceMotion: false)
+        drag.receive(.dragStart(start, .right), at: 0, reduceMotion: false)
+        drag.receive(.dragMove(end), at: 0.002, reduceMotion: false)
+        drag.receive(.dragEnd(end), at: 0.004, reduceMotion: false)
         var cancelled = drag
-        cancelled.receive(.dragCancel(c), at: 0.035, reduceMotion: false)
-        let frames = (3...90).map { index in
-            let time = Double(index) / 60
-            drag.advance(to: time, reduceMotion: false)
-            cancelled.advance(to: time, reduceMotion: false)
-            return (point: drag.position(at: time), pressed: drag.pressed, cancelled: cancelled.pressed)
-        }
-        let presses = frames.compactMap(\.pressed)
-        try expect(presses.first == .right && presses.last == .left &&
-                   presses.filter { $0 == .right }.count >= 7 && presses.filter { $0 == .left }.count >= 7 &&
-                   frames.contains { $0.point == b && $0.pressed == .right } &&
-                   frames.contains { $0.point == c && $0.pressed == .left },
-                   "fast drags 25 ms apart show both pressed phases in order and reach both endpoints")
-        try expect(frames.allSatisfy { $0.cancelled == nil }, "cancelling a drag clears the active and queued presses")
+        cancelled.receive(.dragCancel(end), at: 0.005, reduceMotion: false)
 
-        let wideBounds = CGRect(x: -100, y: -100, width: 1_300, height: 300)
-        let burst: [(frame: Int, button: WindowInput.Button, start: CGPoint, end: CGPoint)] = [
-            (0, .left, CGPoint(x: 900, y: 0), CGPoint(x: 990, y: 30)),
-            (30, .right, CGPoint(x: 640, y: 0), CGPoint(x: 480, y: 30)),
-            (45, .middle, CGPoint(x: 330, y: 0), CGPoint(x: 250, y: 30)),
-        ]
-        var queued = PointerAnimation(point: .zero, now: 0, bounds: wideBounds)
-        let burstFrames = (0...220).map { index in
-            let time = Double(index) / 60
-            if let event = burst.first(where: { $0.frame == index }) {
-                queued.receive(.dragStart(event.start, event.button), at: time, reduceMotion: false)
-            }
-            if let event = burst.first(where: { $0.frame + 1 == index }) {
-                queued.receive(.dragMove(event.end), at: time - 0.002, reduceMotion: false)
-                queued.receive(.dragEnd(event.end), at: time - 0.001, reduceMotion: false)
-            }
-            queued.advance(to: time, reduceMotion: false)
-            return (point: queued.position(at: time), pressed: queued.pressed)
-        }
-        let burstPresses = burstFrames.compactMap(\.pressed)
-        let pressOrder = [burstPresses.first].compactMap { $0 } +
-            zip(burstPresses, burstPresses.dropFirst()).compactMap { $0 == $1 ? nil : $1 }
-        try expect(pressOrder == burst.map(\.button) && burst.allSatisfy { event in
-            let pressed = burstFrames.filter { $0.pressed == event.button }
-            return pressed.count >= 7 && pressed.first?.point == event.start && pressed.last?.point == event.end
-        }, "drags starting at 0.00, 0.50, and 0.75 seconds each show at least seven pressed frames in order")
-
-        let idleBounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
-        var longQueue = PointerAnimation(point: CGPoint(x: 50, y: 100), now: 0, bounds: idleBounds, seed: 7)
-        longQueue.advance(to: 0, reduceMotion: false)
-        let longDrags: [(at: TimeInterval, button: WindowInput.Button, start: CGPoint, end: CGPoint)] = [
-            (0.00, .left, CGPoint(x: 1050, y: 100), CGPoint(x: 1100, y: 100)),
-            (0.10, .right, CGPoint(x: 100, y: 300), CGPoint(x: 150, y: 300)),
-            (0.20, .middle, CGPoint(x: 1100, y: 500), CGPoint(x: 1150, y: 500)),
-            (0.30, .left, CGPoint(x: 100, y: 700), CGPoint(x: 150, y: 700)),
-        ]
-        var nextLong = 0
-        var longRuns: [(button: WindowInput.Button, count: Int, first: CGPoint, last: CGPoint)] = []
+        var pressed: [CGPoint] = []
         var firstIdle: TimeInterval?
         var firstFade: TimeInterval?
         var firstDismiss: TimeInterval?
-        for step in 0...540 {
+        var cancelledPress = false
+        for step in 1...540 {
             let time = Double(step) / 60
-            while nextLong < longDrags.count, longDrags[nextLong].at <= time + 1e-9 {
-                let d = longDrags[nextLong]
-                longQueue.receive(.dragStart(d.start, d.button), at: d.at, reduceMotion: false)
-                longQueue.receive(.dragMove(d.end), at: d.at + 0.002, reduceMotion: false)
-                longQueue.receive(.dragEnd(d.end), at: d.at + 0.004, reduceMotion: false)
-                nextLong += 1
-            }
-            longQueue.advance(to: time, reduceMotion: false)
-            let point = longQueue.position(at: time)
-            if let button = longQueue.pressed {
-                if let last = longRuns.indices.last, longRuns[last].button == button {
-                    longRuns[last].count += 1
-                    longRuns[last].last = point
-                } else {
-                    longRuns.append((button, 1, point, point))
-                }
-            }
-            if nextLong == longDrags.count, firstIdle == nil, !longQueue.isAnimating(at: time) {
-                firstIdle = time
-            }
-            if firstFade == nil, longQueue.idleOpacity(at: time, reduceMotion: false) < 1 {
-                firstFade = time
-            }
-            if firstDismiss == nil, longQueue.shouldDismiss(at: time) {
-                firstDismiss = time
-            }
+            drag.advance(to: time, reduceMotion: false)
+            cancelled.advance(to: time, reduceMotion: false)
+            if drag.pressed == .right { pressed.append(drag.position(at: time)) }
+            if cancelled.pressed != nil { cancelledPress = true }
+            if firstIdle == nil, !drag.isAnimating(at: time) { firstIdle = time }
+            if firstFade == nil, drag.idleOpacity(at: time, reduceMotion: false) < 1 { firstFade = time }
+            if firstDismiss == nil, drag.shouldDismiss(at: time) { firstDismiss = time }
         }
-        let idleStart = try require(firstIdle, "idle timing begins after all queued drags finish")
+        try expect(pressed.count >= 7 && pressed.first == start && pressed.last == end,
+                   "a fast drag shows at least seven pressed frames from its start to its end")
+        try expect(!cancelledPress, "cancelling a drag clears its press")
+        let idleStart = try require(firstIdle, "idle timing begins after the drag finishes")
         let fadeStart = try require(firstFade, "idle fade begins after the idle hold")
         let dismissAt = try require(firstDismiss, "overlay dismisses after the fade completes")
         let expectedFade = idleStart + PointerAnimation.idleDuration - PointerAnimation.fadeDuration
         let expectedDismiss = idleStart + PointerAnimation.idleDuration
-        try expect(longRuns.count == longDrags.count && zip(longRuns, longDrags).allSatisfy { run, drag in
-            run.button == drag.button && run.count >= 7 && run.first == drag.start && run.last == drag.end
-        }, "four queued long drags each play in order with at least seven pressed frames and matching endpoints")
         try expect(fadeStart > expectedFade - 1e-9 && fadeStart <= expectedFade + 1.0 / 60 + 1e-9 &&
                    dismissAt >= expectedDismiss - 1e-9 && dismissAt <= expectedDismiss + 1.0 / 60 + 1e-9,
-                   "idle fade starts at 2.6s and dismissal triggers at 2.8s after the last queued drag finishes")
+                   "idle fade starts at 2.6s and dismissal triggers at 2.8s after the drag finishes")
     }
 
     private func pointerPulseBursts() throws {
