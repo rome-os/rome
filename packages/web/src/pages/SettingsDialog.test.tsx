@@ -92,6 +92,12 @@ describe("SettingsDialog", () => {
     );
   });
 
+  it("leaves Favors out of the menu but still opens it from its address", () => {
+    renderDialog("/settings/favors");
+    expect(screen.queryByRole("link", { name: "Favors" })).toBeNull();
+    expect(document.title).toContain("Favors");
+  });
+
   it("keeps the section marked while a view is drilled into", () => {
     renderDialog("/settings/connections/telegram");
     expect(screen.getByRole("link", { name: "Connections" }).getAttribute("aria-current")).toBe(
