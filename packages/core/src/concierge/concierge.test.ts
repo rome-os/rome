@@ -8422,6 +8422,60 @@ describe("scheduled tasks", () => {
     }
   });
 
+  it("accepts and lists a fixed zone, keeps it on edits, and clears it with null", async () => {
+    const s = setup();
+    const schedules = withSchedules(s, "every_run");
+    const tools = await buildConciergeTools(s.service, s.context());
+    for (const name of ["chat_start", "chat_update"]) {
+      expect(tools.find((tool) => tool.name === name)?.inputSchema).toMatchObject({
+        properties: { schedule: { properties: { tzid: { type: ["string", "null"] } } } },
+      });
+    }
+    const fixed = { ...view("every_run"), tzid: "Asia/Taipei" };
+    schedules.of.mockResolvedValue(fixed);
+    const started = JSON.parse(
+      (
+        await s.tool("chat_start", {
+          title: "Taipei summary",
+          brief: "Sum up my last day",
+          schedule: { at: "12:25", tzid: "Asia/Taipei", days: ["mon", "tue", "wed", "thu", "fri"] },
+        })
+      ).content[0].text,
+    );
+    expect(schedules.set).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: started.chatId }),
+      expect.objectContaining({
+        at: "12:25",
+        tzid: "Asia/Taipei",
+        days: ["mon", "tue", "wed", "thu", "fri"],
+      }),
+    );
+    const listed = JSON.parse((await s.tool("chat_list", { includeEnded: true })).content[0].text);
+    expect(
+      listed.find((chat: { chatId: string }) => chat.chatId === started.chatId)?.schedule.tzid,
+    ).toBe("Asia/Taipei");
+    await s.tool("chat_update", { chatId: started.chatId, schedule: { at: "08:00" } });
+    expect(schedules.set).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ tzid: "Asia/Taipei" }),
+    );
+    await s.tool("chat_update", { chatId: started.chatId, schedule: { at: "08:00", tzid: null } });
+    expect(schedules.set).toHaveBeenLastCalledWith(expect.anything(), {
+      at: "08:00",
+      report: "every_run",
+      brief: "Sum up my last day",
+    });
+    schedules.set.mockClear();
+    const invalid = await s.tool("chat_update", {
+      chatId: started.chatId,
+      name: "Changed",
+      schedule: { at: "08:00", tzid: "Not/AZone" },
+    });
+    expect(invalid.content[0].text).toContain("IANA");
+    expect(schedules.set).not.toHaveBeenCalled();
+    expect((await s.storedChats.getSession(started.chatId))?.name).toBe("Taipei summary");
+  });
+
   it("starts a scheduled task's chat without running it, and schedules its brief", async () => {
     const s = setup();
     const schedules = withSchedules(s, "every_run");

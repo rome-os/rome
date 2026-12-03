@@ -42,6 +42,19 @@ describe("parseTaskSchedule", () => {
     expect(parseTaskSchedule(null, "b")).toBeNull();
   });
 
+  it("reads a fixed IANA zone, keeps it on an edit, and clears it with null", () => {
+    expect(parseTaskSchedule({ at: "12:25", tzid: " Asia/Taipei " }, "b")?.tzid).toBe(
+      "Asia/Taipei",
+    );
+    expect(parseTaskSchedule({ at: "08:00" }, "b", "Asia/Taipei")?.tzid).toBe("Asia/Taipei");
+    expect(
+      parseTaskSchedule({ at: "08:00", tzid: null }, "b", "Asia/Taipei")?.tzid,
+    ).toBeUndefined();
+    for (const tzid of ["", "Not/AZone", "+08:00", 8]) {
+      expect(() => parseTaskSchedule({ at: "12:25", tzid }, "b")).toThrow(/IANA/);
+    }
+  });
+
   it("refuses what it cannot run, saying what to pass", () => {
     expect(() => parseTaskSchedule({ at: "25:00" }, "b")).toThrow(/HH:MM/);
     expect(() => parseTaskSchedule({ at: "12:25", days: ["someday"] }, "b")).toThrow(/someday/);
@@ -167,6 +180,86 @@ describe("TaskSchedules", () => {
       report: "when_it_matters",
       brief: "Sum up my week",
       nextRunAt: at(13, 4, 25),
+    });
+  });
+
+  it("pins weekday runs to Taipei across owner moves, restart and weekend skips", async () => {
+    const schedule = {
+      at: "12:25",
+      tzid: "Asia/Taipei",
+      days: ["mon", "tue", "wed", "thu", "fri"] as const,
+      report: "every_run" as const,
+      brief: "b",
+    };
+    await schedules.set(task, { ...schedule, days: [...schedule.days] });
+    await schedules.set(task, { ...schedule, days: [...schedule.days] });
+    expect(await routines.listRoutines()).toHaveLength(1);
+    const routine = (await routines.findByKey(taskScheduleKey(task.id)))!;
+    expect(routine.trigger).toMatchObject({ tzid: "Asia/Taipei", tzMode: "fixed" });
+    await moveTo("America/Los_Angeles");
+    await schedules.rezone("guardian", "Europe/London");
+    expect(await schedules.of(task.id)).toMatchObject({
+      tzid: "Asia/Taipei",
+      nextRunAt: at(13, 4, 25),
+    });
+    const [check] = await checks.inChat("concierge");
+    await checks.cancel("concierge", check!.id);
+    // Friday's skipped run advances to Monday, still 12:25 in Taipei.
+    expect(await schedules.of(task.id)).toMatchObject({
+      tzid: "Asia/Taipei",
+      nextRunAt: at(16, 4, 25),
+    });
+  });
+
+  it.each([
+    "2027-03-12",
+    "2027-03-15",
+    "2027-11-05",
+    "2027-11-08",
+  ])("keeps Taipei 12:25 at 04:25 UTC across US DST on %s", async (date) => {
+    rs.setSystemTime(new Date(`${date}T04:00:00Z`));
+    zone = "America/Los_Angeles";
+    await schedules.set(task, {
+      at: "12:25",
+      tzid: "Asia/Taipei",
+      days: ["mon", "tue", "wed", "thu", "fri"],
+      report: "every_run",
+      brief: "b",
+    });
+    expect((await schedules.of(task.id))?.nextRunAt).toBe(Date.parse(`${date}T04:25:00Z`));
+  });
+
+  it("leaves a visitor's explicit fixed zone alone, but can return to their own zone", async () => {
+    const visitor = { id: "task-2", title: "Taipei", owner: "visitor:a" };
+    await schedules.set(visitor, {
+      at: "12:25",
+      tzid: "Asia/Taipei",
+      report: "every_run",
+      brief: "b",
+    });
+    await schedules.rezone("visitor:a", "America/Los_Angeles");
+    expect((await routines.findByKey(taskScheduleKey(visitor.id)))?.trigger).toMatchObject({
+      tzid: "Asia/Taipei",
+      tzMode: "fixed",
+    });
+    const cleared = parseTaskSchedule({ at: "12:25", tzid: null }, "b", "Asia/Taipei")!;
+    await schedules.set(visitor, cleared);
+    await schedules.rezone("visitor:a", "Asia/Tokyo");
+    expect((await routines.findByKey(taskScheduleKey(visitor.id)))?.trigger).toMatchObject({
+      tzid: "Asia/Tokyo",
+      tzMode: "fixed",
+    });
+    expect((await schedules.of(visitor.id))?.tzid).toBeUndefined();
+    expect(await routines.listRoutines()).toHaveLength(1);
+    await schedules.set(task, {
+      at: "12:25",
+      tzid: "Asia/Taipei",
+      report: "every_run",
+      brief: "b",
+    });
+    await schedules.set(task, cleared);
+    expect((await routines.findByKey(taskScheduleKey(task.id)))?.trigger).toMatchObject({
+      tzMode: "floating",
     });
   });
 
