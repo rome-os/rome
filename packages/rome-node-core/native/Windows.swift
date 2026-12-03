@@ -744,13 +744,17 @@ final class Windows: @unchecked Sendable {
 
         // Read the frame before the final checks because AX can block and the action can move or dismiss the element.
         let elementBounds = boundsOfElement(node)
-        let latest = try revalidate(value)
-        guard value.context.expires > ProcessInfo.processInfo.systemUptime,
-              belongs(node, to: latest), actions(node, role: role).contains(action),
-              text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
-        try access.check()
-        return try Self.dispatchAccessibilityAction(action, binding: id, window: latest.row, capture: value.capture,
-                                                    pointer: bindings.pointer, elementBounds: elementBounds, live: live) {
+        return try Self.dispatchAccessibilityAction(action, binding: id, window: match.row, capture: value.capture,
+                                                    pointer: bindings.pointer, elementBounds: elementBounds,
+                                                    approachUntil: value.context.expires - 0.1, live: live,
+                                                    revalidate: {
+            let latest = try revalidate(value)
+            guard value.context.expires > ProcessInfo.processInfo.systemUptime,
+                  belongs(node, to: latest), actions(node, role: role).contains(action),
+                  text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
+            try access.check()
+            return latest.row
+        }) {
             if let property {
                 return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
             }
@@ -772,16 +776,24 @@ final class Windows: @unchecked Sendable {
 
     static func dispatchAccessibilityAction(_ action: String, binding id: String, window: WindowRow,
                                             capture: any ControlCapture, pointer: any PointerOverlayControlling,
-                                            elementBounds: CGRect?, live: () throws -> Void,
+                                            elementBounds: CGRect?, approachUntil limit: TimeInterval = .infinity,
+                                            live: () throws -> Void, revalidate: () throws -> WindowRow,
                                             perform: () throws -> AXError) throws -> [String: Any] {
+        if let feedback = accessibilityPointerFeedback(action: action, elementBounds: elementBounds, windowBounds: window.bounds) {
+            // Cut the wait short rather than let the glide expire the element reference.
+            try pointer.approachAndWait(feedback.point, binding: id, window: window, until: limit, live: live)
+        }
+        let latest = try revalidate()
         let status = try capture.whileActive {
             try live()
             return try perform()
         }
         if status == .cannotComplete { throw Failure("action_outcome_unknown") }
         guard status == .success else { throw Failure("action_rejected") }
-        if let feedback = accessibilityPointerFeedback(action: action, elementBounds: elementBounds, windowBounds: window.bounds) {
-            pointer.show(feedback, binding: id, window: window.id, pid: window.pid, bounds: window.bounds)
+        // The frame was read before the wait, so a window that moved since then gets no ripple.
+        if latest.bounds == window.bounds,
+           let feedback = accessibilityPointerFeedback(action: action, elementBounds: elementBounds, windowBounds: latest.bounds) {
+            pointer.show(feedback, binding: id, window: latest.id, pid: latest.pid, bounds: latest.bounds)
         }
         return ["binding": id, "dispatched": true]
     }
@@ -854,6 +866,8 @@ final class Windows: @unchecked Sendable {
         }, release: { event in
             // Drag cleanup runs before the input slot drains, even after admission closes.
             try WindowInput.releaseDrag(event, identity: match.identity) { $0.postToPid(row.pid) }
+        }, approach: { point in
+            try bindings.pointer.approachAndWait(point, binding: id, window: row) { try checkLive(value) }
         }, onPointer: { feedback in
             bindings.pointer.show(feedback, binding: id, window: row.id, pid: row.pid, bounds: row.bounds)
         })

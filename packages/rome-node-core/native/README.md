@@ -497,10 +497,11 @@ for a checkbox, or a number within the slider's range. Increment and decrement
 operate on AX scroll bars. The helper checks membership and capabilities again
 before dispatch. Secure text fields withhold values and value actions.
 
-On success, `press`, `set_value`, `increment` and `decrement` show the virtual
-cursor at the center of the element's frame clipped to the bound window. If the
-frame is unavailable or has no area inside the window, the helper skips cursor
-feedback without affecting dispatch.
+For `press`, `set_value`, `increment` and `decrement`, the virtual cursor
+approaches the center of the element's frame clipped to the bound window.
+Successful dispatch shows a click ripple there unless the window moved during
+the approach. If the frame is unavailable or has no area inside the window, the
+helper skips cursor feedback.
 
 ### Input actions
 
@@ -557,6 +558,21 @@ stops after mouse-down, the helper sends mouse-up at the last dispatched
 point if the process identity still matches. A failure can leave earlier
 events dispatched. A successful `dispatched:true` confirms event
 submission. The target application decides how to handle those events.
+
+### Pointer feedback
+
+The virtual cursor arrives at the target before the helper dispatches a pointer
+or Accessibility action. For a drag, it approaches the starting point before
+mouse-down. The helper runs its final checks as soon as the cursor arrives,
+with a target of dispatch within 100 ms. Successful clicks and scrolls show
+their cues after dispatch.
+
+The glide scales with distance and lasts 120–400 ms for a straight path or
+120–450 ms for a curved path. With Reduce Motion enabled, the cursor moves
+immediately. The wait lasts at most 500 ms, ends early when the operation is
+cancelled, and for an Accessibility action stops 100 ms before the element
+reference expires. A new action ends any drag the cursor is still replaying.
+The helper skips the wait when the overlay is unavailable.
 
 ### Capture
 

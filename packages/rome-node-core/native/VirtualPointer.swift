@@ -3,9 +3,37 @@ import CoreGraphics
 import Foundation
 
 protocol PointerOverlayControlling: AnyObject, Sendable {
+    // Returns the arrival in system uptime, or nil when the overlay cannot approach now.
+    func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) -> TimeInterval?
+    func finishApproach(binding: String)
     func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect)
     func hide(binding: String)
     func hideAll()
+}
+
+extension PointerOverlayControlling {
+    // Blocks the calling window worker until the cursor arrives. Calling it on the main thread would stall the overlay.
+    func approachAndWait(_ point: CGPoint, binding: String, window: WindowRow, until limit: TimeInterval = .infinity,
+                         live: () throws -> Void) throws {
+        guard let arrival = approach(point, binding: binding, window: window.id, pid: window.pid, bounds: window.bounds)
+        else { return }
+        try waitForPointerArrival(arrival, until: limit, live: live)
+        finishApproach(binding: binding)
+    }
+}
+
+func waitForPointerArrival(_ arrival: TimeInterval, until limit: TimeInterval = .infinity, live: () throws -> Void,
+                           now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                           sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) throws {
+    let start = now()
+    let deadline = min(arrival, start + 0.5, limit)
+    var current = start
+    while current < deadline {
+        sleep(min(deadline - current, 0.016))
+        if now() >= deadline { return }
+        try live()
+        current = now()
+    }
 }
 
 private final class PointerPanel: NSPanel {
@@ -271,9 +299,31 @@ final class VirtualPointer: PointerOverlayControlling {
         DispatchQueue.main.async { storage.tearDown() }
     }
 
+    func approach(_ point: CGPoint, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) -> TimeInterval? {
+        onMain {
+            self.present(.move(point), binding: binding, target: Target(window: window, pid: pid),
+                         bounds: bounds, approaching: true)
+        }
+    }
+
+    func finishApproach(binding: String) {
+        // Submit the final position before dispatch even if the frame timer has yet to tick.
+        onMain {
+            guard let overlay = self.storage.overlays[binding] else { return }
+            _ = overlay.update(at: ProcessInfo.processInfo.systemUptime,
+                               mainDisplayHeight: CGDisplayBounds(CGMainDisplayID()).height,
+                               reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+    }
+
+    private func onMain<T: Sendable>(_ body: @MainActor () -> T) -> T {
+        if Thread.isMainThread { return MainActor.assumeIsolated(body) }
+        return DispatchQueue.main.sync { body() }
+    }
+
     func show(_ feedback: WindowInput.PointerFeedback, binding: String, window: CGWindowID, pid: pid_t, bounds: CGRect) {
         DispatchQueue.main.async {
-            self.present(feedback, binding: binding, target: Target(window: window, pid: pid), bounds: bounds)
+            _ = self.present(feedback, binding: binding, target: Target(window: window, pid: pid), bounds: bounds)
         }
     }
 
@@ -286,12 +336,17 @@ final class VirtualPointer: PointerOverlayControlling {
     }
 
     @MainActor
-    private func present(_ feedback: WindowInput.PointerFeedback, binding: String, target: Target, bounds: CGRect) {
-        guard NSApp != nil else { return }
+    private func present(_ feedback: WindowInput.PointerFeedback, binding: String, target: Target,
+                         bounds: CGRect, approaching: Bool = false) -> TimeInterval? {
+        guard NSApp != nil else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let overlay: Overlay
         if let existing = storage.overlays[binding], existing.target == target {
+            if approaching, !target.isVisible(in: Windows.onScreen() ?? []) {
+                dismiss(binding)
+                return nil
+            }
             overlay = existing
         } else {
             // Preserve any remembered idle anchor until the new target is verified visible.
@@ -299,17 +354,24 @@ final class VirtualPointer: PointerOverlayControlling {
             if wasReplaced { dismiss(binding) }
             guard target.isVisible(in: Windows.onScreen() ?? []) else {
                 storage.idleHistory.clear(binding: binding)
-                return
+                return nil
             }
             let start = storage.idleHistory.takeStart(for: binding, target: target, bounds: bounds, fallback: feedback.point)
             overlay = Overlay(target: target, point: start.point, now: now, bounds: bounds, seed: start.seed)
             storage.overlays[binding] = overlay
         }
         overlay.animation.bounds = bounds
-        overlay.animation.receive(feedback, at: now, reduceMotion: reduceMotion)
+        let arrival: TimeInterval?
+        if approaching {
+            arrival = overlay.animation.approach(feedback.point, at: now, reduceMotion: reduceMotion)
+        } else {
+            overlay.animation.receive(feedback, at: now, reduceMotion: reduceMotion)
+            arrival = nil
+        }
         let animating = overlay.update(at: now, mainDisplayHeight: CGDisplayBounds(CGMainDisplayID()).height,
                                        reduceMotion: reduceMotion)
         if animating || storage.timer == nil { schedule(every: 1.0 / 60) }
+        return overlay.cursor.isVisible ? arrival : nil
     }
 
     @MainActor

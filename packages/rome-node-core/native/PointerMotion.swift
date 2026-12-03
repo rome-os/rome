@@ -117,7 +117,7 @@ struct PointerMotion {
         } else if followingDrag {
             directDuration = min(0.45, max(0.04, 0.02 * sqrt(distance)))
         } else {
-            directDuration = min(0.88, max(0.28, 0.20 + 0.024 * sqrt(distance)))
+            directDuration = min(0.40, max(0.12, 0.06 + 0.012 * sqrt(distance)))
         }
         let span = hypot(bounds.width, bounds.height)
         guard directDuration > 0, !followingDrag, bounds.contains(from), bounds.contains(to),
@@ -138,7 +138,7 @@ struct PointerMotion {
             return
         }
         let effectiveDistance = max(distance, table.arcLength * 0.85)
-        let curvedDuration = min(0.96, max(0.28, 0.20 + 0.024 * sqrt(effectiveDistance)))
+        let curvedDuration = min(0.45, max(0.12, 0.06 + 0.012 * sqrt(effectiveDistance)))
         let first = plan.curves[0]
         let tangent = Self.derivative(first.controls)[0]
         let tangentLength = hypot(tangent.x, tangent.y) / first.range
@@ -552,6 +552,15 @@ struct PointerAnimation {
     var nextSeed: UInt64 { motion.seed &+ 1 }
 
     func position(at now: TimeInterval) -> CGPoint { motion.position(at: now) }
+
+    // Input on a binding is serialized, so any drag still animating has already been dispatched.
+    mutating func approach(_ point: CGPoint, at now: TimeInterval, reduceMotion: Bool) -> TimeInterval {
+        idleSince = nil
+        drag = nil
+        queuedDrags.removeAll()
+        motion = motion.retarget(to: point, at: now, bounds: bounds, reduceMotion: reduceMotion)
+        return max(now, motion.endsAt)
+    }
 
     func isAnimating(at now: TimeInterval) -> Bool {
         now < motion.endsAt || drag != nil || !queuedDrags.isEmpty || click != nil || scroll != nil
