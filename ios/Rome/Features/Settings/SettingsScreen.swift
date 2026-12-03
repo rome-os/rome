@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 /// A page's header, as the chats have it: one row with a plain title in
@@ -110,7 +111,7 @@ struct SettingsRow<Trailing: View>: View {
 }
 
 /// Board 3: account, AI Tools, Connections, Team, the app's
-/// own settings and links, sign out. Groups carry no titles.
+/// own settings and links, sign out and account deletion. Groups carry no titles.
 struct SettingsScreen: View {
     let workspace: Workspace
     let onInstances: () -> Void
@@ -122,8 +123,9 @@ struct SettingsScreen: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
-    @Environment(\.openInstancePage) private var openInstancePage
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @State private var confirmSignOut = false
+    @State private var legalPage: InAppSafari.Page?
     @State private var showFeedback = false
     @State private var notificationsOn = false
 
@@ -251,16 +253,6 @@ struct SettingsScreen: View {
                         }
                     }
                     .buttonStyle(RowPressStyle())
-                    Button {
-                        if let url = model.webURL { openInstancePage(url) }
-                    } label: {
-                        SettingsRow(systemImage: "macwindow", title: "Manage on the web") {
-                            Image(systemName: "chevron.right")
-                                .romeFont(13, .semibold)
-                                .foregroundStyle(Palette.sub)
-                        }
-                    }
-                    .buttonStyle(RowPressStyle())
                     // Feedback goes out as the guardian's.
                     if !workspace.isVisitor {
                         Button { showFeedback = true } label: {
@@ -272,6 +264,15 @@ struct SettingsScreen: View {
                         }
                         .buttonStyle(RowPressStyle())
                     }
+                    // Rome Cloud's own pages: the app's terms are the service's.
+                    Button { legalPage = InAppSafari.Page(url: CloudPages.privacy(origin: model.cloud.origin)) } label: {
+                        SettingsRow(systemImage: "hand.raised", title: "Privacy policy") { webPageMark }
+                    }
+                    .buttonStyle(RowPressStyle())
+                    Button { legalPage = InAppSafari.Page(url: CloudPages.terms(origin: model.cloud.origin)) } label: {
+                        SettingsRow(systemImage: "doc.text", title: "Terms of service") { webPageMark }
+                    }
+                    .buttonStyle(RowPressStyle())
                     SettingsRow(systemImage: "info.circle", title: "Version", last: true) {
                         Text(appVersion)
                             .romeFont(17, monospacedDigits: true)
@@ -280,17 +281,28 @@ struct SettingsScreen: View {
                 }
                 .padding(.horizontal, 16)
                 SettingsGroup {
-                    Button { confirmSignOut = true } label: {
-                        Text("Sign out")
-                            .romeFont(17, .medium)
-                            .foregroundStyle(Palette.destructive)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowPressStyle())
+                    Button { confirmSignOut = true } label: { destructiveLabel("Sign out") }
+                        .buttonStyle(RowPressStyle())
+                    Rectangle().fill(Palette.hair).frame(height: 0.5).padding(.horizontal, 14)
+                    Button { AccountDeletion.openPage(webAuthenticationSession, model: model) } label: { destructiveLabel("Delete account") }
+                        .buttonStyle(RowPressStyle())
+                        .accessibilityHint("Opens your Rome Cloud account page")
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 2)
+                #if DEBUG
+                // The snapshot runner reads the page's end too. A reader finds
+                // only the ids inside it, so the end is marked in here.
+                .background {
+                    ScrollViewReader { proxy in
+                        Color.clear
+                            .id("end")
+                            .onChange(of: model.debugHealthScroll) { _, id in
+                                if let id { proxy.scrollTo(id, anchor: .bottom) }
+                            }
+                    }
+                }
+                #endif
             }
             .padding(.bottom, 32)
         }
@@ -312,6 +324,9 @@ struct SettingsScreen: View {
         .alert("Sign out?", isPresented: $confirmSignOut) {
             Button("Sign out", role: .destructive) { Task { await model.signOut() } }
             Button("Cancel", role: .cancel) {}
+        }
+        .sheet(item: $legalPage) { page in
+            InAppSafari(url: page.url).ignoresSafeArea()
         }
         .sheet(isPresented: $showFeedback) {
             FeedbackSheet(backend: workspace.backend)
@@ -361,6 +376,21 @@ struct SettingsScreen: View {
         }
         .buttonStyle(PressScaleStyle(scale: 0.98))
         .accessibilityHint("Switches instances.")
+    }
+
+    private func destructiveLabel(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .romeFont(17, .medium)
+            .foregroundStyle(Palette.destructive)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+    }
+
+    /// A page on the web, opened over Settings.
+    private var webPageMark: some View {
+        Image(systemName: "arrow.up.right")
+            .romeFont(13, .semibold)
+            .foregroundStyle(Palette.sub)
     }
 
     /// The switch moves at once and settles on what the system and the

@@ -1524,6 +1524,22 @@ final class AppModel {
         phase = .signedOut
     }
 
+    /// Rome Cloud's account page closed. An account deleted there is over
+    /// here too: the phone signs out as from Settings.
+    func accountPageClosed(hadCredential: Bool) async {
+        if await accountEnded(hadCredential: hadCredential) { await signOut() }
+    }
+
+    /// Whether the account the page opened with is over. `hadCredential`:
+    /// the page opened with a Cloud credential. Without one (demo data, a
+    /// local Rome) there is no account to check. A credential gone since
+    /// then was refused meanwhile, by another call's 401: over as well.
+    func accountEnded(hadCredential: Bool) async -> Bool {
+        guard hadCredential else { return false }
+        if cloud.hasCredential, await cloud.accountExists() != false { return false }
+        return true
+    }
+
     /// The account that was signed in is over: its workspace stops at once
     /// and its connection sends no cookie. Work it began finds its account
     /// ended (`CloudAuth.account`) and keeps nothing.
@@ -2081,7 +2097,7 @@ final class AppModel {
     var debugCommand: DebugCommand?
     /// Text size the snapshot runner forces, to check large Dynamic Type.
     var dynamicTypeOverride: DynamicTypeSize?
-    /// The part of the Apple Health page the snapshot runner scrolls to: "end", or the top.
+    /// The part of a long page (Apple Health, Settings) the snapshot runner scrolls to: "end", or the top.
     var debugHealthScroll: String?
 
     func debugSetPhase(_ phase: Phase) {

@@ -151,7 +151,13 @@ struct LoginView: View {
                     .background(Palette.dangerSoft, in: Capsule())
                 }
                 SecondaryButton(title: "Try again") { Task { await model.retry() } }
-                signOutButton
+                // Signed in with no Rome to open: Settings is out of reach, so
+                // the account can be deleted from here. Side by side when they
+                // fit, stacked at large text sizes.
+                ViewThatFits {
+                    HStack(spacing: 24) { signOutButton; deleteAccountButton }
+                    VStack(spacing: 0) { signOutButton; deleteAccountButton }
+                }
             default:
                 EmptyView()
             }
@@ -167,11 +173,19 @@ struct LoginView: View {
         browserSignIn == nil ? [.signIn] : [.openInBrowser, .tryAgain, .signOut]
     }
 
+    private var deleteAccountButton: some View {
+        Button("Delete account") { AccountDeletion.openPage(webAuthenticationSession, model: model) }
+            .romeFont(17)
+            .foregroundStyle(Palette.destructive)
+            .frame(minHeight: 44)
+            .accessibilityHint("Opens your Rome Cloud account page")
+    }
+
     private var signOutButton: some View {
         Button("Sign out") { Task { await model.signOut() } }
             .romeFont(17)
             .foregroundStyle(Palette.sub)
-            .frame(height: 44)
+            .frame(minHeight: 44)
     }
 
     /// The shared browser session, so the Rome Cloud and Google sign-in the
