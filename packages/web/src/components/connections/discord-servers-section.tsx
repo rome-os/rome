@@ -20,16 +20,12 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { isElectronShell } from "@/lib/electron-shell";
 
-/** A server and an account bound to this Rome, as the Discord bot's Worker lists them. */
+/** A server bound to this Rome, as the Discord bot's Worker lists it. */
 interface DiscordServer {
   serverId: string;
   serverName: string;
   /** Its icon on Discord's CDN, or null when it has none. */
   serverIcon: string | null;
-}
-interface DiscordAccount {
-  userId: string;
-  name?: string;
 }
 
 const BASE = "/api/connections/discord-app";
@@ -41,13 +37,20 @@ async function readError(response: Response): Promise<string | null> {
   return typeof payload?.error === "string" ? payload.error : null;
 }
 
-/** Discord's page that adds Rome's bot to a server and connects this server to Rome. Rejects with the server's words when it gives none. */
-async function discordInstallLink(): Promise<string> {
-  const response = await fetch(`${BASE}/install-link`, { method: "POST" });
+/** A Discord page Rome Cloud signs for this Rome, from `path`. Rejects with
+ *  the server's words, or with none. */
+async function discordLink(path: string): Promise<string> {
+  const response = await fetch(`${BASE}/${path}`, { method: "POST" });
   if (!response.ok) throw new Error((await readError(response)) ?? "");
   const { url } = (await response.json()) as { url: string };
   return url;
 }
+
+/** Discord's page that adds Rome's bot to a server and connects this server to Rome. */
+const discordInstallLink = () => discordLink("install-link");
+
+/** Discord's page where the signed-in person connects their own Discord account. */
+export const discordAccountLink = () => discordLink("account-link");
 
 /** When Rome last sent the guardian to Discord's page. Coming back to this
  *  tab soon after reads the server list again; any other focus does not, so
@@ -65,10 +68,13 @@ export function reserveDiscordTab(): Window | null {
 /** Opens Discord's page: in the reserved tab, through the Mac app in the
  *  system browser, or in this tab when the browser gave no tab. Rejects, with
  *  the reserved tab closed, when there is no link. */
-export async function openDiscordPage(tab: Window | null): Promise<void> {
+export async function openDiscordPage(
+  tab: Window | null,
+  link: () => Promise<string> = discordInstallLink,
+): Promise<void> {
   let url: string;
   try {
-    url = await discordInstallLink();
+    url = await link();
   } catch (error) {
     tab?.close();
     throw error;
@@ -134,8 +140,8 @@ function RowMenu({
 
 /**
  * The connected view of Rome's Discord bot: the servers it was added to, one
- * tile each with Remove in its menu, the people who chose this Rome for DMs, and
- * Disconnect at the bottom. Adding happens on Discord's own page, in a new
+ * tile each with Remove in its menu, and Disconnect at the bottom. Each person
+ * connects their own Discord account in Settings → Team. Adding happens on Discord's own page, in a new
  * tab; the list reads again when the guardian comes back to this one.
  */
 export function DiscordServersSection({
@@ -145,9 +151,8 @@ export function DiscordServersSection({
   onDisconnect: () => void;
   disconnecting: boolean;
 }) {
-  const { t, i18n } = useTranslation("settings");
+  const { t } = useTranslation("settings");
   const [servers, setServers] = useState<DiscordServer[] | null>(null);
-  const [accounts, setAccounts] = useState<DiscordAccount[]>([]);
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -156,12 +161,8 @@ export function DiscordServersSection({
     try {
       const response = await fetch(`${BASE}/servers`);
       if (!response.ok) throw new Error(String(response.status));
-      const data = (await response.json()) as {
-        servers: DiscordServer[];
-        users: DiscordAccount[];
-      };
+      const data = (await response.json()) as { servers: DiscordServer[] };
       setServers(data.servers);
-      setAccounts(data.users);
       setLoadError(false);
     } catch {
       setLoadError(true);
@@ -218,9 +219,6 @@ export function DiscordServersSection({
     }
   }
 
-  const names = accounts.map((account) => account.name ?? `…${account.userId.slice(-4)}`);
-  const accountName = names.length > 0 ? new Intl.ListFormat(i18n.language).format(names) : "";
-
   const addButton = (
     <Button size="sm" onClick={() => void addToServer()} disabled={adding}>
       <Plus data-icon="inline-start" aria-hidden />
@@ -235,13 +233,7 @@ export function DiscordServersSection({
       onSelect={() => void remove(server)}
     />
   );
-  // DM destinations do not grant reply permission.
-  const hint = [
-    accountName && t("channels.discordApp.linkedAs", { name: accountName }),
-    t("channels.discordApp.howTo"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const hint = t("channels.discordApp.howTo");
   const loadFailed = loadError && (
     <div className="flex items-center gap-2">
       <p className="text-aux text-destructive-fg">{t("channels.discordApp.loadFailed")}</p>

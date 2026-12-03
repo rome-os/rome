@@ -78,7 +78,8 @@
     "warningTitle": "这个代码只属于你",
     "warningBody": "只从你自己的账号发送，不要分享给任何人。谁发送了它，谁就得到你在 Rome 的权限。",
     "errorTitle": "无法获取代码",
-    "noPerson": "这个登录不属于这个 Rome 上的任何人。请向守护者要一个邀请链接。"
+    "noPerson": "这个登录不属于这个 Rome 上的任何人。请向守护者要一个邀请链接。",
+    "discordNote": "Rome 官方 Discord bot 的账号不用代码：在 设置 → 团队 里你的名字下面选择“连接 Discord”。"
   },
   "connections": {
     "loading": "正在加载连接",
@@ -650,8 +651,7 @@
       "servers": "服务器",
       "empty": "加到服务器后，就能在频道里 @Rome。",
       "manage": "更多",
-      "disconnect": "断开 Discord",
-      "linkedAs": "已为 {{name}} 启用私聊"
+      "disconnect": "断开 Discord"
     },
     "telegramUser": {
       "fallbackName": "Telegram 用户",
@@ -751,6 +751,16 @@
       "handOverBody": "邀请已创建。复制下面的链接，自己发给对方。",
       "undeliveredMeta": "邮件没有送达 · 请自己分享链接",
       "retryAction": "重发邮件"
+    },
+    "discord": {
+      "connect": "连接 Discord",
+      "directElsewhere": "私信目前发到另一个 Rome。",
+      "useHere": "改到这里",
+      "disconnect": "断开",
+      "connectFailed": "无法打开 Discord，请重试。",
+      "disconnectFailed": "无法断开 Discord，请重试。",
+      "notConnected": "未连接",
+      "guardian": "守护者"
     }
   },
   "aiTools": {

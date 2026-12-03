@@ -115,6 +115,14 @@ function connectionKinds(deps: TestDeps): KindMount[] {
       depositUrl: async () => null,
       nameOf: async () => undefined,
       requester: async () => undefined,
+      isOn: () => false,
+      person: async () => null,
+      accounts: {
+        of: async () => null,
+        teamNames: async () => ({}),
+        guardian: async () => ({ name: null, discord: null }),
+        unlinked: async () => {},
+      },
     }),
     linkedin({
       syncSink: deps.linkedInStoreRepo,

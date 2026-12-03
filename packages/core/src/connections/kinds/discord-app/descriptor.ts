@@ -14,7 +14,7 @@ import type {
   SecretRecord,
   Talker,
 } from "../../types.js";
-import { DiscordAppAdapter } from "./adapter.js";
+import { DiscordAppAdapter, type DiscordAppAccountLink } from "./adapter.js";
 import { type DiscordAppCloud, DiscordAppRefused, isDiscordAppCredentialError } from "./worker.js";
 
 const log = createLogger("discord-app");
@@ -75,6 +75,9 @@ export interface DiscordAppDescriptorDeps {
   depositUrl: () => Promise<string | null>;
   /** The name of the person a Discord account belongs to, for the card. */
   nameOf: (userId: string) => Promise<string | undefined>;
+  /** Takes a Discord account a person connected in Settings → Team, and
+   *  answers what to tell the account. */
+  accountLinked?: (link: DiscordAppAccountLink) => Promise<string | null>;
 }
 
 /** Connect, with no form: the Worker starts depositing into this instance's
@@ -168,6 +171,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               botUsername,
               depositKey,
               cloud: deps.cloud,
+              ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
             });
           }
 

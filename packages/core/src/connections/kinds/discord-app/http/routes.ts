@@ -1,10 +1,18 @@
-// The dashboard's routes for Rome's own Discord bot: the servers and Discord
-// accounts bound to this Rome, the link that adds the bot to another server,
-// and removing a server. Each asks the Discord gateway Worker live.
+// The dashboard's routes for Rome's own Discord bot: the servers bound to this
+// Rome, the link that adds the bot to another server, and removing a server;
+// and for Settings → Team, each person's own Discord account. Each asks the
+// Discord gateway Worker live.
 
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../../../lib/mutation-origin.js";
 import { type DiscordAppCloud, DiscordAppRefused } from "../worker.js";
+
+/** A Discord account someone connected, with the name and avatar it showed. */
+export interface DiscordAccountSeen {
+  userId: string;
+  name: string | null;
+  avatarUrl: string | null;
+}
 
 export interface DiscordAppRoutesDeps {
   cloud: DiscordAppCloud;
@@ -13,6 +21,21 @@ export interface DiscordAppRoutesDeps {
   /** The Rome Cloud account of the person this request runs for, when they
    *  have one. Rome Cloud lets only that account finish adding the bot. */
   requester: () => Promise<string | undefined>;
+  /** Whether Rome's Discord bot is connected on this Rome. */
+  isOn: () => boolean;
+  /** The id of the person this request runs for, when their own signed-in
+   *  browser made it; null otherwise. */
+  person: () => Promise<string | null>;
+  /** The Discord accounts people connected. Whose an account is lives
+   *  outside Connections, so these come in. */
+  accounts: {
+    of(personId: string): Promise<DiscordAccountSeen | null>;
+    /** The Discord account of each member who connected one, by email. */
+    teamNames(): Promise<Record<string, DiscordAccountSeen>>;
+    /** The guardian, by name, and their Discord account. */
+    guardian(): Promise<{ name: string | null; discord: DiscordAccountSeen | null }>;
+    unlinked(personId: string, userId: string): Promise<void>;
+  };
 }
 
 function refusal(error: unknown) {
@@ -74,6 +97,68 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
       const { body, status } = refusal(error);
       return c.json(body, status);
     }
+  });
+
+  // The signed-in person's own Discord account, whether their direct messages
+  // to the bot come here, and the Discord names of the guardian and the
+  // members, which no one but each person can change.
+  app.get(`${base}/team`, async (c) => {
+    const personId = await deps.person();
+    const [you, members, guardian] = await Promise.all([
+      personId ? deps.accounts.of(personId) : null,
+      deps.accounts.teamNames(),
+      deps.accounts.guardian(),
+    ]);
+    let directHere: boolean | null = null;
+    if (you && deps.isOn()) {
+      directHere = await deps.cloud
+        .bindings()
+        .then(({ users }) => users.some((user) => user.userId === you.userId))
+        .catch(() => null);
+    }
+    return c.json({ on: deps.isOn(), you, directHere, guardian, members });
+  });
+
+  // The link with which the signed-in person connects their own Discord
+  // account. Connecting again moves their direct messages to this Rome.
+  app.post(`${base}/account-link`, async (c) => {
+    if (!isSameOriginMutationRequest(c.req.raw)) {
+      return c.json({ error: "Cross-site requests are not allowed." }, 403);
+    }
+    const personId = await deps.person();
+    if (!personId) return c.json({ error: "Ask from your own signed-in browser." }, 403);
+    try {
+      const byAccountId = await deps.requester();
+      return c.json({
+        url: await deps.cloud.accountLinkUrl({
+          personId,
+          ...(byAccountId ? { byAccountId } : {}),
+        }),
+      });
+    } catch (error) {
+      const { body, status } = refusal(error);
+      return c.json(body, status);
+    }
+  });
+
+  // Disconnects the signed-in person's Discord account: it belongs to nobody
+  // here, and its direct messages stop coming here.
+  app.delete(`${base}/account`, async (c) => {
+    if (!isSameOriginMutationRequest(c.req.raw)) {
+      return c.json({ error: "Cross-site requests are not allowed." }, 403);
+    }
+    const personId = await deps.person();
+    if (!personId) return c.json({ error: "Ask from your own signed-in browser." }, 403);
+    const account = await deps.accounts.of(personId);
+    if (!account) return c.json({ removed: false });
+    try {
+      if (deps.isOn()) await deps.cloud.removeUser(account.userId);
+    } catch (error) {
+      const { body, status } = refusal(error);
+      return c.json(body, status);
+    }
+    await deps.accounts.unlinked(personId, account.userId);
+    return c.json({ removed: true });
   });
 
   app.delete(`${base}/servers/:serverId`, async (c) => {

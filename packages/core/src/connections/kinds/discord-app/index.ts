@@ -9,9 +9,13 @@ import { type DiscordAppRoutesDeps, discordAppRoutes } from "./http/routes.js";
 export { deliverDiscordFrame, isDiscordFrame } from "./drain.js";
 export { romeCloudDiscordApp } from "./worker.js";
 export type { DiscordAppDescriptorDeps } from "./descriptor.js";
+export { DISCORD_APP_KIND } from "./descriptor.js";
+
+export type { DiscordAppAccountLink } from "./adapter.js";
 
 export function discordApp(
-  deps: DiscordAppDescriptorDeps & Pick<DiscordAppRoutesDeps, "requester">,
+  deps: DiscordAppDescriptorDeps &
+    Pick<DiscordAppRoutesDeps, "requester" | "isOn" | "person" | "accounts">,
 ): KindMount {
   return {
     descriptor: createDiscordAppDescriptor(deps),
@@ -19,6 +23,9 @@ export function discordApp(
       cloud: deps.cloud,
       nameOf: deps.nameOf,
       requester: deps.requester,
+      isOn: deps.isOn,
+      person: deps.person,
+      accounts: deps.accounts,
     }),
   };
 }

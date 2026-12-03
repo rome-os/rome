@@ -4,14 +4,13 @@
 
 import type { AccountCodeIssued, AccountCodeNoPerson } from "@rome/api-types";
 import { Hono } from "hono";
-import { createAccess } from "../../access/access.js";
-import { currentSessionActor, type SessionActor } from "../../access/session-actor.js";
+import { currentSessionActor } from "../../access/session-actor.js";
+import { sessionPerson } from "../../access/session-person.js";
 import {
   ACCOUNT_CODE_LIFETIME_MS,
   accountCodeContext,
   accountCodeIssued,
 } from "../../identity/application/account-codes.js";
-import { createIdentity, ROME_CLOUD_EMAIL_PLATFORM } from "../../identity/identity.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import type { ApiDeps } from "../deps.js";
 
@@ -23,23 +22,6 @@ export function accountCodesRoutes(
 ): Hono {
   const app = new Hono();
   const codes = accountCodeContext(deps.db, now);
-  const identity = createIdentity(deps.db);
-  const access = createAccess(deps.db);
-
-  // The person a signed-in session is. The guardian's seat, by Rome Cloud or
-  // the local password, is the person with the guardian's role. A visitor is
-  // the one who holds the session's email as a Rome Cloud sign-in's account.
-  async function personOf(actor: SessionActor): Promise<string | null> {
-    if (actor.kind === "anonymous") return null;
-    if (actor.kind === "guardian") {
-      return (await access.members()).find((m) => m.role === "guardian")?.personId ?? null;
-    }
-    const person = await identity.personOf({
-      platform: ROME_CLOUD_EMAIL_PLATFORM,
-      accountId: actor.email,
-    });
-    return person?.id ?? null;
-  }
 
   app.post("/account-codes", async (c) => {
     const actor = await currentSessionActor();
@@ -52,7 +34,7 @@ export function accountCodesRoutes(
     if (!isSameOriginMutationRequest(c.req.raw)) {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
-    const personId = await personOf(actor);
+    const personId = await sessionPerson(deps.db, actor);
     if (!personId) {
       return c.json(
         {

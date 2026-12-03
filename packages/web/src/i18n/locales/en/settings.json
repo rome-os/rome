@@ -78,7 +78,8 @@
     "warningTitle": "This code is yours alone",
     "warningBody": "Send it only from your own account, and share it with nobody. Whoever sends it gets your access to Rome.",
     "errorTitle": "Could not get a code",
-    "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian for an invite link."
+    "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian for an invite link.",
+    "discordNote": "For Rome's own Discord bot, connect your account with Connect Discord under your name in Settings → Team. It needs no code."
   },
   "connections": {
     "loading": "Loading connections",
@@ -650,8 +651,7 @@
       "servers": "Servers",
       "empty": "Add Rome to a server to @mention it in channels.",
       "manage": "More",
-      "disconnect": "Disconnect Discord",
-      "linkedAs": "Direct messages enabled for {{name}}"
+      "disconnect": "Disconnect Discord"
     },
     "telegramUser": {
       "fallbackName": "Telegram user",
@@ -751,6 +751,16 @@
       "handOverBody": "The invite was created. Copy the link below and send it to them yourself.",
       "undeliveredMeta": "Email not delivered · share the link yourself",
       "retryAction": "Retry email"
+    },
+    "discord": {
+      "connect": "Connect Discord",
+      "directElsewhere": "Direct messages go to another Rome.",
+      "useHere": "Use this Rome",
+      "disconnect": "Disconnect",
+      "connectFailed": "Couldn't open Discord. Try again.",
+      "disconnectFailed": "Couldn't disconnect Discord. Try again.",
+      "notConnected": "Not connected",
+      "guardian": "Guardian"
     }
   },
   "aiTools": {

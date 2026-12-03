@@ -67,6 +67,9 @@ export interface DiscordAppCloud {
   servers(signal?: AbortSignal): Promise<Array<{ id: string; name: string; icon: string | null }>>;
   removeServer(serverId: string): Promise<{ removed: boolean; left: boolean }>;
   send(input: { channelId: string; content: string; replyTo?: string }): Promise<{ id: string }>;
+  /** The direct message channel between the bot and a Discord account whose
+   *  direct messages come to this Rome. */
+  openDirect(userId: string): Promise<string>;
   /** Shows the bot typing in a channel, for about ten seconds or until it posts. */
   typing(channelId: string): Promise<void>;
   /** Reacts to a message as the bot with a Unicode emoji. */
@@ -76,6 +79,14 @@ export interface DiscordAppCloud {
   /** The link that adds the bot to a server. `byAccountId` names the Rome
    *  Cloud account of the person who asked for it; only they may finish. */
   installUrl(byAccountId?: string): Promise<string>;
+  /** The link one person opens to connect their own Discord account to this
+   *  Rome. `personId` is this Rome's id for them, which comes back with the
+   *  account; `byAccountId` names their Rome Cloud account, which alone may
+   *  finish. */
+  accountLinkUrl(input: { personId: string; byAccountId?: string }): Promise<string>;
+  /** Stops a Discord account's direct messages coming to this Rome. Answers
+   *  whether they came here. */
+  removeUser(userId: string): Promise<{ removed: boolean }>;
 }
 
 /** A server's icon on Discord's CDN, from its icon hash; null for none or for
@@ -151,6 +162,20 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       },
       refuse,
     );
+
+  // A Discord authorize link Rome Cloud signs for this instance.
+  const discordLink = async (path: string, body?: Record<string, string>) => {
+    const origin = getRomeCloudOrigin();
+    if (!origin) throw refuse("not_enrolled", undefined, 0);
+    const data = (await romeCloudRequest(
+      { url: new URL(path, origin), method: "POST", fetchImpl, ...(body ? { body } : {}) },
+      refuse,
+    )) as { url?: unknown } | null;
+    if (!isString(data?.url) || !data.url.startsWith("https://discord.com/")) {
+      throw refuse("invalid_response", undefined, 200);
+    }
+    return data.url;
+  };
 
   return {
     async connect(depositUrl, signal) {
@@ -228,6 +253,15 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       const path = `/v1/discord/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}/reactions/${encodeURIComponent(emoji)}/@me`;
       await worker(path, "DELETE");
     },
+    async openDirect(userId) {
+      const data = (await worker("/v1/discord/users/@me/channels", "POST", {
+        recipient_id: snowflake(userId),
+      })) as { id?: unknown } | null;
+      if (!isString(data?.id) || !SNOWFLAKE.test(data.id)) {
+        throw refuse("invalid_response", undefined, 200);
+      }
+      return data.id;
+    },
     async send({ channelId, content, replyTo }) {
       const data = (await worker(`/v1/discord/channels/${snowflake(channelId)}/messages`, "POST", {
         content,
@@ -239,22 +273,23 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       if (!isString(data?.id)) throw refuse("invalid_response", undefined, 200);
       return { id: data.id };
     },
+    async removeUser(userId) {
+      const data = (await worker(`/v1/bindings/users/${snowflake(userId)}`, "DELETE")) as {
+        removed?: unknown;
+      } | null;
+      return { removed: data?.removed === true };
+    },
     async installUrl(byAccountId) {
-      const origin = getRomeCloudOrigin();
-      if (!origin) throw refuse("not_enrolled", undefined, 0);
-      const data = (await romeCloudRequest(
-        {
-          url: new URL("/api/instance/discord/install-url", origin),
-          method: "POST",
-          fetchImpl,
-          ...(byAccountId ? { body: { byAccountId } } : {}),
-        },
-        refuse,
-      )) as { url?: unknown } | null;
-      if (!isString(data?.url) || !data.url.startsWith("https://discord.com/")) {
-        throw refuse("invalid_response", undefined, 200);
-      }
-      return data.url;
+      return discordLink(
+        "/api/instance/discord/install-url",
+        byAccountId ? { byAccountId } : undefined,
+      );
+    },
+    async accountLinkUrl({ personId, byAccountId }) {
+      return discordLink("/api/instance/discord/link-url", {
+        personId,
+        ...(byAccountId ? { byAccountId } : {}),
+      });
     },
   };
 }
