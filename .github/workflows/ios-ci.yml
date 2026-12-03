@@ -190,7 +190,7 @@ jobs:
              git diff --name-only "$BASE" HEAD | grep -qE "$voice"; then
             echo "voice=true" >> "$GITHUB_OUTPUT"
           elif git cat-file -e "$BASE" 2>/dev/null; then
-            echo "::notice::No voice input change, so only LaunchTests run; the voice input suite runs nightly."
+            echo "::notice::No voice input change, so only the launch, single-select and composer photo UI tests run; the rest run nightly."
             echo "voice=false" >> "$GITHUB_OUTPUT"
           else
             # No base to compare with, such as a branch's first push: run it.
@@ -244,10 +244,12 @@ jobs:
             # The voice input suite is off, so the rest of the UI suite runs without it.
             extra=(-skip-testing:RomeUITests/VoiceInputTests)
           else
-            # The launch test and the single-select check alone get a second try,
-            # so a simulator hiccup does not fail the job. The voice input suite gets
-            # none: its rules exist to catch a start that misses now and then.
-            extra=(-only-testing:RomeUITests/LaunchTests -only-testing:RomeUITests/SingleSelectTests -retry-tests-on-failure -test-iterations 2)
+            # The launch test, the single-select check and the composer photo
+            # check run on every change, since a page change alone can break the
+            # field on it. They alone get a second try, so a simulator hiccup does
+            # not fail the job. The voice input suite gets none: its rules exist to
+            # catch a start that misses now and then.
+            extra=(-only-testing:RomeUITests/LaunchTests -only-testing:RomeUITests/SingleSelectTests -only-testing:RomeUITests/ComposerPhotoTests -retry-tests-on-failure -test-iterations 2)
           fi
           xcodebuild test-without-building \
             -project Rome.xcodeproj \

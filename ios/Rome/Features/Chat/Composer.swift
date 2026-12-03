@@ -238,8 +238,9 @@ struct Composer: View {
         .onChange(of: text.isEmpty) { _, empty in if empty { expanded = false } }
         // Frosted glass: the transcript behind blurs out so the placeholder
         // reads. In light the glass alone barely parts from the page, so it
-        // keeps an edge.
-        .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true, frost: Frost.composer)
+        // keeps an edge. Not interactive: a tall field opens the + menu over
+        // itself, and interactive glass takes the tap meant for the menu.
+        .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), frost: Frost.composer)
         .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
         .shadow(color: Palette.softShadow, radius: 7, x: 0, y: 4)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { composerWidth = $0 }
