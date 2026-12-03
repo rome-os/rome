@@ -44,7 +44,7 @@ function save(key: string, patch: Parameters<typeof saveChatDraft>[1]) {
 }
 
 describe("a chat draft in IndexedDB", () => {
-  it("comes back after a reload with its text, files, reply, skill and folder", async () => {
+  it("comes back after a reload with its text, files, reply and skill", async () => {
     const file = new File(["fixture"], "plan.txt", { type: "text/plain", lastModified: 1 });
     save("chat-a", {
       text: "half a thought",
@@ -52,7 +52,6 @@ describe("a chat draft in IndexedDB", () => {
       reply,
       comments: [comment],
       skill: { name: "pdf" },
-      folder: { kind: "project", name: "Rome", path: "Rome" },
     });
 
     await reloadChatDraftsForTests();
@@ -63,12 +62,35 @@ describe("a chat draft in IndexedDB", () => {
       reply,
       comments: [comment],
       skill: { name: "pdf" },
-      folder: { kind: "project", name: "Rome", path: "Rome" },
     });
     expect(draft?.uploads.map(({ id, file }) => [id, file.name, file.type])).toEqual([
       ["u1", "plan.txt", "text/plain"],
     ]);
     expect(await draft?.uploads[0].file.text()).toBe("fixture");
+  });
+
+  it("drops the composer folder an older release saved, and keeps the rest", async () => {
+    save("chat-a", { text: "run it there", skill: { name: "pdf" } });
+    await settleChatDraftWritesForTests();
+    const opened = await new Promise<IDBDatabase>((resolve) => {
+      const req = indexedDB.open("rome-chat-drafts");
+      req.onsuccess = () => resolve(req.result);
+    });
+    await new Promise<void>((resolve) => {
+      const store = opened.transaction("drafts", "readwrite").objectStore("drafts");
+      const get = store.get("chat-a");
+      get.onsuccess = () => {
+        store.put({ ...get.result, folder: { kind: "project", name: "Rome", path: "/p/Rome" } });
+        store.transaction.oncomplete = () => resolve();
+      };
+    });
+    opened.close();
+
+    await reloadChatDraftsForTests();
+
+    const draft = loadChatDraft("chat-a");
+    expect(draft).toMatchObject({ text: "run it there", skill: { name: "pdf" } });
+    expect(draft).not.toHaveProperty("folder");
   });
 
   it("is gone after a reload once it is cleared", async () => {

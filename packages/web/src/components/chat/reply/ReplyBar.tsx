@@ -13,7 +13,7 @@ import { CommentQuotes } from "./CommentQuotes";
 import { useReplyDraft, type DraftComment } from "./reply-draft";
 import { quoteLine } from "./reply-source";
 
-// The chips read as quiet as the composer's folder chips.
+// The chips read as quiet as a new topic chat's working folder chips.
 const CHIP_TONE = "text-muted-foreground";
 
 /**

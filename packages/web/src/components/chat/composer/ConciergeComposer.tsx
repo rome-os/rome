@@ -7,17 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  ArrowUp,
-  Cpu,
-  Folder,
-  FolderOpen,
-  Laptop,
-  MoreHorizontal,
-  Paperclip,
-  Plus,
-  X,
-} from "lucide-react";
+import { ArrowUp, Cpu, MoreHorizontal, Paperclip, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,9 +26,6 @@ import type {
   ChatComposerSendControls,
   ChatComposerSnapshot,
 } from "@/components/chat/ChatComposer";
-import { ProjectSelector } from "@/components/project-selector";
-import { useChatLocations } from "@/hooks/use-chat-locations";
-import { useProjectCreator } from "@/hooks/use-project-creator";
 import { useSettings } from "@/hooks/use-settings";
 import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
@@ -56,13 +43,11 @@ import { extractFilesFromClipboard } from "@/lib/clipboard-files";
 import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
 import { randomUUID } from "@/lib/random-uuid";
 import type { ChatErrorNotice, PendingUpload } from "@/lib/chat-types";
-import { appendFolderLine, deviceFolderLabel, type FolderSelection } from "@/lib/device-folder";
 import { NEW_TOPIC_DRAFT } from "@/lib/chat-draft-storage";
 import { cn } from "@/lib/utils";
 import { ErrorEventView } from "../entries/ErrorEventView";
 import { ReplyBar } from "../reply/ReplyBar";
 import { commentFormField, useReplyDraft } from "../reply/reply-draft";
-import { ComposerChip } from "./ComposerChip";
 import { PendingUploadsList } from "./PendingUploadsList";
 import { usePendingAttachments } from "./use-pending-attachments";
 import { useFittedPlaceholder } from "./use-fitted-placeholder";
@@ -178,24 +163,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       cancel: cancelUpload,
       track: trackUpload,
     } = usePendingAttachments(draft.saved?.uploads);
-    // One folder for the next message only; it goes out as a line of text.
-    const [folder, setFolder] = useState<FolderSelection | null>(() => draft.saved?.folder ?? null);
     useSaveDraftField(saveDraft, "uploads", pendingUploads);
     useSaveDraftField(saveDraft, "skill", draftSkill);
-    useSaveDraftField(saveDraft, "folder", folder);
-    const [folderPickerOpen, setFolderPickerOpen] = useState(false);
-    const [folderSearch, setFolderSearch] = useState("");
-    // Set by the menu item, read once the menu has closed and returned focus.
-    const openPickerAfterCloseRef = useRef(false);
-    const locations = useChatLocations(folderPickerOpen);
-    const projectCreator = useProjectCreator({
-      menuOpen: folderPickerOpen,
-      onCreated: (project) => {
-        setFolder({ kind: "project", name: project.name, path: project.path });
-        setFolderPickerOpen(false);
-        setFolderSearch("");
-      },
-    });
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     // An open topic chat's own name, shortened to fit the box's one line.
     const namedPlaceholder = useFittedPlaceholder(textareaRef, chatName, (name) =>
@@ -215,7 +184,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       inputId: string;
       text: string;
       uploads: PendingUpload[];
-      folder: FolderSelection | null;
       skill: SkillSelection | null;
       /** The comments it carried, as they are sent. */
       comments: string;
@@ -275,11 +243,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         uploads: PendingUpload[],
         inputId?: string,
         replyTo?: ReplyTarget,
-        pickedFolder: FolderSelection | null = null,
         skillName?: string,
         comments?: DraftComment[],
       ): ChatComposerSnapshot => ({
-        text: appendFolderLine(text, pickedFolder),
+        text,
         uploads,
         reasoningEffort,
         // A session keeps its project; the field is only read for a draft.
@@ -297,10 +264,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       const text = inputText.trim();
       const rawText = inputText;
       const uploads = pendingUploads;
-      const pickedFolder = folder;
       const skill = draftSkill;
       const comments = replyDraft?.comments ?? [];
-      if (!text && uploads.length === 0 && !pickedFolder && !skill && comments.length === 0) return;
+      if (!text && uploads.length === 0 && !skill && comments.length === 0) return;
       const failed = failedSendRef.current;
       // An edited comment is a new message, so it takes a new input id.
       const sentComments = commentFormField(comments);
@@ -308,7 +274,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         failed &&
         failed.text === text &&
         failed.uploads === uploads &&
-        failed.folder === pickedFolder &&
         failed.skill === skill &&
         failed.comments === sentComments
           ? failed.inputId
@@ -325,25 +290,18 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       if (clearsOptimistically) {
         setInputText("");
         setPendingUploads([]);
-        setFolder(null);
         setDraftSkill(null);
         clearedAt = replyDraft?.clear();
       }
       try {
-        await invokeOnSend(
-          snapshotOf(text, uploads, inputId, replyTo, pickedFolder, skill?.name, comments),
-        );
+        await invokeOnSend(snapshotOf(text, uploads, inputId, replyTo, skill?.name, comments));
         failedSendRef.current = null;
         if (!clearsOptimistically) {
           // A comment or reply picked while the upload ran was not sent, so it stays.
           replyDraft?.clearSent?.(replyTo, comments);
           removeSentUploads(uploads);
           setInputText((current) => (current === rawText ? "" : current));
-          sendEnded(
-            { text: rawText, uploads, skill, folder: pickedFolder, reply: replyTo, comments },
-            true,
-          );
-          setFolder((current) => (current === pickedFolder ? null : current));
+          sendEnded({ text: rawText, uploads, skill, reply: replyTo, comments }, true);
           setDraftSkill((current) => (current === skill ? null : current));
         }
       } catch {
@@ -351,7 +309,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           inputId,
           text,
           uploads,
-          folder: pickedFolder,
           skill,
           comments: sentComments,
         };
@@ -359,9 +316,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           // Text typed or dictated while the send was pending is newer than
           // what failed. Dictated words are not in the field until listening ends.
           setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
-          sendEnded({ text, skill, folder: pickedFolder, reply: replyTo, comments }, false);
+          sendEnded({ text, skill, reply: replyTo, comments }, false);
           setPendingUploads(uploads);
-          setFolder(pickedFolder);
           setDraftSkill(skill);
           if (replyTo || comments.length > 0) replyDraft?.restore(replyTo, clearedAt, comments);
         }
@@ -372,7 +328,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       pendingUploads,
       setPendingUploads,
       removeSentUploads,
-      folder,
       draftSkill,
       invokeOnSend,
       snapshotOf,
@@ -409,7 +364,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           if (uploadInFlightRef.current || (!trimmed && pendingUploads.length === 0 && !skillName))
             return;
           const uploads = pendingUploads;
-          void invokeOnSend(snapshotOf(trimmed, uploads, undefined, undefined, null, skillName))
+          void invokeOnSend(snapshotOf(trimmed, uploads, undefined, undefined, skillName))
             .then(() => removeSentUploads(uploads))
             .catch(() => {
               // The chat shows the error; the inputs stay for a retry.
@@ -439,7 +394,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     const empty =
       !inputText.trim() &&
       pendingUploads.length === 0 &&
-      !folder &&
       !draftSkill &&
       !replyDraft?.comments?.length;
     // Send's place, at the row's end, holds one control at a time, as in
@@ -530,26 +484,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               disabled={uploadInFlight}
               uploadProgress={uploadInFlight ? uploadProgress : undefined}
             />
-            {folder ? (
-              <div className="mb-2">
-                <ComposerChip
-                  icon={
-                    folder.kind === "device" ? (
-                      <Laptop className="size-3.5" aria-hidden />
-                    ) : (
-                      <Folder className="size-3.5" aria-hidden />
-                    )
-                  }
-                  title={folder.kind === "device" ? folder.folder.path : folder.path}
-                  // Unlike a topic chat's working folders, it holds for the next message only.
-                  prefix={t("concierge.folderThisMessage")}
-                  removeLabel={t("concierge.removeFolder")}
-                  onRemove={uploadInFlight ? undefined : () => setFolder(null)}
-                >
-                  {folder.kind === "device" ? deviceFolderLabel(folder.folder) : folder.name}
-                </ComposerChip>
-              </div>
-            ) : null}
           </div>
           {/* While voice input is on, the field takes the whole first row and the
               controls wrap below it, beside the waveform. The field keeps its
@@ -562,8 +496,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               voice.active && "flex-wrap",
             )}
           >
-            {/* The selector anchors to this box: the popover opens above the +. */}
-            <div className="relative flex">
+            <div className="flex">
               <DropdownMenu
                 onOpenChange={(open) => {
                   // Each open starts on the short model list.
@@ -583,32 +516,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                     <Plus aria-hidden />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  side="top"
-                  align="start"
-                  sideOffset={8}
-                  className="w-44"
-                  // The menu hands focus back to the +, which the popover would
-                  // read as a click outside and close at once. Skip that return
-                  // and open the selector instead.
-                  onCloseAutoFocus={(event) => {
-                    if (!openPickerAfterCloseRef.current) return;
-                    openPickerAfterCloseRef.current = false;
-                    event.preventDefault();
-                    setFolderPickerOpen(true);
-                  }}
-                >
+                <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-44">
                   <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
                     <Paperclip aria-hidden />
                     {t("composer.uploadFiles")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      openPickerAfterCloseRef.current = true;
-                    }}
-                  >
-                    <FolderOpen aria-hidden />
-                    {t("concierge.chooseFolder")}
                   </DropdownMenuItem>
                   {showModel && modelSelection ? (
                     <DropdownMenuSub>
@@ -654,51 +565,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <ProjectSelector
-                hideTrigger
-                t={t}
-                projectCatalog={locations.query.data?.projects ?? null}
-                projectsLoading={locations.query.isPending}
-                projectsError={
-                  projectCreator.error ??
-                  (locations.query.error && !locations.query.data
-                    ? t("project.errors.loadFailed")
-                    : null)
-                }
-                {...projectCreator.selectorProps}
-                devices={locations.query.data?.devices ?? null}
-                draftProjectName={folder?.kind === "project" ? folder.name : DEFAULT_PROJECT_NAME}
-                draftProjectLabel={folder?.kind === "project" ? folder.name : DEFAULT_PROJECT_NAME}
-                defaultProjectName={DEFAULT_PROJECT_NAME}
-                deviceFolder={folder?.kind === "device" ? folder.folder : null}
-                menuOpen={folderPickerOpen}
-                searchQuery={folderSearch}
-                setSearchQuery={setFolderSearch}
-                onToggleMenu={() => {
-                  setFolderPickerOpen((open) => !open);
-                  setFolderSearch("");
-                }}
-                onPickProject={(name) => {
-                  const project = locations.query.data?.projects.projects.find(
-                    (candidate) => candidate.name === name,
-                  );
-                  // The default project is "no project": it clears the pick.
-                  // `path` is the project's absolute folder.
-                  setFolder(
-                    project && name !== DEFAULT_PROJECT_NAME
-                      ? { kind: "project", name, path: project.path }
-                      : null,
-                  );
-                  setFolderPickerOpen(false);
-                  setFolderSearch("");
-                }}
-                onPickDeviceFolder={(picked) => {
-                  setFolder({ kind: "device", folder: picked });
-                  setFolderPickerOpen(false);
-                  setFolderSearch("");
-                }}
-              />
-              {projectCreator.connectDialog}
             </div>
             {/* At least as tall as the buttons beside it, with one line of text
                 centered, so the text sits on their center line until it wraps.

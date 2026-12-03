@@ -3,11 +3,7 @@ import { z } from "zod";
 import type { SkillSelection } from "@/components/chat/composer/SkillCommandChip";
 import type { DraftComment, ReplyTarget } from "@/components/chat/reply/reply-draft";
 import type { AgentMention, PendingUpload } from "./chat-types";
-import {
-  type DraftDeviceFolder,
-  draftDeviceFolderSchema,
-  type FolderSelection,
-} from "./device-folder";
+import { type DraftDeviceFolder, draftDeviceFolderSchema } from "./device-folder";
 import { randomUUID } from "./random-uuid";
 import { type DictationStop, dictationStopReasonSchema } from "./voice-input/dictation";
 
@@ -46,8 +42,6 @@ export interface ChatDraft {
   comments: DraftComment[];
   /** The `/` skill picked. */
   skill: SkillSelection | null;
-  /** A Concierge chat's folder for the next message. */
-  folder: FolderSelection | null;
   /** The New chat page's picks. */
   context: NewChatContext | null;
   /** The working folders a topic chat not started yet picked. */
@@ -61,7 +55,6 @@ const EMPTY: ChatDraft = {
   reply: null,
   comments: [],
   skill: null,
-  folder: null,
   context: null,
   workingFolders: [],
 };
@@ -116,10 +109,6 @@ const commentSchema = z.object({
     }),
   ),
 });
-const folderSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("device"), folder: draftDeviceFolderSchema }),
-  z.object({ kind: z.literal("project"), name: z.string(), path: z.string() }),
-]);
 const workingFolderSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("project"), path: z.string() }),
   z.object({
@@ -142,7 +131,6 @@ const draftRowSchema = z.object({
   reply: replySchema.nullable().catch(null),
   comments: z.array(commentSchema).catch([]),
   skill: skillSchema.nullable().catch(null),
-  folder: folderSchema.nullable().catch(null),
   context: contextSchema.nullable().catch(null),
   workingFolders: z.array(workingFolderSchema).catch([]),
 });
@@ -236,7 +224,6 @@ function isEmpty(draft: ChatDraft): boolean {
     !draft.reply &&
     draft.comments.length === 0 &&
     !draft.skill &&
-    !draft.folder &&
     !draft.context &&
     draft.workingFolders.length === 0
   );
@@ -322,7 +309,6 @@ function toRow(key: string, entry: Entry, epoch: string): DraftRow {
     reply: draft.reply,
     comments: draft.comments,
     skill: draft.skill,
-    folder: draft.folder,
     context: draft.context,
     workingFolders: draft.workingFolders,
   };
@@ -506,7 +492,6 @@ export interface SentDraft {
   reply?: ReplyTarget | null;
   comments?: DraftComment[];
   skill?: SkillSelection | null;
-  folder?: FolderSelection | null;
 }
 
 /**
@@ -529,10 +514,6 @@ export function clearSentChatDraft(key: string, sent: SentDraft) {
         (comment) => !sent.comments?.some((gone) => gone.id === comment.id),
       ),
       skill: sent.skill && current.skill?.name === sent.skill.name ? null : current.skill,
-      folder:
-        sent.folder && JSON.stringify(current.folder) === JSON.stringify(sent.folder)
-          ? null
-          : current.folder,
     },
     memoryEpoch,
   );
@@ -558,7 +539,6 @@ export function restoreUnsentChatDraft(key: string, sent: SentDraft, authEpoch: 
         ),
       ],
       skill: current.skill ?? sent.skill ?? null,
-      folder: current.folder ?? sent.folder ?? null,
     },
     authEpoch,
   );
