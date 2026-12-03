@@ -4,6 +4,9 @@ import type { StreamAgentEvent } from "@rome-os/app-runtime";
 import { SpeakerError, type SpeakerSession } from "../voice-output/speaker.js";
 import {
   createConversation,
+  FAREWELL,
+  FAREWELL_LIMIT_MS,
+  FAREWELL_TAIL_MS,
   SPOKEN_TURN_NOTE,
   THINKING_TONE_AFTER_MS,
   THINKING_TONE_EVERY_MS,
@@ -80,6 +83,7 @@ function setup() {
   const turns: ReturnType<typeof scriptedTurn>[] = [];
   const said: { id: string; text: string }[] = [];
   let stops = 0;
+  let ends = 0;
   let failed: string | null = null;
   const speaker: SpeakerSession = {
     format: { encoding: "pcm_s16le", sampleRate: RATE },
@@ -103,6 +107,9 @@ function setup() {
     audio: (pcm) => played.push(pcm.byteLength),
     fail: (reason) => {
       failed = reason;
+    },
+    end: () => {
+      ends++;
     },
     schedule: clock.schedule,
     now: clock.now,
@@ -134,6 +141,7 @@ function setup() {
     states,
     speak,
     stops: () => stops,
+    ends: () => ends,
     failed: () => failed,
   };
 }
@@ -781,12 +789,145 @@ describe("voice conversation", () => {
       message: () => {},
       audio: () => {},
       fail: (reason) => reasons.push(reason),
+      end: () => {},
     });
     const reasons: string[] = [];
     refused.heard("你好", "");
     refused.endpoint();
     await settled();
     expect(reasons).toEqual(["chat-refused"]);
+  });
+});
+
+describe("saying goodbye", () => {
+  // Rome answers the turn `text` with `reply`, and starts to play it.
+  async function answered(t: ReturnType<typeof setup>, text: string, reply: string) {
+    t.conversation.heard(text, "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns
+      .at(-1)
+      ?.push({ type: "turn_start", turnId: "t1", agent: "core:main" } as StreamAgentEvent, {
+        type: "text",
+        content: reply,
+        agent: "core:main",
+      });
+    t.turns.at(-1)?.end();
+    await settled();
+    t.speak(t.said.length - 1, 2000);
+  }
+
+  it("sends nothing, says a farewell, and ends once it has played", () => {
+    const t = setup();
+    t.conversation.heard("好的，", "拜拜");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual([]);
+    expect(t.messages.filter((m) => m.type === "turn")).toEqual([]);
+    // The words heard are cleared, so the client keeps nothing to send.
+    expect(t.messages.filter((m) => m.type === "heard").at(-1)).toEqual({
+      type: "heard",
+      settled: "",
+      pending: "",
+    });
+    expect(t.said.map((s) => s.text)).toEqual([FAREWELL.zh]);
+
+    t.speak(0, 800);
+    t.clock.advance(800 + FAREWELL_TAIL_MS - 1);
+    expect(t.ends()).toBe(0);
+    t.clock.advance(1);
+    expect(t.ends()).toBe(1);
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.ends()).toBe(1);
+    expect(t.failed()).toBeNull();
+  });
+
+  it("says it in the language the guardian spoke", () => {
+    const t = setup();
+    t.conversation.heard("OK, bye!", "");
+    t.conversation.endpoint();
+    expect(t.said.map((s) => s.text)).toEqual([FAREWELL.en]);
+  });
+
+  it("stops the reply playing, and takes nothing said after it", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点，在三楼会议室。");
+    const stops = t.stops();
+    t.conversation.heard("拜拜", "");
+    t.conversation.endpoint();
+    expect(t.stops()).toBe(stops + 1);
+    expect(t.said.at(-1)?.text).toBe(FAREWELL.zh);
+
+    t.conversation.heard("等一下", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["明天几点开会？"]);
+  });
+
+  it("ends anyway when the farewell cannot be spoken", () => {
+    const t = setup();
+    t.conversation.heard("再见", "");
+    t.conversation.endpoint();
+    t.clock.advance(FAREWELL_LIMIT_MS - 1);
+    expect(t.ends()).toBe(0);
+    t.clock.advance(1);
+    expect(t.ends()).toBe(1);
+  });
+
+  it("ends without a second farewell when said back to Rome's own, or as it comes back", async () => {
+    for (const [turn, reply, back] of [
+      ["我先去忙了", "好的，拜拜。", "拜拜"],
+      ["我先去忙了", "好的，拜拜。", "好的拜拜"],
+      ["That's all for now", "Okay, bye.", "Okay, bye."],
+    ] as const) {
+      const t = setup();
+      await answered(t, turn, reply);
+      const said = t.said.length;
+      // Heard while Rome's farewell plays: its own voice, or the guardian's answer.
+      t.conversation.heard(back, "");
+      t.conversation.endpoint();
+      expect(t.sent, back).toEqual([turn]);
+      // Rome says nothing more.
+      expect(t.said.length, back).toBe(said);
+      // It ends once Rome's own words have played.
+      t.clock.advance(2000 + FAREWELL_TAIL_MS - 1);
+      expect(t.ends(), back).toBe(0);
+      t.clock.advance(1);
+      expect(t.ends(), back).toBe(1);
+    }
+  });
+
+  it("waits for a reply still coming when said back to its farewell, then ends as it has played", async () => {
+    const t = setup();
+    t.conversation.heard("我先去忙了", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "turn_start", turnId: "t1", agent: "core:main" } as StreamAgentEvent, {
+      type: "text_delta",
+      content: "好的，拜拜。",
+      agent: "core:main",
+    });
+    await settled();
+    t.speak(0, 1000);
+    t.conversation.heard("拜拜", "");
+    t.conversation.endpoint();
+    // The reply's stream ends with nothing more to say.
+    t.clock.advance(500);
+    t.turns[0]?.end();
+    await settled();
+    t.clock.advance(500 + FAREWELL_TAIL_MS - 1);
+    expect(t.ends()).toBe(0);
+    t.clock.advance(1);
+    expect(t.ends()).toBe(1);
+  });
+
+  it("is not a turn that answers or asks", () => {
+    const t = setup();
+    for (const said of ["好的", "就这样吧", "要挂了吗？"]) {
+      t.conversation.heard(said, "");
+      t.conversation.endpoint();
+    }
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.ends()).toBe(0);
+    expect(t.sent).toEqual(["好的", "就这样吧", "要挂了吗？"]);
   });
 });
 

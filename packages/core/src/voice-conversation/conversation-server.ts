@@ -191,6 +191,8 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       if (!closed && ws.readyState === WebSocket.OPEN) ws.send(pcm, { binary: true });
     },
     fail: (reason) => close({ type: "error", reason }),
+    // The guardian said goodbye: as their own end, the client shows no fault.
+    end: () => close({ type: "ended" }),
   });
 
   // Every listening session is a Rome Cloud session, so each one reports.

@@ -3,9 +3,10 @@
 // read as it streams, cut into sentences and spoken. Speaking over the reply
 // stops it at once. Until anything is said, a soft tone plays once the agent
 // starts work such as a data read or a task, or after a long quiet, and slow
-// work, such as handing off a task, gets one short line that names it. The
-// socket, listening and the chat are the caller's: this file holds no I/O of
-// its own, so tests drive it by hand.
+// work, such as handing off a task, gets one short line that names it. A turn
+// that only says goodbye goes to no one: Rome says a short farewell, and the
+// conversation ends once it has played. The socket, listening and the chat are
+// the caller's: this file holds no I/O of its own, so tests drive it by hand.
 
 import type {
   VoiceConversationServerMessage,
@@ -18,6 +19,7 @@ import { isWorkingTool, WORKING_GRACE_MS } from "../concierge/message-status.js"
 import { createLogger } from "../logger.js";
 import type { SpeakerListener, SpeakerSession } from "../voice-output/speaker.js";
 import { enoughWords, isEcho, isLateEcho } from "./barge-in.js";
+import { isGoodbye } from "./goodbye.js";
 import { createSentenceSplitter, type SentenceSplitter } from "./sentences.js";
 import {
   createSpeakableFilter,
@@ -68,6 +70,15 @@ const FAILED = {
 // Recognition lags the audio, and the client still plays what it holds, so
 // Rome's own last words may be heard this long after they were sent.
 const ECHO_TAIL_MS = 2_000;
+/** What Rome says when the guardian says goodbye, before the conversation ends. */
+export const FAREWELL = {
+  zh: "好，再见。",
+  en: "Okay, bye.",
+};
+/** How long after its farewell has played the conversation ends: the client's playback runs a little behind. */
+export const FAREWELL_TAIL_MS = 300;
+/** The longest a farewell may take before the conversation ends anyway, as when it cannot be spoken. */
+export const FAREWELL_LIMIT_MS = 5_000;
 
 /**
  * What a reply is made of: the turn's events, or, for an agent whose text is
@@ -100,6 +111,8 @@ export interface ConversationDeps {
   audio(pcm: Uint8Array): void;
   /** Ends the conversation. */
   fail(reason: VoiceConversationStopReason): void;
+  /** Ends the conversation as the guardian asked, by saying goodbye. */
+  end(): void;
   /** Runs `fn` after `ms`, and returns the cancel. */
   schedule?: (ms: number, fn: () => void) => () => void;
   now?: () => number;
@@ -177,6 +190,28 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   let reply: Reply | null = null;
   let replies = 0;
+  // The guardian said goodbye: Rome says its farewell, then the conversation ends.
+  let leaving = false;
+  let stopLeave: (() => void) | null = null;
+  let stopLeaveLimit: (() => void) | null = null;
+  let left = false;
+  const end = () => {
+    if (closed || left) return;
+    left = true;
+    stopLeave?.();
+    stopLeaveLimit?.();
+    deps.end();
+  };
+  const leave = (ms: number) => {
+    stopLeave?.();
+    stopLeave = schedule(ms, end);
+  };
+  // Once all Rome says has gone to the client, the conversation ends as it finishes playing.
+  const maybeLeave = () => {
+    if (leaving && queue.length === 0 && (!reply || reply.ended)) {
+      leave(Math.max(0, playsUntil - now()) + FAREWELL_TAIL_MS);
+    }
+  };
   // Lines for slow work, each kind's taken in turn.
   const workingLines = createWorkingLines();
   const queue: Queued[] = [];
@@ -279,6 +314,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       queue.shift();
     }
     update();
+    maybeLeave();
   };
 
   // A `line` names the agent's work: it is not part of the reply, so the tone
@@ -306,7 +342,21 @@ export function createConversation(deps: ConversationDeps): Conversation {
     speakAll(to, [...to.splitter.push(to.filter.end()), ...to.splitter.end()]);
     to.ended = true;
     update();
+    // A goodbye said while the reply was still coming waits for its end.
+    maybeLeave();
   };
+
+  const replyIn = (language: ReplyLanguage): Reply => ({
+    language,
+    filter: createSpeakableFilter(language),
+    splitter: createSentenceSplitter(),
+    said: 0,
+    ended: false,
+    toned: false,
+    working: false,
+    lined: false,
+    left: new AbortController(),
+  });
 
   // Stops the reply: what is said and queued, and what the client still plays.
   const drop = () => {
@@ -405,6 +455,33 @@ export function createConversation(deps: ConversationDeps): Conversation {
     if (reply === to) finish(to);
   };
 
+  // Stops what Rome says, says its farewell, and ends the conversation once
+  // that has played, or at the latest after `FAREWELL_LIMIT_MS`.
+  const sayGoodbye = (text: string) => {
+    log.info("guardian said goodbye");
+    // The words heard are not left to send.
+    deps.message({ type: "heard", settled: "", pending: "" });
+    drop();
+    leaving = true;
+    stopLeaveLimit = schedule(FAREWELL_LIMIT_MS, end);
+    replies++;
+    const to = replyIn(languageOf(text));
+    reply = to;
+    say(to, FAREWELL[to.language]);
+    to.ended = true;
+    update();
+    maybeLeave();
+  };
+
+  // Ends the conversation once the reply playing has been said, with nothing more.
+  const leaveAfterReply = () => {
+    log.info("guardian said goodbye with Rome");
+    deps.message({ type: "heard", settled: "", pending: "" });
+    leaving = true;
+    stopLeaveLimit = schedule(FAREWELL_LIMIT_MS, end);
+    maybeLeave();
+  };
+
   const conversation: Conversation = {
     speakerListener: {
       onAudio(frame) {
@@ -435,7 +512,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     },
 
     heard(newSettled, newPending) {
-      if (closed) return;
+      if (closed || leaving) return;
       settled += newSettled;
       pending = newPending;
       deps.message({ type: "heard", settled, pending });
@@ -461,7 +538,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     },
 
     endpoint() {
-      if (closed) return;
+      if (closed || leaving) return;
       const text = `${settled}${pending}`.trim();
       const suspect = maybeEcho;
       const late = lateEcho;
@@ -472,6 +549,17 @@ export function createConversation(deps: ConversationDeps): Conversation {
       lateEcho = null;
       lateAfter = [];
       begun = false;
+      // A goodbye ends the conversation, and goes to no one. Said back to
+      // Rome's own farewell, or that farewell heard coming back, however long,
+      // it means both have said goodbye: Rome finishes, and says nothing more.
+      if (isGoodbye(text)) {
+        if (suspect && isEcho(text, late ? [...late, ...after] : echoAt(begunAt))) {
+          leaveAfterReply();
+        } else {
+          sayGoodbye(text);
+        }
+        return;
+      }
       // Rome's own words coming back are not a turn. A short answer is always
       // the guardian's: "No" or "香蕉" is likely to be part of what Rome just said.
       // Heard after the audio played, only Rome's whole last sentences are its
@@ -486,17 +574,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       }
       drop();
       replies++;
-      const to: Reply = {
-        language: languageOf(text),
-        filter: createSpeakableFilter(languageOf(text)),
-        splitter: createSentenceSplitter(),
-        said: 0,
-        ended: false,
-        toned: false,
-        working: false,
-        lined: false,
-        left: new AbortController(),
-      };
+      const to = replyIn(languageOf(text));
       reply = to;
       // The client shows the turn as this message until the chat has it.
       const inputId = randomUUID();
@@ -529,6 +607,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
       queue.length = 0;
       stopPlayed();
       stopTone?.();
+      stopLeave?.();
+      stopLeaveLimit?.();
       speaker?.close();
     },
   };
