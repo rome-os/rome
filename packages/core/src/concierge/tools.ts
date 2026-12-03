@@ -356,19 +356,11 @@ export async function buildConciergeTools(
     return `Reacted ${emoji as string}.`;
   };
 
-  // A task's link as this chat shows it: a chip on the dashboard, and the
-  // dashboard's public address on a connection, where a chip means nothing.
-  // With no public address, only the title: a loopback address opens nowhere
-  // on the guardian's phone.
+  // A dashboard page's public address, or null with none: a loopback address
+  // opens nowhere on the guardian's phone.
   const dashboardLink = (path: string) => {
     const origin = getConfiguredInstanceOrigin();
     return origin ? `${origin}${path}` : null;
-  };
-  const linkOf = (title: string, chatId: string) => {
-    if (!onConnection) return taskLink(title, chatId);
-    const plain = title.replace(/[[\]]/g, "");
-    const href = dashboardLink(`/chat/${encodeURIComponent(chatId)}`);
-    return href ? `[${plain}](${href})` : plain;
   };
 
   const taskProjectPath = async (project: string | undefined) =>
@@ -1011,7 +1003,7 @@ export async function buildConciergeTools(
             [
               {
                 type: "text",
-                content: `${linkOf(title, taskChatId)}: ${line}`,
+                content: `${taskLink(title, taskChatId)}: ${line}`,
               },
             ],
             start,
@@ -1477,7 +1469,7 @@ export async function buildConciergeTools(
             );
           }
           await nameChat();
-          const link = linkOf(title, chatId);
+          const link = taskLink(title, chatId);
           if (schedule) {
             const view = await service.deps.schedules?.of(chatId);
             return {
@@ -1714,7 +1706,7 @@ export async function buildConciergeTools(
           return {
             chatId,
             title: now?.chat.name ?? name ?? row.title,
-            link: linkOf(now?.chat.name ?? name ?? row.title, chatId),
+            link: taskLink(now?.chat.name ?? name ?? row.title, chatId),
             ...(status ? { status: status.status } : {}),
             ...(status?.endReason ? { endReason: status.endReason } : {}),
           };
@@ -1781,9 +1773,6 @@ export async function buildConciergeTools(
           const taskChats = listed
             .map((task, index) =>
               compactTask(task, task.status, args.details === true, schedules[index]),
-            )
-            .map((task) =>
-              onConnection ? { ...task, link: linkOf(task.title, task.chatId) } : task,
             )
             .sort((a, b) => a.chatId.localeCompare(b.chatId));
           const conciergeChats =

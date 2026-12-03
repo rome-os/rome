@@ -75,6 +75,23 @@ describe("textToSend", () => {
       expect.objectContaining(refused("empty")),
     );
   });
+
+  it("opens a dashboard link on the public address, or keeps its text without one", () => {
+    const message = { text: "[Flights](#rome-task=01a2): see [plan](/projects/demo/plan.md)" };
+    const saved = { ...process.env };
+    try {
+      process.env.PANTHEON_INSTANCE_ORIGIN = "https://acme.romeos.cc";
+      expect(textToSend("discord", message)).toBe(
+        "[Flights](https://acme.romeos.cc/chat/01a2): see [plan](https://acme.romeos.cc/projects/demo/plan.md)",
+      );
+      for (const key of ["PANTHEON_INSTANCE_ORIGIN", "PANTHEON_DOMAIN", "ROME_INSTANCE_SLUG"]) {
+        delete process.env[key];
+      }
+      expect(textToSend("slack", message)).toBe("Flights: see plan");
+    } finally {
+      process.env = saved;
+    }
+  });
 });
 
 describe("refusals on what a channel cannot carry", () => {

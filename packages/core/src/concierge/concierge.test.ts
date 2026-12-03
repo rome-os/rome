@@ -840,24 +840,17 @@ describe("Concierge tools", () => {
       return found.handler(input);
     };
 
-    it("starts a task that reports to that chat, and links it by the dashboard's public address", async () => {
+    it("starts a task that reports to that chat, and links it as on the dashboard", async () => {
       const s = setup();
       const chatId = await connectionChat(s);
-      const before = process.env.PANTHEON_INSTANCE_ORIGIN;
-      process.env.PANTHEON_INSTANCE_ORIGIN = "https://ray.romeos.test";
-      let result: Awaited<ReturnType<typeof run>>;
-      try {
-        result = await run(there(s, chatId), s, "chat_start", {
-          title: "Flights",
-          brief: "Find flights to Tokyo",
-        });
-      } finally {
-        if (before === undefined) delete process.env.PANTHEON_INSTANCE_ORIGIN;
-        else process.env.PANTHEON_INSTANCE_ORIGIN = before;
-      }
+      const result = await run(there(s, chatId), s, "chat_start", {
+        title: "Flights",
+        brief: "Find flights to Tokyo",
+      });
       expect(result.isError).toBeFalsy();
       const started = JSON.parse(result.content[0]!.text) as { chatId: string; link: string };
-      expect(started.link).toBe(`[Flights](https://ray.romeos.test/chat/${started.chatId})`);
+      // The platform's send opens it on the dashboard's public address.
+      expect(started.link).toBe(`[Flights](#rome-task=${started.chatId})`);
       const found = await s.taskRepo.getWithChat(started.chatId);
       expect(found?.conciergeChat).toMatchObject({ id: chatId, main: false, onConnection: true });
       // Its news goes to that chat while it is live, not to the main chat.
@@ -888,24 +881,6 @@ describe("Concierge tools", () => {
       expect(s.chats.startChat).toHaveBeenLastCalledWith(expect.anything(), "guardian");
       await run(as(undefined), s, "chat_start", { title: "Trains", brief: "Find trains" });
       expect(s.chats.startChat).toHaveBeenLastCalledWith(expect.anything(), "guardian");
-    });
-
-    it("names the task by its title alone where the dashboard has no public address", async () => {
-      const s = setup();
-      const chatId = await connectionChat(s);
-      const saved = { ...process.env };
-      for (const key of ["PANTHEON_INSTANCE_ORIGIN", "PANTHEON_DOMAIN", "ROME_INSTANCE_SLUG"]) {
-        delete process.env[key];
-      }
-      try {
-        const result = await run(there(s, chatId), s, "chat_start", {
-          title: "Flights",
-          brief: "Find flights to Tokyo",
-        });
-        expect((JSON.parse(result.content[0]!.text) as { link: string }).link).toBe("Flights");
-      } finally {
-        process.env = saved;
-      }
     });
 
     it("reacts to the message of the turn through the chat's account", async () => {
