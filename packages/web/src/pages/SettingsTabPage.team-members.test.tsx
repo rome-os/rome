@@ -132,7 +132,6 @@ describe("SettingsPage Team tab", () => {
 
     expect(await screen.findByText("ada@example.com")).toBeTruthy();
     expect(screen.getByText("lin@example.com")).toBeTruthy();
-    expect(screen.getByText("2 people")).toBeTruthy();
     // Changes save automatically — there is no explicit save button.
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
@@ -147,7 +146,6 @@ describe("SettingsPage Team tab", () => {
 
     expect(screen.getByText("lin@example.com")).toBeTruthy();
     expect((input as HTMLInputElement).value).toBe("");
-    expect(screen.getByText("2 people")).toBeTruthy();
     await waitFor(() =>
       expect(putBodies).toEqual([{ cloudEmailAccess: ["ada@example.com", "lin@example.com"] }]),
     );
@@ -196,7 +194,6 @@ describe("SettingsPage Team tab", () => {
 
     await user.click(await screen.findByRole("button", { name: "Remove lin@example.com" }));
     expect(screen.queryByText("lin@example.com")).toBeNull();
-    expect(screen.getByText("1 person")).toBeTruthy();
     await waitFor(() => expect(putBodies).toEqual([{ cloudEmailAccess: ["ada@example.com"] }]));
   });
 
@@ -214,7 +211,6 @@ describe("SettingsPage Team tab", () => {
     // The rejected address is removed again; the saved list is untouched.
     await waitFor(() => expect(screen.queryByText("lin@example.com")).toBeNull());
     expect(screen.getByText("ada@example.com")).toBeTruthy();
-    expect(screen.getByText("1 person")).toBeTruthy();
   });
 
   it("shows a failed load with a retry, and lets no one be added until the list loads", async () => {

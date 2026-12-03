@@ -1577,9 +1577,6 @@ function TeamSection({
           <FormRowLabel>{t("team.members.title")}</FormRowLabel>
           <FormRowDescription>{t("team.members.description")}</FormRowDescription>
         </FormRowHeading>
-        <FormRowControl>
-          <Badge variant="muted">{t("team.members.peopleCount", { count: emails.length })}</Badge>
-        </FormRowControl>
       </FormRow>
       <div className="px-4 py-3">
         <div className="flex gap-2">
