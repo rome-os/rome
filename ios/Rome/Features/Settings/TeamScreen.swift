@@ -57,8 +57,10 @@ final class TeamStore {
         } catch {
             removeFailed = member.email
         }
-        removing = nil
+        // Busy until the page shows what the instance holds, so a second
+        // removal never races this reload.
         await load()
+        removing = nil
     }
 }
 
