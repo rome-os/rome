@@ -62,7 +62,7 @@ const definitions = [
   {
     id: "dream",
     displayName: "Dream",
-    version: "0.6.2",
+    version: "0.6.3",
     description:
       "Periodic self-review agent that summarizes recent conversations and updates memory",
     hasFrontend: true,

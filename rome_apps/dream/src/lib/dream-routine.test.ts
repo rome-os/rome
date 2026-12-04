@@ -7,10 +7,22 @@ import {
   findDreamRoutine,
 } from "./dream-routine.js";
 
-type RoutineStub = Pick<Routine, "id" | "name" | "actionName" | "enabled">;
+type RoutineStub = Pick<Routine, "id" | "name" | "actionName" | "enabled" | "trigger">;
 
-function routine(name: string, enabled = true): RoutineStub {
-  return { id: `${name}-id`, name, actionName: "dream:dream", enabled };
+function routine(name: string, enabled = true, localTime = "04:00"): RoutineStub {
+  return {
+    id: `${name}-${localTime}-id`,
+    name,
+    actionName: "dream:dream",
+    enabled,
+    trigger: {
+      type: "schedule",
+      tzid: "UTC",
+      tzMode: "floating",
+      localTime,
+      rrule: "FREQ=DAILY;INTERVAL=3",
+    },
+  };
 }
 
 function appContext(routines: RoutineStub[], results: Partial<Record<string, ActionResult>> = {}) {
@@ -33,7 +45,7 @@ describe("ensureDreamRoutine", () => {
         type: "schedule",
         tzid: "UTC",
         tzMode: "floating",
-        localTime: "03:00",
+        localTime: "04:00",
         rrule: "FREQ=DAILY;INTERVAL=3",
       },
       actionName: "dream:dream",
@@ -65,7 +77,7 @@ describe("ensureDreamRoutine", () => {
       "system:delete_routine",
     ]);
     expect(ctx.runAction).toHaveBeenLastCalledWith("system:delete_routine", {
-      routineId: `${LEGACY_DREAM_ROUTINE_NAME}-id`,
+      routineId: `${LEGACY_DREAM_ROUTINE_NAME}-04:00-id`,
     });
   });
 
@@ -84,7 +96,7 @@ describe("ensureDreamRoutine", () => {
 
     expect(ctx.runAction).toHaveBeenCalledTimes(1);
     expect(ctx.runAction).toHaveBeenCalledWith("system:delete_routine", {
-      routineId: `${LEGACY_DREAM_ROUTINE_NAME}-id`,
+      routineId: `${LEGACY_DREAM_ROUTINE_NAME}-04:00-id`,
     });
   });
 
@@ -95,6 +107,46 @@ describe("ensureDreamRoutine", () => {
 
     await expect(ensureDreamRoutine(ctx as never)).rejects.toThrow("has 1 active run(s)");
     expect(ctx.runAction).toHaveBeenCalledWith("system:create_routine", expect.anything());
+  });
+
+  it("moves an enabled dream routine out of the 03:00 upgrade window, creating the new one first", async () => {
+    const ctx = appContext([routine(DREAM_ROUTINE_NAME, true, "03:00")]);
+
+    await expect(ensureDreamRoutine(ctx as never)).resolves.toBe("replaced");
+
+    expect(ctx.runAction.mock.calls.map(([name]) => name)).toEqual([
+      "system:create_routine",
+      "system:delete_routine",
+    ]);
+    expect(ctx.runAction).toHaveBeenCalledWith(
+      "system:create_routine",
+      expect.objectContaining({ trigger: expect.objectContaining({ localTime: "04:00" }) }),
+    );
+    expect(ctx.runAction).toHaveBeenLastCalledWith("system:delete_routine", {
+      routineId: `${DREAM_ROUTINE_NAME}-03:00-id`,
+    });
+  });
+
+  it("keeps a 03:00 dream routine the guardian turned off", async () => {
+    const ctx = appContext([routine(DREAM_ROUTINE_NAME, false, "03:00")]);
+
+    await expect(ensureDreamRoutine(ctx as never)).resolves.toBe("exists");
+
+    expect(ctx.runAction).not.toHaveBeenCalled();
+  });
+
+  it("deletes a 03:00 dream routine a previous start failed to delete", async () => {
+    const ctx = appContext([
+      routine(DREAM_ROUTINE_NAME, true, "03:00"),
+      routine(DREAM_ROUTINE_NAME),
+    ]);
+
+    await expect(ensureDreamRoutine(ctx as never)).resolves.toBe("replaced");
+
+    expect(ctx.runAction).toHaveBeenCalledTimes(1);
+    expect(ctx.runAction).toHaveBeenCalledWith("system:delete_routine", {
+      routineId: `${DREAM_ROUTINE_NAME}-03:00-id`,
+    });
   });
 
   it("throws when create_routine rejects the routine", async () => {
@@ -116,5 +168,12 @@ describe("findDreamRoutine", () => {
     expect(findDreamRoutine([legacy, current] as Routine[])).toBe(current);
     expect(findDreamRoutine([legacy] as Routine[])).toBe(legacy);
     expect(findDreamRoutine([routine("other")] as Routine[])).toBeUndefined();
+  });
+
+  it("prefers the moved dream routine over a 03:00 one not yet deleted", () => {
+    const stale = routine(DREAM_ROUTINE_NAME, true, "03:00");
+    const moved = routine(DREAM_ROUTINE_NAME);
+
+    expect(findDreamRoutine([stale, moved] as Routine[])).toBe(moved);
   });
 });

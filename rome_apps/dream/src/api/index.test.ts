@@ -212,10 +212,15 @@ describe("dream API", () => {
   });
 
   it("reads the next scheduled dream from its routine", async () => {
-    const nextRunAt = new Date("2026-10-07T03:00:00Z");
+    const nextRunAt = new Date("2026-10-07T04:00:00Z");
     const listRoutines = rs.fn().mockResolvedValue([
       { name: "daily-dream", enabled: false },
-      { name: "dream", enabled: true, nextRunAt },
+      {
+        name: "dream",
+        enabled: true,
+        trigger: { type: "schedule", localTime: "04:00" },
+        nextRunAt,
+      },
       { name: "other", enabled: true, nextRunAt: new Date() },
     ]);
 
