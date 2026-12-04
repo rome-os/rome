@@ -153,7 +153,7 @@ ${indent(proxy, 1)}
 }
 ${runtimeConfigHandle}
 @spaAssets {
-\tpath /static/* /assets/* /icon.svg /favicon.ico
+\tpath /static/* /assets/* /service-icons/* /icon.svg /favicon.ico
 \t# Caddy 2.6 needs an explicit candidate; a bare file matcher can match the root.
 \tfile {path}
 }
@@ -162,7 +162,7 @@ handle @spaAssets {
 \theader Cache-Control "public, max-age=31536000, immutable"
 \tfile_server
 }
-@missingSpaAssets path /static/* /assets/* /icon.svg /favicon.ico
+@missingSpaAssets path /static/* /assets/* /service-icons/* /icon.svg /favicon.ico
 handle @missingSpaAssets {
 \trespond 404
 }

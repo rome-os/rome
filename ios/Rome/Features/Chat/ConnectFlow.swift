@@ -28,6 +28,8 @@ struct ConnectorState: Sendable, Equatable {
     var label: String? = nil
     /// Its mark: `brand:<kind>` or `glyph:<id>`.
     var icon: String? = nil
+    /// Its mark's files. Nil from an instance that predates them.
+    var iconURLs: ConnectorIconURLs? = nil
     /// `connection` for Rome's own, `composio` for a Composio toolkit. A
     /// toolkit and a connection may share a service name.
     var origin: String? = nil
@@ -56,7 +58,7 @@ struct ConnectorState: Sendable, Equatable {
     /// Telegram bots, so a connection adds its own id.
     var key: String { connectionId.map { "\(kindKey)#\($0)" } ?? kindKey }
 
-    init(service: String, state: String?, account: String? = nil, connect: MessagePart.ConnectEntry? = nil, watch: Watch? = nil, label: String? = nil, icon: String? = nil, origin: String? = nil, connectionId: String? = nil) {
+    init(service: String, state: String?, account: String? = nil, connect: MessagePart.ConnectEntry? = nil, watch: Watch? = nil, label: String? = nil, icon: String? = nil, iconURLs: ConnectorIconURLs? = nil, origin: String? = nil, connectionId: String? = nil) {
         self.service = service
         self.state = state
         self.account = account
@@ -64,6 +66,7 @@ struct ConnectorState: Sendable, Equatable {
         self.watch = watch
         self.label = label
         self.icon = icon
+        self.iconURLs = iconURLs
         self.origin = origin
         self.connectionId = connectionId
     }
@@ -75,6 +78,7 @@ struct ConnectorState: Sendable, Equatable {
         account = value["account"]?.string
         label = value["label"]?.string
         icon = value["icon"]?.string
+        iconURLs = ConnectorIconURLs(json: value)
         origin = value["origin"]?.string
         connectionId = value["connectionId"]?.string
         connect = value["connect"].flatMap { $0 == .null ? nil : MessagePart.ConnectEntry(json: $0) }

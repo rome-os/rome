@@ -1,21 +1,14 @@
-import type { ComponentType, SVGProps } from "react";
-import { Blocks, Bot, Mail } from "lucide-react";
+import type { SVGProps } from "react";
+import { serviceIconUrls } from "@rome/api-types/service-icons";
 
 import { cn } from "@/lib/utils";
-import { RomeLogo } from "@/components/logo";
-import { GithubIcon } from "@/components/brand-icons/github-icon";
-import { GoogleIcon } from "@/components/brand-icons/google-icon";
-import { MicrosoftIcon } from "@/components/brand-icons/microsoft-icon";
-import { ShopifyIcon } from "@/components/brand-icons/shopify-icon";
-import { SlackIcon } from "@/components/brand-icons/slack-icon";
+import { ServiceMark } from "./connector-icon";
 
 /**
- * Brand marks + colored badges for the Settings → Connections cards.
- *
- * Brand glyphs are official single-path logos (Simple Icons), drawn with
- * `fill="currentColor"` so the badge wrapper sets their color. Brand background
- * colors are intentional logo colors — the one place raw brand hex is allowed,
- * matching `ai-tool-icons.tsx`.
+ * Brand glyphs for inline use, such as the platform list beside Discord's
+ * setup: official single-path logos (Simple Icons), drawn with
+ * `fill="currentColor"`. A connection's badge is the PNG the instance serves
+ * (`ConnectionBrandBadge`), drawn from `packages/core/src/connections/service-icons`.
  */
 
 export function TelegramIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
@@ -81,70 +74,8 @@ export function DiscordIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   );
 }
 
-export function LinkedInIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-      className={className}
-      {...props}
-    >
-      <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.225 0z" />
-    </svg>
-  );
-}
-
-interface ConnectionBadge {
-  Icon: ComponentType<{ className?: string }>;
-  badge: string;
-  iconClassName?: string;
-}
-
-/** Brand mark and badge colors per connection service. The Telegram personal
-    account folds onto the Telegram row as a slot, so it shares the single
-    `telegram` brand mark. Rome-owned surfaces use the Rome mark, while generic
-    transports use a matching Lucide glyph. */
-const CONNECTION_BADGES: Partial<Record<string, ConnectionBadge>> = {
-  // Brand hex is intentional logo color (see file header).
-  telegram: { Icon: TelegramIcon, badge: "bg-[#229ED9] text-white" },
-  whatsapp: { Icon: WhatsAppIcon, badge: "bg-[#25D366] text-white" },
-  linkedin: { Icon: LinkedInIcon, badge: "bg-[#0A66C2] text-white" },
-  discord: { Icon: DiscordIcon, badge: "bg-[#5865F2] text-white" },
-  // Multi-color brand marks sit on white (the paths carry their own colors).
-  feishu: { Icon: FeishuIcon, badge: "border border-border bg-white" },
-  slack: { Icon: SlackIcon, badge: "border border-border bg-white" },
-  google: { Icon: GoogleIcon, badge: "border border-border bg-white" },
-  // The four squares read on any surface, so this needs no off-system white.
-  microsoft: { Icon: MicrosoftIcon, badge: "border border-border bg-background" },
-  github: { Icon: GithubIcon, badge: "bg-foreground text-background" },
-  shopify: { Icon: ShopifyIcon, badge: "bg-foreground text-background" },
-  webchat: {
-    Icon: RomeLogo,
-    badge: "bg-foreground text-background",
-    iconClassName: "[--background:var(--foreground)]",
-  },
-  email: { Icon: Mail, badge: "bg-primary/15 text-primary" },
-  agents: { Icon: Bot, badge: "bg-primary/15 text-primary" },
-  // Composio is a broker, not a single brand — reuse the legacy Integrations
-  // tab's `Blocks` mark so it reads consistently across the app.
-  composio: { Icon: Blocks, badge: "bg-primary/15 text-primary" },
-};
-
-/** Services drawn with another service's mark: a Slack bot is still Slack. */
-const BADGE_OF_SERVICE: Readonly<Record<string, string>> = {
-  slack_bot: "slack",
-  slack_app: "slack",
-  discord_app: "discord",
-};
-
-/** Whether a service has a brand mark of its own. */
-export function hasConnectionBrand(connection: string): boolean {
-  return (BADGE_OF_SERVICE[connection] ?? connection) in CONNECTION_BADGES;
-}
-
-/** Square brand badge for a unified Connection card header. An unknown service
- *  gets an empty bordered square. */
+/** Square brand badge for a unified Connection card header. A service with
+ *  no mark gets an empty bordered square. */
 export function ConnectionBrandBadge({
   connection,
   className,
@@ -152,18 +83,17 @@ export function ConnectionBrandBadge({
   connection: string;
   className?: string;
 }) {
-  const entry = CONNECTION_BADGES[BADGE_OF_SERVICE[connection] ?? connection];
   return (
-    <div
-      className={cn(
-        "flex h-9 w-9 shrink-0 items-center justify-center rounded-8",
-        entry ? entry.badge : "border border-border bg-surface",
-        className,
-      )}
-      aria-hidden
-    >
-      {entry ? <entry.Icon className={cn("h-5 w-5", entry.iconClassName)} /> : null}
-    </div>
+    <ServiceMark
+      {...serviceIconUrls(`brand:${connection}`)}
+      fallback={
+        <div
+          className={cn("h-9 w-9 shrink-0 rounded-8 border border-border bg-surface", className)}
+          aria-hidden
+        />
+      }
+      className={className}
+    />
   );
 }
 

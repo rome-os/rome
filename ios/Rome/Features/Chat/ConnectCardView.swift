@@ -20,7 +20,7 @@ struct ConnectCardView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ConnectorMark(icon: part.icon, label: part.label, size: CardScale.connectMark)
+            ConnectorMark(icon: part.icon, urls: part.iconURLs, label: part.label, size: CardScale.connectMark)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: part.label)
                     .romeFont(CardScale.title, .medium)
@@ -92,27 +92,64 @@ struct ConnectCardView: View {
     }
 }
 
-/// A service's mark from its connector id, as the web's `ConnectorIcon` draws
-/// it: `brand:<connection kind>` on its brand badge, `glyph:<id>` on a neutral
-/// tile; anything this build does not draw gets a neutral tile with the
-/// label's initial.
+/// Where a service's mark is, as the instance gives it: a PNG for light mode,
+/// and one for dark mode where it differs. A nil `light` means the instance
+/// has no mark for the service.
+struct ConnectorIconURLs: Hashable, Sendable {
+    var light: String?
+    var dark: String?
+
+    init(light: String?, dark: String? = nil) {
+        self.light = light
+        self.dark = dark
+    }
+
+    /// From a connector entry or a connect card; nil when it has no
+    /// `iconUrl` at all, as from an instance that predates it.
+    init?(json value: JSONValue?) {
+        guard let url = value?["iconUrl"] else { return nil }
+        light = url.string
+        dark = value?["iconDarkUrl"]?.string
+    }
+
+    /// The file for a color scheme.
+    func url(for scheme: ColorScheme) -> String? {
+        scheme == .dark ? (dark ?? light) : light
+    }
+}
+
+/// A service's mark. From an instance that gives the mark's files, the PNG
+/// for the color scheme, kept on disk by its URL, which changes when the file
+/// does; until it is in, a blank tile, and the label's initial when it has
+/// none or it fails. From an older instance, which gives only the mark's id
+/// (`brand:<kind>` or `glyph:<id>`), the marks this build ships, drawn as
+/// the web's `ConnectorIcon` draws them.
 struct ConnectorMark: View {
     let icon: String?
+    var urls: ConnectorIconURLs? = nil
     let label: String
     var size: CGFloat = 36
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
+    @Environment(AppModel.self) private var model: AppModel?
     /// The mark drawn for this view, with the key it was drawn for.
     @State private var drawn: (key: String, image: UIImage)?
+    /// The file this view could not load.
+    @State private var failed: String?
 
     private enum Mark {
+        case file(String)
         case brand(svg: String, badge: String, mark: String?)
         case glyph(svg: String, multicolor: Bool)
         case initial
     }
 
     private var mark: Mark {
+        if let urls {
+            guard let url = urls.url(for: scheme), url != failed else { return .initial }
+            return .file(url)
+        }
         guard let icon, let colon = icon.firstIndex(of: ":") else { return .initial }
         let source = icon[..<colon], id = String(icon[icon.index(after: colon)...])
         if source == "brand", let entry = ConnectorMarks.brands[ConnectorMarks.brandOf[id] ?? id] {
@@ -124,29 +161,50 @@ struct ConnectorMark: View {
         return .initial
     }
 
-    /// The mark's SVG, or nil for an initial.
+    /// The instance whose files these are.
+    private var instance: String { model?.workspace?.backend.displayOrigin ?? "" }
+
+    /// The shipped mark's SVG, or nil.
     private var svg: String? {
         switch mark {
         case .brand(let svg, _, _), .glyph(let svg, _): return svg
-        case .initial: return nil
+        case .file, .initial: return nil
         }
     }
 
     private var side: CGFloat { size * 0.56 }
 
-    /// The drawn mark: this view's draw, else one cached from before, so a
-    /// mark drawn once shows in the first frame.
+    /// What `drawn` is keyed by: the file's URL, or the SVG at its size and scale.
+    private var key: String? {
+        switch mark {
+        case .file(let url): return "\(instance)|\(url)"
+        case .brand(let svg, _, _), .glyph(let svg, _): return ConnectorMarkImages.key(svg, side: side, scale: displayScale)
+        case .initial: return nil
+        }
+    }
+
+    /// The drawn mark: this view's draw, else one kept from before, so a mark
+    /// drawn once shows in the first frame.
     private var image: UIImage? {
-        guard let svg else { return nil }
-        let key = ConnectorMarkImages.key(svg, side: side, scale: displayScale)
+        guard let key else { return nil }
         if let drawn, drawn.key == key { return drawn.image }
-        return ConnectorMarkImages.cached(key: key, scale: displayScale)
+        switch mark {
+        case .file(let url): return ConnectorIconFiles.cached(instance: instance, url: url)
+        default: return ConnectorMarkImages.cached(key: key, scale: displayScale)
+        }
     }
 
     var body: some View {
         let mark = mark
         ZStack {
             switch mark {
+            case .file:
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    // Blank until it is in, so no initial flashes before the mark.
+                    tile
+                }
             case .brand(_, let badge, let tint):
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color(badge))
                     // A white badge keeps an edge on a white card, as a glyph's tile does.
@@ -164,11 +222,23 @@ struct ConnectorMark: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-        .task(id: "\(icon ?? "")|\(size)|\(displayScale)") {
-            guard let svg else { return }
-            let key = ConnectorMarkImages.key(svg, side: side, scale: displayScale)
-            guard image == nil, let drawn = await ConnectorMarkImages.image(svg, side: side, scale: displayScale) else { return }
-            self.drawn = (key, drawn)
+        .task(id: "\(key ?? "")|\(size)") {
+            guard let key, image == nil else { return }
+            switch mark {
+            case .file(let url):
+                guard let backend = model?.workspace?.backend else { return }
+                if let loaded = await ConnectorIconFiles.image(instance: instance, url: url, backend: backend) {
+                    drawn = (key, loaded)
+                } else if !Task.isCancelled {
+                    failed = url
+                }
+            case .brand(let svg, _, _), .glyph(let svg, _):
+                if let loaded = await ConnectorMarkImages.image(svg, side: side, scale: displayScale) {
+                    drawn = (key, loaded)
+                }
+            case .initial:
+                return
+            }
         }
     }
 
@@ -208,10 +278,38 @@ struct ConnectorMark: View {
     }
 }
 
-/// Connector marks as drawn, by SVG, size and screen scale: in memory for the
-/// run and on disk across launches. The SVGs ship in the app, so nothing is
-/// fetched; drawing one takes a hidden web view, one at a time, which made
-/// every mark blink in after its page opened.
+/// Service marks the instance serves, by URL: in memory for the run and on
+/// disk across launches. A URL carries the file's hash, so a file kept once
+/// is never fetched again; a changed mark comes with a new URL.
+@MainActor
+enum ConnectorIconFiles {
+    private static let memory = NSCache<NSString, UIImage>()
+
+    /// A mark loaded before, from memory or disk, or nil.
+    static func cached(instance: String, url: String) -> UIImage? {
+        let key = "\(instance)|\(url)" as NSString
+        if let image = memory.object(forKey: key) { return image }
+        guard let data = ImageDiskCache.shared.data(instance: instance, key: url),
+              let image = UIImage(data: data)
+        else { return nil }
+        memory.setObject(image, forKey: key)
+        return image
+    }
+
+    /// The mark, fetched once and kept; nil when it cannot be loaded.
+    static func image(instance: String, url: String, backend: RomeBackend) async -> UIImage? {
+        if let image = cached(instance: instance, url: url) { return image }
+        guard let data = try? await backend.publicFile(path: url), let image = UIImage(data: data) else { return nil }
+        memory.setObject(image, forKey: "\(instance)|\(url)" as NSString)
+        Task.detached(priority: .utility) { ImageDiskCache.shared.store(data, instance: instance, key: url) }
+        return image
+    }
+}
+
+/// Shipped connector marks as drawn, by SVG, size and screen scale: in memory
+/// for the run and on disk across launches. Only an instance that predates
+/// the marks' files needs them. Drawing one takes a hidden web view, one at a
+/// time, which made every mark blink in after its page opened.
 @MainActor
 enum ConnectorMarkImages {
     private static let memory = NSCache<NSString, UIImage>()

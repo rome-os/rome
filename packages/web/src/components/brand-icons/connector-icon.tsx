@@ -1,41 +1,82 @@
+import { type ReactNode, useState } from "react";
+import { serviceIconUrls } from "@rome/api-types/service-icons";
+
 import { cn } from "@/lib/utils";
-import { ComposioServiceBadge, hasComposioGlyph } from "./composio-glyphs";
-import { ConnectionBrandBadge, hasConnectionBrand } from "./connection-badges";
 
 /**
- * The mark of a service the Concierge lists, from the id its connector entry
- * carries: `brand:<connection kind>` for Rome's own connections (the badges
- * Settings → Connections draws), `glyph:<id>` for a provider's glyph. A service
- * with no id, or one this build does not draw, gets a neutral tile with its
- * initial, the same size as those badges.
+ * A service's mark: the PNG this instance serves for it, the dark one in dark
+ * mode where it has one. With no URL, or when the file does not load, it shows
+ * `fallback`, else a neutral tile with the label's initial, the same size.
+ */
+export function ServiceMark({
+  iconUrl,
+  iconDarkUrl,
+  label,
+  fallback,
+  className,
+}: {
+  iconUrl: string | null | undefined;
+  iconDarkUrl?: string;
+  label?: string;
+  fallback?: ReactNode;
+  className?: string;
+}) {
+  // The URL that failed, so a new one is tried again.
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!iconUrl || failed === iconUrl) {
+    return (
+      fallback ?? (
+        <div
+          className={cn(
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-8 border border-border bg-surface text-ui font-medium text-muted-foreground",
+            className,
+          )}
+          aria-hidden
+        >
+          {label?.trim().charAt(0).toUpperCase()}
+        </div>
+      )
+    );
+  }
+  const image = (src: string, mode: string) => (
+    <img
+      src={src}
+      alt=""
+      aria-hidden
+      draggable={false}
+      className={cn("h-9 w-9 shrink-0 select-none", mode, className)}
+      onError={() => setFailed(iconUrl)}
+    />
+  );
+  if (!iconDarkUrl) return image(iconUrl, "");
+  // Both are in the page and CSS shows the one for the mode, so a dark
+  // region of a light page shows the dark mark too.
+  return (
+    <>
+      {image(iconUrl, "dark:hidden")}
+      {image(iconDarkUrl, "hidden dark:block")}
+    </>
+  );
+}
+
+/**
+ * The mark of a service the Concierge lists. Its entry carries the mark's
+ * URLs; a card stored before they existed carries only the mark's id
+ * (`brand:<connection kind>` or `glyph:<id>`), whose URLs this build knows.
  */
 export function ConnectorIcon({
   icon,
+  iconUrl,
+  iconDarkUrl,
   label,
   className,
 }: {
-  icon: string | null | undefined;
+  icon?: string | null;
+  iconUrl?: string | null;
+  iconDarkUrl?: string;
   label: string;
   className?: string;
 }) {
-  const at = icon?.indexOf(":") ?? -1;
-  const source = icon && at > 0 ? icon.slice(0, at) : null;
-  const id = icon && at > 0 ? icon.slice(at + 1) : "";
-  if (source === "brand" && hasConnectionBrand(id)) {
-    return <ConnectionBrandBadge connection={id} className={className} />;
-  }
-  if (source === "glyph" && hasComposioGlyph(id)) {
-    return <ComposioServiceBadge glyph={id} className={className} />;
-  }
-  return (
-    <div
-      className={cn(
-        "flex h-9 w-9 shrink-0 items-center justify-center rounded-8 border border-border bg-surface text-ui font-medium text-muted-foreground",
-        className,
-      )}
-      aria-hidden
-    >
-      {label.trim().charAt(0).toUpperCase()}
-    </div>
-  );
+  const urls = iconUrl !== undefined ? { iconUrl, iconDarkUrl } : serviceIconUrls(icon);
+  return <ServiceMark {...urls} label={label} className={className} />;
 }

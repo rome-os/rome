@@ -86,6 +86,9 @@ protocol RomeBackend: AnyObject, Sendable {
     /// An instance URL a reply points at: the path after `/api`, and its query
     /// still percent-encoded, sent as written.
     func apiFile(path: String, query: String?) async throws -> Data
+    /// A public file of the instance, such as a service's mark, by its path
+    /// (`/service-icons/…`).
+    func publicFile(path: String) async throws -> Data
     /// The instance's origin, when there is a real one.
     var origin: URL? { get }
     /// An event a widget fired, sent to core by the widget's id. Core decides
@@ -398,6 +401,10 @@ final class LiveBackend: RomeBackend {
 
     func apiFile(path: String, query: String?) async throws -> Data {
         try await client.getFile(apiPath: path, percentEncodedQuery: query)
+    }
+
+    func publicFile(path: String) async throws -> Data {
+        try await client.getPublicFile(path: path)
     }
 
     /// `projects/…` from the projects route, `memory/…` from memory's.
@@ -838,6 +845,8 @@ extension RomeBackend {
     func connectCall(method: String, apiPath: String, body: JSONValue?) async throws -> ConnectReply { throw APIError.notFound }
     func appCall(appId: String, method: String, path: String, body: JSONValue?) async throws -> ConnectReply { throw APIError.notFound }
     func connectors() async throws -> [ConnectorState] { [] }
+    /// Demo data and test doubles serve no files.
+    func publicFile(path: String) async throws -> Data { throw APIError.notFound }
     func instanceSettings() async -> InstanceSettings? { InstanceSettings() }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }

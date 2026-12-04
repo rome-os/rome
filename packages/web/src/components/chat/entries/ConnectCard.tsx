@@ -45,12 +45,17 @@ export function ConnectCard({
   service,
   label,
   icon,
+  iconUrl,
+  iconDarkUrl,
   connect,
   chatId,
 }: {
   service: string;
   label: string;
   icon?: string | null;
+  /** The mark's URLs; a card stored before they existed has none. */
+  iconUrl?: string | null;
+  iconDarkUrl?: string;
   connect: ConciergeConnectEntry;
   chatId: string;
 }) {
@@ -127,7 +132,7 @@ export function ConnectCard({
 
   return (
     <div className="flex w-full max-w-md items-center gap-3 rounded-16 border border-border bg-surface px-3 py-2">
-      <ConnectorIcon icon={icon} label={label} />
+      <ConnectorIcon icon={icon} iconUrl={iconUrl} iconDarkUrl={iconDarkUrl} label={label} />
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-ui text-foreground">{label}</span>
         {unavailable ? (
