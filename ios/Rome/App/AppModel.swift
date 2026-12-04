@@ -121,6 +121,8 @@ final class Workspace {
     let archivedTopics: ArchivedTopicsStore
     /// Every share link of the signed-in person, for Settings' Shared links.
     let sharedLinks: SharedLinksStore
+    /// The Rome's accounts and services, as Settings → Connections lists them.
+    let services: ServiceConnectionsStore
     /// The opened topic chats' transcripts, the newest `keptStores` of them
     /// kept while the instance is open, so coming back to a chat does not
     /// load it from the top again.
@@ -231,6 +233,7 @@ final class Workspace {
         topics = TopicChatsStore(backend: backend, fold: TopicChatsFold(host: host))
         archivedTopics = ArchivedTopicsStore(backend: backend)
         sharedLinks = SharedLinksStore(backend: backend)
+        services = ServiceConnectionsStore(backend: backend)
     }
 
     /// A chat's share sheet is up: it covers the chat.

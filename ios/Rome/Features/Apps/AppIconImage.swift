@@ -12,7 +12,10 @@ enum AppIconImage {
     static func decode(_ data: Data, side: CGFloat) async -> UIImage? {
         if let image = UIImage(data: data) { return image }
         guard isSVG(data) else { return nil }
-        let key = data as NSData
+        // By size too: one SVG drawn small must not stand in for a larger draw.
+        var keyed = data
+        keyed.append(contentsOf: "|\(side)".utf8)
+        let key = keyed as NSData
         if let cached = cache.object(forKey: key) { return cached }
         guard let image = await SVGRasterizer.shared.image(svg: data, side: side) else { return nil }
         cache.setObject(image, forKey: key)

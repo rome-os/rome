@@ -1040,8 +1040,23 @@ final class DemoBackend: RomeBackend {
 
     // MARK: Connect cards
 
-    /// Services connected so far; GitHub is from the start.
-    private var connected: [String: String] = ["github": "lin-dev"]
+    /// Services connected so far, with their accounts; GitHub and Feishu are from the start.
+    private var connected: [String: String] = ["github": "lin-dev", "feishu": "Rome 助手"]
+    /// Connected services whose access stopped working.
+    private var brokenServices: Set<String> = ["google"]
+
+    /// The demo's services: Rome's own connections, then Composio's toolkits.
+    private static let services: [(service: String, label: String, icon: String?, origin: String, kind: String)] = [
+        ("github", "GitHub", "brand:github", "connection", "oauth"),
+        ("google", "Google", "brand:google", "connection", "oauth"),
+        ("microsoft", "Microsoft", nil, "connection", "oauth"),
+        ("feishu", "Feishu", "brand:feishu", "connection", "dashboard"),
+        ("telegram", "Telegram bot", "brand:telegram", "connection", "dashboard"),
+        ("gmail", "Gmail", "glyph:gmail", "composio", "composio"),
+        ("notion", "Notion", "glyph:notion", "composio", "composio"),
+        ("linear", "Linear", "glyph:linear", "composio", "composio"),
+        ("slack", "Slack", "brand:slack", "composio", "composio"),
+    ]
 
     /// Routines turned on from a card in the demo.
     private var madeRoutines: [RoutineRef] = []
@@ -1060,13 +1075,45 @@ final class DemoBackend: RomeBackend {
 
     func connectors() async throws -> [ConnectorState] {
         try await pause(0.2)
-        return ["gmail", "github", "notion", "linear", "slack"].map { service in
-            ConnectorState(service: service, state: connected[service] == nil ? nil : "working", account: connected[service])
+        return Self.services.map { entry in
+            let state = brokenServices.contains(entry.service) ? "broken" : connected[entry.service] == nil ? nil : "working"
+            let connect: MessagePart.ConnectEntry? = switch (state, entry.kind) {
+            case ("working", _): nil
+            case (_, "oauth"): .romeOAuth(url: "/api/oauth/\(entry.service)/start\(state == "broken" ? "?reconnect=1" : "")", available: true, unavailableReason: nil)
+            case (_, "composio"): .composio(method: "POST", path: "/api/apps/connector/connectors", body: .object(["provider": .string(entry.service)]), needsLogin: false, login: nil)
+            default: .dashboard
+            }
+            return ConnectorState(
+                service: entry.service, state: state, account: connected[entry.service], connect: connect,
+                label: entry.label, icon: entry.icon, origin: entry.origin,
+                connectionId: entry.origin == "connection" && state != nil ? "c-\(entry.service)" : nil
+            )
         }
+    }
+
+    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
+        try await pause(0.4)
+        // The demo's Rome Cloud: the service works a few seconds after its page opens.
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            brokenServices.remove(provider)
+            connected[provider] = connected[provider] ?? "lin@example.com"
+        }
+        return "https://example.com/connect/\(provider)"
     }
 
     func connectCall(method: String, apiPath: String, body: JSONValue?) async throws -> ConnectReply {
         try await pause(0.4)
+        // A connection's page, then its grant given up: the demo's Disconnect.
+        if apiPath.hasPrefix("/api/connections/c-") {
+            let service = String(apiPath.dropFirst("/api/connections/c-".count).prefix { $0 != "/" })
+            if method == "GET" {
+                return ConnectReply(ok: true, body: .object(["connection": .object(["grants": .object(["oauth": .string("authorized")])])]))
+            }
+            connected[service] = nil
+            brokenServices.remove(service)
+            return ConnectReply(ok: true, body: .object(["ok": .bool(true)]))
+        }
         // The demo's broker: the service is connected a few seconds after the link opens.
         guard let provider = body?["provider"]?.string else { return ConnectReply(ok: false, body: .object(["message": .string("No provider")])) }
         Task {
@@ -1079,6 +1126,11 @@ final class DemoBackend: RomeBackend {
     /// The meal planner app's API, for its card in `topic-meals`.
     func appCall(appId: String, method: String, path: String, body: JSONValue?) async throws -> ConnectReply {
         try await pause(0.3)
+        // A Composio toolkit removed: the demo's Disconnect.
+        if appId == "connector", method == "DELETE", path.hasPrefix("connectors/") {
+            connected[String(path.dropFirst("connectors/".count))] = nil
+            return ConnectReply(ok: true, body: .object(["ok": .bool(true)]))
+        }
         guard appId == "meal-planner" else { return ConnectReply(ok: false, body: .object([:])) }
         if method == "POST", path == "water" { glasses += 1 }
         return ConnectReply(ok: true, body: .object([

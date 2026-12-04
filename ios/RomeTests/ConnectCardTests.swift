@@ -117,6 +117,58 @@ private let composio = MessagePart.ConnectEntry.composio(
         #expect(backend.notified.count == 1)
     }
 
+    /// The instance's own start: asked with the app's session, so the
+    /// instance takes it for a connect, and the page it answers opens.
+    @Test func romeOAuthStartsOnTheInstanceWithTheSession() async {
+        let backend = FakeBackend()
+        let browser = FakeBrowser()
+        let start = MessagePart.ConnectEntry.romeOAuth(url: "/api/oauth/github/start?reconnect=1", available: true, unavailableReason: nil)
+        backend.connectorReads = [
+            [ConnectorState(service: "github", state: "broken", connect: start)],
+            [ConnectorState(service: "github", state: "working", account: "lin-dev")],
+        ]
+        #expect(await runner(backend, browser).run(service: "github", chatId: nil) == .connected(account: "lin-dev"))
+        #expect(backend.oauthStarts.map(\.provider) == ["github"])
+        #expect(backend.oauthStarts.map(\.reconnect) == [true])
+        #expect(browser.opened.map(\.absoluteString) == ["https://romeos.cc/connections/github/authorize?state=s"])
+    }
+
+    @Test func romeOAuthStartThatFailsSaysSo() async {
+        let backend = FakeBackend()
+        let browser = FakeBrowser()
+        backend.oauthRedirect = nil
+        let start = MessagePart.ConnectEntry.romeOAuth(url: "/api/oauth/google/start", available: true, unavailableReason: nil)
+        backend.connectorReads = [[ConnectorState(service: "google", state: nil, connect: start)]]
+        #expect(await runner(backend, browser).run(service: "google", chatId: nil) == .failed("Connection did not start"))
+        #expect(browser.opened.isEmpty)
+    }
+
+    /// Only the instance's own start goes through the session; a link
+    /// elsewhere, such as Shopify's install page, opens as it is.
+    @Test func oauthStartIsOnlyTheInstancesOwn() {
+        let origin = URL(string: "https://me.romeos.cc")!
+        let start = ConnectRunner.oauthStart(URL(string: "https://me.romeos.cc/api/oauth/microsoft/start")!, origin: origin)
+        #expect(start?.provider == "microsoft")
+        #expect(start?.reconnect == false)
+        #expect(ConnectRunner.oauthStart(URL(string: "https://me.romeos.cc/api/oauth/github/start?reconnect=1")!, origin: origin)?.reconnect == true)
+        #expect(ConnectRunner.oauthStart(URL(string: "https://apps.shopify.com/rome")!, origin: origin) == nil)
+        #expect(ConnectRunner.oauthStart(URL(string: "https://evil.example/api/oauth/github/start")!, origin: origin) == nil)
+        #expect(ConnectRunner.oauthStart(URL(string: "https://me.romeos.cc/api/oauth/github/start/more")!, origin: origin) == nil)
+        #expect(ConnectRunner.oauthStart(URL(string: "https://me.romeos.cc/api/oauth/github/start")!, origin: nil) == nil)
+    }
+
+    /// A toolkit and a connection may share a name: the one asked for is read.
+    @Test func readsTheEntryOfTheOriginAsked() async {
+        let backend = FakeBackend()
+        let browser = FakeBrowser()
+        backend.connectorReads = [[
+            ConnectorState(service: "discord", state: "working", account: "bot", origin: "connection"),
+            ConnectorState(service: "discord", state: nil, connect: .dashboard, origin: "composio"),
+        ]]
+        #expect(await runner(backend, browser, attempts: 1).run(service: "discord", chatId: nil, origin: "composio") == .failed(nil))
+        #expect(await runner(backend, browser).run(service: "discord", chatId: nil, origin: "connection") == .connected(account: "bot"))
+    }
+
     /// Rome Cloud cannot connect it here: the reason, and nothing opens.
     @Test func unavailableShowsTheReason() async {
         let backend = FakeBackend()
