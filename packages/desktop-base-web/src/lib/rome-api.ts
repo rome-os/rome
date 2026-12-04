@@ -87,34 +87,7 @@ export type InstanceEnrollResult =
   | { ok: true; instanceId: string; account: { id: string; email: string } | null }
   | { ok: false; error: string };
 
-/** The quick start key, as the Mac app holds it. */
-export interface QuickStartShortcut {
-  /** Null when the user turned the key off. */
-  accelerator: string | null;
-  /** The key as macOS prints it, such as ⌥Space. */
-  label: string | null;
-  /** False when another app holds the key. */
-  registered: boolean;
-}
-
-/** A key pressed while Settings records the quick start key. */
-export interface KeyPress {
-  code: string;
-  meta: boolean;
-  ctrl: boolean;
-  alt: boolean;
-  shift: boolean;
-}
-
 export interface RomeApi {
-  quickStartShortcut: {
-    /** Null where the app has no quick start. */
-    get(): Promise<QuickStartShortcut | null>;
-    /** Null turns the key off. Rejects, keeping the old key, when the key can't be used. */
-    set(press: KeyPress | null): Promise<QuickStartShortcut>;
-    /** Lets the current key through while a new one is recorded. */
-    record(recording: boolean): Promise<void>;
-  };
   settings: {
     get(key: string): Promise<string | null>;
     set(key: string, value: string): Promise<void>;
@@ -200,26 +173,7 @@ function createMockRomeApi(): RomeApi {
   const log = (name: string, ...args: unknown[]) =>
     console.info(`[rome-api mock] ${name}`, ...args);
 
-  let mockShortcut: QuickStartShortcut = {
-    accelerator: "Alt+Space",
-    label: "⌥Space",
-    registered: true,
-  };
-
   return {
-    quickStartShortcut: {
-      get: async () => mockShortcut,
-      set: async (press) => {
-        log("quickStartShortcut.set", press);
-        mockShortcut = press
-          ? { accelerator: press.code, label: press.code, registered: true }
-          : { accelerator: null, label: null, registered: false };
-        return mockShortcut;
-      },
-      record: async (recording) => {
-        log("quickStartShortcut.record", recording);
-      },
-    },
     settings: {
       get: async (key) => {
         log("settings.get", key);

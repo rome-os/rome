@@ -8,7 +8,7 @@
     "saveFailedFallback": "Failed to save"
   },
   "tabs": {
-    "Appearance": "Appearance",
+    "General": "General",
     "Team": "Team",
     "Connections": "Connections",
     "Favors": "Favors",
@@ -30,6 +30,19 @@
       "system": "System",
       "light": "Light",
       "dark": "Dark"
+    }
+  },
+  "shortcuts": {
+    "title": "Shortcuts",
+    "quickStart": {
+      "title": "Quick start",
+      "description": "Opens a box for a message to {{name}} from any app",
+      "recording": "Type a shortcut…",
+      "change": "Change the quick start shortcut",
+      "turnOff": "Turn off",
+      "off": "Off",
+      "taken": "{{key}} is used by another app. Choose another shortcut.",
+      "needsModifier": "Use a shortcut with ⌘, ⌃ or ⌥."
     }
   },
   "common": {

@@ -152,3 +152,50 @@ export function desktopQuickStart(): DesktopQuickStartBridge | null {
     ? (box as DesktopQuickStartBridge)
     : null;
 }
+
+/** The quick start key as the Mac app holds it. */
+export interface DesktopQuickStartShortcut {
+  /** Null when the key is off. */
+  accelerator: string | null;
+  /** The key as macOS prints it, such as ⌥Space; null when off. */
+  label: string | null;
+  /** False when another app holds the key, so pressing it does nothing. */
+  registered: boolean;
+}
+
+/** A key pressed while Settings records the quick start key. */
+export interface DesktopKeyPress {
+  code: string;
+  meta: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+}
+
+/** What the Mac app made of a new key: the key it now holds, and why it refused one. */
+export interface DesktopQuickStartChange {
+  shortcut: DesktopQuickStartShortcut;
+  refused: null | { reason: "needs-modifier" } | { reason: "taken"; label: string };
+}
+
+/** The Mac app's quick start key, which Settings shows and changes. */
+export interface DesktopQuickStartShortcutBridge {
+  /** Null where the app has no quick start. */
+  get(): Promise<DesktopQuickStartShortcut | null>;
+  /** Null turns the key off. */
+  set(press: DesktopKeyPress | null): Promise<DesktopQuickStartChange>;
+  /** Lets the current key through while a new one is recorded. */
+  record(recording: boolean): Promise<void>;
+}
+
+/** The quick start key's bridge, or null in a browser or an app without it. */
+export function desktopQuickStartShortcut(): DesktopQuickStartShortcutBridge | null {
+  if (!isElectronShell()) return null;
+  const bridge = (window.rome as { quickStartShortcut?: Partial<DesktopQuickStartShortcutBridge> })
+    .quickStartShortcut;
+  return typeof bridge?.get === "function" &&
+    typeof bridge.set === "function" &&
+    typeof bridge.record === "function"
+    ? (bridge as DesktopQuickStartShortcutBridge)
+    : null;
+}

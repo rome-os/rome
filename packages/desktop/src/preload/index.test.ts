@@ -65,6 +65,7 @@ describe("preload bridge", () => {
       "setAppLocale",
       "apps",
       "quickStart",
+      "quickStartShortcut",
     ]);
     expect(Object.keys(remote.apps as object)).toEqual(["addToDesktop", "useWithShareShortcut"]);
   });
@@ -87,7 +88,27 @@ describe("preload bridge", () => {
       ["quickStart:resize", 120],
     ]);
     expect(rs.mocked(ipcRenderer.invoke)).not.toHaveBeenCalled();
-    expect(remote.quickStartShortcut).toBeUndefined();
+  });
+
+  it("lets the open Rome's Settings read, record and change the quick start key on macOS", async () => {
+    const remote = await load("https:", "darwin");
+    const shortcut = remote.quickStartShortcut as {
+      get(): Promise<unknown>;
+      set(press: unknown): Promise<unknown>;
+      record(recording: boolean): Promise<void>;
+    };
+    const press = { code: "KeyK", meta: true, ctrl: false, alt: false, shift: true };
+    await shortcut.get();
+    await shortcut.record(true);
+    await shortcut.set(press);
+    await shortcut.set(null);
+    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      ["quickStart:get"],
+      ["quickStart:record", true],
+      ["quickStart:set", press],
+      ["quickStart:set", null],
+    ]);
+    expect((await load("https:")).quickStartShortcut).toBeUndefined();
   });
 
   it("gives the app's own pages the audit log and supports initial and live audit locale", async () => {

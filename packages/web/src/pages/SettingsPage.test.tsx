@@ -21,6 +21,6 @@ describe("SettingsPage", () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(screen.getByTestId("location").textContent).toBe("/settings/appearance?hideSidebar=1");
+    expect(screen.getByTestId("location").textContent).toBe("/settings/general?hideSidebar=1");
   });
 });

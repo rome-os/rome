@@ -46,6 +46,19 @@ const quickStart = {
 };
 
 /**
+ * The quick start key, for the open Rome's Settings. Main answers only that
+ * Rome's top frame. `get` is null where the app has no quick start.
+ */
+const quickStartShortcut = {
+  get: (): Promise<QuickStartShortcut | null> => ipcRenderer.invoke("quickStart:get"),
+  /** Null turns the key off. A key that can't be used comes back refused, with the old key. */
+  set: (press: KeyPress | null): Promise<QuickStartChange> =>
+    ipcRenderer.invoke("quickStart:set", press),
+  /** Lets the current key through while Settings records a new one. */
+  record: (recording: boolean): Promise<void> => ipcRenderer.invoke("quickStart:record", recording),
+};
+
+/**
  * This computer's local audit log, for the app's own audit window. Never part of what
  * other pages get below: main also refuses these channels to any page that is not `file:`.
  */
@@ -74,15 +87,6 @@ const audit = {
 const api = {
   device,
   audit,
-
-  /** The quick start key, for the Settings page. Null where the app has no quick start. */
-  quickStartShortcut: {
-    get: (): Promise<QuickStartShortcut | null> => ipcRenderer.invoke("quickStart:get"),
-    set: (press: KeyPress | null): Promise<QuickStartShortcut> =>
-      ipcRenderer.invoke("quickStart:set", press),
-    record: (recording: boolean): Promise<void> =>
-      ipcRenderer.invoke("quickStart:record", recording),
-  },
 
   settings: {
     get: (key: string): Promise<string | null> => ipcRenderer.invoke("settings:get", key),
@@ -151,7 +155,8 @@ const api = {
 // `microphone` tells the dashboard this app gives it the microphone for voice
 // input; an older app does not, and the dashboard then hides the control.
 // `apps` is macOS only, where an app can sit on the Desktop as its own app,
-// and so is `quickStart`, which only the quick start box's own window may use.
+// and so are `quickStart`, which only the quick start box's own window may use,
+// and `quickStartShortcut`, which Settings uses to change its key.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -161,7 +166,7 @@ contextBridge.exposeInMainWorld(
         microphone: true,
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
-        ...(process.platform === "darwin" ? { apps, quickStart } : {}),
+        ...(process.platform === "darwin" ? { apps, quickStart, quickStartShortcut } : {}),
       },
 );
 
@@ -186,6 +191,11 @@ interface QuickStartShortcut {
   label: string | null;
   registered: boolean;
 }
+
+type QuickStartChange = {
+  shortcut: QuickStartShortcut;
+  refused: null | { reason: "needs-modifier" } | { reason: "taken"; label: string };
+};
 
 interface KeyPress {
   code: string;

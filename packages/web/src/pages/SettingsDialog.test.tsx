@@ -106,7 +106,7 @@ describe("SettingsDialog", () => {
   });
 
   it("labels its close button", () => {
-    renderDialog("/settings/appearance");
+    renderDialog("/settings/general");
     expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
   });
 
@@ -127,7 +127,7 @@ describe("SettingsDialog", () => {
   it("shows the main chat behind a fresh load and returns there", () => {
     renderDialog("/settings/advanced?hideSidebar=1");
     expect(read("behind")).toBe("/message?hideSidebar=1");
-    act(() => navigateTo("/settings/appearance"));
+    act(() => navigateTo("/settings/general"));
     expect(read("behind")).toBe("/message?hideSidebar=1");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(location()).toBe("/message?hideSidebar=1");
@@ -194,7 +194,7 @@ describe("SettingsDialog", () => {
         <Harness body={<RaiseToast />} />
       </MemoryRouter>,
     );
-    act(() => navigateTo("/settings/appearance"));
+    act(() => navigateTo("/settings/general"));
     const action = await screen.findByRole("button", { name: "Retry" });
     // The open dialog turns pointer events off on the body, so the toaster has
     // to turn them back on for the action to receive the click at all.
@@ -202,6 +202,6 @@ describe("SettingsDialog", () => {
     fireEvent.pointerDown(action);
     fireEvent.click(action);
     expect(retry).toHaveBeenCalledTimes(1);
-    expect(location()).toBe("/settings/appearance");
+    expect(location()).toBe("/settings/general");
   });
 });

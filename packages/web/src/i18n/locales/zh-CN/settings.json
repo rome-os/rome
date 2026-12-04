@@ -8,7 +8,7 @@
     "saveFailedFallback": "保存失败"
   },
   "tabs": {
-    "Appearance": "外观",
+    "General": "通用",
     "Team": "团队",
     "Connections": "连接",
     "Favors": "Favors",
@@ -30,6 +30,19 @@
       "system": "系统",
       "light": "浅色",
       "dark": "深色"
+    }
+  },
+  "shortcuts": {
+    "title": "快捷键",
+    "quickStart": {
+      "title": "快速开始",
+      "description": "在任意应用中打开一个小框，给 {{name}} 发消息",
+      "recording": "请按下快捷键…",
+      "change": "更改快速开始的快捷键",
+      "turnOff": "关闭",
+      "off": "已关闭",
+      "taken": "{{key}} 已被其他应用占用，请换一个快捷键。",
+      "needsModifier": "快捷键需要包含 ⌘、⌃ 或 ⌥。"
     }
   },
   "common": {

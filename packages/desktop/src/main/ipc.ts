@@ -6,12 +6,17 @@ import type { CloudAccount } from "./cloud/account";
 import type { DeviceStatus } from "./cloud/device-host";
 import { getDb } from "./db/database";
 import { settings } from "./db/schema";
-import { handleFromAppOrInstance, handleTrusted, isInstanceSender } from "./ipc-trust";
+import {
+  handleFromAppOrInstance,
+  handleFromInstance,
+  handleTrusted,
+  isInstanceSender,
+} from "./ipc-trust";
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import type { QuickStart } from "./quick-start";
-import { acceleratorFor } from "./quick-start/state";
+import { acceleratorFor, acceleratorLabel } from "./quick-start/state";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import type { RuntimeController } from "./runtime/controller";
@@ -145,30 +150,6 @@ export function registerIpcHandlers(
     options.openSettingsWindow();
   });
 
-  // ── Quick start ──
-  // The app's own Settings page shows and changes the key. A key it can't use
-  // is refused here, so the page says so and the old key stays.
-
-  const quickStart = (): QuickStart => {
-    const box = options.quickStart?.();
-    if (!box) throw new Error("Quick start is not available on this computer.");
-    return box;
-  };
-
-  handleTrusted("quickStart:get", () => options.quickStart?.()?.shortcut() ?? null);
-
-  handleTrusted("quickStart:set", (_event, value) => {
-    const press = keyPressSchema.parse(value);
-    if (!press) return quickStart().setShortcut(null);
-    const accelerator = acceleratorFor(press);
-    if (!accelerator) throw new Error("Use a key with ⌘, ⌃ or ⌥.");
-    return quickStart().setShortcut(accelerator);
-  });
-
-  handleTrusted("quickStart:record", (_event, value) => {
-    quickStart().setRecording(z.boolean().parse(value));
-  });
-
   // ── Rome Cloud and which Rome to open ──
 
   const cloudState = async (): Promise<CloudState> => ({
@@ -224,6 +205,46 @@ export function registerIpcHandlers(
       return null;
     }
   };
+
+  // ── Quick start ──
+  // The open Rome's Settings shows and changes the key, under General. A key
+  // that can't be used is refused with the reason, and the old key stays.
+
+  const quickStart = (): QuickStart => {
+    const box = options.quickStart?.();
+    if (!box) throw new Error("Quick start is not available on this computer.");
+    return box;
+  };
+
+  handleFromInstance(
+    "quickStart:get",
+    dashboardOrigin,
+    () => options.quickStart?.()?.shortcut() ?? null,
+  );
+
+  handleFromInstance("quickStart:set", dashboardOrigin, (_event, value) => {
+    const box = quickStart();
+    const press = keyPressSchema.parse(value);
+    const accelerator = press ? acceleratorFor(press) : null;
+    if (press && !accelerator) {
+      // A refused key ends the recording too, so the old key works again.
+      box.setRecording(false);
+      return { shortcut: box.shortcut(), refused: { reason: "needs-modifier" } };
+    }
+    try {
+      return { shortcut: box.setShortcut(accelerator), refused: null };
+    } catch {
+      return {
+        shortcut: box.shortcut(),
+        refused: { reason: "taken", label: accelerator ? acceleratorLabel(accelerator) : "" },
+      };
+    }
+  });
+
+  handleFromInstance("quickStart:record", dashboardOrigin, (_event, value) => {
+    quickStart().setRecording(z.boolean().parse(value));
+  });
+
   const { apps } = options;
   if (apps) {
     ipcMain.handle("apps:addToDesktop", (event, appId) => {

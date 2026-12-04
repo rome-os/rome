@@ -355,7 +355,7 @@ The Mac app's box for one message to the Concierge, from any app. A key opens it
 - The message goes to the [main chat](#main-chat). Tab, or the chat's name under the text, opens the list of its owner's [topic chats](#topic-chat), pinned first, then the latest, and typing filters it. Each opening starts on the main chat again. The text not yet sent stays.
 - Enter sends the message, and the box hides. The main window then opens the chat it went to, with the message in it. A message that fails stays in the box, with the reason.
 - The box sends text only. It is the open Rome's own `/quick` page, so it signs in, picks chats and sends the way the dashboard does. Opened in a browser, the page opens the chat itself.
-- The key is changed or turned off in the Mac app's Settings. A key needs ⌘, ⌃ or ⌥. When another app holds the key, Settings says so and the old key stays. The key belongs to the computer, not to the Rome.
+- The key is changed or turned off under **Shortcuts** in Settings → General, beside Appearance. Only the Mac app shows that group. A key needs ⌘, ⌃ or ⌥. When another app holds the key, Settings says so and the old key stays. The key belongs to the computer, not to the Rome.
 - While the Rome is not reachable, or nobody is signed in, the key shows the main window instead.
 
 ## Share link
