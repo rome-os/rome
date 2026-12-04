@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Ellipsis, Plus, Trash2 } from "lucide-react";
+import { Ellipsis, Plus, Trash2, Unlink } from "lucide-react";
 import {
   Section,
   SectionActions,
+  SectionDescription,
   SectionHeader,
   SectionHeading,
   SectionTitle,
 } from "@rome-os/ui/page";
+import { DetailPaneActions } from "@/components/connections/detail-pane";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -111,15 +113,17 @@ function Mark({ name, icon }: { name: string; icon: string | null }) {
   );
 }
 
-/** A server's "…" menu, holding Remove. */
+/** A "…" menu holding one destructive item. */
 function RowMenu({
   label,
   item,
+  icon,
   disabled,
   onSelect,
 }: {
   label: string;
   item: string;
+  icon: ReactNode;
   disabled?: boolean;
   onSelect: () => void;
 }) {
@@ -130,7 +134,7 @@ function RowMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem variant="destructive" onSelect={onSelect}>
-          <Trash2 className="size-4" aria-hidden />
+          {icon}
           {item}
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -139,10 +143,10 @@ function RowMenu({
 }
 
 /**
- * The connected view of Rome's Discord bot: the servers it was added to, one
- * tile each with Remove in its menu, and Disconnect at the bottom. Each person
- * connects their own Discord account in Settings → Team. Adding happens on Discord's own page, in a new
- * tab; the list reads again when the guardian comes back to this one.
+ * The servers Rome's Discord bot was added to, one tile each with Remove in
+ * its menu, and Disconnect in the menu at the end of the pane's header.
+ * Adding happens on Discord's own page, in a new tab; the list reads again
+ * when the guardian comes back to this one.
  */
 export function DiscordServersSection({
   onDisconnect,
@@ -229,11 +233,11 @@ export function DiscordServersSection({
     <RowMenu
       label={t("channels.discordApp.manage")}
       item={t("channels.discordApp.remove")}
+      icon={<Trash2 className="size-4" aria-hidden />}
       disabled={removing !== null}
       onSelect={() => void remove(server)}
     />
   );
-  const hint = t("channels.discordApp.howTo");
   const loadFailed = loadError && (
     <div className="flex items-center gap-2">
       <p className="text-aux text-destructive-fg">{t("channels.discordApp.loadFailed")}</p>
@@ -245,56 +249,54 @@ export function DiscordServersSection({
   const errorLine = actionError && <p className="text-aux text-destructive-fg">{actionError}</p>;
 
   return (
-    <div className="space-y-8">
-      <Section className="gap-3">
-        <SectionHeader>
-          <SectionHeading>
-            <SectionTitle className="text-ui font-medium">
-              {t("channels.discordApp.servers")}
-            </SectionTitle>
-          </SectionHeading>
-          <SectionActions>{addButton}</SectionActions>
-        </SectionHeader>
-        {servers !== null && servers.length === 0 && !loadError ? (
-          <div className="rounded-12 border border-dashed border-border-strong px-4 py-8 text-center text-ui text-muted-foreground">
-            {t("channels.discordApp.empty")}
-          </div>
-        ) : (
-          <ul className="grid gap-2 sm:grid-cols-2">
-            {servers?.map((server) => (
-              <li key={server.serverId} className="grid">
-                <Card className="flex-row items-center gap-3 p-3">
-                  <Mark name={server.serverName || "?"} icon={server.serverIcon} />
-                  <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
-                    {server.serverName || server.serverId}
+    <Section className="gap-3">
+      <SectionHeader className="items-center">
+        <SectionHeading>
+          <SectionTitle className="text-ui font-medium">
+            {t("channels.discordApp.servers")}
+          </SectionTitle>
+          {servers !== null && servers.length > 0 && (
+            <SectionDescription>{t("channels.discordApp.howTo")}</SectionDescription>
+          )}
+        </SectionHeading>
+        <SectionActions>{addButton}</SectionActions>
+      </SectionHeader>
+      {servers !== null && servers.length === 0 && !loadError ? (
+        <div className="rounded-12 border border-dashed border-border-strong px-4 py-8 text-center text-ui text-muted-foreground">
+          {t("channels.discordApp.empty")}
+        </div>
+      ) : (
+        <ul className="grid gap-2">
+          {servers?.map((server) => (
+            <li key={server.serverId} className="grid">
+              <Card className="flex-row items-center gap-3 p-3">
+                <Mark name={server.serverName || "?"} icon={server.serverIcon} />
+                <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
+                  {server.serverName || server.serverId}
+                </span>
+                {removing === server.serverId ? (
+                  <span className="text-aux text-muted-foreground">
+                    {t("channels.discordApp.removing")}
                   </span>
-                  {removing === server.serverId ? (
-                    <span className="text-aux text-muted-foreground">
-                      {t("channels.discordApp.removing")}
-                    </span>
-                  ) : (
-                    serverMenu(server)
-                  )}
-                </Card>
-              </li>
-            ))}
-          </ul>
-        )}
-        {loadFailed}
-        {errorLine}
-        {servers !== null && <p className="text-aux text-muted-foreground">{hint}</p>}
-      </Section>
-      <div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-ml-2 text-destructive hover:text-destructive"
-          onClick={onDisconnect}
+                ) : (
+                  serverMenu(server)
+                )}
+              </Card>
+            </li>
+          ))}
+        </ul>
+      )}
+      {loadFailed}
+      {errorLine}
+      <DetailPaneActions>
+        <RowMenu
+          label={t("channels.discordApp.manage")}
+          item={t("channels.discordApp.disconnect")}
+          icon={<Unlink className="size-4" aria-hidden />}
           disabled={disconnecting}
-        >
-          {disconnecting ? t("common.disconnecting") : t("channels.discordApp.disconnect")}
-        </Button>
-      </div>
-    </div>
+          onSelect={onDisconnect}
+        />
+      </DetailPaneActions>
+    </Section>
   );
 }

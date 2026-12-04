@@ -350,12 +350,8 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
 });
 
 describe("ConnectionDetailBody — remaining channels", () => {
-  it.each([
-    "authorized",
-    "degraded",
-  ] as const)("shows the official app avatar for a %s Discord connection", async (state) => {
-    mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
-    const discord = cardFor(
+  const officialDiscord = (state: "authorized" | "degraded") =>
+    cardFor(
       [
         connection({
           connectionKind: "discord_app",
@@ -365,18 +361,27 @@ describe("ConnectionDetailBody — remaining channels", () => {
       ],
       "discord_app",
     );
-    renderBody(discord);
+
+  it("names no account for a working official Discord app, and keeps Disconnect in its menu", async () => {
+    mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
+    renderBody(officialDiscord("authorized"));
+
+    expect(await screen.findByText("Servers")).toBeTruthy();
+    expect(screen.queryByText("Rome Discord")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Disconnect/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
+  });
+
+  it("shows the official app avatar and both actions for a broken official Discord app", async () => {
+    mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
+    renderBody(officialDiscord("degraded"));
 
     const summary = screen.getByText("Rome Discord").closest("[data-slot=card]");
     expect(
       summary?.querySelector("[data-slot=avatar-fallback] svg.lucide-app-window"),
     ).toBeTruthy();
     expect(summary?.querySelector("div.h-9.w-9.rounded-8[aria-hidden=true]")).toBeNull();
-    expect(
-      await screen.findByRole("button", {
-        name: state === "authorized" ? "Disconnect Discord" : "Disconnect",
-      }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 
   it("whatsapp: bot-slot card with its bullets and the generic setup entry point", () => {

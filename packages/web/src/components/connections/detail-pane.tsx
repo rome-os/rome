@@ -1,7 +1,20 @@
 import { ArrowLeft } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { useSettingsBack } from "@/hooks/use-settings-back";
+
+/** Where a pane's header actions go: the element, null until it mounts, or
+ *  undefined outside a pane. */
+const HeaderActionsContext = createContext<HTMLElement | null | undefined>(undefined);
+
+/** Puts its children at the end of the enclosing pane's header, beside the
+ *  service's name, or where it stands when there is no pane. */
+export function DetailPaneActions({ children }: { children: ReactNode }) {
+  const slot = useContext(HeaderActionsContext);
+  if (slot === undefined) return <>{children}</>;
+  return slot ? createPortal(children, slot) : null;
+}
 
 /**
  * One service's detail, drilled into from the Connections grids. It replaces the
@@ -27,6 +40,7 @@ export function DetailPane({
   // The card that opened this has just been hidden, which would drop focus.
   const pane = useRef<HTMLDivElement>(null);
   useEffect(() => pane.current?.focus(), []);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   useSettingsBack(onClose);
 
   return (
@@ -53,8 +67,9 @@ export function DetailPane({
           <h2 className="text-section text-foreground">{label}</h2>
           <div className="mt-1">{status}</div>
         </div>
+        <div ref={setActions} className="flex shrink-0 items-center gap-2 empty:hidden" />
       </div>
-      {children}
+      <HeaderActionsContext.Provider value={actions}>{children}</HeaderActionsContext.Provider>
     </div>
   );
 }

@@ -15,10 +15,10 @@ import { useSetup } from "@/components/setup/use-setup";
 import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { revokeConnectionGrant } from "@/lib/connections-api";
 import {
-  DiscordServersSection,
   openDiscordPage,
   reserveDiscordTab,
 } from "@/components/connections/discord-servers-section";
+import { DiscordAppView } from "@/components/connections/discord-app-view";
 
 // Every Talk channel connects through the setup: the card
 // is a thin frame around `useSetup` (drives `/api/connections/:id/grants/:name/
@@ -84,7 +84,8 @@ export interface ChannelConnectConfig {
    *  `channels.disconnectFailedFallback`. */
   disconnectFailedKey?: string;
   /** What the card shows under a working connection, such as the servers
-   *  Rome's Discord bot was added to. */
+   *  Rome's Discord bot was added to, in place of the card's header. It puts
+   *  its own Disconnect where it fits. */
   connectedSection?: ComponentType<{ onDisconnect: () => void; disconnecting: boolean }>;
   /** The one line an unconnected card shows in place of its bullets, for a
    *  card with a `connectedSection`, which shows no bullets either. */
@@ -157,7 +158,7 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     service: "discord_app",
     defaultGrant: "bot",
     identityFallbackKey: "common:appName",
-    connectedSection: DiscordServersSection,
+    connectedSection: DiscordAppView,
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
     pageAfterConnect: {
@@ -345,6 +346,7 @@ export function ChannelConnectCard({
       connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
       action={ownView ? undefined : disconnectAction}
       plain={Boolean(config.connectedSection)}
+      headerless={ownView}
     >
       {error && <p className="text-aux text-destructive-fg">{error}</p>}
       <RomeConfirmDialog

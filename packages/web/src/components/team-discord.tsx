@@ -73,12 +73,16 @@ export function DiscordPanel({
   discord,
   mine,
   account,
+  alone = false,
 }: {
   discord: TeamDiscord | undefined;
   /** Whether the panel is the signed-in person's own. */
   mine: boolean;
   /** Someone else's Discord account, or undefined when they connected none. */
   account?: DiscordAccountSeen | undefined;
+  /** Shows the panel by itself, as wide as its column, with no "Connect more
+   *  platforms" card beside it. */
+  alone?: boolean;
 }) {
   const { t } = useTranslation("settings");
   const queryClient = useQueryClient();
@@ -149,41 +153,46 @@ export function DiscordPanel({
     );
   }
 
+  const panel = (
+    <div
+      className={cn(
+        "flex min-h-11 w-full flex-col justify-center gap-1 rounded-8 px-3 py-2",
+        away
+          ? "bg-warning-bg"
+          : mine && !shown
+            ? "border border-dashed border-border-strong"
+            : "bg-surface-muted",
+      )}
+    >
+      <div className="flex items-center gap-3">
+        <DiscordIcon className="size-4 shrink-0 text-muted-foreground" />
+        <span className="sr-only">Discord</span>
+        {shown?.avatarUrl && (
+          <img src={shown.avatarUrl} alt="" className="size-6 shrink-0 rounded-full" />
+        )}
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate text-ui",
+            shown ? "text-foreground" : "text-muted-foreground",
+          )}
+        >
+          {shown ? (shown.name ?? shown.userId) : t("team.discord.notConnected")}
+        </span>
+        {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+      </div>
+      {away && (
+        <span className="text-aux text-warning-fg">{t("team.discord.directElsewhere")}</span>
+      )}
+    </div>
+  );
+  if (alone) return panel;
+
   return (
     // Side by side, each a column of a grid that holds two on a dialog-wide
     // row and three on a wider one, and one under the other on a phone.
     <div className="@container">
       <div className="grid grid-cols-1 gap-2 @xl:grid-cols-2 @4xl:grid-cols-3">
-        <div
-          className={cn(
-            "flex min-h-11 w-full flex-col justify-center gap-1 rounded-8 px-3 py-2",
-            away
-              ? "bg-warning-bg"
-              : mine && !shown
-                ? "border border-dashed border-border-strong"
-                : "bg-surface-muted",
-          )}
-        >
-          <div className="flex items-center gap-3">
-            <DiscordIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="sr-only">Discord</span>
-            {shown?.avatarUrl && (
-              <img src={shown.avatarUrl} alt="" className="size-6 shrink-0 rounded-full" />
-            )}
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate text-ui",
-                shown ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
-              {shown ? (shown.name ?? shown.userId) : t("team.discord.notConnected")}
-            </span>
-            {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
-          </div>
-          {away && (
-            <span className="text-aux text-warning-fg">{t("team.discord.directElsewhere")}</span>
-          )}
-        </div>
+        {panel}
         {mine && <MorePlatforms />}
       </div>
     </div>
