@@ -290,7 +290,7 @@ private struct ProviderButton: View {
                     if loading {
                         Spinner(size: 16, lineWidth: 2.2, color: .black, trackOpacity: 0.2)
                     } else {
-                        Image(provider.mark).resizable().scaledToFit()
+                        Image(decorative: provider.mark).resizable().scaledToFit()
                     }
                 }
                 .frame(width: 17, height: 17)
