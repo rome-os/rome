@@ -3,33 +3,31 @@ import type { RomeAppContext, Routine } from "@rome-os/app-runtime";
 export const DREAM_ROUTINE_NAME = "dream";
 /** The name the routine had while it ran every day. */
 export const LEGACY_DREAM_ROUTINE_NAME = "daily-dream";
-/** Hours of history one dream reviews: one 72-hour interval plus two, so the extra
+/** Hours of history one dream reviews: one 48-hour interval plus two, so the extra
  *  hour of a fall-back DST change still leaves no chat between two dreams. */
-export const DREAM_WINDOW_HOURS = 74;
+export const DREAM_WINDOW_HOURS = 50;
 // Rome reserves 03:00–03:30 local for upgrades, and the cutover restarts Rome
 // ten minutes in, killing a dream still running. 04:00 clears the window.
 const REVIEW_LOCAL_TIME = "04:00";
-/** The time dreams ran before they moved out of the upgrade window. */
-const UPGRADE_WINDOW_LOCAL_TIME = "03:00";
 const REVIEW_TZID = "UTC";
-// The scheduler runs this as day-of-month */3 (1, 4, 7, ...), so the gap across
-// a month end is one to three days and never longer than the window.
-const DREAM_RRULE = "FREQ=DAILY;INTERVAL=3";
+// The scheduler counts every second day from the day the routine was created.
+const DREAM_RRULE = "FREQ=DAILY;INTERVAL=2";
 
-/** An enabled `dream` routine still scheduled inside the upgrade window. */
-function inUpgradeWindow(routine: Routine): boolean {
+/** An enabled `dream` routine on an earlier schedule, such as every three days at 03:00. */
+function outdated(routine: Routine): boolean {
   return (
     routine.name === DREAM_ROUTINE_NAME &&
     routine.enabled &&
-    routine.trigger.type === "schedule" &&
-    routine.trigger.localTime === UPGRADE_WINDOW_LOCAL_TIME
+    (routine.trigger.type !== "schedule" ||
+      routine.trigger.localTime !== REVIEW_LOCAL_TIME ||
+      routine.trigger.rrule !== DREAM_RRULE)
   );
 }
 
 /** The routine that schedules dreams, preferring the current one over one not yet replaced. */
 export function findDreamRoutine(routines: Routine[]): Routine | undefined {
   return (
-    routines.find((routine) => routine.name === DREAM_ROUTINE_NAME && !inUpgradeWindow(routine)) ??
+    routines.find((routine) => routine.name === DREAM_ROUTINE_NAME && !outdated(routine)) ??
     routines.find((routine) => routine.name === DREAM_ROUTINE_NAME) ??
     routines.find((routine) => routine.name === LEGACY_DREAM_ROUTINE_NAME)
   );
@@ -38,7 +36,7 @@ export function findDreamRoutine(routines: Routine[]): Routine | undefined {
 /**
  * Creates the `dream` routine unless one with that name exists, enabled or
  * not, and replaces an enabled `daily-dream` routine, or an enabled `dream`
- * routine that runs at 03:00, with it. A disabled routine is the guardian's
+ * routine on an earlier schedule, with it. A disabled routine is the guardian's
  * off switch, so it is left alone, and a disabled `daily-dream` means no
  * `dream` routine is created. Safe to call on every start. Throws when
  * `system:create_routine` rejects the routine. A routine that cannot be deleted
@@ -51,8 +49,8 @@ export async function ensureDreamRoutine(
   // unrelated routine that runs `dream:dream` suppress this one.
   const routines = await appContext.listRoutines();
   // Managed routines keep their trigger (system:change_routine refuses them),
-  // so a dream at 03:00 is replaced like the daily routine.
-  const stale = routines.filter(inUpgradeWindow);
+  // so a dream on an earlier schedule is replaced like the daily routine.
+  const stale = routines.filter(outdated);
   const current = routines.find(
     (routine) => routine.name === DREAM_ROUTINE_NAME && !stale.includes(routine),
   );

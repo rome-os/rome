@@ -9,9 +9,16 @@ import {
 
 type RoutineStub = Pick<Routine, "id" | "name" | "actionName" | "enabled" | "trigger">;
 
-function routine(name: string, enabled = true, localTime = "04:00"): RoutineStub {
+const CURRENT_RRULE = "FREQ=DAILY;INTERVAL=2";
+
+function routine(
+  name: string,
+  enabled = true,
+  localTime = "04:00",
+  rrule = CURRENT_RRULE,
+): RoutineStub {
   return {
-    id: `${name}-${localTime}-id`,
+    id: `${name}-${localTime}${rrule === CURRENT_RRULE ? "" : "-every-3-days"}-id`,
     name,
     actionName: "dream:dream",
     enabled,
@@ -20,7 +27,7 @@ function routine(name: string, enabled = true, localTime = "04:00"): RoutineStub
       tzid: "UTC",
       tzMode: "floating",
       localTime,
-      rrule: "FREQ=DAILY;INTERVAL=3",
+      rrule,
     },
   };
 }
@@ -33,7 +40,7 @@ function appContext(routines: RoutineStub[], results: Partial<Record<string, Act
 }
 
 describe("ensureDreamRoutine", () => {
-  it("creates a floating routine that dreams over three days every three days", async () => {
+  it("creates a floating routine that dreams over two days every two days at 04:00", async () => {
     const ctx = appContext([]);
 
     await expect(ensureDreamRoutine(ctx as never)).resolves.toBe("created");
@@ -46,7 +53,7 @@ describe("ensureDreamRoutine", () => {
         tzid: "UTC",
         tzMode: "floating",
         localTime: "04:00",
-        rrule: "FREQ=DAILY;INTERVAL=3",
+        rrule: "FREQ=DAILY;INTERVAL=2",
       },
       actionName: "dream:dream",
       args: {},
@@ -124,6 +131,20 @@ describe("ensureDreamRoutine", () => {
     );
     expect(ctx.runAction).toHaveBeenLastCalledWith("system:delete_routine", {
       routineId: `${DREAM_ROUTINE_NAME}-03:00-id`,
+    });
+  });
+
+  it("replaces an enabled dream routine that runs every three days", async () => {
+    const ctx = appContext([routine(DREAM_ROUTINE_NAME, true, "04:00", "FREQ=DAILY;INTERVAL=3")]);
+
+    await expect(ensureDreamRoutine(ctx as never)).resolves.toBe("replaced");
+
+    expect(ctx.runAction).toHaveBeenCalledWith(
+      "system:create_routine",
+      expect.objectContaining({ trigger: expect.objectContaining({ rrule: CURRENT_RRULE }) }),
+    );
+    expect(ctx.runAction).toHaveBeenLastCalledWith("system:delete_routine", {
+      routineId: `${DREAM_ROUTINE_NAME}-04:00-every-3-days-id`,
     });
   });
 

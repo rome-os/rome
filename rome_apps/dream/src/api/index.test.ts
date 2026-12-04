@@ -165,7 +165,7 @@ describe("dream API", () => {
     expect(res.status).toBe(202);
     expect(createRunsRepository(appDb()).byId(runId)).toMatchObject({
       status: "queued",
-      windowHours: 74,
+      windowHours: 50,
     });
     expect(runAction).toHaveBeenCalledWith("dream:dream", { runId }, { detached: true });
   });
@@ -218,7 +218,7 @@ describe("dream API", () => {
       {
         name: "dream",
         enabled: true,
-        trigger: { type: "schedule", localTime: "04:00" },
+        trigger: { type: "schedule", localTime: "04:00", rrule: "FREQ=DAILY;INTERVAL=2" },
         nextRunAt,
       },
       { name: "other", enabled: true, nextRunAt: new Date() },
