@@ -982,7 +982,7 @@ final class DemoBackend: RomeBackend {
     }
 
     /// The demo's Concierge goes by a name of its own.
-    func agentName() async -> String? { "Milo" }
+    func instanceSettings() async -> InstanceSettings? { InstanceSettings(agentName: "Milo") }
 
     /// A visitor is known by a long email, to check what Settings cuts.
     func me() async throws -> AccountIdentity? {

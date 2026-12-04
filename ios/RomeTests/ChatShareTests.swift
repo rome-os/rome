@@ -162,11 +162,11 @@ private let twoTurns = [
         #expect(store.quote == quote && store.composerReply == quote)
     }
 
-    /// Only an instance known to be at or above the app's minimum gets a
-    /// share: one whose version cannot be read, or reads below, gets nothing
-    /// sent, a short line, and share mode stays.
-    @Test func anUnknownOrOldVersionSendsNothing() async {
-        for version: String? in [nil, "dev", "1.1.100"] {
+    /// Only an instance known to be at or above the release that brought
+    /// share links gets a share: one whose release cannot be read, or reads
+    /// below, gets nothing sent, a short line, and share mode stays.
+    @Test func anUnreadableOrOldReleaseSendsNothing() async {
+        for version: String? in [nil, "1.1.100"] {
             let backend = FakeBackend()
             let store = await chat(backend, twoTurns)
             backend.buildVersion = version
@@ -176,9 +176,32 @@ private let twoTurns = [
             #expect(store.share.outgoing == nil)
             #expect(store.share.isSelecting && store.share.error != nil)
         }
-        #expect(ChatShareFlow.sharesLinks(version: UpdateGate.shareLinksInstanceVersion))
-        #expect(!ChatShareFlow.sharesLinks(version: "1.1.190"))
-        #expect(!ChatShareFlow.sharesLinks(version: nil))
+        #expect(InstanceRelease.Answer(UpdateGate.shareLinksInstanceVersion).supports(UpdateGate.shareLinksInstanceVersion))
+        #expect(!InstanceRelease.Answer("1.1.190").supports(UpdateGate.shareLinksInstanceVersion))
+    }
+
+    /// A source run answers no release: it is taken as new enough.
+    @Test func aBuildThatIsNotAReleaseShares() async {
+        let backend = FakeBackend()
+        let store = await chat(backend, twoTurns)
+        backend.buildVersion = "dev"
+        store.share.begin(turn: "t1")
+        await store.share.create()
+        #expect(backend.shareRequests.count == 1)
+    }
+
+    /// The release the workspace keeps is enough: no read before each share.
+    @Test func aKeptReleaseSharesWithoutAsking() async throws {
+        let backend = FakeBackend()
+        let store = await chat(backend, twoTurns)
+        let release = InstanceRelease(backend: backend, host: nil)
+        try await release.refresh()
+        store.share.release = release
+        backend.buildVersion = nil
+        store.share.begin(turn: "t1")
+        await store.share.create()
+        #expect(backend.shareRequests.count == 1)
+        #expect(backend.buildInfoReads == 1)
     }
 
     /// Sharing goes by the release that brought it, not the app's moving

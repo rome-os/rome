@@ -267,6 +267,22 @@ struct UpgradeStarted: Codable, Hashable, Sendable {
     var target: String?
 }
 
+/// What the app reads of `GET /settings`: the Concierge's name and whether
+/// AI tool usage shows. Read once when the instance opens and after each
+/// reconnect, for the header and Settings both.
+struct InstanceSettings: Equatable, Sendable {
+    /// The Concierge's own name, as the dashboard shows it; nil when none is set.
+    var agentName: String?
+    /// `showAiToolUsage`: on unless the guardian turned it off.
+    var showsAIToolUsage = true
+}
+
+extension InstanceSettings {
+    init(json: JSONValue) {
+        self.init(agentName: AgentName.display(json["agentName"]?.string), showsAIToolUsage: json["showAiToolUsage"]?.bool ?? true)
+    }
+}
+
 /// `GET /build-info`: the release the running instance was built from.
 struct BuildInfo: Codable, Hashable, Sendable {
     var version: String?

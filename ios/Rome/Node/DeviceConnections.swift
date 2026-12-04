@@ -140,10 +140,22 @@ final class DeviceConnections {
     /// This install's personal-data origin id, for the report.
     @ObservationIgnored var originId: (@MainActor () -> String?)?
     @ObservationIgnored private var reporting: Task<Void, Never>?
+    /// The newest report that reached the Rome, and when.
+    @ObservationIgnored private var landed: (report: DeviceConnectionReport, at: Date)?
+    /// The time now; tests move it on instead of waiting.
+    @ObservationIgnored private let now: () -> Date
 
-    init(node: NodeHost, defaults: UserDefaults = .standard) {
+    /// How long a report that reached the Rome keeps the same report from
+    /// going again. Each report marks the device as heard from: the Rome
+    /// stops choosing a device not heard from for 7 days, and among two
+    /// that answer it chooses the one heard from last. So an unchanged
+    /// report still goes once this has passed.
+    static let resendAfter: TimeInterval = 60 * 60
+
+    init(node: NodeHost, defaults: UserDefaults = .standard, now: @escaping () -> Date = { .now }) {
         self.node = node
         self.defaults = defaults
+        self.now = now
         var authorized: [String: Bool] = [:]
         for capability in node.registry.capabilities where capability.needsPermission {
             authorized[capability.id] = defaults.bool(forKey: Defaults.connected(capability.id))
@@ -195,16 +207,21 @@ final class DeviceConnections {
 
     /// Reports every connection, after the reports before it, so the Rome
     /// ends on the newest and a caller that waits knows its own has landed.
-    /// The task is the send.
+    /// The task is the send. A report the same as the last one that landed,
+    /// less than `resendAfter` ago, is not sent; `force` sends it anyway, as
+    /// for a Rome just opened, which may not have it.
     @discardableResult
-    func report() -> Task<Void, Never> {
+    func report(force: Bool = false) -> Task<Void, Never> {
         let previous = reporting
         let task = Task { @MainActor [weak self] in
             await previous?.value
             guard let self, let send = self.send, let device = self.device?() else { return }
             let connections = await self.node.registry.connections()
-            let sent = await send(DeviceConnectionReport(device: self.reportedDevice(device), connections: connections))
+            let report = DeviceConnectionReport(device: self.reportedDevice(device), connections: connections)
+            if !force, let landed = self.landed, landed.report == report, self.now().timeIntervalSince(landed.at) < Self.resendAfter { return }
+            let sent = await send(report)
             self.unsent = !sent
+            self.landed = sent ? (report, self.now()) : nil
         }
         reporting = task
         return task
@@ -217,6 +234,8 @@ final class DeviceConnections {
     func reportNone(limit: Duration = .seconds(3)) async {
         let previous = reporting
         guard let send, let device = device?() else { return }
+        // The next account's Rome is told everything again.
+        landed = nil
         let report = DeviceConnectionReport(device: reportedDevice(device), connections: [])
         let task = Task { @MainActor in
             await previous?.value

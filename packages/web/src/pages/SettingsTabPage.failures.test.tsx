@@ -102,6 +102,31 @@ describe("SettingsPage failures", () => {
     expect(settingsLoads).toBe(2);
   });
 
+  it("shows the shared settings at once while they are fresh, without reading them again", async () => {
+    let settingsLoads = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/settings") settingsLoads += 1;
+      return defaultResponse(url);
+    }) as typeof fetch);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(["settings"], { enableModelSelector: true });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/settings/advanced"]}>
+          <Routes>
+            <Route path="/settings/:tab" element={<SettingsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const toggle = await screen.findByRole("switch", { name: "Enable model selector in chat" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(settingsLoads).toBe(0);
+  });
+
   it("keeps the Favors loading and error content within the same measure", async () => {
     let release!: (value: Response) => void;
     const pending = new Promise<Response>((resolve) => {
@@ -171,6 +196,9 @@ describe("Agent feedback setting", () => {
     true,
   ])("loads %s (unset defaults ON) and persists the toggle", async (stored) => {
     const patches: unknown[] = [];
+    // The instance keeps what was saved: the read after a save answers it.
+    let saved: Record<string, unknown> =
+      stored === undefined ? {} : { "feedback.agentReportsEnabled": stored };
     rs.spyOn(globalThis, "fetch").mockImplementation((async (
       input: RequestInfo | URL,
       init?: RequestInit,
@@ -179,13 +207,10 @@ describe("Agent feedback setting", () => {
         if (init?.method === "PUT") {
           const patch = JSON.parse(init.body as string);
           patches.push(patch);
+          saved = { ...saved, ...patch };
           return response(true, 200, { ok: true });
         }
-        return response(
-          true,
-          200,
-          stored === undefined ? {} : { "feedback.agentReportsEnabled": stored },
-        );
+        return response(true, 200, saved);
       }
       return defaultResponse(String(input));
     }) as typeof fetch);

@@ -69,6 +69,7 @@ import {
   useInvalidateDefaultProvider,
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
+import { usePatchAiToolsStatus, useReadAiToolsStatus } from "@/hooks/use-ai-tools-status";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
 import {
@@ -838,44 +839,51 @@ export function AiToolsPanel({
     );
   }, []);
 
-  const fetchStatus = useCallback(async () => {
-    setLoadingStatus(true);
-    try {
-      const res = await fetch("/api/ai-tools/status");
-      const data = (await res.json()) as {
-        claude?: AIToolStatus;
-        codex?: AIToolStatus;
-        anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
-      };
-      setToolStatus({
-        ...(data.claude ? { claude: data.claude } : {}),
-        ...(data.codex ? { codex: data.codex } : {}),
-      });
-      setStatusLoaded(true);
-      // A sign-in or sign-out changes which providers can be the default.
-      void invalidateDefaultProvider();
-      setConfiguredAnthropicProvider((current) => {
-        const next = data.anthropicCompatible ?? null;
-        if (
-          next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
-          current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
-        ) {
-          return {
-            ...next,
-            env: current.env,
-          };
-        }
-        return next;
-      });
-    } catch {
-      /* ignore */
-    } finally {
-      setLoadingStatus(false);
-    }
-  }, [invalidateDefaultProvider]);
+  const readAiToolsStatus = useReadAiToolsStatus();
+  const patchAiToolsStatus = usePatchAiToolsStatus();
+
+  // `shared` takes a read made a moment ago, such as the chat card's probe
+  // just before it mounted this panel; every other read asks the instance.
+  const fetchStatus = useCallback(
+    async ({ shared = false }: { shared?: boolean } = {}) => {
+      setLoadingStatus(true);
+      try {
+        const data = await readAiToolsStatus<{
+          claude?: AIToolStatus;
+          codex?: AIToolStatus;
+          anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
+        }>({ fresh: !shared });
+        setToolStatus({
+          ...(data.claude ? { claude: data.claude } : {}),
+          ...(data.codex ? { codex: data.codex } : {}),
+        });
+        setStatusLoaded(true);
+        // A sign-in or sign-out changes which providers can be the default.
+        void invalidateDefaultProvider();
+        setConfiguredAnthropicProvider((current) => {
+          const next = data.anthropicCompatible ?? null;
+          if (
+            next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
+            current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
+          ) {
+            return {
+              ...next,
+              env: current.env,
+            };
+          }
+          return next;
+        });
+      } catch {
+        /* ignore */
+      } finally {
+        setLoadingStatus(false);
+      }
+    },
+    [invalidateDefaultProvider, readAiToolsStatus],
+  );
 
   useEffect(() => {
-    fetchStatus().catch(() => {
+    fetchStatus({ shared: true }).catch(() => {
       /* ignore */
     });
     fetchAnthropicProviders().catch(() => {
@@ -1000,6 +1008,7 @@ export function AiToolsPanel({
       };
       if (!res.ok) throw new Error(data.error || t("aiTools.refreshFailed"));
       setToolStatus({ claude: data.claude, codex: data.codex });
+      patchAiToolsStatus({ claude: data.claude, codex: data.codex });
     } catch (error) {
       setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
     } finally {

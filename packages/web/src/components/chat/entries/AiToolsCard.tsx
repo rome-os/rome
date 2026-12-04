@@ -8,6 +8,7 @@ import {
   readRomeCredits,
 } from "@/components/rome-credits-row";
 import { Button } from "@/components/ui/button";
+import { useReadAiToolsStatus } from "@/hooks/use-ai-tools-status";
 
 // Core built-in rendering of the built-in `connect_ai` step of a scripted conversation. The
 // turn parks with a `pending_interaction` whose render is `{ kind: "inline",
@@ -23,6 +24,8 @@ import { Button } from "@/components/ui/button";
 // The card probes the status itself before mounting the panel. Mounting first
 // and waiting for the panel's own probe would show sign-in buttons to a
 // guardian who already has a provider, then snatch them away a moment later.
+// The probe goes through the shared status query, so the panel it then mounts
+// takes the same answer instead of asking again.
 
 const HIDDEN_PROVIDERS = ["gemini", "grok"] as const;
 
@@ -63,6 +66,7 @@ export function AiToolsCard({ toolUseId, result, onSubmit }: AiToolsCardProps) {
   const [probe, setProbe] = useState<Probe>("checking");
   const [credits, setCredits] = useState<RomeCreditsView | null>(null);
   const resolved = result !== undefined || sent;
+  const readAiToolsStatus = useReadAiToolsStatus();
 
   const submit = useCallback(
     (output: Record<string, unknown>, summary: string) => {
@@ -83,8 +87,7 @@ export function AiToolsCard({ toolUseId, result, onSubmit }: AiToolsCardProps) {
     if (result !== undefined) return;
     let cancelled = false;
     type Status = Record<string, { loggedIn?: boolean } | null>;
-    const readStatus = (): Promise<Status> =>
-      fetch("/api/ai-tools/status", { credentials: "include" }).then((res) => res.json());
+    const readStatus = (): Promise<Status> => readAiToolsStatus<Status>({ fresh: true });
     void readStatus()
       .then(async (first) => {
         let status = first;
@@ -127,7 +130,7 @@ export function AiToolsCard({ toolUseId, result, onSubmit }: AiToolsCardProps) {
     return () => {
       cancelled = true;
     };
-  }, [result]);
+  }, [result, readAiToolsStatus]);
 
   useEffect(() => {
     if (probe === "connected" && !resolved && !failed) {
