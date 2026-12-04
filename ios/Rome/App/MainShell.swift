@@ -31,8 +31,6 @@ enum SettingsRoute: Hashable {
     case syncHistory(String)
     /// One of the Rome's accounts and services, by its key.
     case service(String)
-    /// Every service not connected yet.
-    case addService
     /// The default model and the AI accounts.
     case aiModel
     /// Every share link of the signed-in person.
@@ -718,13 +716,10 @@ struct MainShell: View {
                             isVisitor: workspace.isVisitor,
                             services: workspace.services,
                             onConnection: { settingsPath.append(.connection($0)) },
-                            onService: { settingsPath.append(.service($0)) },
-                            onAddService: { settingsPath.append(.addService) }
+                            onService: { settingsPath.append(.service($0)) }
                         )
                     case .service(let key):
                         ServiceConnectionScreen(store: workspace.services, key: key)
-                    case .addService:
-                        AddServiceScreen(store: workspace.services, onService: { settingsPath.append(.service($0)) })
                     case .connection(let id):
                         ConnectionScreen(
                             id: id,

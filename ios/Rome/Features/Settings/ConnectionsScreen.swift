@@ -52,7 +52,6 @@ struct ConnectionsScreen: View {
     let services: ServiceConnectionsStore
     let onConnection: (String) -> Void
     let onService: (String) -> Void
-    let onAddService: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -80,13 +79,14 @@ struct ConnectionsScreen: View {
                 }
                 // The Rome's accounts and services are the guardian's.
                 if !isVisitor {
-                    ServiceAccountsSection(store: services, onService: onService, onAdd: onAddService)
+                    ServiceAccountsSection(store: services, onService: onService)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 32)
         }
+        .scrollDismissesKeyboard(.immediately)
         .softTopScrollEdge()
         .floatingTopBar { PageHeader(title: "Connections", inSheet: true) }
         .secondaryPageBackground()
