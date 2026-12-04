@@ -149,6 +149,14 @@ export async function drive(
     if (step.replyToResult && !replyTo) options.log("no result to reply to: sent plain");
     await api.send(chatId, step.text, replyTo, options.effort);
     options.log(`sent${replyTo ? ` as a reply to ${replyTo}` : ""}: ${step.text.slice(0, 60)}`);
+    if (step.waitS !== undefined) {
+      const until = Math.min(deadline, Date.now() + step.waitS * 1000);
+      while (Date.now() < until) {
+        await answerCards(await api.messages(chatId));
+        await sleep(options.pollMs);
+      }
+      continue;
+    }
     const settleMs = step.settleS === undefined ? options.settleMs : step.settleS * 1000;
     if (!(await settle(settleMs))) return { outcomes, tasks, timedOut: true };
   }

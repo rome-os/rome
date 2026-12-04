@@ -1652,6 +1652,7 @@ export class ConciergeService {
     const task = await this.deps.tasks.repo.findBySession(chatId);
     if (!task) return false;
     this.milestones.set(task.id, { kind, text, at: Date.now() });
+    log.info("concierge.milestone", { taskId: task.id, chatId, kind });
     this.taskEvents?.mark({
       taskId: task.id,
       kind: `milestone:${kind}`,

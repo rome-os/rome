@@ -39,6 +39,7 @@ import {
   offModel,
 } from "./compare-report.js";
 import { askTextOf, relayCounts } from "./compare-relay.js";
+import { type Signals, signalsMarkdown, signalsOf } from "./compare-signals.js";
 import { drive } from "./drive.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { timedTurns } from "./timing.js";
@@ -299,6 +300,15 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     .map((m) => ({ afterMs: since(atMs(m.createdAt)), text: shownText(m) }))
     .filter((m) => m.text !== "");
 
+  // What the owner read after each of their messages, before the next.
+  const stepMessages: number[] = [];
+  for (const m of messages) {
+    if (isOwnerText(m)) stepMessages.push(0);
+    else if (stepMessages.length && (shownText(m) || askTextOf(m))) {
+      stepMessages[stepMessages.length - 1] = (stepMessages.at(-1) as number) + 1;
+    }
+  }
+  let signals: Signals | undefined;
   let ranEffort: string[];
   let route: CompareRun["route"] = null;
   let turnEndMs: number | null = null;
@@ -310,7 +320,8 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     // A plain chat's turn ends with its last message.
     turnEndMs = since(times.at(-1));
   } else {
-    const turns = timedTurns(logsSince(sinceIso)).filter((t) => t.chatId === chat.id);
+    const logs = logsSince(sinceIso);
+    const turns = timedTurns(logs).filter((t) => t.chatId === chat.id);
     const guardian = turns.filter((t) => t.trigger === "guardian");
     ranEffort = [...new Set(guardian.map((t) => t.effort ?? "default"))];
     const last = guardian.at(-1);
@@ -324,6 +335,13 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
       });
       if (found) tasks.push(found);
     }
+    signals = signalsOf(
+      logs,
+      chat.id,
+      tasks.map((t) => t.chatId),
+      turns,
+      stepMessages,
+    );
     route = tasks.length || guardian.some((t) => (t.tools.chat_start ?? 0) > 0) ? "task" : "inline";
     if (tasks.length > 1) notes.push(`${tasks.length} tasks`);
     const failed = tasks.filter((t) => t.endReason !== "done");
@@ -380,6 +398,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     ...(project ? { project } : {}),
     ...(code ? { code } : {}),
     relay,
+    ...(signals ? { signals } : {}),
     latency: {
       firstSignMs,
       firstReplyMs: since(times[0]),
@@ -571,7 +590,8 @@ async function judgeRuns(): Promise<void> {
 }
 
 function writeReport(): void {
-  const md = compareMarkdown(savedRuns().flatMap((s) => s.saved.prompts));
+  const runs = savedRuns().flatMap((s) => s.saved.prompts);
+  const md = [compareMarkdown(runs), signalsMarkdown(runs)].filter(Boolean).join("\n");
   const file = join(args.out, "report.md");
   mkdirSync(args.out, { recursive: true });
   writeFileSync(file, md);

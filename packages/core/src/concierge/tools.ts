@@ -1225,11 +1225,14 @@ export async function buildConciergeTools(
     // Only a deliverable goes whole unasked: a revision, a discussion or an
     // outcome retold whole buries what changed (rome-os/rome#2947). A
     // conclusion that is missing or too long states no kind, so it goes.
-    if (
-      conclusion.kind === "found" &&
-      conclusion.resultKind !== "deliverable" &&
-      !(await personWroteThisTurn())
-    ) {
+    const resultKind = conclusion.kind === "found" ? conclusion.resultKind : "unstated";
+    const personWrote = await personWroteThisTurn();
+    // One line per call, so the eval counts forwards by kind and how often
+    // a person's message let a non-deliverable through.
+    const forwarded = (sent: boolean) =>
+      log.info("concierge.answer_forward", { chatId, taskChatId, resultKind, personWrote, sent });
+    if (conclusion.kind === "found" && conclusion.resultKind !== "deliverable" && !personWrote) {
+      forwarded(false);
       throw new Error(
         `Its answer is a ${conclusion.resultKind}, not a deliverable. Nothing was sent: tell it with one say that holds only what changed or was concluded, and what is theirs to decide with the task's recommendation, ending with the task's link. Forward it whole only when the guardian asks for the full text.`,
       );
@@ -1240,6 +1243,7 @@ export async function buildConciergeTools(
         "Its answer holds nothing beyond its conclusion. Nothing was sent: tell the result from the conclusion with say.",
       );
     }
+    forwarded(true);
     const named = await replyTargetOf(replyTo);
     const key = sayKey(`answer:${answer.id}`, named?.id);
     const task = await tasks.repo.findBySession(taskChatId);

@@ -7,6 +7,7 @@
 import type { CodeResult } from "./compare-code.js";
 import { FIDELITY_PROMPT_VERSION, JUDGE_PROMPT_VERSION } from "./compare-judge.js";
 import type { RelayCounts } from "./compare-relay.js";
+import type { Signals } from "./compare-signals.js";
 import type { Verdict } from "./judge.js";
 import { secs } from "./timing.js";
 
@@ -103,6 +104,8 @@ export interface CompareRun {
   code?: CodeResult;
   /** What the whole chat cost the owner; absent for runs saved before it was counted. */
   relay?: RelayCounts;
+  /** What the Concierge did, from the stack's log; absent for plain chats and runs saved before it was read. */
+  signals?: Signals;
 }
 
 /** A message's time, epoch ms; the API answers ISO or SQLite's UTC form. */
