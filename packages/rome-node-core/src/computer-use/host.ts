@@ -928,7 +928,7 @@ export class ComputerUseHost {
       if (!access) throw new ComputerUseError("method_unavailable");
       if (bridge.authorization === "persistent") {
         if (readComputerUseOptIn().version === undefined) this.restoreOptIn();
-        if (!readComputerUseOptIn().optedIn) throw new ComputerUseError("consent_denied");
+        this.checkRemoteOptOut();
       } else if (!this.isOptedIn()) {
         try {
           this.recordOptIn("request_access");

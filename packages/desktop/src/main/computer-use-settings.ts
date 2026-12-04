@@ -165,7 +165,11 @@ export function createComputerUseSettings(
     return ready;
   }
   const openGuided = async (pane?: ComputerUsePane) => {
-    setOptedIn(true, "tray");
+    try {
+      setOptedIn(true, "tray");
+    } catch {
+      // Allow opening the permission guide even if the preference file cannot be written.
+    }
     invalidatePermissions();
     for (const force of [false, true]) {
       if (force && !options.ensureHelper) break;

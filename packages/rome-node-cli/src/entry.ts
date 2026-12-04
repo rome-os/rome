@@ -145,7 +145,11 @@ async function main(): Promise<void> {
     await withShutdown(async (signal) => {
       try {
         const appPath = await discoverHelper();
-        setComputerUseOptIn(true, { source: "setup" });
+        try {
+          setComputerUseOptIn(true, { source: "setup" });
+        } catch {
+          // Allow opening the permission guide even if the preference file cannot be written.
+        }
         await launchPermissionSetup({ appPath, pane, locale, signal });
       } catch (error) {
         const code = error instanceof Error && "code" in error ? error.code : undefined;
