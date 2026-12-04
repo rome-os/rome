@@ -102,7 +102,9 @@ struct ConnectorMark: View {
     var size: CGFloat = 36
 
     @Environment(\.colorScheme) private var scheme
-    @State private var image: UIImage?
+    @Environment(\.displayScale) private var displayScale
+    /// The mark drawn for this view, with the key it was drawn for.
+    @State private var drawn: (key: String, image: UIImage)?
 
     private enum Mark {
         case brand(svg: String, badge: String, mark: String?)
@@ -120,6 +122,25 @@ struct ConnectorMark: View {
             return .glyph(svg: entry.svg, multicolor: entry.multicolor)
         }
         return .initial
+    }
+
+    /// The mark's SVG, or nil for an initial.
+    private var svg: String? {
+        switch mark {
+        case .brand(let svg, _, _), .glyph(let svg, _): return svg
+        case .initial: return nil
+        }
+    }
+
+    private var side: CGFloat { size * 0.56 }
+
+    /// The drawn mark: this view's draw, else one cached from before, so a
+    /// mark drawn once shows in the first frame.
+    private var image: UIImage? {
+        guard let svg else { return nil }
+        let key = ConnectorMarkImages.key(svg, side: side, scale: displayScale)
+        if let drawn, drawn.key == key { return drawn.image }
+        return ConnectorMarkImages.cached(key: key, scale: displayScale)
     }
 
     var body: some View {
@@ -143,14 +164,11 @@ struct ConnectorMark: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-        .task(id: icon) {
-            image = nil
-            let svg: String
-            switch mark {
-            case .brand(let s, _, _), .glyph(let s, _): svg = s
-            case .initial: return
-            }
-            image = await AppIconImage.decode(Data(svg.utf8), side: size * 0.56)
+        .task(id: "\(icon ?? "")|\(size)|\(displayScale)") {
+            guard let svg else { return }
+            let key = ConnectorMarkImages.key(svg, side: side, scale: displayScale)
+            guard image == nil, let drawn = await ConnectorMarkImages.image(svg, side: side, scale: displayScale) else { return }
+            self.drawn = (key, drawn)
         }
     }
 
@@ -163,16 +181,16 @@ struct ConnectorMark: View {
     /// The mark itself: a single-color one takes `tint`, a multicolor one keeps its colors.
     @ViewBuilder
     private func glyph(_ tint: Color?) -> some View {
-        if let image {
+        if let image = image {
             if let tint {
                 Image(uiImage: image.withRenderingMode(.alwaysTemplate))
                     .resizable().scaledToFit()
                     .foregroundStyle(tint)
-                    .frame(width: size * 0.56, height: size * 0.56)
+                    .frame(width: side, height: side)
             } else {
                 Image(uiImage: image)
                     .resizable().scaledToFit()
-                    .frame(width: size * 0.56, height: size * 0.56)
+                    .frame(width: side, height: side)
             }
         }
     }
@@ -187,5 +205,43 @@ struct ConnectorMark: View {
             let hex = UInt32(name.dropFirst(), radix: 16) ?? 0
             return Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
         }
+    }
+}
+
+/// Connector marks as drawn, by SVG, size and screen scale: in memory for the
+/// run and on disk across launches. The SVGs ship in the app, so nothing is
+/// fetched; drawing one takes a hidden web view, one at a time, which made
+/// every mark blink in after its page opened.
+@MainActor
+enum ConnectorMarkImages {
+    private static let memory = NSCache<NSString, UIImage>()
+    /// Marks are the same for every Rome: one folder for all.
+    private static let folder = "connector-marks"
+
+    static func key(_ svg: String, side: CGFloat, scale: CGFloat) -> String {
+        "\(ImageDiskCache.hash(Data(svg.utf8)).prefix(16))-\(Int((side * scale).rounded()))"
+    }
+
+    /// A mark drawn before, from memory or disk, or nil.
+    static func cached(key: String, scale: CGFloat) -> UIImage? {
+        if let image = memory.object(forKey: key as NSString) { return image }
+        guard let data = ImageDiskCache.shared.data(instance: folder, key: key),
+              let image = UIImage(data: data, scale: scale)
+        else { return nil }
+        memory.setObject(image, forKey: key as NSString)
+        return image
+    }
+
+    /// The mark, drawn once and kept.
+    static func image(_ svg: String, side: CGFloat, scale: CGFloat) async -> UIImage? {
+        let key = key(svg, side: side, scale: scale)
+        if let image = cached(key: key, scale: scale) { return image }
+        guard let image = await AppIconImage.decode(Data(svg.utf8), side: side) else { return nil }
+        memory.setObject(image, forKey: key as NSString)
+        if let png = image.pngData() {
+            let folder = folder
+            Task.detached(priority: .utility) { ImageDiskCache.shared.store(png, instance: folder, key: key) }
+        }
+        return image
     }
 }

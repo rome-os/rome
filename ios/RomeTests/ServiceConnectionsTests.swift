@@ -228,4 +228,13 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         await store.load()
         #expect(store.connected.map { store.title(of: $0) } == ["Telegram bot · @second_bot", "Telegram bot · @first_bot", "GitHub"])
     }
+
+    /// A mark is kept per SVG, size and scale: a small draw never stands in for a large one.
+    @Test func markCacheKeysBySizeAndScale() {
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg'/>"
+        #expect(ConnectorMarkImages.key(svg, side: 16.8, scale: 3) == ConnectorMarkImages.key(svg, side: 16.8, scale: 3))
+        #expect(ConnectorMarkImages.key(svg, side: 16.8, scale: 3) != ConnectorMarkImages.key(svg, side: 40.32, scale: 3))
+        #expect(ConnectorMarkImages.key(svg, side: 16.8, scale: 3) != ConnectorMarkImages.key(svg, side: 16.8, scale: 2))
+        #expect(ConnectorMarkImages.key(svg, side: 16.8, scale: 3) != ConnectorMarkImages.key("<svg/>", side: 16.8, scale: 3))
+    }
 }
