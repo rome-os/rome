@@ -23,6 +23,7 @@ function cloud(over: Partial<DiscordAppCloud> = {}): DiscordAppCloud {
     removeUser: async () => ({ removed: true }),
     openDirect: async () => "8",
     api: async () => ({ response: { status: 200, headers: {}, body: null } }),
+    get: async () => null,
     ...over,
   };
 }
@@ -138,6 +139,38 @@ describe("Rome's Discord bot connection", () => {
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
 
+  it("reads a chat's history through the Worker, and reads a refused Rome as a refused grant", async () => {
+    const credential = {
+      material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
+      expiresAt: "never" as const,
+    };
+    const kit = { registerIngress: () => () => {} } as unknown as RuntimeKit;
+    const refused = createDiscordAppDescriptor({
+      cloud: cloud({
+        get: async () => {
+          throw new DiscordAppRefused("invalid_token", "refused", 401);
+        },
+      }),
+      depositUrl: async () => null,
+      ...people,
+    }).capabilities.talker?.build(credential, kit) as Talker;
+    await expect(refused.history?.read("4" as never, { limit: 15 })).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
+    const gone = createDiscordAppDescriptor({
+      cloud: cloud({
+        get: async () => {
+          throw new DiscordAppRefused("http_404", "gone", 404);
+        },
+      }),
+      depositUrl: async () => null,
+      ...people,
+    }).capabilities.talker?.build(credential, kit) as Talker;
+    await expect(gone.history?.read("4" as never, { limit: 15 })).rejects.toThrow(
+      "This Discord account sees no chat 4",
+    );
+  });
+
   it("acknowledges without waiting for the record, and keeps a key the Worker made anew on start", async () => {
     const persisted: unknown[] = [];
     let ingress: ((input: unknown) => Promise<unknown>) | undefined;
@@ -169,6 +202,9 @@ describe("Rome's Discord bot connection", () => {
     // Typing, by the dashboard's rule, and reactions, through the Worker.
     expect(talker.typing).toBeDefined();
     expect(talker.reactions).toBeDefined();
+    // A chat's history, read from Discord.
+    expect(talker.history).toBeDefined();
+    expect(descriptor.capabilities.talker?.reads).toBe(true);
     talker.start(
       () => Promise.resolve(),
       () => {},

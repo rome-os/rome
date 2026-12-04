@@ -294,3 +294,75 @@ describe("a Discord account a person connected, as the Worker deposits it", () =
     expect(calls).toEqual([]);
   });
 });
+
+describe("Rome's Discord bot, as it reads a chat's history through its Worker", () => {
+  const SERVER = "555555555555555555";
+  const CHANNEL = "444444444444444444";
+  const VIEW_AND_HISTORY = String((1n << 10n) | (1n << 16n));
+
+  function wire(id: string, authorId: string, content: string, over: object = {}) {
+    return {
+      id,
+      type: 0,
+      channel_id: CHANNEL,
+      content,
+      timestamp: "2026-12-03T10:44:00.000Z",
+      author: { id: authorId, username: authorId === BOT ? "Rome" : "ray", global_name: null },
+      ...over,
+    };
+  }
+
+  function reading(permissions: string, messages: unknown[]) {
+    const calls: string[] = [];
+    const cloud = {
+      get: async (route: string, query?: URLSearchParams) => {
+        calls.push(query ? `${route}?${query}` : route);
+        if (route === `/channels/${CHANNEL}`) {
+          return { id: CHANNEL, type: 0, name: "general", guild_id: SERVER };
+        }
+        if (route === `/guilds/${SERVER}`) {
+          return { owner_id: GUARDIAN, roles: [{ id: SERVER, permissions }] };
+        }
+        if (route === `/guilds/${SERVER}/members/${BOT}`) return { roles: [] };
+        if (route === `/channels/${CHANNEL}/messages`) return messages;
+        throw Object.assign(new Error("unexpected"), { status: 404 });
+      },
+    } as unknown as DiscordAppCloud;
+    const bot = new DiscordAppAdapter({ botId: BOT, botUsername: "Rome", depositKey: KEY, cloud });
+    return { bot, calls };
+  }
+
+  it("reads what was said before a mention, the bot's own words as outbound", async () => {
+    const { bot, calls } = reading(VIEW_AND_HISTORY, [
+      wire("900000000000000003", BOT, "What would you like my opinion on?"),
+      wire("900000000000000002", GUARDIAN, `<@${BOT}> what's your opinion?`, {
+        mentions: [{ id: BOT, username: "Rome" }],
+      }),
+      wire("900000000000000001", GUARDIAN, "Who is connecting GitHub?"),
+    ]);
+    const read = await bot.readHistory(CHANNEL as ChatId, { limit: 15 });
+    expect(read.map((message) => [message.direction, message.text])).toEqual([
+      ["outbound", "What would you like my opinion on?"],
+      ["inbound", "@Rome what's your opinion?"],
+      ["inbound", "Who is connecting GitHub?"],
+    ]);
+    expect(read[2]).toMatchObject({ messageId: "900000000000000001", senderDisplayName: "ray" });
+    expect(calls).toContain(`/channels/${CHANNEL}/messages?limit=100`);
+  });
+
+  it("pages back by message id, so a reader can ask for more than one page", async () => {
+    const { bot, calls } = reading(VIEW_AND_HISTORY, [
+      wire("900000000000000001", GUARDIAN, "earlier"),
+    ]);
+    await bot.readHistory(CHANNEL as ChatId, { limit: 5, olderThan: "900000000000000002" });
+    expect(calls).toContain(`/channels/${CHANNEL}/messages?limit=100&before=900000000000000002`);
+  });
+
+  it("refuses a chat whose history the bot may not read, rather than answer it empty", async () => {
+    const { bot, calls } = reading(String(1n << 10n), []);
+    await expect(bot.readHistory(CHANNEL as ChatId, { limit: 15 })).rejects.toThrow(
+      "needs View Channel and Read Message History",
+    );
+    expect(calls.some((call) => call.includes("/messages"))).toBe(false);
+  });
+});

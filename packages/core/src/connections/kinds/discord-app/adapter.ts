@@ -2,11 +2,14 @@
 // docs/architecture/channels.md.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
+import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { createLogger } from "../../../logger.js";
 import type { Message } from "../../message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
+import type { TalkHistoryRead } from "../../types.js";
 import { discordAttachment } from "../discord/discord-attachment.js";
+import { type DiscordGet, readDiscordHistory } from "../discord/discord-history.js";
+import { botReadsHistory } from "../discord/discord-permissions.js";
 import { discordInboundText, splitMessage } from "../discord/discord.js";
 import type { DiscordAppCloud } from "./worker.js";
 
@@ -242,6 +245,37 @@ export class DiscordAppAdapter {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  /** `chatId`'s history as Discord keeps it, read live as the bot through
+   *  the Worker's proxy (discord-history.ts), so it holds the messages that
+   *  never mentioned the bot and so never reached Rome. */
+  async readHistory(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]> {
+    const get: DiscordGet = (route, query) => this.config.cloud.get(route, query);
+    const { botId } = this.config;
+    return readDiscordHistory(
+      {
+        get,
+        botId,
+        textOf: discordInboundText,
+        // Discord answers a bot without Read Message History an empty
+        // history, so the read asks first. A refusal answers no; a failure
+        // that says nothing about access answers null, and a refused token
+        // ends the read.
+        readsHistoryIn: async (chat) => {
+          try {
+            return await botReadsHistory(get, chat, botId);
+          } catch (error) {
+            const status = (error as { status?: unknown } | null)?.status;
+            if (status === 401) throw error;
+            if (status === 403 || status === 404) return false;
+            return null;
+          }
+        },
+      },
+      chatId,
+      read,
+    );
   }
 
   /** Shows the bot typing in `chatId`. Discord drops it after about ten

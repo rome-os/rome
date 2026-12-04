@@ -142,6 +142,30 @@ describe("the Discord gateway Worker and Rome Cloud, as the instance calls them"
     expect((elsewhere as Error).message).toBe("Rome is no longer in that Discord server.");
   });
 
+  it("reads Discord's REST API through the proxy for a history read, its query kept", async () => {
+    const { cloud, calls } = answering(200, [{ id: "9" }]);
+    expect(
+      await cloud.get("/channels/4/messages", new URLSearchParams({ limit: "100", before: "3" })),
+    ).toEqual([{ id: "9" }]);
+    expect(await cloud.get("/channels/4")).toEqual([{ id: "9" }]);
+    expect(calls.map(({ url, method, auth }) => ({ url, method, auth }))).toEqual([
+      {
+        url: "https://discord.romeos.io/v1/discord/channels/4/messages?limit=100&before=3",
+        method: "GET",
+        auth: "Bearer instance-jwt",
+      },
+      {
+        url: "https://discord.romeos.io/v1/discord/channels/4",
+        method: "GET",
+        auth: "Bearer instance-jwt",
+      },
+    ]);
+    const refused = await answering(403, { message: "Missing Access", code: 50001 })
+      .cloud.get("/channels/4")
+      .catch((error: unknown) => error);
+    expect(refused).toMatchObject({ status: 403 });
+  });
+
   it("asks Rome Cloud for the link that adds the bot, and takes only Discord's", async () => {
     const { cloud, calls } = answering(200, { url: "https://discord.com/oauth2/authorize?x=1" });
     expect(await cloud.installUrl()).toBe("https://discord.com/oauth2/authorize?x=1");

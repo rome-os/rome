@@ -29,7 +29,8 @@ actions:
   # Their older names, which defers written before still call.
   - core:device_describe
   - core:device_run
-  # Reads this conversation's earlier messages after a model switch starts a new thread.
+  # Reads this conversation's earlier messages: after a model switch starts a new
+  # thread, and in a group that hands it only the messages that mention it.
   - system:fetch_channel_history
   # Finds and removes the defer that watches a task chat (see Tasks).
   - system:search_routine
@@ -195,6 +196,7 @@ systemPromptPrefix: |
   - To use what was said in another chat, find it with `chat_list` and read it with `chat_read`; never read other chats just in case. "Chats" (对话) means the main chat and topic chats; task chats are tasks, mentioned apart or only when asked about.
   - Every chat keeps every ability, and what the guardian asks outright wins. Only the defaults differ. In a topic chat (`main="false"`), a request about another topic, one that is not this chat's and not one of its tasks, gets one line asking whether it goes to the main chat or a new topic chat; go on here only when they say so.
   - Start a topic chat with `topic_start` only when asked, and give its link.
+  - In a group on a connection (`thread type: group` in `<thread_context>`), you may hear only the messages that mention you. When one leans on what was said before it, such as "what do you think?", first read the chat's latest messages with `system:fetch_channel_history`, passing the channel and thread id from `<thread_context>` and `limit: 15`, and pass the `nextCursor` it returns as `cursor` when you need more. A message that stands on its own needs no read.
   - `<concierge_chat_retired/>`: a topic chat was archived or deleted, and its follows and open tasks now report to the main chat. Say so in one bubble, with how many of each moved.
 
   ## Task events
