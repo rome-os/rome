@@ -18,7 +18,9 @@ import {
   type CompareRun,
   accuracyMarkdown,
   atMs,
+  compactions,
   compareMarkdown,
+  growthPerResult,
   isClaudeModel,
 } from "./compare-report.js";
 
@@ -368,13 +370,35 @@ describe("compare accuracy and follow-ups", () => {
         ],
         accuracy: { version: "x", missed: ["a"], wrong: [], absolutes: ["b", "c"] },
         followUps: [
-          { step: 1, kind: "a", want: "self", went: "self", reads: 0 },
-          { step: 2, kind: "c", want: "task", went: "self", reads: 1 },
+          { step: 1, kind: "a", want: "self", went: "self", reads: 0, chatReads: 0 },
+          { step: 2, kind: "c", want: "task", went: "self", reads: 1, chatReads: 1 },
+        ],
+        resultLatencyMs: [4000, 6000],
+        copy: { blocks: 3, exact: 2, drifted: [0.9], logged: 1 },
+        context: [
+          { trigger: "guardian", tokens: 20_000 },
+          { trigger: "system", tokens: 30_000 },
+          { trigger: "system", tokens: 42_000 },
         ],
       }),
     ]);
-    expect(md).toContain("| v2 | 1/1 | 1 | 0 | 2 | 1 | 3 / 3 | 0 task(s) | 1/2 |");
-    expect(md).toContain("| v2 | mortgage-zh | 1 | 3 | c | task | **self** | 1 |");
+    expect(md).toContain(
+      "| v2 | 1/1 | 1 | 0 | 2 | 1 | 3 / 3 | 0 task(s) | 1/2 | 5.0 / 6.0 | 2/3 / 1 / 1 | 42000 | 11000 | 0 |",
+    );
+    expect(md).toContain("| v2 | mortgage-zh | 1 | 3 | c | task | **self** | 1 | yes |");
+    expect(md).toContain("| v2 | mortgage-zh | 1 | 20.0 → 30.0r → 42.0r | 0 |");
+  });
+
+  it("finds compactions and the context rise per result turn", () => {
+    const points = [
+      { trigger: "guardian" as const, tokens: 50_000 },
+      { trigger: "system" as const, tokens: 80_000 },
+      { trigger: "system" as const, tokens: 20_000 },
+      { trigger: "system" as const, tokens: null },
+      { trigger: "system" as const, tokens: 30_000 },
+    ];
+    expect(compactions(points)).toBe(1);
+    expect(growthPerResult(points)).toBe(10_000);
   });
 
   it("gives each follow-up prompt a step for every follow-up it names", () => {

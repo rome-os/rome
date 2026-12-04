@@ -38,12 +38,15 @@ import {
   accuracyMarkdown,
   type CompareRun,
   type CompareTask,
+  type ContextPoint,
+  type CopyResult,
   type FollowUpResult,
   atMs,
   compareMarkdown,
   isClaudeModel,
   offModel,
 } from "./compare-report.js";
+import { checkCopy } from "../../packages/core/src/concierge/copy-drift.js";
 import { askTextOf, relayCounts } from "./compare-relay.js";
 import { type Signals, signalsMarkdown, signalsOf } from "./compare-signals.js";
 import { type DriveResult, drive } from "./drive.js";
@@ -191,15 +194,22 @@ async function taskOf(
       .replace(MARKERS, "")
       .trim();
   // Every answer, one per message it answered: a follow-up's answer too.
-  const answers: string[] = [];
+  const given: { text: string; at: number }[] = [];
   let part: ChatMessage[] | null = null;
+  const close = (done: ChatMessage[] | null) => {
+    if (!done) return;
+    const last = done.filter((m) => m.role === "assistant").at(-1);
+    given.push({ text: answerOf(done), at: last ? atMs(last.createdAt) : 0 });
+  };
   for (const m of messages) {
     if (isOwnerText(m)) {
-      if (part) answers.push(answerOf(part));
+      close(part);
       part = [];
     } else part?.push(m);
   }
-  if (part) answers.push(answerOf(part));
+  close(part);
+  const kept = given.filter((g) => g.text);
+  const answers = kept.map((g) => g.text);
   const docs = [...new Set(answers.flatMap(linkedFiles))].flatMap((path) => {
     const text = readInStack(path);
     return text === null ? [] : [{ path, chars: Array.from(text).length, text }];
@@ -212,7 +222,8 @@ async function taskOf(
     endReason: task.endReason,
     brief: firstOwner ? textOf(firstOwner) : "",
     answer: answerOf(after),
-    answers: answers.filter(Boolean),
+    answers,
+    answerAt: kept.map((g) => g.at),
     docs,
   };
 }
@@ -396,6 +407,9 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   let ranEffort: string[];
   let route: CompareRun["route"] = null;
   let followUps: FollowUpResult[] | undefined;
+  let resultLatencyMs: number[] | undefined;
+  let copy: CopyResult | undefined;
+  let context: ContextPoint[] | undefined;
   let turnEndMs: number | null = null;
   let firstSignMs: number | null = null;
   const tasks: CompareTask[] = [];
@@ -443,8 +457,34 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
         want: f.want,
         went: calls("chat_send") + calls("chat_start") > 0 ? "task" : "self",
         reads: calls("chat_read") + calls("Read"),
+        chatReads: calls("chat_read"),
       };
     });
+    // From each task answer's end to the Concierge's next message here.
+    const said = messages
+      .filter((m) => m.role === "assistant")
+      .map((m) => ({ at: atMs(m.createdAt), text: seenText(m) }))
+      .filter((m) => m.text !== "");
+    const given = tasks.flatMap((t) =>
+      (t.answerAt ?? []).map((at, i) => ({ at, text: t.answers?.[i] ?? "" })),
+    );
+    resultLatencyMs = given.flatMap((g) => {
+      const next = said.find((m) => m.at >= g.at);
+      return next ? [next.at - g.at] : [];
+    });
+    // What the messages after the first answer copied from the answers.
+    const first = Math.min(...given.map((g) => g.at));
+    const source = given.map((g) => g.text).join("\n\n");
+    const checks = said.filter((m) => m.at >= first).map((m) => checkCopy(m.text, source));
+    copy = {
+      blocks: checks.reduce((n, c) => n + c.blocks, 0),
+      exact: checks.reduce((n, c) => n + c.exact, 0),
+      drifted: checks.flatMap((c) => c.drifted),
+      logged: logs
+        .split("\n")
+        .filter((line) => line.includes("concierge.copy_drift") && line.includes(chat.id)).length,
+    };
+    context = turns.map((t) => ({ trigger: t.trigger, tokens: t.contextTokens }));
     if (tasks.length > 1) notes.push(`${tasks.length} tasks`);
     const failed = tasks.filter((t) => t.endReason !== "done");
     if (failed.length)
@@ -510,6 +550,9 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     ...(signals ? { signals } : {}),
     seen,
     ...(followUps ? { followUps } : {}),
+    ...(resultLatencyMs ? { resultLatencyMs } : {}),
+    ...(copy ? { copy } : {}),
+    ...(context ? { context } : {}),
     latency: {
       firstSignMs,
       firstReplyMs: since(times[0]),

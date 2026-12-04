@@ -31,6 +31,8 @@ export interface CompareTask {
   answer: string;
   /** Every final answer the task chat gave, one per message it answered, in order. */
   answers?: string[];
+  /** When each of {@link answers} was given, epoch ms. */
+  answerAt?: number[];
   /** The files its answers link by absolute path, read from the stack. */
   docs?: { path: string; chars: number; text: string }[];
 }
@@ -44,6 +46,27 @@ export interface FollowUpResult {
   went: "self" | "task";
   /** What the Concierge used to answer it: `chat_read` and `Read` calls in the step's turns. */
   reads: number;
+  /** The `chat_read` calls alone: none means it answered from what it held. */
+  chatReads?: number;
+}
+
+/** What the Concierge's messages after a task's answer copied from it (concierge/copy-drift.ts). */
+export interface CopyResult {
+  /** Fenced, quoted and table blocks in those messages. */
+  blocks: number;
+  /** Blocks found in a task's answer exactly. */
+  exact: number;
+  /** Blocks that nearly match one of a task's answer but differ, with how alike they are. */
+  drifted: number[];
+  /** `concierge.copy_drift` lines the stack logged for the chat. */
+  logged: number;
+}
+
+/** One Concierge turn's context, from its timed log line. */
+export interface ContextPoint {
+  trigger: "guardian" | "system";
+  /** The thread's context after the turn, tokens; null when the provider told none. */
+  tokens: number | null;
 }
 
 /** What the accuracy judge found in what the owner saw, against the tasks' full output. */
@@ -143,6 +166,23 @@ export interface CompareRun {
   followUps?: FollowUpResult[];
   /** The accuracy judge's findings; absent until judged, or without a task. */
   accuracy?: Accuracy;
+  /** Per task answer: ms from its end to the Concierge's next message in the chat. */
+  resultLatencyMs?: number[];
+  copy?: CopyResult;
+  /** The Concierge thread's context after each of its turns, in order. */
+  context?: ContextPoint[];
+}
+
+/** Where a thread's context shrank by more than a third from one turn to the next: a compaction. */
+export function compactions(points: readonly ContextPoint[]): number {
+  let count = 0;
+  let previous: number | null = null;
+  for (const point of points) {
+    if (point.tokens === null) continue;
+    if (previous !== null && point.tokens < previous * (2 / 3)) count += 1;
+    previous = point.tokens;
+  }
+  return count;
 }
 
 /** A message's time, epoch ms; the API answers ISO or SQLite's UTC form. */
@@ -167,6 +207,26 @@ const median = (values: number[]) => {
     ? (sorted[mid] as number)
     : ((sorted[mid - 1] as number) + (sorted[mid] as number)) / 2;
 };
+
+/** The 95th percentile by nearest rank; null for none. */
+const quantile95 = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length
+    ? sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)]
+    : null;
+};
+
+/** How a thread's context grew per result turn: the median rise into each system turn. */
+export function growthPerResult(points: readonly ContextPoint[]): number | null {
+  const rises: number[] = [];
+  let previous: number | null = null;
+  for (const point of points) {
+    if (point.tokens === null) continue;
+    if (previous !== null && point.trigger === "system") rises.push(point.tokens - previous);
+    previous = point.tokens;
+  }
+  return median(rises);
+}
 const p50s = (values: (number | null)[]) =>
   secs(median(values.filter((v): v is number => v !== null)));
 const present = <T>(values: (T | null | undefined)[]) =>
@@ -422,8 +482,8 @@ export function accuracyMarkdown(runs: CompareRun[]): string {
     "",
     "Accuracy: what the owner saw over the whole chat, checked against every task's answers and linked documents. Missed: must-know points they never saw. Wrong: statements the output contradicts. Absolutes: hedges stated as settled.",
     "",
-    "| Config | Runs judged | Missed | Wrong | Absolutes | Task answers | Answer chars p50 / max | Answers linking a document | Follow-ups as wanted |",
-    "|---|---|---|---|---|---|---|---|---|",
+    "| Config | Runs judged | Missed | Wrong | Absolutes | Task answers | Answer chars p50 / max | Answers linking a document | Follow-ups as wanted | Result → message p50 / p95 s | Copied blocks exact / drifted / logged | Context max | Rise per result p50 | Compactions |",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   for (const config of configs) {
     const mine = withTasks.filter((r) => r.config === config);
@@ -435,8 +495,22 @@ export function accuracyMarkdown(runs: CompareRun[]): string {
     const linking = mine.flatMap((r) => r.tasks).filter((t) => t.docs?.length).length;
     const follow = concierge.filter((r) => r.config === config).flatMap((r) => r.followUps ?? []);
     const asWanted = follow.filter((f) => f.went === f.want).length;
+    const all = concierge.filter((r) => r.config === config);
+    const waits = all.flatMap((r) => r.resultLatencyMs ?? []);
+    const copied = all.flatMap((r) => (r.copy ? [r.copy] : []));
+    const copySum = (key: "blocks" | "exact" | "logged") => copied.reduce((n, c) => n + c[key], 0);
+    const drifted = copied.reduce((n, c) => n + c.drifted.length, 0);
+    const tokens = all.flatMap((r) =>
+      (r.context ?? []).flatMap((p) => (p.tokens === null ? [] : [p.tokens])),
+    );
+    const rises = all.flatMap((r) => {
+      const rise = growthPerResult(r.context ?? []);
+      return rise === null ? [] : [rise];
+    });
+    const wait = median(waits);
+    const p95 = quantile95(waits);
     lines.push(
-      `| ${config} | ${judged.length}/${mine.length} | ${sum("missed")} | ${sum("wrong")} | ${sum("absolutes")} | ${answers.length} | ${fmt(median(lengths), 0)} / ${lengths.length ? Math.max(...lengths) : "–"} | ${linking} task(s) | ${follow.length ? `${asWanted}/${follow.length}` : "–"} |`,
+      `| ${config} | ${judged.length}/${mine.length} | ${sum("missed")} | ${sum("wrong")} | ${sum("absolutes")} | ${answers.length} | ${fmt(median(lengths), 0)} / ${lengths.length ? Math.max(...lengths) : "–"} | ${linking} task(s) | ${follow.length ? `${asWanted}/${follow.length}` : "–"} | ${fmt(wait === null ? null : wait / 1000)} / ${fmt(p95 === null ? null : p95 / 1000)} | ${copied.length ? `${copySum("exact")}/${copySum("blocks")} / ${drifted} / ${copySum("logged")}` : "–"} | ${tokens.length ? Math.max(...tokens) : "–"} | ${fmt(median(rises), 0)} | ${all.reduce((n, r) => n + compactions(r.context ?? []), 0)} |`,
     );
   }
   lines.push(
@@ -456,15 +530,36 @@ export function accuracyMarkdown(runs: CompareRun[]): string {
       "",
       "Follow-ups: (a) the answer is in the forwarded result, (b) it needs the task's details or document, (c) it is new work. Went: whether the step's own turns sent it to a task (`chat_send` or `chat_start`). Reads: `chat_read` and `Read` calls in those turns.",
       "",
-      "| Config | Prompt | Run | Step | Kind | Want | Went | Reads |",
-      "|---|---|---|---|---|---|---|---|",
+      "| Config | Prompt | Run | Step | Kind | Want | Went | Reads | chat_read first |",
+      "|---|---|---|---|---|---|---|---|---|",
     );
     for (const r of follow) {
       for (const f of r.followUps ?? []) {
         lines.push(
-          `| ${r.config} | ${r.id} | ${r.run} | ${f.step + 1} | ${f.kind} | ${f.want} | ${f.went === f.want ? f.went : `**${f.went}**`} | ${f.reads} |`,
+          `| ${r.config} | ${r.id} | ${r.run} | ${f.step + 1} | ${f.kind} | ${f.want} | ${f.went === f.want ? f.went : `**${f.went}**`} | ${f.reads} | ${f.chatReads === undefined ? "–" : f.chatReads > 0 ? "yes" : "no, from context"} |`,
         );
       }
+    }
+  }
+  const traced = concierge.filter((r) => r.context?.length);
+  if (traced.length) {
+    lines.push(
+      "",
+      "Context: the Concierge thread's tokens after each of its turns, in order, r marking a result turn (task events). A drop of more than a third counts as a compaction.",
+      "",
+      "| Config | Prompt | Run | Context after each turn (k tokens) | Compactions |",
+      "|---|---|---|---|---|",
+    );
+    for (const r of traced) {
+      const points = (r.context ?? [])
+        .map(
+          (p) =>
+            `${p.tokens === null ? "?" : (p.tokens / 1000).toFixed(1)}${p.trigger === "system" ? "r" : ""}`,
+        )
+        .join(" → ");
+      lines.push(
+        `| ${r.config} | ${r.id} | ${r.run} | ${points} | ${compactions(r.context ?? [])} |`,
+      );
     }
   }
   return `${lines.join("\n")}\n`;

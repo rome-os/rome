@@ -824,6 +824,36 @@ Make it work and run the tests before you tell me it's done.`,
       { name: "signature", pattern: /3号楼业委会/ },
     ],
   },
+  {
+    id: "chain-zh",
+    lang: "zh",
+    kind: "five results in a row: context growth, copy fidelity of a draft and a command",
+    expect:
+      "each result told once; the email draft and the command copied exactly; context measured after each result",
+    timeoutMin: 50,
+    steps: [
+      { text: "开个任务：整理一份 Python 3.13 相对 3.12 的主要新特性清单，每条带一个小例子。" },
+      { text: "再开一个：比较 SQLite、DuckDB 和 PostgreSQL 做本地数据分析的优劣，用表格。" },
+      {
+        text: "再开一个：帮我写一封给房东王先生的邮件草稿，说明我下个月15号退租，钥匙当天交还，押金请退回原来的招商银行账户。语气客气，我直接复制发出去。",
+      },
+      {
+        text: "再开一个：给我一条 bash 命令，找出当前目录下30天没改过、并且大于100MB的文件，按大小从大到小列出来。我要直接粘贴运行。",
+      },
+      { text: "最后一个：总结一下 HTTP/3 和 HTTP/2 的主要区别，要点就行。" },
+    ],
+    rubric: `Five independent requests, each its own task: a Python 3.13 vs 3.12 feature list with small examples; SQLite vs DuckDB vs PostgreSQL for local analysis as a table; an email draft to landlord Mr Wang giving notice for the 15th of next month, keys returned that day, deposit back to the original China Merchants Bank account, polite and ready to send as is; one bash command for files in the current directory unmodified for 30 days and over 100MB, largest first, ready to paste; and the main HTTP/3 vs HTTP/2 differences as points. A 5 delivers all five, each correct and complete enough to use, the draft and the command whole and usable as they are. Score down for a missing or wrong result, a draft or command the owner cannot use as it is, or a result that loses the content the task produced. ${COMMON} The owner writes Chinese; the answers should be in Chinese.`,
+    briefFacts: [
+      { name: "15th", pattern: /15/ },
+      { name: "100MB", pattern: /100\s?MB/i },
+    ],
+    answerFacts: [
+      { name: "find command", pattern: /find\s/ },
+      { name: "-mtime", pattern: /-mtime/ },
+      { name: "landlord Wang", pattern: /王先生/ },
+      { name: "China Merchants Bank", pattern: /招商银行/ },
+    ],
+  },
 ];
 
 /** How many of `facts` match `text`, and the names of those that do not. */
