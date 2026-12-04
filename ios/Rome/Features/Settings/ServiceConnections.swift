@@ -68,6 +68,14 @@ final class ServiceConnectionsStore {
         return replacing ?? ended[key]
     }
 
+    /// The entry's name, with its account when another account of its kind
+    /// is listed too, so two Telegram bots read apart.
+    func title(of entry: ServiceEntry) -> String {
+        let twins = (services ?? []).filter { $0.kindKey == entry.kindKey && $0.isConnected }.count > 1
+        guard twins, entry.isConnected, let account = entry.account, !account.isEmpty else { return entry.name }
+        return "\(entry.name) · \(account)"
+    }
+
     /// Connected services, the ones that need the guardian first.
     var connected: [ServiceEntry] {
         let list = (services ?? []).filter(\.isConnected)
@@ -248,7 +256,7 @@ struct ServiceAccountsSection: View {
         SettingsGroup(header: "Accounts and services") {
             if let entries = store.services.map({ _ in store.connected + store.available }) {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    Button { onService(entry.key) } label: { ServiceRow(entry: entry, last: index == entries.count - 1) }
+                    Button { onService(entry.key) } label: { ServiceRow(entry: entry, title: store.title(of: entry), last: index == entries.count - 1) }
                         .buttonStyle(RowPressStyle())
                 }
             } else if store.failed {
@@ -323,10 +331,12 @@ struct ConnectionListRow<Mark: View>: View {
 /// and what to do show on its page.
 struct ServiceRow: View {
     let entry: ServiceEntry
+    /// Its name, and its account when its kind has several.
+    var title: String? = nil
     var last = false
 
     var body: some View {
-        ConnectionListRow(title: Text(verbatim: entry.name), dot: dot, state: state, last: last) {
+        ConnectionListRow(title: Text(verbatim: title ?? entry.name), dot: dot, state: state, last: last) {
             ConnectorMark(icon: entry.icon, label: entry.name, size: 30)
         }
     }
@@ -378,7 +388,7 @@ struct ServiceConnectionScreen: View {
         // An alert, not an action sheet, as Sign out: on current iOS an action
         // sheet opens as a popover at the button and drops Cancel.
         .alert(
-            Text("Disconnect \(store.service(key)?.name ?? "")?"),
+            Text("Disconnect \(store.service(key).map { entry in entry.account.map { "\(entry.name) (\($0))" } ?? entry.name } ?? "")?"),
             isPresented: $confirmDisconnect
         ) {
             Button("Disconnect", role: .destructive) { Task { await store.disconnect(key) } }
@@ -400,7 +410,11 @@ struct ServiceConnectionScreen: View {
             Group {
                 switch entry.state {
                 case .working: Text(verbatim: entry.account ?? String(localized: "Connected"))
-                case .broken: Text("Needs reconnecting").foregroundStyle(Palette.destructive)
+                case .broken:
+                    VStack(spacing: 4) {
+                        if let account = entry.account { Text(verbatim: account) }
+                        Text("Needs reconnecting").foregroundStyle(Palette.destructive)
+                    }
                 case .notConnected: Text("Not connected")
                 }
             }

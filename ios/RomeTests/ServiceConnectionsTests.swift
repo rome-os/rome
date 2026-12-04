@@ -214,4 +214,18 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .synced(.now)) == .on)
         #expect(ConnectionRowValue.dot(connected: true, live: true, sync: .needsSignIn) == .attention)
     }
+
+    /// Two bots of one kind read apart by their accounts; a lone account
+    /// shows its name alone.
+    @Test func twinAccountsShowTheirAccount() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[
+            ConnectorState(service: "telegram", state: "working", account: "@first_bot", label: "Telegram bot", origin: "connection", connectionId: "t-1"),
+            ConnectorState(service: "telegram", state: "broken", account: "@second_bot", label: "Telegram bot", origin: "connection", connectionId: "t-2"),
+            ConnectorState(service: "github", state: "working", account: "lin-dev", label: "GitHub", origin: "connection", connectionId: "g-1"),
+        ]]
+        let store = store(backend)
+        await store.load()
+        #expect(store.connected.map { store.title(of: $0) } == ["Telegram bot · @second_bot", "Telegram bot · @first_bot", "GitHub"])
+    }
 }
