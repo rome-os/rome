@@ -48,7 +48,19 @@ struct ConnectionsScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 8) {
-                    SettingsGroup(header: node.device.thisDevice) {
+                    // The header carries whether the Rome can reach this
+                    // device now, at its end, while any Live access is on.
+                    HStack(spacing: 8) {
+                        Text(node.device.thisDevice)
+                            .romeFont(13, .medium)
+                            .foregroundStyle(Palette.sub)
+                        Spacer(minLength: 8)
+                        if node.anyLive {
+                            NodeStatusRow(status: node.status, inset: false)
+                        }
+                    }
+                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                    SettingsGroup {
                         let capabilities = node.registry.capabilities
                         ForEach(Array(capabilities.enumerated()), id: \.element.id) { index, capability in
                             let state = state(capability)
@@ -63,9 +75,6 @@ struct ConnectionsScreen: View {
                             }
                             .buttonStyle(RowPressStyle())
                         }
-                    }
-                    if node.anyLive {
-                        NodeStatusRow(status: node.status)
                     }
                 }
                 // The Rome's accounts and services are the guardian's.
@@ -92,6 +101,9 @@ struct ConnectionsScreen: View {
 /// rome-node's state, under a card: whether the Rome can reach the phone now.
 struct NodeStatusRow: View {
     let status: NodeHost.Status
+    /// Under a card, in line with its rows' text; false where the line sits
+    /// in a header that is inset already.
+    var inset = true
 
     var body: some View {
         HStack(spacing: 6) {
@@ -100,7 +112,7 @@ struct NodeStatusRow: View {
                 .romeFont(13)
                 .foregroundStyle(Palette.sub)
         }
-        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+        .padding(.horizontal, inset ? SettingsGroup<EmptyView>.textInset : 0)
         .accessibilityElement(children: .combine)
     }
 }
