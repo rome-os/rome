@@ -345,8 +345,9 @@ export function NodeDevices({
         </ul>
       )}
 
-      {/* Under the cards, so linking another device comes after the ones already linked. */}
-      {!showSetup && setup && <div>{setup.action}</div>}
+      {/* Under the cards at the right, so linking another device comes after the ones already
+          linked. It waits for the devices too, so the page draws once instead of jumping. */}
+      {ready && !showSetup && setup && <div className="flex justify-end">{setup.action}</div>}
     </Section>
   );
 }

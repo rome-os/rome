@@ -378,7 +378,7 @@ describe("NodeDevices", () => {
     expect(await screen.findByText("Workstation")).toBeTruthy();
   });
 
-  it("uses the host's setup slot for empty state and header actions", () => {
+  it("uses the host's setup slot for empty state and the link action", () => {
     serve([]);
     const setup = {
       action: <button type="button">Custom link</button>,
@@ -393,7 +393,8 @@ describe("NodeDevices", () => {
         loading
       />,
     );
-    expect(screen.getByRole("button", { name: "Custom link" })).toBeTruthy();
+    // The link action waits for the devices with the cards, so the page does not jump.
+    expect(screen.queryByRole("button", { name: "Custom link" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Custom setup" })).toBeNull();
 
     rerender(
