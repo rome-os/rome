@@ -583,7 +583,7 @@ enum ViewerDecoder {
 }
 
 /// Pinch and double-tap zoom on an image, the system way.
-private struct ZoomableImage: UIViewRepresentable {
+struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
     let current: Bool
     @Binding var zoomed: Bool

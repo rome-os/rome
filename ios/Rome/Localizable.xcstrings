@@ -2815,6 +2815,16 @@
         }
       }
     },
+    "Diagram" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图表"
+          }
+        }
+      }
+    },
     "Didn't finish" : {
       "localizations" : {
         "zh-Hans" : {

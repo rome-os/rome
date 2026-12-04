@@ -1,8 +1,9 @@
+import MermaidLayout
 import SwiftUI
 
 /// A block of Markdown. The parser covers what agents write in chat: paragraphs,
 /// headings, bullet and numbered lists, quotes, fenced code, rules,
-/// GitHub-flavoured tables and picture sets.
+/// GitHub-flavoured tables, picture sets and Mermaid diagrams.
 enum MarkdownBlock: Hashable {
     case paragraph(String)
     case heading(level: Int, text: String)
@@ -18,6 +19,8 @@ enum MarkdownBlock: Hashable {
     case table(header: [String], alignments: [TableAlignment], rows: [[String]])
     /// A ```` ```pictures ```` fence: one picture per line, laid out as a grid or a list.
     case pictures(layout: PictureLayout, items: [PictureItem])
+    /// A closed ```` ```mermaid ```` fence whose source parses as a diagram.
+    case diagram(String)
 }
 
 /// One item of a list: its text, and the lists indented under it.
@@ -225,11 +228,24 @@ enum MarkdownParser {
     }
 
     /// A fenced block: a picture set when it is a `pictures` fence with a safe
-    /// picture on at least one line, else code. `language` is the whole info
-    /// string. `closed` is false for a fence the text ends inside.
+    /// picture on at least one line, a diagram when it is a `mermaid` fence
+    /// that parses, else code. `language` is the whole info string. `closed`
+    /// is false for a fence the text ends inside.
     static func fenced(language: String?, lines: [String], closed: Bool) -> [MarkdownBlock] {
         pictureSet(language: language, lines: lines, closed: closed)
+            ?? diagram(language: language, lines: lines, closed: closed)
             ?? [.code(language: language, text: lines.joined(separator: "\n"))]
+    }
+
+    /// The diagram a `mermaid` fence holds, or nil when the fence is another
+    /// kind, is still being written, or does not parse: it then stays code,
+    /// so a fence that streams in is drawn once, when it closes.
+    static func diagram(language: String?, lines: [String], closed: Bool) -> [MarkdownBlock]? {
+        let word = (language ?? "").split(whereSeparator: \.isWhitespace).first?.lowercased()
+        guard closed, word == "mermaid" else { return nil }
+        let source = lines.joined(separator: "\n")
+        guard MermaidParser.parse(source) != nil else { return nil }
+        return [.diagram(source)]
     }
 
     /// The picture set a `pictures` fence holds, or nil when the fence is
@@ -841,7 +857,7 @@ struct MarkdownText: View {
     static func isText(_ block: MarkdownBlock) -> Bool {
         switch block {
         case .paragraph, .heading, .list, .quote: true
-        case .code, .rule, .image, .table, .pictures: false
+        case .code, .rule, .image, .table, .pictures, .diagram: false
         }
     }
 
@@ -851,7 +867,7 @@ struct MarkdownText: View {
         switch block {
         case .paragraph(let text), .heading(_, let text), .quote(let text), .code(_, let text): return words(text)
         case .list(_, _, let items): return items.contains { words($0.text) || $0.children.contains(where: selects) }
-        case .rule, .image, .table, .pictures: return false
+        case .rule, .image, .table, .pictures, .diagram: return false
         }
     }
 
@@ -1010,23 +1026,9 @@ struct MarkdownText: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         case .code(_, let text):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(text)
-                    .romeFont(13, design: .monospaced)
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    // Select mode's text view lies over the code inside its
-                    // scroll, so the code stays where it was scrolled to.
-                    .overlay(alignment: .topLeading) {
-                        if selectable {
-                            SelectableBlockView(text: SelectableText.invisible(SelectableText.code(text, style: selectableStyle)),
-                                                wraps: false, start: selectionStart(at: position))
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-            }
-            .background(Palette.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            code(text, at: position)
+        case .diagram(let source):
+            MarkdownDiagram(source: source) { code(source, at: position) }
         case .rule:
             Rectangle().fill(Palette.hair).frame(height: 1).padding(.vertical, 4)
         case .image(let alt, let src):
@@ -1040,6 +1042,28 @@ struct MarkdownText: View {
                 viewer = PhotoViewerStart(position: Self.pictureKey(block: position, item: index), in: gallery)
             }
         }
+    }
+
+    /// A fenced code block, unwrapped in a sideways scroll. A diagram that
+    /// cannot be drawn shows its source this way too.
+    private func code(_ text: String, at position: Int) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(text)
+                .romeFont(13, design: .monospaced)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                // Select mode's text view lies over the code inside its
+                // scroll, so the code stays where it was scrolled to.
+                .overlay(alignment: .topLeading) {
+                    if selectable {
+                        SelectableBlockView(text: SelectableText.invisible(SelectableText.code(text, style: selectableStyle)),
+                                            wraps: false, start: selectionStart(at: position))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+        }
+        .background(Palette.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 

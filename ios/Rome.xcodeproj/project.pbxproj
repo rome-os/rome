@@ -13,6 +13,8 @@
 		A10000000000000000000612 /* A2UISwiftUI in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000602 /* A2UISwiftUI */; };
 		A10000000000000000000613 /* BasicCatalog in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000603 /* BasicCatalog */; };
 		A10000000000000000000621 /* ChatLayout in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000622 /* ChatLayout */; };
+		A10000000000000000000631 /* MermaidRender in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000632 /* MermaidRender */; };
+		A10000000000000000000633 /* MermaidLayout in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000634 /* MermaidLayout */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -130,6 +132,8 @@
 				A10000000000000000000612 /* A2UISwiftUI in Frameworks */,
 				A10000000000000000000613 /* BasicCatalog in Frameworks */,
 				A10000000000000000000621 /* ChatLayout in Frameworks */,
+				A10000000000000000000631 /* MermaidRender in Frameworks */,
+				A10000000000000000000633 /* MermaidLayout in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -203,6 +207,8 @@
 				A10000000000000000000602 /* A2UISwiftUI */,
 				A10000000000000000000603 /* BasicCatalog */,
 				A10000000000000000000622 /* ChatLayout */,
+				A10000000000000000000632 /* MermaidRender */,
+				A10000000000000000000634 /* MermaidLayout */,
 			);
 			productName = Rome;
 			productReference = A10000000000000000000011 /* Rome.app */;
@@ -316,6 +322,7 @@
 			packageReferences = (
 				A10000000000000000000600 /* XCRemoteSwiftPackageReference "a2ui" */,
 				A10000000000000000000620 /* XCRemoteSwiftPackageReference "ChatLayout" */,
+				A10000000000000000000630 /* XCRemoteSwiftPackageReference "MermaidKit" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000003 /* Products */;
@@ -711,6 +718,14 @@
 				version = 2.5.2;
 			};
 		};
+		A10000000000000000000630 /* XCRemoteSwiftPackageReference "MermaidKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/2389-research/MermaidKit";
+			requirement = {
+				kind = exactVersion;
+				version = 2.12.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -733,6 +748,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000620 /* XCRemoteSwiftPackageReference "ChatLayout" */;
 			productName = ChatLayout;
+		};
+		A10000000000000000000632 /* MermaidRender */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000630 /* XCRemoteSwiftPackageReference "MermaidKit" */;
+			productName = MermaidRender;
+		};
+		A10000000000000000000634 /* MermaidLayout */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000630 /* XCRemoteSwiftPackageReference "MermaidKit" */;
+			productName = MermaidLayout;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
