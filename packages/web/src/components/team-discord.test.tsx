@@ -41,7 +41,7 @@ const base: TeamDiscord = {
   on: true,
   you: null,
   directHere: null,
-  guardian: { name: "Ray", discord: null },
+  guardian: null,
   members: {},
 };
 

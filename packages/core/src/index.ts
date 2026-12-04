@@ -2459,12 +2459,7 @@ async function main() {
         teamNames: () => teamDiscordAccounts.byEmail([...dashboardAccessState.cloudEmails()]),
         guardian: async () => {
           const personId = await guardianPerson(db);
-          const account = personId ? await teamDiscordAccounts.of(personId) : null;
-          const name = await settingsRepo.get<unknown>("guardianName");
-          return {
-            name: typeof name === "string" && name ? name : null,
-            discord: account,
-          };
+          return personId ? teamDiscordAccounts.of(personId) : null;
         },
         unlinked: (personId, userId) => teamDiscordAccounts.unlinked(personId, userId),
       },

@@ -40,8 +40,8 @@ export interface TeamDiscord {
   you: DiscordAccountSeen | null;
   /** Whether their direct messages come to this Rome; null when unknown. */
   directHere: boolean | null;
-  /** The guardian, by name, and their Discord account. */
-  guardian: { name: string | null; discord: DiscordAccountSeen | null };
+  /** The guardian's Discord account, or null. */
+  guardian: DiscordAccountSeen | null;
   /** The Discord account of each member who connected one, by email. */
   members: Record<string, DiscordAccountSeen>;
 }

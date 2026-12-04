@@ -16,6 +16,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  rs.unstubAllGlobals();
 });
 
 const DAY = 86_400_000;
@@ -176,6 +177,61 @@ describe("SettingsPage Team tab", () => {
     renderSettings("/settings/advanced");
     await screen.findByRole("heading", { level: 2, name: "Access and privacy" });
     expect(screen.queryByText("ada@example.com")).toBeNull();
+  });
+
+  it("shows the guardian and each person's Rome Cloud picture, else their first letter", async () => {
+    class LoadedImage extends EventTarget {
+      complete = true;
+      naturalWidth = 32;
+      src = "";
+    }
+    rs.stubGlobal("Image", LoadedImage);
+    mockBackend({
+      team: {
+        cloudEmailAccess: ["ada@example.com", "lin@example.com"],
+        guardian: {
+          name: "Ray",
+          email: "ray@example.com",
+          avatarUrl: "https://pic.example/ray.png",
+        },
+        avatars: { "ada@example.com": "https://pic.example/ada.png" },
+      },
+    });
+    renderSettings("/settings/team");
+
+    // Discord is off here: the guardian's row does not depend on it.
+    const members = await screen.findByRole("list", { name: "Members" });
+    const ray = within(members).getByText("Ray").closest("li") as HTMLElement;
+    expect(within(ray).getByText("ray@example.com")).toBeTruthy();
+    await waitFor(() =>
+      expect(ray.querySelector('[data-slot="avatar-image"]')?.getAttribute("src")).toBe(
+        "https://pic.example/ray.png",
+      ),
+    );
+    const ada = within(members).getByText("ada@example.com").closest("li") as HTMLElement;
+    await waitFor(() =>
+      expect(ada.querySelector('[data-slot="avatar-image"]')?.getAttribute("src")).toBe(
+        "https://pic.example/ada.png",
+      ),
+    );
+    const lin = within(members).getByText("lin@example.com").closest("li") as HTMLElement;
+    expect(lin.querySelector('[data-slot="avatar-image"]')).toBeNull();
+    expect(lin.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe("L");
+    // The members' count leaves the guardian out.
+    expect(screen.getByRole("heading", { name: "Members" }).parentElement?.textContent).toBe(
+      "Members2",
+    );
+  });
+
+  it("names the guardian by email when no name is set", async () => {
+    mockBackend({
+      team: { guardian: { name: null, email: "ray@example.com", avatarUrl: null } },
+    });
+    renderSettings("/settings/team");
+
+    const members = await screen.findByRole("list", { name: "Members" });
+    const ray = within(members).getByText("ray@example.com").closest("li") as HTMLElement;
+    expect(ray.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe("R");
   });
 
   it("shows no pending card when no invite waits", async () => {

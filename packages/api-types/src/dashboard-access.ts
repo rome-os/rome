@@ -43,6 +43,16 @@ export interface TeamInvite {
   undeliveredTo?: string | null;
 }
 
+/** The guardian as the Team page shows them. */
+export interface TeamGuardian {
+  /** The name set in Settings, or null when none is set. */
+  name: string | null;
+  /** The Rome Cloud email they sign in with, or null on a Rome without one. */
+  email: string | null;
+  /** Their Rome Cloud picture, or null when Rome Cloud reported none. */
+  avatarUrl: string | null;
+}
+
 /** `GET /api/dashboard-access`. */
 export interface DashboardAccessView {
   /** The members' emails. */
@@ -50,6 +60,13 @@ export interface DashboardAccessView {
   /** The members' emails that have signed in at least once. */
   joined: string[];
   invites: TeamInvite[];
+  /** The guardian, or null while Rome has none. Absent from an older instance. */
+  guardian?: TeamGuardian | null;
+  /**
+   * The Rome Cloud picture of each member who has one, by email. A member
+   * gets one at their first sign-in. Absent from an older instance.
+   */
+  avatars?: Record<string, string>;
 }
 
 /** What became of an invite email: sent, failed at Rome Cloud, or not possible on this Rome. */

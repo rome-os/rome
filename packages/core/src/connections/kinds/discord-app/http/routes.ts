@@ -32,8 +32,8 @@ export interface DiscordAppRoutesDeps {
     of(personId: string): Promise<DiscordAccountSeen | null>;
     /** The Discord account of each member who connected one, by email. */
     teamNames(): Promise<Record<string, DiscordAccountSeen>>;
-    /** The guardian, by name, and their Discord account. */
-    guardian(): Promise<{ name: string | null; discord: DiscordAccountSeen | null }>;
+    /** The guardian's Discord account. */
+    guardian(): Promise<DiscordAccountSeen | null>;
     unlinked(personId: string, userId: string): Promise<void>;
   };
 }
@@ -100,7 +100,7 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
   });
 
   // The signed-in person's own Discord account, whether their direct messages
-  // to the bot come here, and the Discord names of the guardian and the
+  // to the bot come here, and the Discord accounts of the guardian and the
   // members, which no one but each person can change.
   app.get(`${base}/team`, async (c) => {
     const personId = await deps.person();

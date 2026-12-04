@@ -8,6 +8,7 @@ import {
   inviteMember,
   listMembers,
   memberContext,
+  memberSignedIn,
 } from "../../access/application/members.js";
 import { DashboardAccessState } from "../../access/dashboard-access-state.js";
 import { SettingsRepository } from "../../db/repositories/settings.js";
@@ -35,7 +36,36 @@ describe("Dashboard-access API", () => {
   it("returns the default config when no row is persisted", async () => {
     const res = await app.request("/dashboard-access");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ cloudEmailAccess: [], joined: [], invites: [] });
+    expect(await res.json()).toEqual({
+      cloudEmailAccess: [],
+      joined: [],
+      invites: [],
+      guardian: null,
+      avatars: {},
+    });
+  });
+
+  it("returns the guardian's name, email and picture, and each signed-in member's picture", async () => {
+    const ctx = memberContext(testDb.db);
+    await createCloudGuardian(
+      testDb.db,
+      "acct-owner",
+      "owner@example.com",
+      "https://pic/owner.png",
+    );
+    await guardianSeatCreated(ctx, {
+      accounts: [{ platform: "rome-cloud-email", accountId: "owner@example.com" }],
+    });
+    await new SettingsRepository(testDb.db).set("guardianName", "Ray");
+    await inviteMember(ctx, "ada@example.com");
+    await inviteMember(ctx, "lin@example.com");
+    await memberSignedIn(ctx, { email: "Ada@Example.com", avatarUrl: "https://pic/ada.png" });
+
+    const res = await app.request("/dashboard-access");
+    expect(await res.json()).toMatchObject({
+      guardian: { name: "Ray", email: "owner@example.com", avatarUrl: "https://pic/owner.png" },
+      avatars: { "ada@example.com": "https://pic/ada.png" },
+    });
   });
 
   it("returns the members' emails, normalized", async () => {
