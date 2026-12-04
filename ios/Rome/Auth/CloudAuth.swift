@@ -95,6 +95,12 @@ enum CloudPages {
     static func terms(origin: URL) -> URL { origin.appending(path: "terms") }
 }
 
+/// The accounts Rome Cloud signs in with in the browser. Apple's signs in on
+/// the phone instead.
+enum CloudLoginProvider: String, CaseIterable, Sendable {
+    case google, microsoft
+}
+
 /// A started Cloud sign-in: the URL to open and what checks its callback.
 struct CloudSignInRequest: Sendable {
     let authorizeURL: URL
@@ -169,6 +175,21 @@ final class CloudAuth {
             state: state,
             challenge: challenge
         )
+    }
+
+    /// Where `request` starts at `provider` itself, past Rome Cloud's own
+    /// choice of account: the link its sign-in page offers. Rome Cloud then
+    /// returns to the request's authorize page, through signup for a new
+    /// account, and that page ends in the app's callback.
+    nonisolated static func providerSignInURL(origin: URL, provider: CloudLoginProvider, request: CloudSignInRequest) -> URL {
+        var components = URLComponents(url: origin.appending(path: "api/auth/\(provider.rawValue)/start"), resolvingAgainstBaseURL: false)!
+        let authorize = URLComponents(url: request.authorizeURL, resolvingAgainstBaseURL: false)!
+        // Rome Cloud returns only to a path on its own site.
+        let returnTo = authorize.percentEncodedPath + "?" + (authorize.percentEncodedQuery ?? "")
+        // Fully escaped: `queryItems` would leave a `+` that reads as a space.
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        components.percentEncodedQuery = "returnTo=" + (returnTo.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")
+        return components.url!
     }
 
     /// Checks the browser callback and trades its code for the device credential.

@@ -1935,6 +1935,26 @@
         }
       }
     },
+    "Continue with Google" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 Google 继续"
+          }
+        }
+      }
+    },
+    "Continue with Microsoft" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 Microsoft 继续"
+          }
+        }
+      }
+    },
     "Continuing…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6273,16 +6293,6 @@
         }
       }
     },
-    "Sign in with Rome Cloud" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 Rome Cloud 登录"
-          }
-        }
-      }
-    },
     "Sign in with Apple did not finish" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6389,16 +6399,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已退出你的 Rome"
-          }
-        }
-      }
-    },
-    "Signing in" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在登录"
           }
         }
       }
