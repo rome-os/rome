@@ -171,7 +171,12 @@
   },
   "thisComputer": {
     "label": "电脑操作",
-    "auditLog": "电脑操作记录",
+    "status": {
+      "connected": "已连接",
+      "connecting": "正在连接…",
+      "offline": "未连接",
+      "disabled": "电脑操作已关闭"
+    },
     "tooltip": {
       "connected": "Rome 可以操作这台电脑",
       "connecting": "正在连接…",

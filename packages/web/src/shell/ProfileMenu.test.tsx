@@ -1,13 +1,14 @@
 // @rstest-environment jsdom
 import { loadNewChatDraft, saveNewChatDraft } from "@/lib/new-chat-draft-storage";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DashboardIdentity } from "@rome/api-types";
 import i18n, { getExplicitAppLanguage, selectAppLanguage } from "@/i18n";
 import { ThemeProvider } from "@/hooks/use-theme";
+import type { DesktopDeviceStatus } from "@/lib/electron-shell";
 import { ProfileMenu } from "./ProfileMenu";
 
 beforeAll(async () => {
@@ -20,6 +21,7 @@ afterEach(() => {
   rs.unstubAllGlobals();
   sessionStorage.clear();
   localStorage.clear();
+  delete window.rome;
 });
 
 function LocationProbe() {
@@ -46,13 +48,13 @@ function mockIdentity(identity: DashboardIdentity) {
   });
 }
 
-function renderMenu() {
+function renderMenu(props: Parameters<typeof ProfileMenu>[0] = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <MemoryRouter initialEntries={["/"]}>
-          <ProfileMenu />
+          <ProfileMenu {...props} />
           <LocationProbe />
         </MemoryRouter>
       </ThemeProvider>
@@ -192,6 +194,203 @@ describe("ProfileMenu", () => {
     await waitFor(() => {
       const image = view.container.querySelector('[data-slot="avatar-image"]');
       expect(image?.getAttribute("src")).toBe("https://example.com/avatar.png");
+    });
+  });
+
+  describe("in the Mac app", () => {
+    type DeviceState = Exclude<DesktopDeviceStatus, { state: "off" }>["state"];
+
+    const status = (state: DeviceState): DesktopDeviceStatus => ({
+      state,
+      deviceId: "d1",
+      name: "Macbook",
+    });
+
+    function installBridge(initial: DesktopDeviceStatus) {
+      let listener: ((next: DesktopDeviceStatus) => void) | null = null;
+      const bridge = {
+        get: rs.fn(async () => initial),
+        setEnabled: rs.fn(async (enabled: boolean) => status(enabled ? "connecting" : "disabled")),
+        openAuditLog: rs.fn(async () => undefined),
+        onStatus: rs.fn((callback: (next: DesktopDeviceStatus) => void) => {
+          listener = callback;
+          return () => {
+            listener = null;
+          };
+        }),
+      };
+      window.rome = { device: bridge };
+      return { bridge, push: (next: DesktopDeviceStatus) => listener?.(next) };
+    }
+
+    const dot = () => document.querySelector('[data-slot="computer-dot"]');
+    const guardian = () =>
+      mockIdentity({ kind: "guardian", userId: "u1", displayName: "Evan", avatarUrl: null });
+
+    async function openMenu() {
+      await userEvent.click(screen.getByRole("button", { name: "Account" }));
+      return screen.findByRole("menuitemcheckbox", { name: "Computer use" });
+    }
+
+    it("offers no Computer use row in a browser or while the app is signed out", async () => {
+      guardian();
+      renderMenu();
+      await userEvent.click(screen.getByRole("button", { name: "Account" }));
+      await screen.findByRole("menuitem", { name: "Settings" });
+      expect(screen.queryByRole("menuitemcheckbox")).toBeNull();
+      expect(dot()).toBeNull();
+      cleanup();
+
+      const { bridge } = installBridge({ state: "off" });
+      renderMenu();
+      await waitFor(() => expect(bridge.get).toHaveBeenCalled());
+      await userEvent.click(screen.getByRole("button", { name: "Account" }));
+      await screen.findByRole("menuitem", { name: "Settings" });
+      expect(screen.queryByRole("menuitemcheckbox")).toBeNull();
+    });
+
+    it.each([
+      ["connected", "bg-success"],
+      ["connecting", "motion-safe:animate-pulse"],
+      ["offline", "bg-subtle-foreground"],
+      ["disabled", null],
+    ] as const)("draws the %s dot on the avatar of the bare rail", async (state, dotClass) => {
+      guardian();
+      installBridge(status(state));
+      renderMenu();
+      await screen.findByText("E");
+      if (dotClass) await waitFor(() => expect(dot()?.className).toContain(dotClass));
+      else {
+        await waitFor(() => expect(screen.getByRole("button", { name: "Account" }).title).toBe(""));
+        expect(dot()).toBeNull();
+      }
+    });
+
+    it.each([
+      ["connected", "Rome can use this computer"],
+      ["offline", "Rome can't reach this computer right now"],
+      ["disabled", "Rome can't use this computer"],
+    ] as const)("says the %s state in a tooltip on the bare rail", async (state, label) => {
+      guardian();
+      installBridge(status(state));
+      renderMenu({ tooltipSide: "right" });
+      const trigger = screen.getByRole("button", { name: "Account" });
+      await waitFor(() => expect(trigger.hasAttribute("title")).toBe(false));
+      await userEvent.hover(trigger);
+      expect((await screen.findByRole("tooltip")).textContent).toBe(label);
+      expect(
+        document.querySelector('[data-slot="tooltip-content"]')?.getAttribute("data-side"),
+      ).toBe("right");
+    });
+
+    it("says a limited connection apart from Computer use", async () => {
+      guardian();
+      installBridge({ ...status("disabled"), connection: "connected", computerUse: false });
+      renderMenu();
+      const trigger = screen.getByRole("button", { name: "Account" });
+      await waitFor(() => expect(trigger.hasAttribute("title")).toBe(false));
+      await userEvent.hover(trigger);
+      expect((await screen.findByRole("tooltip")).textContent).toBe("Connected · Computer use off");
+    });
+
+    it("keeps the tooltip away after the menu closes", async () => {
+      guardian();
+      installBridge(status("connected"));
+      renderMenu();
+      const trigger = screen.getByRole("button", { name: "Account" });
+      await waitFor(() => expect(trigger.hasAttribute("title")).toBe(false));
+      await openMenu();
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      // Escape returns focus to the trigger, which must not open the tooltip.
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menuitemcheckbox")).toBeNull());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    });
+
+    it.each([
+      ["connected", "Connected", "bg-success"],
+      ["connecting", "Connecting…", "bg-warning"],
+      ["offline", "Not connected", "bg-subtle-foreground"],
+      ["disabled", "Computer use off", null],
+    ] as const)("writes the %s state under the name on the labelled rail", async (state, words, dotClass) => {
+      guardian();
+      installBridge(status(state));
+      renderMenu({ labelled: true });
+      expect(await screen.findByText(words)).toBeTruthy();
+      expect(screen.getByText("Evan")).toBeTruthy();
+      expect(document.querySelector('[data-slot="avatar"] [data-slot="computer-dot"]')).toBeNull();
+      if (dotClass) expect(dot()?.className).toContain(dotClass);
+      else expect(dot()).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Account" }).getAttribute("aria-describedby"),
+      ).toBeTruthy();
+    });
+
+    it("writes the state in Chinese", async () => {
+      await i18n.changeLanguage("zh-CN");
+      try {
+        guardian();
+        installBridge(status("offline"));
+        renderMenu({ labelled: true });
+        expect(await screen.findByText("未连接")).toBeTruthy();
+        await userEvent.click(screen.getByRole("button", { name: "账户" }));
+        expect(await screen.findByRole("menuitemcheckbox", { name: "电脑操作" })).toBeTruthy();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    });
+
+    it("follows the status the app pushes", async () => {
+      guardian();
+      const { push } = installBridge(status("connected"));
+      renderMenu({ labelled: true });
+      await screen.findByText("Connected");
+      act(() => push(status("offline")));
+      expect(await screen.findByText("Not connected")).toBeTruthy();
+    });
+
+    it("turns Computer use off from the menu and keeps the menu open", async () => {
+      guardian();
+      const { bridge } = installBridge(status("connected"));
+      renderMenu();
+      const row = await openMenu();
+      expect(row.getAttribute("aria-checked")).toBe("true");
+      await userEvent.click(row);
+      expect(bridge.setEnabled).toHaveBeenCalledWith(false);
+      await waitFor(() => expect(row.getAttribute("aria-checked")).toBe("false"));
+      expect(screen.getByRole("menuitem", { name: "Settings" })).toBeTruthy();
+    });
+
+    it("turns a disabled computer on", async () => {
+      guardian();
+      const { bridge } = installBridge(status("disabled"));
+      renderMenu();
+      const row = await openMenu();
+      expect(row.getAttribute("aria-checked")).toBe("false");
+      await userEvent.click(row);
+      expect(bridge.setEnabled).toHaveBeenCalledWith(true);
+    });
+
+    it("disables the row while a change is applied", async () => {
+      guardian();
+      const { bridge } = installBridge(status("connected"));
+      let finish: (next: DesktopDeviceStatus) => void = () => {};
+      bridge.setEnabled.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+      renderMenu();
+      const row = await openMenu();
+      await userEvent.click(row);
+      await waitFor(() => expect(row.hasAttribute("data-disabled")).toBe(true));
+      act(() => finish(status("disabled")));
+      await waitFor(() => expect(row.hasAttribute("data-disabled")).toBe(false));
+    });
+
+    it("leaves the Computer use log to the app's own menus", async () => {
+      guardian();
+      installBridge(status("connected"));
+      renderMenu();
+      await openMenu();
+      expect(screen.queryByText("Computer use log")).toBeNull();
     });
   });
 });

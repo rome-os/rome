@@ -34,7 +34,6 @@ import { DesktopTitlebar } from "./DesktopTitlebar";
 import { ProfileMenu } from "./ProfileMenu";
 import { RecentChats } from "./RecentChats";
 import { RailLabelsContext } from "./sidebar-shared";
-import { ThisComputerButton } from "./ThisComputerButton";
 import { UpgradeIndicator } from "./UpgradeIndicator";
 import { useChatPeek } from "./use-chat-peek";
 import i18n, {
@@ -448,7 +447,7 @@ export function RomeShellLayout() {
         <Separator className="bg-border-strong" />
       </div>
       <div
-        className={`flex shrink-0 py-3 ${railNames ? "items-center justify-between px-3" : "flex-col items-center gap-2"}`}
+        className={`flex shrink-0 py-3 ${railNames ? "items-center justify-between px-2" : "flex-col items-center gap-2"}`}
       >
         <IconButton
           size="sm"
@@ -458,11 +457,7 @@ export function RomeShellLayout() {
           onClick={() => setRailNamesPersisted(!railNames)}
           className={`text-subtle-foreground hover:text-foreground ${railNames ? "order-last" : ""}`}
         />
-        {/* Collapsed, the stack reads collapse, computer, avatar, so the computer sits directly above the avatar. */}
-        <div className={`flex items-center ${railNames ? "gap-1" : "flex-col-reverse gap-2"}`}>
-          <ProfileMenu />
-          <ThisComputerButton tooltipSide={railNames ? "top" : "right"} />
-        </div>
+        <ProfileMenu labelled={railNames} tooltipSide={railNames ? "top" : "right"} />
       </div>
       {isDesktop ? (
         // The edge itself, a few pixels either side of the rail's last one.
