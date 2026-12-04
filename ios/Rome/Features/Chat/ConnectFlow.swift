@@ -50,8 +50,11 @@ struct ConnectorState: Sendable, Equatable {
     var working: Bool { state == "working" }
     var broken: Bool { state == "broken" }
     var name: String { label ?? service }
-    /// One entry of the list: its origin and its service.
-    var key: String { "\(origin ?? "")/\(service)" }
+    /// The kind of entry: its origin and its service.
+    var kindKey: String { "\(origin ?? "")/\(service)" }
+    /// One entry of the list. A kind may hold several accounts, such as two
+    /// Telegram bots, so a connection adds its own id.
+    var key: String { connectionId.map { "\(kindKey)#\($0)" } ?? kindKey }
 
     init(service: String, state: String?, account: String? = nil, connect: MessagePart.ConnectEntry? = nil, watch: Watch? = nil, label: String? = nil, icon: String? = nil, origin: String? = nil, connectionId: String? = nil) {
         self.service = service

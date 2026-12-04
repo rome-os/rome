@@ -44,7 +44,17 @@ final class ServiceConnectionsStore {
         }
     }
 
-    func service(_ key: String) -> ServiceEntry? { services?.first { $0.key == key } }
+    /// The entry a page shows. Connecting gives a placeholder an id and
+    /// disconnecting takes it away, so a key that is gone finds the entry
+    /// that took its place: the connection made from a placeholder, or the
+    /// placeholder a connection left.
+    func service(_ key: String) -> ServiceEntry? {
+        guard let services else { return nil }
+        if let exact = services.first(where: { $0.key == key }) { return exact }
+        let kind = String(key.prefix { $0 != "#" })
+        let same = services.filter { $0.kindKey == kind }
+        return key.contains("#") ? same.first { $0.connectionId == nil } : same.count == 1 ? same.first : nil
+    }
 
     /// Connected services, the ones that need the guardian first.
     var connected: [ServiceEntry] {
@@ -63,7 +73,9 @@ final class ServiceConnectionsStore {
         runs[key]?.cancel()
         notes[key] = nil
         phases[key] = .connecting
-        var runner = ConnectRunner(backend: backend, browser: browser, openDashboard: { _ in }, origin: backend.origin)
+        // The demo has no origin: its host stands in, as for shared links.
+        let origin = backend.origin ?? URL(string: "https://\(backend.displayOrigin)")
+        var runner = ConnectRunner(backend: backend, browser: browser, openDashboard: { _ in }, origin: origin)
         runner.sleep = sleep
         runs[key] = Task { [weak self] in
             let phase = await runner.run(service: entry.service, chatId: nil, origin: entry.origin)
@@ -95,7 +107,8 @@ final class ServiceConnectionsStore {
         do {
             let reply = try await disconnectCall(entry)
             if !reply.ok {
-                notes[key] = ConnectRunner.errorOf(reply.body, fallback: String(localized: "Could not disconnect"))
+                // Rome's routes say why in `error`, the connector app in `message`.
+                notes[key] = reply.body["message"]?.string ?? reply.body["error"]?.string ?? String(localized: "Could not disconnect")
             } else if let warning = reply.body["warning"]?.string, !warning.isEmpty {
                 notes[key] = warning
             }
@@ -139,6 +152,8 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
     }
 
     let key: String
+    /// The key of its kind, without a connection's id.
+    let kindKey: String
     let service: String
     let name: String
     let icon: String?
@@ -153,6 +168,7 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
 
     init(_ entry: ConnectorState) {
         key = entry.key
+        kindKey = entry.kindKey
         service = entry.service
         name = entry.name
         icon = entry.icon

@@ -33,7 +33,7 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         await store.load()
         #expect(store.connected.map(\.name) == ["Google", "GitHub"])
         #expect(store.available.map(\.name) == ["Linear", "Notion"])
-        #expect(store.service("connection/google")?.state == .broken)
+        #expect(store.service("connection/google#c-2")?.state == .broken)
     }
 
     /// A sign-in in the sheet connects here; a bot or a pairing is set up on the web.
@@ -60,11 +60,11 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         ]
         let store = store(backend)
         await store.load()
-        await store.disconnect("connection/github")
+        await store.disconnect("connection/github#c-1")
         #expect(backend.connectCalls.map(\.method) == ["GET", "DELETE"])
         #expect(backend.connectCalls.map(\.path) == ["/api/connections/c-1", "/api/connections/c-1/grants/oauth"])
-        #expect(store.notes["connection/github"] == "Remove Rome on GitHub too.")
-        #expect(store.service("connection/github")?.isConnected == false)
+        #expect(store.notes["connection/github#c-1"] == "Remove Rome on GitHub too.")
+        #expect(store.service("connection/github#c-1")?.isConnected == false)
     }
 
     /// A Composio toolkit leaves the Composio account.
@@ -93,14 +93,50 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         ]
         let store = store(backend, browser)
         await store.load()
-        store.connect("connection/google")
-        #expect(store.phases["connection/google"] == .connecting)
-        for _ in 0..<200 where store.phases["connection/google"] != nil {
+        store.connect("connection/google#c-2")
+        #expect(store.phases["connection/google#c-2"] == .connecting)
+        for _ in 0..<200 where store.phases["connection/google#c-2"] != nil {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(store.phases["connection/google"] == nil)
-        #expect(store.service("connection/google")?.state == .working)
+        #expect(store.phases["connection/google#c-2"] == nil)
+        #expect(store.service("connection/google#c-2")?.state == .working)
         #expect(backend.oauthStarts.map(\.reconnect) == [true])
         #expect(browser.opened.count == 1)
+    }
+
+    /// Two bots of one kind are two entries: each row opens its own page,
+    /// and Disconnect ends the one the guardian opened.
+    @Test func twoAccountsOfOneKindStayApart() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[
+            ConnectorState(service: "telegram", state: "working", account: "@first_bot", connect: nil, label: "Telegram bot", origin: "connection", connectionId: "t-1"),
+            ConnectorState(service: "telegram", state: "working", account: "@second_bot", connect: nil, label: "Telegram bot", origin: "connection", connectionId: "t-2"),
+        ]]
+        backend.replies = [
+            "/api/connections/t-2": [ConnectReply(ok: true, body: .object(["connection": .object(["grants": .object(["bot": .string("authorized")])])]))],
+            "/api/connections/t-2/grants/bot": [ConnectReply(ok: false, body: .object(["error": .string("Unknown grant.")]))],
+        ]
+        let store = store(backend)
+        await store.load()
+        #expect(Set(store.connected.map(\.key)).count == 2)
+        #expect(store.service("connection/telegram#t-2")?.account == "@second_bot")
+        await store.disconnect("connection/telegram#t-2")
+        #expect(backend.connectCalls.map(\.path) == ["/api/connections/t-2", "/api/connections/t-2/grants/bot"])
+        #expect(store.notes["connection/telegram#t-2"] == "Unknown grant.")
+    }
+
+    /// A page keeps its service when its key changes: a connect gives the
+    /// placeholder an id, a disconnect takes it away.
+    @Test func aPageFindsItsServiceAfterTheKeyChanges() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [
+            [ConnectorState(service: "google", state: "working", account: "lin@example.com", origin: "connection", connectionId: "c-9")],
+            [ConnectorState(service: "google", state: nil, connect: oauth, origin: "connection")],
+        ]
+        let store = store(backend)
+        await store.load()
+        #expect(store.service("connection/google")?.connectionId == "c-9")
+        await store.load()
+        #expect(store.service("connection/google#c-9")?.isConnected == false)
     }
 }
