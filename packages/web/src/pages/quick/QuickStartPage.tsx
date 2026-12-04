@@ -214,7 +214,7 @@ export default function QuickStartPage() {
           placeholder={placeholder}
           aria-label={placeholder}
           rows={1}
-          className="block w-full resize-none border-0 bg-transparent px-1 text-composer text-foreground placeholder:text-subtle-foreground focus:outline-none focus:ring-0"
+          className="block w-full resize-none border-0 bg-transparent px-1 text-composer text-foreground placeholder:text-subtle-foreground focus:outline-none"
           style={{ maxHeight: TEXT_MAX_HEIGHT }}
         />
         <div className="flex items-center justify-between gap-2">
