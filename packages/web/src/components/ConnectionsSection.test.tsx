@@ -204,7 +204,7 @@ describe("ConnectionsSection — cards", () => {
     }
   });
 
-  it("shows a brand mark for GitHub and a mail glyph for email", () => {
+  it("shows the PNG marks of GitHub and email", () => {
     renderSection([
       ...minimalConnections(),
       oauth("github"),
@@ -214,10 +214,9 @@ describe("ConnectionsSection — cards", () => {
     const githubRow = screen.getByRole("button", { name: "Open GitHub" });
     const emailRow = screen.getByRole("button", { name: "Open Email" });
 
-    const githubLogo = githubRow.querySelector("svg");
-    expect(githubLogo).toBeTruthy();
-    expect(githubLogo?.classList.contains("lucide")).toBe(false);
-    expect(emailRow.querySelector("svg.lucide-mail")).toBeTruthy();
+    const mark = (row: HTMLElement) => row.querySelector("img")?.getAttribute("src");
+    expect(mark(githubRow)).toMatch(/^\/service-icons\/brand-github\.png\?v=/);
+    expect(mark(emailRow)).toMatch(/^\/service-icons\/brand-email\.png\?v=/);
   });
 
   it("opens every service in place, with no links away from the tab", () => {
