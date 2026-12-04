@@ -1686,6 +1686,7 @@ describe("Concierge tools", () => {
         "chatId",
         "text",
         "answers",
+        "fullText",
       ]);
     });
 
@@ -2081,6 +2082,15 @@ describe("Concierge tools", () => {
     expect(delivered.resultKind).toBe("revision");
     expect(String(delivered.conclusion)).toMatch(/^Day 2 moved\. y+…$/);
     expect(Array.from(String(delivered.conclusion))).toHaveLength(LIST_CONCLUSION_CHARS);
+    // A later answer with nothing to report, or with no conclusion, leaves that result showing.
+    for (const later of [concluded(NOTHING_TO_REPORT), "Saved your pick."]) {
+      s.messages.get("task-1")?.push({
+        role: "assistant",
+        turnId: "task-turn-2",
+        content: JSON.stringify([{ type: "text", content: later, turnPhase: "final" }]),
+      });
+      expect((await row()).resultKind).toBe("revision");
+    }
     // A running turn's plan, as one line.
     s.chats.isRunning = () => true;
     s.chats.turnPlan = () => ({
@@ -2119,14 +2129,23 @@ describe("Concierge tools", () => {
   it("gives progress_report to a task chat's session only, and refuses a report too long", async () => {
     const s = setup();
     await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
-    const inChat = (threadId: string, agentName = "core:main"): SessionToolContext => ({
+    const inChat = (
+      threadId: string,
+      agentName = "core:main",
+      key = `webchat:${threadId}`,
+    ): SessionToolContext => ({
       ...s.context(agentName),
+      channelThreadKey: key,
       getThreadContext: () => ({ channel: "webchat", threadId }),
     });
     expect((await buildConciergeTools(s.service, inChat("task-1"))).map((t) => t.name)).toEqual([
       "progress_report",
     ]);
     expect(await buildConciergeTools(s.service, inChat("some-chat"))).toEqual([]);
+    // A fork or side chat whose turn runs on the task's thread has a session of its own.
+    expect(
+      await buildConciergeTools(s.service, inChat("task-1", "core:main", "webchat:side-1")),
+    ).toEqual([]);
     expect(
       (await buildConciergeTools(s.service, inChat("task-1", CONCIERGE_AGENT_ID))).map(
         (t) => t.name,
@@ -2567,6 +2586,34 @@ describe("Concierge tools", () => {
     expect(await titles({})).toEqual(["Concierge", "Flights", "Agenda"]);
     s.turnIn(CONCIERGE_CHAT);
     expect(await titles({ here: true })).toEqual(["Flights"]);
+  });
+
+  it("chat_list reads no result of a task that ended over a day ago", async () => {
+    const s = setup();
+    const { taskId } = JSON.parse(
+      (await s.tool("chat_start", { title: "Flights", brief: "Find flights" })).content[0].text,
+    );
+    s.messages.get(taskId)?.push({
+      role: "assistant",
+      turnId: "task-turn-1",
+      content: JSON.stringify([
+        { type: "text", content: concluded("Three flights found."), turnPhase: "final" },
+      ]),
+    });
+    await s.tool("chat_stop", { chatId: taskId });
+    const listed = async () =>
+      (
+        JSON.parse((await s.tool("chat_list", { includeEnded: true })).content[0].text) as Array<
+          Record<string, unknown>
+        >
+      ).find((entry) => entry.chatId === taskId)!;
+    expect((await listed()).resultKind).toBe("deliverable");
+    const later = rs.spyOn(Date, "now").mockReturnValue(Date.now() + 25 * 60 * 60 * 1000);
+    try {
+      expect(await listed()).not.toHaveProperty("resultKind");
+    } finally {
+      later.mockRestore();
+    }
   });
 
   it("chat_list with recentlyEnded adds the task chats that ended in the last day, with when", async () => {
@@ -3677,6 +3724,42 @@ describe("Concierge tools", () => {
       }
     });
 
+    it("sends the next answer whole once, in a turn no person wrote, when chat_send asked for the full text", async () => {
+      const s = await withRows(
+        answerRow(concluded(`${KIND_PREFIX} revision\nDay 2 moved.`, TABLE)),
+      );
+      await s.tool("chat_send", {
+        chatId: "task-1",
+        text: "Rework day 2 and send me the final version",
+        fullText: true,
+      });
+      // The answer arrives later, in a turn only task events started.
+      const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
+      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
+      // Spent: the task's next revision goes as a say again.
+      const again = await s.tool("answer_forward", { chatId: "task-1" });
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain("a revision, not a deliverable");
+    });
+
+    it("keeps a chat_start that asks for the full text for the task's first answer", async () => {
+      const s = setup();
+      const started = JSON.parse(
+        (
+          await s.tool("chat_start", {
+            title: "Essay",
+            brief: "Write the essay and send me the final version",
+            fullText: true,
+          })
+        ).content[0].text,
+      ) as { chatId: string };
+      expect(s.service.wantsFullText(started.chatId)).toBe(true);
+      const plain = JSON.parse(
+        (await s.tool("chat_start", { title: "Notes", brief: "Tidy the notes" })).content[0].text,
+      ) as { chatId: string };
+      expect(s.service.wantsFullText(plain.chatId)).toBe(false);
+    });
+
     it("refuses a chat that is no task chat", async () => {
       const s = setup();
       const result = await s.tool("answer_forward", { chatId: "no-such-chat" });
@@ -4132,6 +4215,21 @@ describe("Concierge events", () => {
     expect(s.backendTurns).toHaveLength(1);
     expect(s.backendTurns[0].prompt).toContain('changes="milestone:blocked"');
     expect(s.backendTurns[0].prompt).toContain("\nmilestone blocked: Needs the staging key.\n");
+  });
+
+  it("wakes the Concierge for no milestone but blocked: the others ride the task's next report", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.fakeTimers();
+    await s.service.reportMilestone(chatId, "plan_set", "3 steps: read, compare, write.");
+    await rs.advanceTimersByTimeAsync(10 * 60_000);
+    expect(s.backendTurns).toEqual([]);
+    await finishTask(s, chatId);
+    await rs.advanceTimersByTimeAsync(2_100);
+    expect(s.backendTurns).toHaveLength(1);
+    expect(s.backendTurns[0].prompt).toContain(
+      "\nmilestone plan_set: 3 steps: read, compare, write.\n",
+    );
   });
 
   it("reads the reply from the chat when it builds, so a reply written after the turn ended is in", async () => {

@@ -1642,6 +1642,7 @@ export class ConciergeService {
 
   /** Each task's latest milestone, by task id, while this process runs. */
   private readonly milestones = new Map<string, Milestone>();
+  private readonly fullTextAsked = new Set<string>();
 
   /**
    * Task chat `chatId` reports a milestone: the Concierge hears it as a task
@@ -1657,9 +1658,30 @@ export class ConciergeService {
       taskId: task.id,
       kind: `milestone:${kind}`,
       urgent: kind === "blocked",
+      // Only a blocked task wakes the Concierge; the rest ride the next report.
+      rides: kind !== "blocked",
       detail: `milestone ${kind}: ${text}`,
     });
     return true;
+  }
+
+  /**
+   * Task chat `taskChatId`'s next answer goes whole: the guardian asked for
+   * the full text or the final version, and the answer may come in a turn no
+   * person wrote. Kept in memory: a restart forgets it.
+   */
+  askFullText(taskChatId: string): void {
+    this.fullTextAsked.add(taskChatId);
+  }
+
+  /** Whether task chat `taskChatId`'s next answer was asked for whole; reading it spends it. */
+  takeFullText(taskChatId: string): boolean {
+    return this.fullTextAsked.delete(taskChatId);
+  }
+
+  /** Whether task chat `taskChatId`'s next answer was asked for whole, without spending it. */
+  wantsFullText(taskChatId: string): boolean {
+    return this.fullTextAsked.has(taskChatId);
   }
 
   /** Task `taskId`'s latest milestone, or null for none since this process started. */

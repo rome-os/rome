@@ -7,6 +7,8 @@
 //           turn, whoever started it, a question or an approval
 //   quiet   flush after 60 s, or with the next flush: what is no turn's
 //           end, such as a deleted chat, the owner's stop or a catch-up
+//   rides   only with the next flush something else arms: a milestone a
+//           task reports that is not news enough to wake the Concierge
 //
 // At most one flush runs, at least 10 s after the last one started. A flush
 // reads the rows from the database when it builds, so delivering a row twice
@@ -44,6 +46,11 @@ export interface TaskChange {
   kind: string;
   /** Flush within seconds rather than minutes. */
   urgent: boolean;
+  /**
+   * Arms no flush of its own: it rides along with the next one, whatever
+   * marks it. A milestone that is not news enough to wake the Concierge.
+   */
+  rides?: boolean;
   /** A line for the payload with what the database does not hold: the question, the approval, the guardian's words. */
   detail?: string;
 }
@@ -92,6 +99,8 @@ interface Dirty {
   version: number;
   changes: TaskChange[];
   urgent: boolean;
+  /** Every change rides: the row waits for a flush something else arms. */
+  rides: boolean;
   /** Until when the row waits for a turn that took its cut-short report over: never past RETRY_MS. */
   carriedUntil?: number;
   /** When the flush that took this row built its payload. */
@@ -203,6 +212,7 @@ export class TaskEventCoalescer {
         since: now,
         changes: [change],
         urgent: change.urgent,
+        rides: change.rides === true,
       });
     } else if (entry.builtAt !== undefined && entry.since <= entry.builtAt && !entry.undelivered) {
       // Everything the entry holds went into a payload already. This change
@@ -212,10 +222,16 @@ export class TaskEventCoalescer {
       entry.since = now;
       entry.changes = [change];
       entry.urgent = change.urgent;
+      entry.rides = change.rides === true;
     } else {
       entry.version = ++this.versions;
       entry.changes.push(change);
       entry.urgent ||= change.urgent;
+      // A row that only rode so far waits from the first change that does not.
+      if (entry.rides && change.rides !== true) {
+        entry.rides = false;
+        entry.since = now;
+      }
       // A write must not settle a change that no turn has carried yet.
       if (entry.undelivered) entry.builtAt = undefined;
     }
@@ -256,6 +272,7 @@ export class TaskEventCoalescer {
   }
 
   private dueAt(entry: Dirty): number {
+    if (entry.rides) return Number.POSITIVE_INFINITY;
     const due = entry.since + (entry.urgent ? URGENT_DELAY_MS : QUIET_DELAY_MS);
     return Math.max(due, entry.notBefore ?? Number.NEGATIVE_INFINITY);
   }
@@ -266,6 +283,8 @@ export class TaskEventCoalescer {
     // The running flush re-arms when it ends.
     if (this.flushing || this.dirty.size === 0) return;
     const due = Math.min(...[...this.dirty.values()].map((entry) => this.dueAt(entry)));
+    // Only rows that ride: nothing arms a flush yet.
+    if (!Number.isFinite(due)) return;
     const at = Math.max(due, this.lastFlushStartedAt + MIN_FLUSH_SPACING_MS);
     // A mark arrives in whoever's request changed the row; the flush runs
     // every owner's turns, so its timer must carry no one's session actor.
@@ -398,6 +417,7 @@ export class TaskEventCoalescer {
           // changes go back in front of it, and no write has settled them.
           entry.changes = [...before.changes, ...entry.changes];
           entry.urgent ||= before.urgent;
+          if (before.changes.some((change) => change.rides !== true)) entry.rides = false;
           entry.builtAt = undefined;
         }
         entry.undelivered = true;

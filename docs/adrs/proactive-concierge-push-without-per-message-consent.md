@@ -55,7 +55,7 @@ This reverses the earlier rule that a forward, a task's title and a card push th
 
 ## Amendment: a forwarded deliverable pushes its words
 
-*2026-12-03.* `answer_forward` sends a task's deliverable whole again (rome-os/rome#2947), and its push shows the answer's opening words, as a `say`'s does, in place of the task's name and a fixed "the result is in" line. A forward marked private pushes the fixed line.
+*2026-12-03.* `answer_forward` sends a task's deliverable whole again (rome-os/rome#2947), and its push shows the answer's opening words, as a `say`'s does, in place of the task's name and a fixed "the result is in" line. A forward marked private pushes the fixed line. The mark is the Concierge's, read from a conclusion that says the answer holds a secret: a secret the task did not flag in its conclusion reaches the lock screen when it sits in the answer's opening words.
 
 ## Alternatives
 

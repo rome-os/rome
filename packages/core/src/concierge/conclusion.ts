@@ -62,24 +62,34 @@ export type ResultKind = (typeof RESULT_KINDS)[number];
 /** How a conclusion's first line names its kind, such as `Kind: revision`. */
 export const KIND_PREFIX = "Kind:";
 
-// Markdown emphasis and a full-width colon are forgiven, and so is a line that
-// holds only the kind's word.
+// Markdown emphasis, a list, heading or quote mark, a full-width colon and
+// text after the kind's word ("Kind: revision — day 2") are forgiven, and so
+// is a line that holds only the kind's word. Without "Kind:", the word must
+// stand alone: "Outcome of the vote" opens a deliverable.
+const KINDS = RESULT_KINDS.join("|");
 const KIND_LINE = new RegExp(
-  `^[*_\\s]*(?:kind[*_\\s]*[:：][*_\\s]*)?(${RESULT_KINDS.join("|")})[*_.\\s]*$`,
+  `^[-#>*_\\s]*(?:kind[*_\\s]*[:：][*_\\s]*(${KINDS})(?![a-z])[*_\\s]*(?:[—–:：,;.-][*_\\s]*)?(.*)|(${KINDS})[*_.\\s]*)$`,
   "i",
 );
 
 /**
- * The kind a conclusion's first line states, and the conclusion without that
- * line. A first line that names no kind reads as a deliverable, and the
- * conclusion stays whole: an unsure task's result goes whole, as it would
- * have before kinds.
+ * The kind a conclusion's first line states, the conclusion without that
+ * line (any text after the kind's word stays, as its first line), and
+ * whether a kind was stated. A first line that names no kind reads as a
+ * deliverable, and the conclusion stays whole: an unsure task's result goes
+ * whole, as it would have before kinds.
  */
-export function resultKindOf(conclusion: string): { resultKind: ResultKind; text: string } {
+export function resultKindOf(conclusion: string): {
+  resultKind: ResultKind;
+  text: string;
+  stated: boolean;
+} {
   const [first = "", ...rest] = conclusion.trim().split("\n");
-  const named = KIND_LINE.exec(first.trim())?.[1]?.toLowerCase() as ResultKind | undefined;
-  if (!named) return { resultKind: "deliverable", text: conclusion.trim() };
-  return { resultKind: named, text: rest.join("\n").trim() };
+  const match = KIND_LINE.exec(first.trim());
+  const named = (match?.[1] ?? match?.[3])?.toLowerCase() as ResultKind | undefined;
+  if (!named) return { resultKind: "deliverable", text: conclusion.trim(), stated: false };
+  const after = match?.[2]?.trim() ?? "";
+  return { resultKind: named, text: [after, ...rest].join("\n").trim(), stated: true };
 }
 
 export type Conclusion =
@@ -105,8 +115,10 @@ export function conclusionOf(answer: string): Conclusion {
   if (!text) return { kind: "missing" };
   const length = lengthOf(text);
   if (length > CONCLUSION_MAX_CHARS) return { kind: "too_long", length };
-  const stated = resultKindOf(text);
-  return stated.text ? { kind: "found", ...stated } : { kind: "missing" };
+  // A conclusion that is only its kind line is that kind, with nothing to
+  // tell: the gate still holds for it.
+  const { resultKind, text: told } = resultKindOf(text);
+  return { kind: "found", text: told, resultKind };
 }
 
 /**
@@ -212,7 +224,7 @@ export const CONCLUSION_INSTRUCTION = [
   "",
   "Your answer here is how your result reaches the guardian: the Concierge tells them from its conclusion, sends the answer itself, or forwards your card. Never send a message into the guardian's Concierge chat yourself, with `system:send_message` or any other tool, and never set up a routine that does.",
   "",
-  "Before your final answer, tell the Concierge a milestone with `progress_report` only at these moments: plan_set once you settle the plan of long work, decision when you choose something the guardian may not expect, blocked when you cannot go on without them, phase_done when a large part is finished. Typically 0 to 3 times a task, never on a timer, and never for the result itself.",
+  "Before your final answer, tell the Concierge a milestone with `progress_report` only at these moments: plan_set once you settle the plan of long work, decision when you choose something the guardian may not expect, blocked when you cannot go on without them, phase_done when a large part is finished. Typically 0 to 3 times a task, never on a timer, and never for the result itself. Never blocked when you ask them with a question card or an approval: the card already reaches them.",
   "",
   `Only when the guardian asks for recurring work for themselves ("every day at 10:00", "each Monday"): set up no routine or schedule yourself, since the Concierge makes it a scheduled task of this chat. Do the work now if they asked for it now, and put one line before the conclusion, starting with "${RECURRING_PREFIX}" and saying when, such as "${RECURRING_PREFIX} every day at 10:00". Keep it out of the conclusion, which the guardian reads. When they asked for no recurring work, write no such line at all, not even one that says none was asked. Checks you defer while you work on the task are yours to keep.`,
 ].join("\n");

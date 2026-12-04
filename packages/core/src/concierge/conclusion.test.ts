@@ -25,6 +25,7 @@ describe("resultKindOf", () => {
       expect(resultKindOf(`${KIND_PREFIX} ${kind}\nResult: done.`)).toEqual({
         resultKind: kind,
         text: "Result: done.",
+        stated: true,
       });
     }
   });
@@ -35,19 +36,53 @@ describe("resultKindOf", () => {
     }
   });
 
-  it("reads a first line that names no kind as a deliverable, and keeps it", () => {
-    expect(resultKindOf("Kind: summary\nA plan.")).toEqual({
-      resultKind: "deliverable",
-      text: "Kind: summary\nA plan.",
-    });
-    expect(resultKindOf("The revision is done.")).toEqual({
-      resultKind: "deliverable",
-      text: "The revision is done.",
-    });
+  it("forgives a list, heading or quote mark before the line", () => {
+    for (const line of [
+      "- Kind: revision",
+      "# Kind: revision",
+      "> Kind: revision",
+      "## **Kind:** revision",
+    ]) {
+      expect(resultKindOf(`${line}\nDay 2 moved.`)).toEqual({
+        resultKind: "revision",
+        text: "Day 2 moved.",
+        stated: true,
+      });
+    }
   });
 
-  it("makes a conclusion that holds only its kind line no conclusion", () => {
-    expect(conclusionOf(answer(`${KIND_PREFIX} outcome`))).toEqual({ kind: "missing" });
+  it("keeps text after the kind's word as the conclusion's first line", () => {
+    for (const line of [
+      "Kind: revision — day 2",
+      "Kind: revision - day 2",
+      "Kind: revision: day 2",
+      "Kind: revision day 2",
+    ]) {
+      expect(resultKindOf(`${line}\nDay 2 moved.`)).toEqual({
+        resultKind: "revision",
+        text: "day 2\nDay 2 moved.",
+        stated: true,
+      });
+    }
+  });
+
+  it("reads a first line that names no kind as a deliverable, and keeps it", () => {
+    for (const text of [
+      "Kind: summary\nA plan.",
+      "The revision is done.",
+      "Outcome of the vote: yes",
+      "Kind: revisions\nA plan.",
+    ]) {
+      expect(resultKindOf(text)).toEqual({ resultKind: "deliverable", text, stated: false });
+    }
+  });
+
+  it("makes a conclusion that holds only its kind line that kind, with nothing to tell", () => {
+    expect(conclusionOf(answer(`${KIND_PREFIX} outcome`))).toEqual({
+      kind: "found",
+      resultKind: "outcome",
+      text: "",
+    });
     expect(conclusionOf(answer(`${KIND_PREFIX} outcome\nPR opened.`))).toEqual({
       kind: "found",
       resultKind: "outcome",

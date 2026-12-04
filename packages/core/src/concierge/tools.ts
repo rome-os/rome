@@ -32,6 +32,7 @@ import {
   conversationTitleLength,
 } from "../core/conversation-title.js";
 import { REPLY_TO_PARAMETER, romeToolRunner, type RomeTool } from "../agent/index.js";
+import { webchatSessionKey } from "../core/agent-session-key.js";
 import type { TaskInputSender, SessionToolContext } from "../core/session-tools.js";
 import { createLogger } from "../logger.js";
 import { getWebchatProjectsRoot, resolveAgentProjectPath } from "../webchat/projects.js";
@@ -122,6 +123,11 @@ export function planLine({ steps }: AgentPlan): string | null {
   const cut = text.length > PLAN_STEP_CHARS ? `${text.slice(0, PLAN_STEP_CHARS - 1)}…` : text;
   return `${next + 1}/${steps.length}: ${cut}`;
 }
+
+/** At most this many tasks in one chat_list read what they delivered. */
+const LIST_DELIVERED_MAX = 20;
+/** How many of a task's latest messages chat_list looks through for its result. */
+const LIST_DELIVERED_ANSWERS = 6;
 
 /** About this many characters of a task's latest conclusion show in chat_list. */
 export const LIST_CONCLUSION_CHARS = 200;
@@ -340,7 +346,7 @@ function progressReportTool(service: ConciergeService, context: SessionToolConte
   return {
     name: "progress_report",
     description:
-      "Tell the Concierge that started this task a milestone, before your final answer: plan_set when you have settled the plan of long work, decision when you chose something the guardian may not expect, blocked when you cannot go on without something from them, phase_done when a large part is finished. Only at those moments, typically 0 to 3 times a task, never on a timer, and never for the result itself, which your final answer carries. The Concierge stays silent unless it is news to the guardian.",
+      "Tell the Concierge that started this task a milestone, before your final answer: plan_set when you have settled the plan of long work, decision when you chose something the guardian may not expect, blocked when you cannot go on without something from them and ask no question card or approval (a card already reaches them), phase_done when a large part is finished. Only at those moments, typically 0 to 3 times a task, never on a timer, and never for the result itself, which your final answer carries. The Concierge stays silent unless it is news to the guardian.",
     inputSchema: {
       type: "object",
       required: ["kind", "text"],
@@ -380,11 +386,13 @@ export async function buildConciergeTools(
 ): Promise<RomeTool[]> {
   if (context.isSubagent) return [];
   if (!isConciergeAgent(context.agentName)) {
-    // A task chat's session reports milestones to its Concierge.
+    // A task chat's own session reports milestones to its Concierge: not a
+    // fork or side chat of it, which is a chat of its own on another key.
     const thread = context.getThreadContext();
     if (thread?.channel !== "webchat" || !thread.threadId) return [];
+    if (context.channelThreadKey !== webchatSessionKey(thread.threadId)) return [];
     const chat = await service.deps.webchatRepo.getSession(thread.threadId).catch(() => null);
-    return chat?.triggerKind === TASK_CHAT_TRIGGER_KIND
+    return chat?.triggerKind === TASK_CHAT_TRIGGER_KIND && !chat.parentSessionId
       ? [progressReportTool(service, context)]
       : [];
   }
@@ -742,6 +750,23 @@ export async function buildConciergeTools(
       ...(isPrivate ? { private: true } : {}),
       level: context.getTurnPushLevel(),
     });
+  };
+
+  // What task chat `taskChatId` delivered last: its newest answer with a
+  // conclusion that tells something. An answer with nothing to report or no
+  // conclusion, such as a reply to a card, leaves the earlier result showing.
+  const lastDelivered = async (taskChatId: string) => {
+    const answers = await latestSaid(
+      messages,
+      taskChatPlace(taskChatId),
+      LIST_DELIVERED_ANSWERS,
+      (message) => message.direction === "fromRome" && hasText(message),
+    );
+    for (const answer of answers.reverse()) {
+      const delivered = deliveredOf(answer.body.text);
+      if (delivered?.conclusion) return delivered;
+    }
+    return null;
   };
 
   // The messages this turn answers (reply-target.ts).
@@ -1227,11 +1252,26 @@ export async function buildConciergeTools(
     // conclusion that is missing or too long states no kind, so it goes.
     const resultKind = conclusion.kind === "found" ? conclusion.resultKind : "unstated";
     const personWrote = await personWroteThisTurn();
+    // The guardian asked for the full text when the task was started or sent
+    // to, which may be turns before this answer arrives.
+    const fullTextAsked = service.wantsFullText(taskChatId);
     // One line per call, so the eval counts forwards by kind and how often
     // a person's message let a non-deliverable through.
     const forwarded = (sent: boolean) =>
-      log.info("concierge.answer_forward", { chatId, taskChatId, resultKind, personWrote, sent });
-    if (conclusion.kind === "found" && conclusion.resultKind !== "deliverable" && !personWrote) {
+      log.info("concierge.answer_forward", {
+        chatId,
+        taskChatId,
+        resultKind,
+        personWrote,
+        fullTextAsked,
+        sent,
+      });
+    if (
+      conclusion.kind === "found" &&
+      conclusion.resultKind !== "deliverable" &&
+      !personWrote &&
+      !fullTextAsked
+    ) {
       forwarded(false);
       throw new Error(
         `Its answer is a ${conclusion.resultKind}, not a deliverable. Nothing was sent: tell it with one say that holds only what changed or was concluded, and what is theirs to decide with the task's recommendation, ending with the task's link. Forward it whole only when the guardian asks for the full text.`,
@@ -1244,6 +1284,7 @@ export async function buildConciergeTools(
       );
     }
     forwarded(true);
+    service.takeFullText(taskChatId);
     const named = await replyTargetOf(replyTo);
     const key = sayKey(`answer:${answer.id}`, named?.id);
     const task = await tasks.repo.findBySession(taskChatId);
@@ -1419,6 +1460,11 @@ export async function buildConciergeTools(
             description:
               "How hard the task thinks. low with fast work, high with strong work. Defaults to high.",
           },
+          fullText: {
+            type: "boolean",
+            description:
+              "True when the guardian's message asks for the full text or the final version of the result. The task's next answer then goes whole with answer_forward, whatever its kind.",
+          },
           project: {
             type: "string",
             description: `The Rome project the task chat works in, as a path relative to the projects root ${getWebchatProjectsRoot()}, such as "website" or "apps/notes": its folder becomes the task's working directory, and its AGENTS.md or CLAUDE.md loads. Pick it by the rules for working folders. Leave it and deviceFolder out to work in "default".`,
@@ -1587,6 +1633,7 @@ export async function buildConciergeTools(
             );
           }
           await nameChat();
+          if (args.fullText === true) service.askFullText(chatId);
           const link = taskLink(title, chatId);
           if (schedule) {
             const view = await service.deps.schedules?.of(chatId);
@@ -1621,6 +1668,11 @@ export async function buildConciergeTools(
             description:
               "The message_id of the guardian message this follow-up passes on, from its <chat_thread> line, in this turn or an earlier one: it shows working while the task works for it, and becomes the task's start message. Required when this turn carries several guardian messages: without it the send links and moves nothing.",
           },
+          fullText: {
+            type: "boolean",
+            description:
+              "True when the guardian's message asks for the full text or the final version of the result. The task's next answer then goes whole with answer_forward, whatever its kind.",
+          },
         },
       },
       handler: (input) =>
@@ -1631,6 +1683,7 @@ export async function buildConciergeTools(
           await requireOwnTaskChat(chatId);
           const task = await tasks.repo.findBySession(chatId);
           const text = requireString(args, "text");
+          if (args.fullText === true) service.askFullText(chatId);
           // The guardian message whose words go on. It shows working while
           // the task works for it, and it becomes the task's start message
           // once the task has taken it, so the result replies to this request
@@ -1892,12 +1945,26 @@ export async function buildConciergeTools(
           const schedules = await Promise.all(
             listed.map((task) => service.deps.schedules?.of(task.row.id) ?? null),
           );
+          // What a task delivered costs a read of its chat: only for tasks
+          // that have not ended or ended recently, the newest first, capped.
+          const recentSince = Date.now() - RECENTLY_ENDED_HOURS * 60 * 60 * 1000;
+          const readable = new Set(
+            listed
+              .filter(
+                (task) =>
+                  task.status?.status !== "ended" ||
+                  (task.row.endedAt ?? task.row.updatedAt).getTime() >= recentSince,
+              )
+              .sort((a, b) => b.row.updatedAt.getTime() - a.row.updatedAt.getTime())
+              .slice(0, LIST_DELIVERED_MAX)
+              .map((task) => task.row.id),
+          );
           const delivered = await Promise.all(
-            listed.map(async (task) => {
-              if (!task.row.sessionId) return null;
-              const final = await finalAnswer(messages, taskChatPlace(task.row.sessionId));
-              return final?.answer ? deliveredOf(final.answer.body.text) : null;
-            }),
+            listed.map(async (task) =>
+              task.row.sessionId && readable.has(task.row.id)
+                ? lastDelivered(task.row.sessionId)
+                : null,
+            ),
           );
           const taskChats = listed
             .map((task, index) => {
