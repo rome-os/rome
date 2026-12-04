@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter, once } from "node:events";
@@ -74,6 +74,7 @@ function mockHelper(
     socketMode?: number;
     autoStatus?: boolean;
     recipient?: { nodeId: string; peerId: string };
+    helloGrant?: { auth?: "session" | "persistent" };
   } = {},
 ) {
   const events = new EventEmitter();
@@ -156,7 +157,7 @@ function mockHelper(
                       ? "0000-0000-0000-0000-0000-0000-0000-0000"
                       : controllerFingerprint(params.controller.publicKey),
                 }
-              : { auth: "session" }),
+              : (options.helloGrant ?? { auth: "session" })),
           });
           break;
         }
@@ -329,6 +330,32 @@ describe("Computer Use Unix socket bridge", () => {
     await expect(helper.start({ controller })).rejects.toMatchObject({ code: "auth_failed" });
     expect(helper.received).toMatchObject([{ method: "hello", params: { controller: recipient } }]);
     expect(signed).toBe(false);
+  });
+
+  it.each([
+    "session",
+    "persistent",
+    undefined,
+  ] as const)("exposes %s authorization from hello", async (auth) => {
+    const helper = mockHelper({ helloGrant: auth === undefined ? {} : { auth } });
+    const bridge = await helper.start();
+    expect(bridge.authorization).toBe(auth);
+  });
+
+  it("exposes a persistent authorization from the controller grant", async () => {
+    const helper = mockHelper();
+    const controller = testController();
+    const next = helper.next("authorize");
+    const started = helper.start({ controller });
+    helper.reply(await next, {
+      auth: "persistent",
+      fingerprint: controllerFingerprint(controller.publicKey),
+      enrolled: false,
+      label: controller.label,
+      scope: controller.scope,
+      locale: "en",
+    });
+    expect((await started).authorization).toBe("persistent");
   });
 
   it("rejects a controller grant whose scope differs from the signed challenge", async () => {
@@ -812,8 +839,12 @@ it.skipIf(!canBuildNative)(
     ).rejects.toMatchObject({ code: "auth_failed" });
     await helperExit;
 
+    rs.stubEnv("HOME", root);
+    cleanups.push(() => rs.unstubAllEnvs());
     const host = new ComputerUseHost({
       deviceId: () => cloud.nodeId,
+      isOptedIn: () => true,
+      setOptedIn: () => {},
       discover: async () => appPath,
       launch: (options) => launch(options.controller, options),
     });

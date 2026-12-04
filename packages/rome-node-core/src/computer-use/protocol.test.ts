@@ -143,7 +143,7 @@ const invalidResults = {
     { ...results.hello, access: { status: "authorized" } },
     { ...results.hello, instance: 123 },
     { ...results.hello, helperProof: "short" },
-    { ...results.hello, auth: "persistent" },
+    { ...results.hello, auth: "always" },
     { ...results.hello, locale: "ja-JP" },
     { ...results.hello, pid: 123, proof: mac },
     { ...results.hello, status: "challenge_required", challenge: mac, fingerprint },

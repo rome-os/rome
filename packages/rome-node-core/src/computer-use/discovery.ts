@@ -2,6 +2,7 @@ import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { isRecord } from "../actions.js";
 import { APP_NAME, stagedHelperPath, verifyHelperBundle } from "./launch.js";
 import { ComputerUseError } from "./protocol.js";
 
@@ -13,6 +14,7 @@ interface DiscoveryOptions {
   strictBundledAppPath?: boolean;
   stagedAppPath?: string | null;
   platformApp?: () => string | undefined;
+  verifyBundle?: typeof verifyHelperBundle;
 }
 
 export { stagedHelperPath };
@@ -72,10 +74,15 @@ export function findInstalledHelper({
   applications = ["/Applications", join(homedir(), "Applications")],
   envPath = process.env.ROME_NODE_COMPUTER_USE_HELPER,
   bundledAppPath,
+  strictBundledAppPath = false,
   stagedAppPath = stagedHelperPath(),
   platformApp = resolvePlatformApp,
-}: Partial<Omit<DiscoveryOptions, "strictBundledAppPath">> = {}): string {
+}: Partial<DiscoveryOptions> = {}): string {
   if (platform !== "darwin") throw new ComputerUseError("computer_use_unsupported_platform");
+  if (strictBundledAppPath) {
+    if (bundledAppPath && hasUsableStagedHelper(bundledAppPath)) return bundledAppPath;
+    throw new ComputerUseError("computer_use_helper_missing");
+  }
 
   function installed(path: string): string | undefined {
     if (!isAbsolute(path) || path.includes("\0")) {
@@ -112,18 +119,32 @@ export function findInstalledHelper({
   throw new ComputerUseError("computer_use_helper_missing");
 }
 
+export function helperDiscoveryInterruption(cause: unknown) {
+  if (cause instanceof ComputerUseError) {
+    if (cause.code === "request_timeout" || cause.code === "request_aborted") return cause.code;
+    cause = cause.cause;
+  }
+  if (!isRecord(cause)) return;
+  if (cause.name === "TimeoutError" || cause.code === "ETIMEDOUT") return "request_timeout";
+  if (cause.name === "AbortError" || cause.code === "ABORT_ERR") return "request_aborted";
+}
+
 export async function discoverHelper(options: Partial<DiscoveryOptions> = {}): Promise<string> {
-  if (!options.strictBundledAppPath) return findInstalledHelper(options);
+  const { bundledAppPath, verifyBundle } = options;
+  if (!options.strictBundledAppPath && !verifyBundle) return findInstalledHelper(options);
   if ((options.platform ?? process.platform) !== "darwin")
     throw new ComputerUseError("computer_use_unsupported_platform");
-  const { bundledAppPath } = options;
-  if (!bundledAppPath || !hasStagedHelperDirectory(bundledAppPath)) {
+  const path = options.strictBundledAppPath ? bundledAppPath : findInstalledHelper(options);
+  if (!path || (options.strictBundledAppPath && !hasStagedHelperDirectory(path))) {
     throw new ComputerUseError("computer_use_helper_missing");
   }
+  const signal = AbortSignal.timeout(5000);
   try {
-    await verifyHelperBundle(bundledAppPath, AbortSignal.timeout(5000));
-    return bundledAppPath;
+    await (verifyBundle ?? verifyHelperBundle)(path, signal);
+    signal.throwIfAborted();
+    return path;
   } catch (cause) {
-    throw new ComputerUseError("computer_use_helper_missing", { cause });
+    const interruption = signal.aborted ? "request_timeout" : helperDiscoveryInterruption(cause);
+    throw new ComputerUseError(interruption ?? "computer_use_helper_missing", { cause });
   }
 }

@@ -7,6 +7,15 @@ export {
 } from "./connect.js";
 export { connectLimitedHost, type LimitedHostOptions } from "./limited-host.js";
 export type { EnsureComputerUseHelper } from "./computer-use/host.js";
+export {
+  isComputerUseOptedIn,
+  migrateComputerUseOptIn,
+  optInStatePath,
+  readComputerUseOptIn,
+  setComputerUseOptIn,
+  type ComputerUseOptInSource,
+  type ComputerUseOptInState,
+} from "./computer-use/opt-in.js";
 export { loginDevice, type DeviceSession } from "./login.js";
 export { type GatewayNotification } from "./protocol.js";
 export { loginDeviceCode, type DeviceAuthorizationPrompt } from "./device-authorization.js";

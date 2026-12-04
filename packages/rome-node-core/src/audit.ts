@@ -528,6 +528,23 @@ COMMIT;`);
 
   // ── Readers ──
 
+  hasComputerUseGrant(): boolean {
+    try {
+      return Boolean(
+        this.db
+          ?.prepare(
+            `SELECT 1 FROM events
+           WHERE kind = 'end' AND outcome = 'ok' AND start_seq IS NOT NULL
+             AND action IN ('computer.windows', 'computer.bind', 'computer.observe', 'computer.act')
+           LIMIT 1`,
+          )
+          .get(),
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private reader(): DatabaseSync {
     if (!this.db)
       throw new Error(

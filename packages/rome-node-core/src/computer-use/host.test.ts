@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
+import * as childProcess from "node:child_process" with { rstest: "importActual" };
+import { existsSync } from "node:fs";
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as settle, setTimeout as delay } from "node:timers/promises";
 import { AuditStore } from "../audit.js";
 import { createExecutor, type HostAudit } from "../executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, type Frame } from "../frame.js";
@@ -22,9 +24,31 @@ import {
   type Results,
 } from "./protocol.js";
 
-const mock = rs.hoisted(() => ({ launch: rs.fn(), discover: rs.fn() }));
+import * as optIn from "./opt-in.js" with { rstest: "importActual" };
+
+const mock = rs.hoisted(() => ({
+  codesign: rs.fn(),
+  launch: rs.fn(),
+  discover: rs.fn(),
+  installed: rs.fn(),
+  path: "",
+}));
+rs.mock("node:child_process", () => ({ ...childProcess, execFile: mock.codesign }));
+rs.mock("./opt-in.js", () => ({
+  ...optIn,
+  migrateComputerUseOptIn: (hasExistingGrant: () => boolean) =>
+    optIn.migrateComputerUseOptIn(hasExistingGrant, { path: mock.path }),
+  readComputerUseOptIn: () => optIn.readComputerUseOptIn({ path: mock.path }),
+  isComputerUseOptedIn: () => optIn.isComputerUseOptedIn({ path: mock.path }),
+  setComputerUseOptIn: (value: boolean, options: { source: optIn.ComputerUseOptInSource }) =>
+    optIn.setComputerUseOptIn(value, { ...options, path: mock.path }),
+}));
 rs.mock("./bridge.js", () => ({ ComputerUseBridge: { launch: mock.launch } }));
-rs.mock("./discovery.js", () => ({ ...discovery, discoverHelper: mock.discover }));
+rs.mock("./discovery.js", () => ({
+  ...discovery,
+  discoverHelper: mock.discover,
+  findInstalledHelper: mock.installed,
+}));
 
 const peer = randomUUID();
 const other = randomUUID();
@@ -53,7 +77,14 @@ const canceled = { stop: "cancel_requested", reason: "session_stopped" } as cons
 const confirmed = { ...canceled, stop: "stop_confirmed" } as const;
 const cleanups: (() => unknown)[] = [];
 
-beforeEach(() => {
+beforeEach(async () => {
+  const root = await mkdtemp(join(tmpdir(), "rome-cu-opt-in-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  mock.path = optIn.optInStatePath(root);
+  mock.installed.mockReset();
+  mock.installed.mockImplementation(
+    ({ bundledAppPath } = {}) => bundledAppPath ?? "/fake/Rome Computer Use.app",
+  );
   mock.discover.mockReset();
   mock.discover.mockResolvedValue("/fake/Rome Computer Use.app");
   mock.launch.mockReset();
@@ -62,10 +93,11 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-function fakeHelper() {
+function fakeHelper(authorization: ComputerUseBridge["authorization"] = "session") {
   type Disconnect = Parameters<ComputerUseBridge["onDisconnect"]>[0];
   let disconnect: Disconnect | undefined;
   const helper = {
+    authorization,
     instanceId: randomUUID(),
     helperPid: process.pid,
     closed: false,
@@ -312,7 +344,7 @@ it("prefers the override, caller, platform package, staged helper, then Applicat
 
 it("passes the host's bundled app to discovery", async () => {
   const bundledAppPath = "/resources/native/Rome Computer Use.app";
-  await executor(noAudit, bundledAppPath).json("system.info");
+  await executor(noAudit, bundledAppPath).json("computer.request_access");
   expect(mock.discover).toHaveBeenCalledWith({ bundledAppPath });
 });
 
@@ -335,21 +367,26 @@ it.each(["probe", "launch"])("repairs a deleted helper once before a %s", async 
   const host = new ComputerUseHost({
     bundledAppPath,
     strictBundledAppPath: true,
+    helperAvailable: () => true,
     discover,
     ensureHelper,
     probePermissions,
   });
   cleanups.push(() => host.disconnect());
-  expect((await host.info(peer)).capability.state).toBe("on");
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  await expect.poll(async () => (await host.info(peer)).capability.state).toBe("on");
   expect(ensureHelper).toHaveBeenCalledTimes(1);
   ensureHelper.mockImplementationOnce(async () => {
-    // The checked helper disappears before discovery opens it.
-    await rm(bundledAppPath, { recursive: true });
+    await rm(bundledAppPath, { recursive: true, force: true });
     return true;
   });
   if (operation === "probe") {
-    const results = await Promise.all([host.info(peer), host.info(other)]);
-    expect(results.map((info) => info.capability.state)).toEqual(["on", "on"]);
+    await rm(bundledAppPath, { recursive: true });
+    mock.installed.mockImplementation(() =>
+      existsSync(bundledAppPath) ? bundledAppPath : undefined,
+    );
+    await Promise.all([host.info(peer), host.info(other)]);
+    await expect.poll(async () => (await host.info(peer)).capability.state).toBe("on");
     expect(probePermissions).toHaveBeenCalledTimes(2);
   } else {
     const request = host.prepare("computer.request_access", peer, {})!;
@@ -363,7 +400,10 @@ it.each(["probe", "launch"])("repairs a deleted helper once before a %s", async 
   expect(discover).toHaveBeenLastCalledWith({ bundledAppPath, strictBundledAppPath: true });
 });
 
-it("forces a repair on the same request when discovery rejects a damaged signed resource", async () => {
+it.each([
+  "probe",
+  "request_access",
+])("repairs a damaged signed resource during %s", async (operation) => {
   const root = await mkdtemp(join(tmpdir(), "rome-cu-signature-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const app = discovery.stagedHelperPath(root);
@@ -372,6 +412,7 @@ it("forces a repair on the same request when discovery rejects a damaged signed 
   await mkdir(join(contents, "_CodeSignature"), { recursive: true });
   await mkdir(join(contents, "MacOS"));
   await writeFile(join(contents, "MacOS", "RomeComputerUse"), "binary");
+  await chmod(join(contents, "MacOS", "RomeComputerUse"), 0o700);
   await writeFile(join(contents, "Info.plist"), "plist");
   await writeFile(resource, "signed");
   const ensureHelper = rs.fn<EnsureComputerUseHelper>(async (options) => {
@@ -379,21 +420,50 @@ it("forces a repair on the same request when discovery rejects a damaged signed 
     return true;
   });
   const probePermissions = rs.fn(async () => true);
-  const host = new ComputerUseHost({
-    ensureHelper,
-    discover: async () => {
-      if ((await readFile(resource, "utf8")) !== "signed")
-        throw new ComputerUseError("computer_use_helper_missing");
-      return app;
+  mock.codesign.mockReset();
+  mock.codesign.mockImplementation(
+    (_command: string, _args: string[], _options: unknown, done: (error: Error | null) => void) => {
+      void readFile(resource, "utf8").then(
+        (value) => done(value === "signed" ? null : new Error("signature mismatch")),
+        done,
+      );
     },
-    probePermissions,
+  );
+  mock.discover.mockImplementation((options) =>
+    discovery.discoverHelper({ ...options, platform: "darwin" }),
+  );
+  let now = 0;
+  const permissionCache = createHelperPermissionCache({ probe: probePermissions, now: () => now });
+  const host = new ComputerUseHost({
+    bundledAppPath: app,
+    strictBundledAppPath: true,
+    ensureHelper,
+    permissionCache,
+    now: () => now,
   });
-  expect((await host.info(peer)).capability.state).toBe("on");
-  ensureHelper.mockClear();
-  await writeFile(resource, "damaged");
-  expect((await host.info(peer)).capability.state).toBe("on");
-  expect(ensureHelper.mock.calls).toEqual([[], [{ force: true }]]);
-  expect(probePermissions).toHaveBeenCalledTimes(2);
+  mock.launch.mockResolvedValue(fakeHelper());
+  cleanups.push(() => host.disconnect());
+  if (operation === "probe") {
+    optIn.setComputerUseOptIn(true, { path: mock.path });
+    await host.info(peer);
+    await expect.poll(() => permissionCache.peek(app)?.result).toBe(true);
+    permissionCache.invalidate(app);
+    await host.info(peer);
+    await expect.poll(() => probePermissions.mock.calls.length).toBe(2);
+    expect(mock.codesign).toHaveBeenCalledTimes(1);
+    now += 30_001;
+    await writeFile(resource, "damaged");
+    await host.info(peer);
+    await expect.poll(() => probePermissions.mock.calls.length).toBe(3);
+    expect(mock.codesign).toHaveBeenCalledTimes(3);
+    expect(ensureHelper.mock.calls).toEqual([[], [], [], [{ force: true }]]);
+    expect(mock.launch).not.toHaveBeenCalled();
+  } else {
+    await writeFile(resource, "damaged");
+    await authorizeHost(host);
+    expect(ensureHelper.mock.calls).toEqual([[], [{ force: true }]]);
+    expect(mock.launch).toHaveBeenCalledWith(expect.objectContaining({ appPath: app }));
+  }
   expect(await readFile(resource, "utf8")).toBe("signed");
 });
 
@@ -404,7 +474,9 @@ it.each([
   const discover = rs.fn().mockRejectedValue(new ComputerUseError(code));
   const ensureHelper = rs.fn(async () => true);
   const host = new ComputerUseHost({ discover, ensureHelper });
-  expect((await host.info(peer)).capability.state).toBe("off");
+  const request = host.prepare("computer.request_access", peer, {})!;
+  expect((await request.run()).response).toMatchObject(error(code));
+  request.release();
   expect(ensureHelper).toHaveBeenCalledTimes(code === "computer_use_helper_missing" ? 2 : 1);
   expect(discover).toHaveBeenCalledTimes(code === "computer_use_helper_missing" ? 2 : 1);
 });
@@ -433,8 +505,10 @@ it("refuses an unready helper even on a live bridge and probes again after recov
   }
   expect((await windows()).ok).toBe(true);
   expect((await host.info(peer)).capability.state).toBe("on");
+  await settle();
   expect(probePermissions).toHaveBeenCalledTimes(1);
   ensureHelper.mockResolvedValue(false);
+  mock.installed.mockReturnValue(undefined);
   ensureHelper.mockClear();
   mock.discover.mockClear();
   const [info, response] = await Promise.all([host.info(peer), windows()]);
@@ -448,7 +522,10 @@ it("refuses an unready helper even on a live bridge and probes again after recov
   );
   expect(mock.launch).toHaveBeenCalledTimes(1);
   ensureHelper.mockResolvedValue(true);
-  expect((await host.info(peer)).capability.state).toBe("on");
+  mock.installed.mockReturnValue("/fake/Rome Computer Use.app");
+  expect(await call("computer.request_access", other)).toMatchObject({ ok: true });
+  await expect.poll(async () => (await host.info(peer)).capability.state).toBe("on");
+  await settle();
   expect(probePermissions).toHaveBeenCalledTimes(2);
   expect((await windows()).ok).toBe(true);
   expect(bridge.windows).toHaveBeenCalledTimes(2);
@@ -460,6 +537,9 @@ it.each([
   "invalid_helper_bundle",
 ] as const)("advertises off for %s and requires consent without launching", async (code) => {
   mock.discover.mockRejectedValue(new ComputerUseError(code));
+  mock.installed.mockImplementation(() => {
+    throw new ComputerUseError(code);
+  });
   const f = executor();
   const info = await f.json("system.info");
   expect(info).toMatchObject({
@@ -507,17 +587,24 @@ it("shares and caches permission probes by helper path until the TTL expires", a
   const probePermissions = rs.fn(async () => true);
   const host = new ComputerUseHost({ probePermissions, now: () => now });
   const info = () => host.info(peer).then(({ capability }) => capability.state);
-  expect(await Promise.all([info(), info()])).toEqual(["on", "on"]);
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  expect(await Promise.all([info(), info()])).toEqual(["needs_permission", "needs_permission"]);
+  await settle();
+  expect(await info()).toBe("on");
   now = 29_999;
   expect(await info()).toBe("on");
   expect(probePermissions).toHaveBeenCalledTimes(1);
   mock.discover.mockResolvedValueOnce("/other/Rome Computer Use.app");
+  mock.installed.mockReturnValue("/other/Rome Computer Use.app");
   probePermissions.mockResolvedValueOnce(false);
   expect(await info()).toBe("needs_permission");
-  now = 30_000;
+  await settle();
+  expect(probePermissions).toHaveBeenCalledTimes(2);
+  now = 59_999;
   probePermissions.mockResolvedValueOnce(false);
   expect(await info()).toBe("needs_permission");
   expect(await info()).toBe("needs_permission");
+  await settle();
   expect(probePermissions).toHaveBeenCalledTimes(3);
   expect(mock.launch).not.toHaveBeenCalled();
 });
@@ -543,12 +630,13 @@ it("shares a permission probe with an external consumer and invalidates it on he
   cleanups.push(() => host.disconnect());
   mock.launch.mockResolvedValue(fakeHelper());
 
-  const info = host.info(peer);
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  expect((await host.info(peer)).capability.state).toBe("needs_permission");
   await started;
   const checking = permissionCache.check(appPath);
   resolveProbe(true);
   await expect(checking).resolves.toBe(true);
-  expect((await info).capability.state).toBe("on");
+  expect((await host.info(peer)).capability.state).toBe("on");
   expect(probe).toHaveBeenCalledExactlyOnceWith(appPath);
 
   await authorizeHost(host);
@@ -560,6 +648,7 @@ it("shares a permission probe with an external consumer and invalidates it on he
   permissionCache.invalidate(appPath);
   probe.mockResolvedValueOnce(undefined);
   expect((await host.info(peer)).capability.state).toBe("on");
+  await settle();
   expect(permissionCache.peek(appPath)?.result).toBeUndefined();
   expect(probe).toHaveBeenCalledTimes(3);
 });
@@ -572,7 +661,10 @@ it("refreshes permissions before a session and across helper restarts", async ()
   cleanups.push(() => host.disconnect());
 
   const info = () => host.info(peer).then(({ capability }) => capability.state);
-  expect(await Promise.all([info(), info()])).toEqual(["on", "on"]);
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  expect(await Promise.all([info(), info()])).toEqual(["needs_permission", "needs_permission"]);
+  await settle();
+  expect(await info()).toBe("on");
   expect(probePermissions).toHaveBeenCalledTimes(1);
   expect(mock.launch).not.toHaveBeenCalled();
 
@@ -581,8 +673,12 @@ it("refreshes permissions before a session and across helper restarts", async ()
   expect((await list.run()).response).toMatchObject({ ok: true });
   list.release();
   probePermissions.mockResolvedValueOnce(false);
+  expect(await info()).toBe("on");
+  await settle();
   expect(await info()).toBe("needs_permission");
   helper.close();
+  expect(await info()).toBe("needs_permission");
+  await settle();
   expect(await info()).toBe("on");
   expect(mock.launch).toHaveBeenCalledTimes(1);
 
@@ -591,8 +687,10 @@ it("refreshes permissions before a session and across helper restarts", async ()
   cancel.release();
   expect(await info()).toBe("off");
   expect(probePermissions).toHaveBeenCalledTimes(3);
+  mock.installed.mockReturnValue(undefined);
   mock.discover.mockRejectedValueOnce(new ComputerUseError("computer_use_helper_missing"));
   expect((await host.info(other)).capability.state).toBe("off");
+  await settle();
   expect(probePermissions).toHaveBeenCalledTimes(3);
 });
 
@@ -615,15 +713,17 @@ it("does not reuse a probe that was in flight when the helper started", async ()
   cleanups.push(() => host.disconnect());
   mock.launch.mockResolvedValue(fakeHelper());
 
-  const info = host.info(peer);
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  expect((await host.info(peer)).capability.state).toBe("needs_permission");
   await started;
   await authorizeHost(host);
   const list = host.prepare("computer.windows", peer, {})!;
   expect((await list.run()).response).toMatchObject({ ok: true });
   list.release();
   finishProbe(false);
-  await info;
+  await settle();
   expect((await host.info(peer)).capability.state).toBe("on");
+  await settle();
   expect(probePermissions).toHaveBeenCalledTimes(2);
 });
 
@@ -645,9 +745,12 @@ it.each([
   };
   expect(await list()).toMatchObject({ ok: true });
   expect((await host.info(peer)).capability.state).toBe("on");
+  await settle();
   helper.windows.mockRejectedValueOnce(new ComputerUseError(code));
   expect(await list()).toMatchObject(error(code));
   probePermissions.mockResolvedValueOnce(false);
+  await host.info(peer);
+  await settle();
   expect((await host.info(peer)).capability.state).toBe("needs_permission");
   expect(probePermissions).toHaveBeenCalledTimes(2);
 });
@@ -749,7 +852,8 @@ it("routes JSON and PNG by peer and writes only metadata to the host audit", asy
           id: "computer_use",
           prefix: "computer",
           title: "Window Control",
-          state: "needs_permission",
+          state: "not_set_up",
+          optedIn: false,
           personal: true,
           controllerAuthVersions: [1],
           actions: expect.arrayContaining(["computer.windows", "computer.observe"]),
@@ -1765,4 +1869,278 @@ it("limits helper launches per peer across pre-challenge failures without holdin
   expect(await runHost(host, request, { controller })).toMatchObject(error("invalid_certificate"));
   expect(await runHost(host, request, { controller })).toMatchObject(error("busy"));
   expect(mock.launch).toHaveBeenCalledTimes(64 + others.length + 1);
+});
+
+it("reports an unstaged bundled helper before opt-in without discovering or probing it", async () => {
+  const ensureHelper = rs.fn(async () => true);
+  const probePermissions = rs.fn(async () => true);
+  mock.installed.mockReturnValue(undefined);
+  const host = new ComputerUseHost({ ensureHelper, helperAvailable: () => true, probePermissions });
+  expect(await host.info(peer)).toMatchObject({
+    capability: { state: "not_set_up", optedIn: false },
+    actions: expect.arrayContaining(["computer.request_access", "computer.windows"]),
+  });
+  await settle();
+  expect(mock.discover).not.toHaveBeenCalled();
+  expect(ensureHelper).not.toHaveBeenCalled();
+  expect(probePermissions).not.toHaveBeenCalled();
+  expect(mock.launch).not.toHaveBeenCalled();
+});
+
+it("returns status while helper discovery is still pending and coalesces refreshes", async () => {
+  let finish!: (path: string) => void;
+  mock.discover.mockReturnValueOnce(
+    new Promise<string>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const probePermissions = rs.fn(async () => true);
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  const host = new ComputerUseHost({ probePermissions });
+  const info = () => host.info(peer);
+  expect((await info()).capability.state).toBe("needs_permission");
+  expect((await info()).capability.state).toBe("needs_permission");
+  expect(mock.discover).toHaveBeenCalledTimes(1);
+  expect(probePermissions).not.toHaveBeenCalled();
+  finish("/fake/Rome Computer Use.app");
+  await settle();
+  expect((await info()).capability.state).toBe("on");
+  expect(probePermissions).toHaveBeenCalledTimes(1);
+});
+
+it("does not schedule a permission probe when opt-out wins during discovery", async () => {
+  let finish!: (path: string) => void;
+  mock.discover.mockReturnValueOnce(
+    new Promise<string>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const probePermissions = rs.fn(async () => true);
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  const host = new ComputerUseHost({ probePermissions });
+  await host.info(peer);
+  expect(mock.discover).toHaveBeenCalledTimes(1);
+  optIn.setComputerUseOptIn(false, { path: mock.path });
+  finish("/fake/Rome Computer Use.app");
+  await settle();
+  expect((await host.info(peer)).capability).toMatchObject({
+    state: "not_set_up",
+    optedIn: false,
+  });
+  expect(probePermissions).not.toHaveBeenCalled();
+});
+
+it("retains the last definite permission state when a background probe times out", async () => {
+  let now = 0;
+  const probePermissions = rs.fn(async () => true);
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  const host = new ComputerUseHost({ probePermissions, now: () => now });
+  cleanups.push(() => host.disconnect());
+  await expect.poll(async () => (await host.info(peer)).capability.state).toBe("on");
+  now += 30_001;
+  probePermissions.mockRejectedValueOnce(new ComputerUseError("request_timeout"));
+  expect((await host.info(peer)).capability.state).toBe("on");
+  await settle();
+  expect(probePermissions).toHaveBeenCalledTimes(2);
+  expect((await host.info(peer)).capability.state).toBe("on");
+  await settle();
+  expect(probePermissions).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  new DOMException("Codesign was aborted", "AbortError"),
+  new DOMException("Codesign timed out", "TimeoutError"),
+  Object.assign(new Error("Codesign timed out"), { code: "ETIMEDOUT" }),
+])("retains granted permissions after interrupted signature verification (%s)", async (failure) => {
+  const root = await mkdtemp(join(tmpdir(), "rome-cu-discovery-timeout-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const app = discovery.stagedHelperPath(root);
+  const binary = join(app, "Contents", "MacOS", "RomeComputerUse");
+  await mkdir(join(app, "Contents", "MacOS"), { recursive: true });
+  await writeFile(binary, "binary", { mode: 0o700 });
+  mock.codesign
+    .mockReset()
+    .mockImplementation(
+      (_command: string, _args: string[], _options: unknown, done: (error: Error) => void) =>
+        done(failure),
+    );
+  mock.discover.mockImplementation((options) =>
+    discovery.discoverHelper({ ...options, platform: "darwin" }),
+  );
+  const ensureHelper = rs.fn(async () => true);
+  const probe = rs.fn(async () => true);
+  let now = 0;
+  const permissionCache = createHelperPermissionCache({ probe, now: () => now });
+  const host = new ComputerUseHost({
+    bundledAppPath: app,
+    strictBundledAppPath: true,
+    ensureHelper,
+    permissionCache,
+    now: () => now,
+  });
+  cleanups.push(() => host.disconnect());
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  await expect(permissionCache.check(app)).resolves.toBe(true);
+  const cached = permissionCache.peek(app);
+  now += 30_001;
+  expect((await host.info(peer)).capability.state).toBe("on");
+  await settle();
+  expect(mock.codesign).toHaveBeenCalledTimes(1);
+  expect(ensureHelper.mock.calls).toEqual([[]]);
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(permissionCache.peek(app)).toBe(cached);
+  expect((await host.info(peer)).capability.state).toBe("on");
+});
+
+it.each([
+  "authorized",
+  "consent_denied",
+  "consent_expired",
+] as const)("records the first remote opt-in only after approval (%s)", async (outcome) => {
+  let resolve!: (bridge: ReturnType<typeof fakeHelper>) => void;
+  let reject!: (reason: Error) => void;
+  mock.launch.mockReturnValueOnce(
+    new Promise((accept, refuse) => {
+      resolve = accept;
+      reject = refuse;
+    }),
+  );
+  const f = executor();
+  expect(optIn.readComputerUseOptIn({ path: mock.path }).version).toBeUndefined();
+  const requested = await f.json("computer.request_access");
+  expect(requested).toMatchObject({ result: { status: "pending_consent" } });
+  expect(mock.discover).toHaveBeenCalledTimes(1);
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+  expect(existsSync(mock.path)).toBe(false);
+  if (outcome === "authorized") resolve(fakeHelper("session"));
+  else reject(new ComputerUseError(outcome));
+  await settle();
+  expect(await f.json("computer.status", { requestId: requested?.result.requestId })).toMatchObject(
+    { result: { status: outcome } },
+  );
+  if (outcome === "authorized") {
+    expect(optIn.readComputerUseOptIn({ path: mock.path })).toMatchObject({
+      version: 1,
+      optedIn: true,
+      source: "request_access",
+    });
+  } else {
+    expect(existsSync(mock.path)).toBe(false);
+  }
+});
+
+it.each([
+  {},
+  { controller: { publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=" } },
+])("rejects remote requests before helper discovery after explicit opt-out (%j)", async (args) => {
+  const disabled = optIn.setComputerUseOptIn(false, { path: mock.path });
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  expect(await runHost(host, "computer.request_access", args)).toMatchObject(
+    error("consent_denied"),
+  );
+  expect(mock.discover).not.toHaveBeenCalled();
+  expect(mock.launch).not.toHaveBeenCalled();
+  expect(optIn.readComputerUseOptIn({ path: mock.path })).toEqual(disabled);
+});
+
+it("keeps a confirmed stopped session off when explicit opt-out rejects restart", async () => {
+  optIn.setComputerUseOptIn(true, { path: mock.path, source: "setup" });
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  const helper = fakeHelper("session");
+  helper.cancel.mockResolvedValueOnce({ stop: "stop_confirmed", reason: "cancelled" });
+  mock.launch.mockResolvedValueOnce(helper);
+  await authorizeHost(host);
+  expect(await runHost(host, "computer.cancel")).toMatchObject({
+    ok: true,
+    result: { stop: "stop_confirmed" },
+  });
+  expect((await host.info(peer)).capability.state).toBe("off");
+  optIn.setComputerUseOptIn(false, { path: mock.path, source: "manual" });
+  expect(await runHost(host, "computer.request_access", {})).toMatchObject(error("consent_denied"));
+  expect((await host.info(peer)).capability.state).toBe("off");
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
+it("denies an existing persistent grant if opt-out wins during the handshake", async () => {
+  let finish!: (helper: ReturnType<typeof fakeHelper>) => void;
+  const helper = fakeHelper("persistent");
+  mock.launch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  const request = await runHost(host, "computer.request_access");
+  expect(request).toMatchObject({ result: { status: "pending_consent" } });
+  if (!request.ok) throw new Error(request.error.code);
+  const { requestId } = request.result as { requestId: string };
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+  const disabled = optIn.setComputerUseOptIn(false, { path: mock.path, source: "manual" });
+  finish(helper);
+  await expect
+    .poll(() => runHost(host, "computer.status", { requestId }))
+    .toMatchObject({ result: { status: "consent_denied" } });
+  expect(helper.close).toHaveBeenCalledTimes(1);
+  expect(helper.accessStatus).not.toHaveBeenCalled();
+  expect(await runHost(host, "computer.windows")).toMatchObject(error("consent_required"));
+  expect(optIn.readComputerUseOptIn({ path: mock.path })).toEqual(disabled);
+});
+
+it("migrates a persistent grant when no opt-in file exists", async () => {
+  mock.launch.mockResolvedValue(fakeHelper("persistent"));
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  expect(existsSync(mock.path)).toBe(false);
+  await authorizeHost(host);
+  expect(optIn.readComputerUseOptIn({ path: mock.path })).toMatchObject({
+    optedIn: true,
+    source: "existing_grant",
+  });
+});
+
+it("skips launch when opt-out wins during remote access discovery", async () => {
+  mock.discover.mockImplementationOnce(async () => {
+    optIn.setComputerUseOptIn(false, { path: mock.path });
+    return "/fake/Rome Computer Use.app";
+  });
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  expect(await runHost(host, "computer.request_access")).toMatchObject(error("consent_denied"));
+  expect(mock.discover).toHaveBeenCalledTimes(1);
+  expect(mock.launch).not.toHaveBeenCalled();
+});
+
+it("migrates only completed successful window-control requests and honors an explicit opt-out", async () => {
+  const audit = await AuditStore.open({
+    path: join(mock.path, "../../audit.db"),
+    entry: "cli",
+    hint: "",
+  });
+  cleanups.push(() => audit.close());
+  const incomplete = await audit.start("computer.observe", {});
+  expect(incomplete).toBeGreaterThan(0);
+  const refused = await audit.start("computer.windows", {});
+  audit.end(refused!, "computer.windows", "error", {});
+  expect(audit.hasComputerUseGrant()).toBe(false);
+  expect(await executor(audit).json("system.info")).toMatchObject({
+    result: { capabilities: [{ state: "not_set_up", optedIn: false }] },
+  });
+
+  audit.end(incomplete!, "computer.observe", "ok", {});
+  await audit.start("system.info", {});
+  expect(audit.hasComputerUseGrant()).toBe(true);
+  expect(await executor(audit).json("system.info")).toMatchObject({
+    result: { capabilities: [{ optedIn: true }] },
+  });
+  expect(optIn.readComputerUseOptIn({ path: mock.path })).toMatchObject({
+    source: "existing_grant",
+  });
+  optIn.setComputerUseOptIn(false, { path: mock.path, source: "manual" });
+  expect(await executor(audit).json("system.info")).toMatchObject({
+    result: { capabilities: [{ state: "not_set_up", optedIn: false }] },
+  });
+  expect(optIn.readComputerUseOptIn({ path: mock.path })).toMatchObject({ source: "manual" });
 });

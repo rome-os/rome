@@ -3,12 +3,21 @@ import { setTimeout as delay } from "node:timers/promises";
 import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
 import { isUuid } from "../frame.js";
 import { ComputerUseBridge } from "./bridge.js";
-import { discoverHelper } from "./discovery.js";
+import { discoverHelper, findInstalledHelper, helperDiscoveryInterruption } from "./discovery.js";
 import {
   createHelperPermissionCache,
+  HELPER_PERMISSION_TTL_MS,
   type HelperPermissionCache,
   probeHelperPermissions,
+  verifyProbeBundle,
 } from "./launch.js";
+import {
+  isComputerUseOptedIn,
+  migrateComputerUseOptIn,
+  readComputerUseOptIn,
+  setComputerUseOptIn,
+  type ComputerUseOptInSource,
+} from "./opt-in.js";
 import {
   type AuthorizationChallenge,
   type ControllerClaim,
@@ -94,6 +103,7 @@ type Bridge = Pick<
   ComputerUseBridge,
   | "verifiedOrigin"
   | "initialAccess"
+  | "authorization"
   | "accessStatus"
   | "openPermissionGuide"
   | "instanceId"
@@ -117,13 +127,18 @@ export interface HelperOptions {
   deviceId?: () => string | undefined;
   computerUseLocale?: () => string | undefined;
   ensureHelper?: EnsureComputerUseHelper;
+  helperAvailable?: () => boolean;
   strictBundledAppPath?: boolean;
   permissionCache?: HelperPermissionCache;
+  isOptedIn?: () => boolean;
+  setOptedIn?: (optedIn: boolean, source: ComputerUseOptInSource) => void;
+  hasExistingGrant?: () => boolean;
 }
 
 interface HostDeps extends HelperOptions {
   bundledAppPath?: string;
   discover: typeof discoverHelper;
+  findInstalled: typeof findInstalledHelper;
   probePermissions: typeof probeHelperPermissions;
   launch: (options: Parameters<typeof ComputerUseBridge.launch>[0]) => Promise<Bridge>;
   consentTtlMs: number;
@@ -211,10 +226,13 @@ export class ComputerUseHost {
   private readonly permissionCache: HelperPermissionCache;
   private discovering?: Promise<string>;
   private ensuring?: Promise<void>;
+  private refreshing?: Promise<void>;
+  private discoveryRetryAt = -Infinity;
 
   constructor(deps: Partial<HostDeps> = {}) {
     this.deps = {
       discover: discoverHelper,
+      findInstalled: findInstalledHelper,
       probePermissions: probeHelperPermissions,
       launch: (options) => ComputerUseBridge.launch(options),
       consentTtlMs: CONSENT_TTL_MS,
@@ -237,6 +255,35 @@ export class ComputerUseHost {
     this.permissionCache =
       deps.permissionCache ??
       createHelperPermissionCache({ probe: this.deps.probePermissions, now: this.deps.now });
+    if (deps.hasExistingGrant) {
+      try {
+        migrateComputerUseOptIn(deps.hasExistingGrant);
+      } catch {
+        // An unwritable preference leaves background probes disabled.
+      }
+    }
+  }
+
+  private isOptedIn() {
+    return (this.deps.isOptedIn ?? isComputerUseOptedIn)();
+  }
+
+  private checkRemoteOptOut() {
+    const state = readComputerUseOptIn();
+    if (state.version === 1 && !state.optedIn) throw new ComputerUseError("consent_denied");
+  }
+
+  private recordOptIn(source: ComputerUseOptInSource) {
+    if (this.deps.setOptedIn) this.deps.setOptedIn(true, source);
+    else setComputerUseOptIn(true, { source });
+  }
+
+  private restoreOptIn() {
+    try {
+      this.recordOptIn("existing_grant");
+    } catch {
+      // An unwritable preference leaves background probes disabled.
+    }
   }
 
   private readonly operations = {
@@ -244,6 +291,7 @@ export class ComputerUseHost {
       usage:
         "{} requests local approval. With {controller: {publicKey, label?, certificateChain?}}, check the v2 nodeId and peerId against the target device and your own peer ID before signing. Sign for remote scope and session_only, then send {challengeId, signature}.",
       run: async (session, input) => {
+        this.checkRemoteOptOut();
         // prepare validates the request before reserving or replacing a session.
         const args = input as AccessRequest;
         if (args.challengeId !== undefined) {
@@ -275,6 +323,7 @@ export class ComputerUseHost {
             throw new ComputerUseError("busy");
           const appPath = await this.findHelper();
           this.check(session);
+          this.checkRemoteOptOut();
           // Concurrent requests share discovery. Only the first continuation launches.
           if (!session.phase && !session.handshake) {
             this.recordLaunch(session.peer);
@@ -419,16 +468,29 @@ export class ComputerUseHost {
 
   async info(peer: string) {
     if (isUuid(peer)) peer = peer.toLowerCase();
-    const appPath = await this.findHelper().catch(() => undefined);
-    const permitted =
-      appPath && !this.sessions.get(peer)?.stop
-        ? await this.permissionCache.check(appPath)
-        : undefined;
     const session = this.sessions.get(peer);
     const stopped = Boolean(session?.stop);
     const live = session?.phase?.status === "authorized" && !session.bridge?.closed;
-    const installed = Boolean(appPath) || (!this.deps.ensureHelper && live);
-    const state = stopped || !installed ? "off" : (permitted ?? live) ? "on" : "needs_permission";
+    const optedIn = this.isOptedIn();
+    const presentPath = this.installedHelperPath();
+    const installed =
+      Boolean(presentPath || this.deps.helperAvailable?.()) || (!this.deps.ensureHelper && live);
+    const permitted = presentPath ? this.permissionCache.peek(presentPath)?.result : undefined;
+    if (
+      optedIn &&
+      !stopped &&
+      !(presentPath && this.permissionCache.peek(presentPath, HELPER_PERMISSION_TTL_MS))
+    ) {
+      this.refreshPermissions();
+    }
+    const state =
+      stopped || !installed
+        ? "off"
+        : !optedIn
+          ? "not_set_up"
+          : (permitted ?? live)
+            ? "on"
+            : "needs_permission";
     const operations = Object.entries<Operation>(this.operations);
     const advertised = installed
       ? operations.filter(
@@ -445,6 +507,7 @@ export class ComputerUseHost {
         prefix: "computer",
         title: "Window Control",
         state,
+        optedIn,
         personal: true,
         controllerAuthVersions: [1],
         actions: Object.keys(this.operations),
@@ -452,6 +515,38 @@ export class ComputerUseHost {
       actions: advertised.map(([action]) => action),
       usage: Object.fromEntries(advertised.map(([action, { usage }]) => [action, usage])),
     };
+  }
+
+  private installedHelperPath(): string | undefined {
+    const { bundledAppPath, strictBundledAppPath, findInstalled } = this.deps;
+    try {
+      return findInstalled({ bundledAppPath, strictBundledAppPath });
+    } catch {
+      return undefined;
+    }
+  }
+
+  private refreshPermissions() {
+    if (this.refreshing || this.deps.now() < this.discoveryRetryAt) return;
+    // A disconnect detaches the refresh before discovery can schedule another probe.
+    const pending = Promise.resolve()
+      .then(async () => {
+        if (this.refreshing !== pending || !this.isOptedIn()) return;
+        const path = await this.findHelper(true);
+        if (this.refreshing !== pending || !this.isOptedIn()) return;
+        const granted = await this.permissionCache.check(path);
+        if (granted === true && this.refreshing === pending && !this.isOptedIn()) {
+          this.restoreOptIn();
+        }
+      })
+      .catch(() => {
+        if (this.refreshing === pending)
+          this.discoveryRetryAt = this.deps.now() + HELPER_PERMISSION_TTL_MS;
+      })
+      .finally(() => {
+        if (this.refreshing === pending) this.refreshing = undefined;
+      });
+    this.refreshing = pending;
   }
 
   prepare(
@@ -496,6 +591,7 @@ export class ComputerUseHost {
         if (body?.byteLength)
           return failure("invalid_request", "Computer Use takes no binary input.");
         if (requesting && !access) return failure("invalid_request");
+        if (requesting) this.checkRemoteOptOut();
         if (gate) return gate;
         if (restarting) {
           // A later cancel wins even if it confirmed the same stop during audit.
@@ -549,6 +645,7 @@ export class ComputerUseHost {
   }
 
   disconnect(): void {
+    this.refreshing = undefined;
     this.permissionCache.invalidate();
     for (const session of this.sessions.values()) this.remove(session);
   }
@@ -575,10 +672,15 @@ export class ComputerUseHost {
     return session;
   }
 
-  private findHelper(): Promise<string> {
-    this.discovering ??= this.resolveHelper().finally(() => {
-      this.discovering = undefined;
-    });
+  private findHelper(forProbe = false): Promise<string> {
+    this.discovering ??= this.resolveHelper(forProbe)
+      .then((path) => {
+        this.discoveryRetryAt = -Infinity;
+        return path;
+      })
+      .finally(() => {
+        this.discovering = undefined;
+      });
     return this.discovering;
   }
 
@@ -588,7 +690,11 @@ export class ComputerUseHost {
     const previous = this.ensuring?.catch(() => {}) ?? Promise.resolve();
     const pending = previous
       .then(() => (force ? ensureHelper({ force: true }) : ensureHelper()))
-      .catch(() => false)
+      .catch((cause) => {
+        const interruption = helperDiscoveryInterruption(cause);
+        if (interruption) throw new ComputerUseError(interruption, { cause });
+        return false;
+      })
       .then((ready) => {
         if (!ready) {
           this.permissionCache.invalidate();
@@ -602,14 +708,25 @@ export class ComputerUseHost {
     return pending;
   }
 
-  private async resolveHelper(): Promise<string> {
+  private async resolveHelper(forProbe: boolean): Promise<string> {
     const { discover, bundledAppPath, strictBundledAppPath, ensureHelper } = this.deps;
-    const options = { bundledAppPath, strictBundledAppPath };
+    const options = {
+      bundledAppPath,
+      strictBundledAppPath,
+      ...(forProbe && discover === discoverHelper && { verifyBundle: verifyProbeBundle }),
+    };
     if (ensureHelper) await this.ensureReady(ensureHelper);
     try {
       return await discover(options);
     } catch (cause) {
-      if (!ensureHelper || errorCode(cause) !== "computer_use_helper_missing") throw cause;
+      const interruption = helperDiscoveryInterruption(cause);
+      if (interruption) throw new ComputerUseError(interruption, { cause });
+      const code = errorCode(cause);
+      if (
+        !ensureHelper ||
+        (code !== "computer_use_helper_missing" && !(forProbe && code === "invalid_helper_bundle"))
+      )
+        throw cause;
       this.permissionCache.invalidate();
       await this.ensureReady(ensureHelper, true);
       return discover(options);
@@ -789,6 +906,12 @@ export class ComputerUseHost {
       });
       let access = bridge.initialAccess;
       if (!access) throw new ComputerUseError("method_unavailable");
+      if (bridge.authorization === "persistent") {
+        if (readComputerUseOptIn().version === undefined) this.restoreOptIn();
+        if (!readComputerUseOptIn().optedIn) throw new ComputerUseError("consent_denied");
+      } else {
+        this.recordOptIn("request_access");
+      }
       while (this.current(session)) {
         this.updateAccess(session, access);
         if (!this.current(session)) return;

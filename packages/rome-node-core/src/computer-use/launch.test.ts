@@ -1,13 +1,25 @@
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import * as childProcess from "node:child_process" with { rstest: "importActual" };
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
-import { createHelperPermissionCache, launchPermissionSetup, stagedHelperPath } from "../host.js";
+import {
+  createHelperPermissionCache,
+  launchPermissionSetup,
+  probeHelperPermissions,
+  setComputerUseOptIn,
+  stagedHelperPath,
+} from "../host.js";
+import { createProbeBundleVerifier, verifyProbeBundle } from "./launch.js";
+
+const execFile = rs.hoisted(() => rs.fn());
+rs.mock("node:child_process", () => ({ ...childProcess, execFile }));
 
 let root: string;
 let appPath: string;
 
 beforeEach(async () => {
+  execFile.mockReset().mockImplementation(childProcess.execFile);
   root = await realpath(await mkdtemp(join(tmpdir(), "rome-setup-test-")));
   appPath = join(root, "Rome Computer Use.app");
   await mkdir(join(appPath, "Contents/MacOS"), { recursive: true });
@@ -208,4 +220,181 @@ it.each([
   unsubscribe();
   cache.invalidate();
   expect(listener).toHaveBeenCalledTimes(3);
+});
+
+it("retains a definite grant through inconclusive probes and applies the TTL to failures", async () => {
+  let now = 0;
+  const probe = rs
+    .fn<() => Promise<boolean | undefined>>()
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(new Error("probe timed out"))
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(false);
+  const cache = createHelperPermissionCache({ probe, now: () => now });
+  await expect(cache.check(appPath)).resolves.toBe(true);
+  for (const checkedAt of [30_000, 60_000]) {
+    now = checkedAt;
+    await expect(cache.check(appPath)).resolves.toBe(true);
+    expect(cache.peek(appPath)).toEqual({ result: true, checkedAt });
+    await expect(cache.check(appPath)).resolves.toBe(true);
+  }
+  expect(probe).toHaveBeenCalledTimes(3);
+  now = 90_000;
+  await expect(cache.check(appPath)).resolves.toBe(false);
+  expect(cache.peek(appPath)?.result).toBe(false);
+});
+
+it("skips verification and LaunchServices when a permission probe is called before opt-in", async () => {
+  rs.stubEnv("HOME", root);
+  try {
+    const missing = join(root, "missing.app");
+    await expect(probeHelperPermissions(missing)).resolves.toBeUndefined();
+    setComputerUseOptIn(true, { home: root });
+    await expect(probeHelperPermissions(missing)).rejects.toMatchObject({
+      code: "invalid_helper_bundle",
+    });
+  } finally {
+    rs.unstubAllEnvs();
+  }
+});
+
+it("shares successful probe signature checks by canonical path within the TTL", async () => {
+  let now = 0;
+  const verify = rs.fn(async () => {});
+  const { verifyPath: verifyProbe } = createProbeBundleVerifier({
+    verify,
+    now: () => now,
+    ttlMs: 100,
+  });
+  const alias = join(root, "alias.app");
+  const options = AbortSignal.timeout(5000);
+  await symlink(appPath, alias);
+  await expect(verifyProbe(alias, options)).resolves.toMatchObject({ app: appPath });
+  await expect(verifyProbe(appPath, options)).resolves.toMatchObject({ app: appPath });
+  expect(verify).toHaveBeenCalledExactlyOnceWith(appPath, options);
+
+  now = 100;
+  await verifyProbe(alias, options);
+  expect(verify).toHaveBeenCalledTimes(2);
+});
+
+it("invalidates the probe signature cache for nested changes and never caches a failure", async () => {
+  const verify = rs.fn(async () => {});
+  const { verifyPath: verifyProbe } = createProbeBundleVerifier({ verify });
+  const signal = AbortSignal.timeout(5000);
+  const directory = join(appPath, "Contents", "Resources");
+  await mkdir(directory);
+  const resource = join(directory, "asset");
+  await writeFile(resource, "first");
+  await verifyProbe(appPath, signal);
+  await writeFile(resource, "other");
+  verify.mockRejectedValueOnce(new Error("signature mismatch"));
+  await expect(verifyProbe(appPath, signal)).rejects.toMatchObject({
+    code: "invalid_helper_bundle",
+  });
+  await verifyProbe(appPath, signal);
+  await verifyProbe(appPath, signal);
+  expect(verify).toHaveBeenCalledTimes(3);
+
+  const link = join(directory, "link");
+  await symlink("asset", link);
+  await verifyProbe(appPath, signal);
+  await rm(link);
+  await symlink("../Info.plist", link);
+  await verifyProbe(appPath, signal);
+  await rm(resource);
+  await verifyProbe(appPath, signal);
+  expect(verify).toHaveBeenCalledTimes(6);
+});
+
+it.each([
+  ["internal", "MacOS/RomeComputerUse", 1],
+  ["external", "../../asset", 2],
+  ["broken", "missing", 2],
+] as const)("verifies an %s symlink on the expected number of calls", async (_kind, target, calls) => {
+  await writeFile(join(root, "asset"), "external resource");
+  await symlink(target, join(appPath, "Contents", "link"));
+  const verify = rs.fn(async () => {});
+  const { verifyPath } = createProbeBundleVerifier({ verify });
+  const signal = AbortSignal.timeout(5000);
+  await verifyPath(appPath, signal);
+  await verifyPath(appPath, signal);
+  expect(verify).toHaveBeenCalledTimes(calls);
+});
+
+it("does not cache a signature for a group-writable bundle root", async () => {
+  await chmod(appPath, 0o775);
+  const verify = rs.fn(async () => {});
+  const { verifyPath } = createProbeBundleVerifier({ verify });
+  const signal = AbortSignal.timeout(5000);
+  await verifyPath(appPath, signal);
+  await verifyPath(appPath, signal);
+  expect(verify).toHaveBeenCalledTimes(2);
+});
+
+it("discards permissions and rechecks the signature after a bundle change during the probe", async () => {
+  rs.stubEnv("HOME", root);
+  setComputerUseOptIn(true, { home: root });
+  const resource = join(appPath, "Contents", "resource");
+  await writeFile(resource, "signed resource");
+  let signatureChecks = 0;
+  let changeBundle = true;
+  execFile.mockImplementation(
+    (command: string, args: string[], _options: unknown, done: (error: Error | null) => void) => {
+      void (async () => {
+        if (command === "/usr/bin/codesign") signatureChecks++;
+        else if (command === "/usr/bin/open") {
+          if (changeBundle) {
+            await writeFile(resource, "different resource");
+            await verifyProbeBundle(appPath, AbortSignal.timeout(5000));
+          }
+          await writeFile(
+            optionValue(args, "--stdout"),
+            '{"accessibility":true,"screenRecording":true}',
+          );
+        } else throw new Error(`Unexpected command: ${command}`);
+      })().then(() => done(null), done);
+    },
+  );
+  try {
+    await expect(probeHelperPermissions(appPath)).resolves.toBeUndefined();
+    expect(signatureChecks).toBe(2);
+    changeBundle = false;
+    await expect(probeHelperPermissions(appPath)).resolves.toBe(true);
+    expect(signatureChecks).toBe(3);
+  } finally {
+    rs.unstubAllEnvs();
+  }
+});
+
+it("discards permissions and invalidates the signature if the probe path changes targets", async () => {
+  rs.stubEnv("HOME", root);
+  try {
+    setComputerUseOptIn(true, { home: root });
+    const link = join(root, "helper-link.app");
+    const replacement = join(root, "replacement", "Rome Computer Use.app");
+    await mkdir(join(replacement, "Contents/MacOS"), { recursive: true });
+    await writeFile(join(replacement, "Contents/MacOS/RomeComputerUse"), "", { mode: 0o700 });
+    await symlink(appPath, link);
+    execFile.mockImplementation(
+      (command: string, args: string[], _options: unknown, done: (error: Error | null) => void) => {
+        if (command === "/usr/bin/codesign") return done(null);
+        void (async () => {
+          expect(command).toBe("/usr/bin/open");
+          await unlink(link);
+          await symlink(replacement, link);
+          await writeFile(
+            optionValue(args, "--stdout"),
+            '{"accessibility":true,"screenRecording":true}',
+          );
+        })().then(() => done(null), done);
+      },
+    );
+    await expect(probeHelperPermissions(link)).resolves.toBeUndefined();
+    await expect(verifyProbeBundle(appPath, AbortSignal.timeout(5000))).resolves.toBe(appPath);
+    const commands = execFile.mock.calls.map(([command]) => command);
+    expect(commands).toEqual(["/usr/bin/codesign", "/usr/bin/open", "/usr/bin/codesign"]);
+  } finally {
+    rs.unstubAllEnvs();
+  }
 });

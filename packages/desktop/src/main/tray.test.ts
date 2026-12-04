@@ -32,6 +32,8 @@ import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual"
 
 rs.mock("@rome-os/node-core/host", () => ({
   ...hostApi,
+  isComputerUseOptedIn: () => true,
+  setComputerUseOptIn: rs.fn(),
   launchPermissionSetup: rs.fn(),
   probeHelperPermissions: rs.fn(),
 }));
@@ -232,9 +234,13 @@ describe("setupTray", () => {
       },
       openAuditLog,
       computerUseSettings: {
+        optedIn: true,
+        setOptedIn: rs.fn(),
+        refreshForLifecycle: rs.fn(),
         status: () => ({
           enabled,
           helperPresent,
+          optedIn: true,
           permissionsGranted,
           state: !enabled
             ? "off"
@@ -377,6 +383,7 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
     getStatus: () => status({ phase: "ready" }),
   }) as unknown as Runtime;
   let locale: DesktopLocale = "en";
+  let optedIn = true;
   let notify = () => {};
   setupTray({
     getMainWindow: () => null,
@@ -393,11 +400,17 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       },
     },
     computerUseSettings: {
+      get optedIn() {
+        return optedIn;
+      },
+      setOptedIn: rs.fn(),
+      refreshForLifecycle: rs.fn(),
       status: () => ({
         enabled: true,
         helperPresent: true,
+        optedIn,
         permissionsGranted: false,
-        state: "needs_permission",
+        state: optedIn ? "needs_permission" : "not_set_up",
       }),
       setup: rs.fn(),
       open: rs.fn(),
@@ -409,19 +422,54 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
   });
 
   const labels = [
-    ["en", "Show Rome", "Status: Ready", "Computer Use (Needs Permission)", "Computer Use Log…"],
-    ["zh-Hans", "显示 Rome", "状态：就绪", "Computer Use（未授权）", "Computer Use 日志…"],
-    ["zh-Hant", "顯示 Rome", "狀態：就緒", "Computer Use（未授權）", "Computer Use 記錄…"],
-    ["ja", "Rome を表示", "状態：準備完了", "Computer Use（権限が必要）", "Computer Use ログ…"],
+    [
+      "en",
+      "Show Rome",
+      "Status: Ready",
+      "Computer Use (Needs Permission)",
+      "Computer Use (Not Set Up)",
+      "Computer Use Log…",
+    ],
+    [
+      "zh-Hans",
+      "显示 Rome",
+      "状态：就绪",
+      "Computer Use（未授权）",
+      "Computer Use（未设置）",
+      "Computer Use 日志…",
+    ],
+    [
+      "zh-Hant",
+      "顯示 Rome",
+      "狀態：就緒",
+      "Computer Use（未授權）",
+      "Computer Use（未設定）",
+      "Computer Use 記錄…",
+    ],
+    [
+      "ja",
+      "Rome を表示",
+      "状態：準備完了",
+      "Computer Use（権限が必要）",
+      "Computer Use（未設定）",
+      "Computer Use ログ…",
+    ],
   ] as const;
-  for (const [tag, show, ready, permission, audit] of labels) {
+  for (const [tag, show, ready, permission, notSetUp, audit] of labels) {
     locale = tag;
-    if (tag !== "en") notify();
+    optedIn = true;
+    notify();
     const template = menus.at(-1)!;
     expect(template.map(({ label }) => label)).toEqual(
       expect.arrayContaining([show, ready, permission]),
     );
     expect(template.find(({ label }) => label === permission)?.submenu).toEqual(
+      expect.arrayContaining([expect.objectContaining({ label: audit })]),
+    );
+    optedIn = false;
+    notify();
+    const initial = menus.at(-1)!.find(({ label }) => label === notSetUp);
+    expect(initial?.submenu).toEqual(
       expect.arrayContaining([expect.objectContaining({ label: audit })]),
     );
   }

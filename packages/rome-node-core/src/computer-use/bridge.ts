@@ -94,6 +94,7 @@ function closesConnection(error: ComputerUseError): boolean {
 export class ComputerUseBridge {
   #instanceId = "";
   #initialAccess?: HelperAccess;
+  #authorization?: "session" | "persistent";
   #verifiedOrigin?: VerifiedOrigin;
   #helperPid = 0;
   #failure?: ComputerUseError;
@@ -239,6 +240,7 @@ export class ComputerUseBridge {
           { timeoutMs: consentTimeout },
           (grant) => {
             bridge.#initialAccess = grant.access;
+            bridge.#authorization = grant.auth;
             bridge.#verifiedOrigin = grant.verifiedOrigin;
             if (
               grant.verifiedOrigin !== result.verifiedOrigin ||
@@ -256,6 +258,7 @@ export class ComputerUseBridge {
         throw new ComputerUseError("auth_failed");
       } else {
         bridge.#initialAccess = result.access;
+        bridge.#authorization = result.auth;
       }
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");
@@ -278,6 +281,10 @@ export class ComputerUseBridge {
 
   get initialAccess(): HelperAccess | undefined {
     return this.#initialAccess;
+  }
+
+  get authorization(): "session" | "persistent" | undefined {
+    return this.#authorization;
   }
 
   get instanceId(): string {

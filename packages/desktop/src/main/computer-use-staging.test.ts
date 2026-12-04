@@ -23,7 +23,13 @@ import {
 } from "./computer-use-staging";
 
 rs.mock("electron", () => ({ shell: { openExternal: rs.fn(), showItemInFolder: rs.fn() } }));
-rs.mock("@rome-os/node-core/host", () => ({ ...hostApi, launchPermissionSetup: rs.fn() }));
+rs.mock("@rome-os/node-core/host", () => ({
+  ...hostApi,
+  isComputerUseOptedIn: () => hostApi.isComputerUseOptedIn({ home }),
+  setComputerUseOptIn: (value: boolean, options: { source?: hostApi.ComputerUseOptInSource }) =>
+    hostApi.setComputerUseOptIn(value, { ...options, home }),
+  launchPermissionSetup: rs.fn(),
+}));
 
 const lsregister =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -374,6 +380,7 @@ it("reports the bundled helper as present while Computer Use is off and stages l
   expect(settings.status()).toEqual({
     enabled: false,
     helperPresent: true,
+    optedIn: false,
     permissionsGranted: false,
     state: "off",
   });
@@ -386,6 +393,7 @@ it("reports the bundled helper as present while Computer Use is off and stages l
   expect(settings.status()).toEqual({
     enabled: false,
     helperPresent: true,
+    optedIn: true,
     permissionsGranted: false,
     state: "off",
   });
