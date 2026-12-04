@@ -19,7 +19,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -169,27 +169,22 @@ export function TeamSection() {
     );
   }
 
-  const { cloudEmailAccess: emails, joined, invites } = team.data;
+  const { cloudEmailAccess: emails, joined, invites, guardian, avatars = {} } = team.data;
   const joinedSet = new Set(joined);
   const discordNames = discord.data?.members ?? {};
   const me = identity.data;
   const myEmail = me?.kind === "visitor" ? me.email.toLowerCase() : null;
-  const guardian = discord.data?.on ? discord.data.guardian : null;
+  const guardianName = guardian?.name ?? guardian?.email ?? t("team.discord.guardian");
   const guardianRow = guardian && (
     <TeamRow
-      mark={
-        <Avatar>
-          <AvatarFallback className="bg-primary/15 text-primary">
-            {(guardian.name ?? t("team.discord.guardian"))[0]?.toUpperCase()}
-          </AvatarFallback>
-        </Avatar>
-      }
-      name={guardian.name ?? t("team.discord.guardian")}
+      mark={<PersonAvatar name={guardianName} src={guardian.avatarUrl} />}
+      name={guardianName}
+      detail={guardian.name ? (guardian.email ?? undefined) : undefined}
       below={
         <DiscordPanel
           discord={discord.data}
           mine={me?.kind === "guardian"}
-          account={guardian.discord ?? undefined}
+          account={discord.data?.guardian ?? undefined}
         />
       }
       end={
@@ -217,13 +212,7 @@ export function TeamSection() {
               return (
                 <TeamRow
                   key={email}
-                  mark={
-                    <Avatar>
-                      <AvatarFallback className="bg-primary/15 text-primary">
-                        {email[0]?.toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                  }
+                  mark={<PersonAvatar name={email} src={avatars[email]} />}
                   name={email}
                   detail={signedIn ? undefined : t("team.members.notSignedInHint")}
                   below={
@@ -365,6 +354,18 @@ export function TeamSection() {
         onConfirm={() => removing && removeMember(removing)}
       />
     </div>
+  );
+}
+
+/** A person's Rome Cloud picture, or the first letter of their name without one. */
+function PersonAvatar({ name, src }: { name: string; src?: string | null }) {
+  return (
+    <Avatar>
+      {src ? <AvatarImage src={src} alt="" /> : null}
+      <AvatarFallback className="bg-primary/15 text-primary">
+        {name[0]?.toUpperCase()}
+      </AvatarFallback>
+    </Avatar>
   );
 }
 
