@@ -280,7 +280,11 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   if (driven.timedOut) notes.push("timed out before the chat was quiet");
   await sleep(1500);
 
-  const messages = await api.messages(chat.id);
+  // The main chat holds every earlier conversation: only this prompt's part counts.
+  const sinceMs = Date.parse(sinceIso);
+  const messages = (await api.messages(chat.id)).filter(
+    (m) => prompt.chat !== "main" || atMs(m.createdAt) >= sinceMs,
+  );
   const { lines } = transcriptOf(messages);
   // Everything the owner read over the whole chat, every step's answers included.
   // A card that asks counts by what it shows: its questions and options, or what an approval asks.
@@ -330,7 +334,10 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     turnEndMs = last?.durationMs ?? null;
     // 👀 working, a reaction or a message: what tells the owner the Concierge is on it.
     firstSignMs = last?.ackMs ?? null;
-    for (const task of driven.tasks) {
+    // In the main chat, only the tasks this prompt's messages link.
+    const linked = (chatId: string) =>
+      prompt.chat !== "main" || messages.some((m) => JSON.stringify(m).includes(chatId));
+    for (const task of driven.tasks.filter((t) => linked(t.chat?.id ?? t.id))) {
       const found = await taskOf(api, task).catch((error: unknown) => {
         notes.push(`task ${task.title}: ${error instanceof Error ? error.message : String(error)}`);
         return null;
