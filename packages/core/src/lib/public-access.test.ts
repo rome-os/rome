@@ -42,7 +42,9 @@ describe("generateCaddyfile", () => {
     expect(assetsBlock).toContain('header Cache-Control "public, max-age=31536000, immutable"');
     expect(assetsBlock).toContain("file_server");
     expect(assetsBlock).not.toContain("try_files");
-    expect(out).toContain("@missingSpaAssets path /static/* /assets/* /service-icons/* /icon.svg /favicon.ico");
+    expect(out).toContain(
+      "@missingSpaAssets path /static/* /assets/* /service-icons/* /icon.svg /favicon.ico",
+    );
     expect(out).toContain("handle @missingSpaAssets {\n\t\trespond 404");
 
     // Unknown client routes still fall back to index.html, but the shell is
