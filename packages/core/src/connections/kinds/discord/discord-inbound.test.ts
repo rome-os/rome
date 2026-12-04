@@ -12,6 +12,7 @@ import { DiscordAdapter } from "./discord.js";
 // for one message that already passed them.
 
 const BOT = { id: "bot-1", displayName: "Rome" };
+const BOT_ROLE = "role-rome";
 
 function adapterCapturing(): { adapter: DiscordAdapter; captured: ChannelMessage[] } {
   const adapter = new DiscordAdapter({ botToken: "test-token" });
@@ -55,7 +56,7 @@ describe("DiscordAdapter inbound messages", () => {
       },
       author: { id: "user-1", username: "alice", displayName: "Alice" },
       member: { displayName: "Alice Smith" },
-      guild: { members: { me: { displayName: "Rome" } } },
+      guild: { members: { me: { displayName: "Rome" } }, roles: { botRoleFor: () => null } },
       mentions: { users: new Map([[BOT.id, { displayName: "Rome" }]]) },
       channel: {
         type: ChannelType.PublicThread,
@@ -147,7 +148,7 @@ describe("DiscordAdapter inbound messages", () => {
       reference: null,
       author: { id: "user-1", username: "alice", displayName: "Alice" },
       member: { displayName: "Alice Smith" },
-      guild: { members: { me: { displayName: "Rome" } } },
+      guild: { members: { me: { displayName: "Rome" } }, roles: { botRoleFor: () => null } },
       channel: { type: ChannelType.GuildText, name: "general", isThread: () => false },
       mentions: { users: new Map() },
       attachments: new Map(),
@@ -278,7 +279,11 @@ function guildMessage(
       bot: more.bot,
     },
     member: { displayName: "Alice Smith" },
-    guild: { members: { me: { displayName: "Rome" } } },
+    guild: {
+      members: { me: { displayName: "Rome" } },
+      // The role Discord made for the bot in this server.
+      roles: { botRoleFor: (id: string) => (id === BOT.id ? { id: BOT_ROLE } : null) },
+    },
     channel: { type: ChannelType.GuildText, name: "general", isThread: () => false },
     mentions: {
       users: new Map(
@@ -398,5 +403,20 @@ describe("DiscordAdapter gateway filters", () => {
     ]);
     // The text is what a person sees, Rome's own mention included.
     expect(captured.find((m) => m.messageId === "m3")?.text).toBe("@grace @Rome what is left?");
+  });
+
+  it("reads a mention of the bot's own role as a mention of the bot, and no other role", async () => {
+    const { say, captured } = await startedAdapter({
+      connectionId: "conn-1",
+      chatSettings: chatSettingsOf(true),
+    });
+
+    await say(guildMessage("r1", `<@&${BOT_ROLE}> are you there?`));
+    await say(guildMessage("r2", "<@&role-ops> are you there?"));
+
+    expect(captured.map((m) => [m.messageId, m.addressing, m.text])).toStrictEqual([
+      ["r1", "mention", "@Rome are you there?"],
+      ["r2", "ambient", "<@&role-ops> are you there?"],
+    ]);
   });
 });
