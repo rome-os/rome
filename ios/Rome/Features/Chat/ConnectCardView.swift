@@ -128,6 +128,8 @@ struct ConnectorMark: View {
             switch mark {
             case .brand(_, let badge, let tint):
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color(badge))
+                    // A white badge keeps an edge on a white card, as a glyph's tile does.
+                    .overlay { if badge == "white" { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.hair, lineWidth: 1) } }
                 glyph(tint.map(color))
             case .glyph(_, let multicolor):
                 tile

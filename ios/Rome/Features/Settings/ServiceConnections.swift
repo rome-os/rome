@@ -237,105 +237,69 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Connections' accounts and services, as the web lists them: a search over
-/// both lists, the connected services, then the rest to add.
+/// Connections' second group: every account and service of the Rome, the
+/// connected ones first (those that need the guardian at the top), then the
+/// rest by name.
 struct ServiceAccountsSection: View {
     let store: ServiceConnectionsStore
     let onService: (String) -> Void
-    @State private var query = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            if store.services == nil {
-                SettingsGroup(header: "Accounts and services") {
-                    if store.failed {
-                        Button { Task { await store.load() } } label: {
-                            PlainRow(title: "Could not load services") {
-                                Text("Try again").romeFont(17).foregroundStyle(Palette.primaryText)
-                            }
-                        }
-                        .buttonStyle(RowPressStyle())
-                    } else {
-                        Spinner(size: 16, color: Palette.sub)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            .accessibilityLabel("Loading")
-                    }
-                }
-            } else {
-                let connected = matching(store.connected)
-                let available = matching(store.available)
-                SearchField(query: $query)
-                if connected.isEmpty && available.isEmpty {
-                    Text("No services match.")
-                        .romeFont(15)
-                        .foregroundStyle(Palette.sub)
-                        .frame(maxWidth: .infinity)
-                }
-                group("Connected", connected)
-                group("Add a service", available)
-            }
-        }
-        .task { await store.load() }
-    }
-
-    @ViewBuilder
-    private func group(_ header: LocalizedStringKey, _ entries: [ServiceEntry]) -> some View {
-        if !entries.isEmpty {
-            SettingsGroup(header: header) {
+        SettingsGroup(header: "Accounts and services") {
+            if let entries = store.services.map({ _ in store.connected + store.available }) {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     Button { onService(entry.key) } label: { ServiceRow(entry: entry, last: index == entries.count - 1) }
                         .buttonStyle(RowPressStyle())
                 }
-            }
-        }
-    }
-
-    private func matching(_ entries: [ServiceEntry]) -> [ServiceEntry] {
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return entries }
-        return entries.filter { $0.name.localizedCaseInsensitiveContains(needle) || $0.service.localizedCaseInsensitiveContains(needle) }
-    }
-}
-
-/// The services' search field.
-private struct SearchField: View {
-    @Binding var query: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").romeFont(15).foregroundStyle(Palette.sub)
-            TextField("Search services", text: $query)
-                .romeFont(17)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").romeFont(15).foregroundStyle(Palette.sub)
+            } else if store.failed {
+                Button { Task { await store.load() } } label: {
+                    PlainRow(title: "Could not load services") {
+                        Text("Try again").romeFont(17).foregroundStyle(Palette.primaryText)
+                    }
                 }
-                .accessibilityLabel("Clear")
+                .buttonStyle(RowPressStyle())
+            } else {
+                Spinner(size: 16, color: Palette.sub)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .accessibilityLabel("Loading")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 40)
-        .background(Palette.secondaryCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .task { await store.load() }
     }
 }
 
-/// One service's row: its mark and name, then a dot for its state. The
-/// account and what to do show on its page.
-struct ServiceRow: View {
-    let entry: ServiceEntry
+/// A connection's state, as the small dot at the end of its row. No dot:
+/// not connected.
+enum ConnectionDot {
+    case on, attention, off
+
+    var color: Color {
+        switch self {
+        case .on: return Palette.success
+        case .attention: return Palette.warning
+        case .off: return Palette.sub.opacity(0.45)
+        }
+    }
+}
+
+/// One row of Connections, the same for a device's and a service's: its
+/// 30 pt mark, its name, its state's dot, and a chevron.
+struct ConnectionListRow<Mark: View>: View {
+    let title: Text
+    var dot: ConnectionDot?
+    /// What the dot says, for VoiceOver.
+    var state: String?
     var last = false
+    @ViewBuilder let mark: () -> Mark
 
     var body: some View {
         HStack(spacing: 12) {
-            ConnectorMark(icon: entry.icon, label: entry.name, size: 30)
-            HStack(spacing: 8) {
-                Text(verbatim: entry.name).romeFont(17).foregroundStyle(Palette.fg).lineLimit(1)
+            mark().frame(width: 30, height: 30)
+            HStack(spacing: 10) {
+                title.romeFont(17).foregroundStyle(Palette.fg).lineLimit(1)
                 Spacer(minLength: 8)
                 if let dot {
-                    Circle().fill(dot).frame(width: 8, height: 8)
+                    Circle().fill(dot.color).frame(width: 8, height: 8)
                 }
                 Image(systemName: "chevron.right")
                     .romeFont(13, .semibold)
@@ -346,29 +310,40 @@ struct ServiceRow: View {
                 if !last { Rectangle().fill(Palette.hair).frame(height: 0.5) }
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 16)
+        .padding(.horizontal, 14)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: entry.name))
+        .accessibilityLabel(title)
         .accessibilityValue(Text(verbatim: state ?? ""))
         .accessibilityAddTraits(.isButton)
     }
+}
 
-    private var dot: Color? {
+/// One service's row: its mark, its name and its state's dot. The account
+/// and what to do show on its page.
+struct ServiceRow: View {
+    let entry: ServiceEntry
+    var last = false
+
+    var body: some View {
+        ConnectionListRow(title: Text(verbatim: entry.name), dot: dot, state: state, last: last) {
+            ConnectorMark(icon: entry.icon, label: entry.name, size: 30)
+        }
+    }
+
+    private var dot: ConnectionDot? {
         switch entry.state {
-        case .working: return Palette.success
-        case .broken: return Palette.warning
+        case .working: return .on
+        case .broken: return .attention
         case .notConnected: return nil
         }
     }
 
-    /// What the dot says, for VoiceOver.
-    private var state: String? {
+    private var state: String {
         switch entry.state {
         case .working: return String(localized: "Connected")
         case .broken: return String(localized: "Needs reconnecting")
-        case .notConnected: return nil
+        case .notConnected: return String(localized: "Not connected")
         }
     }
 }

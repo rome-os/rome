@@ -16,32 +16,21 @@ struct ConnectionsRow: View {
     }
 }
 
-/// A row that opens a page: its state as plain text, then a chevron.
-struct SettingsValueRow: View {
-    let systemImage: String
-    let title: LocalizedStringKey
-    let value: String
-    var last = false
-
-    var body: some View {
-        SettingsRow(systemImage: systemImage, title: title, last: last) {
-            HStack(spacing: 6) {
-                Text(verbatim: value).romeFont(17).foregroundStyle(Palette.sub)
-                Image(systemName: "chevron.right")
-                    .romeFont(13, .semibold)
-                    .foregroundStyle(Palette.sub)
-            }
-        }
-    }
-}
-
-/// What a connection's row says on its right.
+/// A connection's state on its row: the words VoiceOver reads, and the dot.
 enum ConnectionRowValue {
     static func text(connected: Bool, live: Bool, sync: HealthSyncStatus?) -> String {
         guard connected else { return String(localized: "Not connected") }
         if sync == .needsSignIn { return String(localized: "Needs sign-in") }
         let syncing = sync.map { $0 != .off } ?? false
         return live || syncing ? String(localized: "On") : String(localized: "Off")
+    }
+
+    /// The row's dot for the same state: none when not connected.
+    static func dot(connected: Bool, live: Bool, sync: HealthSyncStatus?) -> ConnectionDot? {
+        guard connected else { return nil }
+        if sync == .needsSignIn { return .attention }
+        let syncing = sync.map { $0 != .off } ?? false
+        return live || syncing ? .on : .off
     }
 }
 
@@ -62,15 +51,17 @@ struct ConnectionsScreen: View {
                     SettingsGroup(header: node.device.thisDevice) {
                         let capabilities = node.registry.capabilities
                         ForEach(Array(capabilities.enumerated()), id: \.element.id) { index, capability in
-                            let value = value(capability)
+                            let state = state(capability)
                             Button { onConnection(capability.id) } label: {
-                                SettingsValueRow(systemImage: capability.symbol, title: LocalizedStringKey(capability.title.key), value: value, last: index == capabilities.count - 1)
+                                ConnectionListRow(title: Text(capability.title), dot: ConnectionRowValue.dot(connected: state.connected, live: state.live, sync: state.sync), state: ConnectionRowValue.text(connected: state.connected, live: state.live, sync: state.sync), last: index == capabilities.count - 1) {
+                                    Image(systemName: capability.symbol)
+                                        .romeFont(15)
+                                        .foregroundStyle(Palette.fg)
+                                        .frame(width: 30, height: 30)
+                                        .background(Palette.secondaryFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
                             }
                             .buttonStyle(RowPressStyle())
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(Text(capability.title))
-                            .accessibilityValue(Text(verbatim: value))
-                            .accessibilityAddTraits(.isButton)
                         }
                     }
                     if node.anyLive {
@@ -86,20 +77,15 @@ struct ConnectionsScreen: View {
             .padding(.top, 8)
             .padding(.bottom, 32)
         }
-        .scrollDismissesKeyboard(.immediately)
         .softTopScrollEdge()
         .floatingTopBar { PageHeader(title: "Connections", inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func value(_ capability: any NodeCapability) -> String {
+    private func state(_ capability: any NodeCapability) -> (connected: Bool, live: Bool, sync: HealthSyncStatus?) {
         let sync = model.sourceSync(capability.syncSource).flatMap { $0.canSync ? $0.status : nil }
-        return ConnectionRowValue.text(
-            connected: model.connections.isConnected(capability),
-            live: model.node.liveSwitches[capability.id] ?? false,
-            sync: sync
-        )
+        return (model.connections.isConnected(capability), model.node.liveSwitches[capability.id] ?? false, sync)
     }
 }
 

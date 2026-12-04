@@ -205,4 +205,13 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         #expect(store.service("connection/google#c-old")?.account == "new@example.com")
         #expect(store.phases["connection/google#c-old"] == nil)
     }
+
+    /// A device row's dot: none until connected, then on, off, or attention.
+    @Test func deviceRowDots() {
+        #expect(ConnectionRowValue.dot(connected: false, live: true, sync: nil) == nil)
+        #expect(ConnectionRowValue.dot(connected: true, live: true, sync: nil) == .on)
+        #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .off) == .off)
+        #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .synced(.now)) == .on)
+        #expect(ConnectionRowValue.dot(connected: true, live: true, sync: .needsSignIn) == .attention)
+    }
 }

@@ -9323,32 +9323,12 @@
         }
       }
     },
-    "Add a service" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加服务"
-          }
-        }
-      }
-    },
     "Needs reconnecting" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要重新连接"
-          }
-        }
-      }
-    },
-    "No services match." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有匹配的服务。"
           }
         }
       }
@@ -9419,16 +9399,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在聊天或任务需要时读取，并发送到你的 Rome 使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT），适用其条款 · [隐私政策](https://romeos.cc/privacy)"
-          }
-        }
-      }
-    },
-    "Search services" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索服务"
           }
         }
       }
