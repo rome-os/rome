@@ -44,7 +44,7 @@ import type { Runtime } from "./runtime/runtime";
 import type { DeviceStatus } from "./cloud/device-host";
 import type { DesktopLocale } from "./locale";
 import { createComputerUseSettings } from "./computer-use-settings";
-import { deviceLabel, setupTray, shareShortcutItems, statusLabel } from "./tray";
+import { deviceLabel, quickStartItems, setupTray, shareShortcutItems, statusLabel } from "./tray";
 
 it("refreshes an expired grant on a runtime status rebuild", async () => {
   const runtime = Object.assign(new EventEmitter(), {
@@ -369,6 +369,38 @@ describe("shareShortcutItems", () => {
     turnOff.click?.({} as never, undefined, {} as never);
     expect(shortcut.open).toHaveBeenCalledOnce();
     expect(shortcut.clear).toHaveBeenCalledOnce();
+  });
+});
+
+describe("quickStartItems", () => {
+  const box = (shortcut: { accelerator: string | null; registered: boolean }) => ({
+    shortcut: () => ({ ...shortcut, label: null }),
+    toggle: rs.fn(),
+  });
+
+  it("lists nothing without a quick start", () => {
+    expect(quickStartItems(null)).toEqual([]);
+  });
+
+  it("shows the key it holds without registering it again, and opens the box", () => {
+    const quickStart = box({ accelerator: "Alt+Space", registered: true });
+    const [item] = quickStartItems(quickStart, "zh-Hans");
+    expect(item).toMatchObject({
+      label: "快速开始",
+      accelerator: "Alt+Space",
+      registerAccelerator: false,
+    });
+    item.click?.({} as never, undefined, {} as never);
+    expect(quickStart.toggle).toHaveBeenCalledOnce();
+  });
+
+  it("shows no key that another app holds or the user turned off", () => {
+    expect(
+      quickStartItems(box({ accelerator: "Alt+Space", registered: false }))[0],
+    ).not.toHaveProperty("accelerator");
+    expect(quickStartItems(box({ accelerator: null, registered: false }))[0]).not.toHaveProperty(
+      "accelerator",
+    );
   });
 });
 

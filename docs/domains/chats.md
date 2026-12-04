@@ -347,6 +347,17 @@ What the dashboard's message box holds for one chat before Send: the text, the a
 - The browser keeps up to 20 attachments, 50 MB in all, across every draft. A draft edited more recently keeps its files first. A file past either limit stays in the draft until the page reloads.
 - Drafts live in the browser's IndexedDB. A browser without it keeps drafts only until the page reloads.
 
+## Quick start
+
+The Mac app's box for one message to the Concierge, from any app. A key opens it, ⌥Space until the user picks another.
+
+- The key opens a small box over the app in front, centred on the display the pointer is on, on every Space and over full-screen apps. The tray's **Quick Start** opens it too. The same key, Esc, or a click into another app hides it.
+- The message goes to the [main chat](#main-chat). Tab, or the chat's name under the text, opens the list of its owner's [topic chats](#topic-chat), pinned first, then the latest, and typing filters it. Each opening starts on the main chat again. The text not yet sent stays.
+- Enter sends the message, and the box hides. The main window then opens the chat it went to, with the message in it. A message that fails stays in the box, with the reason.
+- The box sends text only. It is the open Rome's own `/quick` page, so it signs in, picks chats and sends the way the dashboard does. Opened in a browser, the page opens the chat itself.
+- The key is changed or turned off in the Mac app's Settings. A key needs ⌘, ⌃ or ⌥. When another app holds the key, Settings says so and the old key stays. The key belongs to the computer, not to the Rome.
+- While the Rome is not reachable, or nobody is signed in, the key shows the main window instead.
+
 ## Share link
 
 A read-only copy of chosen turns of a dashboard chat, which anyone with its link can open at `/share/<token>` without signing in.

@@ -1,7 +1,7 @@
-import { app, BrowserWindow, globalShortcut, net, screen, shell } from "electron";
+import { app, BrowserWindow, globalShortcut, net, screen } from "electron";
 import { type AppIdentity, fetchAppIdentity } from "../app-shims/identity";
 import type { SettingsAccess } from "../app-shims/store";
-import { isQuitting } from "../lifecycle";
+import { hideFloatingPanel, keepFloatingPanel } from "../floating-panel";
 import { createLogger } from "../logger";
 import { readSelectedText } from "./selection";
 import {
@@ -69,17 +69,7 @@ export function setupShareShortcut(
 
   const current = (): ShareShortcutApp | null => readShareShortcutApp(settings);
 
-  // Closing the panel hands the keyboard back to the app the user came from,
-  // unless Rome has a window of its own in view to go back to.
-  const dismiss = (): void => {
-    if (!panel || panel.isDestroyed() || !panel.isVisible()) return;
-    const wasFocused = panel.isFocused();
-    panel.hide();
-    const otherVisible = BrowserWindow.getAllWindows().some(
-      (w) => w !== panel && !w.isDestroyed() && w.isVisible(),
-    );
-    if (wasFocused && !otherVisible) app.hide();
-  };
+  const dismiss = (): void => hideFloatingPanel(panel);
 
   const clear = (): void => {
     unregister();
@@ -156,28 +146,12 @@ export function setupShareShortcut(
         webSecurity: true,
       },
     });
-    // Follows the user to the Space, and the full-screen app, they press the
-    // key in. Skipping the process-type change keeps Rome's Dock icon.
-    created.setVisibleOnAllWorkspaces(true, {
-      visibleOnFullScreen: true,
-      skipTransformProcessType: true,
-    });
-    // As in the main window: a new window is a link out, for the system browser.
-    created.webContents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith("https://") || url.startsWith("http://")) void shell.openExternal(url);
-      return { action: "deny" };
-    });
+    keepFloatingPanel(created, dismiss);
     created.webContents.on("before-input-event", (event, input) => {
       if (input.type === "keyDown" && input.key === "Escape") {
         event.preventDefault();
         dismiss();
       }
-    });
-    // Kept rather than closed, so the next press opens at once.
-    created.on("close", (event) => {
-      if (isQuitting()) return;
-      event.preventDefault();
-      dismiss();
     });
     created.on("closed", () => {
       if (panel === created) {

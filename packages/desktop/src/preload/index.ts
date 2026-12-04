@@ -34,6 +34,18 @@ const apps = {
 };
 
 /**
+ * The quick start box's page, the open Rome's `/quick`, answers the Mac app
+ * through these. Main takes them only from the box's own window.
+ */
+const quickStart = {
+  /** The message went to chat `chatId`, or the main chat without one: open it in the main window. */
+  sent: (chatId?: string): void => ipcRenderer.send("quickStart:sent", chatId),
+  close: (): void => ipcRenderer.send("quickStart:close"),
+  /** The page's height, which the box takes within its limits. */
+  resize: (height: number): void => ipcRenderer.send("quickStart:resize", height),
+};
+
+/**
  * This computer's local audit log, for the app's own audit window. Never part of what
  * other pages get below: main also refuses these channels to any page that is not `file:`.
  */
@@ -62,6 +74,15 @@ const audit = {
 const api = {
   device,
   audit,
+
+  /** The quick start key, for the Settings page. Null where the app has no quick start. */
+  quickStartShortcut: {
+    get: (): Promise<QuickStartShortcut | null> => ipcRenderer.invoke("quickStart:get"),
+    set: (press: KeyPress | null): Promise<QuickStartShortcut> =>
+      ipcRenderer.invoke("quickStart:set", press),
+    record: (recording: boolean): Promise<void> =>
+      ipcRenderer.invoke("quickStart:record", recording),
+  },
 
   settings: {
     get: (key: string): Promise<string | null> => ipcRenderer.invoke("settings:get", key),
@@ -129,7 +150,8 @@ const api = {
 // only for the Rome this launch opened. Main refuses everything else.
 // `microphone` tells the dashboard this app gives it the microphone for voice
 // input; an older app does not, and the dashboard then hides the control.
-// `apps` is macOS only, where an app can sit on the Desktop as its own app.
+// `apps` is macOS only, where an app can sit on the Desktop as its own app,
+// and so is `quickStart`, which only the quick start box's own window may use.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -139,7 +161,7 @@ contextBridge.exposeInMainWorld(
         microphone: true,
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
-        ...(process.platform === "darwin" ? { apps } : {}),
+        ...(process.platform === "darwin" ? { apps, quickStart } : {}),
       },
 );
 
@@ -157,6 +179,20 @@ if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", applyShellHints, { once: true });
 } else {
   applyShellHints();
+}
+
+interface QuickStartShortcut {
+  accelerator: string | null;
+  label: string | null;
+  registered: boolean;
+}
+
+interface KeyPress {
+  code: string;
+  meta: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
 }
 
 interface RuntimeStatus {

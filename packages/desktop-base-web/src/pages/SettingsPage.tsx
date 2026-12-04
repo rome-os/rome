@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
+import { QuickStartShortcutRow } from "@/pages/QuickStartShortcutRow";
 import { RuntimeTargetCard } from "@/pages/RuntimeTargetCard";
 import {
   errorMessage,
@@ -394,6 +395,8 @@ export function SettingsPage() {
                 {notificationsError && (
                   <p className="text-sm text-destructive">{notificationsError}</p>
                 )}
+
+                <QuickStartShortcutRow />
               </CardContent>
             </Card>
           </>

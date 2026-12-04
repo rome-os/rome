@@ -2,6 +2,7 @@ import { existsSync } from "fs";
 import { join } from "path";
 import { app, BrowserWindow, Menu, Tray, nativeImage } from "electron";
 import type { FloatingPill } from "./floating-pill";
+import type { QuickStart } from "./quick-start";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import { createLogger } from "./logger";
@@ -110,6 +111,24 @@ export function shareShortcutItems(
   ];
 }
 
+/** The tray's line for the quick start box, with its key when the key works. */
+export function quickStartItems(
+  quickStart: Pick<QuickStart, "shortcut" | "toggle"> | null,
+  locale: DesktopLocale = "en",
+): Electron.MenuItemConstructorOptions[] {
+  if (!quickStart) return [];
+  const { accelerator, registered } = quickStart.shortcut();
+  return [
+    {
+      label: trayMessages[locale].quickStart,
+      // Shown, not registered: the key is global already, and works only when
+      // this app holds it.
+      ...(accelerator && registered ? { accelerator, registerAccelerator: false } : {}),
+      click: () => quickStart.toggle(),
+    },
+  ];
+}
+
 export interface SetupTrayOptions {
   getMainWindow: () => BrowserWindow | null;
   ensureMainWindow: () => Promise<BrowserWindow> | BrowserWindow;
@@ -121,6 +140,8 @@ export interface SetupTrayOptions {
   floatingPill: FloatingPill | null;
   /** The key that sends the selection to an app. Omitted or null off macOS. */
   shareShortcut?: ShareShortcut | null;
+  /** The quick start box. Omitted or null off macOS. */
+  quickStart?: QuickStart | null;
   /** This computer as a device. Without it the menu has no line for it. */
   device?: { status(): DeviceStatus; onChange(listener: () => void): void };
   locale?: DesktopLocaleSource;
@@ -136,6 +157,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
     runtime,
     floatingPill,
     shareShortcut,
+    quickStart,
     device,
     computerUseSettings,
   } = options;
@@ -188,6 +210,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
           void showWindow();
         },
       },
+      ...quickStartItems(quickStart ?? null, locale),
       { type: "separator" },
       {
         label: quitting ? m.quitting : statusLabel(status, locale),
@@ -285,6 +308,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
   const offLocale = options.locale?.onChange(() => refreshMenu(runtime.getStatus()));
   runtime.on("status", refreshMenu);
   shareShortcut?.onChange(() => refreshMenu(runtime.getStatus()));
+  quickStart?.onChange(() => refreshMenu(runtime.getStatus()));
   // Hiding the pill from its own menu has to untick the box here.
   floatingPill?.onEnabledChange(() => refreshMenu(runtime.getStatus()));
 

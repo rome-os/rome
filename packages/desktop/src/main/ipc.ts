@@ -10,6 +10,8 @@ import { handleFromAppOrInstance, handleTrusted, isInstanceSender } from "./ipc-
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
+import type { QuickStart } from "./quick-start";
+import { acceleratorFor } from "./quick-start/state";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import type { RuntimeController } from "./runtime/controller";
@@ -37,6 +39,8 @@ interface IpcHandlerOptions {
   apps?: AppShims;
   /** The key that sends the selection to an app; absent off macOS. */
   shareShortcut?: ShareShortcut;
+  /** The quick start box, once it is set up; null off macOS. */
+  quickStart?: () => QuickStart | null;
 }
 
 interface CloudState {
@@ -51,6 +55,17 @@ interface CloudState {
   legacyRuntimeDir: string | null;
   device: DeviceStatus;
 }
+
+/** A key pressed in Settings for the quick start key, or null to turn the key off. */
+const keyPressSchema = z
+  .object({
+    code: z.string().min(1).max(32),
+    meta: z.boolean(),
+    ctrl: z.boolean(),
+    alt: z.boolean(),
+    shift: z.boolean(),
+  })
+  .nullable();
 
 const settingsGetSchema = z.tuple([z.string().min(1)]);
 const settingsSetSchema = z.tuple([z.string().min(1), z.string()]);
@@ -128,6 +143,30 @@ export function registerIpcHandlers(
 
   handleTrusted("settings:openWindow", () => {
     options.openSettingsWindow();
+  });
+
+  // ── Quick start ──
+  // The app's own Settings page shows and changes the key. A key it can't use
+  // is refused here, so the page says so and the old key stays.
+
+  const quickStart = (): QuickStart => {
+    const box = options.quickStart?.();
+    if (!box) throw new Error("Quick start is not available on this computer.");
+    return box;
+  };
+
+  handleTrusted("quickStart:get", () => options.quickStart?.()?.shortcut() ?? null);
+
+  handleTrusted("quickStart:set", (_event, value) => {
+    const press = keyPressSchema.parse(value);
+    if (!press) return quickStart().setShortcut(null);
+    const accelerator = acceleratorFor(press);
+    if (!accelerator) throw new Error("Use a key with ⌘, ⌃ or ⌥.");
+    return quickStart().setShortcut(accelerator);
+  });
+
+  handleTrusted("quickStart:record", (_event, value) => {
+    quickStart().setRecording(z.boolean().parse(value));
   });
 
   // ── Rome Cloud and which Rome to open ──

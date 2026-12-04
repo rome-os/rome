@@ -131,3 +131,24 @@ export function desktopFolderPicker():
     ? (pick as (defaultPath?: string) => Promise<DesktopPickedFolder | null>)
     : null;
 }
+
+/** The Mac app's quick start box, which shows the `/quick` page. */
+export interface DesktopQuickStartBridge {
+  /** The message went to chat `chatId`, or the main chat without one: the app opens it. */
+  sent(chatId?: string): void;
+  /** Hides the box and returns to the app the user came from. */
+  close(): void;
+  /** The page's height, which the box takes within its limits. */
+  resize(height: number): void;
+}
+
+/** The quick start box's bridge, or null in a browser or an app without it. */
+export function desktopQuickStart(): DesktopQuickStartBridge | null {
+  if (!isElectronShell()) return null;
+  const box = (window.rome as { quickStart?: Partial<DesktopQuickStartBridge> }).quickStart;
+  return typeof box?.sent === "function" &&
+    typeof box.close === "function" &&
+    typeof box.resize === "function"
+    ? (box as DesktopQuickStartBridge)
+    : null;
+}

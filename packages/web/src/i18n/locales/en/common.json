@@ -339,5 +339,14 @@
     "locked": "Locked. Try again at {{time}}.",
     "notSet": "Set a PIN in Settings first.",
     "signerOutdated": "The signer is too old for the vault. Upgrade the instance."
+  },
+  "quickStart": {
+    "placeholder": "Ask {{name}} anything",
+    "send": "Send",
+    "chooseChat": "Send to",
+    "findTopic": "Find a topic chat",
+    "noTopic": "No topic chat matches",
+    "failed": "Couldn't send. Try again.",
+    "mainChatUnavailable": "Couldn't reach the main chat"
   }
 }

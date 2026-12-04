@@ -59,8 +59,35 @@ describe("preload bridge", () => {
 
   it("adds the Desktop apps bridge on macOS, which carries only adding an app and the share shortcut", async () => {
     const remote = await load("https:", "darwin");
-    expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale", "apps"]);
+    expect(Object.keys(remote)).toEqual([
+      "device",
+      "microphone",
+      "setAppLocale",
+      "apps",
+      "quickStart",
+    ]);
     expect(Object.keys(remote.apps as object)).toEqual(["addToDesktop", "useWithShareShortcut"]);
+  });
+
+  it("gives remote pages on macOS the quick start box's three one-way messages, not its key", async () => {
+    const remote = await load("https:", "darwin");
+    const box = remote.quickStart as {
+      sent(chatId?: string): void;
+      close(): void;
+      resize(height: number): void;
+    };
+    box.sent("topic-1");
+    box.sent();
+    box.close();
+    box.resize(120);
+    expect(rs.mocked(ipcRenderer.send).mock.calls).toEqual([
+      ["quickStart:sent", "topic-1"],
+      ["quickStart:sent", undefined],
+      ["quickStart:close"],
+      ["quickStart:resize", 120],
+    ]);
+    expect(rs.mocked(ipcRenderer.invoke)).not.toHaveBeenCalled();
+    expect(remote.quickStartShortcut).toBeUndefined();
   });
 
   it("gives the app's own pages the audit log and supports initial and live audit locale", async () => {
