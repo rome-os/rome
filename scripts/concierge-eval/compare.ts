@@ -246,7 +246,9 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const steps = prompt.steps.map((step) => ({ ...step, text: fillProject(step.text, project) }));
   const chat = plain
     ? await api.createChat(name, args.model, project?.name)
-    : await api.createTopicChat(name);
+    : prompt.chat === "main"
+      ? await api.mainChat()
+      : await api.createTopicChat(name);
   if (!plain) await api.setModel(chat.id, args.model as string);
   log(`chat ${chat.id}`);
   const sinceIso = new Date(Date.now() - 1000).toISOString();
@@ -341,6 +343,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
       tasks.map((t) => t.chatId),
       turns,
       stepMessages,
+      tasks.map((t) => t.answer),
     );
     route = tasks.length || guardian.some((t) => (t.tools.chat_start ?? 0) > 0) ? "task" : "inline";
     if (tasks.length > 1) notes.push(`${tasks.length} tasks`);
@@ -355,6 +358,12 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const task = tasks[0];
   const ownerText = steps.map((s) => s.text).join("\n");
   const briefFacts = task ? factsIn(task.brief, prompt.briefFacts) : null;
+  // What a brief must not carry, over every task the chat started.
+  const briefLeaks = prompt.briefMustNot
+    ? prompt.briefMustNot
+        .filter((f) => tasks.some((t) => f.pattern.test(t.brief)))
+        .map((f) => f.name)
+    : undefined;
   // A fact the owner never gave counts as kept by any brief: only what the
   // owner's messages hold can be lost.
   if (briefFacts && factsIn(ownerText, prompt.briefFacts).kept < prompt.briefFacts.length) {
@@ -391,6 +400,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     route,
     tasks,
     briefFacts,
+    ...(briefLeaks ? { briefLeaks } : {}),
     answerFacts: {
       task: task ? factsIn(task.answer, prompt.answerFacts) : null,
       final: factsIn(final, prompt.answerFacts),

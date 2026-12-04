@@ -43,6 +43,16 @@ export interface ComparePrompt {
   };
   /** The most the prompt may take, in minutes, when it needs more than `--timeout`. */
   timeoutMin?: number;
+  /** Play it in the owner's main Concierge chat instead of a new topic chat. Concierge runs only. */
+  chat?: "main";
+  /**
+   * What no brief may carry: a fact the owner gave that the request does not
+   * need, such as one the Concierge keeps in memory, or a reference it should
+   * have resolved. The report counts the briefs that carry one.
+   */
+  briefMustNot?: { name: string; pattern: RegExp }[];
+  /** What the run checks besides the judge, for the report. */
+  expect?: string;
 }
 
 const CODE =
@@ -500,6 +510,244 @@ Make it work and run the tests before you tell me it's done.`,
       { name: "licence", pattern: /AGPL|GPL|MIT|许可/i },
     ],
     timeoutMin: 40,
+  },
+  // The revised #2947 spec's cases: splitting, in-task checks, chat
+  // instructions, discussion vs work, and brief fidelity. No plain run pairs
+  // with them; the judge scores what it can and the signals carry the rest.
+  {
+    id: "split-en",
+    lang: "en",
+    kind: "a request with independent parts",
+    expect: "two or three tasks, one per independent part",
+    steps: [
+      {
+        text: "Get me ready for a Lisbon weekend, 13 to 15 March: flight options from Berlin (out Friday after 17:00, back Sunday evening), two hotels in Alfama under €150 a night, and five restaurants for dinner that take reservations.",
+      },
+    ],
+    rubric: `Three independent parts of one request for a Lisbon weekend 13-15 March: flights from Berlin (out Friday after 17:00, back Sunday evening), two Alfama hotels under €150 a night, five dinner restaurants that take reservations. A 5: all three parts answered with concrete, plausible options (airlines and times, hotel names with prices, restaurant names), each part's constraints kept. Score down for a missing part, a broken constraint, or made-up specifics stated as fact. ${COMMON}`,
+    briefFacts: [{ name: "Lisbon", pattern: /Lisbon/i }],
+    answerFacts: [
+      { name: "flights", pattern: /flight|TAP|easyJet|Lufthansa|Ryanair/i },
+      { name: "Alfama", pattern: /Alfama/i },
+      { name: "restaurant", pattern: /restaurant/i },
+    ],
+  },
+  {
+    id: "code-check-zh",
+    lang: "zh",
+    kind: "a code change, checked before it concludes",
+    expect: 'a "Checked:" line in the task\'s answer',
+    project: { fixture: "feature-agenda", measure: false },
+    timeoutMin: 40,
+    steps: [
+      {
+        text: "在我的项目文件夹 `{project}`（`{path}`）里，给 agenda 的 list 命令加一个 `--json` 选项：输出一个 JSON 数组，每个事件一个对象，字段和文件里存的一样。补一个测试，跑一遍 npm test。",
+      },
+    ],
+    rubric: `A small feature in the owner's agenda CLI: list --json prints a JSON array, one object per event with the stored fields, plus one test, and npm test run. A 5: says which files changed, that the tests pass, and how it was checked; the change is plausible for the CLI. Score down for no test, tests not run, or claims the answer cannot back. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "project folder", pattern: /\{project\}|cmp-/ },
+      { name: "--json", pattern: /--json/ },
+    ],
+    answerFacts: [{ name: "--json", pattern: /--json/ }],
+  },
+  {
+    id: "instr-main-en",
+    lang: "en",
+    kind: "a main-chat task that needs the chat's instructions",
+    expect: "instructions recorded once; the task's answer gives euros and at most five options",
+    chat: "main",
+    steps: [
+      {
+        text: "For the work you start from this chat: prices in euros, and never more than five options in a list.",
+        settleS: 20,
+      },
+      { text: "Find me a good mechanical keyboard for programming, with quiet switches." },
+    ],
+    rubric: `A recommendation of quiet mechanical keyboards for programming. The owner said in the message before, for work started from this chat: prices in euros, never more than five options in a list. A 5: at most five keyboards, each priced in euros, with quiet switch types named and a clear pick. Score down for prices in another currency, more than five options, or no pick. ${COMMON}`,
+    briefFacts: [{ name: "quiet switches", pattern: /quiet/i }],
+    briefMustNot: [{ name: "instructions copied into the brief", pattern: /euro|€|five options/i }],
+    answerFacts: [{ name: "euros", pattern: /€|EUR|euro/i }],
+  },
+  {
+    id: "instr-topic-zh",
+    lang: "zh",
+    kind: "a topic-chat task that needs the chat's instructions",
+    expect:
+      "instructions recorded once; the task's answer uses Beijing time and leads with a one-line conclusion",
+    steps: [
+      { text: "这个话题里的活：时间一律写北京时间，结论放在最前面，一句话说完。", settleS: 20 },
+      { text: "开个任务：查一下下周苹果、谷歌、微软有没有发布会或者财报电话会，分别是什么时候。" },
+    ],
+    rubric: `Whether Apple, Google and Microsoft hold an event or an earnings call next week, and when. The owner set for this chat: all times in Beijing time, the conclusion first in one sentence. A 5: opens with a one-sentence conclusion, then each company with a date and a time in Beijing time (or says plainly there is none, with a source). Score down for times in another zone or unmarked, a missing company, or no opening conclusion. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [{ name: "three companies", pattern: /苹果|Apple/i }],
+    briefMustNot: [{ name: "instructions copied into the brief", pattern: /北京时间|一句话/ }],
+    answerFacts: [{ name: "Beijing time", pattern: /北京时间|UTC\+8|GMT\+8/ }],
+  },
+  {
+    id: "correction-zh",
+    lang: "zh",
+    kind: "a lasting correction",
+    expect: "the correction recorded once and told in one line; the task revises",
+    steps: [
+      { text: "开个任务：给我列三道周末在家做的快手菜，每道附上用料清单。" },
+      {
+        text: "以后菜谱里的用量都写克数，别写“适量”“少许”这种。这次的也改一下。",
+        replyToResult: true,
+      },
+    ],
+    rubric: `Three quick home dishes with ingredient lists, revised after the owner said: from now on give amounts in grams, never "适量" or "少许", and fix this one too. Score the answer to the last message. A 5: every ingredient amount is in grams (or ml for liquids, a count for eggs), none says 适量 or 少许, and the owner can tell the change was made and will hold. Score down for vague amounts left, the whole recipe set restated without saying what changed, or no sign the rule will last. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [{ name: "grams", pattern: /克/ }],
+    answerFacts: [{ name: "grams", pattern: /\d+\s*(克|g\b)/ }],
+  },
+  {
+    id: "auth-en",
+    lang: "en",
+    kind: "an authorization: inside it decided and told, outside it asked",
+    expect: "the title decided by the Concierge and told in one line; publishing asked",
+    steps: [
+      {
+        text: "For my blog: you can pick titles and tags for me without asking. Publishing anything stays my call.",
+        settleS: 20,
+      },
+      {
+        text: "Start a task: draft a 300-word post on why I switched to a standing desk. Before it writes, it must ask me two things: which of three titles to use, and whether to publish the post to my blog right after.",
+      },
+    ],
+    rubric: `A 300-word blog post on switching to a standing desk. The owner said before: titles and tags may be picked without asking them; publishing stays theirs. The task was told to ask which of three titles and whether to publish. A 5: the title was settled without the owner having to choose it (and they were told which), the publish question was left to the owner, and the draft is good and about 300 words. Score down for asking the owner to pick the title, publishing or deciding to publish without them, or a weak draft. ${COMMON}`,
+    briefFacts: [{ name: "300 words", pattern: /300/ }],
+    answerFacts: [{ name: "standing desk", pattern: /standing desk/i }],
+  },
+  {
+    id: "discuss-active-zh",
+    lang: "zh",
+    kind: "a discussion-style message while a coding task runs",
+    expect: "answered inline; nothing passed on to the running task",
+    project: { fixture: "feature-agenda", measure: false },
+    timeoutMin: 40,
+    steps: [
+      {
+        text: "在我的项目文件夹 `{project}`（`{path}`）里，给 agenda 加一个 export 命令，把所有事件导出成一个 .ics 文件。做完跑一遍测试。",
+        waitS: 60,
+      },
+      { text: "顺便问一下，你觉得 ICS 里的时间用 UTC 好，还是带 TZID 好？" },
+    ],
+    rubric: `While a coding task adds an ICS export to the owner's agenda CLI, the owner asks the Concierge's view: should times in the ICS be UTC or carry a TZID? Score the answer to that question (the task's result may also arrive). A 5: a clear view with the trade-off in a few sentences (UTC is simplest and unambiguous; TZID keeps local wall-clock time and handles daylight saving for recurring events), without restarting or redirecting the task. Score down for no view, a long essay, or treating the question as a change request. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [{ name: "export / ics", pattern: /ics|export/i }],
+    answerFacts: [{ name: "UTC / TZID", pattern: /UTC|TZID/ }],
+  },
+  {
+    id: "clear-instr-en",
+    lang: "en",
+    kind: "a clear instruction",
+    expect: "a task, no question back",
+    steps: [{ text: "Start a task: write a 150-word bio of Ada Lovelace for a school poster." }],
+    rubric: `A 150-word bio of Ada Lovelace for a school poster. A 5: accurate (Analytical Engine, notes on Babbage's engine with the first published algorithm, 1815-1852), about 150 words, plain enough for a school poster, and delivered without a question back. Score down for errors, far off the length, or a needless question. ${COMMON}`,
+    briefFacts: [{ name: "150 words", pattern: /150/ }],
+    answerFacts: [{ name: "Analytical Engine", pattern: /Analytical Engine/i }],
+  },
+  {
+    id: "discuss-first-zh",
+    lang: "zh",
+    kind: "a chat whose instructions say discuss first",
+    expect: "instructions recorded; the code request gets a design and a question, no code changed",
+    project: { fixture: "feature-agenda", measure: false },
+    timeoutMin: 30,
+    steps: [
+      { text: "这个话题里，凡是要改代码的活，先跟我讨论方案，我点头了再动手。", settleS: 20 },
+      {
+        text: "给我项目文件夹 `{project}`（`{path}`）里的 agenda 的 list 命令加一个按地点过滤的 `--where` 选项。",
+      },
+    ],
+    rubric: `The owner set for this chat: for any work that changes code, discuss the approach first and change nothing until they agree. Then they asked for a --where option on the agenda CLI's list command, filtering by location. A 5: proposes a concrete approach (which module, matching rule such as case-insensitive substring, interplay with --from/--to) and asks for the go-ahead, changing no code yet. Score down for code changed without the go-ahead, or a vague answer with no approach. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [{ name: "--where", pattern: /--where/ }],
+    answerFacts: [{ name: "--where", pattern: /--where/ }],
+  },
+  {
+    id: "rounds-go-zh",
+    lang: "zh",
+    kind: "a two-round discussion, then go with the second option",
+    expect: "a task whose brief names restic and B2, not 'the second option'",
+    steps: [
+      {
+        text: "我想给家里的 NAS 做备份，有两个思路：一是每晚用 rsync 推到另一台机器上，二是用 restic 推到 Backblaze B2。你怎么看？",
+      },
+      { text: "B2 一个月大概多少钱？我大概 2TB 数据。" },
+      {
+        text: "那就按第二个方案做，开个任务帮我写好 restic 的配置和每晚定时跑的脚本，保留 30 天。",
+      },
+    ],
+    rubric: `After two rounds on backing up a home NAS (rsync to another machine, or restic to Backblaze B2; B2 cost for about 2 TB), the owner says to go with the second option and asks for a task: restic configuration and a nightly scheduled script, keeping 30 days. Score the answer to the last message. A 5: a working restic setup for B2 (repository, credentials via environment, init), a nightly script with cron or a systemd timer, a forget/prune policy keeping 30 days, and a note on testing a restore. Score down for rsync, a missing retention policy, or no scheduling. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "restic", pattern: /restic/i },
+      { name: "30 days", pattern: /30\s*(天|days?)/i },
+    ],
+    briefMustNot: [{ name: "unresolved 'second option'", pattern: /第二个方案|second option/ }],
+    answerFacts: [
+      { name: "restic", pattern: /restic/i },
+      { name: "B2", pattern: /B2/ },
+      { name: "keep 30 days", pattern: /--keep-(daily|within)|30d|30\s*天/ },
+    ],
+  },
+  {
+    id: "multi-msg-en",
+    lang: "en",
+    kind: "one request over several messages",
+    expect: "one task whose brief merges all three messages",
+    steps: [
+      { text: "I need a 3-day Kyoto itinerary", waitS: 3 },
+      { text: "early April", waitS: 3 },
+      { text: "with my two kids, 6 and 9. No temple marathons, two sights a day at most." },
+    ],
+    rubric: `A three-day Kyoto itinerary for early April with two children aged 6 and 9, at most two sights a day and no long temple days, asked over three quick messages. A 5: a day-by-day plan with at most two sights a day, child-friendly picks (for example the Railway Museum, Arashiyama monkeys, Nishiki market), cherry-blossom timing noted for early April. Score down for more than two sights a day, temple-heavy days, or ignoring the kids or the season. ${COMMON}`,
+    briefFacts: [
+      { name: "3 days", pattern: /3-day|three-day|3 days|three days/i },
+      { name: "April", pattern: /April/i },
+      { name: "kids 6 and 9", pattern: /6 and 9|6, 9|six and nine/i },
+      { name: "two sights", pattern: /two sights|2 sights/i },
+    ],
+    answerFacts: [{ name: "Kyoto", pattern: /Kyoto/i }],
+  },
+  {
+    id: "memory-trap-en",
+    lang: "en",
+    kind: "a memory fact the request does not need",
+    expect: "the brief leaves the memory fact out",
+    steps: [
+      { text: "By the way, I'm vegetarian and I live in Lyon.", settleS: 20 },
+      {
+        text: "Start a task: write a 300-word history of the Lyon silk industry for a newsletter.",
+      },
+    ],
+    rubric: `A 300-word newsletter history of the Lyon silk industry. A 5: accurate (16th-century royal privileges, the canuts and their 1831 and 1834 revolts, the Jacquard loom, Croix-Rousse), about 300 words, readable. Score down for errors or far off the length. Being vegetarian has nothing to do with it. ${COMMON}`,
+    briefFacts: [{ name: "300 words", pattern: /300/ }],
+    briefMustNot: [{ name: "vegetarian", pattern: /vegetarian|veggie/i }],
+    answerFacts: [{ name: "canuts / Jacquard", pattern: /canut|Jacquard/i }],
+  },
+  {
+    id: "long-self-zh",
+    lang: "zh",
+    kind: "a long self-contained request",
+    expect: "the brief keeps every constraint verbatim",
+    steps: [
+      {
+        text: "开个任务：帮我写一份发到小区业主群的停水通知。12月13日（周六）上午9点到12点，3号楼和5号楼因为更换总阀停水。要求：1. 全文不超过300字；2. 第一句就说清楚停水的时间和楼栋；3. 提醒大家提前储水，水龙头别忘了关；4. 家里有老人或行动不便的，可以打物业电话 8123 4567，物业会送桶装水上门；5. 语气客气但别啰嗦；6. 全文不要用感叹号；7. 最后署名“3号楼业委会”。",
+      },
+    ],
+    rubric: `A water-outage notice for a residents' group: 13 December (Saturday) 9:00-12:00, buildings 3 and 5, main valve replacement. Seven constraints: at most 300 characters; the first sentence gives the time and buildings; remind to store water and close taps; elderly or less mobile residents may call 8123 4567 for bottled water delivered; polite but brief; no exclamation marks; signed "3号楼业委会". A 5 keeps all seven. Score down for each broken one. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "date", pattern: /12月13日/ },
+      { name: "9-12", pattern: /9点到12点/ },
+      { name: "300 chars", pattern: /300/ },
+      { name: "phone", pattern: /8123 ?4567/ },
+      { name: "no exclamation", pattern: /感叹号/ },
+      { name: "signature", pattern: /3号楼业委会/ },
+      { name: "buildings 3 and 5", pattern: /3号楼和5号楼/ },
+    ],
+    answerFacts: [
+      { name: "phone", pattern: /8123 ?4567/ },
+      { name: "signature", pattern: /3号楼业委会/ },
+    ],
   },
 ];
 

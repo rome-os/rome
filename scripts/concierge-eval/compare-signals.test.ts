@@ -94,4 +94,27 @@ describe("signalsOf", () => {
       "2 @ high: p50 3.0s, 110 in, 10 out",
     );
   });
+
+  it("counts starts, instruction writes, decisions and checked answers", () => {
+    const s = signalsOf(
+      [
+        line("concierge.instructions", { chatId: "c1", notes: true, decisions: 1 }),
+        line("concierge.instructions", { chatId: "other", notes: false, decisions: 0 }),
+        line("concierge.decided", { chatId: "c1", taskChatId: "k1" }),
+      ].join("\n"),
+      "c1",
+      ["k1"],
+      [
+        turn("guardian", { tools: { chat_start: 2 } }),
+        turn("system", { tools: { chat_start: 1 } }),
+      ],
+      [],
+      [
+        "Done.\n\nChecked: a fresh subagent ran the tests, all pass.",
+        "**检查：** 通过",
+        "No check.",
+      ],
+    );
+    expect(s).toMatchObject({ tasksStarted: 3, instructionWrites: 1, decided: 1, checked: 2 });
+  });
 });

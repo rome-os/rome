@@ -737,7 +737,14 @@ export class ConciergeService {
         if (!(error instanceof ChatInstructionsError)) throw error;
         throw new TopicChatSettingsError(error.message, "invalid");
       }
-      if (await this.deps.webchatRepo.setChatInstructions(chatId, next, stored)) return next;
+      if (await this.deps.webchatRepo.setChatInstructions(chatId, next, stored)) {
+        log.info("concierge.instructions", {
+          chatId,
+          notes: next.notes !== "",
+          decisions: next.decisions.length,
+        });
+        return next;
+      }
       if (attempt >= 4) {
         throw new TopicChatSettingsError("The instructions kept changing. Try again.", "conflict");
       }

@@ -126,6 +126,17 @@ export class Api {
     return this.call("POST", "/api/concierge/chats", { name });
   }
 
+  /** The signed-in person's main Concierge chat. */
+  async mainChat(): Promise<{ id: string; name: string }> {
+    const { chats } = await this.call<{ chats: { id: string; name: string; main?: boolean }[] }>(
+      "GET",
+      "/api/concierge/chats",
+    );
+    const main = chats.find((chat) => chat.main);
+    if (!main) throw new Error("No main Concierge chat");
+    return main;
+  }
+
   /** Starts a plain dashboard chat on the main agent, as the dashboard's New chat does. */
   createChat(
     name: string,

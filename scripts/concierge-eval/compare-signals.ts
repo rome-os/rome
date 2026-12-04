@@ -73,9 +73,20 @@ export interface Signals {
   turns: { guardian: TurnStats; system: TurnStats };
   /** Concierge tool calls over the chat's turns that send to a task chat. */
   chatSends: number;
+  /** Tasks the Concierge started over the chat's turns. Absent from runs before it was read. */
+  tasksStarted?: number;
+  /** Writes to the chat's instructions (`concierge.instructions`). */
+  instructionWrites?: number;
+  /** Task questions the Concierge answered for the owner (`concierge.decided`). */
+  decided?: number;
+  /** Task answers that state their check on a "Checked:" line. */
+  checked?: number;
   /** Messages the owner read after each of their messages, before the next. */
   stepMessages: number[];
 }
+
+/** A task answer's line that states its check. */
+export const CHECKED_LINE = /(^|\n)[\s>*_-]*(Checked|已检查|检查)[*_]*\s*[:：]/i;
 
 export function signalsOf(
   logs: string,
@@ -83,6 +94,7 @@ export function signalsOf(
   taskChatIds: string[],
   turns: TimedTurn[],
   stepMessages: number[],
+  taskAnswers: string[] = [],
 ): Signals {
   const forwards: Signals["forwards"] = {};
   for (const line of logData<ForwardLine>(logs, "concierge.answer_forward")) {
@@ -108,6 +120,14 @@ export function signalsOf(
       system: turnStats(turns.filter((t) => t.trigger === "system")),
     },
     chatSends: turns.reduce((sum, t) => sum + (t.tools.chat_send ?? 0), 0),
+    tasksStarted: turns.reduce((sum, t) => sum + (t.tools.chat_start ?? 0), 0),
+    instructionWrites: logData<{ chatId: string }>(logs, "concierge.instructions").filter(
+      (line) => line.chatId === chatId,
+    ).length,
+    decided: logData<{ chatId: string }>(logs, "concierge.decided").filter(
+      (line) => line.chatId === chatId,
+    ).length,
+    checked: taskAnswers.filter((answer) => CHECKED_LINE.test(answer)).length,
     stepMessages,
   };
 }
@@ -130,8 +150,8 @@ export function signalsMarkdown(
     "",
     'Read from the stack\'s log. Forwards: `answer_forward` calls by the result kind the conclusion states, sent / refused, and "let through" when a non-deliverable went whole because a person wrote that turn. Turns: count @ effort, p50 duration, mean prompt and output tokens per turn. Messages per step: what the owner read after each of their messages.',
     "",
-    "| Prompt | Config | Run | Forwards | Milestones | chat_send | Guardian turns | Task-event turns | Messages per step |",
-    "|---|---|---|---|---|---|---|---|---|",
+    "| Prompt | Config | Run | Forwards | Milestones | chat_start | chat_send | Decided | Instructions | Checked | Guardian turns | Task-event turns | Messages per step |",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   for (const r of rows.sort(
     (a, b) => a.id.localeCompare(b.id) || a.config.localeCompare(b.config),
@@ -149,7 +169,7 @@ export function signalsMarkdown(
         .map(([k, v]) => `${k} ${v}`)
         .join(", ") || "–";
     lines.push(
-      `| ${r.id} | ${r.config} | ${r.run} | ${forwards} | ${milestones} | ${s.chatSends} | ${turnCell(s.turns.guardian)} | ${turnCell(s.turns.system)} | ${s.stepMessages.join(", ")} |`,
+      `| ${r.id} | ${r.config} | ${r.run} | ${forwards} | ${milestones} | ${s.tasksStarted ?? "–"} | ${s.chatSends} | ${s.decided ?? "–"} | ${s.instructionWrites ?? "–"} | ${s.checked ?? "–"} | ${turnCell(s.turns.guardian)} | ${turnCell(s.turns.system)} | ${s.stepMessages.join(", ")} |`,
     );
   }
   return `${lines.join("\n")}\n`;

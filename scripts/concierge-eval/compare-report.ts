@@ -83,6 +83,8 @@ export interface CompareRun {
   tasks: CompareTask[];
   /** The owner's facts the first task's brief kept; null without a task. */
   briefFacts: FactCount | null;
+  /** Facts the prompt says no brief may carry that one did: a memory fact or a dropped option. */
+  briefLeaks?: string[];
   /** The answer facts named by the task's full answer and by what the owner saw. */
   answerFacts: { task: FactCount | null; final: FactCount };
   latency: {
