@@ -10,8 +10,10 @@ import Testing
         for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// Its picked folders in defaults of its own: another suite's sign-out,
+    /// running at the same time, wipes the app's defaults.
     private func workspace(_ backend: FakeBackend, host: String = "test-\(UUID().uuidString)") -> Workspace {
-        Workspace(backend: backend, instanceName: "Test", host: host, accountLabel: "Ada Lovelace", drafts: DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-tests-\(UUID().uuidString)/Drafts"), instance: "test"))
+        Workspace(backend: backend, instanceName: "Test", host: host, accountLabel: "Ada Lovelace", drafts: DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-tests-\(UUID().uuidString)/Drafts"), instance: "test"), defaults: UserDefaults(suiteName: "blank-chat-\(UUID().uuidString)")!)
     }
 
     @Test func theMainChatAndATopicChatHaveTheirOwnHeadline() {
@@ -66,6 +68,15 @@ import Testing
         _ = await space.startTopicChat(firstMessage: "Fix the build")
         await settle()
         #expect(backend.calls == ["start", "send topic-1 Fix the build"])
+        #expect(space.newTopicFolders == [.project("website")])
+    }
+
+    /// A sign-out elsewhere in the test run wipes the app's defaults; a
+    /// test's workspace keeps its folders in its own.
+    @Test func aTestsFoldersOutliveAnotherTestsSignOut() {
+        let space = workspace(FakeBackend())
+        space.newTopicFolders = [.project("website")]
+        NewTopicFolders.removeAll()
         #expect(space.newTopicFolders == [.project("website")])
     }
 
