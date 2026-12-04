@@ -28,11 +28,16 @@ function answering(handlers: Record<string, () => Response>) {
   return calls;
 }
 
-function line(discord: TeamDiscord | undefined, mine: boolean, account?: DiscordAccountSeen) {
+function line(
+  discord: TeamDiscord | undefined,
+  mine: boolean,
+  account?: DiscordAccountSeen,
+  alone = false,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <DiscordPanel discord={discord} mine={mine} account={account} />
+      <DiscordPanel discord={discord} mine={mine} account={account} alone={alone} />
     </QueryClientProvider>,
   );
 }
@@ -89,7 +94,7 @@ describe("the Discord panel under each person's line on Settings → Team", () =
   it("names the person's own account, with Disconnect, and Use this Rome when DMs go elsewhere", () => {
     line({ ...base, you: { userId: "7", name: "Mei", avatarUrl: null }, directHere: true }, true);
     expect(screen.getByText("Mei")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect your account" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Use this Rome" })).toBeNull();
     cleanup();
     line({ ...base, you: { userId: "7", name: "Mei", avatarUrl: null }, directHere: false }, true);
@@ -103,7 +108,7 @@ describe("the Discord panel under each person's line on Settings → Team", () =
       "GET /api/connections/discord-app/team": () => Response.json(base),
     });
     line({ ...base, you: { userId: "7", name: "Mei", avatarUrl: null }, directHere: true }, true);
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect your account" }));
     await waitFor(() => expect(calls).toContain("DELETE /api/connections/discord-app/account"));
   });
 
@@ -113,5 +118,11 @@ describe("the Discord panel under each person's line on Settings → Team", () =
     const more = screen.getByRole("button", { name: /Connect more platforms/ });
     fireEvent.click(more);
     expect(calls).toEqual([]);
+  });
+
+  it("shows the person's own panel alone, with no more platforms beside it", () => {
+    line(base, true, undefined, true);
+    expect(screen.getByRole("button", { name: "Connect Discord" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Connect more platforms/ })).toBeNull();
   });
 });
