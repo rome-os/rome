@@ -637,6 +637,9 @@ a "This device" card whose menu has Connect or Disconnect, which turn Computer u
 The menu cannot remove this computer. It links to Rome Cloud, which can. The app answers the
 card's requests only from the top frame of that Rome's origin. Other pages in its
 window, and the Rome in a browser, cannot read or change the device.
+The same Rome's sidebar shows this computer's state beside the avatar. While the rail
+shows names, a few words under the name say it. While it shows icons only, a dot on the
+avatar does, and no dot means Computer use is off. The avatar's menu holds the Computer use switch.
 
 While Computer use is on and the computer is connected, the app keeps its display from sleeping,
 and macOS does not idle-sleep while the display stays on. A lost connection keeps
