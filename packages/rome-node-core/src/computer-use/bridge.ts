@@ -258,7 +258,7 @@ export class ComputerUseBridge {
         throw new ComputerUseError("auth_failed");
       } else {
         bridge.#initialAccess = result.access;
-        bridge.#authorization = result.auth;
+        bridge.#authorization = "session";
       }
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");

@@ -162,7 +162,7 @@ type ConsentChallenge = AuthVersion & {
 
 interface SessionGrant {
   access?: HelperAccess;
-  auth?: "session" | "persistent";
+  auth: "session";
   locale: Locale;
 }
 
@@ -573,7 +573,7 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
           !!decodeBase64(challenge) &&
           isFingerprint(fingerprint)
       : hasOnlyKeys(result, ...keys, "auth", "access") &&
-          (auth === undefined || auth === "session" || auth === "persistent") &&
+          auth === "session" &&
           (result.access === undefined || isHelperAccess(result.access));
   },
   authorize: (result) => {

@@ -11,6 +11,7 @@ import {
   stagedHelperPath,
 } from "../host.js";
 import { createProbeBundleVerifier, verifyProbeBundle } from "./launch.js";
+import { ComputerUseError } from "./protocol.js";
 
 const execFile = rs.hoisted(() => rs.fn());
 rs.mock("node:child_process", () => ({ ...childProcess, execFile }));
@@ -222,26 +223,45 @@ it.each([
   expect(listener).toHaveBeenCalledTimes(3);
 });
 
-it("retains a definite grant through inconclusive probes and applies the TTL to failures", async () => {
+it.each([
+  new DOMException("Probe aborted", "AbortError"),
+  new DOMException("Probe timed out", "TimeoutError"),
+  Object.assign(new Error("Probe timed out"), { code: "ETIMEDOUT" }),
+])("retains the last result on %s and retries before a full TTL", async (failure) => {
   let now = 0;
   const probe = rs
     .fn<() => Promise<boolean | undefined>>()
     .mockResolvedValueOnce(true)
-    .mockRejectedValueOnce(new Error("probe timed out"))
-    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(failure)
     .mockResolvedValueOnce(false);
   const cache = createHelperPermissionCache({ probe, now: () => now });
   await expect(cache.check(appPath)).resolves.toBe(true);
-  for (const checkedAt of [30_000, 60_000]) {
-    now = checkedAt;
-    await expect(cache.check(appPath)).resolves.toBe(true);
-    expect(cache.peek(appPath)).toEqual({ result: true, checkedAt });
-    await expect(cache.check(appPath)).resolves.toBe(true);
-  }
-  expect(probe).toHaveBeenCalledTimes(3);
-  now = 90_000;
+  now = 30_000;
+  await expect(cache.check(appPath)).resolves.toBe(true);
+  expect(cache.peek(appPath)).toEqual({ result: true, checkedAt: 0 });
+  await expect(cache.check(appPath)).resolves.toBe(true);
+  expect(probe).toHaveBeenCalledTimes(2);
+  now += 2_000;
   await expect(cache.check(appPath)).resolves.toBe(false);
-  expect(cache.peek(appPath)?.result).toBe(false);
+  expect(cache.peek(appPath)).toEqual({ result: false, checkedAt: now });
+});
+
+it.each([
+  new ComputerUseError("invalid_helper_bundle"),
+  new SyntaxError("Invalid permissions JSON"),
+])("clears a cached grant after %s", async (failure) => {
+  let now = 0;
+  const probe = rs
+    .fn<() => Promise<boolean | undefined>>()
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(failure);
+  const cache = createHelperPermissionCache({ probe, now: () => now });
+  await expect(cache.check(appPath)).resolves.toBe(true);
+  now = 30_000;
+  await expect(cache.check(appPath)).resolves.toBeUndefined();
+  expect(cache.peek(appPath)).toEqual({ result: undefined, checkedAt: now });
+  await expect(cache.check(appPath)).resolves.toBeUndefined();
+  expect(probe).toHaveBeenCalledTimes(2);
 });
 
 it("skips verification and LaunchServices when a permission probe is called before opt-in", async () => {
@@ -332,13 +352,15 @@ it("does not cache a signature for a group-writable bundle root", async () => {
   expect(verify).toHaveBeenCalledTimes(2);
 });
 
-it("discards permissions and rechecks the signature after a bundle change during the probe", async () => {
+it("clears a cached grant and rechecks the signature after a bundle change during a probe", async () => {
   rs.stubEnv("HOME", root);
   setComputerUseOptIn(true, { home: root });
   const resource = join(appPath, "Contents", "resource");
   await writeFile(resource, "signed resource");
   let signatureChecks = 0;
-  let changeBundle = true;
+  let changeBundle = false;
+  let now = 0;
+  const cache = createHelperPermissionCache({ now: () => now });
   execFile.mockImplementation(
     (command: string, args: string[], _options: unknown, done: (error: Error | null) => void) => {
       void (async () => {
@@ -357,7 +379,11 @@ it("discards permissions and rechecks the signature after a bundle change during
     },
   );
   try {
-    await expect(probeHelperPermissions(appPath)).resolves.toBeUndefined();
+    await expect(cache.check(appPath)).resolves.toBe(true);
+    changeBundle = true;
+    now += 30_000;
+    await expect(cache.check(appPath)).resolves.toBeUndefined();
+    expect(cache.peek(appPath)?.result).toBeUndefined();
     expect(signatureChecks).toBe(2);
     changeBundle = false;
     await expect(probeHelperPermissions(appPath)).resolves.toBe(true);

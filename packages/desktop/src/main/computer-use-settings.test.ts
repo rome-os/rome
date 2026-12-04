@@ -294,6 +294,21 @@ it("keeps the previous grant during revalidation and publishes only a changed re
   expect(settings.status().state).toBe("needs_permission");
 });
 
+it("keeps the preference off when a pending permission probe succeeds after opt-out", async () => {
+  rs.mocked(existsSync).mockReturnValue(true);
+  const pending = deferred<boolean>();
+  rs.mocked(probeHelperPermissions).mockReturnValueOnce(pending.promise);
+  const settings = createComputerUseSettings(helperPath, () => true);
+  const refresh = settings.refreshPermissions();
+  await Promise.resolve();
+  expect(probeHelperPermissions).toHaveBeenCalledTimes(1);
+  rs.mocked(isComputerUseOptedIn).mockReturnValue(false);
+  pending.resolve(true);
+  await refresh;
+  expect(settings.status().state).toBe("not_set_up");
+  expect(setComputerUseOptIn).not.toHaveBeenCalled();
+});
+
 it("shares results and invalidation with a consumer of the same cache", async () => {
   rs.mocked(existsSync).mockReturnValue(true);
   const pending = deferred<boolean>();

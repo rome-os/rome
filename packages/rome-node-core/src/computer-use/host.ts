@@ -3,9 +3,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
 import { isUuid } from "../frame.js";
 import { ComputerUseBridge } from "./bridge.js";
-import { discoverHelper, findInstalledHelper, helperDiscoveryInterruption } from "./discovery.js";
+import { discoverHelper, findInstalledHelper } from "./discovery.js";
 import {
   createHelperPermissionCache,
+  helperInterruption,
   HELPER_PERMISSION_TTL_MS,
   type HelperPermissionCache,
   probeHelperPermissions,
@@ -42,6 +43,7 @@ const MAX_PEERS = 8;
 const MAX_BINDINGS = 8;
 const MAX_ACTION_IDS = 1024;
 const STOP_TIMEOUT_MS = 1000;
+const COLD_PROBE_WAIT_MS = 1500;
 const empty = new Uint8Array();
 
 function success(result: unknown, body: Uint8Array = empty): BinaryActionResult {
@@ -140,6 +142,7 @@ interface HostDeps extends HelperOptions {
   discover: typeof discoverHelper;
   findInstalled: typeof findInstalledHelper;
   probePermissions: typeof probeHelperPermissions;
+  coldProbeWaitMs: number;
   launch: (options: Parameters<typeof ComputerUseBridge.launch>[0]) => Promise<Bridge>;
   consentTtlMs: number;
   permissionTtlMs: number;
@@ -234,6 +237,7 @@ export class ComputerUseHost {
       discover: discoverHelper,
       findInstalled: findInstalledHelper,
       probePermissions: probeHelperPermissions,
+      coldProbeWaitMs: COLD_PROBE_WAIT_MS,
       launch: (options) => ComputerUseBridge.launch(options),
       consentTtlMs: CONSENT_TTL_MS,
       permissionTtlMs: SYSTEM_PERMISSION_TTL_MS,
@@ -255,7 +259,7 @@ export class ComputerUseHost {
     this.permissionCache =
       deps.permissionCache ??
       createHelperPermissionCache({ probe: this.deps.probePermissions, now: this.deps.now });
-    if (deps.hasExistingGrant) {
+    if (process.platform === "darwin" && deps.hasExistingGrant) {
       try {
         migrateComputerUseOptIn(deps.hasExistingGrant);
       } catch {
@@ -468,21 +472,36 @@ export class ComputerUseHost {
 
   async info(peer: string) {
     if (isUuid(peer)) peer = peer.toLowerCase();
+    let optedIn = this.isOptedIn();
+    let presentPath = this.installedHelperPath();
+    if (
+      optedIn &&
+      !this.sessions.get(peer)?.stop &&
+      !(presentPath && this.permissionCache.peek(presentPath, HELPER_PERMISSION_TTL_MS))
+    ) {
+      const pending = this.refreshPermissions(presentPath);
+      if (pending && presentPath && !this.permissionCache.peek(presentPath)) {
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          await Promise.race([
+            pending,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, this.deps.coldProbeWaitMs);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+        optedIn = this.isOptedIn();
+        presentPath = this.installedHelperPath();
+      }
+    }
     const session = this.sessions.get(peer);
     const stopped = Boolean(session?.stop);
     const live = session?.phase?.status === "authorized" && !session.bridge?.closed;
-    const optedIn = this.isOptedIn();
-    const presentPath = this.installedHelperPath();
     const installed =
       Boolean(presentPath || this.deps.helperAvailable?.()) || (!this.deps.ensureHelper && live);
     const permitted = presentPath ? this.permissionCache.peek(presentPath)?.result : undefined;
-    if (
-      optedIn &&
-      !stopped &&
-      !(presentPath && this.permissionCache.peek(presentPath, HELPER_PERMISSION_TTL_MS))
-    ) {
-      this.refreshPermissions();
-    }
     const state =
       stopped || !installed
         ? "off"
@@ -526,27 +545,27 @@ export class ComputerUseHost {
     }
   }
 
-  private refreshPermissions() {
-    if (this.refreshing || this.deps.now() < this.discoveryRetryAt) return;
+  private refreshPermissions(presentPath: string | undefined) {
+    if (this.refreshing) return this.refreshing;
+    if (this.deps.now() < this.discoveryRetryAt) return;
     // A disconnect detaches the refresh before discovery can schedule another probe.
     const pending = Promise.resolve()
       .then(async () => {
         if (this.refreshing !== pending || !this.isOptedIn()) return;
         const path = await this.findHelper(true);
         if (this.refreshing !== pending || !this.isOptedIn()) return;
-        const granted = await this.permissionCache.check(path);
-        if (granted === true && this.refreshing === pending && !this.isOptedIn()) {
-          this.restoreOptIn();
-        }
+        await this.permissionCache.check(path);
       })
-      .catch(() => {
-        if (this.refreshing === pending)
-          this.discoveryRetryAt = this.deps.now() + HELPER_PERMISSION_TTL_MS;
+      .catch((cause) => {
+        if (this.refreshing !== pending) return;
+        this.discoveryRetryAt = this.deps.now() + HELPER_PERMISSION_TTL_MS;
+        if (presentPath && !helperInterruption(cause)) this.permissionCache.invalidate(presentPath);
       })
       .finally(() => {
         if (this.refreshing === pending) this.refreshing = undefined;
       });
     this.refreshing = pending;
+    return pending;
   }
 
   prepare(
@@ -646,7 +665,6 @@ export class ComputerUseHost {
 
   disconnect(): void {
     this.refreshing = undefined;
-    this.permissionCache.invalidate();
     for (const session of this.sessions.values()) this.remove(session);
   }
 
@@ -691,7 +709,7 @@ export class ComputerUseHost {
     const pending = previous
       .then(() => (force ? ensureHelper({ force: true }) : ensureHelper()))
       .catch((cause) => {
-        const interruption = helperDiscoveryInterruption(cause);
+        const interruption = helperInterruption(cause);
         if (interruption) throw new ComputerUseError(interruption, { cause });
         return false;
       })
@@ -719,7 +737,7 @@ export class ComputerUseHost {
     try {
       return await discover(options);
     } catch (cause) {
-      const interruption = helperDiscoveryInterruption(cause);
+      const interruption = helperInterruption(cause);
       if (interruption) throw new ComputerUseError(interruption, { cause });
       const code = errorCode(cause);
       if (
@@ -890,6 +908,8 @@ export class ComputerUseHost {
       }
       session.bridge = bridge;
       bridge.onDisconnect((cause) => {
+        // A host disconnect removes its sessions before closing their bridges.
+        if (this.sessions.get(session.peer) !== session) return;
         this.permissionCache.invalidate(appPath);
         if (session.stop)
           this.finishStop(
@@ -909,8 +929,12 @@ export class ComputerUseHost {
       if (bridge.authorization === "persistent") {
         if (readComputerUseOptIn().version === undefined) this.restoreOptIn();
         if (!readComputerUseOptIn().optedIn) throw new ComputerUseError("consent_denied");
-      } else {
-        this.recordOptIn("request_access");
+      } else if (!this.isOptedIn()) {
+        try {
+          this.recordOptIn("request_access");
+        } catch {
+          // The approved session can continue without an opt-in file.
+        }
       }
       while (this.current(session)) {
         this.updateAccess(session, access);

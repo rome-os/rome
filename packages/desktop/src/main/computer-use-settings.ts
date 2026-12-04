@@ -127,18 +127,11 @@ export function createComputerUseSettings(
       return;
     }
     publishIfChanged();
-    const granted = await permissionCache.check(path, {
+    await permissionCache.check(path, {
       ttlMs: permissionCacheTtlMs,
       force,
       forceCooldownMs,
     });
-    if (granted === true && !isOptedIn()) {
-      try {
-        recordOptIn(true, "existing_grant");
-      } catch {
-        // An unwritable preference leaves background probes disabled.
-      }
-    }
   }
   function refreshForLifecycle({ activate = false } = {}): void {
     if (!enabled() || !isOptedIn()) return;

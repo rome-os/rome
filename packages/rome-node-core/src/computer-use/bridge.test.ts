@@ -332,14 +332,17 @@ describe("Computer Use Unix socket bridge", () => {
     expect(signed).toBe(false);
   });
 
+  it("exposes session authorization from hello", async () => {
+    const bridge = await mockHelper().start();
+    expect(bridge.authorization).toBe("session");
+  });
+
   it.each([
-    "session",
     "persistent",
     undefined,
-  ] as const)("exposes %s authorization from hello", async (auth) => {
+  ] as const)("rejects %s authorization from hello", async (auth) => {
     const helper = mockHelper({ helloGrant: auth === undefined ? {} : { auth } });
-    const bridge = await helper.start();
-    expect(bridge.authorization).toBe(auth);
+    await expect(helper.start()).rejects.toMatchObject({ code: "invalid_frame" });
   });
 
   it("exposes a persistent authorization from the controller grant", async () => {

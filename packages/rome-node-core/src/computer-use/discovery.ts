@@ -2,8 +2,7 @@ import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { isRecord } from "../actions.js";
-import { APP_NAME, stagedHelperPath, verifyHelperBundle } from "./launch.js";
+import { APP_NAME, helperInterruption, stagedHelperPath, verifyHelperBundle } from "./launch.js";
 import { ComputerUseError } from "./protocol.js";
 
 interface DiscoveryOptions {
@@ -119,16 +118,6 @@ export function findInstalledHelper({
   throw new ComputerUseError("computer_use_helper_missing");
 }
 
-export function helperDiscoveryInterruption(cause: unknown) {
-  if (cause instanceof ComputerUseError) {
-    if (cause.code === "request_timeout" || cause.code === "request_aborted") return cause.code;
-    cause = cause.cause;
-  }
-  if (!isRecord(cause)) return;
-  if (cause.name === "TimeoutError" || cause.code === "ETIMEDOUT") return "request_timeout";
-  if (cause.name === "AbortError" || cause.code === "ABORT_ERR") return "request_aborted";
-}
-
 export async function discoverHelper(options: Partial<DiscoveryOptions> = {}): Promise<string> {
   const { bundledAppPath, verifyBundle } = options;
   if (!options.strictBundledAppPath && !verifyBundle) return findInstalledHelper(options);
@@ -144,7 +133,7 @@ export async function discoverHelper(options: Partial<DiscoveryOptions> = {}): P
     signal.throwIfAborted();
     return path;
   } catch (cause) {
-    const interruption = signal.aborted ? "request_timeout" : helperDiscoveryInterruption(cause);
+    const interruption = signal.aborted ? "request_timeout" : helperInterruption(cause);
     throw new ComputerUseError(interruption ?? "computer_use_helper_missing", { cause });
   }
 }

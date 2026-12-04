@@ -395,6 +395,16 @@ export async function verifyProbeBundle(path: string, signal: AbortSignal): Prom
   return (await probeBundleVerifier.verifyPath(path, signal)).app;
 }
 
+export function helperInterruption(cause: unknown) {
+  if (cause instanceof ComputerUseError) {
+    if (cause.code === "request_timeout" || cause.code === "request_aborted") return cause.code;
+    cause = cause.cause;
+  }
+  if (!isRecord(cause)) return;
+  if (cause.name === "TimeoutError" || cause.code === "ETIMEDOUT") return "request_timeout";
+  if (cause.name === "AbortError" || cause.code === "ABORT_ERR") return "request_aborted";
+}
+
 export async function probeHelperPermissions(path: string): Promise<boolean | undefined> {
   if (!isComputerUseOptedIn()) return;
   const signal = AbortSignal.timeout(2500);
@@ -406,9 +416,11 @@ export async function probeHelperPermissions(path: string): Promise<boolean | un
     args.push("-a", app, "--args", "--check-permissions");
     // Direct execution can inherit the host's TCC identity. LaunchServices checks the app.
     if (!isComputerUseOptedIn()) return;
-    await run("/usr/bin/open", args, { signal }).catch(() => {
+    await run("/usr/bin/open", args, { signal }).catch((cause) => {
+      if (helperInterruption(cause)) throw cause;
       // A short-lived app can exit before open registers its wait, with valid output.
     });
+    signal.throwIfAborted();
     const permissions = await readOptionalFile(output, signal);
     // LaunchServices opens by path, so a replacement during the probe makes its output ambiguous.
     let unchanged = false;
@@ -416,6 +428,7 @@ export async function probeHelperPermissions(path: string): Promise<boolean | un
       unchanged =
         realpathSync(path) === app && bundleFingerprint(app, signal).snapshot === snapshot;
     } catch {
+      signal.throwIfAborted();
       // The bundle or its link can disappear during the probe.
     }
     if (!unchanged) {
@@ -430,6 +443,9 @@ export async function probeHelperPermissions(path: string): Promise<boolean | un
     ) {
       return result.accessibility && result.screenRecording;
     }
+  } catch (cause) {
+    signal.throwIfAborted();
+    throw cause;
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
@@ -462,7 +478,7 @@ export function createHelperPermissionCache({
 } = {}): HelperPermissionCache {
   const entries = new Map<
     string,
-    { checked?: HelperPermissionCheck; pending?: Promise<boolean | undefined> }
+    { checked?: HelperPermissionCheck; pending?: Promise<boolean | undefined>; retryAfter?: number }
   >();
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -471,28 +487,47 @@ export function createHelperPermissionCache({
 
   return {
     peek(path, ttlMs = Infinity) {
-      const checked = entries.get(path)?.checked;
-      return checked && now() - checked.checkedAt < ttlMs ? checked : undefined;
+      const entry = entries.get(path);
+      const checked = entry?.checked;
+      const at = now();
+      // A brief retry delay also spares callers another bundle discovery.
+      return checked && (at - checked.checkedAt < ttlMs || at < (entry.retryAfter ?? -Infinity))
+        ? checked
+        : undefined;
     },
     check(path, { ttlMs = HELPER_PERMISSION_TTL_MS, force = false, forceCooldownMs = 2_000 } = {}) {
       const entry = entries.get(path) ?? {};
       if (entry.pending) return entry.pending;
       const { checked } = entry;
-      if (checked && now() - checked.checkedAt < (force ? forceCooldownMs : ttlMs)) {
+      const at = now();
+      if (
+        checked &&
+        (at < (entry.retryAfter ?? -Infinity) ||
+          at - checked.checkedAt < (force ? forceCooldownMs : ttlMs))
+      ) {
         return Promise.resolve(checked.result);
       }
       entries.set(path, entry);
       entry.pending = Promise.resolve()
         .then(() => (entries.get(path) === entry ? probe(path) : undefined))
-        .catch(() => undefined)
-        .then((result) => {
+        .then(
+          (result) => ({ result, interrupted: false }),
+          (cause) => ({ result: undefined, interrupted: Boolean(helperInterruption(cause)) }),
+        )
+        .then(({ result, interrupted }) => {
           // Invalidation detaches the entry so queued and late probes cannot repopulate it.
           if (entries.get(path) === entry) {
-            const current = result ?? entry.checked?.result;
-            entry.checked = { result: current, checkedAt: now() };
+            const completedAt = now();
+            if (interrupted) {
+              entry.retryAfter = completedAt + 2_000;
+              entry.checked ??= { result: undefined, checkedAt: -Infinity };
+            } else {
+              entry.retryAfter = undefined;
+              entry.checked = { result, checkedAt: completedAt };
+            }
             entry.pending = undefined;
             notify();
-            return current;
+            return entry.checked.result;
           }
           return result;
         });

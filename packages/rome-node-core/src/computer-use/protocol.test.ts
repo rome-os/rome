@@ -144,6 +144,8 @@ const invalidResults = {
     { ...results.hello, instance: 123 },
     { ...results.hello, helperProof: "short" },
     { ...results.hello, auth: "always" },
+    { ...results.hello, auth: "persistent" },
+    { instance, helperPid: 123, helperProof: mac, locale: "ja" },
     { ...results.hello, locale: "ja-JP" },
     { ...results.hello, pid: 123, proof: mac },
     { ...results.hello, status: "challenge_required", challenge: mac, fingerprint },
