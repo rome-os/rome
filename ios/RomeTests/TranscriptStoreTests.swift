@@ -561,7 +561,24 @@ final class FakeBackend: RomeBackend {
         return try (startResults.isEmpty ? .success(UpgradeStarted(status: "started", target: target)) : startResults.removeFirst()).get()
     }
 
+    /// What `GET /settings` answers; nil fails the read.
+    var instanceSettingsAnswer: InstanceSettings? = InstanceSettings()
+    /// How many times `/settings` was read.
+    var settingsReads = 0
+
+    func instanceSettings() async -> InstanceSettings? {
+        settingsReads += 1
+        return instanceSettingsAnswer
+    }
+
+    /// How many times `/build-info` was read.
+    var buildInfoReads = 0
+    /// How long `/build-info` takes to answer.
+    var buildInfoDelay: Duration?
+
     func buildInfo() async throws -> BuildInfo {
+        buildInfoReads += 1
+        if let buildInfoDelay { try? await Task.sleep(for: buildInfoDelay) }
         guard let buildVersion else { throw APIError.network }
         return BuildInfo(version: buildVersion)
     }

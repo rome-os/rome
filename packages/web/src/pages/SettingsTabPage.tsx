@@ -90,7 +90,7 @@ import { ConnectionsSection } from "@/components/ConnectionsSection";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
-import { useInvalidateSettings } from "@/hooks/use-settings";
+import { useInvalidateSettings, usePatchSettings, useSettings } from "@/hooks/use-settings";
 import { useTheme } from "@/hooks/use-theme";
 import { StatusIndicator } from "@/lib/connection-status";
 import type { ThemePreference } from "@/lib/theme";
@@ -145,7 +145,7 @@ const HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(["Favors"]);
 /** The tabs the Settings menu lists, in order. */
 export const MENU_TABS: readonly Tab[] = TABS.filter((tab) => !HIDDEN_TABS.has(tab));
 
-// Only these tabs read what `loadAll` fetches (/api/settings). Team, Connections,
+// Only these tabs read the settings (/api/settings). Team, Connections,
 // Devices and Favors own their requests, and Appearance reads the theme/i18n context, so neither the initial settings load
 // nor a settings failure has anything to say about them — gating every tab on one
 // request would strand a guardian on a healthy tab.
@@ -168,14 +168,26 @@ export default function SettingsPage() {
   const normalizedTab = normalizeTab(params.tab ?? null);
   const activeTab = normalizedTab ?? TABS[0];
 
+  // The shared /api/settings cache: the sidebar, chat and composer read the
+  // same one, so opening Settings does not read it again while it is fresh.
+  const settingsQuery = useSettings();
   const invalidateSettings = useInvalidateSettings();
-  const [settings, setSettings] = useState<SettingsData>({});
+  const patchSettings = usePatchSettings();
+  const settings = (settingsQuery.data ?? {}) as SettingsData;
+  // The sections take their first values from it, so a cached copy past its
+  // freshness waits for the read this visit starts; one still fresh shows at
+  // once. Later reads never put the page back to loading.
+  const [settled, setSettled] = useState(false);
+  if (!settled && settingsQuery.isSuccess && !settingsQuery.isFetching) setSettled(true);
+  const loading = !settled && !settingsQuery.isError;
+  const loadError =
+    !settled && settingsQuery.isError
+      ? settingsQuery.error.message || t("page.loadFailedFallback")
+      : null;
   const [connections, setConnections] = useState<ApiConnection[]>([]);
   const [composio, setComposio] = useState<ComposioCliStatus | null>(null);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [connectionsError, setConnectionsError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   // ── Data loading ──
@@ -215,27 +227,6 @@ export default function SettingsPage() {
     [t],
   );
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const settingsResponse = await fetch("/api/settings");
-      if (!settingsResponse.ok) {
-        throw new Error(await getApiErrorMessage(settingsResponse, t("page.loadFailedFallback")));
-      }
-      setSettings(await settingsResponse.json());
-    } catch (err) {
-      console.error("Failed to load settings data", err);
-      setLoadError(err instanceof Error ? err.message : t("page.loadFailedFallback"));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
-
-  useEffect(() => {
-    loadAll();
-  }, [loadAll]);
-
   useEffect(() => {
     if (activeTab !== "Connections") return;
     void loadConnections();
@@ -259,7 +250,7 @@ export default function SettingsPage() {
       if (!response.ok) {
         throw new Error(await getApiErrorMessage(response, t("page.saveFailedFallback")));
       }
-      setSettings((prev) => ({ ...prev, ...patch }));
+      patchSettings(patch);
       invalidateSettings();
       toast.success(t("page.savedFlash"));
     } catch (error) {
@@ -300,7 +291,7 @@ export default function SettingsPage() {
           <Card>
             <CardContent className="flex flex-col items-start gap-3">
               <p className="text-ui text-destructive">{loadError}</p>
-              <Button type="button" size="sm" onClick={() => void loadAll()}>
+              <Button type="button" size="sm" onClick={() => void settingsQuery.refetch()}>
                 <RefreshCw data-icon="inline-start" />
                 {t("page.retry")}
               </Button>

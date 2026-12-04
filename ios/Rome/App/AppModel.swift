@@ -205,6 +205,9 @@ final class Workspace {
     let voiceConversation: VoiceConversationController
     /// The guardian's AI accounts and default model.
     let aiModel: AIModelStore
+    /// The release the instance runs, kept on this phone, for the features
+    /// that check it.
+    let release: InstanceRelease
 
     init(backend: RomeBackend, instanceName: String, host: String, accountLabel: String, drafts: DraftStore? = nil) {
         self.backend = backend
@@ -216,6 +219,7 @@ final class Workspace {
         voiceInput = VoiceInputService(backend: backend, instance: self.drafts.instance)
         voiceConversation = VoiceConversationController()
         aiModel = AIModelStore(backend: backend)
+        release = InstanceRelease(backend: backend, host: host)
         // Beside the drafts: a test's drafts in a temporary folder bring their transcripts along.
         transcripts = TranscriptCache(root: self.drafts.root.deletingLastPathComponent().appending(path: "Transcripts", directoryHint: .isDirectory), instance: self.drafts.instance, account: backend.account)
         taskChats = TaskChatsStore(backend: backend)
@@ -225,6 +229,7 @@ final class Workspace {
         let main = TranscriptStore(sessionId: mainId, kind: .concierge, backend: backend)
         main.drafts = ChatDrafts(store: self.drafts, chat: mainId)
         main.cache = transcripts
+        main.share.release = release
         main.showCached()
         if main.loaded { conciergeState = .ready }
         concierge = main
@@ -253,6 +258,7 @@ final class Workspace {
         let store = TranscriptStore(sessionId: chatId, kind: .concierge, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: chatId)
         store.cache = transcripts
+        store.share.release = release
         store.showCached()
         topicStores[chatId] = store
         trimStoresSoon()
@@ -317,6 +323,7 @@ final class Workspace {
         if let store = taskStores[chatId] { return store }
         let store = TranscriptStore(sessionId: chatId, kind: .task, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: chatId)
+        store.share.release = release
         taskStores[chatId] = store
         trimStoresSoon()
         return store
@@ -360,9 +367,19 @@ final class Workspace {
     func startEmptyTopicChat() async -> TranscriptStore? {
         startFailure = nil
         // An instance before working folders would drop them unsaid: they
-        // stay picked for one that takes them.
+        // stay picked for one that takes them. One whose release cannot be
+        // read starts no chat: it may take them or not, and a chat started
+        // without them would lose them unsaid.
         let picked = newTopicFolders
-        let folders = picked.isEmpty ? [] : (await WorkingFolderSupport.of(backend) ? picked : [])
+        var folders: [WorkingFolder] = []
+        if !picked.isEmpty {
+            do {
+                if try await WorkingFolderSupport.of(release, backend: backend) { folders = picked }
+            } catch {
+                startFailure = SendFailure(error)
+                return nil
+            }
+        }
         let chat: ConciergeChat
         do {
             chat = try await backend.startTopicChat(workingFolders: folders)
@@ -564,7 +581,7 @@ final class Workspace {
 
     func start() async {
         drafts.discardBlankChats()
-        watchAgentName()
+        watchInstance()
         taskChats.start()
         topics.start()
         archivedTopics.refresh()
@@ -576,23 +593,32 @@ final class Workspace {
         await openConcierge()
     }
 
-    /// Reads the Concierge's name now and after each reconnect; a newer
-    /// instance also announces a rename.
-    private func watchAgentName() {
+    /// Reads the instance's settings (the Concierge's name, the AI usage
+    /// setting) and its release now and after each reconnect: an instance
+    /// that restarted, an updated one too, is back. A newer instance also
+    /// announces a rename.
+    private func watchInstance() {
         guard nameWatch == nil else { return }
         nameWatch = backend.events.subscribe(LiveTopic.chatStatus) { [weak self] event in
             guard let self else { return }
             switch event {
             case .agentName(let name): self.agentName = name
-            case .reconnected: Task { await self.readAgentName() }
+            case .reconnected:
+                Task { await self.readSettings() }
+                Task { try? await self.release.refresh() }
             default: break
             }
         }
-        Task { await readAgentName() }
+        Task { await readSettings() }
+        Task { try? await release.refresh() }
     }
 
-    private func readAgentName() async {
-        agentName = await backend.agentName()
+    /// The Concierge's name and the AI usage setting, in one read. A read
+    /// that fails keeps what is shown.
+    private func readSettings() async {
+        guard let settings = await backend.instanceSettings() else { return }
+        agentName = settings.agentName
+        aiModel.showsUsage = settings.showsAIToolUsage
     }
 
     #if DEBUG
@@ -639,6 +665,7 @@ final class Workspace {
         let store = TranscriptStore(sessionId: id, kind: .concierge, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: id)
         store.cache = transcripts
+        store.share.release = release
         store.showCached()
         concierge = store
     }
@@ -1123,7 +1150,8 @@ final class AppModel {
         }
         // On a good session, as the workspace's own start is: this Rome learns the phone's connections.
         reportsTo = workspace
-        connections.report()
+        // Another Rome may be opening: it is told even what the last one was.
+        connections.report(force: true)
         await workspace.start()
     }
 
@@ -1620,6 +1648,7 @@ final class AppModel {
         UpdateBannerStore.removeAll()
         TopicChatsFold.removeAll()
         NewTopicFolders.removeAll()
+        InstanceRelease.removeAll()
         // The account picture, fetched through the shared session.
         URLCache.shared.removeAllCachedResponses()
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstance)
@@ -1859,7 +1888,8 @@ final class AppModel {
         }
         // On a good session, as the workspace's own start is: this Rome learns the phone's connections.
         reportsTo = workspace
-        connections.report()
+        // Another Rome may be opening: it is told even what the last one was.
+        connections.report(force: true)
         await workspace.start()
     }
 
@@ -2139,6 +2169,7 @@ final class AppModel {
         guard self.workspace === workspace else { return }
         if let id = currentInstanceID { KeptIdentity.save(workspace.kept, for: id) }
         connections.reportIfUnsent()
+        try? await workspace.release.refresh()
         await update.check()
     }
 

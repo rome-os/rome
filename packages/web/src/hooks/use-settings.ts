@@ -20,3 +20,11 @@ export function useInvalidateSettings() {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
 }
+
+// Puts a saved patch into the shared cache at once, before the refetch that
+// `useInvalidateSettings` starts answers.
+export function usePatchSettings() {
+  const qc = useQueryClient();
+  return (patch: SettingsMap) =>
+    qc.setQueryData<SettingsMap>(SETTINGS_QUERY_KEY, (prev) => ({ ...prev, ...patch }));
+}

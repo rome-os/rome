@@ -83,9 +83,13 @@ final class ChatShareFlow {
 
     @ObservationIgnored weak var chat: TranscriptStore?
     @ObservationIgnored private let backend: RomeBackend
+    /// The instance's release. The workspace sets the one it keeps; a chat
+    /// outside one reads its own.
+    @ObservationIgnored var release: InstanceRelease
 
     init(backend: RomeBackend) {
         self.backend = backend
+        release = InstanceRelease(backend: backend, host: nil)
     }
 
     var isSelecting: Bool { selection != nil }
@@ -147,9 +151,10 @@ final class ChatShareFlow {
     /// `agentName` is the Agent's name as the header shows it, nil when
     /// unknown. Any failure is a short error, and share mode stays.
     ///
-    /// Only an instance known to be at or above the app's minimum version
-    /// keeps a share to the picked turns' messages. Its version is read
-    /// first; one that cannot be read, or is below, gets nothing sent.
+    /// Only an instance known to be at or above the release that brought
+    /// share links keeps a share to the picked turns' messages. Its release
+    /// is the one kept, read now only when none is kept or the kept one is
+    /// below; one that cannot be read, or is below, gets nothing sent.
     ///
     /// Share mode may be cancelled, or its picks changed, while this waits:
     /// before the link is asked for, that stops it; after, the link it made
@@ -161,9 +166,9 @@ final class ChatShareFlow {
         creating = true
         error = nil
         defer { creating = false }
-        let version = try? await backend.buildInfo().version
+        let shares = (try? await release.supports(UpdateGate.shareLinksInstanceVersion)) ?? false
         guard current else { return }
-        guard Self.sharesLinks(version: version) else {
+        guard shares else {
             error = String(localized: "Can't share right now. Try again.")
             return
         }
@@ -185,13 +190,6 @@ final class ChatShareFlow {
         } catch {
             if current { self.error = String(localized: "Couldn't create the link.") }
         }
-    }
-
-    /// A version known to be at or above the release that brought share
-    /// links, whatever the app's minimums are.
-    static func sharesLinks(version: String?) -> Bool {
-        guard let version, UpdateGate.isVersion(version) else { return false }
-        return UpdateGate.isSupported(version, minimum: UpdateGate.shareLinksInstanceVersion)
     }
 
     /// The share sheet is up over the chat.

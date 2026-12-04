@@ -155,8 +155,6 @@ protocol RomeBackend: AnyObject, Sendable {
     func followDefault(sessionId: String) async throws -> ChatSession
     /// The account's Rome credits; nil when the instance has none.
     func romeCredits() async throws -> RomeCreditsResponse.Credits?
-    /// `showAiToolUsage` in `GET /settings`: on unless the guardian turned it off.
-    func showsAIToolUsage() async -> Bool
     /// The terminal socket that runs Claude's login (`claude-login`), opened;
     /// nil without one.
     func claudeLoginSocket() -> LoginSocket?
@@ -173,9 +171,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func search(_ query: String) async throws -> [SearchHit]
     /// The guardian's display name on this instance.
     func me() async throws -> AccountIdentity?
-    /// The Concierge's own name, as the dashboard shows it (`agentName` in
-    /// `GET /settings`); nil when none is set or it cannot be read.
-    func agentName() async -> String?
+    /// What the app reads of `GET /settings`, in one read; nil when it
+    /// cannot be read.
+    func instanceSettings() async -> InstanceSettings?
     /// Whether this session is the instance's guardian, not a visitor.
     func isGuardian() async -> Bool
     /// The instance's apps, every origin; `AppLinks.mine` picks the guardian's.
@@ -555,11 +553,6 @@ final class LiveBackend: RomeBackend {
         return response.credits
     }
 
-    func showsAIToolUsage() async -> Bool {
-        guard let settings: JSONValue = try? await client.get("/settings", reportsUnauthorized: false) else { return true }
-        return settings["showAiToolUsage"]?.bool ?? true
-    }
-
     func claudeLoginSocket() -> LoginSocket? {
         var request = client.socketRequest("/ws/terminal")
         guard let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
@@ -591,9 +584,9 @@ final class LiveBackend: RomeBackend {
         try await client.get("/chat/sessions/search", query: [URLQueryItem(name: "q", value: query)])
     }
 
-    func agentName() async -> String? {
+    func instanceSettings() async -> InstanceSettings? {
         guard let settings: JSONValue = try? await client.get("/settings", reportsUnauthorized: false) else { return nil }
-        return AgentName.display(settings["agentName"]?.string)
+        return InstanceSettings(json: settings)
     }
 
     func me() async throws -> AccountIdentity? {
@@ -833,7 +826,7 @@ extension RomeBackend {
     func connectCall(method: String, apiPath: String, body: JSONValue?) async throws -> ConnectReply { throw APIError.notFound }
     func appCall(appId: String, method: String, path: String, body: JSONValue?) async throws -> ConnectReply { throw APIError.notFound }
     func connectors() async throws -> [ConnectorState] { [] }
-    func agentName() async -> String? { nil }
+    func instanceSettings() async -> InstanceSettings? { InstanceSettings() }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }
     func topicSettings(chatId: String) async throws -> TopicChatSettings { throw APIError.notFound }
@@ -876,7 +869,6 @@ extension RomeBackend {
     func chatSession(_ id: String) async throws -> ChatSession { throw APIError.notFound }
     func followDefault(sessionId: String) async throws -> ChatSession { throw APIError.notFound }
     func romeCredits() async throws -> RomeCreditsResponse.Credits? { nil }
-    func showsAIToolUsage() async -> Bool { true }
     func claudeLoginSocket() -> LoginSocket? { nil }
     func answerInteraction(sessionId: String, toolUseId: String, output: JSONValue) async throws { throw APIError.notFound }
     func switchProviderFailure(messageId: String, change: JSONValue) async throws -> Bool { throw APIError.notFound }
