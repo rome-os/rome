@@ -7,7 +7,10 @@ import {
   findDreamRoutine,
 } from "./dream-routine.js";
 
-type RoutineStub = Pick<Routine, "id" | "name" | "actionName" | "enabled" | "trigger">;
+type RoutineStub = Pick<
+  Routine,
+  "id" | "name" | "actionName" | "enabled" | "trigger" | "managedBy"
+>;
 
 const CURRENT_RRULE = "FREQ=DAILY;INTERVAL=2";
 
@@ -21,6 +24,7 @@ function routine(
     id: `${name}-${localTime}${rrule === CURRENT_RRULE ? "" : "-every-3-days"}-id`,
     name,
     actionName: "dream:dream",
+    managedBy: "dream",
     enabled,
     trigger: {
       type: "schedule",
@@ -148,8 +152,26 @@ describe("ensureDreamRoutine", () => {
     });
   });
 
-  it("keeps a 03:00 dream routine the guardian turned off", async () => {
+  it("replaces a paused 03:00 dream routine with a paused one", async () => {
     const ctx = appContext([routine(DREAM_ROUTINE_NAME, false, "03:00")]);
+
+    await expect(ensureDreamRoutine(ctx as never)).resolves.toBe("replaced");
+
+    expect(ctx.runAction).toHaveBeenCalledWith(
+      "system:create_routine",
+      expect.objectContaining({
+        enabled: false,
+        trigger: expect.objectContaining({ localTime: "04:00", rrule: CURRENT_RRULE }),
+      }),
+    );
+    expect(ctx.runAction).toHaveBeenLastCalledWith("system:delete_routine", {
+      routineId: `${DREAM_ROUTINE_NAME}-03:00-id`,
+    });
+  });
+
+  it("leaves a routine named dream that this app does not manage alone", async () => {
+    const own = { ...routine(DREAM_ROUTINE_NAME, true, "07:00"), managedBy: undefined };
+    const ctx = appContext([own]);
 
     await expect(ensureDreamRoutine(ctx as never)).resolves.toBe("exists");
 

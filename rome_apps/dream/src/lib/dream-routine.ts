@@ -13,11 +13,11 @@ const REVIEW_TZID = "UTC";
 // The scheduler counts every second day from the day the routine was created.
 const DREAM_RRULE = "FREQ=DAILY;INTERVAL=2";
 
-/** An enabled `dream` routine on an earlier schedule, such as every three days at 03:00. */
+/** A `dream` routine this app made on an earlier schedule, such as every three days at 03:00. */
 function outdated(routine: Routine): boolean {
   return (
     routine.name === DREAM_ROUTINE_NAME &&
-    routine.enabled &&
+    routine.managedBy === "dream" &&
     (routine.trigger.type !== "schedule" ||
       routine.trigger.localTime !== REVIEW_LOCAL_TIME ||
       routine.trigger.rrule !== DREAM_RRULE)
@@ -35,12 +35,12 @@ export function findDreamRoutine(routines: Routine[]): Routine | undefined {
 
 /**
  * Creates the `dream` routine unless one with that name exists, enabled or
- * not, and replaces an enabled `daily-dream` routine, or an enabled `dream`
- * routine on an earlier schedule, with it. A disabled routine is the guardian's
- * off switch, so it is left alone, and a disabled `daily-dream` means no
- * `dream` routine is created. Safe to call on every start. Throws when
- * `system:create_routine` rejects the routine. A routine that cannot be deleted
- * yet stays until the next start.
+ * not, and replaces an enabled `daily-dream` routine with it. A `dream`
+ * routine this app made on an earlier schedule is replaced too, paused when it
+ * was paused. A disabled `daily-dream` is the guardian's off switch, so it is
+ * left alone and no `dream` routine is created. Safe to call on every start.
+ * Throws when `system:create_routine` rejects the routine. A routine that
+ * cannot be deleted yet stays until the next start.
  */
 export async function ensureDreamRoutine(
   appContext: Pick<RomeAppContext, "listRoutines" | "runAction">,
@@ -58,10 +58,13 @@ export async function ensureDreamRoutine(
   if (!current && !stale.length && legacy && !legacy.enabled) return "exists";
 
   if (!current) {
+    // A paused routine is the guardian's off switch, and its replacement keeps it.
+    const enabled = !stale.length || stale.some((routine) => routine.enabled);
     // The runtime stamps the calling app as the routine's manager, so a
     // guardian cannot delete it.
     const result = await appContext.runAction("system:create_routine", {
       name: DREAM_ROUTINE_NAME,
+      ...(enabled ? {} : { enabled: false }),
       trigger: {
         type: "schedule",
         tzid: REVIEW_TZID,

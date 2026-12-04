@@ -22,6 +22,7 @@ function deps(routineNames: string[]) {
           name,
           actionName: "dream:dream",
           enabled: true,
+          managedBy: "dream",
           trigger: { type: "schedule", localTime: "04:00", rrule: "FREQ=DAILY;INTERVAL=2" },
         })),
       ),
