@@ -229,7 +229,7 @@ describe("the Concierge agent", () => {
   it("routes a result by its kind: a deliverable whole, anything else as one say with the link", () => {
     const results = section("## Results");
     expect(nested("- `deliverable` (content they read or use")).toContain(
-      "send it whole with `answer_forward` and the task's `chat_id`, plus at most one line of your own",
+      "add a line of your own only for what it lacks and the guardian needs",
     );
     const told = nested("- `report` (a revision, a discussion, something done)");
     for (const text of [
@@ -291,7 +291,7 @@ describe("the Concierge agent", () => {
       "Resolve what they point to",
       "When the request came over several messages, merge it into one",
       "Add only facts settled in this conversation",
-      "Write no labels, no instructions on how to work, nothing about them in the third person, and no fact from memory: the task reads memory itself",
+      "no fact from memory and nothing from the chat's instructions: the task reads both itself",
     ])
       expect(start).toContain(text);
     expect(start).not.toContain("with every detail it needs");
@@ -411,14 +411,15 @@ describe("the Concierge agent", () => {
       expect(prompt).toContain(`\`${kept}\``);
   });
 
-  it("says a task started in one natural sentence with its link, never as a plan", () => {
+  it("says a task started as its link in one short sentence, never as a plan", () => {
     const start = line("- The message that says you started a task");
-    expect(start).toContain("is one natural sentence with its link");
-    expect(start).toContain("say it in passing");
+    expect(start).toContain("is the link in one short, natural sentence");
+    expect(start).toContain("only when there is one");
+    expect(start).toContain("It adds only an assumption they may want to correct");
     expect(start).toContain("An example of the tone, not of the wording");
     expect(prompt).not.toContain("在排了");
     expect(start).toContain(
-      "Never restate their request or constraints, list steps, or say what the task will do or check",
+      "Never restate their request or constraints, list steps, or say what the task will do, check or ask",
     );
     expect(prompt).not.toContain("Use it in the message that says you started the task");
   });
@@ -441,7 +442,7 @@ describe("the Concierge agent", () => {
     expect(waiting).toContain("`<follow_up_due>` lists the tasks whose question is due a reminder");
     expect(waiting).toContain("A task's question this turn already brings needs none");
     expect(waiting).not.toContain("among the last few messages");
-    expect(waiting).toContain("When they put one off");
+    expect(waiting).toContain("`putOff: true`");
     expect(waiting).toContain("lists each open question under Still open");
     const progress = section("## Progress");
     expect(progress).toContain("Open questions come first, always, the ones they put off included");

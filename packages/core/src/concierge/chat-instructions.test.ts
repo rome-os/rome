@@ -37,16 +37,21 @@ describe("changedInstructions", () => {
     );
   });
 
-  it("refuses a decision without its text or the guardian's words, and an unknown id", () => {
+  it("refuses a decision without its text or the guardian's words", () => {
     for (const change of [
       { addDecisions: [{ source: "x" }] },
       { addDecisions: [{ text: "x" }] },
       { addDecisions: [{ text: "x".repeat(301), source: "x" }] },
-      { removeDecisions: ["missing"] },
       { notes: 3 },
     ]) {
       expect(() => changedInstructions(NO_INSTRUCTIONS, change)).toThrow(ChatInstructionsError);
     }
+  });
+
+  it("counts an id that names no decision as removed already", () => {
+    expect(changedInstructions(NO_INSTRUCTIONS, { removeDecisions: ["missing"] })).toEqual(
+      NO_INSTRUCTIONS,
+    );
   });
 });
 

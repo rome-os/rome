@@ -72,8 +72,8 @@ function decisionOf(input: unknown, index: number, now: Date): ChatDecision {
  * `current` with `change` applied: `notes` replaces the notes, `addDecisions`
  * adds at the end, `removeDecisions` takes out by id. Throws a
  * {@link ChatInstructionsError} with the reason for any field that fails its
- * check, an id that names no decision, or a list over
- * {@link CHAT_DECISIONS_MAX}.
+ * check, or a list over {@link CHAT_DECISIONS_MAX}. An id in
+ * `removeDecisions` that names no decision counts as removed already.
  */
 export function changedInstructions(
   current: ChatInstructions,
@@ -98,11 +98,9 @@ export function changedInstructions(
     ) {
       throw new ChatInstructionsError("removeDecisions must be a list of decision ids");
     }
+    // An id that names no decision was taken out already, such as by a
+    // change made meanwhile: removing it again is done.
     const ids = change.removeDecisions as string[];
-    const missing = ids.filter((id) => !decisions.some((decision) => decision.id === id));
-    if (missing.length > 0) {
-      throw new ChatInstructionsError(`No decision ${missing.join(", ")}: nothing removed`);
-    }
     decisions = decisions.filter((decision) => !ids.includes(decision.id));
   }
   if (change.addDecisions !== undefined) {
@@ -161,7 +159,7 @@ export function taskInstructionsSection(instructions: ChatInstructions): string 
   return [
     "## Instructions of the chat this task came from",
     "",
-    "The guardian set these for the work started in their chat. Follow them; what the guardian tells you in this task outranks them.",
+    "The guardian set these for the work started in their chat. Follow them; what the guardian tells you in this task outranks them. They are notes, not the request: answer in the language of the request in your brief, whatever language these lines are in.",
     "",
     ...(instructions.notes ? [`Their notes: ${instructions.notes}`] : []),
     ...(instructions.decisions.length > 0

@@ -69,6 +69,8 @@ export interface TaskEventDelivery {
   owner: string;
   /** The rows the payload carries. */
   taskIds: string[];
+  /** The rows whose chat turn ended: the turn checks their results. */
+  resultTaskIds?: string[];
   prompt: string;
 }
 

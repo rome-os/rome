@@ -271,6 +271,7 @@ function setup(
     turnId: "concierge-turn-1",
     askingDeviceId: undefined as string | undefined,
     widgets: "card" as WidgetDrawing,
+    actor: undefined as SessionActor | undefined,
   };
   const messages = new Map<string, Row[]>();
   /** Each turn's trace events, by `chat:turn`. */
@@ -557,6 +558,7 @@ function setup(
       ),
     getTurnPushLevel: () => here.pushLevel,
     getTurnReportedTask: () => here.reportedTask,
+    getTurnActor: () => here.actor,
   });
   const listeners: Array<(event: AgentTurnFinishedEvent) => void> = [];
   const failedBeforeStartListeners: Array<(event: AgentTurnFailedBeforeStart) => void> = [];
@@ -785,8 +787,12 @@ function setup(
     turnIn: (chatId: string) => {
       here.chat = chatId;
     },
-    refuseSends: (result: Exclude<SendResult, { ok: true }>) => {
+    refuseSends: (result: Exclude<SendResult, { ok: true }> | null) => {
       refuseWith = result;
+    },
+    /** The person whose message started the tools' turn; none for a system turn. */
+    actAs: (actor: SessionActor | undefined) => {
+      here.actor = actor;
     },
     onBackendTurn: (handler: typeof onBackendTurn) => {
       onBackendTurn = handler;
@@ -2024,18 +2030,47 @@ describe("Concierge tools", () => {
     expect(await s.taskRepo.get("task-5")).toBeNull();
   });
 
-  it("chat_send sends a result back at most twice per request when no person wrote", async () => {
+  it("chat_start counts starts called side by side, and gives back one that fails", async () => {
+    const s = setup();
+    s.refuseSends({
+      ok: false,
+      error: "down",
+      delivery: { state: "failed", error: "down", at: new Date(0) },
+    });
+    expect((await s.tool("chat_start", { title: "Broken", brief: "broken" })).isError).toBe(true);
+    s.refuseSends(null);
+    const results = await Promise.all(
+      [1, 2, 3, 4, 5, 6].map((n) => s.tool("chat_start", { title: `Part ${n}`, brief: `x${n}` })),
+    );
+    expect(results.filter((r) => !r.isError)).toHaveLength(4);
+    expect(results.filter((r) => r.isError)).toHaveLength(2);
+  });
+
+  it("chat_send sends a result back at most twice per request, in turns that check it", async () => {
     const s = setup();
     await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
-    for (const _ of [1, 2]) {
-      expect(
-        (await s.tool("chat_send", { chatId: "task-1", text: "Prices missing" })).isError,
-      ).toBeFalsy();
-    }
-    const third = await s.tool("chat_send", { chatId: "task-1", text: "Prices missing" });
+    const sendBack = () => s.tool("chat_send", { chatId: "task-1", text: "Prices missing" });
+    // A send in a turn that checks no result of the task, such as a
+    // routine's or a reminder's, never counts.
+    for (const _ of [1, 2, 3]) expect((await sendBack()).isError).toBeFalsy();
+    const release = s.service.checkingResults(CONCIERGE_CHAT, ["task-1"]);
+    // A send that never reached the task counts no time.
+    s.refuseSends({
+      ok: false,
+      error: "down",
+      delivery: { state: "failed", error: "down", at: new Date(0) },
+    });
+    expect((await sendBack()).isError).toBe(true);
+    s.refuseSends(null);
+    for (const _ of [1, 2]) expect((await sendBack()).isError).toBeFalsy();
+    const third = await sendBack();
     expect(third.isError).toBe(true);
     expect(third.content[0].text).toContain("already went back to the task 2 times");
-    expect(s.send).toHaveBeenCalledTimes(3);
+    // New work from a person starts the count again.
+    s.service.resetSendBacks("task-1");
+    expect((await sendBack()).isError).toBeFalsy();
+    release();
+    expect(s.service.checksResult(CONCIERGE_CHAT, "task-1")).toBe(false);
   });
 
   it("chat_send records an answer given for the guardian on the task's note", async () => {
@@ -2045,16 +2080,47 @@ describe("Concierge tools", () => {
     const statusOf = s.service.deps.tasks.statusOf.bind(s.service.deps.tasks);
     s.service.deps.tasks.statusOf = async (rows) =>
       new Map([...(await statusOf(rows))].map(([id, of]) => [id, { ...of, status: "needs_you" }]));
-    for (const _ of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4]) {
       expect(
-        (await s.tool("chat_send", { chatId: "task-1", text: "Use metric,\n as always" })).isError,
+        (await s.tool("chat_send", { chatId: "task-1", text: `Use metric,\n as always ${n}` }))
+          .isError,
       ).toBeFalsy();
     }
     const note = (await s.taskRepo.get("task-1"))?.note ?? "";
-    expect(note.split("\n")[0]).toBe("Booking ref in mail.");
-    expect(note).toMatch(
-      /\nDecided for the guardian \(\d{4}-\d{2}-\d{2}\): Use metric, as always$/,
+    const lines = note.split("\n");
+    expect(lines[0]).toBe("Booking ref in mail.");
+    // Only the newest three answers stay.
+    expect(lines).toHaveLength(4);
+    expect(lines[1]).toMatch(
+      /^Decided for the guardian \(\d{4}-\d{2}-\d{2}\): Use metric, as always 2$/,
     );
+    expect(lines[3]).toMatch(/as always 4$/);
+    // A send that never reached the task records nothing.
+    s.refuseSends({
+      ok: false,
+      error: "down",
+      delivery: { state: "failed", error: "down", at: new Date(0) },
+    });
+    expect((await s.tool("chat_send", { chatId: "task-1", text: "Failed one" })).isError).toBe(
+      true,
+    );
+    s.refuseSends(null);
+    expect((await s.taskRepo.get("task-1"))?.note).toBe(note);
+  });
+
+  it("chat_send records no decision for a task that waits only on an approval", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
+    const statusOf = s.service.deps.tasks.statusOf.bind(s.service.deps.tasks);
+    s.service.deps.tasks.statusOf = async (rows) =>
+      new Map(
+        [...(await statusOf(rows))].map(([id, of]) => [
+          id,
+          { ...of, status: "needs_you", openWait: { kind: "approval", id: "a1", since: 0 } },
+        ]),
+      );
+    expect((await s.tool("chat_send", { chatId: "task-1", text: "Go ahead" })).isError).toBeFalsy();
+    expect((await s.taskRepo.get("task-1"))?.note ?? "").not.toContain("Decided for the guardian");
   });
 
   it("marks a waiting task's question due a follow-up until one of the chat's last messages names it", async () => {
@@ -2077,6 +2143,16 @@ describe("Concierge tools", () => {
     for (let i = 0; i < FOLLOW_UP_GAP; i++) {
       chat.push({ role: i % 2 ? "assistant" : "user", content: textContent(`Line ${i}`) });
     }
+    expect(await s.service.followUpDue(CONCIERGE_CHAT, "guardian")).toBe(due); // Put off, it is due no more, until the task asks something new.
+    expect((await s.tool("chat_update", { chatId: "task-1", putOff: true })).isError).toBeFalsy();
+    expect(await s.service.followUpDue(CONCIERGE_CHAT, "guardian")).toBeNull();
+    s.service.deps.tasks.statusOf = async (rows) =>
+      new Map(
+        [...(await statusOf(rows))].map(([id, of]) => [
+          id,
+          { ...of, status: "needs_you", waitingSince: 42 },
+        ]),
+      );
     expect(await s.service.followUpDue(CONCIERGE_CHAT, "guardian")).toBe(due);
   });
 
@@ -2850,6 +2926,7 @@ describe("Concierge tools", () => {
 
     it("topic_update records the main chat's instructions, which its header and its tasks read", async () => {
       const s = setup();
+      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       const { chatId } = JSON.parse(
         (await s.tool("chat_start", { title: "Repo", brief: "Fix the build" })).content[0].text,
       );
@@ -2897,9 +2974,40 @@ describe("Concierge tools", () => {
       expect(s.send.mock.lastCall?.[1].text).toMatch(
         /^And the lint\n\n## Instructions of the chat this task came from\n[\s\S]*Their notes: Discuss with me before changing code\.$/,
       );
-      const refused = await s.tool("topic_update", { removeDecisions: ["nope"] });
-      expect(refused.isError).toBe(true);
-      expect(refused.content[0].text).toContain("No decision nope");
+      // A decision taken out already, such as by a change made meanwhile, is done.
+      expect((await s.tool("topic_update", { removeDecisions: ["nope"] })).isError).toBeFalsy();
+      // Cleared, a follow-up says so once, and then carries nothing.
+      await s.tool("topic_update", { notes: "" });
+      await s.tool("chat_send", { chatId, text: "And the docs" });
+      expect(s.send.mock.lastCall?.[1].text).toBe(
+        "And the docs\n\n## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.",
+      );
+      await s.tool("chat_send", { chatId, text: "And the changelog" });
+      expect(s.send.mock.lastCall?.[1].text).toBe("And the changelog");
+    });
+
+    it("topic_update records an authorization only from the guardian's own turn", async () => {
+      const s = setup();
+      const authorize = () =>
+        s.tool("topic_update", {
+          addDecisions: [
+            { text: "May spend up to €20", source: "spend up to 20", scope: "authorization" },
+          ],
+        });
+      for (const actor of [
+        { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" } as SessionActor,
+        undefined,
+      ]) {
+        s.actAs(actor);
+        const refused = await authorize();
+        expect(refused.isError).toBe(true);
+        expect(refused.content[0].text).toContain("only the guardian's own message");
+      }
+      expect(
+        (await s.service.chatInstructionsOf(CONCIERGE_CHAT, "guardian"))?.instructions.decisions,
+      ).toEqual([]);
+      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
+      expect((await authorize()).isError).toBeFalsy();
     });
 
     it("topic_update refuses more decisions than a chat keeps, and changes nothing", async () => {
@@ -2912,6 +3020,31 @@ describe("Concierge tools", () => {
       expect(refused.isError).toBe(true);
       expect(refused.content[0].text).toContain(`at most ${CHAT_DECISIONS_MAX} decisions`);
       expect(s.deps.webchatRepo.setChatInstructions).not.toHaveBeenCalled();
+    });
+
+    it("a settings change whose instructions fail writes no name and no folders", async () => {
+      const s = setup();
+      const many = Array.from({ length: CHAT_DECISIONS_MAX + 1 }, (_, i) => ({
+        text: `Rule ${i}`,
+        source: "said so",
+      }));
+      await expect(
+        s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+          name: "Renamed",
+          addWorkingFolders: [{ kind: "project", path: "rome-oss" }],
+          addDecisions: many,
+        }),
+      ).rejects.toThrow(`at most ${CHAT_DECISIONS_MAX} decisions`);
+      // Instructions that keep changing under it fail it before the rename.
+      s.deps.webchatRepo.setChatInstructions = rs.fn(async () => false);
+      await expect(
+        s.service.updateTopicChatSettings(TOPIC_CHAT, "guardian", {
+          name: "Renamed",
+          notes: "Tell me less.",
+        }),
+      ).rejects.toThrow("kept changing");
+      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.updateSessionName).not.toHaveBeenCalled();
     });
 
     it("a topic chat with no working folders says so, and the main chat has no list", async () => {

@@ -178,7 +178,10 @@ export async function renderTaskEvents(
   tasks: DirtyTask[],
 ): Promise<TaskEventDelivery[]> {
   const { tasks: store, messages } = service.deps;
-  const byChat = new Map<string, { taskIds: string[]; blocks: string[]; owner: string }>();
+  const byChat = new Map<
+    string,
+    { taskIds: string[]; resultTaskIds: string[]; blocks: string[]; owner: string }
+  >();
   for (const task of tasks) {
     const found = await store.repo.getWithChat(task.taskId);
     if (!found) continue;
@@ -187,7 +190,12 @@ export async function renderTaskEvents(
     const status = (await store.statusOf([row], { asReported: true })).get(row.id);
     // The chat the row reports to now: its own while live, else its owner's main chat.
     const key = found.conciergeChat.id;
-    const group = byChat.get(key) ?? { taskIds: [], blocks: [], owner: found.owner };
+    const group = byChat.get(key) ?? {
+      taskIds: [],
+      resultTaskIds: [],
+      blocks: [],
+      owner: found.owner,
+    };
     byChat.set(key, group);
     group.taskIds.push(task.taskId);
     const blocks = group.blocks;
@@ -201,6 +209,7 @@ export async function renderTaskEvents(
       lines.push(`chat: ${running ? "running" : "idle"}`);
     }
     const wantsReply = caughtUp || changes.some((kind) => kind.startsWith("turn_end"));
+    if (changes.some((kind) => kind.startsWith("turn_end"))) group.resultTaskIds.push(task.taskId);
     if (row.sessionId && wantsReply) {
       const final = await finalAnswer(messages, taskChatPlace(row.sessionId));
       const latest = final?.answer;
@@ -261,10 +270,11 @@ export async function renderTaskEvents(
       .join(" ");
     blocks.push(`<task ${attrs}>\n${lines.join("\n")}\n</task>`);
   }
-  return [...byChat.entries()].map(([chatId, { taskIds, blocks, owner }]) => ({
+  return [...byChat.entries()].map(([chatId, { taskIds, resultTaskIds, blocks, owner }]) => ({
     chatId,
     owner,
     taskIds,
+    resultTaskIds,
     prompt: `<task_events>\n${blocks.join("\n")}\n</task_events>`,
   }));
 }
@@ -299,20 +309,27 @@ export function startConciergeEvents(
   const coalescer = new TaskEventCoalescer({
     now: () => Date.now(),
     render: (dirty) => renderTaskEvents(service, dirty),
-    deliver: async ({ chatId: from, owner, prompt, taskIds }) => {
+    deliver: async ({ chatId: from, owner, prompt, taskIds, resultTaskIds }) => {
       // A row whose chat is gone or archived reports to the main chat.
       const chatId = await service.deliveryChat(from, owner);
       if (!chatId) return "failed";
       // Most reports need no word, so the turn shows no sign that it runs
       // until the Concierge speaks.
-      return await service.systemTurnOutcome(chatId, prompt, {
-        quiet: true,
-        pushLevel: "active",
-        taskIds,
-        // Judging a result, routing it and deciding for the guardian takes
-        // more thought than a chat line: the guardian's own turns stay low.
-        reasoningEffort: TASK_EVENTS_EFFORT,
-      });
+      // The tasks whose result this turn checks: a send back to one of
+      // them counts against its request's limit.
+      const release = service.checkingResults(chatId, resultTaskIds ?? []);
+      try {
+        return await service.systemTurnOutcome(chatId, prompt, {
+          quiet: true,
+          pushLevel: "active",
+          taskIds,
+          // Judging a result, routing it and deciding for the guardian takes
+          // more thought than a chat line: the guardian's own turns stay low.
+          reasoningEffort: TASK_EVENTS_EFFORT,
+        });
+      } finally {
+        release();
+      }
     },
     carried: (taskId) => service.carriesReport(taskId),
     // A report that ran to its end: its results are said, and the guardian
@@ -942,6 +959,8 @@ export function startConciergeEvents(
     tasks.onEnded((row) => {
       if (row.sessionId) {
         void guard("task cards closed", service.cardSettled(row.sessionId, "openCards"));
+        // A task that starts again reads its chat's instructions anew.
+        service.forgetInstructionsGiven(row.sessionId);
       }
     }),
     approvals.onCreated((approval) => void guard("approval event", onApproval(approval))),
