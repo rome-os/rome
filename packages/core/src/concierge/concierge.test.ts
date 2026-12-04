@@ -39,7 +39,7 @@ import { conciergeMessageTurns } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { readWebchatMessages } from "../webchat/adapter.js";
 import type { AgentTurnFailedBeforeStart, TurnLifecycleListener } from "../agent/index.js";
-import { CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
+import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import { startConciergeEvents, TASK_EVENTS_EFFORT } from "./events.js";
 import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
@@ -173,7 +173,7 @@ function pageOf(rows: Row[], place: Place, end: number, limit: number): MessageP
 const LOCAL_NOW = "Fri 20/11/2026 09:30 (Europe/Berlin)";
 
 /** The lines that open every Concierge turn's input in the main chat. */
-const MAIN_LINE = `<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian"/>\n<now>${LOCAL_NOW}</now>\n\n`;
+const MAIN_LINE = `<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian"/>\n<chat_instructions chat="concierge"/>\n<now>${LOCAL_NOW}</now>\n\n`;
 
 /** What the Concierge has already said in its running turn, unless a test says it has not. */
 const ACKNOWLEDGEMENT: Row = {
@@ -443,6 +443,22 @@ function setup(
           ...sessions.get(id),
           workingFolders: folders.length > 0 ? [...folders] : null,
         });
+        return true;
+      }),
+      setChatInstructions: rs.fn(async (id: string, value: unknown, ifCurrent?: unknown) => {
+        const stored = sessions.get(id)?.chatInstructions ?? null;
+        const empty = (v: unknown) =>
+          !v ||
+          (!(v as { notes: string }).notes &&
+            (v as { decisions: unknown[] }).decisions.length === 0);
+        if (
+          ifCurrent !== undefined &&
+          !(empty(ifCurrent) && stored === null) &&
+          JSON.stringify(stored) !== JSON.stringify(ifCurrent)
+        ) {
+          return false;
+        }
+        sessions.set(id, { ...sessions.get(id), chatInstructions: empty(value) ? null : value });
         return true;
       }),
       // The activity's own sources (activity.test.ts covers it).
@@ -2819,6 +2835,8 @@ describe("Concierge tools", () => {
         chatId: TOPIC_CHAT,
         name: "Calendar",
         workingFolders: stored,
+        notes: "",
+        decisions: [],
       });
       // Applied to the list as stored: written only while it is still that list.
       expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(TOPIC_CHAT, stored, []);
@@ -2828,6 +2846,72 @@ describe("Concierge tools", () => {
       expect(header).toContain(
         '- folder "/Users/ray/code/rome" on device "MacBook": chat_start deviceFolder={"deviceId":"mac-1","path":"/Users/ray/code/rome"}',
       );
+    });
+
+    it("topic_update records the main chat's instructions, which its header and its tasks read", async () => {
+      const s = setup();
+      const { chatId } = JSON.parse(
+        (await s.tool("chat_start", { title: "Repo", brief: "Fix the build" })).content[0].text,
+      );
+      expect(await s.service.taskChatInstructions(chatId)).toBeNull();
+      const recorded = JSON.parse(
+        (
+          await s.tool("topic_update", {
+            notes: "Discuss with me before changing code.",
+            addDecisions: [
+              {
+                text: "May merge my PRs once CI is green",
+                source: "CI 绿了就帮我合",
+                scope: "authorization",
+              },
+            ],
+          })
+        ).content[0].text,
+      );
+      expect(recorded).toMatchObject({
+        chatId: CONCIERGE_CHAT,
+        notes: "Discuss with me before changing code.",
+        decisions: [{ text: "May merge my PRs once CI is green", scope: "authorization" }],
+      });
+      const [decision] = recorded.decisions;
+      const header = await s.service.turnHeader({
+        id: CONCIERGE_CHAT,
+        name: "Concierge",
+        main: true,
+      });
+      expect(header).toContain(
+        `<chat_instructions chat="concierge">\nnotes: Discuss with me before changing code.\ndecisions:\n- [${decision.id}] authorization: May merge my PRs once CI is green (from: "CI 绿了就帮我合"; ${decision.at.slice(0, 10)})\n</chat_instructions>`,
+      );
+      // The task reads them, and a follow-up carries them only once they change.
+      const task = await s.service.taskChatInstructions(chatId);
+      expect(task).toContain("Their notes: Discuss with me before changing code.");
+      expect(task).toContain("- authorization: May merge my PRs once CI is green");
+      await s.tool("chat_send", { chatId, text: "Also the tests" });
+      expect(s.send).toHaveBeenLastCalledWith(
+        expect.anything(),
+        { text: "Also the tests" },
+        expect.anything(),
+      );
+      await s.tool("topic_update", { removeDecisions: [decision.id] });
+      await s.tool("chat_send", { chatId, text: "And the lint" });
+      expect(s.send.mock.lastCall?.[1].text).toMatch(
+        /^And the lint\n\n## Instructions of the chat this task came from\n[\s\S]*Their notes: Discuss with me before changing code\.$/,
+      );
+      const refused = await s.tool("topic_update", { removeDecisions: ["nope"] });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain("No decision nope");
+    });
+
+    it("topic_update refuses more decisions than a chat keeps, and changes nothing", async () => {
+      const s = setup();
+      const many = Array.from({ length: CHAT_DECISIONS_MAX + 1 }, (_, i) => ({
+        text: `Rule ${i}`,
+        source: "said so",
+      }));
+      const refused = await s.tool("topic_update", { addDecisions: many });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain(`at most ${CHAT_DECISIONS_MAX} decisions`);
+      expect(s.deps.webchatRepo.setChatInstructions).not.toHaveBeenCalled();
     });
 
     it("a topic chat with no working folders says so, and the main chat has no list", async () => {
@@ -2982,7 +3066,7 @@ describe("Concierge tools", () => {
       const s = setup();
       const main = await s.tool("topic_update", { name: "Other" });
       expect(main.isError).toBe(true);
-      expect(main.content[0].text).toContain("The main chat has no settings here");
+      expect(main.content[0].text).toContain("The main chat keeps only instructions here");
       s.turnIn(TOPIC_CHAT);
       const unknown = await s.tool("topic_update", {
         addWorkingFolders: [{ kind: "project", path: "nowhere" }],
@@ -5681,10 +5765,10 @@ describe("Concierge chat", () => {
       owners,
     } as unknown as ConciergeDeps);
     expect(await service.turnHeader({ id: annMain, name: "Concierge", main: true })).toBe(
-      `<concierge_chat id="${annMain}" name="Concierge" main="true"/>\n<concierge_owner role="visitor" email="ann@example.com"/>`,
+      `<concierge_chat id="${annMain}" name="Concierge" main="true"/>\n<concierge_owner role="visitor" email="ann@example.com"/>\n<chat_instructions chat="${annMain}"/>`,
     );
     expect(await service.turnHeader({ id: "concierge", name: "Concierge", main: true })).toBe(
-      '<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian" name="Eric"/>',
+      '<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian" name="Eric"/>\n<chat_instructions chat="concierge"/>',
     );
     // The weekday and date are the chat owner's own, not the container's UTC
     // day: the guardian's zone, or a dashboard admin's own once reported.

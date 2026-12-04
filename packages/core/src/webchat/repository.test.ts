@@ -84,6 +84,22 @@ describe("WebChatRepository", () => {
     expect((await repo.getSession("topic"))?.workingFolders).toBeNull();
   });
 
+  it("writes a chat's instructions only while they are still the ones read, and stores none as null", async () => {
+    await repo.createSession("main", "Main");
+    const first = { notes: "Discuss first.", decisions: [] };
+    expect(await repo.setChatInstructions("main", first, null)).toBe(true);
+    expect((await repo.getSession("main"))?.chatInstructions).toEqual(first);
+    const second = {
+      notes: "Discuss first.",
+      decisions: [{ id: "d1", text: "Metric", source: "公制", at: "2026-12-04T00:00:00.000Z" }],
+    };
+    expect(await repo.setChatInstructions("main", second, first)).toBe(true);
+    // A save made against the earlier read writes nothing.
+    expect(await repo.setChatInstructions("main", null, first)).toBe(false);
+    expect(await repo.setChatInstructions("main", { notes: "", decisions: [] }, second)).toBe(true);
+    expect((await repo.getSession("main"))?.chatInstructions).toBeNull();
+  });
+
   it("lists a turn's messages in the order they were stored, even inside one second", async () => {
     await repo.createSession("chat-1", "Chat");
     // Ids that sort against the insertion order, so only the order of storing can win.

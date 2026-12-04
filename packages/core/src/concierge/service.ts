@@ -12,6 +12,7 @@ import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatRef,
   type MessageStatusEvent,
+  type ChatInstructions,
   type TopicChatSettings,
   type WorkingFolder,
 } from "@rome/api-types/concierge";
@@ -65,6 +66,14 @@ import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
 import type { TaskSchedules } from "./task-schedule.js";
 import { latestSaid, type TaskChatMessages, taskChatPlace } from "./task-chat.js";
+import {
+  ChatInstructionsError,
+  changedInstructions,
+  chatInstructionsBlock,
+  instructionsOf,
+  instructionsStamp,
+  taskInstructionsSection,
+} from "./chat-instructions.js";
 import type { TaskChecks } from "./task-checks.js";
 import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
@@ -266,6 +275,7 @@ export interface ConciergeDeps {
     | "deleteSessionIn"
     | "deleteSession"
     | "setWorkingFolders"
+    | "setChatInstructions"
   >;
   /** The device connection, which checks a topic chat's new device working
    *  folder. Absent, none can be added. */
@@ -615,10 +625,10 @@ export class ConciergeService {
     const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
     // A topic chat's working folders, where its tasks can work: the main chat
     // has none.
-    if (!chat.main) {
-      const stored = await this.deps.webchatRepo.getSession(chat.id);
-      lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
-    }
+    const stored = await this.deps.webchatRepo.getSession(chat.id);
+    if (!chat.main) lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
+    // The chat's instructions, which the work started here follows.
+    lines.push(chatInstructionsBlock(chat.id, instructionsOf(stored?.chatInstructions)));
     const due = await this.followUpDue(chat.id, ownerKey).catch((error: unknown) => {
       log.warn("follow-up check failed", {
         chatId: chat.id,
@@ -676,11 +686,89 @@ export class ConciergeService {
     if (!chat || !isConciergeChat(chat) || this.isMainChat(chat) || ownerOf(chat) !== owner) {
       return null;
     }
+    const instructions = instructionsOf(chat.chatInstructions);
     return {
       name: chat.name,
       workingFolders: chat.workingFolders ?? [],
+      notes: instructions.notes,
+      decisions: instructions.decisions,
       archived: !!chat.archivedAt,
     };
+  }
+
+  /**
+   * Concierge chat `chatId`'s instructions, the main chat's or a topic
+   * chat's, when it is `owner`'s; null for any other chat.
+   */
+  async chatInstructionsOf(chatId: string, owner: ConciergeOwner) {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat || !isConciergeChat(chat) || ownerOf(chat) !== owner) return null;
+    return { instructions: instructionsOf(chat.chatInstructions), archived: !!chat.archivedAt };
+  }
+
+  /**
+   * Changes Concierge chat `chatId`'s instructions, as the Concierge's
+   * `topic_update` and a topic chat's Settings do: `notes` replaces the
+   * notes, `addDecisions` and `removeDecisions` change the decisions as they
+   * are stored when written, so a change made meanwhile stays. Everything is
+   * checked before anything is written. Answers the instructions as they now
+   * are.
+   */
+  async updateChatInstructions(
+    chatId: string,
+    owner: ConciergeOwner,
+    change: { notes?: unknown; addDecisions?: unknown; removeDecisions?: unknown },
+  ): Promise<ChatInstructions> {
+    const found = await this.chatInstructionsOf(chatId, owner);
+    if (!found) throw new TopicChatSettingsError(`No Concierge chat ${chatId}`, "not_found");
+    if (found.archived) {
+      throw new TopicChatSettingsError(
+        "This chat is archived. Unarchive it to change its instructions.",
+        "archived",
+      );
+    }
+    let stored = found.instructions;
+    const now = new Date();
+    for (let attempt = 0; ; attempt++) {
+      let next: ChatInstructions;
+      try {
+        next = changedInstructions(stored, change, now);
+      } catch (error) {
+        if (!(error instanceof ChatInstructionsError)) throw error;
+        throw new TopicChatSettingsError(error.message, "invalid");
+      }
+      if (await this.deps.webchatRepo.setChatInstructions(chatId, next, stored)) return next;
+      if (attempt >= 4) {
+        throw new TopicChatSettingsError("The instructions kept changing. Try again.", "conflict");
+      }
+      stored = instructionsOf((await this.deps.webchatRepo.getSession(chatId))?.chatInstructions);
+    }
+  }
+
+  /** What each task chat last read of its chat's instructions, by task chat id. */
+  private readonly instructionsGiven = new Map<string, string>();
+
+  /**
+   * The instructions of the Concierge chat task chat `taskChatId` was started
+   * from, as the task reads them, or null for none or no task chat. With
+   * `onlyChanged`, null also when the task already read them as they are.
+   * Either way the task counts as having read them now.
+   */
+  async taskChatInstructions(taskChatId: string, onlyChanged = false): Promise<string | null> {
+    const task = await this.deps.tasks.repo.findBySession(taskChatId);
+    if (!task) return null;
+    const source = (await this.deps.tasks.repo.getWithChat(task.id))?.conciergeChat.id;
+    const chat = source ? await this.deps.webchatRepo.getSession(source) : null;
+    const instructions = instructionsOf(chat?.chatInstructions);
+    const stamp = instructionsStamp(instructions);
+    const given = this.instructionsGiven.get(taskChatId);
+    this.instructionsGiven.set(taskChatId, stamp);
+    if (onlyChanged && given === stamp) return null;
+    // A follow-up after the instructions were cleared says so.
+    if (onlyChanged && !stamp && given) {
+      return "## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.";
+    }
+    return taskInstructionsSection(instructions);
   }
 
   /**
@@ -703,6 +791,9 @@ export class ConciergeService {
       expectedWorkingFolders?: unknown;
       addWorkingFolders?: unknown;
       removeWorkingFolders?: unknown;
+      notes?: unknown;
+      addDecisions?: unknown;
+      removeDecisions?: unknown;
     },
   ): Promise<TopicChatSettings> {
     const settings = await this.topicChatSettings(chatId, owner);
@@ -806,13 +897,34 @@ export class ConciergeService {
         );
       }
     }
+    // Checked before anything else is written, so a refused change writes nothing.
+    const instructionsChange =
+      update.notes !== undefined ||
+      update.addDecisions !== undefined ||
+      update.removeDecisions !== undefined;
+    if (instructionsChange) {
+      try {
+        changedInstructions(
+          { notes: settings.notes ?? "", decisions: settings.decisions ?? [] },
+          update,
+        );
+      } catch (error) {
+        if (!(error instanceof ChatInstructionsError)) throw error;
+        throw new TopicChatSettingsError(error.message, "invalid");
+      }
+    }
     // Renamed once the folders are written, so a refused save changes nothing.
     if (name !== undefined && name !== settings.name) {
       await this.deps.webchatRepo.updateSessionName(chatId, name);
     }
+    const instructions = instructionsChange
+      ? await this.updateChatInstructions(chatId, owner, update)
+      : { notes: settings.notes ?? "", decisions: settings.decisions ?? [] };
     return {
       name: name ?? settings.name,
       workingFolders: workingFolders ?? settings.workingFolders,
+      notes: instructions.notes,
+      decisions: instructions.decisions,
     };
   }
 

@@ -1596,7 +1596,10 @@ async function main() {
             modelAccounts.read().openai?.account,
           ),
       }),
-      chatInstructions: taskChatInstructions({ webchatRepo }),
+      chatInstructions: taskChatInstructions({
+        webchatRepo,
+        sourceInstructions: (taskChatId) => concierge.taskChatInstructions(taskChatId),
+      }),
       ownAccountName: ownAccountNames(connectionRegistry),
       // Rome is the dashboard's platform (docs/domains/chats.md).
       platformOfChannel: (channel) => {

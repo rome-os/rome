@@ -221,6 +221,17 @@ A place a [topic chat](#topic-chat)'s tasks can work in: a project, or a folder 
 - A task chat started in a project works in that project's folder, and its AGENTS.md or CLAUDE.md applies, with the folder's own settings, as in a common chat in that project. One started in a device folder runs its programs on the device, and Rome reads the folder's root AGENTS.md, else CLAUDE.md, once when the chat starts, as it does for a common chat in a device folder. Either way the task chat keeps its folder for its whole life.
 - Removing a working folder changes no task chat already started in it.
 
+## Chat instructions
+
+What the guardian wants of the work started in one [Concierge chat](#concierge-chat): the [main chat](#main-chat)'s or a [topic chat](#topic-chat)'s own. Not a [chat rule](#chat-rule), which an account's wake gate applies on a connection's chat.
+
+- They hold the guardian's **notes**, in their own words ("discuss with me before changing code", "tell me less"), and **decisions**. A decision is an authorization ("you may merge my PRs once CI is green") or a lasting correction ("always metric"), with the guardian's words it rests on, the task it came up in, and when. There is no separate list of authorizations and no report level: a note says how much they want to hear.
+- Facts about the guardian are not instructions: they stay in memory, which every chat and every task shares.
+- The Concierge records them when the guardian says them, in the chat they were said in, and tells the guardian in one line what it recorded. It follows them in that chat, and decides a task's question within an authorization; outside it, the question stays the guardian's.
+- Each task started from the chat reads them when its session opens, and a follow-up carries them again once they changed.
+- A chat keeps at most 20 decisions. Its owner reads them in the topic chat's settings, where the API can also replace the notes and remove a decision; the dashboard and the iOS app show none of them yet.
+- They are not a [working folder](#working-folder): the main chat has instructions and no working folders.
+
 ## Task
 
 One piece of work the Concierge hands to another agent. A task is its [task chat](#task-chat): the task's id is the chat's id, and its name is the chat's name. It belongs to the Concierge chat that started it, and Rome keeps beside the chat only what the chat does not hold: the Concierge chat it reports to, its start message, the Concierge's private note, and the facts Rome keeps for reporting (a result not yet reported, a report given up, a wait that expired, a no-response not yet listed, when it ended, when it was stopped).

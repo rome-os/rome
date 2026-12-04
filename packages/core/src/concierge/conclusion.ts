@@ -236,16 +236,20 @@ export const CONCLUSION_INSTRUCTION = [
 ].join("\n");
 
 /**
- * The agent context's `chatInstructions` for Rome: the conclusion instruction
- * for a task chat, whichever way its session opens, and nothing for any other
- * chat.
+ * The agent context's `chatInstructions` for Rome: for a task chat, whichever
+ * way its session opens, the conclusion instruction and the instructions of
+ * the Concierge chat it was started from (`sourceInstructions`); nothing for
+ * any other chat.
  */
 export function taskChatInstructions(deps: {
   webchatRepo: Pick<WebChatRepository, "getSession">;
+  sourceInstructions?: (taskChatId: string) => Promise<string | null>;
 }): (thread: Pick<ThreadContext, "channel" | "threadId"> | undefined) => Promise<string | null> {
   return async (thread) => {
     if (thread?.channel !== "webchat" || !thread.threadId) return null;
     const chat = await deps.webchatRepo.getSession(thread.threadId);
-    return chat?.triggerKind === TASK_CHAT_TRIGGER_KIND ? CONCLUSION_INSTRUCTION : null;
+    if (chat?.triggerKind !== TASK_CHAT_TRIGGER_KIND) return null;
+    const source = await deps.sourceInstructions?.(thread.threadId);
+    return source ? `${CONCLUSION_INSTRUCTION}\n\n${source}` : CONCLUSION_INSTRUCTION;
   };
 }

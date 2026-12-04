@@ -348,6 +348,8 @@ describe("/concierge/chats/:chatId/settings", () => {
             ? {
                 name: "Rome",
                 workingFolders: [{ kind: "project", path: "rome" }],
+                notes: "Discuss first.",
+                decisions: [],
                 archived: id === "archived",
               }
             : null,
@@ -375,11 +377,13 @@ describe("/concierge/chats/:chatId/settings", () => {
   });
   afterEach(() => testDb.close());
 
-  it("answers a topic chat's name and working folders, and 404 for any other chat", async () => {
+  it("answers a topic chat's name, working folders and instructions, and 404 for any other chat", async () => {
     const res = await app().request("/concierge/chats/topic-1/settings", guardian);
     await expect(res.json()).resolves.toEqual({
       name: "Rome",
       workingFolders: [{ kind: "project", path: "rome" }],
+      notes: "Discuss first.",
+      decisions: [],
     });
     expect((await app().request("/concierge/chats/concierge/settings", guardian)).status).toBe(404);
   });
@@ -394,8 +398,12 @@ describe("/concierge/chats/:chatId/settings", () => {
         name: undefined,
         workingFolders: [{ kind: "project", path: "rome" }],
         expectedWorkingFolders: undefined,
+        notes: undefined,
+        removeDecisions: undefined,
       },
     ]);
+    await patch("topic-1", { notes: "Tell me less.", removeDecisions: ["d1"] });
+    expect(updates[1][2]).toMatchObject({ notes: "Tell me less.", removeDecisions: ["d1"] });
     const refused = await patch("topic-1", { workingFolders: [{}, {}] });
     expect(refused.status).toBe(400);
     await expect(refused.json()).resolves.toEqual({

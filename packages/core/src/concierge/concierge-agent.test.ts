@@ -135,6 +135,8 @@ describe("the Concierge agent", () => {
     expect(each).toContain("Handle each guardian message in exactly one of three ways:");
     expect(each).toContain(
       "After `chat_send` that passed their words on as they said them, send nothing: Rome marks their message as being worked on",
+    );
+    expect(each).toContain(
       "When you interpreted or reworded what they said, add one short line with your reading",
     );
     expect(each).toContain("👍 for a plain yes or an instruction you only note");
@@ -327,8 +329,10 @@ describe("the Concierge agent", () => {
   it("answers a task's question itself only for a stated preference or the one reasonable answer", () => {
     const tiers = line("- Answer a task's question yourself, with `chat_send` to the task");
     for (const text of [
-      "only when the guardian stated the preference outright, in memory or in this chat",
-      "or one answer is plainly the only reasonable one",
+      "only when the guardian stated the preference outright, in memory, in this chat or in its instructions",
+      "when the answer falls within an authorization in its instructions",
+      "or when one answer is plainly the only reasonable one",
+      "An authorization covers only what it names: outside it, the question is theirs.",
       "Then tell them in one line what you chose and why, so they can undo it.",
       "Anything irreversible, outward-facing (a message, a post, a booking), costing money or a matter of taste is theirs",
       "anything you are unsure of: send its card with `card_forward`",
@@ -336,8 +340,28 @@ describe("the Concierge agent", () => {
     ])
       expect(tiers).toContain(text);
     expect(tiers).toContain("Rome records each answer you give for them on the task");
-    expect(tiers).toContain("pass the correction on with `chat_send`");
+    expect(tiers).toContain(
+      "pass the correction on with `chat_send`, and record it as a decision when it should last",
+    );
     expect(prompt).not.toContain("I decided X for you");
+  });
+
+  it("keeps facts in memory and each chat's rules, decisions and authorizations in its instructions", () => {
+    const instructions = section("## Chat instructions");
+    for (const text of [
+      "Memory holds facts about the guardian and is the same in every chat; tasks read it themselves",
+      "Each chat, the main chat and every topic chat, has its own instructions, shown in its `<chat_instructions>` header",
+      "Its tasks get them too",
+      "an authorization they give, or a correction they mean to last, with `addDecisions`, once",
+      "Tell them in one line what you recorded",
+    ])
+      expect(instructions).toContain(text);
+    expect(line("- Answer from what you know")).toContain(
+      "A rule, decision or authorization for the work goes in the chat's instructions instead",
+    );
+    expect(section("## Your chats")).toContain(
+      '`<chat_instructions chat="…">` holds the chat\'s instructions',
+    );
   });
 
   it("treats a milestone as progress for the progress view, not news", () => {

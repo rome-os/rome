@@ -12,7 +12,7 @@ import { ownPrompts, turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
 import type { ForwardedFrom, TaskChatWaitedOn } from "@rome/api-types/chat";
 import type { AgentPlan } from "@rome/api-types/trace-segments";
-import { CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
+import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
 import { finiteOrNull, type TaskStatusView } from "./tasks.js";
@@ -1729,10 +1729,14 @@ export async function buildConciergeTools(
           if (task) await tasks.repo.resume(task.id);
           // A scheduled task's runs are no work for one message: it links and moves none.
           const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
+          // Instructions of its chat that changed since the task read them
+          // ride this follow-up: its session read them when it opened.
+          const changed = await service.taskChatInstructions(chatId, true);
+          const sent = changed ? `${text}\n\n${changed}` : text;
           if (task && !scheduled) {
-            await sendLinked(task.id, relayed, () => sendInput(sender, chatId, text));
+            await sendLinked(task.id, relayed, () => sendInput(sender, chatId, sent));
             if (relayed) await pointTaskTo(chatId, relayed);
-          } else await sendInput(sender, chatId, text);
+          } else await sendInput(sender, chatId, sent);
           return "Sent; the task chat takes it as input.";
         }),
     },
@@ -2052,8 +2056,8 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a topic chat's settings, the same ones its Settings dialog shows: name renames it; addWorkingFolders and removeWorkingFolders change its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices. " +
-        "Only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the topic's <working_folders> header lists it. " +
+        "Change a Concierge chat's settings. In the main chat or a topic chat: its instructions, the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
+        "In a topic chat only, the same settings its Settings dialog shows: name renames it; addWorkingFolders and removeWorkingFolders change its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices, only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the topic's <working_folders> header lists it. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
         type: "object",
@@ -2074,6 +2078,38 @@ export async function buildConciergeTools(
               "Folders to take out of the list, by kind, path and, for a device folder, deviceId.",
             items: WORKING_FOLDER_PARAMETER,
           },
+          notes: {
+            type: "string",
+            description:
+              "The guardian's notes for this chat's work, in their own words, such as 'discuss with me before changing code' or 'tell me less'. Replaces the notes: keep what still holds.",
+          },
+          addDecisions: {
+            type: "array",
+            description: `Decisions to record, at most ${CHAT_DECISIONS_MAX} in all: an authorization ("you can merge my PRs when CI is green") or a lasting correction ("always metric").`,
+            items: {
+              type: "object",
+              required: ["text", "source"],
+              properties: {
+                text: { type: "string", description: "What was decided, in one line." },
+                source: {
+                  type: "string",
+                  description: "The guardian's words it rests on, briefly quoted.",
+                },
+                scope: {
+                  type: "string",
+                  description:
+                    'What kind of decision: "authorization" for something they let you or the tasks decide; leave out for a correction.',
+                },
+                taskId: { type: "string", description: "The task it came up in, if any." },
+              },
+            },
+          },
+          removeDecisions: {
+            type: "array",
+            description:
+              "Ids of decisions to take out, as the <chat_instructions> header lists them.",
+            items: { type: "string" },
+          },
         },
       },
       handler: (input) =>
@@ -2081,24 +2117,43 @@ export async function buildConciergeTools(
           const { chatId: here } = currentTurn();
           const chatId = optionalString(args, "chatId") ?? here;
           const owner = await ownerHere();
-          if (!(await service.topicChatSettings(chatId, owner))) {
+          const instructions =
+            args.notes !== undefined ||
+            args.addDecisions !== undefined ||
+            args.removeDecisions !== undefined;
+          const settings =
+            args.name !== undefined ||
+            args.addWorkingFolders !== undefined ||
+            args.removeWorkingFolders !== undefined;
+          if (!instructions && !settings) {
             throw new Error(
-              `No topic chat ${chatId} of yours. The main chat has no settings here; chat_list lists your topic chats.`,
+              "Pass notes, addDecisions or removeDecisions, or for a topic chat name, addWorkingFolders or removeWorkingFolders.",
             );
           }
-          if (
-            args.name === undefined &&
-            args.addWorkingFolders === undefined &&
-            args.removeWorkingFolders === undefined
-          ) {
-            throw new Error("Pass name, addWorkingFolders or removeWorkingFolders.");
+          const topic = await service.topicChatSettings(chatId, owner);
+          if (!topic) {
+            // The main chat keeps instructions, and no other settings.
+            if (settings || !(await service.chatInstructionsOf(chatId, owner))) {
+              throw new Error(
+                `No topic chat ${chatId} of yours. The main chat keeps only instructions here; chat_list lists your topic chats.`,
+              );
+            }
+            const updated = await service.updateChatInstructions(chatId, owner, {
+              notes: args.notes,
+              addDecisions: args.addDecisions,
+              removeDecisions: args.removeDecisions,
+            });
+            return { chatId, ...updated };
           }
-          const settings = await service.updateTopicChatSettings(chatId, owner, {
+          const updated = await service.updateTopicChatSettings(chatId, owner, {
             name: args.name,
             addWorkingFolders: args.addWorkingFolders,
             removeWorkingFolders: args.removeWorkingFolders,
+            notes: args.notes,
+            addDecisions: args.addDecisions,
+            removeDecisions: args.removeDecisions,
           });
-          return { chatId, ...settings };
+          return { chatId, ...updated };
         }),
     },
     {

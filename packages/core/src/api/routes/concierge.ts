@@ -128,7 +128,8 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     }
   });
 
-  // A topic chat's settings: its name and working folders. Every member
+  // A topic chat's settings: its name, working folders and instructions
+  // (notes and decisions; docs/domains/chats.md#chat-instructions). Every member
   // reads and changes them, as for the chat's follows and tasks. 404 for the
   // main chat and without the Concierge service.
   app.get("/concierge/chats/:chatId/settings", async (c) => {
@@ -141,11 +142,14 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     return c.json({
       name: settings.name,
       workingFolders: settings.workingFolders,
+      notes: settings.notes ?? "",
+      decisions: settings.decisions ?? [],
     } satisfies TopicChatSettings);
   });
 
   // Changes a topic chat's settings, as the Concierge's topic_update does:
-  // fields left out stay, and workingFolders replaces the whole list. 409 while
+  // fields left out stay, workingFolders replaces the whole list, notes
+  // replaces the notes and removeDecisions takes decisions out by id. 409 while
   // it is archived, or when expectedWorkingFolders is no longer the stored
   // list (code "conflict"); 400 with the reason for a value that fails its check.
   app.patch("/concierge/chats/:chatId/settings", async (c) => {
@@ -164,6 +168,8 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
         name: update.name,
         workingFolders: update.workingFolders,
         expectedWorkingFolders: update.expectedWorkingFolders,
+        notes: update.notes,
+        removeDecisions: update.removeDecisions,
       });
       return c.json(settings satisfies TopicChatSettings);
     } catch (error) {

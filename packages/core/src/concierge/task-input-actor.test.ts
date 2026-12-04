@@ -47,6 +47,7 @@ for (const askingDeviceId of [undefined, "synthetic-device"] as const) {
       ownerOfChat: async () => "guardian",
       promptsHandedOn: () => [],
       countSendBack: () => true,
+      taskChatInstructions: async () => null,
       carriedReport: () => undefined,
       deps: {
         webchatRepo: repo,
@@ -202,6 +203,7 @@ for (const pauseAt of ["lookup", "asking-device"] as const) {
         ownerOfChat: async () => owner,
         promptsHandedOn: () => [],
         countSendBack: () => true,
+        taskChatInstructions: async () => null,
         carriedReport: () => undefined,
         deps: {
           webchatRepo: repo,
