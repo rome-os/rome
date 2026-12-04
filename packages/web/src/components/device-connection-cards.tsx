@@ -157,7 +157,7 @@ export function LinkDeviceMenu() {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          align="start"
+          align="end"
           onCloseAutoFocus={(event) => {
             if (openingGuide.current) event.preventDefault();
             openingGuide.current = false;
