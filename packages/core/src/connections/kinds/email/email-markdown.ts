@@ -12,10 +12,11 @@
 import DOMPurify from "dompurify";
 import type { JSDOM as JSDOMClass } from "jsdom";
 import juice from "juice";
-import { marked, type Tokens } from "marked";
+import { marked } from "marked";
 import { Readability } from "@mozilla/readability";
 import type TurndownService from "turndown";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
+import { dashboardLinks, isRootRelative } from "../../outbound/dashboard-links.js";
 import type { RomeMailBody } from "./rome-cloud-mail.js";
 
 // jsdom takes about a second of CPU to load on a small VM, and most boots never
@@ -307,19 +308,11 @@ function renderMarkdown(markdown: string): string {
   return marked.parse(markdown, { ...MARKDOWN_OPTIONS, async: false }) as string;
 }
 
-// A root-relative href is a dashboard route, the shape the agent charter gives
-// file links. A mail client has no dashboard page to resolve it against, so
-// outbound mail prefixes the instance origin. `//host` names another host and
-// stays as written.
-function isRootRelative(href: string): boolean {
-  return href.startsWith("/") && !href.startsWith("//");
-}
-
 let linkDocument: Document | null = null;
 
 // Prefixes the instance origin onto each root-relative `<a href>`, keeping the
-// path, query and fragment as written. Markup with no such link comes back
-// byte for byte.
+// path, query and fragment as written: a mail client has no dashboard page to
+// resolve it against. Markup with no such link comes back byte for byte.
 function resolveHtmlLinks(html: string, instanceOrigin: string | null): string {
   if (!instanceOrigin) return html;
   linkDocument ??= createJsdom("").window.document;
@@ -333,47 +326,6 @@ function resolveHtmlLinks(html: string, instanceOrigin: string | null): string {
     resolved = true;
   }
   return resolved ? template.innerHTML : html;
-}
-
-// The text/plain alternative is markdown, so its link and definition
-// destinations get the same prefix. Only the lexer's link and definition
-// tokens are candidates, so code never is. A token is rewritten by replacing
-// its source text, which is exact only while every occurrence of that text is
-// the token itself. Text that also appears inside a code sample stays as
-// written.
-function resolveMarkdownLinks(markdown: string, instanceOrigin: string | null): string {
-  if (!instanceOrigin) return markdown;
-  const links = new Map<string, { resolved: string | null; count: number }>();
-  marked.walkTokens(marked.lexer(markdown, MARKDOWN_OPTIONS), (token) => {
-    if (token.type !== "link" && token.type !== "def") return;
-    const link = token as Tokens.Link | Tokens.Def;
-    if (!isRootRelative(link.href)) return;
-    const seen = links.get(link.raw);
-    if (seen) seen.count++;
-    else links.set(link.raw, { resolved: resolveDestination(link, instanceOrigin), count: 1 });
-  });
-  let text = markdown;
-  for (const [raw, { resolved, count }] of links) {
-    if (resolved && markdown.split(raw).length - 1 === count) text = text.split(raw).join(resolved);
-  }
-  return text;
-}
-
-// The destination follows the last `](` of `[label](dest "title")`, or the
-// `]:` of `[label]: dest`, after optional spaces and `<`. The last, because a
-// label can quote link syntax. A destination written with backslash escapes
-// does not read as `href` and stays as written, and so does a reference such
-// as `[label][ref]`, whose destination sits on its definition.
-function resolveDestination(
-  token: Tokens.Link | Tokens.Def,
-  instanceOrigin: string,
-): string | null {
-  const opener = token.raw.lastIndexOf(token.type === "link" ? "](" : "]:");
-  if (opener === -1) return null;
-  const lead = /^\s*<?/.exec(token.raw.slice(opener + 2))?.[0] ?? "";
-  const start = opener + 2 + lead.length;
-  if (!token.raw.startsWith(token.href, start)) return null;
-  return token.raw.slice(0, start) + instanceOrigin + token.raw.slice(start);
 }
 
 function escapeAttribute(value: string): string {
@@ -439,18 +391,20 @@ function wrapInShell(bodyHtml: string, instanceOrigin: string | null): string {
  * Render an outbound message into a multipart pair. AgentMail's send API takes
  * `text` and `html` together, so we always produce both: the markdown source is
  * the `text/plain` alternative and `marked`+`juice` produces the inlined HTML.
- * Root-relative links in both resolve against `instanceOrigin`, this instance's
- * public web origin, and the footer's Settings link opens its settings page.
- * Without an origin, links stay as written and Settings opens the Rome website.
+ * Links to dashboard routes in both, root-relative links and task links,
+ * resolve against `instanceOrigin`, this instance's public web origin, and the
+ * footer's Settings link opens its settings page. Without an origin, a
+ * Markdown link to a dashboard route becomes its text, a link in raw HTML stays
+ * as written, and Settings opens the Rome website.
  */
 export function markdownToEmailHtml(
   markdown: string,
   instanceOrigin: string | null = null,
 ): { html: string; text: string } {
-  const source = markdown.trim();
+  const source = dashboardLinks(markdown.trim(), instanceOrigin);
   const body = resolveHtmlLinks(renderMarkdown(source), instanceOrigin);
   const html = inlineStyles(wrapInShell(body, instanceOrigin));
-  return { html, text: resolveMarkdownLinks(source, instanceOrigin) };
+  return { html, text: source };
 }
 
 /**
@@ -486,5 +440,5 @@ export function htmlToEmailMultipart(
   const inlinedFooter = juice.inlineContent(standaloneFooter(instanceOrigin), OUTBOUND_BASE_CSS);
   const inlined = appendBeforeBodyClose(inlinedBody, inlinedFooter);
   const text = fallbackText?.trim() || htmlToMarkdown(sanitized, true);
-  return { html: inlined, text: resolveMarkdownLinks(text, instanceOrigin) };
+  return { html: inlined, text: dashboardLinks(text, instanceOrigin) };
 }

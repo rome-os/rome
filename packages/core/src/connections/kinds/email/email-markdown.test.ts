@@ -194,10 +194,10 @@ describe("dashboard links in outbound mail", () => {
     );
   });
 
-  it("leaves links relative and the footer on romeos.cc without an instance origin", () => {
+  it("keeps a dashboard link's text and the footer on romeos.cc without an instance origin", () => {
     const { html, text } = markdownToEmailHtml("[file.md](</memory/topics/file.md>)");
-    expect(hrefs(html)).toEqual(["/memory/topics/file.md", "https://romeos.cc"]);
-    expect(text).toBe("[file.md](</memory/topics/file.md>)");
+    expect(hrefs(html)).toEqual(["https://romeos.cc"]);
+    expect(text).toBe("file.md");
     expect(hrefs(htmlToEmailMultipart('<a href="/desktop">browser</a>').html)).toEqual([
       "/desktop",
       "https://romeos.cc",

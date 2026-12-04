@@ -6,6 +6,8 @@ import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { SendRefused, type OutgoingAttachment, type OutgoingMessage } from "@rome-os/app-runtime";
 import { widgetText } from "../../chats/widget-text.js";
+import { getConfiguredInstanceOrigin } from "../../instance/rome-cloud-origin.js";
+import { dashboardLinks } from "./dashboard-links.js";
 
 /**
  * What `message` says on a channel that shows text only. `text` that says
@@ -25,14 +27,16 @@ export function messageAsText(message: OutgoingMessage): string {
 
 /**
  * The text a channel named `channel`, which shows text and no other part,
- * sends for `message`, as {@link messageAsText} reads it. Refuses a part that
- * is neither text nor a widget with a line of its own, and a message with no
- * text and no attachment.
+ * sends for `message`, as {@link messageAsText} reads it, with each link to a
+ * dashboard route opening on this instance's public address, or only its text
+ * without one: the platform has no dashboard to open it in. Refuses a part
+ * that is neither text nor a widget with a line of its own, and a message with
+ * no text and no attachment.
  */
 export function textToSend(channel: string, message: OutgoingMessage): string {
   refuseUnshownParts(channel, message);
   const text = messageAsText(message);
-  if (text.trim()) return text;
+  if (text.trim()) return dashboardLinks(text, getConfiguredInstanceOrigin());
   if (!message.attachments?.length) {
     throw new SendRefused("empty", `A message to ${channel} needs text or an attachment`);
   }
