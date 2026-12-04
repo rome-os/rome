@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.18](https://github.com/rome-os/rome/compare/node-v0.1.17...node-v0.1.18) (2026-12-04)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @rome-os/node-core bumped to 0.1.15
+
 ## [0.1.17](https://github.com/rome-os/rome/compare/node-v0.1.16...node-v0.1.17) (2026-12-03)
 
 
