@@ -21,6 +21,13 @@ final class ServiceConnectionsStore {
     @ObservationIgnored private let backend: RomeBackend
     @ObservationIgnored private let browser: ConnectBrowser
     @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
+    /// A page's key that a connect replaced: a reconnect to another account
+    /// ends the connection and makes a new one, with a new id.
+    private var movedTo: [String: String] = [:]
+    /// A connection this phone disconnected that left no placeholder, as
+    /// when another account of its kind stays: its page still shows it, and
+    /// what the disconnect said.
+    private var ended: [String: ServiceEntry] = [:]
     /// Waits between a connect's checks; tests skip them.
     @ObservationIgnored var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
@@ -46,14 +53,16 @@ final class ServiceConnectionsStore {
 
     /// The entry a page shows. Connecting gives a placeholder an id and
     /// disconnecting takes it away, so a key that is gone finds the entry
-    /// that took its place: the connection made from a placeholder, or the
-    /// placeholder a connection left.
+    /// that took its place: the connection a connect made, the placeholder a
+    /// connection left, or the connection as it was when it ended.
     func service(_ key: String) -> ServiceEntry? {
         guard let services else { return nil }
         if let exact = services.first(where: { $0.key == key }) { return exact }
+        if let moved = movedTo[key], let entry = services.first(where: { $0.key == moved }) { return entry }
         let kind = String(key.prefix { $0 != "#" })
         let same = services.filter { $0.kindKey == kind }
-        return key.contains("#") ? same.first { $0.connectionId == nil } : same.count == 1 ? same.first : nil
+        let replacing = key.contains("#") ? same.first { $0.connectionId == nil } : same.count == 1 ? same.first : nil
+        return replacing ?? ended[key]
     }
 
     /// Connected services, the ones that need the guardian first.
@@ -73,6 +82,7 @@ final class ServiceConnectionsStore {
         runs[key]?.cancel()
         notes[key] = nil
         phases[key] = .connecting
+        let before = Set((services ?? []).filter { $0.kindKey == entry.kindKey }.map(\.key))
         // The demo has no origin: its host stands in, as for shared links.
         let origin = backend.origin ?? URL(string: "https://\(backend.displayOrigin)")
         var runner = ConnectRunner(backend: backend, browser: browser, openDashboard: { _ in }, origin: origin)
@@ -82,6 +92,10 @@ final class ServiceConnectionsStore {
             guard !Task.isCancelled, let self else { return }
             self.runs[key] = nil
             await self.load()
+            if self.services?.contains(where: { $0.key == key }) != true,
+               let made = self.services?.first(where: { $0.kindKey == entry.kindKey && $0.isConnected && !before.contains($0.key) }) {
+                self.movedTo[key] = made.key
+            }
             // The page reads Connected from the list; only a failure stays.
             if case .failed = phase { self.phases[key] = phase } else { self.phases[key] = nil }
         }
@@ -116,6 +130,7 @@ final class ServiceConnectionsStore {
             notes[key] = String(localized: "Could not disconnect")
         }
         await load()
+        ended[key] = service(key) == nil ? entry.ended : nil
     }
 
     /// A Rome connection gives up its grant, as the web's Disconnect does:
@@ -159,12 +174,22 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
     let icon: String?
     let origin: String?
     let connectionId: String?
-    let state: State
-    let account: String?
-    let connect: MessagePart.ConnectEntry?
+    private(set) var state: State
+    private(set) var account: String?
+    private(set) var connect: MessagePart.ConnectEntry?
 
     var id: String { key }
     var isConnected: Bool { state != .notConnected }
+
+    /// The connection as it is once it ended: not connected, and connected
+    /// again only on the web, since a new connection would be another entry.
+    var ended: ServiceEntry {
+        var copy = self
+        copy.state = .notConnected
+        copy.account = nil
+        copy.connect = nil
+        return copy
+    }
 
     init(_ entry: ConnectorState) {
         key = entry.key

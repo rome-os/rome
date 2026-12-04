@@ -139,4 +139,45 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         await store.load()
         #expect(store.service("connection/google#c-9")?.isConnected == false)
     }
+
+    /// A reconnect to another account makes a new connection: the page
+    /// follows it instead of going blank.
+    @Test func aReconnectThatMakesANewConnectionKeepsThePage() async {
+        let backend = FakeBackend()
+        backend.origin = URL(string: "https://me.romeos.cc")
+        backend.connectorReads = [
+            [ConnectorState(service: "google", state: "broken", connect: oauth, origin: "connection", connectionId: "c-old")],
+            [ConnectorState(service: "google", state: "broken", connect: oauth, origin: "connection", connectionId: "c-old")],
+            [ConnectorState(service: "google", state: "working", account: "new@example.com", origin: "connection", connectionId: "c-new")],
+        ]
+        let store = store(backend)
+        await store.load()
+        store.connect("connection/google#c-old")
+        for _ in 0..<200 where store.phases["connection/google#c-old"] != nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.service("connection/google#c-old")?.account == "new@example.com")
+    }
+
+    /// Disconnecting one of two bots leaves no placeholder: the page still
+    /// shows that bot as ended, with what the instance said.
+    @Test func disconnectingOneOfTwoAccountsKeepsItsPage() async {
+        let backend = FakeBackend()
+        let second = ConnectorState(service: "telegram", state: "working", account: "@second_bot", origin: "connection", connectionId: "t-2")
+        let first = ConnectorState(service: "telegram", state: "working", account: "@first_bot", origin: "connection", connectionId: "t-1")
+        backend.connectorReads = [[first, second], [first]]
+        backend.replies = [
+            "/api/connections/t-2": [ConnectReply(ok: true, body: .object(["connection": .object(["grants": .object(["bot": .string("authorized")])])]))],
+            "/api/connections/t-2/grants/bot": [ConnectReply(ok: true, body: .object(["warning": .string("Remove Rome in Telegram too.")]))],
+        ]
+        let store = store(backend)
+        await store.load()
+        await store.disconnect("connection/telegram#t-2")
+        let page = store.service("connection/telegram#t-2")
+        #expect(page?.connectionId == "t-2")
+        #expect(page?.isConnected == false)
+        #expect(page?.connectsHere == false)
+        #expect(store.notes["connection/telegram#t-2"] == "Remove Rome in Telegram too.")
+        #expect(store.connected.map(\.key) == ["connection/telegram#t-1"])
+    }
 }
