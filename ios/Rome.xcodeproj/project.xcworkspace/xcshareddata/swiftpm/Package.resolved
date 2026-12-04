@@ -1,5 +1,5 @@
 {
-  "originHash" : "c1f346ad425ed2a72af713908dc9d91357c36f49dac08e516307447ba7223361",
+  "originHash" : "d40372ff1f8c2d435ea2e97b816aaa5991bc2dfccdb56a89418c36432a5ee79b",
   "pins" : [
     {
       "identity" : "a2ui",
@@ -17,6 +17,15 @@
       "state" : {
         "revision" : "dd4cb5c8f91623331ba023d0ab64d844f8436204",
         "version" : "2.5.2"
+      }
+    },
+    {
+      "identity" : "mermaidkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/2389-research/MermaidKit",
+      "state" : {
+        "revision" : "84c302bc93ff61e16ee903ffadfc6a9b9ceee415",
+        "version" : "2.12.1"
       }
     },
     {
