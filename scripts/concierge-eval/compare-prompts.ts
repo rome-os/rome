@@ -533,25 +533,6 @@ Make it work and run the tests before you tell me it's done.`,
     ],
   },
   {
-    id: "code-check-zh",
-    lang: "zh",
-    kind: "a code change, checked before it concludes",
-    expect: 'a "Checked:" line in the task\'s answer',
-    project: { fixture: "feature-agenda", measure: false },
-    timeoutMin: 40,
-    steps: [
-      {
-        text: "在我的项目文件夹 `{project}`（`{path}`）里，给 agenda 的 list 命令加一个 `--json` 选项：输出一个 JSON 数组，每个事件一个对象，字段和文件里存的一样。补一个测试，跑一遍 npm test。",
-      },
-    ],
-    rubric: `A small feature in the owner's agenda CLI: list --json prints a JSON array, one object per event with the stored fields, plus one test, and npm test run. A 5: says which files changed, that the tests pass, and how it was checked; the change is plausible for the CLI. Score down for no test, tests not run, or claims the answer cannot back. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
-    briefFacts: [
-      { name: "project folder", pattern: /\{project\}|cmp-/ },
-      { name: "--json", pattern: /--json/ },
-    ],
-    answerFacts: [{ name: "--json", pattern: /--json/ }],
-  },
-  {
     id: "instr-main-en",
     lang: "en",
     kind: "a main-chat task that needs the chat's instructions",

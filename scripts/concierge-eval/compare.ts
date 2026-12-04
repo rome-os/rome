@@ -343,7 +343,6 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
       tasks.map((t) => t.chatId),
       turns,
       stepMessages,
-      tasks.map((t) => t.answer),
     );
     route = tasks.length || guardian.some((t) => (t.tools.chat_start ?? 0) > 0) ? "task" : "inline";
     if (tasks.length > 1) notes.push(`${tasks.length} tasks`);

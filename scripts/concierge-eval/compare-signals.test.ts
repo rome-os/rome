@@ -95,7 +95,7 @@ describe("signalsOf", () => {
     );
   });
 
-  it("counts starts, instruction writes, decisions and checked answers", () => {
+  it("counts starts, instruction writes and decisions", () => {
     const s = signalsOf(
       [
         line("concierge.instructions", { chatId: "c1", notes: true, decisions: 1 }),
@@ -109,12 +109,7 @@ describe("signalsOf", () => {
         turn("system", { tools: { chat_start: 1 } }),
       ],
       [],
-      [
-        "Done.\n\nChecked: a fresh subagent ran the tests, all pass.",
-        "**检查：** 通过",
-        "No check.",
-      ],
     );
-    expect(s).toMatchObject({ tasksStarted: 3, instructionWrites: 1, decided: 1, checked: 2 });
+    expect(s).toMatchObject({ tasksStarted: 3, instructionWrites: 1, decided: 1 });
   });
 });
