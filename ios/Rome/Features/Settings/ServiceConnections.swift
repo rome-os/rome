@@ -21,6 +21,9 @@ final class ServiceConnectionsStore {
     @ObservationIgnored private let backend: RomeBackend
     @ObservationIgnored private let browser: ConnectBrowser
     @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
+    /// Each running connect's kind and the entries of that kind before it,
+    /// so the connection it makes is found however the wait ends.
+    @ObservationIgnored private var starts: [String: (kind: String, before: Set<String>)] = [:]
     /// A page's key that a connect replaced: a reconnect to another account
     /// ends the connection and makes a new one, with a new id.
     private var movedTo: [String: String] = [:]
@@ -82,7 +85,7 @@ final class ServiceConnectionsStore {
         runs[key]?.cancel()
         notes[key] = nil
         phases[key] = .connecting
-        let before = Set((services ?? []).filter { $0.kindKey == entry.kindKey }.map(\.key))
+        starts[key] = (entry.kindKey, Set((services ?? []).filter { $0.kindKey == entry.kindKey }.map(\.key)))
         // The demo has no origin: its host stands in, as for shared links.
         let origin = backend.origin ?? URL(string: "https://\(backend.displayOrigin)")
         var runner = ConnectRunner(backend: backend, browser: browser, openDashboard: { _ in }, origin: origin)
@@ -92,10 +95,7 @@ final class ServiceConnectionsStore {
             guard !Task.isCancelled, let self else { return }
             self.runs[key] = nil
             await self.load()
-            if self.services?.contains(where: { $0.key == key }) != true,
-               let made = self.services?.first(where: { $0.kindKey == entry.kindKey && $0.isConnected && !before.contains($0.key) }) {
-                self.movedTo[key] = made.key
-            }
+            self.follow(key)
             // The page reads Connected from the list; only a failure stays.
             if case .failed = phase { self.phases[key] = phase } else { self.phases[key] = nil }
         }
@@ -104,12 +104,26 @@ final class ServiceConnectionsStore {
     /// The guardian closed the sign-in sheet: stop waiting, and read the list
     /// once, in case they finished just before.
     private func stopConnecting() {
+        let stopped = Array(runs.keys)
         for (key, run) in runs {
             run.cancel()
             phases[key] = nil
         }
         runs = [:]
-        Task { await load() }
+        Task {
+            await load()
+            for key in stopped { follow(key) }
+        }
+    }
+
+    /// After a connect: when its page's key is gone, as a reconnect to
+    /// another account makes a new connection, the page follows the
+    /// connection that appeared.
+    private func follow(_ key: String) {
+        guard let start = starts.removeValue(forKey: key), services?.contains(where: { $0.key == key }) != true,
+              let made = services?.first(where: { $0.kindKey == start.kind && $0.isConnected && !start.before.contains($0.key) })
+        else { return }
+        movedTo[key] = made.key
     }
 
     /// Ends the connection, as the web's Disconnect does.
@@ -156,6 +170,8 @@ final class ServiceConnectionsStore {
     #if DEBUG
     /// Snapshot runs only: a connect that failed, as its page shows it.
     func showDemoPhase(_ phase: ConnectPhase?, for key: String) { phases[key] = phase }
+    /// Tests only: the guardian closed the sign-in sheet.
+    func debugSheetClosed() { stopConnecting() }
     #endif
 }
 

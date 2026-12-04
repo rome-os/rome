@@ -180,4 +180,29 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         #expect(store.notes["connection/telegram#t-2"] == "Remove Rome in Telegram too.")
         #expect(store.connected.map(\.key) == ["connection/telegram#t-1"])
     }
+
+    /// The guardian closes the sheet right after switching accounts: the
+    /// page still follows the new connection.
+    @Test func closingTheSheetAfterAReconnectKeepsThePage() async {
+        let backend = FakeBackend()
+        backend.origin = URL(string: "https://me.romeos.cc")
+        let browser = SilentBrowser()
+        let old = ConnectorState(service: "google", state: "broken", connect: oauth, origin: "connection", connectionId: "c-old")
+        backend.connectorReads = [[old], [old], [old], [ConnectorState(service: "google", state: "working", account: "new@example.com", origin: "connection", connectionId: "c-new")]]
+        let store = ServiceConnectionsStore(backend: backend, browser: browser)
+        store.sleep = { _ in try? await Task.sleep(for: .seconds(60)) }
+        await store.load()
+        store.connect("connection/google#c-old")
+        for _ in 0..<200 where browser.opened.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        backend.connectorReads = [[ConnectorState(service: "google", state: "working", account: "new@example.com", origin: "connection", connectionId: "c-new")]]
+        backend.connectorReadCount = 0
+        store.debugSheetClosed()
+        for _ in 0..<200 where store.service("connection/google#c-old")?.account != "new@example.com" {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.service("connection/google#c-old")?.account == "new@example.com")
+        #expect(store.phases["connection/google#c-old"] == nil)
+    }
 }
