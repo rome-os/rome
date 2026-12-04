@@ -31,8 +31,9 @@ describe("generateCaddyfile", () => {
     // Rsbuild emits hashed JS/CSS beneath /static. Keep that path in its own
     // file-server handle so a missing chunk is a real 404 rather than the SPA
     // HTML fallback, and make successful immutable chunks cheap to revisit.
+    // Service marks carry their content hash in the URL, so they are the same.
     expect(out).toContain("root * /app/packages/web/dist");
-    expect(out).toContain("path /static/* /assets/* /icon.svg /favicon.ico");
+    expect(out).toContain("path /static/* /assets/* /service-icons/* /icon.svg /favicon.ico");
     expect(out).toContain("file {path}");
     const assetsStart = out.indexOf("handle @spaAssets {");
     const assetsEnd = out.indexOf("\n\t@missingSpaAssets", assetsStart);
@@ -41,7 +42,7 @@ describe("generateCaddyfile", () => {
     expect(assetsBlock).toContain('header Cache-Control "public, max-age=31536000, immutable"');
     expect(assetsBlock).toContain("file_server");
     expect(assetsBlock).not.toContain("try_files");
-    expect(out).toContain("@missingSpaAssets path /static/* /assets/* /icon.svg /favicon.ico");
+    expect(out).toContain("@missingSpaAssets path /static/* /assets/* /service-icons/* /icon.svg /favicon.ico");
     expect(out).toContain("handle @missingSpaAssets {\n\t\trespond 404");
 
     // Unknown client routes still fall back to index.html, but the shell is
