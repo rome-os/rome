@@ -216,6 +216,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func appCall(appId: String, method: String, path: String, body: JSONValue?) async throws -> ConnectReply
     /// `GET /api/concierge/connectors`: every service Chat can use, and its state.
     func connectors() async throws -> [ConnectorState]
+    /// `POST /api/oauth/<provider>/start`: starts connecting `provider` with
+    /// this app's session, and answers the page where the guardian gives access.
+    func startOAuth(provider: String, reconnect: Bool) async throws -> String
     /// `GET /api/routines`: the guardian's routines. A visitor gets an error.
     func routines() async throws -> [RoutineRef]
     /// `POST /api/routines`: makes a routine and turns it on, as a routine
@@ -615,6 +618,13 @@ final class LiveBackend: RomeBackend {
         return (body["connectors"]?.array ?? []).compactMap(ConnectorState.init(json:))
     }
 
+    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
+        let query = reconnect ? [URLQueryItem(name: "reconnect", value: "1")] : []
+        let body: JSONValue = try await client.post("/oauth/\(escape(provider))/start", query: query, as: JSONValue.self)
+        guard let redirect = body["redirectUrl"]?.string else { throw APIError.decoding }
+        return redirect
+    }
+
     func routines() async throws -> [RoutineRef] {
         // A visitor's 403 only leaves the card's status out; it is no lost session.
         try await client.get("/routines", reportsUnauthorized: false)
@@ -803,6 +813,8 @@ extension RomeBackend {
     func archiveChat(_ id: String, stoppingWork: Bool) async throws { try await archiveChat(id) }
     func deleteChat(_ id: String, stoppingWork: Bool) async throws { try await deleteChat(id) }
     func chatWork(chatId: String) async throws -> ConciergeChatWork { throw APIError.notFound }
+    /// Test doubles start no OAuth.
+    func startOAuth(provider: String, reconnect: Bool) async throws -> String { throw APIError.notFound }
     /// Test doubles hold no linked files.
     func linkedFile(_ file: LinkedFile) async throws -> Data { throw APIError.notFound }
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }

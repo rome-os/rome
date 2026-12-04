@@ -24,6 +24,15 @@ struct ConnectorState: Sendable, Equatable {
     /// `capabilities.watch`: whether the service delivers what is followed
     /// there. Nil where the entry has none.
     var watch: Watch? = nil
+    /// The service's name as people read it. Nil from an older instance.
+    var label: String? = nil
+    /// Its mark: `brand:<kind>` or `glyph:<id>`.
+    var icon: String? = nil
+    /// `connection` for Rome's own, `composio` for a Composio toolkit. A
+    /// toolkit and a connection may share a service name.
+    var origin: String? = nil
+    /// The Rome connection's id, for one that exists.
+    var connectionId: String? = nil
 
     /// A service's watch capability, as a follow row reads it.
     struct Watch: Sendable, Equatable {
@@ -39,13 +48,21 @@ struct ConnectorState: Sendable, Equatable {
     }
 
     var working: Bool { state == "working" }
+    var broken: Bool { state == "broken" }
+    var name: String { label ?? service }
+    /// One entry of the list: its origin and its service.
+    var key: String { "\(origin ?? "")/\(service)" }
 
-    init(service: String, state: String?, account: String? = nil, connect: MessagePart.ConnectEntry? = nil, watch: Watch? = nil) {
+    init(service: String, state: String?, account: String? = nil, connect: MessagePart.ConnectEntry? = nil, watch: Watch? = nil, label: String? = nil, icon: String? = nil, origin: String? = nil, connectionId: String? = nil) {
         self.service = service
         self.state = state
         self.account = account
         self.connect = connect
         self.watch = watch
+        self.label = label
+        self.icon = icon
+        self.origin = origin
+        self.connectionId = connectionId
     }
 
     init?(json value: JSONValue) {
@@ -53,6 +70,10 @@ struct ConnectorState: Sendable, Equatable {
         self.service = service
         state = value["state"]?.string
         account = value["account"]?.string
+        label = value["label"]?.string
+        icon = value["icon"]?.string
+        origin = value["origin"]?.string
+        connectionId = value["connectionId"]?.string
         connect = value["connect"].flatMap { $0 == .null ? nil : MessagePart.ConnectEntry(json: $0) }
         if let watch = value["capabilities"]?["watch"], let state = watch["state"]?.string {
             var follows: [String: String] = [:]
@@ -123,10 +144,12 @@ struct ConnectRunner {
 
     /// Starts connecting `service` and waits until it works. Tells Chat in
     /// `chatId` once it does, so it goes on without the guardian typing.
-    func run(service: String, chatId: String?) async -> ConnectPhase {
+    /// `origin` picks between a connection and a toolkit of the same name.
+    func run(service: String, chatId: String?, origin entryOrigin: String? = nil) async -> ConnectPhase {
         defer { browser.close() }
+        let readConnector = { await self.readConnector(service, origin: entryOrigin) }
         do {
-            guard let fresh = await readConnector(service) else {
+            guard let fresh = await readConnector() else {
                 return .failed(String(localized: "Could not check the connection"))
             }
             if fresh.working {
@@ -137,12 +160,12 @@ struct ConnectRunner {
             let connectedAlready = try await start(fresh.connect ?? .dashboard)
             if connectedAlready {
                 await tell(chatId, service)
-                return .connected(account: await readConnector(service)?.account)
+                return .connected(account: await readConnector()?.account)
             }
             for _ in 0..<attempts {
                 await sleep(interval)
                 if Task.isCancelled { return .idle }
-                if let now = await readConnector(service), now.working {
+                if let now = await readConnector(), now.working {
                     await tell(chatId, service)
                     return .connected(account: now.account)
                 }
@@ -155,10 +178,11 @@ struct ConnectRunner {
         }
     }
 
-    /// The connector list's entry for `service` now, or nil when the list cannot be read or has none.
-    func readConnector(_ service: String) async -> ConnectorState? {
+    /// The connector list's entry for `service` now, from `origin` when it
+    /// is named, or nil when the list cannot be read or has none.
+    func readConnector(_ service: String, origin: String? = nil) async -> ConnectorState? {
         guard let list = try? await backend.connectors() else { return nil }
-        return list.first { $0.service == service }
+        return list.first { $0.service == service && (origin == nil || $0.origin == origin) }
     }
 
     /// Sends the guardian where they connect. True when the service turns out
@@ -168,6 +192,22 @@ struct ConnectRunner {
         case .romeOAuth(let url, let available, let reason):
             guard available, let link = Self.webURL(url, origin: origin) else {
                 throw Failure.reason(reason ?? String(localized: "Cannot be connected here"))
+            }
+            // The instance's own start, asked with this app's session: opened
+            // in the sign-in sheet it would come with no session, and the
+            // instance would take it for a sign-in to Rome, not a connect.
+            if let start = Self.oauthStart(link, origin: origin) {
+                let redirect: String
+                do {
+                    redirect = try await backend.startOAuth(provider: start.provider, reconnect: start.reconnect)
+                } catch {
+                    throw Failure.reason(String(localized: "Connection did not start"))
+                }
+                guard let page = Self.webURL(redirect, origin: origin) else {
+                    throw Failure.reason(String(localized: "Connection did not start"))
+                }
+                browser.open(page)
+                return false
             }
             browser.open(link)
             return false
@@ -234,6 +274,18 @@ struct ConnectRunner {
         return url
     }
 
+    /// The instance's own OAuth start (`/api/oauth/<provider>/start`), with
+    /// whether it reconnects, or nil for a link elsewhere, such as Shopify's.
+    nonisolated static func oauthStart(_ link: URL, origin: URL?) -> (provider: String, reconnect: Bool)? {
+        guard let origin, link.host() == origin.host(), link.port == origin.port else { return nil }
+        let parts = link.path().split(separator: "/")
+        guard parts.count == 4, parts[0] == "api", parts[1] == "oauth", parts[3] == "start" else { return nil }
+        let provider = String(parts[2])
+        guard !provider.isEmpty, provider.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else { return nil }
+        let query = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        return (provider, query.contains { $0.name == "reconnect" && $0.value == "1" })
+    }
+
     /// A path on this Rome's own API, the only place a card calls.
     nonisolated static func apiPath(_ value: String?) -> String? {
         guard let value, value.hasPrefix("/api/"), !value.contains(".."), !value.contains("//"), !value.contains("\\") else { return nil }
@@ -265,21 +317,39 @@ private extension Duration {
 @MainActor
 final class WebSignInBrowser: NSObject, ConnectBrowser, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?
+    /// The open sheet's mark, so a sheet the app already replaced or closed
+    /// reports nothing.
+    private var shown: UUID?
+    /// The guardian closed the sheet themselves. Not called when the app
+    /// closes it or opens the next page.
+    var onCancel: (() -> Void)?
 
     func open(_ url: URL) {
-        session?.cancel()
+        close()
+        let mark = UUID()
         // The flows end on Rome Cloud's or the service's own page, not on a link
         // back to the app: the card watches the connector list and closes this.
-        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { _, _ in }
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { [weak self] _, error in
+            guard (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin else { return }
+            Task { @MainActor in
+                guard let self, self.shown == mark else { return }
+                self.shown = nil
+                self.session = nil
+                self.onCancel?()
+            }
+        }
         session.presentationContextProvider = self
         session.prefersEphemeralWebBrowserSession = false
         self.session = session
+        shown = mark
         session.start()
     }
 
     func close() {
+        let session = session
+        self.session = nil
+        shown = nil
         session?.cancel()
-        session = nil
     }
 
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

@@ -29,6 +29,10 @@ enum SettingsRoute: Hashable {
     case liveReads(String)
     /// A synced connection's Sync history, by its personal-data source.
     case syncHistory(String)
+    /// One of the Rome's accounts and services, by its key.
+    case service(String)
+    /// Every service not connected yet.
+    case addService
     /// The default model and the AI accounts.
     case aiModel
     /// Every share link of the signed-in person.
@@ -95,8 +99,6 @@ struct MainShell: View {
     @State private var linkedFile: LinkedFileRequest?
     /// A file linked in a chat inside the Agent page, opened over it.
     @State private var agentLinkedFile: LinkedFileRequest?
-    /// A page opened from Settings, in a sheet over that sheet.
-    @State private var settingsPage: URL?
     #if DEBUG
     @State private var settingsPreview = false
     @State private var photoViewerPreview = false
@@ -154,7 +156,6 @@ struct MainShell: View {
             agentPage = nil
             page = nil
             openApp = nil
-            settingsPage = nil
             closeDrawer()
             settingsPath = routes
             showSettings = true
@@ -165,7 +166,6 @@ struct MainShell: View {
             showSettings = false
             page = nil
             openApp = nil
-            settingsPage = nil
             closeDrawer()
             show(request.topicId.map(MainSection.topic) ?? .chat)
         }
@@ -417,7 +417,6 @@ struct MainShell: View {
         showSettings = false
         page = nil
         openApp = nil
-        settingsPage = nil
         closeDrawer()
         Keyboard.dismiss()
         await Presentations.dismissAll()
@@ -717,9 +716,15 @@ struct MainShell: View {
                     case .connections:
                         ConnectionsScreen(
                             isVisitor: workspace.isVisitor,
+                            services: workspace.services,
                             onConnection: { settingsPath.append(.connection($0)) },
-                            onWeb: { if let web = model.webURL { settingsPage = InstancePages.connections(origin: web) } }
+                            onService: { settingsPath.append(.service($0)) },
+                            onAddService: { settingsPath.append(.addService) }
                         )
+                    case .service(let key):
+                        ServiceConnectionScreen(store: workspace.services, key: key)
+                    case .addService:
+                        AddServiceScreen(store: workspace.services, onService: { settingsPath.append(.service($0)) })
                     case .connection(let id):
                         ConnectionScreen(
                             id: id,
@@ -744,8 +749,6 @@ struct MainShell: View {
             }
         }
         .environment(\.pageBackground, Palette.secondaryPage)
-        // A dashboard page rises over Settings, which is still there when it closes.
-        .instancePageSheet(workspace: workspace, url: $settingsPage)
         .presentationBackground(Palette.secondaryPage)
     }
 

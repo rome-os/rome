@@ -46,11 +46,13 @@ enum ConnectionRowValue {
 }
 
 /// Settings → Connections: this phone's connections, one per capability,
-/// how rome-node stands, and the web page for accounts and services.
+/// how rome-node stands, then the Rome's accounts and services.
 struct ConnectionsScreen: View {
     let isVisitor: Bool
+    let services: ServiceConnectionsStore
     let onConnection: (String) -> Void
-    let onWeb: () -> Void
+    let onService: (String) -> Void
+    let onAddService: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -76,19 +78,9 @@ struct ConnectionsScreen: View {
                         NodeStatusRow(status: node.status)
                     }
                 }
-                // Accounts and services connect on the dashboard, which is the guardian's.
+                // The Rome's accounts and services are the guardian's.
                 if !isVisitor {
-                    SettingsGroup {
-                        Button(action: onWeb) {
-                            SettingsRow(systemImage: "macwindow", title: "Accounts and services", last: true) {
-                                Image(systemName: "arrow.up.right")
-                                    .romeFont(13, .semibold)
-                                    .foregroundStyle(Palette.sub)
-                            }
-                        }
-                        .buttonStyle(RowPressStyle())
-                        .accessibilityHint("Opens Connections on the web")
-                    }
+                    ServiceAccountsSection(store: services, onService: onService, onAdd: onAddService)
                 }
             }
             .padding(.horizontal, 16)
@@ -283,11 +275,11 @@ struct DataFlowSection: View {
         let device = model.node.device
         SettingsGroup(header: "Where your data goes") {
             HStack(alignment: .top, spacing: 4) {
-                FlowNode(symbol: device.symbol, label: device.thisDevice)
+                FlowNode(symbol: device.symbol, label: Text(device.thisDevice))
                 FlowArrow()
-                FlowNode(symbol: "server.rack", label: "Your Rome")
+                FlowNode(symbol: "server.rack", label: Text("Your Rome"))
                 FlowArrow()
-                FlowNode(symbol: "sparkle", label: "Your AI model")
+                FlowNode(symbol: "sparkle", label: Text("Your AI model"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 16)
@@ -313,9 +305,9 @@ struct DataFlowSection: View {
     }
 }
 
-private struct FlowNode: View {
+struct FlowNode: View {
     let symbol: String
-    let label: LocalizedStringKey
+    let label: Text
 
     var body: some View {
         VStack(spacing: 8) {
@@ -323,7 +315,7 @@ private struct FlowNode: View {
                 .romeFont(26)
                 .foregroundStyle(Palette.fg)
                 .frame(height: 32)
-            Text(label)
+            label
                 .romeFont(12)
                 .foregroundStyle(Palette.sub)
                 .multilineTextAlignment(.center)
@@ -334,7 +326,7 @@ private struct FlowNode: View {
     }
 }
 
-private struct FlowArrow: View {
+struct FlowArrow: View {
     var body: some View {
         Image(systemName: "chevron.right")
             .romeFont(12, .semibold)
