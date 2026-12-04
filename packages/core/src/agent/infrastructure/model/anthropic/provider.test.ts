@@ -205,6 +205,55 @@ describe("AnthropicProvider", () => {
     await session.close();
   });
 
+  it("runs an input that names another effort at it, on the live query, and the next at the session's", async () => {
+    const a = "00000000-0000-4000-8000-000000000001";
+    const b = "00000000-0000-4000-8000-000000000002";
+    const applied: unknown[] = [];
+    queryMock.mockImplementation(({ prompt }) => ({
+      async *[Symbol.asyncIterator]() {
+        const inputs = prompt[Symbol.asyncIterator]();
+        for (const [uuid, result] of [
+          [a, "first"],
+          [b, "second"],
+        ] as const) {
+          const input = (await inputs.next()).value;
+          yield { ...input, isReplay: true };
+          yield {
+            type: "result",
+            subtype: "success",
+            result,
+            num_turns: 1,
+            user_message_uuids: [uuid],
+          };
+        }
+      },
+      applyFlagSettings: rs.fn(async (settings: unknown) => {
+        applied.push(settings);
+      }),
+      close: rs.fn(),
+    }));
+    const session = await new AnthropicProvider().openSession(
+      buildParams({ config: { reasoningEffort: "low" } }),
+    );
+    const events = session.events[Symbol.asyncIterator]();
+    const resultOf = async () => {
+      for (;;) {
+        const next = (await events.next()).value as ModelSessionEvent;
+        if (next.type === "result") return next;
+      }
+    };
+    await session.sendUserInput({ text: "task events", inputId: a, reasoningEffort: "high" });
+    // A steer that asks for another effort than the running turn's waits for a turn of its own.
+    expect(
+      await session.steerUserInput!({ text: "guardian", inputId: b, reasoningEffort: "low" }),
+    ).toBe("deferred");
+    expect(await resultOf()).toMatchObject({ content: "first", reasoningEffort: "high" });
+    await session.sendUserInput({ text: "guardian", inputId: b });
+    expect(await resultOf()).toMatchObject({ content: "second", reasoningEffort: "low" });
+    expect(applied).toEqual([{ effortLevel: "high" }, { effortLevel: "low" }]);
+    await session.close();
+  });
+
   it("marks a boundary-consumed steer without creating another native turn", async () => {
     const a = "00000000-0000-4000-8000-000000000001";
     const b = "00000000-0000-4000-8000-000000000002";

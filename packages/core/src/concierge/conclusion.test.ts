@@ -1,8 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import {
   answerBody,
-  hasNothingToReport,
-  NOTHING_TO_REPORT,
   RECURRING_PREFIX,
   recurringOf,
   TASK_ANSWER_INSTRUCTION,
@@ -54,31 +52,20 @@ describe("answerBody", () => {
   });
 });
 
-describe("hasNothingToReport", () => {
-  it("holds for an answer that is only the fixed line, a recurring line aside", () => {
-    expect(hasNothingToReport(NOTHING_TO_REPORT)).toBe(true);
-    expect(hasNothingToReport(`  ${NOTHING_TO_REPORT}\n`)).toBe(true);
-    expect(hasNothingToReport(`${NOTHING_TO_REPORT}\n${RECURRING_PREFIX} daily`)).toBe(true);
-    expect(hasNothingToReport(`Saved it. ${NOTHING_TO_REPORT}`)).toBe(false);
-  });
-});
-
 describe("the instruction every task chat gets", () => {
-  it("says the answer reaches the guardian word for word, as long as its content needs", () => {
-    expect(TASK_ANSWER_INSTRUCTION).toContain(
-      "forwards your final answer to the guardian word for word",
+  it("has the task answer freely, for the Concierge to read whole", () => {
+    expect(TASK_ANSWER_INSTRUCTION).toContain("It reads your final answer whole");
+    expect(TASK_ANSWER_INSTRUCTION).toContain("in the language of the guardian's request");
+    // No length rule, no conclusion section, no kind.
+    expect(TASK_ANSWER_INSTRUCTION).not.toMatch(
+      /conclusion|rome:conclusion|Kind:|word for word|no longer|Nothing to report/,
     );
-    expect(TASK_ANSWER_INSTRUCTION).toContain("as long as its content needs and no longer");
-    expect(TASK_ANSWER_INSTRUCTION).toContain("lead with the result");
-    expect(TASK_ANSWER_INSTRUCTION).not.toMatch(/conclusion section|rome:conclusion|Kind:/);
-    // No word or character count: the task sizes its answer.
-    expect(TASK_ANSWER_INSTRUCTION).not.toMatch(/\d+ (characters|words)/);
+    expect(TASK_ANSWER_INSTRUCTION).not.toMatch(/\d+ (characters|words|sentences)/);
   });
 
-  it("puts long reference material in a file the answer links", () => {
-    expect(TASK_ANSWER_INSTRUCTION).toContain("Long reference material");
-    expect(TASK_ANSWER_INSTRUCTION).toContain("goes in a file");
-    expect(TASK_ANSWER_INSTRUCTION).toContain("link it with a Markdown link to its absolute path");
+  it("links a file it writes by its absolute path", () => {
+    expect(TASK_ANSWER_INSTRUCTION).toContain("goes in your working folder");
+    expect(TASK_ANSWER_INSTRUCTION).toContain("a Markdown link to its absolute path");
   });
 
   it("reports milestones only at their moments", () => {
@@ -93,16 +80,8 @@ describe("the instruction every task chat gets", () => {
     expect(TASK_ANSWER_INSTRUCTION).toContain(
       "An itinerary, steps, or options compared side by side go in the body of your answer, as a Markdown table",
     );
-    expect(TASK_ANSWER_INSTRUCTION).toContain("Never point the body at a card");
     expect(TASK_ANSWER_INSTRUCTION).toContain("the guardian may receive only the card");
     expect(TASK_ANSWER_INSTRUCTION).toContain("as its callout");
-  });
-
-  it("gives a result that only carries out the guardian's own choice the fixed no-news line", () => {
-    expect(TASK_ANSWER_INSTRUCTION).toContain("only confirms or carries out what they just chose");
-    expect(TASK_ANSWER_INSTRUCTION).toContain(
-      `your whole answer is then exactly "${NOTHING_TO_REPORT}", word for word`,
-    );
   });
 
   it("leaves recurring work to the Concierge's schedule, and keeps the task's own checks", () => {
@@ -114,14 +93,6 @@ describe("the instruction every task chat gets", () => {
     expect(TASK_ANSWER_INSTRUCTION).toContain(
       "Checks you defer while you work on the task are yours",
     );
-  });
-
-  it("speaks to the guardian as you, and follows the language of their request", () => {
-    expect(TASK_ANSWER_INSTRUCTION).toContain('call them "you"');
-    expect(TASK_ANSWER_INSTRUCTION).toContain(
-      "in the language of the guardian's request as your brief gives it",
-    );
-    expect(TASK_ANSWER_INSTRUCTION).not.toMatch(/English|Chinese|dashboard/);
   });
 });
 

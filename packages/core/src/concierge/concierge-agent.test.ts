@@ -93,7 +93,7 @@ describe("the Concierge agent", () => {
     const master = section("## What reaches the guardian");
     for (const text of [
       "Every other rule defers to this one",
-      "- a result: your answer to what they asked, or a task's result, forwarded as the task wrote it;",
+      "- a result: your answer to what they asked, or a task's result, told from its whole answer;",
       "- a question the work waits on, a follow-up on an open one included;",
       "- a failure;",
       "- a departure from what they asked;",
@@ -185,29 +185,30 @@ describe("the Concierge agent", () => {
       expect(prompt).not.toContain(removed);
   });
 
-  it("forwards every result as the task wrote it, with a line of its own only when needed", () => {
+  it("tells every result in one say from the whole answer: copied, summarized or left out by what the guardian needs", () => {
     const results = section("## Results");
     for (const text of [
       "with its whole `answer:`",
-      "Forward it with `answer_forward` and the task's `chat_id`, replying to the task's `start_message_id` with `replyTo`",
-      "Never rewrite, shorten or retell it",
-      "Add a line of your own only for what they need and the answer lacks: a departure from what they asked, your reading of their words, or a question the work waits on; never a summary, a highlight or advice from it",
-      "An answer that holds a code, password or token: `private: true`",
+      "Tell it in one `say`, replying to the task's `start_message_id` with `replyTo`",
+      "You have read the whole answer and the guardian has not: write what they need from it, for them",
+      "What they will use as it is, such as a draft to send, a command, code, or a table they asked for, you copy word for word",
+      "What they need to know you say in your words, as short as it can be without losing any of it",
+      "What they need not know, such as how the task went about it, you leave out",
+      "Numbers, links, versions, ids and names stay exact, and a file the answer links keeps its link",
+      "What is theirs to decide goes in, with the task's recommendation",
+      "A result that holds a code, password or token: `private: true`",
       "When the `answer` line says you have seen only its start, `chat_read` the rest",
-      "A turn that showed only cards, with no answer: send each `card id=` card with `card_forward` and nothing else",
       "Each task's result gets its own message",
-      "When `answer_forward` refuses because the answer has nothing to report, send nothing",
-      "keeping every link, figure and id exact",
-      "When the guardian asks for a task's answer again, send it with `answer_forward`",
+      "When the guardian asks for a task's answer again or in full, send what they ask for from it with `say`, word for word",
     ])
       expect(results).toContain(text);
-    // No kinds, no conclusion, no full-text flag, no say retold from a result.
-    for (const gone of ["`kind:`", "conclusion", "fullText", "`deliverable`", "`report` ("])
+    // No forward tool for answers, no kinds, no conclusion, no full-text flag.
+    for (const gone of ["answer_forward", "`kind:`", "conclusion", "fullText", "`deliverable`"])
       expect(results).not.toContain(gone);
+    expect(prompt).not.toContain("answer_forward");
     expect(prompt).not.toContain("`conclusion:`");
     expect(section("## Task events")).toContain("`answer:` is the task chat's whole final answer");
     expect(line("- Content they ask you to write")).toContain("ONE long message");
-    // The forward tools are `card_forward` and `answer_forward`, never the old one.
     expect(prompt).not.toContain("chat_forward");
     expect(line("- A failed or stopped task")).toContain("say so plainly");
   });
@@ -229,8 +230,8 @@ describe("the Concierge agent", () => {
   it("checks a result against the request and sends it back at most twice", () => {
     const check = line("- Check it against what the guardian asked");
     for (const text of [
-      "When it plainly misses that, send it back with `chat_send`, naming what is missing and asking for the whole answer again, since the guardian has not seen it",
-      "When `chat_send` refuses because it went back too often, forward what there is, with one line on what is still missing",
+      "When it plainly misses that, send it back with `chat_send`, naming what is missing, and send the guardian nothing yet",
+      "When `chat_send` refuses because it went back too often, tell them what there is, with one line on what is still missing",
       "A `by=guardian` turn is their own conversation: never send it back",
     ])
       expect(check).toContain(text);
@@ -244,7 +245,9 @@ describe("the Concierge agent", () => {
 
   it("forwards a task's card with card_forward, alone, and never composes a card from a result", () => {
     const results = section("## Results");
-    expect(results).toContain("send each `card id=` card with `card_forward` and nothing else");
+    expect(results).toContain(
+      "send each `card id=` card with `card_forward`, after your message when there is an answer, and nothing else when there is none",
+    );
     expect(section("## Task events")).toContain("`chat_read` shows every card's `cardId`");
     expect(section("## Content")).toContain(
       "Never make a card from a task's result: `card_forward` sends the task's own card.",
@@ -254,15 +257,17 @@ describe("the Concierge agent", () => {
   it("writes a task's brief as the guardian's own request, and splits only independent parts", () => {
     const start = line("- Start it with `chat_start`");
     for (const text of [
-      "Write the brief as the guardian's own request, in their voice and language",
-      "Keep their numbers, constraints and must or never phrases word for word",
-      "Resolve what they point to",
-      "When the request came over several messages, merge it into one",
-      "Add only facts settled in this conversation",
-      "no fact from memory and nothing from the chat's instructions: the task reads both itself",
+      "Write the brief the way the guardian would ask someone who has not seen it: in their voice and language, so it stands on its own",
+      "Keep their numbers and their must and never words as they said them",
+      "resolve what they point to",
+      "add only what this conversation settled",
+      "The task reads memory and the chat's instructions itself",
     ])
       expect(start).toContain(text);
     expect(start).not.toContain("with every detail it needs");
+    // One principle, not a list of don'ts.
+    for (const gone of ["Write no labels", "in the third person", "no fact from memory"])
+      expect(start).not.toContain(gone);
     expect(line("- Never merge separate requests into one task")).toContain(
       "Split one request into one task per part that stands on its own; steps that depend on each other stay in one task",
     );
@@ -282,14 +287,9 @@ describe("the Concierge agent", () => {
     expect(prompt).toContain("- A clear request: act rather than clarify.");
   });
 
-  it("asks a task for the output the guardian asked for, and adds no delivery form", () => {
-    const output = line("- Ask for the output the guardian asked for");
-    for (const text of [
-      "as they asked it: a table, a plan, a short answer",
-      "Add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card",
-      "What they left open stays open",
-    ])
-      expect(output).toContain(text);
+  it("leaves the output to the brief's principle, with no list of delivery forms", () => {
+    expect(prompt).not.toContain("- Ask for the output the guardian asked for");
+    expect(prompt).not.toContain("Add no delivery form");
   });
 
   it("answers a task's question itself only for a stated preference or the one reasonable answer", () => {
@@ -500,19 +500,19 @@ describe("the Concierge agent", () => {
       expect(rule).toContain(text);
   });
 
-  it("forwards no answer that carries no news, and judges every task turn by what it says", () => {
+  it("tells no answer that carries no news, and judges every task turn by what it says", () => {
     const results = section("## Results");
     expect(results).toContain(
       "Every turn a task chat ends arrives in `<task_events>`, whoever started it",
     );
     expect(results).toContain("Judge each by what it says, not by `by`");
     expect(line("- A new answer you have not passed on")).toContain(
-      "when the turn only carried out the guardian's pick on that task's card or approval, and the answer repeats it or has nothing to report, send nothing",
+      "when the turn only carried out the guardian's pick on that task's card or approval, and the answer repeats it or has nothing new, send nothing",
     );
     const silent = line("- Say nothing for a turn");
     expect(silent).toContain("whose answer is not new");
     expect(silent).toContain("A `by=guardian` turn they already read in the task chat");
-    expect(silent).toContain("`report: when_it_matters`: forward only news or a problem");
+    expect(silent).toContain("`report: when_it_matters`: tell only news or a problem");
     for (const removed of ['quiet="true"', "ran_on_schedule", "Stay silent unless the result"])
       expect(prompt).not.toContain(removed);
   });

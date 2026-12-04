@@ -375,7 +375,8 @@ export interface SystemTurnOptions {
    *  person the chat serves at this level. A reminder, a recovery or a notice has none. */
   pushLevel?: NotifyLevel;
   /** The tasks whose news the turn carries, as a task event's batch names them. */
-  taskIds?: readonly string[];
+  taskIds?: readonly string[] /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */;
+  reasoningEffort?: "low" | "high";
 }
 
 /**
