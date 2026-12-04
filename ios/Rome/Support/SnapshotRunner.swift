@@ -368,6 +368,14 @@ enum SnapshotRunner {
                 model.debugCommand = .route([.taskChat(chatId: "chat-notion", title: "同步 Notion 数据库")])
             }
             await capture("11-settings", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([]) }
+            // Settings is longer than a screen: its end, with Sign out and Delete account.
+            if only.isEmpty || only.contains("11k-settings-end") {
+                model.debugHealthScroll = nil
+                model.debugCommand = .settings([])
+                try? await Task.sleep(for: .seconds(1.5))
+                await capture("11k-settings-end", style: styleName, in: directory, wait: 1) { model.debugHealthScroll = "end" }
+                model.debugHealthScroll = nil
+            }
             // Where voice input and a voice conversation are offered: the Voice
             // group. Offered once Settings is open, as opening it asks the demo,
             // which offers neither.
@@ -761,6 +769,8 @@ enum SnapshotRunner {
             // Accessibility text: the sign-in and update pages scroll above their buttons.
             model.dynamicTypeOverride = .accessibility3
             await capture("35-login-ax3", style: styleName, in: directory, wait: 1) { model.debugSetPhase(.signedOut) }
+            // Signed in with no Rome running: Sign out and Delete account stack.
+            await capture("35b-login-stopped-ax3", style: styleName, in: directory, wait: 1) { model.debugSetPhase(.stopped(instanceName: String(localized: "My Rome"))) }
             await capture("36-update-ax3", style: styleName, in: directory, wait: 2) { model.openDemo(.updateRequired) }
             await capture("36b-update-background-ax3", style: styleName, in: directory, wait: 2) {
                 model.demoMinimums = .init(blocking: DemoBackend.offeredFromVersion, background: DemoBackend.releasedVersion)

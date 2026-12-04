@@ -30,6 +30,9 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     /// The chat the conversation talks in, or the last one did: its field
     /// shows the controls, and the notice of how it ended.
     private(set) var chatId: String?
+    /// A new topic chat's conversation is making its chat: `chatId` is the
+    /// blank page's draft key until then, which no page can be returned to.
+    private(set) var makingChat = false
     /// Why the last conversation ended on its own; it goes on the next edit,
     /// send or start. One without a fault also goes once seen for a while.
     private(set) var notice: VoiceConversationStopReason?
@@ -44,6 +47,8 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     @ObservationIgnored private let remote: VoiceConversationRemote
     /// Where the app's trips to the background and audio interruptions are told.
     @ObservationIgnored private let center: NotificationCenter
+    /// Counts starts, so a chat made for one conversation never lands on a later one.
+    @ObservationIgnored private var starts = 0
     /// The chat that shows the guardian's words as they are heard, then sent.
     @ObservationIgnored weak var words: VoiceConversationWords?
     /// What Rome has heard of the guardian's turn, not sent yet.
@@ -67,10 +72,24 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         start(request: request, chat: chat, words: words)
     }
 
-    func start(request: URLRequest, chat: String, words: VoiceConversationWords? = nil, session: URLSession = .shared) {
+    /// Starts a voice conversation on a new topic chat's blank page, `draft`.
+    /// Once the microphone is allowed, `makeChat` makes the chat, and the
+    /// conversation talks in it from then on: a refused microphone makes
+    /// none. nil from `makeChat` ends the conversation without a notice.
+    func start(service: VoiceInputService, draft: String, makeChat: @escaping @MainActor () async -> (chat: String, words: VoiceConversationWords?)?) {
+        guard conversation == nil, let request = service.conversationSocketRequest() else { return }
+        start(request: request, chat: draft, makeChat: makeChat)
+    }
+
+    func start(request: URLRequest, chat: String, words: VoiceConversationWords? = nil,
+               makeChat: (@MainActor () async -> (chat: String, words: VoiceConversationWords?)?)? = nil,
+               session: URLSession = .shared) {
         guard conversation == nil else { return }
+        starts += 1
+        let start = starts
         self.words = words
         chatId = chat
+        makingChat = makeChat != nil
         heard = ""
         notice = nil
         noticeTimer.cancel()
@@ -85,9 +104,24 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         remote.current = self
         let audio = makeAudio()
         self.audio = audio
+        // The made chat is where the conversation's controls and words go.
+        var make: (@MainActor () async -> String?)?
+        if let makeChat {
+            make = { @MainActor [weak self] in
+                guard let made = await makeChat() else { return nil }
+                // Only while this conversation runs: ended meanwhile, another may have started.
+                if let self, self.active, self.starts == start {
+                    self.chatId = made.chat
+                    self.words = made.words
+                    self.makingChat = false
+                }
+                return made.chat
+            }
+        }
         let conversation = VoiceConversation(
             request: request,
             chatId: chat,
+            makeChat: make,
             audio: audio,
             session: session,
             handlers: .init(
@@ -177,6 +211,7 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         conversation = nil
         audio = nil
         active = false
+        makingChat = false
         muted = false
         state = .listening
         UIApplication.shared.isIdleTimerDisabled = false

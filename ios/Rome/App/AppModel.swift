@@ -339,35 +339,44 @@ final class Workspace {
     func startTopicChat(firstMessage text: String, images: [ComposerImage] = [], blankKey: String? = nil, fromComposer: Bool = false) async -> String? {
         let startId = "start-\(UUID().uuidString)"
         if let blankKey { drafts.sending(chat: blankKey, inputId: startId, text: text, photos: images, fromComposer: fromComposer) }
-        startFailure = nil
-        let started: ConciergeChat
-        // An instance before working folders would drop them unsaid: they
-        // stay picked for one that takes them.
-        let picked = newTopicFolders
-        let folders = picked.isEmpty ? [] : (await WorkingFolderSupport.of(backend) ? picked : [])
-        do {
-            started = try await backend.startTopicChat(workingFolders: folders)
-        } catch {
-            startFailure = SendFailure(error)
+        guard let store = await startEmptyTopicChat() else {
             // Back into the blank chat's draft: its composer shows it, or,
             // if the guardian has left, the next blank chat does.
             if let blankKey { drafts.takeBack(chat: blankKey, inputId: startId) }
             return nil
         }
-        let chat = started
-        // The chat holds them now; the next blank page starts with none.
-        if !folders.isEmpty { newTopicFolders = [] }
-        topics.add(chat)
-        let store = topicStore(chat.id)
-        store.beginEmpty()
-        store.start()
         // The send keeps it under the new chat first, then the blank slot goes.
         store.send(text, images: images)
         if let blankKey {
             drafts.delivered(chat: blankKey, inputId: startId)
             drafts.discard(chat: blankKey)
         }
-        return chat.id
+        return store.sessionId
+    }
+
+    /// Starts a topic chat with nothing in it yet, in the blank page's
+    /// working folders: for a first message, or a voice conversation whose
+    /// first turn is spoken. nil when it could not, with `startFailure` set.
+    func startEmptyTopicChat() async -> TranscriptStore? {
+        startFailure = nil
+        // An instance before working folders would drop them unsaid: they
+        // stay picked for one that takes them.
+        let picked = newTopicFolders
+        let folders = picked.isEmpty ? [] : (await WorkingFolderSupport.of(backend) ? picked : [])
+        let chat: ConciergeChat
+        do {
+            chat = try await backend.startTopicChat(workingFolders: folders)
+        } catch {
+            startFailure = SendFailure(error)
+            return nil
+        }
+        // The chat holds them now; the next blank page starts with none.
+        if !folders.isEmpty { newTopicFolders = [] }
+        topics.add(chat)
+        let store = topicStore(chat.id)
+        store.beginEmpty()
+        store.start()
+        return store
     }
 
     /// A topic chat's settings, as the server has them.
@@ -1270,18 +1279,61 @@ final class AppModel {
         case .success(let url):
             do {
                 try await cloud.completeSignIn(request, callback: url)
-                // Possibly another account: the last one's workspace goes now,
-                // before its data is wiped, so nothing of it writes again.
-                leaveAccount()
-                forgetAccountData()
-                // After the wipe, so the device starts with this account's defaults.
-                node.accountStarted()
-                await openInstance(preferring: nil)
+                await didSignIn()
             } catch {
                 signInError = (error as? LocalizedError)?.errorDescription ?? String(localized: "Sign-in did not finish")
                 phase = .signedOut
             }
         }
+    }
+
+    /// A new Rome Cloud credential is kept: open its account.
+    private func didSignIn() async {
+        // Possibly another account: the last one's workspace goes now,
+        // before its data is wiped, so nothing of it writes again.
+        leaveAccount()
+        forgetAccountData()
+        // After the wipe, so the device starts with this account's defaults.
+        node.accountStarted()
+        await openInstance(preferring: nil)
+    }
+
+    /// A new Apple Account's signup: Rome Cloud's page for it, opened in the
+    /// browser, which ends in the browser sign-in `request`.
+    struct AppleSignUp {
+        let request: CloudSignInRequest
+        let url: URL
+    }
+
+    /// Sign in with Apple gave its one-time code. A known account opens at
+    /// once; a new one comes back as the signup to open in the browser, whose
+    /// callback then goes to `finishSignIn`.
+    func signInWithApple(code: String, givenName: String?, familyName: String?) async -> AppleSignUp? {
+        signInError = nil
+        browserSignIn = nil
+        phase = .signingIn
+        // Begun now: a new account's signup ends in this request's callback.
+        let request = cloud.beginSignIn()
+        do {
+            switch try await cloud.signInWithApple(code: code, givenName: givenName, familyName: familyName, resuming: request) {
+            case .signedIn:
+                await didSignIn()
+                return nil
+            case .signUp(let ticket):
+                return AppleSignUp(request: request, url: CloudAuth.appleSignUpURL(origin: cloud.origin, ticket: ticket))
+            }
+        } catch {
+            signInError = (error as? LocalizedError)?.errorDescription ?? String(localized: "Sign-in did not finish")
+            phase = .signedOut
+            return nil
+        }
+    }
+
+    /// Apple's sheet ended before Rome Cloud saw a code. Closing it is no error.
+    func appleSignInFailed(canceled: Bool) {
+        browserSignIn = nil
+        signInError = canceled ? nil : String(localized: "Sign in with Apple did not finish")
+        phase = .signedOut
     }
 
     /// Picks and opens an instance. The one this device opened last wins, then
@@ -1515,6 +1567,22 @@ final class AppModel {
         forgetAccountData()
         browserSignIn = nil
         phase = .signedOut
+    }
+
+    /// Rome Cloud's account page closed. An account deleted there is over
+    /// here too: the phone signs out as from Settings.
+    func accountPageClosed(hadCredential: Bool) async {
+        if await accountEnded(hadCredential: hadCredential) { await signOut() }
+    }
+
+    /// Whether the account the page opened with is over. `hadCredential`:
+    /// the page opened with a Cloud credential. Without one (demo data, a
+    /// local Rome) there is no account to check. A credential gone since
+    /// then was refused meanwhile, by another call's 401: over as well.
+    func accountEnded(hadCredential: Bool) async -> Bool {
+        guard hadCredential else { return false }
+        if cloud.hasCredential, await cloud.accountExists() != false { return false }
+        return true
     }
 
     /// The account that was signed in is over: its workspace stops at once
@@ -2089,7 +2157,7 @@ final class AppModel {
     var debugCommand: DebugCommand?
     /// Text size the snapshot runner forces, to check large Dynamic Type.
     var dynamicTypeOverride: DynamicTypeSize?
-    /// The part of the Apple Health page the snapshot runner scrolls to: "end", or the top.
+    /// The part of a long page (Apple Health, Settings) the snapshot runner scrolls to: "end", or the top.
     var debugHealthScroll: String?
 
     func debugSetPhase(_ phase: Phase) {

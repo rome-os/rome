@@ -1,12 +1,15 @@
 import AuthenticationServices
 import SwiftUI
 
-/// Board 1: sign in with Rome Cloud, then open an instance on our own.
+/// Board 1: sign in with Apple or Rome Cloud, then open an instance on our own.
 struct LoginView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showDebugMenu = false
+    /// The sign-in running is Apple's, so Rome Cloud's button shows no progress.
+    @State private var signingInWithApple = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -127,7 +130,27 @@ struct LoginView: View {
                 ForEach(Self.signedOutActions(browserSignIn: model.browserSignIn), id: \.self) { action in
                     switch action {
                     case .signIn:
-                        PrimaryButton(title: "Sign in with Rome Cloud", loadingTitle: "Signing in", loading: model.phase == .signingIn) {
+                        // App Store Review Guideline 4.8: Rome Cloud signs in
+                        // with Google or Microsoft, so Apple is offered as an
+                        // equal, the same size and first.
+                        SignInWithAppleButton(.signIn) { request in
+                            request.requestedScopes = [.fullName, .email]
+                        } onCompletion: { result in
+                            signInWithApple(result)
+                        }
+                        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                        // The system button keeps its first style: a new one for each scheme.
+                        .id(colorScheme)
+                        .frame(height: 54)
+                        .clipShape(Capsule())
+                        .disabled(model.phase == .signingIn)
+                        .opacity(model.phase == .signingIn ? (signingInWithApple ? 0.85 : 0.4) : 1)
+                        PrimaryButton(
+                            title: "Sign in with Rome Cloud",
+                            loadingTitle: "Signing in",
+                            loading: model.phase == .signingIn && !signingInWithApple,
+                            disabled: signingInWithApple
+                        ) {
                             signIn()
                         }
                     case .openInBrowser:
@@ -151,7 +174,13 @@ struct LoginView: View {
                     .background(Palette.dangerSoft, in: Capsule())
                 }
                 SecondaryButton(title: "Try again") { Task { await model.retry() } }
-                signOutButton
+                // Signed in with no Rome to open: Settings is out of reach, so
+                // the account can be deleted from here. Side by side when they
+                // fit, stacked at large text sizes.
+                ViewThatFits {
+                    HStack(spacing: 24) { signOutButton; deleteAccountButton }
+                    VStack(spacing: 0) { signOutButton; deleteAccountButton }
+                }
             default:
                 EmptyView()
             }
@@ -167,11 +196,19 @@ struct LoginView: View {
         browserSignIn == nil ? [.signIn] : [.openInBrowser, .tryAgain, .signOut]
     }
 
+    private var deleteAccountButton: some View {
+        Button("Delete account") { AccountDeletion.openPage(webAuthenticationSession, model: model) }
+            .romeFont(17)
+            .foregroundStyle(Palette.destructive)
+            .frame(minHeight: 44)
+            .accessibilityHint("Opens your Rome Cloud account page")
+    }
+
     private var signOutButton: some View {
         Button("Sign out") { Task { await model.signOut() } }
             .romeFont(17)
             .foregroundStyle(Palette.sub)
-            .frame(height: 44)
+            .frame(minHeight: 44)
     }
 
     /// The shared browser session, so the Rome Cloud and Google sign-in the
@@ -180,19 +217,49 @@ struct LoginView: View {
     /// names the account and offers another.
     private func signIn() {
         let request = model.beginSignIn()
-        Task {
-            let result: Result<URL, Error>
-            do {
-                let url = try await webAuthenticationSession.authenticate(
-                    using: request.authorizeURL,
-                    callbackURLScheme: request.callbackScheme,
-                    preferredBrowserSession: .shared
-                )
-                result = .success(url)
-            } catch {
-                result = .failure(error)
+        Task { await authenticate(request, at: request.authorizeURL) }
+    }
+
+    private func authenticate(_ request: CloudSignInRequest, at url: URL) async {
+        let result: Result<URL, Error>
+        do {
+            let callback = try await webAuthenticationSession.authenticate(
+                using: url,
+                callbackURLScheme: request.callbackScheme,
+                preferredBrowserSession: .shared
+            )
+            result = .success(callback)
+        } catch {
+            result = .failure(error)
+        }
+        await model.finishSignIn(request, callback: result)
+    }
+
+    /// Apple's sheet signs in on the phone and hands Rome Cloud a one-time
+    /// code. A new Apple Account then picks its Rome address in the browser,
+    /// which ends as the Rome Cloud sign-in does.
+    private func signInWithApple(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .success(let authorization):
+            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+                  let data = credential.authorizationCode,
+                  let code = String(data: data, encoding: .utf8)
+            else {
+                model.appleSignInFailed(canceled: false)
+                return
             }
-            await model.finishSignIn(request, callback: result)
+            signingInWithApple = true
+            Task {
+                defer { signingInWithApple = false }
+                guard let signUp = await model.signInWithApple(
+                    code: code,
+                    givenName: credential.fullName?.givenName,
+                    familyName: credential.fullName?.familyName
+                ) else { return }
+                await authenticate(signUp.request, at: signUp.url)
+            }
+        case .failure(let error):
+            model.appleSignInFailed(canceled: (error as? ASAuthorizationError)?.code == .canceled)
         }
     }
 }

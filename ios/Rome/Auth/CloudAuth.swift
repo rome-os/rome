@@ -63,6 +63,11 @@ enum AuthError: Error, Equatable, LocalizedError {
     case sessionRejected
     case network
     case invalidResponse
+    /// Rome Cloud cannot take a Sign in with Apple now (not set up, or Apple
+    /// did not answer).
+    case appleUnavailable
+    /// This Apple Account is already the sign-in of another Rome account.
+    case appleAccountConflict
 
     var errorDescription: String? {
         switch self {
@@ -76,8 +81,18 @@ enum AuthError: Error, Equatable, LocalizedError {
         case .sessionRejected: return String(localized: "Sign-in did not finish")
         case .network: return String(localized: "Could not reach Rome Cloud")
         case .invalidResponse: return String(localized: "Invalid sign-in response")
+        case .appleUnavailable: return String(localized: "Sign in with Apple is not available right now")
+        case .appleAccountConflict: return String(localized: "This Apple Account is linked to another Rome account")
         }
     }
+}
+
+/// Rome Cloud's pages the app opens.
+enum CloudPages {
+    /// The account page, with Delete account.
+    static func account(origin: URL) -> URL { origin.appending(path: "dashboard/account") }
+    static func privacy(origin: URL) -> URL { origin.appending(path: "privacy") }
+    static func terms(origin: URL) -> URL { origin.appending(path: "terms") }
 }
 
 /// A started Cloud sign-in: the URL to open and what checks its callback.
@@ -86,6 +101,7 @@ struct CloudSignInRequest: Sendable {
     let callbackScheme: String
     fileprivate let verifier: String
     fileprivate let state: String
+    fileprivate let challenge: String
 }
 
 @MainActor
@@ -150,7 +166,8 @@ final class CloudAuth {
             authorizeURL: components.url!,
             callbackScheme: Self.callbackScheme,
             verifier: verifier,
-            state: state
+            state: state,
+            challenge: challenge
         )
     }
 
@@ -175,15 +192,89 @@ final class CloudAuth {
         let (data, status) = try await perform(urlRequest)
         guard (200..<300).contains(status) else { throw AuthError.sessionRejected }
         guard let body = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let token = body["access_token"]?.string, !token.isEmpty,
+              let credential = Self.credential(from: body)
+        else { throw AuthError.invalidResponse }
+        keep(credential)
+    }
+
+    /// The device credential in a token answer, the browser sign-in's or Sign in with Apple's.
+    nonisolated static func credential(from body: JSONValue) -> CloudCredential? {
+        guard let token = body["access_token"]?.string, !token.isEmpty,
               body["token_type"]?.string == "Bearer",
               let device = body["device_session_id"]?.string, !device.isEmpty
-        else { throw AuthError.invalidResponse }
+        else { return nil }
+        return CloudCredential(accessToken: token, deviceSessionId: device)
+    }
+
+    private func keep(_ credential: CloudCredential) {
         // The new credential may be another account's: nothing begun or kept
         // under the last one survives it.
         endAccount()
         forgetInstanceSessions()
-        store.set(CloudCredential(accessToken: token, deviceSessionId: device), for: Key.credential)
+        store.set(credential, for: Key.credential)
+    }
+
+    // MARK: Sign in with Apple
+
+    /// What Rome Cloud made of a Sign in with Apple: this phone is signed in,
+    /// or the Apple Account is new and signs up in the browser with `ticket`.
+    enum AppleSignIn: Equatable, Sendable {
+        case signedIn
+        case signUp(ticket: String)
+    }
+
+    /// Hands Apple's one-time code to Rome Cloud, which redeems it at Apple.
+    /// Apple gives the name only on the first sign-in, so it goes along then.
+    /// `request` is the browser sign-in a new account's signup ends in: Rome
+    /// Cloud keeps its challenge and state and hands its code back to the app.
+    func signInWithApple(code: String, givenName: String?, familyName: String?, resuming request: CloudSignInRequest) async throws -> AppleSignIn {
+        var body: [String: JSONValue] = [
+            "code": .string(code),
+            "code_challenge": .string(request.challenge),
+            "state": .string(request.state),
+            "bundle_id": .string(Bundle.main.bundleIdentifier ?? ""),
+            // Rome Cloud keeps at most 80 characters of a device's name.
+            "device_name": .string(String(UIDevice.current.name.prefix(80))),
+            "device_model": .string(UIDevice.current.model),
+            "os_version": .string(UIDevice.current.systemVersion),
+        ]
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            body["app_version"] = .string(version)
+        }
+        if let givenName, !givenName.isEmpty { body["given_name"] = .string(String(givenName.prefix(120))) }
+        if let familyName, !familyName.isEmpty { body["family_name"] = .string(String(familyName.prefix(120))) }
+        var request = URLRequest(url: origin.appending(path: "v1/mobile/apple"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(JSONValue.object(body))
+        let (data, status) = try await perform(request)
+        let answer = try? JSONDecoder().decode(JSONValue.self, from: data)
+        switch status {
+        case 200..<300: break
+        case 409: throw AuthError.appleAccountConflict
+        // An older Rome Cloud without the route, or one not set up for Apple.
+        case 404, 502, 503: throw AuthError.appleUnavailable
+        default: throw AuthError.sessionRejected
+        }
+        guard let answer else { throw AuthError.invalidResponse }
+        if let credential = Self.credential(from: answer) {
+            keep(credential)
+            return .signedIn
+        }
+        guard let ticket = answer["signup_ticket"]?.string, !ticket.isEmpty else { throw AuthError.invalidResponse }
+        return .signUp(ticket: ticket)
+    }
+
+    /// Where a new Apple Account finishes signing up: Rome Cloud's own page
+    /// for a Rome address. It ends by sending the code for the request given
+    /// to `signInWithApple` to the app's callback, as the browser sign-in does.
+    nonisolated static func appleSignUpURL(origin: URL, ticket: String) -> URL {
+        var components = URLComponents(url: origin.appending(path: "api/auth/apple/continue"), resolvingAgainstBaseURL: false)!
+        // Fully escaped: `queryItems` would leave a `+` that reads as a space.
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        components.percentEncodedQuery = "ticket=" + (ticket.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")
+        return components.url!
     }
 
     /// The signed-in account is over: instance sign-ins still running are
@@ -443,6 +534,20 @@ final class CloudAuth {
         let request = Self.deviceRequest(origin: origin, accessToken: credential.accessToken, method: method, body: try JSONEncoder().encode(body))
         let (_, status) = try await perform(request)
         guard (200..<300).contains(status) else { throw AuthError.sessionRejected }
+    }
+
+    /// Whether Rome Cloud still has this phone's account: false once it
+    /// refuses the credential, as it does for a deleted account (the
+    /// credential goes, as on any 401); nil when it cannot say.
+    func accountExists() async -> Bool? {
+        do {
+            let (_, status) = try await cloudExchange("v1/instances")
+            return (200..<300).contains(status) ? true : nil
+        } catch AuthError.cloudUnauthorized {
+            return false
+        } catch {
+            return nil
+        }
     }
 
     func signOut() async {
