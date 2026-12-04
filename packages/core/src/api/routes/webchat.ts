@@ -5572,8 +5572,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             turnId: syntheticTurnId,
             trigger: "system",
             startedAtMs: Date.now(),
-            // A turn on task events names its effort; others run at the agent's.
-            ...(options?.reasoningEffort ? { effort: options.reasoningEffort } : {}),
             session:
               deps.agentSessionManager.find({
                 agentName: session.agentName ?? "main",

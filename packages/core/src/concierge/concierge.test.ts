@@ -40,7 +40,7 @@ import { createTestDb, type TestDb } from "../test/db.js";
 import { readWebchatMessages } from "../webchat/adapter.js";
 import type { AgentTurnFailedBeforeStart, TurnLifecycleListener } from "../agent/index.js";
 import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
-import { startConciergeEvents, TASK_EVENTS_EFFORT } from "./events.js";
+import { ANSWER_MAX_CHARS, startConciergeEvents } from "./events.js";
 import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
 import { mainChatIdOf } from "./main-chat.js";
@@ -60,7 +60,7 @@ import { WORKING_GRACE_MS } from "./message-status.js";
 import {
   buildConciergeTools,
   deliveredOf,
-  LIST_CONCLUSION_CHARS,
+  LIST_RESULT_CHARS,
   MILESTONE_MAX_CHARS,
   planLine,
 } from "./tools.js";
@@ -72,23 +72,16 @@ import {
   RESTRICTED_PLAN,
 } from "../test/kit/model-accounts.js";
 import type { ModelAccountReports, WidgetDrawing } from "../agent/index.js";
-import {
-  CONCLUSION_CLOSE,
-  CONCLUSION_MAX_CHARS,
-  CONCLUSION_OPEN,
-  KIND_PREFIX,
-  NOTHING_TO_REPORT,
-  RECURRING_PREFIX,
-} from "./conclusion.js";
+import { NOTHING_TO_REPORT, RECURRING_PREFIX } from "./conclusion.js";
 
 const CONCIERGE_CHAT = CONCIERGE_CHAT_ID;
 /** A topic chat: another Concierge chat. */
 const TOPIC_CHAT = "topic-1";
 const isConciergeChatId = (id: string) => id === CONCIERGE_CHAT || id === TOPIC_CHAT;
 
-/** A task chat's final answer: its details, then its conclusion between the markers. */
-const concluded = (conclusion: string, details = "Full details of the work.") =>
-  `${details}\n\n${CONCLUSION_OPEN}\n${conclusion}\n${CONCLUSION_CLOSE}`;
+/** A task chat's final answer: its result first, then its details; the no-news line alone. */
+const taskAnswer = (result: string, details = "Full details of the work.") =>
+  result === NOTHING_TO_REPORT ? NOTHING_TO_REPORT : `${result}\n\n${details}`;
 
 const opened: TestDb[] = [];
 afterEach(() => {
@@ -1241,7 +1234,7 @@ describe("Concierge tools", () => {
           return "800000000000000021";
         };
         s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
-        const task = await started(s, chatId, concluded("A two-day plan.", "| Day | Plan |"));
+        const task = await started(s, chatId, "| Day | Plan |");
         const result = await run(there(s, chatId), s, "answer_forward", { chatId: task });
         expect(result.isError).toBeFalsy();
         expect(JSON.parse(result.content[0]!.text)).toMatchObject({
@@ -1263,7 +1256,7 @@ describe("Concierge tools", () => {
         // The platform's talker splits a long message itself.
         s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
         const long = "row\n".repeat(3000).trim();
-        const task = await started(s, chatId, concluded("Gist.", long));
+        const task = await started(s, chatId, long);
         const result = await run(there(s, chatId), s, "answer_forward", { chatId: task });
         expect(result.isError).toBeFalsy();
         expect(said.at(-1)?.text).toBe(long);
@@ -1280,7 +1273,7 @@ describe("Concierge tools", () => {
         s.deps.webchatRepo.getTurnChatMessages = (async () => [
           { id: "800000000000000001", role: "user", content: textContent("@Rome the plan?") },
         ]) as never;
-        const task = await started(s, chatId, concluded("Gist.", "| Day | Plan |"));
+        const task = await started(s, chatId, "| Day | Plan |");
         // The model sees no message ids there, and may guess the channel's.
         const result = await run(there(s, chatId), s, "answer_forward", {
           chatId: task,
@@ -1302,7 +1295,7 @@ describe("Concierge tools", () => {
           return "1";
         };
         s.deps.webchatRepo.getTurnChatMessages = (async () => []) as never;
-        const task = await started(s, chatId, concluded("Gist.", "Your code is 7291."));
+        const task = await started(s, chatId, taskAnswer("Gist.", "Your code is 7291."));
         const before = said.length;
         const result = await run(there(s, chatId), s, "answer_forward", {
           chatId: task,
@@ -1708,7 +1701,6 @@ describe("Concierge tools", () => {
         "chatId",
         "text",
         "answers",
-        "fullText",
       ]);
     });
 
@@ -2225,30 +2217,32 @@ describe("Concierge tools", () => {
           Record<string, unknown>
         >
       ).find((entry) => entry.chatId === "task-1")!;
-    expect(await row()).not.toHaveProperty("resultKind");
+    expect(await row()).not.toHaveProperty("result");
     s.messages.get("task-1")?.push({
       role: "assistant",
       turnId: "task-turn-1",
       content: JSON.stringify([
         {
           type: "text",
-          content: concluded(`${KIND_PREFIX} revision\nDay 2 moved. ${"y".repeat(300)}`),
+          content: taskAnswer(`Day 2 moved. ${"y".repeat(300)}`),
           turnPhase: "final",
         },
       ]),
     });
     const delivered = await row();
-    expect(delivered.resultKind).toBe("report");
-    expect(String(delivered.conclusion)).toMatch(/^Day 2 moved\. y+…$/);
-    expect(Array.from(String(delivered.conclusion))).toHaveLength(LIST_CONCLUSION_CHARS);
-    // A later answer with nothing to report, or with no conclusion, leaves that result showing.
-    for (const later of [concluded(NOTHING_TO_REPORT), "Saved your pick."]) {
+    expect(String(delivered.result)).toMatch(/^Day 2 moved\. y+…$/);
+    expect(Array.from(String(delivered.result))).toHaveLength(LIST_RESULT_CHARS);
+    // A later answer with nothing to report leaves that result showing.
+    for (const later of [
+      taskAnswer(NOTHING_TO_REPORT),
+      `${NOTHING_TO_REPORT}\n${RECURRING_PREFIX} daily`,
+    ]) {
       s.messages.get("task-1")?.push({
         role: "assistant",
         turnId: "task-turn-2",
         content: JSON.stringify([{ type: "text", content: later, turnPhase: "final" }]),
       });
-      expect((await row()).resultKind).toBe("report");
+      expect(String((await row()).result)).toMatch(/^Day 2 moved/);
     }
     // A running turn's plan, as one line.
     s.chats.isRunning = () => true;
@@ -2277,12 +2271,11 @@ describe("Concierge tools", () => {
         ],
       }),
     ).toBe("2/2: done");
-    expect(deliveredOf(concluded("A plan."))).toEqual({
-      resultKind: "deliverable",
-      conclusion: "A plan.",
+    expect(deliveredOf(taskAnswer("A plan.", "Day 1.\nDay 2."))).toEqual({
+      result: "A plan. Day 1. Day 2.",
     });
-    expect(deliveredOf(concluded(NOTHING_TO_REPORT))).toBeNull();
-    expect(deliveredOf("No conclusion.")).toBeNull();
+    expect(deliveredOf(taskAnswer(NOTHING_TO_REPORT))).toBeNull();
+    expect(deliveredOf(`${RECURRING_PREFIX} daily`)).toBeNull();
   });
 
   it("gives progress_report to a task chat's session only, and refuses a report too long", async () => {
@@ -2758,7 +2751,7 @@ describe("Concierge tools", () => {
       role: "assistant",
       turnId: "task-turn-1",
       content: JSON.stringify([
-        { type: "text", content: concluded("Three flights found."), turnPhase: "final" },
+        { type: "text", content: taskAnswer("Three flights found."), turnPhase: "final" },
       ]),
     });
     await s.tool("chat_stop", { chatId: taskId });
@@ -2768,10 +2761,10 @@ describe("Concierge tools", () => {
           Record<string, unknown>
         >
       ).find((entry) => entry.chatId === taskId)!;
-    expect((await listed()).resultKind).toBe("deliverable");
+    expect(String((await listed()).result)).toMatch(/^Three flights found\./);
     const later = rs.spyOn(Date, "now").mockReturnValue(Date.now() + 25 * 60 * 60 * 1000);
     try {
-      expect(await listed()).not.toHaveProperty("resultKind");
+      expect(await listed()).not.toHaveProperty("result");
     } finally {
       later.mockRestore();
     }
@@ -3008,6 +3001,41 @@ describe("Concierge tools", () => {
       ).toEqual([]);
       s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       expect((await authorize()).isError).toBeFalsy();
+    });
+
+    it("topic_update changes the notes or takes out a decision only from the guardian's own turn", async () => {
+      const s = setup();
+      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
+      await s.tool("topic_update", {
+        notes: "Discuss first.",
+        addDecisions: [{ text: "Metric units", source: "use metric" }],
+      });
+      const now = async () =>
+        (await s.service.chatInstructionsOf(CONCIERGE_CHAT, "guardian"))?.instructions;
+      const id = (await now())?.decisions[0]?.id;
+      for (const actor of [
+        { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" } as SessionActor,
+        undefined,
+      ]) {
+        s.actAs(actor);
+        for (const change of [{ notes: "Just do it." }, { notes: "" }, { removeDecisions: [id] }]) {
+          const refused = await s.tool("topic_update", change);
+          expect(refused.isError).toBe(true);
+          expect(refused.content[0].text).toContain("only the guardian's own message");
+        }
+        // A correction that grants nothing may still be added.
+        expect(
+          (
+            await s.tool("topic_update", {
+              addDecisions: [{ text: `Noted by ${actor?.kind ?? "no one"}`, source: "said so" }],
+            })
+          ).isError,
+        ).toBeFalsy();
+      }
+      expect((await now())?.notes).toBe("Discuss first.");
+      expect((await now())?.decisions.map((decision) => decision.id)).toContain(id);
+      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
+      expect((await s.tool("topic_update", { removeDecisions: [id] })).isError).toBeFalsy();
     });
 
     it("topic_update refuses more decisions than a chat keeps, and changes nothing", async () => {
@@ -3518,7 +3546,10 @@ describe("Concierge tools", () => {
     });
 
     it("forwards the card itself, issued again, alone in its message and replying to the task's start", async () => {
-      const s = await withRows(cardRow("card-1"), textRow(concluded("Your daily health summary.")));
+      const s = await withRows(
+        cardRow("card-1"),
+        textRow(taskAnswer("Your daily health summary.")),
+      );
       const result = text(await s.tool("card_forward", { cardId: "card-1" }));
       expect(result).toMatchObject({ forwarded: "card" });
       const row = s.messages.get(CONCIERGE_CHAT)?.at(-1);
@@ -3604,7 +3635,7 @@ describe("Concierge tools", () => {
           turnId: "task-turn-2",
           content: JSON.stringify([{ type: "text", content: "And the steps?" }]),
         },
-        textRow(concluded("8,000 steps."), "task-turn-2"),
+        textRow(taskAnswer("8,000 steps."), "task-turn-2"),
       );
       const result = text(await s.tool("card_forward", { cardId: "old-card" }));
       expect(result.forwarded).toBe("card");
@@ -3636,7 +3667,7 @@ describe("Concierge tools", () => {
     });
 
     it("refuses an id that names no card, and says to tell the result with say", async () => {
-      const s = await withRows(textRow(concluded("Found 3 flights.")));
+      const s = await withRows(textRow(taskAnswer("Found 3 flights.")));
       const before = stored(s).length;
       for (const cardId of ["no-such-id", "row-1"]) {
         const result = await s.tool("card_forward", { cardId });
@@ -3683,7 +3714,7 @@ describe("Concierge tools", () => {
     });
 
     it("shows a task chat's card in chat_read with its id and plain-text line", async () => {
-      const s = await withRows(cardRow("card-1"), textRow(concluded("Summary.")));
+      const s = await withRows(cardRow("card-1"), textRow(taskAnswer("Summary.")));
       const read = text(await s.tool("chat_read", { chatId: "task-1" }));
       const cardMessage = read.messages.find((message: { id: string }) => message.id === "card-1");
       expect(cardMessage).toMatchObject({ cardId: "card-1", text: LINE });
@@ -3734,12 +3765,10 @@ describe("Concierge tools", () => {
     const said = (s: ReturnType<typeof setup>, id: string) =>
       s.messages.get(CONCIERGE_CHAT)?.find((row) => row.id === id);
 
-    it("sends the last text after the narration, without conclusion, markers or recurring line", async () => {
+    it("sends the last text after the narration, without its recurring line", async () => {
       const s = await withRows(
         narration("I'll check the trains first."),
-        answerRow(
-          `${TABLE}\n${RECURRING_PREFIX} every Friday\n\n${CONCLUSION_OPEN}\nA plan for ¥2,870.\n${CONCLUSION_CLOSE}`,
-        ),
+        answerRow(`${TABLE}\n${RECURRING_PREFIX} every Friday`),
       );
       const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
       expect(result).toMatchObject({ forwarded: "answer" });
@@ -3755,18 +3784,20 @@ describe("Concierge tools", () => {
 
     it("sends the latest turn's answer only", async () => {
       const s = await withRows(
-        answerRow(concluded("Old.", "The first plan."), "task-turn-1", "answer-0"),
+        answerRow(taskAnswer("Old.", "The first plan."), "task-turn-1", "answer-0"),
         { role: "user", turnId: "task-turn-2", content: textContent("Cheaper, please") },
-        answerRow(concluded("Cheaper.", "The cheaper plan."), "task-turn-2"),
+        answerRow(taskAnswer("Cheaper.", "The cheaper plan."), "task-turn-2"),
       );
       const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
-      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe("The cheaper plan.");
+      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(
+        "Cheaper.\n\nThe cheaper plan.",
+      );
     });
 
     it("forwards the answer's cards after it, each replying to the task's start", async () => {
       const s = await withRows(
         cardRow("card-1", "Sleep 6.1 h."),
-        answerRow(concluded("Gist.", TABLE)),
+        answerRow(TABLE),
         cardRow("card-2", "Steps 8,000."),
       );
       const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
@@ -3785,10 +3816,7 @@ describe("Concierge tools", () => {
     });
 
     it("replies to the message replyTo names, and its cards follow it there", async () => {
-      const s = await withRows(
-        answerRow(concluded("Gist.", TABLE)),
-        cardRow("card-1", "Total ¥2,870."),
-      );
+      const s = await withRows(answerRow(TABLE), cardRow("card-1", "Total ¥2,870."));
       s.messages.set(CONCIERGE_CHAT, [
         ...(s.messages.get(CONCIERGE_CHAT) ?? []),
         {
@@ -3812,7 +3840,7 @@ describe("Concierge tools", () => {
     });
 
     it("refuses a replyTo that names no message of this chat, and sends nothing", async () => {
-      const s = await withRows(answerRow(concluded("Gist.", TABLE)));
+      const s = await withRows(answerRow(TABLE));
       const before = s.messages.get(CONCIERGE_CHAT)?.length;
       const result = await s.tool("answer_forward", { chatId: "task-1", replyTo: "elsewhere" });
       expect(result.isError).toBe(true);
@@ -3835,7 +3863,7 @@ describe("Concierge tools", () => {
           },
         ]),
       };
-      const s = await withRows(answerRow(concluded("Gist.", TABLE)), broken);
+      const s = await withRows(answerRow(TABLE), broken);
       const result = await s.tool("answer_forward", { chatId: "task-1" });
       expect(result.isError).toBeFalsy();
       const sent = text(result);
@@ -3845,7 +3873,7 @@ describe("Concierge tools", () => {
     });
 
     it("sends an answer once when it is forwarded twice in a turn", async () => {
-      const s = await withRows(answerRow(concluded("Gist.", TABLE)));
+      const s = await withRows(answerRow(TABLE));
       const first = text(await s.tool("answer_forward", { chatId: "task-1" }));
       const again = text(await s.tool("answer_forward", { chatId: "task-1" }));
       expect(again.messageId).toBe(first.messageId);
@@ -3854,8 +3882,8 @@ describe("Concierge tools", () => {
       ).toHaveLength(1);
     });
 
-    it("settles the task's result as told, and pushes the answer's opening words", async () => {
-      const s = await withRows(answerRow(concluded("Gist.", "Two days in Hangzhou.")));
+    it("settles the task's result as told, and pushes the task's title only", async () => {
+      const s = await withRows(answerRow(taskAnswer("Gist.", "Two days in Hangzhou.")));
       const taskId = (await s.taskRepo.findBySession("task-1"))!.id;
       const noted = rs.spyOn(s.service, "noteSaid");
       const settled = rs.spyOn(s.tasks, "resultSaid");
@@ -3864,14 +3892,14 @@ describe("Concierge tools", () => {
       await s.settle();
       expect(noted).toHaveBeenCalledWith(taskId);
       expect(settled).toHaveBeenCalledWith(taskId);
-      expect(s.pushes.map((push) => push.body)).toEqual(["Two days in Hangzhou."]);
+      expect(s.pushes.map((push) => push.body)).toEqual(["Trip: the result is in"]);
     });
 
-    it("refuses a task with no answer, one with nothing to report, and one that is only its conclusion", async () => {
+    it("refuses a task with no answer, one with nothing to report, and one that is only its recurring line", async () => {
       for (const rows of [
         [narration("Checking.")],
-        [answerRow(concluded(NOTHING_TO_REPORT, "Saved your pick."))],
-        [answerRow(`${CONCLUSION_OPEN}\nOnly a gist.\n${CONCLUSION_CLOSE}`)],
+        [answerRow(taskAnswer(NOTHING_TO_REPORT, "Saved your pick."))],
+        [answerRow(`${RECURRING_PREFIX} every day at 10:00`)],
       ]) {
         const s = await withRows(...rows);
         const before = s.messages.get(CONCIERGE_CHAT)?.length;
@@ -3887,7 +3915,7 @@ describe("Concierge tools", () => {
         narration("I'll look up the trains."),
         narration(TABLE),
         cardRow("card-1", "Total ¥2,870 of ¥3,000."),
-        answerRow(`${CONCLUSION_OPEN}\nA plan for ¥2,870.\n${CONCLUSION_CLOSE}`),
+        answerRow("A plan for ¥2,870."),
       );
       s.traces.set("task-1:task-turn-1", [
         { type: "text", content: "I'll look up the trains.", turnPhase: "commentary" },
@@ -3899,35 +3927,23 @@ describe("Concierge tools", () => {
         { type: "text", content: TABLE, turnPhase: "commentary" },
         { type: "tool_use", tool: "mcp__rome__show_card", input: {} },
         { type: "tool_result", tool: "mcp__rome__show_card", output: "shown" },
-        {
-          type: "text",
-          content: `${CONCLUSION_OPEN}\nA plan for ¥2,870.\n${CONCLUSION_CLOSE}`,
-          turnPhase: "final",
-        },
+        { type: "text", content: "A plan for ¥2,870.", turnPhase: "final" },
       ]);
       const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
-      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
+      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(
+        `${TABLE}\n\nA plan for ¥2,870.`,
+      );
       expect(result.cards).toHaveLength(1);
     });
 
-    it("refuses an answer that is only its conclusion when no trace holds its body", async () => {
-      const s = await withRows(
-        narration(TABLE),
-        answerRow(`${CONCLUSION_OPEN}\nA plan.\n${CONCLUSION_CLOSE}`),
-      );
-      const result = await s.tool("answer_forward", { chatId: "task-1" });
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("holds nothing beyond its conclusion");
-    });
-
     it("refuses while the task chat is still working, and while it waits on the guardian", async () => {
-      const running = await withRows(answerRow(concluded("Gist.", TABLE)));
+      const running = await withRows(answerRow(TABLE));
       running.chats.activeTurns = (id: string) => (id === "task-1" ? ["task-turn-2"] : []);
       const busy = await running.tool("answer_forward", { chatId: "task-1" });
       expect(busy.isError).toBe(true);
       expect(busy.content[0].text).toContain("is still working");
 
-      const waiting = await withRows(answerRow(concluded("Gist.", TABLE)));
+      const waiting = await withRows(answerRow(TABLE));
       waiting.deps.webchatRepo.awaitingGuardianSince = (async (ids: readonly string[]) =>
         new Map(ids.map((id) => [id, 1]))) as never;
       const asks = await waiting.tool("answer_forward", { chatId: "task-1" });
@@ -3941,7 +3957,7 @@ describe("Concierge tools", () => {
     });
 
     it("passes over a message whose text is only an app widget's line", async () => {
-      const s = await withRows(answerRow(concluded("Gist.", TABLE)), {
+      const s = await withRows(answerRow(TABLE), {
         id: "app-widget",
         role: "assistant",
         turnId: "task-turn-1",
@@ -3953,99 +3969,23 @@ describe("Concierge tools", () => {
       expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
     });
 
-    it("pushes the answer's opening words like a say, and the fixed line when marked private", async () => {
-      for (const [marked, push] of [
-        [false, "Day Plan Cost Sat Lake boat ¥180"],
-        [true, "A task has an update"],
-      ] as const) {
-        const s = await withRows(answerRow(concluded("A plan.", TABLE)));
+    it("never pushes the answer's body, marked private or not", async () => {
+      for (const marked of [true, false]) {
+        const s = await withRows(answerRow("Code: 7291."));
         s.pushLevel("active");
         const result = text(await s.tool("answer_forward", { chatId: "task-1", private: marked }));
         await s.settle();
-        expect(s.pushes.map((sent) => sent.body)).toEqual([push]);
-        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
+        expect(s.pushes.map((push) => push.body)).toEqual(["Trip: the result is in"]);
+        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe("Code: 7291.");
       }
     });
 
-    it("forwards a deliverable, or an answer that states no kind, unasked", async () => {
-      for (const conclusion of [`${KIND_PREFIX} deliverable\nA plan.`, "A plan."]) {
-        const s = await withRows(answerRow(concluded(conclusion, TABLE)));
-        const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
-        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
-      }
-    });
-
-    it("refuses a report unless the guardian wrote this turn", async () => {
-      // An older task chat's words for a report read as one.
-      for (const kind of ["report", "revision", "discussion", "outcome"]) {
-        const s = await withRows(
-          answerRow(concluded(`${KIND_PREFIX} ${kind}\nDay 2 moved.`, TABLE)),
-        );
-        const turn = s.messages.get(CONCIERGE_CHAT) ?? [];
-        s.messages.set(CONCIERGE_CHAT, turn);
-        const before = turn.length;
-        const refused = await s.tool("answer_forward", { chatId: "task-1" });
-        expect(refused.isError).toBe(true);
-        expect(refused.content[0].text).toContain("a report, not a deliverable");
-        expect(refused.content[0].text).toContain("one say");
-        expect(s.messages.get(CONCIERGE_CHAT)?.length).toBe(before);
-        // An automation's input is no request for the full text.
-        turn.push({
-          id: "auto-1",
-          role: "user",
-          content: textContent("Daily digest"),
-          senderId: "automated::0::routine:daily",
-          turnId: "concierge-turn-1",
-        });
-        expect((await s.tool("answer_forward", { chatId: "task-1" })).isError).toBe(true);
-        // The guardian asking for it this turn sends it whole.
-        turn.push({
-          id: "g-full",
-          role: "user",
-          content: textContent("Send me the full text"),
-          turnId: "concierge-turn-1",
-        });
-        const result = text(
-          await s.tool("answer_forward", { chatId: "task-1", replyTo: "g-full" }),
-        );
-        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
-      }
-    });
-
-    it("sends the next answer whole once, in a turn no person wrote, when chat_send asked for the full text", async () => {
-      const s = await withRows(
-        answerRow(concluded(`${KIND_PREFIX} revision\nDay 2 moved.`, TABLE)),
-      );
-      await s.tool("chat_send", {
-        chatId: "task-1",
-        text: "Rework day 2 and send me the final version",
-        fullText: true,
-      });
-      // The answer arrives later, in a turn only task events started.
+    it("forwards every answer whole, whoever wrote the turn", async () => {
+      const s = await withRows(answerRow(taskAnswer("Day 2 moved to Sunday.", TABLE)));
       const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
-      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
-      // Spent: the task's next revision goes as a say again.
-      const again = await s.tool("answer_forward", { chatId: "task-1" });
-      expect(again.isError).toBe(true);
-      expect(again.content[0].text).toContain("a report, not a deliverable");
-    });
-
-    it("keeps a chat_start that asks for the full text for the task's first answer", async () => {
-      const s = setup();
-      const started = JSON.parse(
-        (
-          await s.tool("chat_start", {
-            title: "Essay",
-            brief: "Write the essay and send me the final version",
-            fullText: true,
-          })
-        ).content[0].text,
-      ) as { chatId: string };
-      expect(s.service.wantsFullText(started.chatId)).toBe(true);
-      const plain = JSON.parse(
-        (await s.tool("chat_start", { title: "Notes", brief: "Tidy the notes" })).content[0].text,
-      ) as { chatId: string };
-      expect(s.service.wantsFullText(plain.chatId)).toBe(false);
+      expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(
+        `Day 2 moved to Sunday.\n\n${TABLE}`,
+      );
     });
 
     it("refuses a chat that is no task chat", async () => {
@@ -4420,7 +4360,7 @@ describe("Concierge events", () => {
       turnId: "task-turn-2",
       agentName: "core:main",
       chatId,
-      text: concluded(NOTHING_TO_REPORT, "Saved Tea as your afternoon drink."),
+      text: taskAnswer(NOTHING_TO_REPORT, "Saved Tea as your afternoon drink."),
     });
     await rs.advanceTimersByTimeAsync(2_000);
     expect(s.backendTurns).toHaveLength(1);
@@ -4433,27 +4373,24 @@ describe("Concierge events", () => {
     s.fakeTimers();
     s.messages.get(chatId)?.push({
       role: "assistant",
-      content: JSON.stringify([{ type: "text", content: concluded(NOTHING_TO_REPORT) }]),
+      content: JSON.stringify([{ type: "text", content: taskAnswer(NOTHING_TO_REPORT) }]),
     });
     await s.finish({
       turnId: "task-turn-1",
       agentName: "core:main",
       chatId,
-      text: concluded(NOTHING_TO_REPORT),
+      text: taskAnswer(NOTHING_TO_REPORT),
     });
     await rs.advanceTimersByTimeAsync(2_100);
     expect(s.backendTurns).toHaveLength(1);
-    expect(s.backendTurns[0].prompt).toContain(`conclusion: ${NOTHING_TO_REPORT}`);
+    expect(s.backendTurns[0].prompt).toContain(`answer:\n${NOTHING_TO_REPORT}`);
   });
 
   it("tells the Concierge of a wish for the work to recur, even with nothing else to report", async () => {
     const s = setup();
     const { chatId } = await startTask(s);
     s.fakeTimers();
-    const answer = concluded(
-      NOTHING_TO_REPORT,
-      `Today's quote is above.\n${RECURRING_PREFIX} every day at 10:00`,
-    );
+    const answer = `${NOTHING_TO_REPORT}\n${RECURRING_PREFIX} every day at 10:00`;
     s.messages
       .get(chatId)
       ?.push({ role: "assistant", content: JSON.stringify([{ type: "text", content: answer }]) });
@@ -4461,7 +4398,7 @@ describe("Concierge events", () => {
     await rs.advanceTimersByTimeAsync(2_100);
     expect(s.backendTurns).toHaveLength(1);
     expect(s.backendTurns[0].prompt).toContain("recurring: every day at 10:00");
-    expect(s.backendTurns[0].prompt).toContain(`conclusion: ${NOTHING_TO_REPORT}`);
+    expect(s.backendTurns[0].prompt).toContain(`answer:\n${NOTHING_TO_REPORT}`);
   });
 
   it("tells the Concierge of a result it asked for two seconds after the turn ends, as one batch", async () => {
@@ -4478,20 +4415,11 @@ describe("Concierge events", () => {
       threadId: CONCIERGE_CHAT,
     });
     expect(s.backendTurns[0].prompt).toBe(
-      `${MAIN_LINE}<task_events>\n<task chat_id="task-1" start_message_id="ack-1" title="Flights" status="ended" end_reason="done" changes="turn_end:completed by=concierge">\nreply: 3 options\n</task>\n</task_events>`,
+      `${MAIN_LINE}<task_events>\n<task chat_id="task-1" start_message_id="ack-1" title="Flights" status="ended" end_reason="done" changes="turn_end:completed by=concierge">\nanswer:\n3 options\n</task>\n</task_events>`,
     );
     expect(s.quietFlags).toEqual([true]);
     // The guardian did not start it, so its first message goes to the phone.
     expect(s.turnOptions[0]?.pushLevel).toBe("active");
-  });
-
-  it("runs a task-events turn at the task-events effort", async () => {
-    const s = setup();
-    const { chatId } = await startTask(s);
-    s.fakeTimers();
-    await finishTask(s, chatId);
-    await rs.advanceTimersByTimeAsync(2_100);
-    expect(s.turnOptions[0]?.reasoningEffort).toBe(TASK_EVENTS_EFFORT);
   });
 
   it("wakes the Concierge for no milestone: each rides the task's next report, its text whole", async () => {
@@ -4522,39 +4450,12 @@ describe("Concierge events", () => {
       content: JSON.stringify([{ type: "text", content: "final answer" }]),
     });
     await rs.advanceTimersByTimeAsync(2_000);
-    expect(s.backendTurns[0].prompt).toContain("reply: final answer");
+    expect(s.backendTurns[0].prompt).toContain("answer:\nfinal answer");
     expect(s.backendTurns[0].prompt).not.toContain("first answer");
   });
 
-  const replyLine = async (text: string) => {
-    const s = setup();
-    const { chatId } = await startTask(s, text);
-    s.fakeTimers();
-    await finishTask(s, chatId);
-    await rs.advanceTimersByTimeAsync(2_000);
-    rs.useRealTimers();
-    return /\nreply: ([\s\S]*)\n<\/task>/.exec(s.backendTurns[0].prompt)?.[1];
-  };
   const leftOut = (count: number) =>
     `\n[… ${count} characters left out; chat_read shows the full reply]\n`;
-
-  it("keeps the start and the end of a long reply, so a closing question reaches the Concierge", async () => {
-    const question = "你更看重续航还是相机？";
-    expect(await replyLine(`${"y".repeat(1_989)}${question}`)).toBe(
-      `${"y".repeat(400)}${leftOut(1_300)}${"y".repeat(289)}${question}`,
-    );
-  });
-
-  it("cuts a long reply on whole characters, near a space, and keeps one of 700 whole", async () => {
-    const family = "👨‍👩‍👧";
-    expect(await replyLine(family.repeat(1_000))).toBe(
-      `${family.repeat(400)}${leftOut(300)}${family.repeat(300)}`,
-    );
-    expect(await replyLine("abcd ".repeat(200))).toBe(
-      `${"abcd ".repeat(79)}abcd${leftOut(301)}${"abcd ".repeat(59)}abcd`,
-    );
-    expect(await replyLine("我".repeat(700))).toBe("我".repeat(700));
-  });
 
   /** The prompt of the one task event a finished task's answer `text` brings. */
   const eventFor = async (text: string) => {
@@ -4567,12 +4468,21 @@ describe("Concierge events", () => {
     return s.backendTurns[0].prompt;
   };
 
-  it("gives the Concierge a task's conclusion whole, and the rest of its answer as the usual excerpt", async () => {
-    const question = "Which one should I book?";
-    const prompt = await eventFor(concluded(question, "y".repeat(2_000)));
-    expect(prompt).toContain(`\nconclusion: ${question}\n`);
-    expect(prompt).toContain(`\nreply: ${"y".repeat(400)}${leftOut(1_300)}${"y".repeat(300)}\n`);
-    expect(prompt).not.toContain("rome:conclusion");
+  it("gives the Concierge a task's whole answer, last in its block, however it is laid out", async () => {
+    const answer = `Which one should I book?\n\n${"y".repeat(2_000)}\n\n| A | B |\n|---|---|\n| 1 | 2 |`;
+    const prompt = await eventFor(answer);
+    expect(prompt).toContain(`\nanswer:\n${answer}\n</task>`);
+    expect(prompt).not.toContain("reply:");
+    expect(prompt).not.toContain("conclusion:");
+  });
+
+  it("cuts only an answer past the safety limit, and says chat_read holds the rest", async () => {
+    const head = "我".repeat(ANSWER_MAX_CHARS);
+    const prompt = await eventFor(`${head}tail`);
+    expect(prompt).toContain(
+      `\nanswer (only its first ${ANSWER_MAX_CHARS} of ${ANSWER_MAX_CHARS + 4} characters: chat_read the rest before you act on it):\n${head}\n</task>`,
+    );
+    expect(prompt).not.toContain("tail");
   });
 
   /** The prompt of the task event an answer `text` brings, with a card for each of `lines` after it. */
@@ -4606,24 +4516,24 @@ describe("Concierge events", () => {
   };
 
   it("tells the Concierge the answer showed a card, by its id and plain-text line", async () => {
-    const prompt = await cardEventFor(concluded("Your daily health summary."), [
+    const prompt = await cardEventFor(taskAnswer("Your daily health summary."), [
       "Sleep 6.1 h\n(usual 7–9)",
     ]);
     expect(prompt).toContain("\ncard id=card-1: Sleep 6.1 h (usual 7–9)\n");
-    expect(prompt).toContain("\nconclusion: Your daily health summary.\n");
+    expect(prompt).toContain("\nanswer:\nYour daily health summary.\n");
   });
 
   it("lists every card the answer's turn showed, one line each, in order", async () => {
-    const prompt = await cardEventFor(concluded("Today's summary."), [
+    const prompt = await cardEventFor(taskAnswer("Today's summary."), [
       "Sleep 6.1 h",
       "Steps 8,000",
     ]);
     expect(prompt).toContain("\ncard id=card-1: Sleep 6.1 h\ncard id=card-2: Steps 8,000\n");
   });
 
-  it("gives a turn that showed only a card as its card line, with no earlier turn's conclusion", async () => {
+  it("gives a turn that showed only a card as its card line, with no earlier turn's answer", async () => {
     const prompt = await cardEventFor(
-      concluded("Yesterday's summary."),
+      taskAnswer("Yesterday's summary."),
       ["Sleep 6.1 h"],
       "task-turn-0",
     );
@@ -4632,39 +4542,16 @@ describe("Concierge events", () => {
   });
 
   it("names a card even when the answer has nothing to report: the Concierge judges it", async () => {
-    const prompt = await cardEventFor(concluded(NOTHING_TO_REPORT), ["Sleep 6.1 h"]);
-    expect(prompt).toContain(`conclusion: ${NOTHING_TO_REPORT}`);
+    const prompt = await cardEventFor(taskAnswer(NOTHING_TO_REPORT), ["Sleep 6.1 h"]);
+    expect(prompt).toContain(`answer:\n${NOTHING_TO_REPORT}`);
     expect(prompt).toContain("card id=card-1: Sleep 6.1 h");
   });
 
   it("cuts a long card line like a long reply", async () => {
-    const prompt = await cardEventFor(concluded("Summary."), ["w".repeat(1_000)]);
+    const prompt = await cardEventFor(taskAnswer("Summary."), ["w".repeat(1_000)]);
     expect(prompt).toContain(
       `\ncard id=card-1: ${"w".repeat(400)}${leftOut(300)}${"w".repeat(300)}\n`,
     );
-  });
-
-  it("gives only the conclusion when it is all the answer holds", async () => {
-    const prompt = await eventFor(
-      `${CONCLUSION_OPEN}\nAll done, nothing to decide.\n${CONCLUSION_CLOSE}`,
-    );
-    expect(prompt).toContain("\nconclusion: All done, nothing to decide.\n</task>");
-    expect(prompt).not.toContain("reply:");
-  });
-
-  it("gives the kind the conclusion states on its own line, and the conclusion without it", async () => {
-    const stated = await eventFor(concluded(`${KIND_PREFIX} revision\nDay 2 moved to Sunday.`));
-    expect(stated).toContain("\nkind: report\nconclusion: Day 2 moved to Sunday.\n");
-    const unstated = await eventFor(concluded("A plan for ¥2,870."));
-    expect(unstated).toContain("\nkind: deliverable\nconclusion: A plan for ¥2,870.\n");
-  });
-
-  it("falls back to the excerpt, without markers, for a conclusion over the cap", async () => {
-    const prompt = await eventFor(concluded("z".repeat(CONCLUSION_MAX_CHARS + 1), "Details."));
-    expect(prompt).not.toContain("conclusion:");
-    expect(prompt).not.toContain("rome:conclusion");
-    // The excerpt keeps its usual cut, so an over-cap conclusion shows its head.
-    expect(prompt).toContain(`reply: Details.\n\n${"z".repeat(300)}`);
   });
 
   it("puts tasks that finish together in one turn", async () => {
@@ -4994,7 +4881,7 @@ describe("Concierge events", () => {
       turnId: "task-turn-2",
       agentName: "core:main",
       chatId,
-      text: concluded(NOTHING_TO_REPORT, "Wrote eval-approve.txt."),
+      text: taskAnswer(NOTHING_TO_REPORT, "Wrote eval-approve.txt."),
       startedAt: new Date(Date.now() + 1_000).toISOString(),
     });
     await rs.advanceTimersByTimeAsync(2_000);
@@ -5231,7 +5118,7 @@ describe("Concierge events", () => {
     expectFailedTurn(cold, second.chatId);
   });
 
-  it("tells within seconds a turn with no input, such as a wake-up the task chat set itself, with its conclusion", async () => {
+  it("tells within seconds a turn with no input, such as a wake-up the task chat set itself, with its answer", async () => {
     const s = setup();
     const { chatId, taskId } = await startTask(s);
     s.fakeTimers();
@@ -5239,7 +5126,7 @@ describe("Concierge events", () => {
     s.messages.get(chatId)?.push({
       role: "assistant",
       content: JSON.stringify([
-        { type: "text", content: concluded("CI passed on PR #7.", "All 13 checks passed.") },
+        { type: "text", content: taskAnswer("CI passed on PR #7.", "All 13 checks passed.") },
       ]),
       turnId: "wake-turn",
     });
@@ -5248,7 +5135,7 @@ describe("Concierge events", () => {
       agentName: "core:main",
       chatId,
       status: "completed",
-      text: concluded("CI passed on PR #7.", "All 13 checks passed."),
+      text: taskAnswer("CI passed on PR #7.", "All 13 checks passed."),
     });
     // Its result waits for the report: the task has not ended unsaid.
     expect(await s.taskRepo.get(taskId)).toMatchObject({
@@ -5261,7 +5148,7 @@ describe("Concierge events", () => {
       `<task chat_id="${taskId}" start_message_id="ack-1" title="Flights"`,
     );
     expect(s.backendTurns[0].prompt).toContain('changes="turn_end:completed by=system"');
-    expect(s.backendTurns[0].prompt).toContain("conclusion: CI passed on PR #7.");
+    expect(s.backendTurns[0].prompt).toContain("answer:\nCI passed on PR #7.");
     expect(s.backendTurns[0].prompt).not.toContain("quiet=");
     // The digest lists no such run.
     expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
@@ -5276,7 +5163,7 @@ describe("Concierge events", () => {
       agentName: "core:main",
       chatId,
       status: "completed",
-      text: concluded(NOTHING_TO_REPORT, "Checked again."),
+      text: taskAnswer(NOTHING_TO_REPORT, "Checked again."),
     });
     expect(await s.taskRepo.get(taskId)).toMatchObject({ outcomeUnsaid: true });
     await rs.advanceTimersByTimeAsync(2_000);
@@ -5333,7 +5220,7 @@ describe("Concierge events", () => {
     expect(s.backendTurns[0].prompt).toContain(`<task chat_id="${behind.id}"`);
     expect(s.backendTurns[0].prompt).toContain('changes="catch_up"');
     // The block says what the chat holds now, so the Concierge can judge the row.
-    expect(s.backendTurns[0].prompt).toContain("chat: idle\nreply: all done");
+    expect(s.backendTurns[0].prompt).toContain("chat: idle\nanswer:\nall done");
     expect(s.backendTurns[0].prompt.match(/<task /g)).toHaveLength(1);
     expect(s.quietFlags).toEqual([true]);
   });
@@ -5541,7 +5428,7 @@ describe("Concierge pushes", () => {
     ) as { chatId: string };
     s.messages.get(started.chatId)?.push({
       role: "assistant",
-      content: JSON.stringify([{ type: "text", content: concluded(answer) }]),
+      content: JSON.stringify([{ type: "text", content: taskAnswer(answer) }]),
     });
     return started.chatId;
   };
@@ -7319,7 +7206,7 @@ describe("Concierge tasks started for a guardian message", () => {
   const replies = (s: ReturnType<typeof setup>, chatId: string) =>
     s.messages.get(chatId)?.push({
       role: "assistant",
-      content: JSON.stringify([{ type: "text", content: concluded("Sunny") }]),
+      content: JSON.stringify([{ type: "text", content: taskAnswer("Sunny") }]),
     });
 
   describe("a task's result told with say", () => {
@@ -7342,7 +7229,7 @@ describe("Concierge tasks started for a guardian message", () => {
       JSON.parse(result.content[0].text).messageId as string;
 
     it("replies to the task's start message and settles the result as told", async () => {
-      const { s, taskId } = await finishedWith(concluded("Found 3 flights. Which one?"));
+      const { s, taskId } = await finishedWith(taskAnswer("Found 3 flights. Which one?"));
       const start = await startKeyOf(s, taskId);
       const noted = rs.spyOn(s.service, "noteSaid");
       const settled = rs.spyOn(s.tasks, "resultSaid");
@@ -7372,7 +7259,7 @@ describe("Concierge tasks started for a guardian message", () => {
     });
 
     it("replies to nothing when a say in a report turn names no message, and says the result unsettled", async () => {
-      const { s, taskId } = await finishedWith(concluded("Found 3 flights."));
+      const { s, taskId } = await finishedWith(taskAnswer("Found 3 flights."));
       s.reportedTask(taskId);
       const settled = rs.spyOn(s.tasks, "resultSaid");
       const said = idOf(await s.tool("say", { text: "Found 3 flights, cheapest ¥4,380." }));
@@ -7381,7 +7268,7 @@ describe("Concierge tasks started for a guardian message", () => {
     });
 
     it("takes an automated input as a message the turn answers", async () => {
-      const { s } = await finishedWith(concluded("Done."));
+      const { s } = await finishedWith(taskAnswer("Done."));
       const list = s.messages.get(CONCIERGE_CHAT) ?? [];
       list.push({
         id: "auto",
@@ -7425,7 +7312,7 @@ describe("Concierge tasks started for a guardian message", () => {
 
         s.messages.get(chatId)?.push({
           role: "assistant",
-          content: JSON.stringify([{ type: "text", content: concluded("Saturday works.") }]),
+          content: JSON.stringify([{ type: "text", content: taskAnswer("Saturday works.") }]),
         });
         await finishTask(s, chatId, "completed", { reported: false });
         s.inTurn("report-turn");
@@ -8568,7 +8455,7 @@ describe("Concierge tasks started for a guardian message", () => {
       const { chatId } = await started(s);
       s.messages.get(chatId)?.push({
         role: "assistant",
-        content: JSON.stringify([{ type: "text", content: concluded("Sunny") }]),
+        content: JSON.stringify([{ type: "text", content: taskAnswer("Sunny") }]),
       });
       // The guardian asks for the result, and the said result answers them.
       s.inTurn("ask-turn");

@@ -4,7 +4,7 @@ import type {
   RunParams as SdkRunParams,
 } from "@rome-os/app-runtime";
 import type { NotifyLevel } from "../instance/notify-client.js";
-import type { ModelReasoningEffort, TurnActor } from "../agent/index.js";
+import type { TurnActor } from "../agent/index.js";
 import type { AgentEvent } from "../types.js";
 
 export type { ForkRunMode, ForkSourceCheckpoint, ThreadContext } from "@rome-os/app-runtime";
@@ -22,8 +22,6 @@ export interface RunParams extends SdkRunParams {
   /** The id of the one Concierge task this turn reports on. Absent, it
    *  reports on none or on several. */
   reportedTask?: string;
-  /** The reasoning effort of this turn alone, over the session's. Absent, the session's. */
-  reasoningEffort?: ModelReasoningEffort;
   /** Whether the runner saves the turn's trace. Defaults to every channel but
    *  webchat, whose chat route saves the trace of the turns it runs. */
   persistTrace?: boolean;

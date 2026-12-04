@@ -53,10 +53,6 @@ This reverses the earlier rule that a forward, a task's title and a card push th
 
 *2026-11-18.* The Concierge has no `chat_forward` tool. It tells a text result with one `say` in its own words, written from the task chat's conclusion, so the push shows that `say`. Only a card is forwarded, by `card_forward` and its id, and its push is the task's title and a preview of the card's line. Where this record says a forward pushes a task's title and text, read that card. A secret still goes in a `say … private`, and never on a card.
 
-## Amendment: a forwarded deliverable pushes its words
-
-*2026-12-03.* `answer_forward` sends a task's deliverable whole again (rome-os/rome#2947), and its push shows the answer's opening words, as a `say`'s does, in place of the task's name and a fixed "the result is in" line. A forward marked private pushes the fixed line. The mark is the Concierge's, read from a conclusion that says the answer holds a secret: a secret the task did not flag in its conclusion reaches the lock screen when it sits in the answer's opening words.
-
 ## Alternatives
 
 - **Route proactive messages through `send_notification`.** Rejected because that action's rule is that the agent pushes only when asked, and a proactive message is exactly the one nobody asked for. Relaxing the rule for the Concierge would leave every other agent's push to the model's judgment, while the decision of when to push is a fact about the turn the instance already knows.

@@ -49,7 +49,7 @@ import {
   type MilestoneKind,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
-import { answerBody, conclusionOf, NOTHING_TO_REPORT, type ResultKind } from "./conclusion.js";
+import { answerBody, hasNothingToReport } from "./conclusion.js";
 import {
   answerTextIn,
   finalAnswer,
@@ -131,20 +131,19 @@ const LIST_DELIVERED_MAX = 20;
 /** How many of a task's latest messages chat_list looks through for its result. */
 const LIST_DELIVERED_ANSWERS = 6;
 
-/** About this many characters of a task's latest conclusion show in chat_list. */
-export const LIST_CONCLUSION_CHARS = 200;
+/** About this many characters of the opening of a task's latest answer show in chat_list. */
+export const LIST_RESULT_CHARS = 200;
 
-/** What a task delivered last, as chat_list gives it: its kind and the conclusion's opening. */
-export function deliveredOf(answer: string): { resultKind: ResultKind; conclusion: string } | null {
-  const conclusion = conclusionOf(answer);
-  if (conclusion.kind !== "found" || conclusion.text === NOTHING_TO_REPORT) return null;
-  const text = conclusion.text.replace(/\s+/g, " ").trim();
+/** What a task delivered last, as chat_list gives it: the opening of its answer, where the result leads. */
+export function deliveredOf(answer: string): { result: string } | null {
+  if (hasNothingToReport(answer)) return null;
+  const text = answerBody(answer).replace(/\s+/g, " ").trim();
+  if (!text) return null;
   const chars = Array.from(text);
   return {
-    resultKind: conclusion.resultKind,
-    conclusion:
-      chars.length > LIST_CONCLUSION_CHARS
-        ? `${chars.slice(0, LIST_CONCLUSION_CHARS - 1).join("")}…`
+    result:
+      chars.length > LIST_RESULT_CHARS
+        ? `${chars.slice(0, LIST_RESULT_CHARS - 1).join("")}…`
         : text,
   };
 }
@@ -757,20 +756,26 @@ export async function buildConciergeTools(
   // card asks, or a forwarded card's preview; one marked private pushes a fixed
   // line.
   // A chat on a connection rings no phone: the platform tells its readers.
-  const said = (chatId: string, turnId: string, ownWords: string | null, isPrivate = false) => {
+  const said = (
+    chatId: string,
+    turnId: string,
+    ownWords: string | null,
+    isPrivate = false,
+    resultOf?: string,
+  ) => {
     if (onConnection) return;
     service.said({
       turnId,
       chatId,
       ownWords,
       ...(isPrivate ? { private: true } : {}),
+      ...(resultOf !== undefined ? { resultOf } : {}),
       level: context.getTurnPushLevel(),
     });
   };
 
-  // What task chat `taskChatId` delivered last: its newest answer with a
-  // conclusion that tells something. An answer with nothing to report or no
-  // conclusion, such as a reply to a card, leaves the earlier result showing.
+  // What task chat `taskChatId` delivered last: its newest answer that tells
+  // something. An answer with nothing to report leaves the earlier result showing.
   const lastDelivered = async (taskChatId: string) => {
     const answers = await latestSaid(
       messages,
@@ -780,7 +785,7 @@ export async function buildConciergeTools(
     );
     for (const answer of answers.reverse()) {
       const delivered = deliveredOf(answer.body.text);
-      if (delivered?.conclusion) return delivered;
+      if (delivered) return delivered;
     }
     return null;
   };
@@ -1234,7 +1239,7 @@ export async function buildConciergeTools(
     const { chatId, turnId } = currentTurn();
     if (onConnection && isPrivate) {
       throw new Error(
-        "This chat has no private messages. Nothing was sent: tell the result from the conclusion with say, without the secret.",
+        "This chat has no private messages. Nothing was sent: tell the result with say, without the secret.",
       );
     }
     // A turn still running, or a question or approval waiting, means the
@@ -1257,51 +1262,17 @@ export async function buildConciergeTools(
       );
     }
     const text = (await traceAnswerText(taskChatId, answer.turnId)) ?? answer.body.text;
-    const conclusion = conclusionOf(text);
-    if (conclusion.kind === "found" && conclusion.text === NOTHING_TO_REPORT) {
+    if (hasNothingToReport(text)) {
       throw new Error(
-        "Its conclusion has nothing to report. Nothing was sent, and nothing needs to be.",
-      );
-    }
-    // Only a deliverable goes whole unasked: a report (a revision, a
-    // discussion or an outcome) sent whole buries what changed
-    // (rome-os/rome#2947). A conclusion that is missing or too long states no
-    // kind, so it goes.
-    const resultKind = conclusion.kind === "found" ? conclusion.resultKind : "unstated";
-    const personWrote = await personWroteThisTurn();
-    // The guardian asked for the full text when the task was started or sent
-    // to, which may be turns before this answer arrives.
-    const fullTextAsked = service.wantsFullText(taskChatId);
-    // One line per call, so the eval counts forwards by kind and how often
-    // a person's message let a non-deliverable through.
-    const forwarded = (sent: boolean) =>
-      log.info("concierge.answer_forward", {
-        chatId,
-        taskChatId,
-        resultKind,
-        personWrote,
-        fullTextAsked,
-        sent,
-      });
-    if (
-      conclusion.kind === "found" &&
-      conclusion.resultKind !== "deliverable" &&
-      !personWrote &&
-      !fullTextAsked
-    ) {
-      forwarded(false);
-      throw new Error(
-        "Its answer is a report, not a deliverable. Nothing was sent: tell it with one say that holds only what changed, was concluded or was done, and what is theirs to decide with the task's recommendation, ending with the task's link. Forward it whole only when the guardian asks for the full text.",
+        "Its answer has nothing to report. Nothing was sent, and nothing needs to be.",
       );
     }
     const body = answerBody(text);
     if (!body) {
       throw new Error(
-        "Its answer holds nothing beyond its conclusion. Nothing was sent: tell the result from the conclusion with say.",
+        "Its answer holds only its recurring line. Nothing was sent, and nothing needs to be.",
       );
     }
-    forwarded(true);
-    service.takeFullText(taskChatId);
     const named = await replyTargetOf(replyTo);
     const key = sayKey(`answer:${answer.id}`, named?.id);
     const task = await tasks.repo.findBySession(taskChatId);
@@ -1315,9 +1286,8 @@ export async function buildConciergeTools(
         await writeStatus("settle", () => tasks.resultSaid(task.id));
       }
       await settleAnswered(named?.id, task?.id);
-      // The push shows the answer's opening words, like a say; one marked
-      // private shows the fixed line.
-      said(chatId, turnId, pushBody(body), isPrivate);
+      // The push names the task only: the body may hold a secret no one marked.
+      said(chatId, turnId, null, isPrivate, title);
     }
     // The answer is said by now, so a card that cannot go is reported, not
     // thrown: a refusal would read as nothing sent.
@@ -1476,11 +1446,6 @@ export async function buildConciergeTools(
             enum: ["low", "high"],
             description:
               "How hard the task thinks. low with fast work, high with strong work. Defaults to high.",
-          },
-          fullText: {
-            type: "boolean",
-            description:
-              "True when the guardian's message asks for the full text or the final version of the result. The task's next answer then goes whole with answer_forward, whatever its kind.",
           },
           project: {
             type: "string",
@@ -1667,7 +1632,6 @@ export async function buildConciergeTools(
             }
             await nameChat();
             started = true;
-            if (args.fullText === true) service.askFullText(chatId);
             const link = taskLink(title, chatId);
             if (schedule) {
               const view = await service.deps.schedules?.of(chatId);
@@ -1705,11 +1669,6 @@ export async function buildConciergeTools(
             description:
               "The message_id of the guardian message this follow-up passes on, from its <chat_thread> line, in this turn or an earlier one: it shows working while the task works for it, and becomes the task's start message. Required when this turn carries several guardian messages: without it the send links and moves nothing.",
           },
-          fullText: {
-            type: "boolean",
-            description:
-              "True when the guardian's message asks for the full text or the final version of the result. The task's next answer then goes whole with answer_forward, whatever its kind.",
-          },
         },
       },
       handler: (input) =>
@@ -1720,7 +1679,6 @@ export async function buildConciergeTools(
           await requireOwnTaskChat(chatId);
           const task = await tasks.repo.findBySession(chatId);
           const text = requireString(args, "text");
-          if (args.fullText === true) service.askFullText(chatId);
           // The guardian message whose words go on. It shows working while
           // the task works for it, and it becomes the task's start message
           // once the task has taken it, so the result replies to this request
@@ -1985,7 +1943,7 @@ export async function buildConciergeTools(
     {
       name: "chat_list",
       description:
-        'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives its resultKind and the opening of its latest conclusion, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them.' +
+        'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives the opening of its latest answer as result, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them.' +
         (onConnection
           ? " Here it lists every member's chats: each person's main and topic chats with whose they are (owner), the other dashboard chats (kind dashboard chat), and every task chat."
           : ""),
@@ -2176,6 +2134,18 @@ export async function buildConciergeTools(
           // who it acts for.
           const actor = context.getTurnActor?.();
           const { chatId: here } = currentTurn();
+          // The notes are the guardian's own words, and a decision stands
+          // until they take it out: a visitor's or an automation's words
+          // change neither.
+          if (
+            actor?.kind !== "guardian" &&
+            (args.notes !== undefined ||
+              (Array.isArray(args.removeDecisions) && args.removeDecisions.length > 0))
+          ) {
+            throw new Error(
+              "Not recorded: only the guardian's own message can change the notes or take out a decision. Nothing was changed.",
+            );
+          }
           // Only the guardian lets the work decide for them: a visitor's or
           // an automation's words never grant it.
           if (
@@ -2320,8 +2290,8 @@ export async function buildConciergeTools(
     {
       name: "answer_forward",
       description:
-        "Send the guardian a task chat's latest final answer as it is, by the task's chatId: a deliverable, an answer the guardian asked for whole (fullText), or any answer in a turn where a person wrote; a report otherwise is refused. Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, or to the message replyTo names, then every card that answer showed, each a message of its own replying to the same message. " +
-        "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
+        "Send the guardian a task chat's latest final answer as it is, by the task's chatId. Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the recurring line, which is for you, and sends the rest as one long message replying to the task's start message, or to the message replyTo names, then every card that answer showed, each a message of its own replying to the same message. " +
+        "An answer with no text, or one that has nothing to report, is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
         "Send nothing that repeats it.",
       inputSchema: {
         type: "object",
@@ -2332,7 +2302,7 @@ export async function buildConciergeTools(
             type: "boolean",
             description: onConnection
               ? "Refused here: this chat has no private messages."
-              : "Set when the answer holds a code, password, token or other secret, as its conclusion says. The phone then shows a fixed line instead of the answer's opening words.",
+              : "Set when the answer holds a code, password, token or other secret. The phone never shows a forwarded answer, only the task's name.",
           },
           replyTo: REPLY_TO_PARAMETER,
         },

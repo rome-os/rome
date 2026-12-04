@@ -203,6 +203,24 @@ describe("ConciergePush", () => {
     expect(JSON.stringify(sent)).not.toContain("482913");
   });
 
+  it("pushes only the task's name for a forwarded answer, in the dashboard's language", async () => {
+    for (const [language, line] of [
+      ["zh-CN", "杭州之行：有结果了"],
+      ["fr", "杭州之行: the result is in"],
+    ] as const) {
+      const { push, sent } = pushWith({ language });
+      push.said({
+        turnId: "t1",
+        chatId: "c",
+        ownWords: null,
+        resultOf: "杭州之行",
+        level: "active",
+      });
+      await settle();
+      expect(sent.map((content) => content.body)).toEqual([line]);
+    }
+  });
+
   it("pushes a fixed line in the dashboard's language, English by default", async () => {
     for (const [language, line] of [
       ["zh-CN", "有个任务有了新进展"],

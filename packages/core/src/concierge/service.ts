@@ -376,8 +376,6 @@ export interface SystemTurnOptions {
   pushLevel?: NotifyLevel;
   /** The tasks whose news the turn carries, as a task event's batch names them. */
   taskIds?: readonly string[];
-  /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */
-  reasoningEffort?: "low" | "high";
 }
 
 /**
@@ -1947,7 +1945,6 @@ export class ConciergeService {
   checksResult(chatId: string, taskId: string): boolean {
     return this.resultsChecked.get(chatId)?.has(taskId) ?? false;
   }
-  private readonly fullTextAsked = new Set<string>();
 
   /**
    * Task chat `chatId` reports a milestone: chat_list shows it as the task's
@@ -1968,25 +1965,6 @@ export class ConciergeService {
       detail: `milestone ${kind}: ${text}`,
     });
     return true;
-  }
-
-  /**
-   * Task chat `taskChatId`'s next answer goes whole: the guardian asked for
-   * the full text or the final version, and the answer may come in a turn no
-   * person wrote. Kept in memory: a restart forgets it.
-   */
-  askFullText(taskChatId: string): void {
-    this.fullTextAsked.add(taskChatId);
-  }
-
-  /** Whether task chat `taskChatId`'s next answer was asked for whole; reading it spends it. */
-  takeFullText(taskChatId: string): boolean {
-    return this.fullTextAsked.delete(taskChatId);
-  }
-
-  /** Whether task chat `taskChatId`'s next answer was asked for whole, without spending it. */
-  wantsFullText(taskChatId: string): boolean {
-    return this.fullTextAsked.has(taskChatId);
   }
 
   /** Task `taskId`'s latest milestone, or null for none since this process started. */

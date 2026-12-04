@@ -23,18 +23,13 @@ import { stopHolds, type TaskStatusView } from "./tasks.js";
 import { WaitExpiry } from "./wait-expiry.js";
 import { isConciergeChat } from "../webchat/privacy.js";
 import { openQuestion } from "./transcript.js";
-import { conclusionOf, recurringOf, withoutConclusion, withoutMarkers } from "./conclusion.js";
+import { answerBody, recurringOf } from "./conclusion.js";
 
 import { failoverReason } from "../agent/index.js";
 
 const log = createLogger("concierge-events");
 
 const DETAIL_EXCERPT_CHARS = 300;
-/**
- * The reasoning effort of a turn whose input is only task events, over the
- * Concierge's own low. Rome has no effort between low and high.
- */
-export const TASK_EVENTS_EFFORT = "high";
 const SETTLE_POLL_MS = 200;
 const SETTLE_TIMEOUT_MS = 10_000;
 
@@ -51,14 +46,20 @@ const excerpt = (text: string, max: number) => {
   return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
 };
 
-/** A task event carries a reply this long whole, and a longer one's start and end. */
+/** A card's line in a task event: this long whole, a longer one's start and end. */
 const REPLY_HEAD_CHARS = 400;
 const REPLY_TAIL_CHARS = 300;
 /** How far a cut moves to land on a space or line break. */
 const CUT_SLACK_CHARS = 30;
+/**
+ * A task event carries an answer whole up to this many characters, so a
+ * runaway answer cannot flood the Concierge's context. A longer one carries
+ * its start, and says the rest is for `chat_read`.
+ */
+export const ANSWER_MAX_CHARS = 30_000;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** A long reply keeps its start and its end, where a closing question sits.
+/** A long card line keeps its start and its end, where a closing question sits.
  *  Characters are graphemes, so a cut never splits an emoji. */
 function replyExcerpt(text: string): string {
   const chars = Array.from(graphemes.segment(text.trim()), (part) => part.segment);
@@ -75,6 +76,20 @@ function replyExcerpt(text: string): string {
   const start = tailSpace < 0 ? chars.length - REPLY_TAIL_CHARS : tailSpace + 1;
   const note = `[… ${start - end} characters left out; chat_read shows the full reply]`;
   return `${chars.slice(0, end).join("")}\n${note}\n${chars.slice(start).join("")}`;
+}
+
+/**
+ * An answer's lines in a task event: the answer as the guardian would read
+ * it, whole, under an `answer:` line, or, past {@link ANSWER_MAX_CHARS}, its
+ * start under a line that says how much the Concierge has not seen.
+ */
+export function answerLines(answer: string): string[] {
+  const chars = Array.from(graphemes.segment(answer), (part) => part.segment);
+  if (chars.length <= ANSWER_MAX_CHARS) return ["answer:", answer];
+  return [
+    `answer (only its first ${ANSWER_MAX_CHARS} of ${chars.length} characters: chat_read the rest before you act on it):`,
+    chars.slice(0, ANSWER_MAX_CHARS).join(""),
+  ];
 }
 
 /** The text of a stored user message, for the guardian's words in a task event. */
@@ -210,6 +225,8 @@ export async function renderTaskEvents(
     }
     const wantsReply = caughtUp || changes.some((kind) => kind.startsWith("turn_end"));
     if (changes.some((kind) => kind.startsWith("turn_end"))) group.resultTaskIds.push(task.taskId);
+    // The answer goes last: every other line is about it, and it may be long.
+    const answer: string[] = [];
     if (row.sessionId && wantsReply) {
       const final = await finalAnswer(messages, taskChatPlace(row.sessionId));
       const latest = final?.answer;
@@ -219,21 +236,12 @@ export async function renderTaskEvents(
         lines.push(`card id=${id}: ${replyExcerpt(card.text.replace(/\s+/g, " "))}`);
       }
       if (latest) {
-        // The task's own conclusion comes whole, so the Concierge can tell
-        // whether the task waits on the guardian. The rest keeps its excerpt.
-        const conclusion = conclusionOf(latest.body.text);
+        // The whole answer, so the Concierge checks it, forwards it and
+        // answers questions about it from what it holds.
         const recurring = recurringOf(latest.body.text);
         if (recurring) lines.push(`recurring: ${recurring}`);
-        if (conclusion.kind === "found") {
-          // The kind decides how the result reaches the guardian: whole, or
-          // told in the Concierge's words with the task's link.
-          lines.push(`kind: ${conclusion.resultKind}`);
-          lines.push(`conclusion: ${conclusion.text}`);
-          const rest = withoutConclusion(latest.body.text);
-          if (rest) lines.push(`reply: ${replyExcerpt(rest)}`);
-        } else {
-          lines.push(`reply: ${replyExcerpt(withoutMarkers(latest.body.text))}`);
-        }
+        const body = answerBody(latest.body.text);
+        if (body) answer.push(...answerLines(body));
       }
     }
     // A scheduled task's owner may want only news or a problem: the Concierge
@@ -258,6 +266,7 @@ export async function renderTaskEvents(
         "Nobody answered its question or approval in time, so it ended for no response. Its card shows that and stays answerable. Say nothing now and do not ask again: the next digest lists it once.",
       );
     }
+    lines.push(...answer);
     const attrs = [
       `chat_id="${attr(row.sessionId)}"`,
       found.sourceMessageId ? `start_message_id="${attr(found.sourceMessageId)}"` : null,
@@ -323,9 +332,6 @@ export function startConciergeEvents(
           quiet: true,
           pushLevel: "active",
           taskIds,
-          // Judging a result, routing it and deciding for the guardian takes
-          // more thought than a chat line: the guardian's own turns stay low.
-          reasoningEffort: TASK_EVENTS_EFFORT,
         });
       } finally {
         release();
@@ -786,7 +792,7 @@ export function startConciergeEvents(
     // The guardian messages the task worked for read the task's status: its
     // outcome, written above, waits for the Concierge's report, so they
     // stay working until the turn that reports it ends. Every turn's end is
-    // told, whatever its conclusion says: the Concierge judges it.
+    // told, whatever its answer says: the Concierge judges it.
     // A failed turn says why, so the Concierge can tell the guardian.
     const { failure, error } = event.output;
     const cause = event.status === "error" ? (failure?.message ?? error) : undefined;
