@@ -8,7 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { pushBody } from "./push.js";
-import { turnPrompts as turnPromptsOf } from "./reply-target.js";
+import { ownPrompts, turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
 import type { ForwardedFrom, TaskChatWaitedOn } from "@rome/api-types/chat";
 import type { AgentPlan } from "@rome/api-types/trace-segments";
@@ -635,20 +635,13 @@ export async function buildConciergeTools(
   // card asks, or a forwarded card's preview; one marked private pushes a fixed
   // line.
   // A chat on a connection rings no phone: the platform tells its readers.
-  const said = (
-    chatId: string,
-    turnId: string,
-    ownWords: string | null,
-    isPrivate = false,
-    resultOf?: string,
-  ) => {
+  const said = (chatId: string, turnId: string, ownWords: string | null, isPrivate = false) => {
     if (onConnection) return;
     service.said({
       turnId,
       chatId,
       ownWords,
       ...(isPrivate ? { private: true } : {}),
-      ...(resultOf !== undefined ? { resultOf } : {}),
       level: context.getTurnPushLevel(),
     });
   };
@@ -657,6 +650,16 @@ export async function buildConciergeTools(
   const turnPrompts = () => {
     const { chatId, turnId } = currentTurn();
     return turnPromptsOf(service, chatId, turnId);
+  };
+
+  // Whether a person sent a message this turn took: an automation's or an
+  // agent's input does not count, nor a message an earlier, cut-short turn
+  // handed on, so a turn that only reports on tasks never counts.
+  const personWroteThisTurn = async () => {
+    const { chatId, turnId } = currentTurn();
+    return (await ownPrompts(service, chatId, turnId)).some(
+      (row) => automatedSource(row.senderId) === null,
+    );
   };
 
   // The guardian messages turn `turnId` took, as its prompts.
@@ -1121,6 +1124,18 @@ export async function buildConciergeTools(
         "Its conclusion has nothing to report. Nothing was sent, and nothing needs to be.",
       );
     }
+    // Only a deliverable goes whole unasked: a revision, a discussion or an
+    // outcome retold whole buries what changed (rome-os/rome#2947). A
+    // conclusion that is missing or too long states no kind, so it goes.
+    if (
+      conclusion.kind === "found" &&
+      conclusion.resultKind !== "deliverable" &&
+      !(await personWroteThisTurn())
+    ) {
+      throw new Error(
+        `Its answer is a ${conclusion.resultKind}, not a deliverable. Nothing was sent: tell it with one say that holds only what changed or was concluded, and what is theirs to decide with the task's recommendation, ending with the task's link. Forward it whole only when the guardian asks for the full text.`,
+      );
+    }
     const body = answerBody(text);
     if (!body) {
       throw new Error(
@@ -1140,8 +1155,9 @@ export async function buildConciergeTools(
         await writeStatus("settle", () => tasks.resultSaid(task.id));
       }
       await settleAnswered(named?.id, task?.id);
-      // The push names the task only: the body may hold a secret no one marked.
-      said(chatId, turnId, null, isPrivate, title);
+      // The push shows the answer's opening words, like a say; one marked
+      // private shows the fixed line.
+      said(chatId, turnId, pushBody(body), isPrivate);
     }
     // The answer is said by now, so a card that cannot go is reported, not
     // thrown: a refusal would read as nothing sent.
@@ -1281,7 +1297,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The request for the other agent, which does not see this conversation: the guardian's request in their own words and language first, then only what the agent cannot know (resolved dates, facts from memory or this chat, attached file paths, the folder). Ask for the output the guardian asked for, as they asked it, and add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card.",
+              "The request for the other agent, which does not see this conversation: the guardian's request in their own words and language first, then only what the agent cannot know (resolved dates, facts from memory or this chat, attached file paths, the folder). A fact from memory only when the request needs it, such as a place, a date or an account, never their preferences about form. Ask for the output the guardian asked for, as they asked it, and add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card.",
           },
           skill: {
             type: "string",
@@ -1493,7 +1509,11 @@ export async function buildConciergeTools(
         required: ["chatId", "text"],
         properties: {
           chatId: { type: "string" },
-          text: { type: "string", description: "The message for the other agent." },
+          text: {
+            type: "string",
+            description:
+              "The message for the other agent: the guardian's own words first, then only what it cannot know. A fact from memory only when the follow-up needs it, never their preferences about form.",
+          },
           answers: {
             type: "string",
             description:
@@ -1949,7 +1969,7 @@ export async function buildConciergeTools(
     {
       name: "answer_forward",
       description:
-        "Send the guardian a task chat's latest final answer as it is, by the task's chatId: Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, or to the message replyTo names, then every card that answer showed, each a message of its own replying to the same message. " +
+        "Send the guardian a task chat's latest final answer as it is, by the task's chatId, only when its kind is deliverable or the guardian asked for the full text in a message this turn; anything else is refused. Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, or to the message replyTo names, then every card that answer showed, each a message of its own replying to the same message. " +
         "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
         "Send nothing that repeats it.",
       inputSchema: {
@@ -1961,7 +1981,7 @@ export async function buildConciergeTools(
             type: "boolean",
             description: onConnection
               ? "Refused here: this chat has no private messages."
-              : "Set when the answer holds a code, password, token or other secret, as its conclusion says. The phone never shows a forwarded answer, only the task's name.",
+              : "Set when the answer holds a code, password, token or other secret, as its conclusion says. The phone then shows a fixed line instead of the answer's opening words.",
           },
           replyTo: REPLY_TO_PARAMETER,
         },

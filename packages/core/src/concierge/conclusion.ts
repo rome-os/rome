@@ -51,16 +51,49 @@ const ANY_MARKER = /<!--\s*\/?rome:conclusion\s*-->/g;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const lengthOf = (text: string) => Array.from(graphemes.segment(text)).length;
 
+/**
+ * What kind of result an answer is, as its conclusion's first line states it.
+ * It decides how the result reaches the guardian: a deliverable goes whole,
+ * anything else as the Concierge's own short message with the task's link.
+ */
+export const RESULT_KINDS = ["deliverable", "revision", "discussion", "outcome"] as const;
+export type ResultKind = (typeof RESULT_KINDS)[number];
+
+/** How a conclusion's first line names its kind, such as `Kind: revision`. */
+export const KIND_PREFIX = "Kind:";
+
+// Markdown emphasis and a full-width colon are forgiven, and so is a line that
+// holds only the kind's word.
+const KIND_LINE = new RegExp(
+  `^[*_\\s]*(?:kind[*_\\s]*[:：][*_\\s]*)?(${RESULT_KINDS.join("|")})[*_.\\s]*$`,
+  "i",
+);
+
+/**
+ * The kind a conclusion's first line states, and the conclusion without that
+ * line. A first line that names no kind reads as a deliverable, and the
+ * conclusion stays whole: an unsure task's result goes whole, as it would
+ * have before kinds.
+ */
+export function resultKindOf(conclusion: string): { resultKind: ResultKind; text: string } {
+  const [first = "", ...rest] = conclusion.trim().split("\n");
+  const named = KIND_LINE.exec(first.trim())?.[1]?.toLowerCase() as ResultKind | undefined;
+  if (!named) return { resultKind: "deliverable", text: conclusion.trim() };
+  return { resultKind: named, text: rest.join("\n").trim() };
+}
+
 export type Conclusion =
-  | { kind: "found"; text: string }
+  | { kind: "found"; text: string; resultKind: ResultKind }
   | { kind: "missing" }
   | { kind: "too_long"; length: number };
 
 /**
  * The conclusion of a task chat's answer: what lies between the last opening
- * marker and its closing marker, trimmed. A missing or empty section is
- * `missing`, and one over {@link CONCLUSION_MAX_CHARS} is `too_long`, which is
- * never cut: the Concierge reports in its own words instead.
+ * marker and its closing marker, trimmed, with the kind its first line
+ * states ({@link resultKindOf}) and without that line. A missing or empty
+ * section is `missing`, and one over {@link CONCLUSION_MAX_CHARS} is
+ * `too_long`, which is never cut: the Concierge reports in its own words
+ * instead.
  */
 export function conclusionOf(answer: string): Conclusion {
   const opens = [...answer.matchAll(OPEN)];
@@ -71,7 +104,9 @@ export function conclusionOf(answer: string): Conclusion {
   const text = (close ? rest.slice(0, close.index) : rest).trim();
   if (!text) return { kind: "missing" };
   const length = lengthOf(text);
-  return length > CONCLUSION_MAX_CHARS ? { kind: "too_long", length } : { kind: "found", text };
+  if (length > CONCLUSION_MAX_CHARS) return { kind: "too_long", length };
+  const stated = resultKindOf(text);
+  return stated.text ? { kind: "found", ...stated } : { kind: "missing" };
 }
 
 /**
@@ -146,7 +181,7 @@ export function answerBody(answer: string): string {
 export const CONCLUSION_INSTRUCTION = [
   "## Your answer and its conclusion",
   "",
-  "The guardian's Concierge started this chat for a task. Your final answer is the full text: the Concierge tells the guardian your result from the conclusion below, with a link to this chat where they read the answer whole, and sends the answer itself when they asked for the full text or will use it as written. Write it for them to read whole: lead with the result, written in the language of the guardian's request as your brief gives it, and keep its full content. Open it with no account of what you did and close it with no summary or recap: the conclusion section below is that summary.",
+  "The guardian's Concierge started this chat for a task. Your final answer is the full text. The Concierge sends it to the guardian whole when it is a deliverable, and otherwise tells them your result from the conclusion below, with a link to this chat where they read the answer whole. Write it for them to read whole: lead with the result, written in the language of the guardian's request as your brief gives it, and keep its full content. Open it with no account of what you did and close it with no summary or recap: the conclusion section below is that summary.",
   "",
   'Write to the guardian directly: call them "you", in the answer and in its conclusion, never by their name or as "the guardian", even when the brief speaks of them by name. Never mention the Concierge, the brief or this task chat to them.',
   "",
@@ -156,7 +191,14 @@ export const CONCLUSION_INSTRUCTION = [
   "the conclusion",
   CONCLUSION_CLOSE,
   "",
-  `The conclusion is at most ${CONCLUSION_MAX_CHARS} characters and stands on its own, in up to three short parts, each opening with its label in the guardian's language:`,
+  `The conclusion is at most ${CONCLUSION_MAX_CHARS} characters and stands on its own. Its first line states what kind of result this answer is: exactly "${KIND_PREFIX} " and one of these words, unchanged whatever the guardian's language:`,
+  "",
+  "- deliverable: content the guardian reads or uses, such as an itinerary, a comparison table, a rules document or an email draft. It goes to them whole.",
+  "- revision: a change to a deliverable you gave earlier in this chat.",
+  "- discussion: a proposal, an analysis, or something for the guardian to decide.",
+  "- outcome: something done, such as a PR opened or a mail sent.",
+  "",
+  "When unsure, write deliverable. Then up to three short parts, each opening with its label in the guardian's language:",
   "",
   "- Result: what happened and what you concluded, covering every point the request asked for and nothing it did not, with the numbers, names, dates, prices, ids and links copied exactly from the answer. When this answer revises one you gave earlier in this chat, only what differs from the last version, unless your brief says the guardian has not seen it.",
   "- For you to decide: only what blocks the next step and only the guardian can settle, each with the option you recommend and why. Leave out what can wait, and the whole part when nothing is theirs to decide.",

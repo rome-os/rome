@@ -211,6 +211,9 @@ export async function renderTaskEvents(
         const recurring = recurringOf(latest.body.text);
         if (recurring) lines.push(`recurring: ${recurring}`);
         if (conclusion.kind === "found") {
+          // The kind decides how the result reaches the guardian: whole, or
+          // told in the Concierge's words with the task's link.
+          lines.push(`kind: ${conclusion.resultKind}`);
           lines.push(`conclusion: ${conclusion.text}`);
           const rest = withoutConclusion(latest.body.text);
           if (rest) lines.push(`reply: ${replyExcerpt(rest)}`);

@@ -5,8 +5,10 @@ import {
   CONCLUSION_OPEN,
   CONCLUSION_INSTRUCTION,
   NOTHING_TO_REPORT,
+  KIND_PREFIX,
   RECURRING_PREFIX,
   recurringOf,
+  resultKindOf,
   conclusionOf,
   taskChatInstructions,
   answerBody,
@@ -17,17 +19,55 @@ import {
 const answer = (conclusion: string) =>
   `The full report.\n\nWith a table.\n\n${CONCLUSION_OPEN}\n${conclusion}\n${CONCLUSION_CLOSE}`;
 
+describe("resultKindOf", () => {
+  it("reads the kind its first line states, and gives the rest", () => {
+    for (const kind of ["deliverable", "revision", "discussion", "outcome"] as const) {
+      expect(resultKindOf(`${KIND_PREFIX} ${kind}\nResult: done.`)).toEqual({
+        resultKind: kind,
+        text: "Result: done.",
+      });
+    }
+  });
+
+  it("forgives case, emphasis, a full-width colon and a bare word", () => {
+    for (const line of ["kind: Revision", "**Kind:** revision", "Kind：revision", "revision"]) {
+      expect(resultKindOf(`${line}\nDay 2 moved.`).resultKind).toBe("revision");
+    }
+  });
+
+  it("reads a first line that names no kind as a deliverable, and keeps it", () => {
+    expect(resultKindOf("Kind: summary\nA plan.")).toEqual({
+      resultKind: "deliverable",
+      text: "Kind: summary\nA plan.",
+    });
+    expect(resultKindOf("The revision is done.")).toEqual({
+      resultKind: "deliverable",
+      text: "The revision is done.",
+    });
+  });
+
+  it("makes a conclusion that holds only its kind line no conclusion", () => {
+    expect(conclusionOf(answer(`${KIND_PREFIX} outcome`))).toEqual({ kind: "missing" });
+    expect(conclusionOf(answer(`${KIND_PREFIX} outcome\nPR opened.`))).toEqual({
+      kind: "found",
+      resultKind: "outcome",
+      text: "PR opened.",
+    });
+  });
+});
+
 describe("conclusionOf", () => {
   it("finds the section between the markers, trimmed", () => {
     expect(conclusionOf(answer("Found 3 flights. Which one?"))).toEqual({
       kind: "found",
+      resultKind: "deliverable",
       text: "Found 3 flights. Which one?",
     });
   });
 
   it("takes the last section when an answer quotes an earlier one", () => {
     const text = `${answer("Old.")}\n\nMore work.\n\n${answer("New.")}`;
-    expect(conclusionOf(text)).toEqual({ kind: "found", text: "New." });
+    expect(conclusionOf(text)).toEqual({ kind: "found", resultKind: "deliverable", text: "New." });
   });
 
   it("forgives spaces in the markers and a missing closing marker", () => {
@@ -35,10 +75,12 @@ describe("conclusionOf", () => {
       conclusionOf("Details.\n\n<!--rome:conclusion-->Done.\n<!--  /rome:conclusion  -->"),
     ).toEqual({
       kind: "found",
+      resultKind: "deliverable",
       text: "Done.",
     });
     expect(conclusionOf(`Details.\n\n${CONCLUSION_OPEN}\nDone, nothing else.`)).toEqual({
       kind: "found",
+      resultKind: "deliverable",
       text: "Done, nothing else.",
     });
   });
@@ -58,9 +100,11 @@ describe("conclusionOf", () => {
     // A cap's worth of Chinese characters or of emoji is the cap in characters.
     expect(conclusionOf(answer("结".repeat(CONCLUSION_MAX_CHARS)))).toMatchObject({
       kind: "found",
+      resultKind: "deliverable",
     });
     expect(conclusionOf(answer("👩‍👩‍👧".repeat(CONCLUSION_MAX_CHARS)))).toMatchObject({
       kind: "found",
+      resultKind: "deliverable",
     });
   });
 });
@@ -196,6 +240,19 @@ describe("the instruction every task chat gets", () => {
     ])
       expect(CONCLUSION_INSTRUCTION).toContain(text);
     expect(CONCLUSION_INSTRUCTION).not.toContain("three to five sentences");
+  });
+
+  it("opens the conclusion with the result's kind, a deliverable when unsure", () => {
+    for (const text of [
+      `Its first line states what kind of result this answer is: exactly "${KIND_PREFIX} "`,
+      "- deliverable: content the guardian reads or uses",
+      "- revision: a change to a deliverable you gave earlier in this chat.",
+      "- discussion: a proposal, an analysis, or something for the guardian to decide.",
+      "- outcome: something done, such as a PR opened or a mail sent.",
+      "When unsure, write deliverable.",
+      "The Concierge sends it to the guardian whole when it is a deliverable",
+    ])
+      expect(CONCLUSION_INSTRUCTION).toContain(text);
   });
 
   it("writes the body as the full text, leading with the result and no recap", () => {

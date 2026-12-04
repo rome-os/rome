@@ -70,6 +70,7 @@ import {
   CONCLUSION_CLOSE,
   CONCLUSION_MAX_CHARS,
   CONCLUSION_OPEN,
+  KIND_PREFIX,
   NOTHING_TO_REPORT,
   RECURRING_PREFIX,
 } from "./conclusion.js";
@@ -3421,7 +3422,7 @@ describe("Concierge tools", () => {
       ).toHaveLength(1);
     });
 
-    it("settles the task's result as told, and pushes the task's title only", async () => {
+    it("settles the task's result as told, and pushes the answer's opening words", async () => {
       const s = await withRows(answerRow(concluded("Gist.", "Two days in Hangzhou.")));
       const taskId = (await s.taskRepo.findBySession("task-1"))!.id;
       const noted = rs.spyOn(s.service, "noteSaid");
@@ -3431,7 +3432,7 @@ describe("Concierge tools", () => {
       await s.settle();
       expect(noted).toHaveBeenCalledWith(taskId);
       expect(settled).toHaveBeenCalledWith(taskId);
-      expect(s.pushes.map((push) => push.body)).toEqual(["Trip: the result is in"]);
+      expect(s.pushes.map((push) => push.body)).toEqual(["Two days in Hangzhou."]);
     });
 
     it("refuses a task with no answer, one with nothing to report, and one that is only its conclusion", async () => {
@@ -3520,14 +3521,61 @@ describe("Concierge tools", () => {
       expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
     });
 
-    it("never pushes the answer's body, marked private or not", async () => {
-      for (const marked of [true, false]) {
-        const s = await withRows(answerRow(concluded("A code, not shown here.", "Code: 7291.")));
+    it("pushes the answer's opening words like a say, and the fixed line when marked private", async () => {
+      for (const [marked, push] of [
+        [false, "Day Plan Cost Sat Lake boat ¥180"],
+        [true, "A task has an update"],
+      ] as const) {
+        const s = await withRows(answerRow(concluded("A plan.", TABLE)));
         s.pushLevel("active");
         const result = text(await s.tool("answer_forward", { chatId: "task-1", private: marked }));
         await s.settle();
-        expect(s.pushes.map((push) => push.body)).toEqual(["Trip: the result is in"]);
-        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe("Code: 7291.");
+        expect(s.pushes.map((sent) => sent.body)).toEqual([push]);
+        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
+      }
+    });
+
+    it("forwards a deliverable, or an answer that states no kind, unasked", async () => {
+      for (const conclusion of [`${KIND_PREFIX} deliverable\nA plan.`, "A plan."]) {
+        const s = await withRows(answerRow(concluded(conclusion, TABLE)));
+        const result = text(await s.tool("answer_forward", { chatId: "task-1" }));
+        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
+      }
+    });
+
+    it("refuses a revision, a discussion or an outcome unless the guardian wrote this turn", async () => {
+      for (const kind of ["revision", "discussion", "outcome"]) {
+        const s = await withRows(
+          answerRow(concluded(`${KIND_PREFIX} ${kind}\nDay 2 moved.`, TABLE)),
+        );
+        const turn = s.messages.get(CONCIERGE_CHAT) ?? [];
+        s.messages.set(CONCIERGE_CHAT, turn);
+        const before = turn.length;
+        const refused = await s.tool("answer_forward", { chatId: "task-1" });
+        expect(refused.isError).toBe(true);
+        expect(refused.content[0].text).toContain(`a ${kind}, not a deliverable`);
+        expect(refused.content[0].text).toContain("one say");
+        expect(s.messages.get(CONCIERGE_CHAT)?.length).toBe(before);
+        // An automation's input is no request for the full text.
+        turn.push({
+          id: "auto-1",
+          role: "user",
+          content: textContent("Daily digest"),
+          senderId: "automated::0::routine:daily",
+          turnId: "concierge-turn-1",
+        });
+        expect((await s.tool("answer_forward", { chatId: "task-1" })).isError).toBe(true);
+        // The guardian asking for it this turn sends it whole.
+        turn.push({
+          id: "g-full",
+          role: "user",
+          content: textContent("Send me the full text"),
+          turnId: "concierge-turn-1",
+        });
+        const result = text(
+          await s.tool("answer_forward", { chatId: "task-1", replyTo: "g-full" }),
+        );
+        expect(textOf(said(s, result.messageId)?.content ?? "[]")).toBe(TABLE);
       }
     });
 
@@ -4106,6 +4154,13 @@ describe("Concierge events", () => {
     );
     expect(prompt).toContain("\nconclusion: All done, nothing to decide.\n</task>");
     expect(prompt).not.toContain("reply:");
+  });
+
+  it("gives the kind the conclusion states on its own line, and the conclusion without it", async () => {
+    const stated = await eventFor(concluded(`${KIND_PREFIX} revision\nDay 2 moved to Sunday.`));
+    expect(stated).toContain("\nkind: revision\nconclusion: Day 2 moved to Sunday.\n");
+    const unstated = await eventFor(concluded("A plan for ¥2,870."));
+    expect(unstated).toContain("\nkind: deliverable\nconclusion: A plan for ¥2,870.\n");
   });
 
   it("falls back to the excerpt, without markers, for a conclusion over the cap", async () => {
