@@ -285,6 +285,16 @@ describe("the instruction every task chat gets", () => {
     expect(CONCLUSION_INSTRUCTION).not.toContain("three to five sentences");
   });
 
+  it("has work that changes something checked by a fresh subagent against the request", () => {
+    for (const text of [
+      "Before you conclude work that changed code, opened a PR or sends something outward, or an important deliverable",
+      "have it checked by a subagent that starts with a fresh context, against the request as your brief states it",
+      "Fix what the check finds.",
+      'starting with "Checked:"',
+    ])
+      expect(CONCLUSION_INSTRUCTION).toContain(text);
+  });
+
   it("reports milestones only at their moments", () => {
     for (const text of [
       "record a milestone with `progress_report`: plan_set once you settle the plan, phase_done when a large part is finished",
