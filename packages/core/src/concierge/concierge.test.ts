@@ -7228,6 +7228,32 @@ describe("Concierge connect_card", () => {
     expect(cards(notOffered)[0][0]).toMatchObject({ service: "github" });
   });
 
+  it("connects Rome's own Notion before the Composio toolkit of the same name", async () => {
+    const romeConnect = { kind: "dashboard" } as const;
+    const s = setup();
+    // The toolkit comes first, as a watchable service does in the list.
+    withServices(s, [
+      {
+        service: "notion",
+        label: "Notion",
+        origin: "composio",
+        state: null,
+        connect: MAIL_CONNECT,
+      },
+      {
+        service: "notion",
+        label: "Notion",
+        origin: "connection",
+        state: null,
+        connect: romeConnect,
+      },
+    ]);
+
+    await s.tool("connect_card", { service: "notion" });
+
+    expect(cards(s)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+  });
+
   it("falls back to Settings for a service that is not connected and lists no entry", async () => {
     const s = setup();
     withServices(s, [{ service: "code", label: "Code host", state: null, connect: null }]);

@@ -338,6 +338,21 @@ describe("Rome Cloud OAuth brokering", () => {
       }
     });
 
+    it("takes a Notion refresh that states no expiry, but not one missing its refresh token", async () => {
+      const notion = { accessToken: "ntn_new", refreshToken: "ntn_refresh_new", expiresAt: null };
+      stubFetch(async () => json({ provider: "notion", tokens: notion }, 200));
+      await expect(refreshRomeCloudOAuthGrant("notion", "ntn_refresh")).resolves.toEqual(notion);
+      for (const tokens of [
+        { accessToken: "ntn_new", expiresAt: null },
+        { ...notion, expiresAt: "not a date" },
+      ]) {
+        stubFetch(async () => json({ provider: "notion", tokens }, 200));
+        await expect(refreshRomeCloudOAuthGrant("notion", "ntn_refresh")).rejects.toBeInstanceOf(
+          RenewalUnavailable,
+        );
+      }
+    });
+
     it("reports a refusal as a plain error, so the grant needs a reconnect", async () => {
       stubFetch(async () =>
         json({ error: "invalid_grant", error_description: "Reconnect it in Rome." }, 400),

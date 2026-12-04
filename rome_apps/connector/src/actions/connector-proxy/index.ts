@@ -39,6 +39,19 @@ const GITHUB_TOOLKIT = "github";
 const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
 const GMAIL_TOOLKIT = "gmail";
+const NOTION_TOOLKIT = "notion";
+
+// The headers a Rome-managed Notion call may carry: only the API version, under
+// the name core expects whatever its case. Core refuses any other header.
+function notionHeaders(headers: Record<string, string> | undefined) {
+  if (!headers) return undefined;
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [
+      name.toLowerCase() === "notion-version" ? "Notion-Version" : name,
+      value,
+    ]),
+  );
+}
 // Whether an Outlook call touches mail, the only part of Microsoft Graph Rome's
 // Outlook connection answers. It reads the built endpoint's decoded path, so spacing, a
 // query string, an encoded segment or another user's mailbox can't route mail
@@ -245,6 +258,26 @@ export function createAction(
           const message = err instanceof Error ? err.message : String(err);
           log.error("shopify proxy call failed", { endpoint, method, error: message });
           return { status: "error", error: `Shopify proxy call failed: ${message}` };
+        }
+      }
+
+      // Notion prefers the Rome-managed connection held by core. Only its absence
+      // falls back to Composio; a broken grant never switches workspaces. Core
+      // checks the path against its allowlist, so a parameter in the path's
+      // query string moves into `query` (which wins a clash).
+      if (toolkit.toLowerCase() === NOTION_TOOLKIT) {
+        const url = new URL(endpoint);
+        const merged = { ...Object.fromEntries(url.searchParams), ...query };
+        const managed = await deps.appContext.runAction("core:notion_call", {
+          path: url.pathname,
+          method,
+          host: url.host,
+          ...(Object.keys(merged).length > 0 ? { query: merged } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(headers !== undefined ? { headers: notionHeaders(headers) } : {}),
+        });
+        if (managed.status !== "error" || !managed.error.startsWith("notion_not_connected:")) {
+          return managed;
         }
       }
 

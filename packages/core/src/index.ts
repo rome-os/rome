@@ -295,6 +295,7 @@ import { githubAppInstall } from "./connections/github-app/install.js";
 import { ComposioConnections, readComposioProject } from "./connections/composio/index.js";
 import { composioRestApi } from "./connections/composio/rest.js";
 import { readComposioApiKey, readComposioOrgId } from "./connections/integrations/composio-cli.js";
+import { NOTION_WRITE_ACTION, registerNotionActions } from "./connections/notion/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -346,6 +347,7 @@ import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { mailWorkerCalls } from "./app-host/mail-calls.js";
 import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
+import { notionWorkerCalls } from "./app-host/notion-calls.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
 import { EventCatalog } from "./event-catalog.js";
 import {
@@ -1999,6 +2001,10 @@ async function main() {
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
   const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
+  registerNotionActions(actionRegistry, connectionRegistry, {
+    claimApprovedSend: (id, argsHash) =>
+      approvalsRepo.claimApprovedEffect(id, NOTION_WRITE_ACTION, argsHash),
+  });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
@@ -2940,6 +2946,7 @@ async function main() {
       }),
       ...mailWorkerCalls(actionRegistry),
       ...githubAppWorkerCalls(actionRegistry),
+      ...notionWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
         appIdForAction: (actionName) => {

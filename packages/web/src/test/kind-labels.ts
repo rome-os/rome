@@ -17,6 +17,7 @@ export const KIND_LABELS: Record<string, string> = {
   github_app: "GitHub (by repository)",
   google: "Gmail",
   microsoft: "Outlook",
+  notion: "Notion",
   slack: "Slack",
   slack_app: "Slack",
   shopify: "Shopify",

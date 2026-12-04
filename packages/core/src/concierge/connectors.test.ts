@@ -174,3 +174,38 @@ describe("mergeConnectors, the two GitHub connections", () => {
     expect(watchOf(list, "github")).toMatchObject({ state: "unlocked", follows: [follow] });
   });
 });
+
+describe("mergeConnectors, Notion through Rome and through Composio", () => {
+  const notionView = {
+    id: "c-notion",
+    connectionKind: "notion",
+    kindLabel: "Notion",
+    state: "working",
+    display: {},
+    account: null,
+    connect: null,
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unlocked" },
+      watch: { state: "unsupported" },
+    },
+  } as unknown as ConnectionView;
+  const notionWatch: ProviderWatchSection = {
+    ...section("not_connected"),
+    service: "notion",
+    label: "Notion",
+  };
+  const list = mergeConnectors({
+    connections: [notionView],
+    services: [{ service: "notion", label: "Notion", state: null, connect: null }],
+    watch: [notionWatch],
+    followsOf: () => [],
+  });
+
+  it("leaves following Notion on the Composio toolkit, not Rome's read-and-edit connection", () => {
+    const connection = list.find((entry) => entry.origin === "connection");
+    const toolkit = list.find((entry) => entry.origin === "composio");
+    expect(connection?.capabilities.watch).toEqual({ state: "unsupported" });
+    expect(toolkit?.capabilities.watch).toMatchObject({ state: "needs-auth" });
+  });
+});

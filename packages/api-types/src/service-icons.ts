@@ -16,6 +16,7 @@ const SAME_MARK_AS: Readonly<Record<string, string>> = {
   "brand:slack_app": "brand:slack",
   "brand:discord_app": "brand:discord",
   "brand:github_app": "brand:github",
+  "brand:notion": "glyph:notion",
 };
 
 /**
