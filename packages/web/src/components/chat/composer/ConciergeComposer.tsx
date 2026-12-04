@@ -153,7 +153,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     );
     const {
       uploads: pendingUploads,
-      set: setPendingUploads,
       removeSent: removeSentUploads,
       inFlight: uploadInFlight,
       inFlightRef: uploadInFlightRef,
@@ -292,7 +291,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       let clearedAt: number | undefined;
       if (clearsOptimistically) {
         setInputText("");
-        setPendingUploads([]);
         setDraftSkill(null);
         clearedAt = replyDraft?.clear();
       }
@@ -316,20 +314,26 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           comments: sentComments,
         };
         if (clearsOptimistically) {
-          // Text typed or dictated while the send was pending is newer than
-          // what failed. Dictated words are not in the field until listening ends.
-          setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
           sendEnded({ text, skill, reply: replyTo, comments }, false);
-          setPendingUploads(uploads);
-          setDraftSkill(skill);
-          if (replyTo || comments.length > 0) replyDraft?.restore(replyTo, clearedAt, comments);
+          const fieldEmpty = textareaRef.current?.value === "" && !voiceActiveRef.current;
+          if (fieldEmpty) {
+            // Text typed or dictated while the send was pending survives a
+            // failure; only an empty field takes the failed text and its skill
+            // back. Dictated words are not in the field until listening ends.
+            setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
+            // Keep anything the guardian added since the send.
+            setDraftSkill((current) => (current === null ? skill : current));
+          }
+          // Comments always come back; the reply only when the field stayed empty.
+          if ((fieldEmpty && replyTo) || comments.length > 0) {
+            replyDraft?.restore(fieldEmpty ? replyTo : undefined, clearedAt, comments);
+          }
         }
       }
     }, [
       sendEnded,
       inputText,
       pendingUploads,
-      setPendingUploads,
       removeSentUploads,
       draftSkill,
       invokeOnSend,
