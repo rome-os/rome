@@ -1273,6 +1273,8 @@ export async function buildConciergeTools(
         "Its answer holds only its recurring line. Nothing was sent, and nothing needs to be.",
       );
     }
+    // One line per forward, so the eval counts them.
+    log.info("concierge.answer_forward", { chatId, taskChatId, sent: true });
     const named = await replyTargetOf(replyTo);
     const key = sayKey(`answer:${answer.id}`, named?.id);
     const task = await tasks.repo.findBySession(taskChatId);

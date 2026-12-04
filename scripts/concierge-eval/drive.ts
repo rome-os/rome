@@ -31,6 +31,8 @@ export interface DriveResult {
   outcomes: CardOutcome[];
   tasks: TaskDto[];
   timedOut: boolean;
+  /** When each step was sent, epoch ms, in step order. */
+  sent?: number[];
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -61,6 +63,7 @@ export async function drive(
   const outcomes: CardOutcome[] = [];
   const endedNoResponse = new Set<string>();
   let tasks: TaskDto[] = [];
+  const sent: number[] = [];
 
   const answerCards = async (messages: ChatMessage[]) => {
     const answeredOwn = new Set(
@@ -147,6 +150,7 @@ export async function drive(
   for (const step of scenario.steps) {
     const replyTo = step.replyToResult ? latestResult(await api.messages(chatId))?.id : undefined;
     if (step.replyToResult && !replyTo) options.log("no result to reply to: sent plain");
+    sent.push(Date.now());
     await api.send(chatId, step.text, replyTo, options.effort);
     options.log(`sent${replyTo ? ` as a reply to ${replyTo}` : ""}: ${step.text.slice(0, 60)}`);
     if (step.waitS !== undefined) {
@@ -158,7 +162,7 @@ export async function drive(
       continue;
     }
     const settleMs = step.settleS === undefined ? options.settleMs : step.settleS * 1000;
-    if (!(await settle(settleMs))) return { outcomes, tasks, timedOut: true };
+    if (!(await settle(settleMs))) return { outcomes, tasks, timedOut: true, sent };
   }
-  return { outcomes, tasks, timedOut: false };
+  return { outcomes, tasks, timedOut: false, sent };
 }

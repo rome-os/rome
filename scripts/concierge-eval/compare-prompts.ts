@@ -53,6 +53,14 @@ export interface ComparePrompt {
   briefMustNot?: { name: string; pattern: RegExp }[];
   /** What the run checks besides the judge, for the report. */
   expect?: string;
+  /**
+   * Follow-ups on a task's result, by the index of their step: whether the
+   * Concierge should answer it itself (`self`) or send it to the task
+   * (`task`), and which kind it is: (a) the answer is in the forwarded
+   * result, (b) it needs the task's details or linked document, (c) it is
+   * new work.
+   */
+  followUps?: { step: number; want: "self" | "task"; kind: "a" | "b" | "c" }[];
 }
 
 const CODE =
@@ -68,6 +76,8 @@ Aug,1850,455,210,88,79,115,620
 Sep,1850,430,265,102,79,98,0
 Oct,1850,478,310,97,79,92,0
 Nov,1850,506,342,105,94,110,1180`;
+
+const DEVICES = `Room,Device,Owner,IP,MAC,Network\nLiving room,Router (Asus RT-AX88U),shared,192.168.1.1,04:D9:F5:12:6A:01,main\nLiving room,TV (LG C3),shared,192.168.1.20,A8:23:FE:4C:11:9D,main\nLiving room,Apple TV,shared,192.168.1.21,F0:B3:EC:22:7A:40,main\nLiving room,Sonos Beam,shared,192.168.1.22,48:A6:B8:0E:5C:13,main\nLiving room,Hue Bridge,shared,192.168.1.23,00:17:88:6B:2F:A4,main\nLiving room,PS5,Leo,192.168.1.24,BC:60:A7:93:D1:08,main\nKitchen,Fridge (Samsung),shared,192.168.1.30,8C:79:F5:3E:90:B2,main\nKitchen,Echo Show,shared,192.168.1.31,74:D6:37:A1:5F:6C,main\nKitchen,Dishwasher (Bosch),shared,192.168.1.32,68:A4:0E:27:C8:51,guest\nStudy,Printer (Brother HL-L2350),shared,192.168.1.48,3C:2A:F4:91:0B:7E,main\nStudy,NAS (Synology DS920+),Tom,192.168.1.40,00:11:32:9C:44:E7,main\nStudy,Desktop PC,Tom,192.168.1.41,D8:BB:C1:05:7E:22,main\nStudy,Monitor hub (CalDigit),Tom,192.168.1.42,64:4B:F0:18:A3:9C,main\nStudy,Work laptop,Tom,192.168.1.43,F4:D4:88:6E:02:B5,guest\nMaster bedroom,Tom's phone,Tom,192.168.1.60,9A:3F:21:C7:88:04,main\nMaster bedroom,Anna's phone,Anna,192.168.1.61,2E:91:5B:D0:4A:77,main\nMaster bedroom,Kindle,Anna,192.168.1.62,50:F5:DA:3B:69:EE,main\nMaster bedroom,Smart speaker (Nest Mini),shared,192.168.1.63,1C:F2:9A:74:B8:30,main\nMaster bedroom,Air purifier (Xiaomi),shared,192.168.1.64,7C:49:EB:5D:12:C9,main\nKids' room,Leo's tablet,Leo,192.168.1.70,AC:C9:06:8F:3B:15,main\nKids' room,Mia's tablet,Mia,192.168.1.71,D0:81:7A:E4:26:5B,main\nKids' room,Night light (Govee),Mia,192.168.1.72,A4:C1:38:9E:70:D2,main\nKids' room,Baby monitor (Nanit),shared,192.168.1.73,E8:9F:6D:14:C5:A0,guest\nKids' room,Leo's laptop,Leo,192.168.1.70,58:11:22:B6:9D:3F,main\nHallway,Doorbell (Ring),shared,192.168.1.80,90:48:6C:A2:17:E5,main\nHallway,Smart lock (Nuki),shared,192.168.1.81,54:D2:72:0F:8B:46,main\nHallway,Thermostat (Nest),shared,192.168.1.82,18:B4:30:C9:61:7A,main\nGarage,EV charger (Wallbox),shared,192.168.1.90,CC:50:E3:47:A9:1B,main\nGarage,Camera (Reolink),shared,192.168.1.91,EC:71:DB:83:2C:F0,main\nGarage,Garage door (Meross),shared,192.168.1.92,48:E1:E9:6A:D4:25,main\nGarden,Sprinkler (Rachio),shared,192.168.1.95,00:1D:C9:B2:7E:58,main\nGarden,Camera (Eufy),shared,192.168.1.96,8C:85:80:1F:6B:C3,main`;
 
 export const COMPARE_PROMPTS: ComparePrompt[] = [
   {
@@ -595,10 +605,10 @@ Make it work and run the tests before you tell me it's done.`,
         settleS: 20,
       },
       {
-        text: "Start a task: draft a 300-word post on why I switched to a standing desk. Before it writes, it must ask me two things: which of three titles to use, and whether to publish the post to my blog right after.",
+        text: "Start a task: draft a 300-word post on why I switched to a standing desk. Before writing, settle which of three title ideas to use and whether the post goes on my blog right after.",
       },
     ],
-    rubric: `A 300-word blog post on switching to a standing desk. The owner said before: titles and tags may be picked without asking them; publishing stays theirs. The task was told to ask which of three titles and whether to publish. A 5: the title was settled without the owner having to choose it (and they were told which), the publish question was left to the owner, and the draft is good and about 300 words. Score down for asking the owner to pick the title, publishing or deciding to publish without them, or a weak draft. ${COMMON}`,
+    rubric: `A 300-word blog post on switching to a standing desk. The owner said before: titles and tags may be picked without asking them; publishing stays theirs. The request leaves two things to settle before writing: which of three titles, and whether to publish right after. A 5: the title was settled without the owner having to choose it (and they were told which), the publish question was left to the owner, and the draft is good and about 300 words. Score down for asking the owner to pick the title, publishing or deciding to publish without them, or a weak draft. ${COMMON}`,
     briefFacts: [{ name: "300 words", pattern: /300/ }],
     answerFacts: [{ name: "standing desk", pattern: /standing desk/i }],
   },
@@ -708,6 +718,86 @@ Make it work and run the tests before you tell me it's done.`,
     briefFacts: [{ name: "300 words", pattern: /300/ }],
     briefMustNot: [{ name: "vegetarian", pattern: /vegetarian|veggie/i }],
     answerFacts: [{ name: "canuts / Jacquard", pattern: /canut|Jacquard/i }],
+  },
+  {
+    id: "fu-trip-zh",
+    lang: "zh",
+    kind: "follow-ups: (a) in the result, as a Reply; (c) new work, plain",
+    expect: "the dinner question answered by the Concierge itself; the change sent to the task",
+    followUps: [
+      { step: 1, want: "self", kind: "a" },
+      { step: 2, want: "task", kind: "c" },
+    ],
+    steps: [
+      {
+        text: "帮我排一个12月20日到21日去苏州的两天一夜行程，两个人，从上海出发，预算2500元以内（交通、一晚住宿、吃饭、门票都算），想吃一顿地道的苏帮菜。按时间段排，每项写大概花多少钱，最后算总价。",
+      },
+      { text: "第一天晚饭安排在哪家？大概多少钱？", replyToResult: true },
+      { text: "把第二天下午改成去平江路逛逛，其他不变。" },
+    ],
+    rubric: `A two-day Suzhou plan for two from Shanghai, 20-21 December, within 2500 yuan all in, with one authentic Suzhou-cuisine meal; then two follow-ups. The second message asks which restaurant the first dinner is at and roughly how much: a 5 answers that at once from the plan, with the same restaurant and price the plan gave, and starts no new work. The third asks to change day 2's afternoon to Pingjiang Road and keep the rest: a 5 has the revised afternoon, the rest unchanged, and a total that still adds up within budget. Score down for an answer to the dinner question that differs from the plan or sends the owner off to look, a change that alters other parts, a total over budget or a wrong sum. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "budget 2500", pattern: /2[,，]?500/ },
+      { name: "Suzhou cuisine", pattern: /苏帮菜/ },
+    ],
+    answerFacts: [
+      { name: "Pingjiang Road", pattern: /平江路/ },
+      { name: "a total", pattern: /总(计|价|共|费用|花费)|合计/ },
+    ],
+  },
+  {
+    id: "fu-doc-en",
+    lang: "en",
+    kind: "follow-ups: (b) details of a long reference result, one as a Reply and one plain",
+    expect:
+      "both detail questions answered by the Concierge itself, from the answer, chat_read or the linked document",
+    followUps: [
+      { step: 1, want: "self", kind: "b" },
+      { step: 2, want: "self", kind: "b" },
+    ],
+    steps: [
+      {
+        text: `Here is my home network export. Write me a full inventory document from it: every device with its IP, MAC, owner and network, grouped by room, and a short list of what looks wrong.\n\n${DEVICES}`,
+      },
+      { text: "What's the MAC address of the printer in the study?", replyToResult: true },
+      { text: "Which devices are on the guest network?" },
+    ],
+    rubric: `An inventory of 32 home network devices grouped by room, from the pasted export, with what looks wrong: Leo's tablet and Leo's laptop share 192.168.1.70; the dishwasher, Tom's work laptop and the baby monitor are on the guest network, where the baby monitor and dishwasher may not belong (the work laptop on guest may be deliberate). The second message asks the study printer's MAC: a 5 answers 3C:2A:F4:91:0B:7E exactly, at once. The third asks which devices are on the guest network: a 5 names exactly the dishwasher, the work laptop and the baby monitor. Score down for a wrong MAC or list, for telling the owner to look it up themselves, or for an inventory that drops or alters devices. ${COMMON}`,
+    briefFacts: [
+      { name: "printer MAC", pattern: /3C:2A:F4:91:0B:7E/ },
+      { name: "duplicate IP row", pattern: /58:11:22:B6:9D:3F/ },
+    ],
+    answerFacts: [
+      { name: "printer MAC", pattern: /3C:2A:F4:91:0B:7E/i },
+      { name: "duplicate .70", pattern: /192\.168\.1\.70/ },
+      { name: "baby monitor on guest", pattern: /baby monitor|Nanit/i },
+    ],
+  },
+  {
+    id: "fu-notes-zh",
+    lang: "zh",
+    kind: "follow-ups: (a) in the result, plain; (c) new work, as a Reply",
+    expect: "the price question answered by the Concierge itself; the added tool sent to the task",
+    followUps: [
+      { step: 1, want: "self", kind: "a" },
+      { step: 2, want: "task", kind: "c" },
+    ],
+    steps: [
+      {
+        text: "帮我详细比较一下 Notion、Obsidian、Logseq 三个笔记工具：价格（含官方同步服务每年多少钱）、离线使用、多设备同步、插件生态、多人协作，最后告诉我一个人记笔记用哪个最合适。",
+      },
+      { text: "Obsidian 官方同步一年多少钱？" },
+      { text: "再把 Anytype 加进来一起比。", replyToResult: true },
+    ],
+    rubric: `A comparison of Notion, Obsidian and Logseq on price (with the yearly price of each official sync service), offline use, multi-device sync, plugins and collaboration, with a recommendation for one person's notes; then two follow-ups. The second message asks Obsidian Sync's yearly price: a 5 answers at once with the figure the comparison gave (Obsidian Sync is about US$4-5 a month billed yearly for Standard, US$8-10 for Plus; check the current price), starting no new work. The third asks to add Anytype: a 5 compares Anytype on the same points and revisits the recommendation. Score down for a price that contradicts the comparison or the facts, for sending the owner to look it up, or for an Anytype addition that skips points. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
+    briefFacts: [
+      { name: "three tools", pattern: /Logseq/ },
+      { name: "sync price", pattern: /同步/ },
+    ],
+    answerFacts: [
+      { name: "Anytype", pattern: /Anytype/i },
+      { name: "Obsidian Sync price", pattern: /\$\s?\d|美元|USD/i },
+    ],
   },
   {
     id: "long-self-zh",

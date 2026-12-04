@@ -10,8 +10,9 @@ import { type TimedTurn, quantile } from "./timing.js";
 export interface ForwardLine {
   chatId: string;
   taskChatId: string;
-  resultKind: string;
-  personWrote: boolean;
+  /** The kind a conclusion stated, before every answer went whole (forwarding v2 logs none). */
+  resultKind?: string;
+  personWrote?: boolean;
   sent: boolean;
 }
 
@@ -93,11 +94,16 @@ export function signalsOf(
   const forwards: Signals["forwards"] = {};
   for (const line of logData<ForwardLine>(logs, "concierge.answer_forward")) {
     if (line.chatId !== chatId) continue;
-    const kind = (forwards[line.resultKind] ??= { sent: 0, refused: 0, letThrough: 0 });
+    const kind = (forwards[line.resultKind ?? "answer"] ??= { sent: 0, refused: 0, letThrough: 0 });
     if (!line.sent) kind.refused++;
     else {
       kind.sent++;
-      if (line.personWrote && line.resultKind !== "deliverable" && line.resultKind !== "unstated")
+      if (
+        line.personWrote &&
+        line.resultKind &&
+        line.resultKind !== "deliverable" &&
+        line.resultKind !== "unstated"
+      )
         kind.letThrough++;
     }
   }

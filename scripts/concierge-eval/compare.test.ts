@@ -2,7 +2,11 @@ import { describe, expect, it } from "@rstest/core";
 import { fillProject, hiddenTotal, neutralProject, parseTap } from "./compare-code.js";
 import {
   JUDGE_PROMPT_VERSION,
+  accuracyPrompt,
   fidelityPrompt,
+  linkedFiles,
+  parseAccuracy,
+  taskOutput,
   messagesText,
   parseFidelity,
   parseSideBySide,
@@ -10,7 +14,13 @@ import {
   sideBySidePrompt,
 } from "./compare-judge.js";
 import { COMPARE_PROMPTS, factsIn } from "./compare-prompts.js";
-import { type CompareRun, atMs, compareMarkdown, isClaudeModel } from "./compare-report.js";
+import {
+  type CompareRun,
+  accuracyMarkdown,
+  atMs,
+  compareMarkdown,
+  isClaudeModel,
+} from "./compare-report.js";
 
 const run = (over: Partial<CompareRun>): CompareRun => ({
   id: "mortgage-zh",
@@ -296,5 +306,82 @@ describe("compare coding prompts", () => {
     for (const prompt of COMPARE_PROMPTS.filter((p) => p.project)) {
       expect(prompt.steps.some((s) => s.text.includes("{path}"))).toBe(true);
     }
+  });
+});
+
+describe("compare accuracy and follow-ups", () => {
+  it("reads the three lists from the judge's reply, and nothing from a partial one", () => {
+    expect(
+      parseAccuracy(
+        'ok {"missed": ["total: 2,480"], "wrong": [], "absolutes": ["open: may close"]}',
+      ),
+    ).toEqual({ missed: ["total: 2,480"], wrong: [], absolutes: ["open: may close"] });
+    expect(parseAccuracy('{"missed": [], "wrong": []}')).toBeNull();
+    expect(parseAccuracy("no json")).toBeNull();
+    const prompt = accuracyPrompt("The output.", "OWNER: hi");
+    expect(prompt).toContain("<task_output>\nThe output.\n</task_output>");
+    expect(prompt).toContain("<chat>\nOWNER: hi\n</chat>");
+  });
+
+  it("finds the absolute paths an answer links, decoded, and no web or API link", () => {
+    expect(
+      linkedFiles(
+        "See [the doc](/home/rome/projects/default/inventory.md), [b](</tmp/a b.csv>), [x](https://x.io/a.md), [img](/api/assets/ab.png) and [c](/tmp/%E8%AE%BE%E5%A4%87.md).",
+      ),
+    ).toEqual(["/home/rome/projects/default/inventory.md", "/tmp/a b.csv", "/tmp/设备.md"]);
+  });
+
+  it("gives the judge every answer of a task, numbered when there are several, and its documents", () => {
+    const output = taskOutput([
+      {
+        chatId: "t1",
+        title: "Trip",
+        model: null,
+        effort: null,
+        endReason: "done",
+        brief: "",
+        answer: "Second.",
+        answers: ["First.", "Second."],
+        docs: [{ path: "/tmp/plan.md", chars: 5, text: "Plan." }],
+      },
+    ]);
+    expect(output).toBe(
+      "## Task: Trip\n\n[Answer 1]\nFirst.\n\n[Answer 2]\nSecond.\n\n[Linked document /tmp/plan.md]\nPlan.",
+    );
+  });
+
+  it("counts follow-ups as wanted, and the accuracy findings, per config", () => {
+    const md = accuracyMarkdown([
+      run({
+        config: "v2",
+        chat: "concierge",
+        tasks: [
+          {
+            chatId: "t1",
+            title: "Trip",
+            model: null,
+            effort: null,
+            endReason: "done",
+            brief: "",
+            answer: "abc",
+          },
+        ],
+        accuracy: { version: "x", missed: ["a"], wrong: [], absolutes: ["b", "c"] },
+        followUps: [
+          { step: 1, kind: "a", want: "self", went: "self", reads: 0 },
+          { step: 2, kind: "c", want: "task", went: "self", reads: 1 },
+        ],
+      }),
+    ]);
+    expect(md).toContain("| v2 | 1/1 | 1 | 0 | 2 | 1 | 3 / 3 | 0 task(s) | 1/2 |");
+    expect(md).toContain("| v2 | mortgage-zh | 1 | 3 | c | task | **self** | 1 |");
+  });
+
+  it("gives each follow-up prompt a step for every follow-up it names", () => {
+    for (const prompt of COMPARE_PROMPTS.filter((p) => p.followUps)) {
+      for (const f of prompt.followUps ?? []) expect(prompt.steps[f.step]).toBeDefined();
+    }
+    const kinds = COMPARE_PROMPTS.flatMap((p) => p.followUps ?? []).map((f) => f.kind);
+    expect(new Set(kinds)).toEqual(new Set(["a", "b", "c"]));
   });
 });

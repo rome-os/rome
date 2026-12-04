@@ -29,6 +29,32 @@ export interface CompareTask {
   brief: string;
   /** The task chat's final answer, whole. */
   answer: string;
+  /** Every final answer the task chat gave, one per message it answered, in order. */
+  answers?: string[];
+  /** The files its answers link by absolute path, read from the stack. */
+  docs?: { path: string; chars: number; text: string }[];
+}
+
+/** How the Concierge took one follow-up on a task's result. */
+export interface FollowUpResult {
+  step: number;
+  kind: "a" | "b" | "c";
+  want: "self" | "task";
+  /** Where it went: to a task (`chat_send` or `chat_start` in the step's own turns) or answered itself. */
+  went: "self" | "task";
+  /** What the Concierge used to answer it: `chat_read` and `Read` calls in the step's turns. */
+  reads: number;
+}
+
+/** What the accuracy judge found in what the owner saw, against the tasks' full output. */
+export interface Accuracy {
+  version: string;
+  /** Must-know points of the tasks' output the owner never saw: results, figures, decisions. */
+  missed: string[];
+  /** Statements the owner saw that the tasks' output contradicts. */
+  wrong: string[];
+  /** Conditions or hedges in the tasks' output the owner saw stated as absolutes. */
+  absolutes: string[];
 }
 
 /** The judge's scores for one Concierge run, beside the plain Chat run it was paired with. */
@@ -108,6 +134,15 @@ export interface CompareRun {
   relay?: RelayCounts;
   /** What the Concierge did, from the stack's log; absent for plain chats and runs saved before it was read. */
   signals?: Signals;
+  /**
+   * The whole chat as its owner read it, every step, with their own messages
+   * and card picks as owner lines: what the accuracy judge reads.
+   */
+  seen?: string;
+  /** How the Concierge took each follow-up the prompt names. */
+  followUps?: FollowUpResult[];
+  /** The accuracy judge's findings; absent until judged, or without a task. */
+  accuracy?: Accuracy;
 }
 
 /** A message's time, epoch ms; the API answers ISO or SQLite's UTC form. */
@@ -365,6 +400,72 @@ export function compareMarkdown(all: CompareRun[]): string {
     if (missing.length) lines.push("", ...missing);
     if (why.length) lines.push("", "Judge notes:", "", ...why);
     if (notes.length) lines.push("", "Run notes:", "", ...notes);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * What the accuracy judge found, how the Concierge took each follow-up, how
+ * long the tasks' answers ran and how often they linked a document, per
+ * configuration and per prompt run. Empty when no run has any of these.
+ */
+export function accuracyMarkdown(runs: CompareRun[]): string {
+  const concierge = runs.filter((r) => r.chat === "concierge" && !offModel(r));
+  const withTasks = concierge.filter((r) => r.tasks.length);
+  if (!withTasks.some((r) => r.accuracy) && !concierge.some((r) => r.followUps?.length)) return "";
+  const configs = [...new Set(concierge.map((r) => r.config))];
+  const answersOf = (r: CompareRun) =>
+    r.tasks.flatMap((t) => (t.answers?.length ? t.answers : [t.answer]).filter(Boolean));
+  const chars = (text: string) => Array.from(text).length;
+  const lines: string[] = [
+    "## Accuracy, follow-ups and answer length",
+    "",
+    "Accuracy: what the owner saw over the whole chat, checked against every task's answers and linked documents. Missed: must-know points they never saw. Wrong: statements the output contradicts. Absolutes: hedges stated as settled.",
+    "",
+    "| Config | Runs judged | Missed | Wrong | Absolutes | Task answers | Answer chars p50 / max | Answers linking a document | Follow-ups as wanted |",
+    "|---|---|---|---|---|---|---|---|---|",
+  ];
+  for (const config of configs) {
+    const mine = withTasks.filter((r) => r.config === config);
+    const judged = mine.filter((r) => r.accuracy);
+    const sum = (key: "missed" | "wrong" | "absolutes") =>
+      judged.reduce((n, r) => n + (r.accuracy?.[key].length ?? 0), 0);
+    const answers = mine.flatMap(answersOf);
+    const lengths = answers.map(chars);
+    const linking = mine.flatMap((r) => r.tasks).filter((t) => t.docs?.length).length;
+    const follow = concierge.filter((r) => r.config === config).flatMap((r) => r.followUps ?? []);
+    const asWanted = follow.filter((f) => f.went === f.want).length;
+    lines.push(
+      `| ${config} | ${judged.length}/${mine.length} | ${sum("missed")} | ${sum("wrong")} | ${sum("absolutes")} | ${answers.length} | ${fmt(median(lengths), 0)} / ${lengths.length ? Math.max(...lengths) : "–"} | ${linking} task(s) | ${follow.length ? `${asWanted}/${follow.length}` : "–"} |`,
+    );
+  }
+  lines.push(
+    "",
+    "| Config | Prompt | Run | Missed | Wrong | Absolutes | Answer chars | Documents |",
+    "|---|---|---|---|---|---|---|---|",
+  );
+  for (const r of withTasks) {
+    const docs = r.tasks.flatMap((t) => t.docs ?? []);
+    lines.push(
+      `| ${r.config} | ${r.id} | ${r.run} | ${r.accuracy?.missed.length ?? "–"} | ${r.accuracy?.wrong.length ?? "–"} | ${r.accuracy?.absolutes.length ?? "–"} | ${answersOf(r).map(chars).join(", ")} | ${docs.length ? docs.map((d) => `${d.path.split("/").at(-1)} (${d.chars})`).join(", ") : "–"} |`,
+    );
+  }
+  const follow = concierge.filter((r) => r.followUps?.length);
+  if (follow.length) {
+    lines.push(
+      "",
+      "Follow-ups: (a) the answer is in the forwarded result, (b) it needs the task's details or document, (c) it is new work. Went: whether the step's own turns sent it to a task (`chat_send` or `chat_start`). Reads: `chat_read` and `Read` calls in those turns.",
+      "",
+      "| Config | Prompt | Run | Step | Kind | Want | Went | Reads |",
+      "|---|---|---|---|---|---|---|---|",
+    );
+    for (const r of follow) {
+      for (const f of r.followUps ?? []) {
+        lines.push(
+          `| ${r.config} | ${r.id} | ${r.run} | ${f.step + 1} | ${f.kind} | ${f.want} | ${f.went === f.want ? f.went : `**${f.went}**`} | ${f.reads} |`,
+        );
+      }
+    }
   }
   return `${lines.join("\n")}\n`;
 }
