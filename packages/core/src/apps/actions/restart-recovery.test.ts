@@ -167,4 +167,19 @@ describe("endInterruptedRuns", () => {
       activeRuns: 1,
     });
   });
+  // Boot holds the write lock while it looks for `running` rows. On a long
+  // history a full scan took about 10 s, so the lookup goes through an index.
+  it("finds running executions through an index, not a scan of every execution", () => {
+    const sqlite = (
+      testDb.db as unknown as {
+        $client: {
+          prepare(sql: string): { all(...values: unknown[]): Array<{ detail: string }> };
+        };
+      }
+    ).$client;
+    const plan = sqlite
+      .prepare("EXPLAIN QUERY PLAN SELECT id, action_name FROM action_executions WHERE status = ?")
+      .all("running");
+    expect(plan.map((row) => row.detail).join("\n")).toContain("idx_action_executions_status");
+  });
 });
