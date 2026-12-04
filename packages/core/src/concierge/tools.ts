@@ -42,9 +42,11 @@ import {
   isConciergeAgent,
   isConciergeChat,
   isMainConciergeChat,
+  MILESTONE_KINDS,
+  type MilestoneKind,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
-import { answerBody, conclusionOf, NOTHING_TO_REPORT } from "./conclusion.js";
+import { answerBody, conclusionOf, NOTHING_TO_REPORT, type ResultKind } from "./conclusion.js";
 import {
   answerTextIn,
   finalAnswer,
@@ -105,6 +107,38 @@ function planForRead({ steps }: AgentPlan) {
       status: step.status,
     };
   });
+}
+
+/**
+ * A running turn's plan in one line, as chat_list gives it: the step in
+ * progress, counted from one, out of all steps, such as `3/7: writing tests`.
+ * Null for a plan with no steps.
+ */
+export function planLine({ steps }: AgentPlan): string | null {
+  if (steps.length === 0) return null;
+  const next = steps.findIndex((step) => step.status !== "completed");
+  if (next === -1) return `${steps.length}/${steps.length}: done`;
+  const text = steps[next].text.replace(/\s+/g, " ").trim();
+  const cut = text.length > PLAN_STEP_CHARS ? `${text.slice(0, PLAN_STEP_CHARS - 1)}…` : text;
+  return `${next + 1}/${steps.length}: ${cut}`;
+}
+
+/** About this many characters of a task's latest conclusion show in chat_list. */
+export const LIST_CONCLUSION_CHARS = 200;
+
+/** What a task delivered last, as chat_list gives it: its kind and the conclusion's opening. */
+export function deliveredOf(answer: string): { resultKind: ResultKind; conclusion: string } | null {
+  const conclusion = conclusionOf(answer);
+  if (conclusion.kind !== "found" || conclusion.text === NOTHING_TO_REPORT) return null;
+  const text = conclusion.text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(text);
+  return {
+    resultKind: conclusion.resultKind,
+    conclusion:
+      chars.length > LIST_CONCLUSION_CHARS
+        ? `${chars.slice(0, LIST_CONCLUSION_CHARS - 1).join("")}…`
+        : text,
+  };
 }
 
 function requireString(args: Record<string, unknown>, field: string): string {
@@ -171,6 +205,11 @@ function compactTask(
   status: TaskStatusView | undefined,
   details: boolean,
   schedule?: TaskScheduleView | null,
+  extra: {
+    delivered?: ReturnType<typeof deliveredOf>;
+    plan?: string | null;
+    milestone?: string | null;
+  } = {},
 ) {
   return {
     chatId: chat.id,
@@ -185,6 +224,11 @@ function compactTask(
       ? { laterAt: new Date(status?.laterAt as number).toISOString() }
       : {}),
     ...(sourceMessageId ? { startMessageId: sourceMessageId } : {}),
+    // What it delivered last and where its running turn stands, so a renewed
+    // session knows each task without chat_read.
+    ...(extra.plan ? { plan: extra.plan } : {}),
+    ...(extra.milestone ? { milestone: extra.milestone } : {}),
+    ...(extra.delivered ?? {}),
     ...(schedule
       ? {
           schedule: {
@@ -285,11 +329,65 @@ function toolUseOf(content: string): string | undefined {
  * Concierge's. Each handler acts on the session's running turn and fails
  * when none runs.
  */
+/** The longest milestone report, in characters. */
+export const MILESTONE_MAX_CHARS = 300;
+
+/**
+ * The tool a task chat's session reports a milestone to its Concierge with,
+ * and only a task chat's: no other chat has a Concierge listening.
+ */
+function progressReportTool(service: ConciergeService, context: SessionToolContext): RomeTool {
+  return {
+    name: "progress_report",
+    description:
+      "Tell the Concierge that started this task a milestone, before your final answer: plan_set when you have settled the plan of long work, decision when you chose something the guardian may not expect, blocked when you cannot go on without something from them, phase_done when a large part is finished. Only at those moments, typically 0 to 3 times a task, never on a timer, and never for the result itself, which your final answer carries. The Concierge stays silent unless it is news to the guardian.",
+    inputSchema: {
+      type: "object",
+      required: ["kind", "text"],
+      properties: {
+        kind: { type: "string", enum: [...MILESTONE_KINDS] },
+        text: {
+          type: "string",
+          description: `What happened, plainly, for the Concierge, at most ${MILESTONE_MAX_CHARS} characters, with any number, id or link exact.`,
+        },
+      },
+    },
+    handler: (input) =>
+      runTool("progress_report", input, async (args) => {
+        const kind = MILESTONE_KINDS.find((known) => known === args.kind) as
+          | MilestoneKind
+          | undefined;
+        if (!kind) throw new Error(`kind must be one of ${MILESTONE_KINDS.join(", ")}.`);
+        const text = requireString(args, "text").trim();
+        if (Array.from(text).length > MILESTONE_MAX_CHARS) {
+          throw new Error(
+            `Not sent: the report is over ${MILESTONE_MAX_CHARS} characters. Say it shorter.`,
+          );
+        }
+        const thread = context.getThreadContext();
+        const chatId = thread?.channel === "webchat" ? thread.threadId : undefined;
+        if (!chatId || !(await service.reportMilestone(chatId, kind, text))) {
+          throw new Error("This chat is no task chat: there is no Concierge to report to.");
+        }
+        return { reported: kind };
+      }),
+  };
+}
+
 export async function buildConciergeTools(
   service: ConciergeService,
   context: SessionToolContext,
 ): Promise<RomeTool[]> {
-  if (!isConciergeAgent(context.agentName) || context.isSubagent) return [];
+  if (context.isSubagent) return [];
+  if (!isConciergeAgent(context.agentName)) {
+    // A task chat's session reports milestones to its Concierge.
+    const thread = context.getThreadContext();
+    if (thread?.channel !== "webchat" || !thread.threadId) return [];
+    const chat = await service.deps.webchatRepo.getSession(thread.threadId).catch(() => null);
+    return chat?.triggerKind === TASK_CHAT_TRIGGER_KIND
+      ? [progressReportTool(service, context)]
+      : [];
+  }
   const { webchatRepo, messages, tasks } = service.deps;
   // On a connection the Concierge keeps every tool: only where a message goes
   // differs. `say` sends to the platform, a task started there reports to that
@@ -1735,7 +1833,7 @@ export async function buildConciergeTools(
     {
       name: "chat_list",
       description:
-        "List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them." +
+        'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives its resultKind and the opening of its latest conclusion, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them.' +
         (onConnection
           ? " Here it lists every member's chats: each person's main and topic chats with whose they are (owner), the other dashboard chats (kind dashboard chat), and every task chat."
           : ""),
@@ -1790,10 +1888,25 @@ export async function buildConciergeTools(
           const schedules = await Promise.all(
             listed.map((task) => service.deps.schedules?.of(task.row.id) ?? null),
           );
+          const delivered = await Promise.all(
+            listed.map(async (task) => {
+              if (!task.row.sessionId) return null;
+              const final = await finalAnswer(messages, taskChatPlace(task.row.sessionId));
+              return final?.answer ? deliveredOf(final.answer.body.text) : null;
+            }),
+          );
           const taskChats = listed
-            .map((task, index) =>
-              compactTask(task, task.status, args.details === true, schedules[index]),
-            )
+            .map((task, index) => {
+              const chatId = task.row.sessionId;
+              const running = chatId ? service.dashboard.chats.isRunning(chatId) : false;
+              const plan = running ? service.dashboard.chats.turnPlan(chatId) : null;
+              const milestone = service.milestoneOf(task.row.id);
+              return compactTask(task, task.status, args.details === true, schedules[index], {
+                delivered: delivered[index],
+                plan: plan ? planLine(plan) : null,
+                milestone: milestone ? `${milestone.kind}: ${milestone.text}` : null,
+              });
+            })
             .sort((a, b) => a.chatId.localeCompare(b.chatId));
           const conciergeChats =
             wanted || onlyHere

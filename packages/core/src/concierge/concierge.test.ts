@@ -40,7 +40,7 @@ import { createTestDb, type TestDb } from "../test/db.js";
 import { readWebchatMessages } from "../webchat/adapter.js";
 import type { AgentTurnFailedBeforeStart, TurnLifecycleListener } from "../agent/index.js";
 import { CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
-import { startConciergeEvents } from "./events.js";
+import { startConciergeEvents, TASK_EVENTS_EFFORT } from "./events.js";
 import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
 import { mainChatIdOf } from "./main-chat.js";
@@ -57,7 +57,13 @@ import {
 } from "./service.js";
 import { ConciergeTasks } from "./tasks.js";
 import { WORKING_GRACE_MS } from "./message-status.js";
-import { buildConciergeTools } from "./tools.js";
+import {
+  buildConciergeTools,
+  deliveredOf,
+  LIST_CONCLUSION_CHARS,
+  MILESTONE_MAX_CHARS,
+  planLine,
+} from "./tools.js";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import {
   reportOf,
@@ -2050,6 +2056,98 @@ describe("Concierge tools", () => {
     expect((await read()).plan).toBeUndefined();
   });
 
+  it("chat_list gives each task what it delivered last, its plan line and its latest milestone", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
+    const row = async () =>
+      (
+        JSON.parse((await s.tool("chat_list", {})).content[0].text) as Array<
+          Record<string, unknown>
+        >
+      ).find((entry) => entry.chatId === "task-1")!;
+    expect(await row()).not.toHaveProperty("resultKind");
+    s.messages.get("task-1")?.push({
+      role: "assistant",
+      turnId: "task-turn-1",
+      content: JSON.stringify([
+        {
+          type: "text",
+          content: concluded(`${KIND_PREFIX} revision\nDay 2 moved. ${"y".repeat(300)}`),
+          turnPhase: "final",
+        },
+      ]),
+    });
+    const delivered = await row();
+    expect(delivered.resultKind).toBe("revision");
+    expect(String(delivered.conclusion)).toMatch(/^Day 2 moved\. y+…$/);
+    expect(Array.from(String(delivered.conclusion))).toHaveLength(LIST_CONCLUSION_CHARS);
+    // A running turn's plan, as one line.
+    s.chats.isRunning = () => true;
+    s.chats.turnPlan = () => ({
+      steps: [
+        { text: "Read", status: "completed" },
+        { text: "Write\ntests", status: "in_progress" },
+        { text: "Ship", status: "pending" },
+      ],
+    });
+    expect((await row()).plan).toBe("2/3: Write tests");
+    expect(await s.service.reportMilestone("task-1", "plan_set", "Three steps, tests first.")).toBe(
+      true,
+    );
+    expect((await row()).milestone).toBe("plan_set: Three steps, tests first.");
+    expect(await s.service.reportMilestone("no-task", "blocked", "x")).toBe(false);
+  });
+
+  it("reads a plan line and what an answer delivered", () => {
+    expect(planLine({ steps: [] })).toBeNull();
+    expect(
+      planLine({
+        steps: [
+          { text: "A", status: "completed" },
+          { text: "B", status: "completed" },
+        ],
+      }),
+    ).toBe("2/2: done");
+    expect(deliveredOf(concluded("A plan."))).toEqual({
+      resultKind: "deliverable",
+      conclusion: "A plan.",
+    });
+    expect(deliveredOf(concluded(NOTHING_TO_REPORT))).toBeNull();
+    expect(deliveredOf("No conclusion.")).toBeNull();
+  });
+
+  it("gives progress_report to a task chat's session only, and refuses a report too long", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
+    const inChat = (threadId: string, agentName = "core:main"): SessionToolContext => ({
+      ...s.context(agentName),
+      getThreadContext: () => ({ channel: "webchat", threadId }),
+    });
+    expect((await buildConciergeTools(s.service, inChat("task-1"))).map((t) => t.name)).toEqual([
+      "progress_report",
+    ]);
+    expect(await buildConciergeTools(s.service, inChat("some-chat"))).toEqual([]);
+    expect(
+      (await buildConciergeTools(s.service, inChat("task-1", CONCIERGE_AGENT_ID))).map(
+        (t) => t.name,
+      ),
+    ).not.toContain("progress_report");
+    const [report] = await buildConciergeTools(s.service, inChat("task-1"));
+    const ok = await report.handler({ kind: "blocked", text: "Needs the API key." });
+    expect(JSON.parse(ok.content[0].text)).toEqual({ reported: "blocked" });
+    expect(s.service.milestoneOf("task-1")).toMatchObject({
+      kind: "blocked",
+      text: "Needs the API key.",
+    });
+    const long = await report.handler({
+      kind: "decision",
+      text: "x".repeat(MILESTONE_MAX_CHARS + 1),
+    });
+    expect(long.isError).toBe(true);
+    const wrong = await report.handler({ kind: "progress", text: "Halfway." });
+    expect(wrong.isError).toBe(true);
+  });
+
   it("chat_read and chat_list call a task chat whose latest turn failed failed, unless it runs or waits", async () => {
     const s = setup();
     await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
@@ -4014,6 +4112,26 @@ describe("Concierge events", () => {
     expect(s.quietFlags).toEqual([true]);
     // The guardian did not start it, so its first message goes to the phone.
     expect(s.turnOptions[0]?.pushLevel).toBe("active");
+  });
+
+  it("runs a task-events turn at the task-events effort", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.fakeTimers();
+    await finishTask(s, chatId);
+    await rs.advanceTimersByTimeAsync(2_100);
+    expect(s.turnOptions[0]?.reasoningEffort).toBe(TASK_EVENTS_EFFORT);
+  });
+
+  it("tells the Concierge a milestone as its own change, with its text whole", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.fakeTimers();
+    await s.service.reportMilestone(chatId, "blocked", "Needs the staging key.");
+    await rs.advanceTimersByTimeAsync(2_100);
+    expect(s.backendTurns).toHaveLength(1);
+    expect(s.backendTurns[0].prompt).toContain('changes="milestone:blocked"');
+    expect(s.backendTurns[0].prompt).toContain("\nmilestone blocked: Needs the staging key.\n");
   });
 
   it("reads the reply from the chat when it builds, so a reply written after the turn ended is in", async () => {

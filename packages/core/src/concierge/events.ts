@@ -30,6 +30,11 @@ import { failoverReason } from "../agent/index.js";
 const log = createLogger("concierge-events");
 
 const DETAIL_EXCERPT_CHARS = 300;
+/**
+ * The reasoning effort of a turn whose input is only task events, over the
+ * Concierge's own low. Rome has no effort between low and high.
+ */
+export const TASK_EVENTS_EFFORT = "high";
 const SETTLE_POLL_MS = 200;
 const SETTLE_TIMEOUT_MS = 10_000;
 
@@ -304,6 +309,9 @@ export function startConciergeEvents(
         quiet: true,
         pushLevel: "active",
         taskIds,
+        // Judging a result, routing it and deciding for the guardian takes
+        // more thought than a chat line: the guardian's own turns stay low.
+        reasoningEffort: TASK_EVENTS_EFFORT,
       });
     },
     carried: (taskId) => service.carriesReport(taskId),

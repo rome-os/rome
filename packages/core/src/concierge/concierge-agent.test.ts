@@ -290,18 +290,49 @@ describe("the Concierge agent", () => {
       expect(output).toContain(text);
   });
 
+  it("answers a task's question itself only for a stated preference or the one reasonable answer", () => {
+    const tiers = line("- Answer a task's question yourself, with `chat_send` to the task");
+    for (const text of [
+      "only when the guardian stated the preference outright, in memory or in this chat",
+      "or one answer is plainly the only reasonable one",
+      '"I decided X for you, because you said Y; say if not."',
+      "Anything irreversible, outward-facing (a message, a post, a booking), costing money or a matter of taste is theirs",
+      "anything you are unsure of: send its card with `card_forward`",
+      "When in doubt, it is theirs.",
+    ])
+      expect(tiers).toContain(text);
+    const record = line("- Record each answer you gave for them in the task's `note`");
+    expect(record).toContain("a lasting preference in memory too");
+    expect(record).toContain("pass the correction on with `chat_send`");
+  });
+
+  it("stays silent on a milestone unless it is news to the guardian", () => {
+    const milestone = line("- A `milestone:` change");
+    for (const text of [
+      "is the task's progress, not its result: send nothing for it",
+      "unless it departs from what the guardian expects, needs something from them, or is a long task's first real result",
+    ])
+      expect(milestone).toContain(text);
+    expect(section("## Task events")).toContain(
+      "`milestone:KIND` is a milestone the task reported",
+    );
+    expect(section("## Progress")).toContain(
+      'by its `plan` ("3/7: writing tests") and its latest milestone',
+    );
+  });
+
   it("forwards a task's question card or approval itself, and never decides one", () => {
     const asks = line("- A task asks the guardian itself");
     for (const text of [
       "with a question card (`turn_end:completed question`) or an approval (`approval`)",
-      "Send its `card id=` with `card_forward` and nothing else",
+      "Unless you answer the question yourself (next rule), send its `card id=` with `card_forward` and nothing else",
       "even when the same batch brings a conclusion that asks for it",
       "it is the same card, answered or decided here or in the task chat",
       "When they answer a question in words here instead, pass their words on with `chat_send`",
       "Words never decide an approval: point them to the card",
       "When `card_forward` refuses an approval because this chat cannot show cards, say once, in one short line with the task's link",
       "they decide it in the task chat",
-      "Never answer or decide for them",
+      "Never decide an approval, and never answer a question for them beyond the next rule",
     ])
       expect(asks).toContain(text);
     // Deciding in the task chat is no longer the default.

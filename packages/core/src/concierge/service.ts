@@ -333,6 +333,17 @@ export type ResolvedTurn = TurnParams & {
   inputLabel?: string;
 };
 
+/** The moments a task chat reports to the Concierge before its result. */
+export const MILESTONE_KINDS = ["plan_set", "decision", "blocked", "phase_done"] as const;
+export type MilestoneKind = (typeof MILESTONE_KINDS)[number];
+
+/** A milestone a task chat reported, and when. */
+export interface Milestone {
+  kind: MilestoneKind;
+  text: string;
+  at: number;
+}
+
 export interface SystemTurnOptions {
   quiet?: boolean;
   inputLabel?: string;
@@ -343,6 +354,8 @@ export interface SystemTurnOptions {
   pushLevel?: NotifyLevel;
   /** The tasks whose news the turn carries, as a task event's batch names them. */
   taskIds?: readonly string[];
+  /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */
+  reasoningEffort?: "low" | "high";
 }
 
 /**
@@ -1625,6 +1638,32 @@ export class ConciergeService {
 
   attachTaskEvents(events: TaskEventCoalescer | null): void {
     this.taskEvents = events;
+  }
+
+  /** Each task's latest milestone, by task id, while this process runs. */
+  private readonly milestones = new Map<string, Milestone>();
+
+  /**
+   * Task chat `chatId` reports a milestone: the Concierge hears it as a task
+   * event, quietly unless the task is blocked, and chat_list shows it as the
+   * task's latest. Answers false when the chat is no task's.
+   */
+  async reportMilestone(chatId: string, kind: MilestoneKind, text: string): Promise<boolean> {
+    const task = await this.deps.tasks.repo.findBySession(chatId);
+    if (!task) return false;
+    this.milestones.set(task.id, { kind, text, at: Date.now() });
+    this.taskEvents?.mark({
+      taskId: task.id,
+      kind: `milestone:${kind}`,
+      urgent: kind === "blocked",
+      detail: `milestone ${kind}: ${text}`,
+    });
+    return true;
+  }
+
+  /** Task `taskId`'s latest milestone, or null for none since this process started. */
+  milestoneOf(taskId: string): Milestone | null {
+    return this.milestones.get(taskId) ?? null;
   }
 
   /** What the Concierge follows, once {@link startConciergeFollowing} has started it. */

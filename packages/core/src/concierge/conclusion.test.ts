@@ -225,21 +225,31 @@ describe("the instruction every task chat gets", () => {
     );
   });
 
-  it("asks for a conclusion in three parts, written to the guardian as you", () => {
+  it("asks for a conclusion in three parts, a report for the Concierge", () => {
     for (const text of [
-      "- Result: what happened and what you concluded",
+      "The conclusion is a report for the Concierge, which reads it and writes to the guardian in its own words",
+      "- Result: the facts: what happened and what you concluded",
       "copied exactly from the answer",
       "only what differs from the last version",
       "unless your brief says the guardian has not seen it",
-      "- For you to decide: only what blocks the next step and only the guardian can settle",
+      "- To decide: only what blocks the next step and only the guardian can settle",
       "each with the option you recommend and why",
       "- Not included: one line naming what the answer holds",
       "Put in everything the guardian needs to decide and act",
-      "never point them elsewhere for what a decision needs",
-      'call them "you", in the answer and in its conclusion, never by their name or as "the guardian"',
+      "never point elsewhere for what a decision needs",
+      'Write the answer to the guardian directly: call them "you", never by their name or as "the guardian"',
     ])
       expect(CONCLUSION_INSTRUCTION).toContain(text);
+    expect(CONCLUSION_INSTRUCTION).not.toContain("in the answer and in its conclusion");
     expect(CONCLUSION_INSTRUCTION).not.toContain("three to five sentences");
+  });
+
+  it("reports milestones only at their moments", () => {
+    for (const text of [
+      "tell the Concierge a milestone with `progress_report` only at these moments",
+      "Typically 0 to 3 times a task, never on a timer, and never for the result itself.",
+    ])
+      expect(CONCLUSION_INSTRUCTION).toContain(text);
   });
 
   it("opens the conclusion with the result's kind, a deliverable when unsure", () => {
