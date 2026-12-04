@@ -152,7 +152,7 @@ describe("dream", () => {
     if (result.status !== "ok") throw new Error(`expected ok, got ${result.status}`);
     const data = result.data as { summary: string; windowHours: number };
     expect(data.summary).toBe("Journal entry written.");
-    expect(data.windowHours).toBe(74);
+    expect(data.windowHours).toBe(50);
   });
 
   it("returns failure when agent emits an error", async () => {
