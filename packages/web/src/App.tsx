@@ -44,7 +44,6 @@ const SettingsDialog = lazy(() => import("./pages/SettingsDialog"));
 const SettingsTabPage = lazy(() => import("./pages/SettingsTabPage"));
 const ConnectionDetailPage = lazy(() => import("./pages/ConnectionDetailPage"));
 const DeviceActivityPage = lazy(() => import("./pages/DeviceActivityPage"));
-const QuickStartPage = lazy(() => import("./pages/quick/QuickStartPage"));
 // Dev-only pages (src/pages/dev/). import.meta.env.DEV is statically false in
 // production builds, so the route entries below are dropped AND — because each
 // registry entry's lazy() dynamic import is only referenced from inside the
@@ -132,16 +131,6 @@ export default function App() {
             element={
               <AuthGate>
                 <SessionsPage />
-              </AuthGate>
-            }
-          />
-          {/* The Mac app's quick start box loads this page in a floating
-              panel, so it has no shell around it. */}
-          <Route
-            path="/quick"
-            element={
-              <AuthGate>
-                <QuickStartPage />
               </AuthGate>
             }
           />

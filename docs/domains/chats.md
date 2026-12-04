@@ -351,11 +351,11 @@ What the dashboard's message box holds for one chat before Send: the text, the a
 
 The Mac app's box for one message to the Concierge, from any app. A key opens it, ⌥Space until the user picks another.
 
-- The key opens a small box over the app in front, centred on the display the pointer is on, on every Space and over full-screen apps. The tray's **Quick Start** opens it too. The same key, Esc, or a click into another app hides it.
+- The box is a native macOS panel, drawn by a small helper the Mac app carries. The key opens it over the app in front, centred on the display the pointer is on, on every Space and over full-screen apps. Rome's own windows stay where they are. The tray's **Quick Start** opens it too. The same key, Esc, or a click into another app hides it.
 - The message goes to the [main chat](#main-chat). Tab, or the chat's name under the text, opens the list of its owner's [topic chats](#topic-chat), pinned first, then the latest, and typing filters it. Each opening starts on the main chat again. The text not yet sent stays.
-- Enter sends the message, and the box hides. The main window then opens the chat it went to, with the message in it. A message that fails stays in the box, with the reason.
-- The box sends text only. It is the open Rome's own `/quick` page, so it signs in, picks chats and sends the way the dashboard does. Opened in a browser, the page opens the chat itself.
-- The key is changed or turned off under **Shortcuts** in Settings → General, beside Appearance. Only the Mac app shows that group. A key needs ⌘, ⌃ or ⌥. When another app holds the key, Settings says so and the old key stays. The key belongs to the computer, not to the Rome.
+- Return sends the message and Shift-Return starts a new line. While it sends, the text can't change. Then the box hides, and the main window opens the chat it went to. A message that fails stays in the box, with the reason, and sending it again cannot post it twice.
+- The box sends text only. The Mac app lists the chats and sends with the main window's session, through the same API the dashboard uses.
+- The key is changed or turned off under **Shortcuts** in Settings → General, beside Appearance. Only the Mac app shows that group. A key needs ⌘, ⌃ or ⌥, and ⌥D stays the share shortcut's. When another app holds the key, Settings says so and the old key stays. The tray's **Quick Start** menu also turns the key off and back on. The key belongs to the computer, not to the Rome.
 - While the Rome is not reachable, or nobody is signed in, the key shows the main window instead.
 
 ## Share link

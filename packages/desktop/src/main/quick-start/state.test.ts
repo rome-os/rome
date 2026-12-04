@@ -2,11 +2,8 @@ import { describe, expect, it } from "@rstest/core";
 import {
   acceleratorFor,
   acceleratorLabel,
-  QUICK_PANEL_HEIGHT,
   QUICK_START_DEFAULT,
   QUICK_START_KEY,
-  quickPanelBounds,
-  quickPanelHeight,
   readQuickStartShortcut,
 } from "./state";
 
@@ -68,24 +65,7 @@ describe("readQuickStartShortcut", () => {
     expect(readQuickStartShortcut(settingsWith("K"))).toBe(QUICK_START_DEFAULT);
     expect(readQuickStartShortcut(settingsWith("Shift+K"))).toBe(QUICK_START_DEFAULT);
     expect(readQuickStartShortcut(settingsWith("Hyper+K"))).toBe(QUICK_START_DEFAULT);
-  });
-});
-
-describe("quickPanelBounds", () => {
-  const workArea = { x: 1440, y: 25, width: 1920, height: 1055 };
-
-  it("opens centred on the display, a fifth of the way down", () => {
-    expect(quickPanelBounds(workArea, 96)).toEqual({ x: 2080, y: 236, width: 640, height: 96 });
-  });
-
-  it("never opens wider than the display", () => {
-    expect(quickPanelBounds({ x: 0, y: 0, width: 500, height: 800 }, 96).width).toBe(500);
-  });
-
-  it("keeps the height the page asks for within its limits", () => {
-    expect(quickPanelHeight(10)).toBe(QUICK_PANEL_HEIGHT.min);
-    expect(quickPanelHeight(9000)).toBe(QUICK_PANEL_HEIGHT.max);
-    expect(quickPanelHeight(Number.NaN)).toBe(QUICK_PANEL_HEIGHT.min);
-    expect(quickPanelHeight(180.4)).toBe(180);
+    // ⌥D is the share shortcut's.
+    expect(readQuickStartShortcut(settingsWith("Alt+D"))).toBe(QUICK_START_DEFAULT);
   });
 });

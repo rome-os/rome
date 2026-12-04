@@ -104,6 +104,26 @@ describe("ShortcutsGroup", () => {
     expect(keyButton().textContent).toBe("⌥Space");
   });
 
+  it("says ⌥D belongs to the share shortcut", async () => {
+    const app = bridge();
+    app.set.mockResolvedValue({
+      shortcut: ALT_SPACE,
+      refused: { reason: "reserved", label: "⌥D" },
+    });
+    await mount();
+    fireEvent.click(keyButton());
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Type a shortcut…" }), {
+        key: "d",
+        code: "KeyD",
+        altKey: true,
+      });
+    });
+    expect(screen.getByRole("alert").textContent).toBe(
+      "⌥D is Rome's share shortcut. Choose another shortcut.",
+    );
+  });
+
   it("says when another app already holds the key", async () => {
     bridge({ ...ALT_SPACE, registered: false });
     await mount();

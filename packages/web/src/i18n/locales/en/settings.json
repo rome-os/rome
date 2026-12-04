@@ -42,6 +42,7 @@
       "turnOff": "Turn off",
       "off": "Off",
       "taken": "{{key}} is used by another app. Choose another shortcut.",
+      "reserved": "{{key}} is Rome's share shortcut. Choose another shortcut.",
       "needsModifier": "Use a shortcut with ⌘, ⌃ or ⌥."
     }
   },

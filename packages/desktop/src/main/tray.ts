@@ -3,6 +3,7 @@ import { join } from "path";
 import { app, BrowserWindow, Menu, Tray, nativeImage } from "electron";
 import type { FloatingPill } from "./floating-pill";
 import type { QuickStart } from "./quick-start";
+import { acceleratorLabel, QUICK_START_DEFAULT } from "./quick-start/state";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import { createLogger } from "./logger";
@@ -111,20 +112,43 @@ export function shareShortcutItems(
   ];
 }
 
-/** The tray's line for the quick start box, with its key when the key works. */
+/**
+ * The tray's lines for the quick start box: open it, and turn its key off or
+ * back on. Settings → General changes the key; this is the way to turn it off
+ * from a Rome whose Settings has no such row yet.
+ */
 export function quickStartItems(
-  quickStart: Pick<QuickStart, "shortcut" | "toggle"> | null,
+  quickStart: Pick<QuickStart, "shortcut" | "setShortcut" | "toggle"> | null,
   locale: DesktopLocale = "en",
 ): Electron.MenuItemConstructorOptions[] {
   if (!quickStart) return [];
-  const { accelerator, registered } = quickStart.shortcut();
+  const m = trayMessages[locale];
+  const { accelerator, label, registered } = quickStart.shortcut();
+  const setKey = (next: string | null) => {
+    try {
+      quickStart.setShortcut(next);
+    } catch (error) {
+      log.warn(`Could not change the quick start key (${String(error)})`);
+    }
+  };
   return [
     {
-      label: trayMessages[locale].quickStart,
-      // Shown, not registered: the key is global already, and works only when
-      // this app holds it.
-      ...(accelerator && registered ? { accelerator, registerAccelerator: false } : {}),
-      click: () => quickStart.toggle(),
+      label: m.quickStart,
+      submenu: [
+        {
+          label: m.quickStartOpen,
+          // Shown, not registered: the key is global already, and works only
+          // when this app holds it.
+          ...(accelerator && registered ? { accelerator, registerAccelerator: false } : {}),
+          click: () => quickStart.toggle(),
+        },
+        accelerator
+          ? { label: m.clear(label ?? ""), click: () => setKey(null) }
+          : {
+              label: m.quickStartTurnOn(acceleratorLabel(QUICK_START_DEFAULT)),
+              click: () => setKey(QUICK_START_DEFAULT),
+            },
+      ],
     },
   ];
 }

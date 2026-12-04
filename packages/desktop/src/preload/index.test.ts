@@ -64,30 +64,9 @@ describe("preload bridge", () => {
       "microphone",
       "setAppLocale",
       "apps",
-      "quickStart",
       "quickStartShortcut",
     ]);
     expect(Object.keys(remote.apps as object)).toEqual(["addToDesktop", "useWithShareShortcut"]);
-  });
-
-  it("gives remote pages on macOS the quick start box's three one-way messages, not its key", async () => {
-    const remote = await load("https:", "darwin");
-    const box = remote.quickStart as {
-      sent(chatId?: string): void;
-      close(): void;
-      resize(height: number): void;
-    };
-    box.sent("topic-1");
-    box.sent();
-    box.close();
-    box.resize(120);
-    expect(rs.mocked(ipcRenderer.send).mock.calls).toEqual([
-      ["quickStart:sent", "topic-1"],
-      ["quickStart:sent", undefined],
-      ["quickStart:close"],
-      ["quickStart:resize", 120],
-    ]);
-    expect(rs.mocked(ipcRenderer.invoke)).not.toHaveBeenCalled();
   });
 
   it("lets the open Rome's Settings read, record and change the quick start key on macOS", async () => {

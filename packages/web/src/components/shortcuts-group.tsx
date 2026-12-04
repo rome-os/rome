@@ -124,7 +124,9 @@ function QuickStartRow({
   const problem = refused
     ? refused.reason === "needs-modifier"
       ? t("shortcuts.quickStart.needsModifier")
-      : t("shortcuts.quickStart.taken", { key: refused.label })
+      : refused.reason === "reserved"
+        ? t("shortcuts.quickStart.reserved", { key: refused.label })
+        : t("shortcuts.quickStart.taken", { key: refused.label })
     : taken
       ? t("shortcuts.quickStart.taken", { key: shortcut.label })
       : null;

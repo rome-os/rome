@@ -1,24 +1,22 @@
-import path from "path";
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from "electron";
+import { type ChildProcessWithoutNullStreams, spawn } from "child_process";
+import { createInterface } from "readline";
+import { app, globalShortcut } from "electron";
 import type { SettingsAccess } from "../app-shims/store";
-import { hideFloatingPanel, keepFloatingPanel } from "../floating-panel";
-import { isInstanceSender } from "../ipc-trust";
+import type { DesktopLocale } from "../locale";
 import { createLogger } from "../logger";
 import { chatPathFor } from "../notifications";
+import { createSender, loadChats, type QuickChat, type RomeFetch, RomeRequestError } from "./chats";
 import {
+  acceleratorFor,
   acceleratorLabel,
-  QUICK_PANEL_HEIGHT,
-  QUICK_PANEL_WIDTH,
+  type KeyPress,
   QUICK_START_KEY,
-  QUICK_START_PATH,
-  quickPanelBounds,
-  quickPanelHeight,
+  RESERVED_ACCELERATORS,
   readQuickStartShortcut,
 } from "./state";
+import { quickStartStrings } from "./strings";
 
 const log = createLogger("quick-start");
-
-const PRELOAD_PATH = path.join(__dirname, "..", "preload", "index.js");
 
 /** The quick start key as Settings and the tray show it. */
 export interface QuickStartShortcut {
@@ -30,17 +28,33 @@ export interface QuickStartShortcut {
   registered: boolean;
 }
 
+/** What a key pressed in Settings made of the quick start key. */
+export interface QuickStartChange {
+  shortcut: QuickStartShortcut;
+  refused:
+    | null
+    | { reason: "needs-modifier" }
+    | { reason: "reserved"; label: string }
+    | { reason: "taken"; label: string };
+}
+
 export interface QuickStart {
   shortcut(): QuickStartShortcut;
   /** Makes `accelerator` the key, or turns the key off with null. Throws, keeping the old key, when another app holds it. */
   setShortcut(accelerator: string | null): QuickStartShortcut;
   /** Lets the key through to Settings while it records a new one. */
   setRecording(recording: boolean): void;
-  /** Opens the box, or hides it when it is in front. */
+  /** Opens the box, or hides it when it shows. */
   toggle(): void;
   /** One consumer (the tray); a second call replaces the first. */
   onChange(callback: () => void): void;
 }
+
+/** The part of the helper process this module uses. Injected in tests. */
+export type QuickStartHelper = Pick<
+  ChildProcessWithoutNullStreams,
+  "stdin" | "stdout" | "on" | "kill"
+>;
 
 export interface QuickStartDeps {
   /** The origin of the Rome the app has open, or null while it has none. */
@@ -51,20 +65,36 @@ export interface QuickStartDeps {
   showMainWindow(): Promise<void>;
   /** Shows the main window on `path` of the open Rome. */
   openChat(path: string): Promise<void>;
+  /** A fetch carrying the open Rome's session. */
+  fetch: RomeFetch;
+  /** The app's language, for what the box says. */
+  locale(): DesktopLocale;
+  /** The helper binary; null where it was not built, and the key then only shows the main window. */
+  helperPath: string | null;
+  spawnHelper?: (path: string) => QuickStartHelper;
 }
 
+/** What the helper reports, one JSON object per line (swift/QuickStartPanel.swift). */
+type HelperMessage =
+  | { type: "ready" }
+  | { type: "visible"; visible: boolean }
+  | { type: "send"; chatId: string; main: boolean; text: string };
+
 /**
- * The quick start box: a key that opens a small box, wherever the user is,
- * for a message to their Concierge. Sending it opens that chat in the main
- * window. The box is the Rome's own `/quick` page, which picks the chat and
- * sends the message; this side owns the key and the window.
+ * The quick start box: a key that opens a small native box over any app for
+ * one message to the person's Concierge, then opens that chat in the main
+ * window. A Swift helper draws the box. This side owns the key, loads the
+ * chats, and sends the message with the Rome session the main window uses.
  */
 export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps): QuickStart {
-  let panel: BrowserWindow | null = null;
-  let loadedUrl: string | null = null;
   let registered: string | null = null;
   let recording = false;
   let changed: (() => void) | null = null;
+  let helper: QuickStartHelper | null = null;
+  let visible = false;
+  // The last list, so the box opens at once while a fresh one loads.
+  let chats: QuickChat[] = [];
+  const send = createSender(deps.fetch);
 
   const current = (): string | null => readQuickStartShortcut(settings);
 
@@ -77,78 +107,106 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
     };
   };
 
-  const dismiss = (): void => hideFloatingPanel(panel);
+  const write = (message: Record<string, unknown>): void => {
+    helper?.stdin.write(`${JSON.stringify(message)}\n`);
+  };
 
-  const ensurePanel = (): BrowserWindow => {
-    if (panel && !panel.isDestroyed()) return panel;
-    const created = new BrowserWindow({
-      width: QUICK_PANEL_WIDTH,
-      height: QUICK_PANEL_HEIGHT.min,
-      // An NSPanel takes the keyboard without bringing Rome's other windows
-      // forward, so the user types over the app they were in.
-      type: "panel",
-      frame: false,
-      resizable: false,
-      alwaysOnTop: true,
-      fullscreenable: false,
-      minimizable: false,
-      maximizable: false,
-      skipTaskbar: true,
-      show: false,
-      webPreferences: {
-        preload: PRELOAD_PATH,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        webSecurity: true,
-      },
-    });
-    keepFloatingPanel(created, dismiss);
-    // A click in another app is the user moving on.
-    created.on("blur", () => {
-      if (!created.isDestroyed() && created.isVisible()) created.hide();
-    });
-    created.on("closed", () => {
-      if (panel === created) {
-        panel = null;
-        loadedUrl = null;
+  /** Signed out of the Rome: hide the box and show the main window, where the user signs in. */
+  const needsUser = (): void => {
+    write({ type: "hide" });
+    void deps.showMainWindow();
+  };
+
+  const onSend = async (message: Extract<HelperMessage, { type: "send" }>): Promise<void> => {
+    const origin = deps.origin();
+    const strings = quickStartStrings[deps.locale()];
+    try {
+      if (!origin) throw new Error("No Rome is open.");
+      let chatId = message.chatId;
+      if (message.main) {
+        chatId = chats.find((chat) => chat.main)?.id ?? "";
+        if (!chatId) {
+          chats = await loadChats(deps.fetch, origin);
+          chatId = chats.find((chat) => chat.main)?.id ?? "";
+        }
       }
+      if (!chatId) throw new Error("The main chat is not there.");
+      await send(origin, chatId, message.text);
+      write({ type: "result", ok: true });
+      const chatPath = message.main ? chatPathFor(undefined) : chatPathFor(chatId);
+      if (chatPath) await deps.openChat(chatPath);
+    } catch (err) {
+      if (err instanceof RomeRequestError && err.signedOut) {
+        write({ type: "result", ok: false, message: strings.failed });
+        needsUser();
+        return;
+      }
+      log.warn(`A quick start message was not sent (${String(err)})`);
+      write({ type: "result", ok: false, message: strings.failed });
+    }
+  };
+
+  const onLine = (line: string): void => {
+    let message: HelperMessage;
+    try {
+      message = JSON.parse(line) as HelperMessage;
+    } catch {
+      return;
+    }
+    if (message.type === "visible") visible = message.visible === true;
+    else if (message.type === "send" && typeof message.text === "string") void onSend(message);
+  };
+
+  const ensureHelper = (): QuickStartHelper | null => {
+    if (helper) return helper;
+    if (!deps.helperPath) return null;
+    let started: QuickStartHelper;
+    try {
+      started = (deps.spawnHelper ?? ((path) => spawn(path, [], { stdio: "pipe" })))(
+        deps.helperPath,
+      );
+    } catch (err) {
+      log.warn(`The quick start helper did not start (${String(err)})`);
+      return null;
+    }
+    createInterface({ input: started.stdout }).on("line", onLine);
+    started.on("exit", (code) => {
+      // Started again on the next press.
+      if (helper === started) {
+        helper = null;
+        visible = false;
+      }
+      if (code) log.warn(`The quick start helper exited with ${code}`);
     });
-    panel = created;
-    return created;
+    started.on("error", (err) => log.warn(`The quick start helper failed (${String(err)})`));
+    helper = started;
+    return started;
   };
 
   const show = (): void => {
     const origin = deps.origin();
     // Signed out, choosing a Rome, or not connected yet: the main window is
-    // where the user can act on that.
-    if (!origin || !deps.isReady()) {
+    // where the user can act on that. So is a build without the helper.
+    if (!origin || !deps.isReady() || !ensureHelper()) {
       void deps.showMainWindow();
       return;
     }
-    const win = ensurePanel();
-    const cursor = screen.getCursorScreenPoint();
-    const workArea = screen.getDisplayNearestPoint(cursor).workArea;
-    win.setBounds(quickPanelBounds(workArea, win.getSize()[1] ?? QUICK_PANEL_HEIGHT.min));
-    const url = new URL(QUICK_START_PATH, origin).toString();
-    // Kept loaded between presses; another Rome, or a failed load, loads again.
-    if (loadedUrl !== url) {
-      loadedUrl = url;
-      win.loadURL(url).catch((err: unknown) => {
-        log.warn(`The quick start page did not load (${String(err)})`);
-        if (loadedUrl === url) loadedUrl = null;
+    write({ type: "show", chats, strings: quickStartStrings[deps.locale()] });
+    visible = true;
+    loadChats(deps.fetch, origin)
+      .then((fresh) => {
+        chats = fresh;
+        write({ type: "chats", chats });
+      })
+      .catch((err: unknown) => {
+        if (err instanceof RomeRequestError && err.signedOut) needsUser();
+        else log.warn(`Could not load the chats for quick start (${String(err)})`);
       });
-    }
-    win.show();
-    win.focus();
   };
 
   const toggle = (): void => {
-    if (panel && !panel.isDestroyed() && panel.isVisible() && panel.isFocused()) {
-      dismiss();
-      return;
-    }
-    show();
+    if (visible) write({ type: "hide" });
+    else show();
   };
 
   const register = (accelerator: string | null): boolean => {
@@ -167,39 +225,16 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
     return ok;
   };
 
-  // The page answers through these. Only the box's own page, on the open
-  // Rome, may: the main window loads the same preload.
-  const fromPanel = (event: Electron.IpcMainEvent): boolean =>
-    panel !== null &&
-    !panel.isDestroyed() &&
-    event.sender === panel.webContents &&
-    isInstanceSender(event, deps.origin());
-
-  ipcMain.on("quickStart:sent", (event, chatId: unknown) => {
-    if (!fromPanel(event)) return;
-    const chatPath = chatPathFor(typeof chatId === "string" ? chatId : undefined);
-    if (!chatPath) return;
-    panel?.hide();
-    void deps.openChat(chatPath).catch((err: unknown) => {
-      log.warn(`Opening the chat after a quick start failed (${String(err)})`);
-    });
-  });
-
-  ipcMain.on("quickStart:close", (event) => {
-    if (fromPanel(event)) dismiss();
-  });
-
-  ipcMain.on("quickStart:resize", (event, height: unknown) => {
-    if (!fromPanel(event) || !panel || typeof height !== "number") return;
-    const [width] = panel.getSize();
-    panel.setSize(width ?? QUICK_PANEL_WIDTH, quickPanelHeight(height));
-  });
-
   const initial = current();
   if (initial && !register(initial)) {
     log.warn(`${acceleratorLabel(initial)} is used by another app, so quick start has no key`);
   }
-  app.on("will-quit", () => register(null));
+  // Ready before the first press, so the box opens at once.
+  ensureHelper();
+  app.on("will-quit", () => {
+    register(null);
+    helper?.kill();
+  });
 
   return {
     shortcut,
@@ -226,4 +261,31 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
       changed = callback;
     },
   };
+}
+
+/**
+ * Applies a key pressed in Settings, or null to turn the key off. A key that
+ * can't be used is refused with the reason, and the old key works again.
+ */
+export function changeQuickStartKey(box: QuickStart, press: KeyPress | null): QuickStartChange {
+  const accelerator = press ? acceleratorFor(press) : null;
+  if (press && !accelerator) {
+    box.setRecording(false);
+    return { shortcut: box.shortcut(), refused: { reason: "needs-modifier" } };
+  }
+  if (accelerator && RESERVED_ACCELERATORS.includes(accelerator)) {
+    box.setRecording(false);
+    return {
+      shortcut: box.shortcut(),
+      refused: { reason: "reserved", label: acceleratorLabel(accelerator) },
+    };
+  }
+  try {
+    return { shortcut: box.setShortcut(accelerator), refused: null };
+  } catch {
+    return {
+      shortcut: box.shortcut(),
+      refused: { reason: "taken", label: accelerator ? acceleratorLabel(accelerator) : "" },
+    };
+  }
 }

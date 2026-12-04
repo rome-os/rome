@@ -42,6 +42,7 @@
       "turnOff": "关闭",
       "off": "已关闭",
       "taken": "{{key}} 已被其他应用占用，请换一个快捷键。",
+      "reserved": "{{key}} 是 Rome 的分享快捷键，请换一个快捷键。",
       "needsModifier": "快捷键需要包含 ⌘、⌃ 或 ⌥。"
     }
   },

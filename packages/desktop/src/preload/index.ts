@@ -34,18 +34,6 @@ const apps = {
 };
 
 /**
- * The quick start box's page, the open Rome's `/quick`, answers the Mac app
- * through these. Main takes them only from the box's own window.
- */
-const quickStart = {
-  /** The message went to chat `chatId`, or the main chat without one: open it in the main window. */
-  sent: (chatId?: string): void => ipcRenderer.send("quickStart:sent", chatId),
-  close: (): void => ipcRenderer.send("quickStart:close"),
-  /** The page's height, which the box takes within its limits. */
-  resize: (height: number): void => ipcRenderer.send("quickStart:resize", height),
-};
-
-/**
  * The quick start key, for the open Rome's Settings. Main answers only that
  * Rome's top frame. `get` is null where the app has no quick start.
  */
@@ -155,8 +143,7 @@ const api = {
 // `microphone` tells the dashboard this app gives it the microphone for voice
 // input; an older app does not, and the dashboard then hides the control.
 // `apps` is macOS only, where an app can sit on the Desktop as its own app,
-// and so are `quickStart`, which only the quick start box's own window may use,
-// and `quickStartShortcut`, which Settings uses to change its key.
+// and so is `quickStartShortcut`, which Settings uses to change the quick start key.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -166,7 +153,7 @@ contextBridge.exposeInMainWorld(
         microphone: true,
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
-        ...(process.platform === "darwin" ? { apps, quickStart, quickStartShortcut } : {}),
+        ...(process.platform === "darwin" ? { apps, quickStartShortcut } : {}),
       },
 );
 

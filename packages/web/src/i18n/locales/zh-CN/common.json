@@ -339,14 +339,5 @@
     "locked": "已锁定，{{time}} 后再试",
     "notSet": "请先在设置里设置 PIN",
     "signerOutdated": "Signer 版本太旧，升级实例后才能使用密码箱"
-  },
-  "quickStart": {
-    "placeholder": "让 {{name}} 帮你做点什么",
-    "send": "发送",
-    "chooseChat": "发送到",
-    "findTopic": "查找话题对话",
-    "noTopic": "没有匹配的话题对话",
-    "failed": "没能发送，请重试。",
-    "mainChatUnavailable": "没能连上主对话"
   }
 }

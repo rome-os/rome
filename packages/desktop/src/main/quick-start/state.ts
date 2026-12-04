@@ -1,16 +1,13 @@
 import type { SettingsAccess } from "../app-shims/store";
+import { SHARE_SHORTCUT_ACCELERATOR } from "../share-shortcut/state";
 
 /** The settings key holding the quick start key: an accelerator, or "" when the user turned it off. */
 export const QUICK_START_KEY = "quickStart.shortcut";
 /** The key until the user picks another, in Electron's accelerator syntax. */
 export const QUICK_START_DEFAULT = "Alt+Space";
 
-/** The page the box loads, on the Rome the app has open. */
-export const QUICK_START_PATH = "/quick";
-
-/** The box's width, and the heights its page may ask for, in points. */
-export const QUICK_PANEL_WIDTH = 640;
-export const QUICK_PANEL_HEIGHT = { min: 72, max: 480 } as const;
+/** Keys Rome holds for something else, which quick start can't have. */
+export const RESERVED_ACCELERATORS: readonly string[] = [SHARE_SHORTCUT_ACCELERATOR];
 
 /** A key the user pressed in Settings to choose the quick start key. */
 export interface KeyPress {
@@ -103,32 +100,5 @@ export function readQuickStartShortcut(settings: SettingsAccess): string | null 
   const raw = settings.read(QUICK_START_KEY);
   if (raw === null) return QUICK_START_DEFAULT;
   if (raw === "") return null;
-  return isAccelerator(raw) ? raw : QUICK_START_DEFAULT;
-}
-
-/** A height the page asked for, within the limits. */
-export function quickPanelHeight(height: number): number {
-  if (!Number.isFinite(height)) return QUICK_PANEL_HEIGHT.min;
-  return Math.round(Math.min(QUICK_PANEL_HEIGHT.max, Math.max(QUICK_PANEL_HEIGHT.min, height)));
-}
-
-interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/**
- * Where the box opens: centred across the display the pointer is on, a fifth
- * of the way down, where Spotlight opens, so the list it grows has room below.
- */
-export function quickPanelBounds(workArea: Rect, height: number): Rect {
-  const width = Math.min(QUICK_PANEL_WIDTH, workArea.width);
-  return {
-    x: Math.round(workArea.x + (workArea.width - width) / 2),
-    y: Math.round(workArea.y + workArea.height / 5),
-    width,
-    height: quickPanelHeight(height),
-  };
+  return isAccelerator(raw) && !RESERVED_ACCELERATORS.includes(raw) ? raw : QUICK_START_DEFAULT;
 }

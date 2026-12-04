@@ -64,6 +64,7 @@ import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
 import { type QuickStart, setupQuickStart } from "./quick-start";
+import { quickStartHelperPath } from "./quick-start/helper-path";
 
 const log = createLogger("main");
 
@@ -408,6 +409,11 @@ async function bootstrap() {
               if (!origin || !mainWindow || mainWindow.isDestroyed()) return;
               await openPath(mainWindow, origin, path);
             },
+            // The main window's session, so the box speaks to the Rome as the
+            // signed-in person.
+            fetch: (url, init) => session.defaultSession.fetch(url, init),
+            locale: locale.resolve,
+            helperPath: quickStartHelperPath(app.isPackaged),
           })
         : null;
 

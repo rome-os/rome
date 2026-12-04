@@ -1,67 +1,14 @@
+import { PassThrough } from "stream";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const electron = rs.hoisted(() => {
-  const shortcuts = new Map<string, () => void>();
+const electron = rs.hoisted(() => ({
+  shortcuts: new Map<string, () => void>(),
   /** Accelerators another app holds. */
-  const taken = new Set<string>();
-  const listeners = new Map<string, (event: unknown, ...args: unknown[]) => void>();
-  const windows: FakeWindow[] = [];
-  class FakeWindow {
-    visible = false;
-    focused = false;
-    loads: string[] = [];
-    bounds = { x: 0, y: 0, width: 640, height: 72 };
-    events = new Map<string, () => void>();
-    webContents = { setWindowOpenHandler() {} };
-    constructor(public options: Record<string, unknown>) {
-      windows.push(this);
-    }
-    static getAllWindows() {
-      return windows;
-    }
-    loadURL(url: string) {
-      this.loads.push(url);
-      return Promise.resolve();
-    }
-    isDestroyed() {
-      return false;
-    }
-    isVisible() {
-      return this.visible;
-    }
-    isFocused() {
-      return this.focused;
-    }
-    show() {
-      this.visible = true;
-    }
-    focus() {
-      this.focused = true;
-    }
-    hide() {
-      this.visible = false;
-      this.focused = false;
-    }
-    getSize() {
-      return [this.bounds.width, this.bounds.height];
-    }
-    setSize(width: number, height: number) {
-      this.bounds = { ...this.bounds, width, height };
-    }
-    setBounds(bounds: typeof this.bounds) {
-      this.bounds = bounds;
-    }
-    setVisibleOnAllWorkspaces() {}
-    on(event: string, listener: () => void) {
-      this.events.set(event, listener);
-    }
-  }
-  return { shortcuts, taken, listeners, windows, FakeWindow };
-});
+  taken: new Set<string>(),
+}));
 
 rs.mock("electron", () => ({
-  app: { on: rs.fn(), hide: rs.fn() },
-  BrowserWindow: electron.FakeWindow,
+  app: { on: rs.fn() },
   globalShortcut: {
     register: (accelerator: string, callback: () => void) => {
       if (electron.taken.has(accelerator)) return false;
@@ -70,25 +17,51 @@ rs.mock("electron", () => ({
     },
     unregister: (accelerator: string) => electron.shortcuts.delete(accelerator),
   },
-  ipcMain: {
-    on: (channel: string, listener: (event: unknown, ...args: unknown[]) => void) =>
-      electron.listeners.set(channel, listener),
-  },
-  screen: {
-    getCursorScreenPoint: () => ({ x: 100, y: 100 }),
-    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }),
-  },
-  shell: { openExternal: rs.fn() },
 }));
-rs.mock("../lifecycle", () => ({ isQuitting: () => false }));
 rs.mock("../logger", () => ({
   createLogger: () => ({ info: rs.fn(), warn: rs.fn() }),
 }));
 
-import { setupQuickStart, type QuickStartDeps } from "./index";
+import {
+  changeQuickStartKey,
+  type QuickStartDeps,
+  type QuickStartHelper,
+  setupQuickStart,
+} from "./index";
 import { QUICK_START_KEY } from "./state";
 
 const ORIGIN = "https://ray.romeos.cc";
+const CHATS = {
+  chats: [
+    { id: "concierge", name: "Main chat", main: true, unread: 0 },
+    { id: "t1", name: "Travel", main: false, unread: 0 },
+  ],
+};
+
+/** A helper process: what the app writes to it, and a way to answer as the box would. */
+function fakeHelper() {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const written: Record<string, unknown>[] = [];
+  stdin.on("data", (chunk: Buffer) => {
+    for (const line of chunk.toString().split("\n").filter(Boolean)) written.push(JSON.parse(line));
+  });
+  const listeners = new Map<string, (...args: unknown[]) => void>();
+  return {
+    stdin,
+    stdout,
+    written,
+    kill: rs.fn(),
+    on(event: string, listener: (...args: unknown[]) => void) {
+      listeners.set(event, listener);
+      return this;
+    },
+    say: (message: Record<string, unknown>) => stdout.write(`${JSON.stringify(message)}\n`),
+    exit: () => listeners.get("exit")?.(0),
+  };
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 function memorySettings(initial: string | null = null) {
   const values = new Map<string, string>();
@@ -100,36 +73,43 @@ function memorySettings(initial: string | null = null) {
   };
 }
 
-function deps(overrides: Partial<QuickStartDeps> = {}): QuickStartDeps {
-  return {
+function setup(overrides: Partial<QuickStartDeps> = {}, settings = memorySettings()) {
+  const helpers: ReturnType<typeof fakeHelper>[] = [];
+  const fetch = rs.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/api/concierge/chats")) return Response.json(CHATS);
+    if (url.endsWith("/api/chat/sessions?scope=mine")) return Response.json([]);
+    if (init?.method === "POST") return Response.json({ turnId: "t" });
+    return new Response("{}", { status: 404 });
+  });
+  const deps: QuickStartDeps = {
     origin: () => ORIGIN,
     isReady: () => true,
     showMainWindow: rs.fn(async () => {}),
     openChat: rs.fn(async () => {}),
+    fetch,
+    locale: () => "en",
+    helperPath: "/Applications/Rome.app/Contents/Resources/native/rome-quick-start",
+    spawnHelper: () => {
+      const helper = fakeHelper();
+      helpers.push(helper);
+      return helper as unknown as QuickStartHelper;
+    },
     ...overrides,
   };
+  const quickStart = setupQuickStart(settings, deps);
+  return { quickStart, deps, fetch, helpers, helper: () => helpers.at(-1)! };
 }
 
 const press = (accelerator = "Alt+Space") => electron.shortcuts.get(accelerator)?.();
-const panel = () => electron.windows[0];
-/** An IPC event from `frameUrl`, sent by the box's page unless `sender` says otherwise. */
-const event = (frameUrl = `${ORIGIN}/quick`, sender: unknown = panel()?.webContents) => ({
-  sender,
-  senderFrame: { url: frameUrl, parent: null },
-});
-const send = (channel: string, from: unknown, ...args: unknown[]) =>
-  electron.listeners.get(channel)?.(from, ...args);
 
 beforeEach(() => {
   electron.shortcuts.clear();
   electron.taken.clear();
-  electron.listeners.clear();
-  electron.windows.length = 0;
 });
 
 describe("the quick start key", () => {
   it("is ⌥Space until the user picks another", () => {
-    const quickStart = setupQuickStart(memorySettings(), deps());
+    const { quickStart } = setup();
     expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
     expect(quickStart.shortcut()).toEqual({
       accelerator: "Alt+Space",
@@ -140,16 +120,14 @@ describe("the quick start key", () => {
 
   it("says when another app holds it", () => {
     electron.taken.add("Alt+Space");
-    const quickStart = setupQuickStart(memorySettings(), deps());
-    expect(quickStart.shortcut()).toMatchObject({ accelerator: "Alt+Space", registered: false });
+    expect(setup().quickStart.shortcut()).toMatchObject({ registered: false });
   });
 
   it("moves to a new key and saves it, or keeps the old one when another app holds the new one", () => {
     const settings = memorySettings();
-    const quickStart = setupQuickStart(settings, deps());
+    const { quickStart } = setup({}, settings);
     const changed = rs.fn();
     quickStart.onChange(changed);
-
     expect(quickStart.setShortcut("Command+Shift+K")).toMatchObject({ registered: true });
     expect([...electron.shortcuts.keys()]).toEqual(["Command+Shift+K"]);
     expect(settings.values.get(QUICK_START_KEY)).toBe("Command+Shift+K");
@@ -158,26 +136,22 @@ describe("the quick start key", () => {
     electron.taken.add("Control+Alt+2");
     expect(() => quickStart.setShortcut("Control+Alt+2")).toThrow("⌃⌥2 is used by another app.");
     expect([...electron.shortcuts.keys()]).toEqual(["Command+Shift+K"]);
-    expect(settings.values.get(QUICK_START_KEY)).toBe("Command+Shift+K");
   });
 
   it("turns off, and stays off on the next launch", () => {
     const settings = memorySettings();
-    setupQuickStart(settings, deps()).setShortcut(null);
+    setup({}, settings).quickStart.setShortcut(null);
     expect(electron.shortcuts.size).toBe(0);
     expect(settings.values.get(QUICK_START_KEY)).toBe("");
-
-    electron.listeners.clear();
-    expect(setupQuickStart(settings, deps()).shortcut()).toEqual({
+    expect(setup({}, settings).quickStart.shortcut()).toEqual({
       accelerator: null,
       label: null,
       registered: false,
     });
-    expect(electron.shortcuts.size).toBe(0);
   });
 
   it("lets the key through while Settings records a new one", () => {
-    const quickStart = setupQuickStart(memorySettings(), deps());
+    const { quickStart } = setup();
     quickStart.setRecording(true);
     expect(electron.shortcuts.size).toBe(0);
     quickStart.setRecording(false);
@@ -185,64 +159,168 @@ describe("the quick start key", () => {
   });
 });
 
+describe("changeQuickStartKey", () => {
+  const key = (
+    code: string,
+    mods: Partial<Record<"meta" | "ctrl" | "alt" | "shift", boolean>>,
+  ) => ({
+    code,
+    meta: false,
+    ctrl: false,
+    alt: false,
+    shift: false,
+    ...mods,
+  });
+
+  it("takes a usable key, and null turns the key off", () => {
+    const { quickStart } = setup();
+    expect(changeQuickStartKey(quickStart, key("KeyK", { meta: true, shift: true }))).toEqual({
+      shortcut: { accelerator: "Shift+Command+K", label: "⇧⌘K", registered: true },
+      refused: null,
+    });
+    expect(changeQuickStartKey(quickStart, null).shortcut.accelerator).toBeNull();
+  });
+
+  it("refuses a key without ⌘, ⌃ or ⌥, ⌥D, or a held key, and the old key works again", () => {
+    const { quickStart } = setup();
+    quickStart.setRecording(true);
+    expect(changeQuickStartKey(quickStart, key("KeyA", {})).refused).toEqual({
+      reason: "needs-modifier",
+    });
+    expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
+
+    quickStart.setRecording(true);
+    expect(changeQuickStartKey(quickStart, key("KeyD", { alt: true })).refused).toEqual({
+      reason: "reserved",
+      label: "⌥D",
+    });
+    expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
+
+    electron.taken.add("Control+Alt+2");
+    quickStart.setRecording(true);
+    const change = changeQuickStartKey(quickStart, key("Digit2", { ctrl: true, alt: true }));
+    expect(change.refused).toEqual({ reason: "taken", label: "⌃⌥2" });
+    expect(change.shortcut).toMatchObject({ accelerator: "Alt+Space", registered: true });
+  });
+});
+
 describe("the box", () => {
-  it("opens over the display with the Rome's /quick page, which stays loaded between presses", () => {
-    setupQuickStart(memorySettings(), deps());
+  it("starts the helper at once, and opens it with the last chats while fresh ones load", async () => {
+    const { helper, helpers } = setup();
+    expect(helpers).toHaveLength(1);
     press();
-    expect(panel().options).toMatchObject({ type: "panel", frame: false, show: false });
-    expect(panel().loads).toEqual([`${ORIGIN}/quick`]);
-    expect(panel().bounds).toEqual({ x: 400, y: 200, width: 640, height: 72 });
-    expect(panel().isVisible() && panel().isFocused()).toBe(true);
-
+    await flush();
+    expect(helper().written[0]).toMatchObject({
+      type: "show",
+      chats: [],
+      strings: { mainChat: "Main chat", placeholderIn: "Message in {name}" },
+    });
+    expect(helper().written[1]).toEqual({
+      type: "chats",
+      chats: [
+        { id: "concierge", name: "Main chat", main: true },
+        { id: "t1", name: "Travel", main: false },
+      ],
+    });
     press();
-    expect(panel().isVisible()).toBe(false);
-    press();
-    expect(panel().isVisible()).toBe(true);
-    expect(panel().loads).toHaveLength(1);
+    expect(helper().written.at(-1)).toEqual({ type: "hide" });
   });
 
-  it("hides when the user clicks into another app", () => {
-    setupQuickStart(memorySettings(), deps());
+  it("speaks the app's language", async () => {
+    const { helper } = setup({ locale: () => "zh-Hans" });
     press();
-    panel().events.get("blur")?.();
-    expect(panel().isVisible()).toBe(false);
+    await flush();
+    expect(helper().written[0]).toMatchObject({ strings: { mainChat: "主对话" } });
   });
 
-  it("shows the main window instead while the Rome needs the user", () => {
-    const options = deps({ isReady: () => false });
-    setupQuickStart(memorySettings(), options);
+  it("knows the box closed itself, so the next press opens it again", async () => {
+    const { helper } = setup();
     press();
-    expect(electron.windows).toHaveLength(0);
-    expect(options.showMainWindow).toHaveBeenCalledOnce();
+    await flush();
+    helper().say({ type: "visible", visible: false });
+    await flush();
+    press();
+    expect(helper().written.filter((m) => m.type === "show")).toHaveLength(2);
   });
 
-  it("opens the chat a message went to, the main chat without one, and hides", () => {
-    const options = deps();
-    setupQuickStart(memorySettings(), options);
+  it("shows the main window instead while the Rome needs the user, or without the helper", () => {
+    const notReady = setup({ isReady: () => false });
     press();
-    send("quickStart:sent", event(), "topic_1");
-    expect(options.openChat).toHaveBeenLastCalledWith("/chat/topic_1");
-    expect(panel().isVisible()).toBe(false);
+    expect(notReady.deps.showMainWindow).toHaveBeenCalledOnce();
+    expect(notReady.helper().written).toEqual([]);
 
+    electron.shortcuts.clear();
+    const noHelper = setup({ helperPath: null });
     press();
-    send("quickStart:sent", event());
-    expect(options.openChat).toHaveBeenLastCalledWith("/message");
+    expect(noHelper.deps.showMainWindow).toHaveBeenCalledOnce();
+    expect(noHelper.helpers).toHaveLength(0);
   });
 
-  it("takes messages only from its own page on the open Rome", () => {
-    const options = deps();
-    setupQuickStart(memorySettings(), options);
+  it("hides and shows the main window when the Rome no longer knows the session", async () => {
+    const { helper, deps } = setup({ fetch: async () => new Response("{}", { status: 401 }) });
     press();
-    send("quickStart:sent", event(`${ORIGIN}/message`, { other: true }));
-    send("quickStart:sent", event("https://evil.example/quick"));
-    send("quickStart:sent", event(), "../settings");
-    send("quickStart:close", event("https://evil.example/quick"));
-    expect(options.openChat).not.toHaveBeenCalled();
-    expect(panel().isVisible()).toBe(true);
+    await flush();
+    expect(helper().written.at(-1)).toEqual({ type: "hide" });
+    expect(deps.showMainWindow).toHaveBeenCalledOnce();
+  });
 
-    send("quickStart:resize", event(), 300);
-    expect(panel().bounds.height).toBe(300);
-    send("quickStart:close", event());
-    expect(panel().isVisible()).toBe(false);
+  it("starts the helper again after it quits", async () => {
+    const { helper, helpers } = setup();
+    helper().exit();
+    press();
+    await flush();
+    expect(helpers).toHaveLength(2);
+    expect(helper().written[0]).toMatchObject({ type: "show" });
+  });
+});
+
+describe("sending", () => {
+  const sent = (fetch: ReturnType<typeof setup>["fetch"]) =>
+    fetch.mock.calls
+      .filter(([, init]) => init?.method === "POST")
+      .map(([url, init]) => ({ url, text: (init?.body as FormData).get("text") }));
+
+  it("sends to the main chat and opens it", async () => {
+    const { helper, fetch, deps } = setup();
+    press();
+    await flush();
+    helper().say({ type: "send", chatId: "", main: true, text: "Book a table" });
+    await flush();
+    expect(sent(fetch)).toEqual([
+      { url: `${ORIGIN}/api/chat/sessions/concierge/turns`, text: "Book a table" },
+    ]);
+    expect(helper().written.at(-1)).toEqual({ type: "result", ok: true });
+    expect(deps.openChat).toHaveBeenCalledExactlyOnceWith("/message");
+  });
+
+  it("finds the main chat first when the list has not loaded", async () => {
+    const { helper, fetch } = setup();
+    helper().say({ type: "send", chatId: "", main: true, text: "hi" });
+    await flush();
+    expect(sent(fetch)).toEqual([
+      { url: `${ORIGIN}/api/chat/sessions/concierge/turns`, text: "hi" },
+    ]);
+  });
+
+  it("sends to a picked topic chat and opens it", async () => {
+    const { helper, deps } = setup();
+    helper().say({ type: "send", chatId: "t1", main: false, text: "Flights?" });
+    await flush();
+    expect(deps.openChat).toHaveBeenCalledExactlyOnceWith("/chat/t1");
+  });
+
+  it("tells the box when a message was not sent, and opens nothing", async () => {
+    const { helper, deps } = setup({
+      fetch: async (_url, init) =>
+        init?.method === "POST" ? new Response("{}", { status: 503 }) : Response.json(CHATS),
+    });
+    helper().say({ type: "send", chatId: "t1", main: false, text: "hi" });
+    await flush();
+    expect(helper().written.at(-1)).toEqual({
+      type: "result",
+      ok: false,
+      message: "Couldn't send. Try again.",
+    });
+    expect(deps.openChat).not.toHaveBeenCalled();
   });
 });

@@ -373,8 +373,13 @@ describe("shareShortcutItems", () => {
 });
 
 describe("quickStartItems", () => {
-  const box = (shortcut: { accelerator: string | null; registered: boolean }) => ({
-    shortcut: () => ({ ...shortcut, label: null }),
+  const box = (shortcut: {
+    accelerator: string | null;
+    label: string | null;
+    registered: boolean;
+  }) => ({
+    shortcut: () => shortcut,
+    setShortcut: rs.fn(),
     toggle: rs.fn(),
   });
 
@@ -382,25 +387,33 @@ describe("quickStartItems", () => {
     expect(quickStartItems(null)).toEqual([]);
   });
 
-  it("shows the key it holds without registering it again, and opens the box", () => {
-    const quickStart = box({ accelerator: "Alt+Space", registered: true });
+  it("opens the box, showing the key it holds without registering it again", () => {
+    const quickStart = box({ accelerator: "Alt+Space", label: "⌥Space", registered: true });
     const [item] = quickStartItems(quickStart, "zh-Hans");
-    expect(item).toMatchObject({
-      label: "快速开始",
+    expect(item.label).toBe("快速开始");
+    const [open, off] = item.submenu as Electron.MenuItemConstructorOptions[];
+    expect(open).toMatchObject({
+      label: "打开快速开始",
       accelerator: "Alt+Space",
       registerAccelerator: false,
     });
-    item.click?.({} as never, undefined, {} as never);
+    open.click?.({} as never, undefined, {} as never);
     expect(quickStart.toggle).toHaveBeenCalledOnce();
+    expect(off.label).toBe("关闭 ⌥Space");
+    off.click?.({} as never, undefined, {} as never);
+    expect(quickStart.setShortcut).toHaveBeenCalledExactlyOnceWith(null);
   });
 
-  it("shows no key that another app holds or the user turned off", () => {
-    expect(
-      quickStartItems(box({ accelerator: "Alt+Space", registered: false }))[0],
-    ).not.toHaveProperty("accelerator");
-    expect(quickStartItems(box({ accelerator: null, registered: false }))[0]).not.toHaveProperty(
-      "accelerator",
-    );
+  it("turns the default key back on once it is off, and shows no key another app holds", () => {
+    const off = box({ accelerator: null, label: null, registered: false });
+    const [, on] = quickStartItems(off)[0].submenu as Electron.MenuItemConstructorOptions[];
+    expect(on.label).toBe("Turn On ⌥Space");
+    on.click?.({} as never, undefined, {} as never);
+    expect(off.setShortcut).toHaveBeenCalledExactlyOnceWith("Alt+Space");
+
+    const taken = box({ accelerator: "Alt+Space", label: "⌥Space", registered: false });
+    const [open] = quickStartItems(taken)[0].submenu as Electron.MenuItemConstructorOptions[];
+    expect(open).not.toHaveProperty("accelerator");
   });
 });
 

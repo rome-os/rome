@@ -15,8 +15,7 @@ import {
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
-import type { QuickStart } from "./quick-start";
-import { acceleratorFor, acceleratorLabel } from "./quick-start/state";
+import { changeQuickStartKey, type QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import type { RuntimeController } from "./runtime/controller";
@@ -222,24 +221,9 @@ export function registerIpcHandlers(
     () => options.quickStart?.()?.shortcut() ?? null,
   );
 
-  handleFromInstance("quickStart:set", dashboardOrigin, (_event, value) => {
-    const box = quickStart();
-    const press = keyPressSchema.parse(value);
-    const accelerator = press ? acceleratorFor(press) : null;
-    if (press && !accelerator) {
-      // A refused key ends the recording too, so the old key works again.
-      box.setRecording(false);
-      return { shortcut: box.shortcut(), refused: { reason: "needs-modifier" } };
-    }
-    try {
-      return { shortcut: box.setShortcut(accelerator), refused: null };
-    } catch {
-      return {
-        shortcut: box.shortcut(),
-        refused: { reason: "taken", label: accelerator ? acceleratorLabel(accelerator) : "" },
-      };
-    }
-  });
+  handleFromInstance("quickStart:set", dashboardOrigin, (_event, value) =>
+    changeQuickStartKey(quickStart(), keyPressSchema.parse(value)),
+  );
 
   handleFromInstance("quickStart:record", dashboardOrigin, (_event, value) => {
     quickStart().setRecording(z.boolean().parse(value));

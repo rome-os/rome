@@ -132,27 +132,6 @@ export function desktopFolderPicker():
     : null;
 }
 
-/** The Mac app's quick start box, which shows the `/quick` page. */
-export interface DesktopQuickStartBridge {
-  /** The message went to chat `chatId`, or the main chat without one: the app opens it. */
-  sent(chatId?: string): void;
-  /** Hides the box and returns to the app the user came from. */
-  close(): void;
-  /** The page's height, which the box takes within its limits. */
-  resize(height: number): void;
-}
-
-/** The quick start box's bridge, or null in a browser or an app without it. */
-export function desktopQuickStart(): DesktopQuickStartBridge | null {
-  if (!isElectronShell()) return null;
-  const box = (window.rome as { quickStart?: Partial<DesktopQuickStartBridge> }).quickStart;
-  return typeof box?.sent === "function" &&
-    typeof box.close === "function" &&
-    typeof box.resize === "function"
-    ? (box as DesktopQuickStartBridge)
-    : null;
-}
-
 /** The quick start key as the Mac app holds it. */
 export interface DesktopQuickStartShortcut {
   /** Null when the key is off. */
@@ -175,7 +154,11 @@ export interface DesktopKeyPress {
 /** What the Mac app made of a new key: the key it now holds, and why it refused one. */
 export interface DesktopQuickStartChange {
   shortcut: DesktopQuickStartShortcut;
-  refused: null | { reason: "needs-modifier" } | { reason: "taken"; label: string };
+  refused:
+    | null
+    | { reason: "needs-modifier" }
+    | { reason: "reserved"; label: string }
+    | { reason: "taken"; label: string };
 }
 
 /** The Mac app's quick start key, which Settings shows and changes. */
