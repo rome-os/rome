@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.1.15](https://github.com/rome-os/rome/compare/node-core-darwin-arm64-v0.1.14...node-core-darwin-arm64-v0.1.15) (2026-12-04)
+
+
+### Miscellaneous Chores
+
+* **node-core-darwin-arm64:** Synchronize node-core versions
+
+## [0.1.14](https://github.com/rome-os/rome/compare/node-core-darwin-arm64-v0.1.13...node-core-darwin-arm64-v0.1.14) (2026-12-03)
+
+
+### Miscellaneous Chores
+
+* **node-core-darwin-arm64:** Synchronize node-core versions
+
+## [0.1.13](https://github.com/rome-os/rome/compare/node-core-darwin-arm64-v0.1.12...node-core-darwin-arm64-v0.1.13) (2026-12-02)
+
+
+### Miscellaneous Chores
+
+* **node-core-darwin-arm64:** Synchronize node-core versions
+
+## [0.1.12](https://github.com/rome-os/rome/compare/node-core-darwin-arm64-v0.1.11...node-core-darwin-arm64-v0.1.12) (2026-12-02)
+
+
+### Miscellaneous Chores
+
+* **node-core-darwin-arm64:** Synchronize node-core versions
+
+## [0.1.11](https://github.com/rome-os/rome/compare/node-core-darwin-arm64-v0.1.10...node-core-darwin-arm64-v0.1.11) (2026-12-02)
+
+
+### Miscellaneous Chores
+
+* **node-core-darwin-arm64:** Synchronize node-core versions
+
 ## [0.1.10](https://github.com/rome-os/rome/compare/node-core-darwin-arm64-v0.1.9...node-core-darwin-arm64-v0.1.10) (2026-11-29)
 
 

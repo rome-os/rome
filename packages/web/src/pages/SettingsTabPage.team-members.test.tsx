@@ -1,9 +1,10 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import type { DashboardAccessView, TeamInvite } from "@rome/api-types/dashboard-access";
 import i18n from "@/i18n";
 import { toast } from "sonner";
 import SettingsPage from "./SettingsTabPage";
@@ -17,66 +18,92 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-function ok(json: unknown): Response {
-  return { ok: true, status: 200, json: async () => structuredClone(json) } as Response;
+const DAY = 86_400_000;
+const TOKEN = "t".repeat(43);
+
+function respond(status: number, json: unknown): Response {
+  return { ok: status < 400, status, json: async () => structuredClone(json) } as Response;
 }
 
-function mockSettingsBackend(options?: {
-  cloudEmailAccess?: string[];
-  failPut?: boolean;
-  putError?: { error: string; limit: number };
-  /** How many loads of the list fail before one succeeds. */
+const ok = (json: unknown) => respond(200, json);
+
+interface BackendOptions {
+  team?: Partial<DashboardAccessView>;
+  /** What an invite's email comes back as. */
+  emailOutcome?: "sent" | "failed" | "unavailable";
+  createError?: string;
+  /** Holds every invite request until it settles. */
+  pendingCreate?: Promise<void>;
+  /** How many loads of the team fail before one succeeds. */
   failedLoads?: number;
-}) {
-  const putBodies: unknown[] = [];
-  let failedLoads = options?.failedLoads ?? 0;
+}
+
+function mockBackend(options: BackendOptions = {}) {
+  const team: DashboardAccessView = {
+    cloudEmailAccess: ["ada@example.com"],
+    joined: ["ada@example.com"],
+    invites: [],
+    ...options.team,
+  };
+  const calls: { method: string; url: string; body: unknown }[] = [];
+  let failedLoads = options.failedLoads ?? 0;
   rs.spyOn(globalThis, "fetch").mockImplementation((async (
     input: RequestInfo | URL,
     init?: RequestInit,
   ) => {
     const url = String(input);
-    if (url === "/api/settings") return ok({});
-    if (url === "/api/public-access") {
-      return ok({ allowedApps: [], cloudEmailAccess: {} });
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url === "/api/dashboard-access" || url.startsWith("/api/team/")) {
+      calls.push({ method, url, body });
     }
+    if (url === "/api/settings") return ok({});
+    if (url === "/api/public-access") return ok({ allowedApps: [], cloudEmailAccess: {} });
     if (url === "/api/dashboard-access") {
-      if (init?.method === "PUT") {
-        putBodies.push(JSON.parse(String(init.body)));
-        if (options?.putError) {
-          const body = options.putError;
-          return { ok: false, status: 400, json: async () => body } as Response;
-        }
-        if (options?.failPut) {
-          return { ok: false, status: 500, json: async () => ({ error: "boom" }) } as Response;
-        }
-        return ok({});
+      if (method === "PUT") {
+        team.cloudEmailAccess = (body as { cloudEmailAccess: string[] }).cloudEmailAccess;
+        return ok({ ok: true });
       }
       if (failedLoads > 0) {
         failedLoads--;
-        return { ok: false, status: 502, json: async () => ({ error: "bad gateway" }) } as Response;
+        return respond(502, { error: "bad gateway" });
       }
-      return ok({ cloudEmailAccess: options?.cloudEmailAccess ?? ["ada@example.com"] });
+      return ok(team);
     }
-    if (url === "/api/uptime") return ok({ uptime: 120 });
-    if (url === "/api/build-info") return ok({ sha: null, builtAt: null });
-    if (url === "/api/diagnosis") {
-      return ok({
-        status: "ok",
-        checkedAt: "2026-06-16T00:00:00.000Z",
-        uptimeSeconds: 120,
-        build: { version: null, sha: null, builtAt: null },
-        upgradedSinceLastBoot: false,
-        previousVersion: null,
-        instance: { auth: "no_token", accountId: null, instanceId: null },
-        database: { ok: true },
-        relay: { configured: false, depositUrlConfigured: false },
-        channels: [],
-        apps: { total: 0, failed: [], broken: [] },
+    const member = url.match(/^\/api\/team\/members\/([^/]+)$/);
+    if (member && method === "DELETE") {
+      const email = decodeURIComponent(member[1]);
+      team.cloudEmailAccess = team.cloudEmailAccess.filter((entry) => entry !== email);
+      return ok({ ok: true });
+    }
+    if (url === "/api/team/invites" && method === "POST") {
+      if (options.pendingCreate) await options.pendingCreate;
+      if (options.createError) return respond(409, { error: options.createError });
+      const email = (body as { email?: string }).email;
+      const sent = email !== undefined && (options.emailOutcome ?? "sent") === "sent";
+      const invite: TeamInvite = {
+        id: `invite-${team.invites.length + 1}`,
+        path: `/join/${TOKEN}`,
+        url: null,
+        expiresAt: new Date(Date.now() + 7 * DAY).toISOString(),
+        sentTo: sent ? (email ?? null) : null,
+        undeliveredTo: email && options.emailOutcome === "failed" ? email : null,
+      };
+      team.invites.push(invite);
+      return respond(201, {
+        invite,
+        url: `https://team.example/join/${TOKEN}`,
+        ...(email ? { email: options.emailOutcome ?? "sent" } : {}),
       });
+    }
+    const revoke = url.match(/^\/api\/team\/invites\/([^/]+)$/);
+    if (revoke && method === "DELETE") {
+      team.invites = team.invites.filter((invite) => invite.id !== revoke[1]);
+      return ok({ ok: true });
     }
     return ok({});
   }) as typeof fetch);
-  return { putBodies };
+  return { calls, team };
 }
 
 function renderSettings(path: string) {
@@ -92,16 +119,58 @@ function renderSettings(path: string) {
   );
 }
 
+function inviteField() {
+  return screen.findByRole("textbox", { name: "Email" });
+}
+
 describe("SettingsPage Team tab", () => {
-  it("shows the people who can use this Rome, and Advanced no longer lists them", async () => {
-    mockSettingsBackend();
+  it("lists the members with whether they signed in, and the invites waiting", async () => {
+    mockBackend({
+      team: {
+        cloudEmailAccess: ["ada@example.com", "lin@example.com"],
+        joined: ["ada@example.com"],
+        invites: [
+          {
+            id: "invite-1",
+            path: `/join/${TOKEN}`,
+            url: null,
+            expiresAt: new Date(Date.now() + 6 * DAY + 60_000).toISOString(),
+            sentTo: "grace@example.com",
+          },
+          {
+            id: "invite-2",
+            path: `/join/${TOKEN}`,
+            url: null,
+            expiresAt: new Date(Date.now() + 2 * DAY + 60_000).toISOString(),
+            sentTo: null,
+          },
+        ],
+      },
+    });
     renderSettings("/settings/team");
 
+    const members = await screen.findByRole("list", { name: "Members" });
+    const ada = within(members).getByText("ada@example.com").closest("li") as HTMLElement;
+    expect(within(ada).getByText("Active")).toBeTruthy();
+    const lin = within(members).getByText("lin@example.com").closest("li") as HTMLElement;
+    expect(within(lin).getByText("Not signed in yet")).toBeTruthy();
     expect(
-      await screen.findByText("People", { selector: "[data-slot=form-row-label]" }),
+      within(lin).getByText("Added by email. Gets in by signing in with this address."),
     ).toBeTruthy();
-    expect(screen.getByText("People here can use this Rome as you do.")).toBeTruthy();
-    expect(await screen.findByText("ada@example.com")).toBeTruthy();
+
+    const pending = screen.getByRole("list", { name: "Pending invites" });
+    const emailed = within(pending).getByText("grace@example.com").closest("li") as HTMLElement;
+    expect(within(emailed).getByText("Invite sent · expires in 6 days")).toBeTruthy();
+    expect(within(emailed).getByRole("button", { name: "Resend" })).toBeTruthy();
+    const link = within(pending).getByText("Invite link").closest("li") as HTMLElement;
+    expect(within(link).getByText("Not emailed · expires in 2 days")).toBeTruthy();
+    // A link that went to no address has nothing to resend.
+    expect(within(link).queryByRole("button", { name: "Resend" })).toBeNull();
+    expect(
+      screen.getByText(
+        "Everyone on the team can see and do everything in this Rome, including inviting and removing members.",
+      ),
+    ).toBeTruthy();
     cleanup();
 
     renderSettings("/settings/advanced");
@@ -109,129 +178,175 @@ describe("SettingsPage Team tab", () => {
     expect(screen.queryByText("ada@example.com")).toBeNull();
   });
 
-  it("lists the saved people with a count and no save button", async () => {
-    mockSettingsBackend({ cloudEmailAccess: ["ada@example.com", "lin@example.com"] });
+  it("shows no pending card when no invite waits", async () => {
+    mockBackend();
     renderSettings("/settings/team");
-
-    expect(await screen.findByText("ada@example.com")).toBeTruthy();
-    expect(screen.getByText("lin@example.com")).toBeTruthy();
-    expect(screen.getByText("2 people")).toBeTruthy();
-    // Changes save automatically — there is no explicit save button.
-    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    await screen.findByText("ada@example.com");
+    expect(screen.queryByText("Pending invites")).toBeNull();
   });
 
-  it("adds an email on Enter and auto-saves the full list", async () => {
-    const { putBodies } = mockSettingsBackend();
+  it("emails an invite from the field and lists it", async () => {
+    const toastSuccess = rs.spyOn(toast, "success");
+    const { calls } = mockBackend();
     renderSettings("/settings/team");
     const user = userEvent.setup();
 
-    const input = await screen.findByLabelText("Email of their Rome account");
-    await user.type(input, "lin@example.com{Enter}");
+    await user.type(await inviteField(), "lin@example.com{Enter}");
 
-    expect(screen.getByText("lin@example.com")).toBeTruthy();
-    expect((input as HTMLInputElement).value).toBe("");
-    expect(screen.getByText("2 people")).toBeTruthy();
     await waitFor(() =>
-      expect(putBodies).toEqual([{ cloudEmailAccess: ["ada@example.com", "lin@example.com"] }]),
+      expect(toastSuccess).toHaveBeenCalledWith("Invite sent to lin@example.com"),
     );
+    expect(calls.filter((call) => call.method === "POST")).toEqual([
+      { method: "POST", url: "/api/team/invites", body: { email: "lin@example.com" } },
+    ]);
+    expect(((await inviteField()) as HTMLInputElement).value).toBe("");
+    const pending = await screen.findByRole("list", { name: "Pending invites" });
+    expect(within(pending).getByText("lin@example.com")).toBeTruthy();
   });
 
-  it("splits a pasted list into individual emails and auto-saves once", async () => {
-    const { putBodies } = mockSettingsBackend({ cloudEmailAccess: [] });
+  it("hands over the link when the email could not be sent", async () => {
+    mockBackend({ emailOutcome: "failed" });
     renderSettings("/settings/team");
     const user = userEvent.setup();
 
-    const input = await screen.findByLabelText("Email of their Rome account");
-    await user.click(input);
-    await user.paste("ada@example.com, lin@example.com grace@example.com");
+    await user.type(await inviteField(), "lin@example.com");
+    await user.click(screen.getByRole("button", { name: "Send invite" }));
 
-    expect(screen.getByText("ada@example.com")).toBeTruthy();
-    expect(screen.getByText("lin@example.com")).toBeTruthy();
-    expect(screen.getByText("grace@example.com")).toBeTruthy();
-    expect((input as HTMLInputElement).value).toBe("");
-    await waitFor(() =>
-      // parseEmailTextarea sorts each pasted batch alphabetically.
-      expect(putBodies).toEqual([
-        { cloudEmailAccess: ["ada@example.com", "grace@example.com", "lin@example.com"] },
-      ]),
-    );
+    expect(await screen.findByText("Couldn't email lin@example.com")).toBeTruthy();
+    expect(
+      screen.getByText("The invite was created. Copy the link below and send it to them yourself."),
+    ).toBeTruthy();
+    const field = screen.getByLabelText("Invite link") as HTMLInputElement;
+    expect(field.value).toBe(`https://team.example/join/${TOKEN}`);
+
+    // The pending invite keeps the address, to email it again.
+    const pending = await screen.findByRole("list", { name: "Pending invites" });
+    const row = within(pending).getByText("lin@example.com").closest("li") as HTMLElement;
+    expect(within(row).getByText("Email not delivered · share the link yourself")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Retry email" })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "Resend" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByLabelText("Invite link")).toBeNull();
   });
 
-  it("keeps an invalid address in the input with an error and does not save", async () => {
-    const { putBodies } = mockSettingsBackend();
+  it("sends once when Enter is pressed again while the invite is on its way", async () => {
+    let release = () => {};
+    const pendingCreate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { calls } = mockBackend({ pendingCreate });
     renderSettings("/settings/team");
     const user = userEvent.setup();
 
-    const input = await screen.findByLabelText("Email of their Rome account");
-    await user.type(input, "not-an-email{Enter}");
+    const field = await inviteField();
+    await user.type(field, "lin@example.com{Enter}");
+    await user.type(field, "{Enter}{Enter}");
+    release();
 
-    expect((input as HTMLInputElement).value).toBe("not-an-email");
-    expect(screen.getByText("Invalid email address: not-an-email")).toBeTruthy();
-    expect(putBodies).toEqual([]);
+    await waitFor(() => expect((field as HTMLInputElement).value).toBe(""));
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
   });
 
-  it("removes an email and auto-saves the remaining list", async () => {
-    const { putBodies } = mockSettingsBackend({
-      cloudEmailAccess: ["ada@example.com", "lin@example.com"],
+  it("refuses an invalid address without asking core", async () => {
+    const { calls } = mockBackend();
+    renderSettings("/settings/team");
+    const user = userEvent.setup();
+
+    await user.type(await inviteField(), "not-an-email{Enter}");
+
+    expect(screen.getByText("Enter a valid email address.")).toBeTruthy();
+    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
+  });
+
+  it("says when too many links wait to be used", async () => {
+    mockBackend({ createError: "too_many_invites" });
+    renderSettings("/settings/team");
+    const user = userEvent.setup();
+
+    await user.type(await inviteField(), "lin@example.com{Enter}");
+
+    expect(
+      await screen.findByText("Up to 20 invite links can wait at once. Revoke one first."),
+    ).toBeTruthy();
+  });
+
+  it("asks before it removes a person, then removes only them, on the server", async () => {
+    const { calls } = mockBackend({
+      team: { cloudEmailAccess: ["ada@example.com", "lin@example.com"] },
     });
     renderSettings("/settings/team");
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Remove lin@example.com" }));
-    expect(screen.queryByText("lin@example.com")).toBeNull();
-    expect(screen.getByText("1 person")).toBeTruthy();
-    await waitFor(() => expect(putBodies).toEqual([{ cloudEmailAccess: ["ada@example.com"] }]));
+    await user.click(await screen.findByRole("button", { name: "Actions for lin@example.com" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove lin@example.com?" });
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method !== "GET")).toEqual([
+        { method: "DELETE", url: "/api/team/members/lin%40example.com", body: undefined },
+      ]),
+    );
+    await waitFor(() => expect(screen.queryByText("lin@example.com")).toBeNull());
   });
 
-  it("rolls the list back when auto-save fails", async () => {
-    const { putBodies } = mockSettingsBackend({ failPut: true });
+  it("keeps a person when the removal is cancelled", async () => {
+    const { calls } = mockBackend({
+      team: { cloudEmailAccess: ["ada@example.com", "lin@example.com"] },
+    });
     renderSettings("/settings/team");
     const user = userEvent.setup();
 
-    const input = await screen.findByLabelText("Email of their Rome account");
-    await user.type(input, "lin@example.com{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Actions for lin@example.com" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove lin@example.com?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() =>
-      expect(putBodies).toEqual([{ cloudEmailAccess: ["ada@example.com", "lin@example.com"] }]),
-    );
-    // The rejected address is removed again; the saved list is untouched.
-    await waitFor(() => expect(screen.queryByText("lin@example.com")).toBeNull());
-    expect(screen.getByText("ada@example.com")).toBeTruthy();
-    expect(screen.getByText("1 person")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    expect(screen.getByText("lin@example.com")).toBeTruthy();
   });
 
-  it("shows a failed load with a retry, and lets no one be added until the list loads", async () => {
-    const { putBodies } = mockSettingsBackend({ failedLoads: 1 });
+  it("revokes a link", async () => {
+    const { calls } = mockBackend({
+      team: {
+        invites: [
+          {
+            id: "invite-1",
+            path: `/join/${TOKEN}`,
+            url: null,
+            expiresAt: new Date(Date.now() + 6 * DAY).toISOString(),
+            sentTo: null,
+          },
+        ],
+      },
+    });
+    renderSettings("/settings/team");
+    const user = userEvent.setup();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Revoke the invite for Invite link" }),
+    );
+
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === "DELETE")).toEqual([
+        { method: "DELETE", url: "/api/team/invites/invite-1", body: undefined },
+      ]),
+    );
+    await waitFor(() => expect(screen.queryByText("Pending invites")).toBeNull());
+  });
+
+  it("shows a failed load with a retry", async () => {
+    mockBackend({ failedLoads: 1 });
     renderSettings("/settings/team");
     const user = userEvent.setup();
 
     expect(await screen.findByText("Failed to load the team")).toBeTruthy();
-    expect(screen.queryByText("Only you can use this Rome until you add someone.")).toBeNull();
-    expect(screen.queryByLabelText("Email of their Rome account")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Email" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    const input = await screen.findByLabelText("Email of their Rome account");
-    expect(screen.getByText("ada@example.com")).toBeTruthy();
-    await user.type(input, "lin@example.com{Enter}");
-
-    await waitFor(() =>
-      expect(putBodies).toEqual([{ cloudEmailAccess: ["ada@example.com", "lin@example.com"] }]),
-    );
-  });
-
-  it.each([
-    [{ error: "too_many_emails", limit: 500 }, "Up to 500 emails allowed"],
-    [{ error: "email_too_long", limit: 320 }, "Email longer than 320 characters"],
-  ])("names the limit a refused save broke (%o)", async (putError, message) => {
-    const toastError = rs.spyOn(toast, "error");
-    mockSettingsBackend({ putError });
-    renderSettings("/settings/team");
-    const user = userEvent.setup();
-
-    const input = await screen.findByLabelText("Email of their Rome account");
-    await user.type(input, "lin@example.com{Enter}");
-
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith(message));
-    await waitFor(() => expect(screen.queryByText("lin@example.com")).toBeNull());
+    expect(await screen.findByText("ada@example.com")).toBeTruthy();
   });
 });

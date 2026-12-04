@@ -199,6 +199,10 @@ final class Workspace {
     let transcripts: TranscriptCache
     /// Voice input in this instance's message fields.
     let voiceInput: VoiceInputService
+    /// The one voice conversation, held here rather than by a message field,
+    /// so it goes on while the guardian opens another chat, Settings or the
+    /// drawer. It ends with the instance (`stop`).
+    let voiceConversation: VoiceConversationController
     /// The guardian's AI accounts and default model.
     let aiModel: AIModelStore
 
@@ -210,6 +214,7 @@ final class Workspace {
         // Kept on this phone only while the connection's account is signed in.
         self.drafts = drafts ?? DraftStore(instance: host, account: backend.account)
         voiceInput = VoiceInputService(backend: backend, instance: self.drafts.instance)
+        voiceConversation = VoiceConversationController()
         aiModel = AIModelStore(backend: backend)
         // Beside the drafts: a test's drafts in a temporary folder bring their transcripts along.
         transcripts = TranscriptCache(root: self.drafts.root.deletingLastPathComponent().appending(path: "Transcripts", directoryHint: .isDirectory), instance: self.drafts.instance, account: backend.account)
@@ -238,7 +243,9 @@ final class Workspace {
 
     /// Something a chat opened covers it: its share sheet or a linked file.
     /// Replies behind it are not read, and its pushes show.
-    var sheetCoversChat: Bool { sharingCoversChat || linkedFileShown }
+    /// A topic chat's Settings sheet is up over it.
+    var topicSettingsShown = false
+    var sheetCoversChat: Bool { sharingCoversChat || linkedFileShown || topicSettingsShown }
 
     func topicStore(_ chatId: String) -> TranscriptStore {
         Self.used(chatId, in: &recentTopics)
@@ -275,14 +282,16 @@ final class Workspace {
     /// transcripts, oldest first, except one that would lose something
     /// (`TranscriptStore.mayBeDropped`).
     func trimStores() {
-        Self.trim(&topicStores, recent: &recentTopics)
-        Self.trim(&taskStores, recent: &recentTasks)
+        // The chat a voice conversation talks in keeps showing its words.
+        let talking = voiceConversation.active ? voiceConversation.chatId : nil
+        Self.trim(&topicStores, recent: &recentTopics, keeping: talking)
+        Self.trim(&taskStores, recent: &recentTasks, keeping: talking)
     }
 
-    private static func trim(_ stores: inout [String: TranscriptStore], recent: inout [String]) {
+    private static func trim(_ stores: inout [String: TranscriptStore], recent: inout [String], keeping: String?) {
         var excess = stores.count - keptStores
         for chatId in recent where excess > 0 {
-            guard let store = stores[chatId], store.mayBeDropped else { continue }
+            guard chatId != keeping, let store = stores[chatId], store.mayBeDropped else { continue }
             stores[chatId] = nil
             store.close()
             excess -= 1
@@ -316,35 +325,74 @@ final class Workspace {
     /// Why the last topic chat start failed, for the first bubble to say.
     private(set) var startFailure: SendFailure?
 
+    /// The working folders a new topic chat's blank page picked, kept on
+    /// this phone until its first message starts the chat with them, as the
+    /// web keeps its new topic draft.
+    var newTopicFolders: [WorkingFolder] {
+        get { access(keyPath: \.newTopicFolders); return NewTopicFolders(host: host).load() }
+        set { withMutation(keyPath: \.newTopicFolders) { NewTopicFolders(host: host).save(newValue) } }
+    }
+
     /// Starts a topic chat, then sends it its first message, in that order.
     /// Until the chat exists, the message is kept under the blank chat's
     /// draft key: a failed start or a kill does not lose it.
     func startTopicChat(firstMessage text: String, images: [ComposerImage] = [], blankKey: String? = nil, fromComposer: Bool = false) async -> String? {
         let startId = "start-\(UUID().uuidString)"
         if let blankKey { drafts.sending(chat: blankKey, inputId: startId, text: text, photos: images, fromComposer: fromComposer) }
-        startFailure = nil
-        let started: ConciergeChat
-        do {
-            started = try await backend.startTopicChat()
-        } catch {
-            startFailure = SendFailure(error)
+        guard let store = await startEmptyTopicChat() else {
             // Back into the blank chat's draft: its composer shows it, or,
             // if the guardian has left, the next blank chat does.
             if let blankKey { drafts.takeBack(chat: blankKey, inputId: startId) }
             return nil
         }
-        let chat = started
-        topics.add(chat)
-        let store = topicStore(chat.id)
-        store.beginEmpty()
-        store.start()
         // The send keeps it under the new chat first, then the blank slot goes.
         store.send(text, images: images)
         if let blankKey {
             drafts.delivered(chat: blankKey, inputId: startId)
             drafts.discard(chat: blankKey)
         }
-        return chat.id
+        return store.sessionId
+    }
+
+    /// Starts a topic chat with nothing in it yet, in the blank page's
+    /// working folders: for a first message, or a voice conversation whose
+    /// first turn is spoken. nil when it could not, with `startFailure` set.
+    func startEmptyTopicChat() async -> TranscriptStore? {
+        startFailure = nil
+        // An instance before working folders would drop them unsaid: they
+        // stay picked for one that takes them.
+        let picked = newTopicFolders
+        let folders = picked.isEmpty ? [] : (await WorkingFolderSupport.of(backend) ? picked : [])
+        let chat: ConciergeChat
+        do {
+            chat = try await backend.startTopicChat(workingFolders: folders)
+        } catch {
+            startFailure = SendFailure(error)
+            return nil
+        }
+        // The chat holds them now; the next blank page starts with none.
+        if !folders.isEmpty { newTopicFolders = [] }
+        topics.add(chat)
+        let store = topicStore(chat.id)
+        store.beginEmpty()
+        store.start()
+        return store
+    }
+
+    /// A topic chat's settings, as the server has them.
+    func topicSettings(_ chatId: String) async throws -> TopicChatSettings {
+        try await backend.topicSettings(chatId: chatId)
+    }
+
+    /// Saves a topic chat's changed settings; a nil field stays. Throws the
+    /// server's refusal: 409 when the folders changed meanwhile.
+    func saveTopicSettings(_ chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
+        let saved = try await backend.updateTopicSettings(chatId: chatId, name: name, workingFolders: workingFolders, expected: expected)
+        if name != nil {
+            topics.rename(chatId, to: saved.name)
+            archivedTopics.rename(chatId, to: saved.name)
+        }
+        return saved
     }
 
     /// Renames a topic chat. Returns whether the server took it.
@@ -478,6 +526,8 @@ final class Workspace {
     }
 
     private func dropTopic(_ chatId: String) {
+        // A voice conversation in an archived or deleted chat has nowhere to send its turns.
+        if voiceConversation.active, voiceConversation.chatId == chatId { voiceConversation.end() }
         topics.remove(chatId)
         archivedTopics.remove(chatId)
         topicStores.removeValue(forKey: chatId)?.close()
@@ -688,6 +738,7 @@ final class Workspace {
     }
 
     func stop() {
+        voiceConversation.end()
         if let nameWatch { backend.events.unsubscribe(nameWatch) }
         nameWatch = nil
         taskChats.stop()
@@ -905,6 +956,8 @@ final class AppModel {
             DeviceCapability(live: NodeFlag(), device: device),
         ]), device: device)
         connections = DeviceConnections(node: node)
+        // The device answers nothing until the account agreed (`AIConsent`).
+        node.setHeld(!AIConsent.shared.given)
         target.model = self
         node.onCredentialRejected = { [weak self] in self?.nodeCredentialRejected() }
         // A live Health answer leaves the app in front: the sync catches up,
@@ -982,6 +1035,10 @@ final class AppModel {
         }
         if environment["ROME_DEMO"] == "long-chat" {
             openDemo(.longChat)
+            return
+        }
+        if environment["ROME_DEMO"] == "voice" {
+            openDemo(.voice)
             return
         }
         if let origin = environment["ROME_LOCAL_ORIGIN"],
@@ -1207,11 +1264,14 @@ final class AppModel {
 
     // MARK: Cloud sign-in
 
-    func beginSignIn() -> CloudSignInRequest {
+    /// A browser sign-in with `provider`: the page to open, and the request
+    /// its callback goes to `finishSignIn` with.
+    func beginSignIn(with provider: CloudLoginProvider) -> (request: CloudSignInRequest, url: URL) {
         signInError = nil
         browserSignIn = nil
         phase = .signingIn
-        return cloud.beginSignIn()
+        let request = cloud.beginSignIn()
+        return (request, CloudAuth.providerSignInURL(origin: cloud.origin, provider: provider, request: request))
     }
 
     func finishSignIn(_ request: CloudSignInRequest, callback: Result<URL, Error>) async {
@@ -1222,18 +1282,61 @@ final class AppModel {
         case .success(let url):
             do {
                 try await cloud.completeSignIn(request, callback: url)
-                // Possibly another account: the last one's workspace goes now,
-                // before its data is wiped, so nothing of it writes again.
-                leaveAccount()
-                forgetAccountData()
-                // After the wipe, so the device starts with this account's defaults.
-                node.accountStarted()
-                await openInstance(preferring: nil)
+                await didSignIn()
             } catch {
                 signInError = (error as? LocalizedError)?.errorDescription ?? String(localized: "Sign-in did not finish")
                 phase = .signedOut
             }
         }
+    }
+
+    /// A new Rome Cloud credential is kept: open its account.
+    private func didSignIn() async {
+        // Possibly another account: the last one's workspace goes now,
+        // before its data is wiped, so nothing of it writes again.
+        leaveAccount()
+        forgetAccountData()
+        // After the wipe, so the device starts with this account's defaults.
+        node.accountStarted()
+        await openInstance(preferring: nil)
+    }
+
+    /// A new Apple Account's signup: Rome Cloud's page for it, opened in the
+    /// browser, which ends in the browser sign-in `request`.
+    struct AppleSignUp {
+        let request: CloudSignInRequest
+        let url: URL
+    }
+
+    /// Sign in with Apple gave its one-time code. A known account opens at
+    /// once; a new one comes back as the signup to open in the browser, whose
+    /// callback then goes to `finishSignIn`.
+    func signInWithApple(code: String, givenName: String?, familyName: String?) async -> AppleSignUp? {
+        signInError = nil
+        browserSignIn = nil
+        phase = .signingIn
+        // Begun now: a new account's signup ends in this request's callback.
+        let request = cloud.beginSignIn()
+        do {
+            switch try await cloud.signInWithApple(code: code, givenName: givenName, familyName: familyName, resuming: request) {
+            case .signedIn:
+                await didSignIn()
+                return nil
+            case .signUp(let ticket):
+                return AppleSignUp(request: request, url: CloudAuth.appleSignUpURL(origin: cloud.origin, ticket: ticket))
+            }
+        } catch {
+            signInError = (error as? LocalizedError)?.errorDescription ?? String(localized: "Sign-in did not finish")
+            phase = .signedOut
+            return nil
+        }
+    }
+
+    /// Apple's sheet ended before Rome Cloud saw a code. Closing it is no error.
+    func appleSignInFailed(canceled: Bool) {
+        browserSignIn = nil
+        signInError = canceled ? nil : String(localized: "Sign in with Apple did not finish")
+        phase = .signedOut
     }
 
     /// Picks and opens an instance. The one this device opened last wins, then
@@ -1469,6 +1572,22 @@ final class AppModel {
         phase = .signedOut
     }
 
+    /// Rome Cloud's account page closed. An account deleted there is over
+    /// here too: the phone signs out as from Settings.
+    func accountPageClosed(hadCredential: Bool) async {
+        if await accountEnded(hadCredential: hadCredential) { await signOut() }
+    }
+
+    /// Whether the account the page opened with is over. `hadCredential`:
+    /// the page opened with a Cloud credential. Without one (demo data, a
+    /// local Rome) there is no account to check. A credential gone since
+    /// then was refused meanwhile, by another call's 401: over as well.
+    func accountEnded(hadCredential: Bool) async -> Bool {
+        guard hadCredential else { return false }
+        if cloud.hasCredential, await cloud.accountExists() != false { return false }
+        return true
+    }
+
     /// The account that was signed in is over: its workspace stops at once
     /// and its connection sends no cookie. Work it began finds its account
     /// ended (`CloudAuth.account`) and keeps nothing.
@@ -1485,7 +1604,7 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, recent apps, closed update banners, the folded topic chats,
+    /// pictures, recent apps, update prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
     /// switches and activity log. Gone on
@@ -1500,12 +1619,16 @@ final class AppModel {
         RecentApps.removeAll()
         UpdateBannerStore.removeAll()
         TopicChatsFold.removeAll()
+        NewTopicFolders.removeAll()
         // The account picture, fetched through the shared session.
         URLCache.shared.removeAllCachedResponses()
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstance)
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstanceRecord)
         KeptIdentity.removeAll()
         VoiceInputMarks.removeAll()
+        // The AI data consent was this account's: the next one agrees again.
+        AIConsent.shared.forget()
+        node.setHeld(true)
         // The device's switches and its Recent activity.
         node.forgetAccount()
         connections.forgetAccount()
@@ -1601,6 +1724,9 @@ final class AppModel {
         }
         #endif
         guard cloud.hasCredential else { return nil }
+        // Nothing personal leaves the phone before the guardian agrees to
+        // send it to the AI companies; the sync waits and runs after Agree.
+        guard AIConsent.shared.given else { return nil }
         guard let instance = currentInstanceID == nil ? Self.rememberedInstance() : currentInstance, instance.id == instanceId, !instance.isVisitor,
               let origin = URL(string: instance.origin), let session = cloud.storedSession(for: instance),
               session.cookie == InstanceSession.guardianCookie
@@ -1715,7 +1841,7 @@ final class AppModel {
             Task { await update.attach(backend: workspace.backend, instanceID: id) }
             // Hold the loading state briefly for the check, so a Rome below the
             // app's minimum goes straight to the update page instead of showing
-            // Chat first; one that is only behind gets the banner. A slow check
+            // Chat first; one that is only behind gets the drawer's row. A slow check
             // does not hold the app: the page covers Chat when the answer comes.
             await update.waitForFirstAnswer(upTo: Self.updateCheckHold)
             guard self.workspace === workspace else { return }
@@ -1826,6 +1952,15 @@ final class AppModel {
                 .map(\.request.identifier)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }
+    }
+
+    /// The guardian agreed to send their data to the AI companies
+    /// (`AIConsentScreen`): the device and the syncs it held start.
+    func aiConsentGiven() {
+        AIConsent.shared.give()
+        node.setHeld(false)
+        health.instanceOpened()
+        calendarSync.instanceOpened()
     }
 
     /// Back in front: what the screens show may be behind, whether or not the
@@ -2025,7 +2160,7 @@ final class AppModel {
     var debugCommand: DebugCommand?
     /// Text size the snapshot runner forces, to check large Dynamic Type.
     var dynamicTypeOverride: DynamicTypeSize?
-    /// The part of the Apple Health page the snapshot runner scrolls to: "end", or the top.
+    /// The part of a long page (Apple Health, Settings) the snapshot runner scrolls to: "end", or the top.
     var debugHealthScroll: String?
 
     func debugSetPhase(_ phase: Phase) {

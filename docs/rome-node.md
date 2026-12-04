@@ -43,7 +43,11 @@ to stderr instead.
 ## Device status in Settings
 
 Settings → Devices shows the caller connection, connected device count, and each
-device's name, platform, and status. Each card's menu renames the device or removes
+device's name, platform, and status. The status is the dot on the device's icon,
+with no words beside it. A device that is not connected also shows when it was
+last active, from the `last_used_at` of Cloud's device list, which moves each
+time the device signs in to Cloud. It tells apart devices with the same name.
+**Link device** sits under the cards. Each card's menu renames the device or removes
 it. Removing a device is one step. Cloud ends its token at once, the Gateway
 disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard
@@ -209,13 +213,20 @@ opens on two levels: first Rome Cloud and each device, then Rome Cloud's
 projects or that device's folders. The selector reads its projects and devices
 in one request, `GET /api/chat/locations`, so the menu draws once. Its device
 list is Cloud's list, which sends nothing to any device, so it shows no online
-status. When Cloud's list fails or takes longer than 3 seconds, the answer has
+status. It lists only devices that run rome-node, by their platform (macOS,
+Windows or Linux), so a phone is not offered. When Cloud's list fails or takes longer than 3 seconds, the answer has
 no devices and the menu keeps one level. In the Mac app, the computer the app
 runs on lists first, marked "This device", and opening it shows the system
 folder dialog instead of the drawn folder list while the app connects it.
 Opening a device lists its folders with
 `fs.list`, through `GET /api/devices/:deviceId/files?path=`. That request is the
 only probe: an offline device, or one that needs an update, is marked then.
+The route leaves out entries whose name starts with a dot. With
+`includeHidden=1` it keeps them and marks each entry `hidden`; the web and iOS
+pickers ask for them, hide them, and show one again when a search matches it.
+The picker's **New folder** creates one folder in the folder it shows, with
+`fs.mkdir`, through `POST /api/devices/:deviceId/folders` with
+`{ parent, name }`. A device on an older version answers `upgrade_required`.
 A chat holds a project or a device folder, never both, and
 `POST /api/chat/sessions` rejects a request that names both.
 
@@ -932,6 +943,14 @@ entries and sets `truncated` when the folder holds more. Failures use the codes
 `not_found`, `not_a_directory`, `permission_denied`, and `invalid_args`. A device
 on an older version answers `unsupported_action`. Check `system.info` `actions`
 for `fs.list` before relying on it.
+
+`device run <id> fs.mkdir --args '{"parent":"/workspace","name":"notes"}'` creates
+one folder, `name` inside `parent`. A relative `parent` starts at the home folder,
+and it must exist: nothing else is created. `name` is one path segment, with no
+`/` or `\`, and not `.` or `..`. The result is `{"path":"/workspace/notes"}`, the
+new folder's real path. Failures use the codes `already_exists`, `not_found`,
+`not_a_directory`, `permission_denied`, and `invalid_args`. A device on an older
+version answers `unsupported_action`.
 
 A text-mode exec result has `exitCode`, `signal`, `stdout`, `stderr`, and
 `truncated: { stdout: false, stderr: false }`. Text mode decodes output as UTF-8,

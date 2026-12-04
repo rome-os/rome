@@ -28,18 +28,11 @@ func requireAccessoryPolicy(current: () -> NSApplication.ActivationPolicy,
     guard current() == .accessory else { throw Failure("console_unavailable") }
 }
 
-@MainActor
-func launch(path: String, desktop: Bool, store: any TrustedKeyStore, testConsent: ConsentProvider? = nil) throws -> Never {
-    let state = try StateDirectory(path)
-    // Serialize bootstrap consumption and socket ownership on the pinned directory inode.
-    guard flock(state.fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("state_directory_busy") }
-    let (host, key) = try state.consumeBootstrap()
-    let handshake = Handshake(key: key, host: host.pid)
-    let admission = Admission()
+func stopSignals(for admission: Admission) -> [any DispatchSourceSignal] {
     signal(SIGUSR1, SIG_IGN)
     signal(SIGTERM, SIG_IGN)
     signal(SIGINT, SIG_IGN)
-    let signals = [SIGUSR1, SIGTERM, SIGINT].map { name in
+    return [SIGUSR1, SIGTERM, SIGINT].map { name in
         let source = DispatchSource.makeSignalSource(signal: name, queue: DispatchQueue.global(qos: .userInitiated))
         source.setEventHandler { @Sendable in
             if name == SIGUSR1 { admission.terminate("local_stop") }
@@ -48,6 +41,18 @@ func launch(path: String, desktop: Bool, store: any TrustedKeyStore, testConsent
         source.resume()
         return source
     }
+}
+
+@MainActor
+func launch(path: String, desktop: Bool, store: any TrustedKeyStore, cloudTrust: RomeCloudTrust = .production,
+            testConsent: ConsentProvider? = nil) throws -> Never {
+    let state = try StateDirectory(path)
+    // Serialize bootstrap consumption and socket ownership on the pinned directory inode.
+    guard flock(state.fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("state_directory_busy") }
+    let (host, key) = try state.consumeBootstrap()
+    let handshake = Handshake(key: key, host: host.pid)
+    let admission = Admission()
+    let signals = stopSignals(for: admission)
 
     let app = desktop ? NSApplication.shared : nil
     let session: DesktopSession?
@@ -69,7 +74,7 @@ func launch(path: String, desktop: Bool, store: any TrustedKeyStore, testConsent
         let code: Int32
         do {
             try serve(listener: Listener(state: state), host: host, handshake: handshake,
-                      admission: admission, desktop: session, store: store, consent: consent)
+                      admission: admission, desktop: session, store: store, consent: consent, cloudTrust: cloudTrust)
             code = 0
         } catch {
             let reason = (error as? Failure)?.code ?? "internal_error"
@@ -111,9 +116,11 @@ do {
         print("handoff cleanup complete")
         exit(0)
     }
-    if arguments.count == 3, arguments[0] == "--self-test-server" {
+    if arguments.first == "--self-test-server",
+       arguments.count == 3 || (arguments.count == 4 && arguments[3] == "--trust-fixture-roots") {
+        let trust = try SelfTest.cloudTrust(trustFixtureRoots: arguments.count == 4)
         try MainActor.assumeIsolated {
-            try launch(path: arguments[1], desktop: false, store: MemoryKeychainItems().store,
+            try launch(path: arguments[1], desktop: false, store: MemoryKeychainItems().store, cloudTrust: trust,
                        testConsent: SelfTest.consentProvider(arguments[2], path: arguments[1]))
         }
     }

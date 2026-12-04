@@ -75,10 +75,11 @@ export type {
   UnseenMessage,
 } from "./domain/prompt-facts.js";
 export {
+  commentsSection,
   currentMessageSection,
-  replyContextLine,
+  type MessageFields,
+  messageElement,
   replyContextSection,
-  withReplyContext,
 } from "./domain/reply-context.js";
 export type {
   ReportedAgent,

@@ -1,6 +1,266 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Already on. Open Routines to see it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已经开启了，可在「例程」中查看。"
+          }
+        }
+      }
+    },
+    "Action" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动作"
+          }
+        }
+      }
+    },
+    "Approve on the web" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在网页上批准"
+          }
+        }
+      }
+    },
+    "Turn it on" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启"
+          }
+        }
+      }
+    },
+    "Turning it on…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在开启…"
+          }
+        }
+      }
+    },
+    "Could not turn it on" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启失败"
+          }
+        }
+      }
+    },
+    "This needs your vault PIN. Approve it on the web." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这需要你的保险库 PIN，请在网页上批准。"
+          }
+        }
+      }
+    },
+    "All" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部"
+          }
+        }
+      }
+    },
+    "Files" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件"
+          }
+        }
+      }
+    },
+    "Media" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "媒体"
+          }
+        }
+      }
+    },
+    "No pictures, videos or audio yet." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有图片、视频或音频。"
+          }
+        }
+      }
+    },
+    "No files yet." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有文件。"
+          }
+        }
+      }
+    },
+    "Show" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示"
+          }
+        }
+      }
+    },
+    "Female · clear and patient" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "女声 · 清晰、耐心"
+          }
+        }
+      }
+    },
+    "Female · calm, unhurried American" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "女声 · 美式，平静从容"
+          }
+        }
+      }
+    },
+    "Female · young and upbeat, British" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "女声 · 英式，年轻活泼"
+          }
+        }
+      }
+    },
+    "Male · deep and composed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "男声 · 低沉、沉稳"
+          }
+        }
+      }
+    },
+    "Male · low, steady British baritone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "男声 · 英式男中音，低沉稳重"
+          }
+        }
+      }
+    },
+    "Male · low, unhurried American" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "男声 · 美式，低沉不急"
+          }
+        }
+      }
+    },
+    "Failed to load voice conversation settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音对话设置加载失败"
+          }
+        }
+      }
+    },
+    "This voice couldn't play. Try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个声音没能播放，请再试一次。"
+          }
+        }
+      }
+    },
+    "Conversation voice" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对话声音"
+          }
+        }
+      }
+    },
+    "Conversation speed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对话语速"
+          }
+        }
+      }
+    },
+    "Loading the sample" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备试听"
+          }
+        }
+      }
+    },
+    "Stop the sample" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止试听"
+          }
+        }
+      }
+    },
+    "Play a sample" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "试听"
+          }
+        }
+      }
+    },
     "%@ +%lld" : {
       "localizations" : {
         "zh-Hans" : {
@@ -685,6 +945,26 @@
         }
       }
     },
+    "A folder name can't contain / or \\." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹名称不能包含 / 或 \\。"
+          }
+        }
+      }
+    },
+    "A message takes at most %lld comments. Send these first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一条消息最多带 %lld 条评论，请先发送这些。"
+          }
+        }
+      }
+    },
     "A newer release just came out." : {
       "localizations" : {
         "zh-Hans" : {
@@ -711,6 +991,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本轮小结"
+          }
+        }
+      }
+    },
+    "Add" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加"
+          }
+        }
+      }
+    },
+    "Add working folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加工作目录"
           }
         }
       }
@@ -1071,6 +1371,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已归档"
+          }
+        }
+      }
+    },
+    "Ask Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "问 Rome"
+          }
+        }
+      }
+    },
+    "Ask Rome about this…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就这段问问 Rome…"
           }
         }
       }
@@ -1615,6 +1935,26 @@
         }
       }
     },
+    "Continue with Google" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 Google 继续"
+          }
+        }
+      }
+    },
+    "Continue with Microsoft" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 Microsoft 继续"
+          }
+        }
+      }
+    },
     "Continuing…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1685,6 +2025,76 @@
         }
       }
     },
+    "Couldn't create the folder." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法新建文件夹。"
+          }
+        }
+      }
+    },
+    "Couldn't create the project." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法创建项目。"
+          }
+        }
+      }
+    },
+    "Couldn't load the places to pick from." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法载入可选的位置。"
+          }
+        }
+      }
+    },
+    "Couldn't load this chat's settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法载入这个聊天的设置。"
+          }
+        }
+      }
+    },
+    "Couldn't open this folder." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开这个文件夹。"
+          }
+        }
+      }
+    },
+    "Couldn't save. Try again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存失败，请重试"
+          }
+        }
+      }
+    },
+    "Create" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建"
+          }
+        }
+      }
+    },
     "Default" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1751,6 +2161,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更早"
+          }
+        }
+      }
+    },
+    "Edit comment" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑评论"
           }
         }
       }
@@ -2295,6 +2715,16 @@
         }
       }
     },
+    "Delete account" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除账号"
+          }
+        }
+      }
+    },
     "Delete all Apple Health data this %@ sent to your Rome?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2705,6 +3135,16 @@
         }
       }
     },
+    "Folder name" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹名称"
+          }
+        }
+      }
+    },
     "Following %@ · %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2851,6 +3291,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "身高"
+          }
+        }
+      }
+    },
+    "Hi %@," : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你好 %@，"
           }
         }
       }
@@ -3493,16 +3943,6 @@
         }
       }
     },
-    "Manage on the web" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Web 上管理"
-          }
-        }
-      }
-    },
     "Manual routine" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3793,6 +4233,16 @@
         }
       }
     },
+    "New folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建文件夹"
+          }
+        }
+      }
+    },
     "New messages" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3813,6 +4263,16 @@
         }
       }
     },
+    "New project" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建项目"
+          }
+        }
+      }
+    },
     "New topic chat" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3829,6 +4289,56 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有可用的 AI 工具"
+          }
+        }
+      }
+    },
+    "No comment, just the quote" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有评论，只有引用"
+          }
+        }
+      }
+    },
+    "No folders here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里没有文件夹。"
+          }
+        }
+      }
+    },
+    "No folders match “%@”." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有文件夹匹配 “%@”。"
+          }
+        }
+      }
+    },
+    "No projects match “%@”." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有项目匹配 “%@”。"
+          }
+        }
+      }
+    },
+    "No projects yet." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有项目。"
           }
         }
       }
@@ -4193,6 +4703,16 @@
         }
       }
     },
+    "Nothing matches “%@”." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有匹配 “%@” 的结果。"
+          }
+        }
+      }
+    },
     "Notice heart trends" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4513,6 +5033,16 @@
         }
       }
     },
+    "Opens your Rome Cloud account page" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开你的 Rome Cloud 账号页面"
+          }
+        }
+      }
+    },
     "Operations" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4549,6 +5079,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "页面"
+          }
+        }
+      }
+    },
+    "Parent folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一级文件夹"
           }
         }
       }
@@ -4743,6 +5283,26 @@
         }
       }
     },
+    "Privacy policy" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐私政策"
+          }
+        }
+      }
+    },
+    "Project name" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "项目名称"
+          }
+        }
+      }
+    },
     "Put lunch with Sam on Friday at 12:30." : {
       "localizations" : {
         "zh-Hans" : {
@@ -4899,6 +5459,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "出门前提醒我充电。"
+          }
+        }
+      }
+    },
+    "Remove %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@"
+          }
+        }
+      }
+    },
+    "Remove %@ on %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@（%@）"
+          }
+        }
+      }
+    },
+    "Remove comment" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除评论"
           }
         }
       }
@@ -5073,6 +5663,16 @@
         }
       }
     },
+    "Rome Cloud" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome Cloud"
+          }
+        }
+      }
+    },
     "Rome Cloud can't be reached" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5193,6 +5793,16 @@
         }
       }
     },
+    "Rome starts this chat's tasks in one of these folders." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 会在其中一个目录里开始这个聊天的任务。"
+          }
+        }
+      }
+    },
     "Rome wasn't built in a day." : {
       "localizations" : {
         "zh-Hans" : {
@@ -5253,6 +5863,16 @@
         }
       }
     },
+    "Save" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存"
+          }
+        }
+      }
+    },
     "Scheduled" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5309,6 +5929,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜索 Chat 和任务里的消息"
+          }
+        }
+      }
+    },
+    "Search projects" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索项目"
+          }
+        }
+      }
+    },
+    "Search Rome Cloud and computers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索 Rome Cloud 和电脑"
+          }
+        }
+      }
+    },
+    "Search this folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索当前文件夹"
           }
         }
       }
@@ -5643,12 +6293,32 @@
         }
       }
     },
-    "Sign in with Rome Cloud" : {
+    "Sign in with Apple did not finish" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用 Rome Cloud 登录"
+            "value" : "未能完成通过 Apple 登录"
+          }
+        }
+      }
+    },
+    "Sign in with Apple is not available right now" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法通过 Apple 登录"
+          }
+        }
+      }
+    },
+    "This Apple Account is linked to another Rome account" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Apple 账户已关联另一个 Rome 账户"
           }
         }
       }
@@ -5733,16 +6403,6 @@
         }
       }
     },
-    "Signing in" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在登录"
-          }
-        }
-      }
-    },
     "Skipped" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5799,6 +6459,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "出了点问题"
+          }
+        }
+      }
+    },
+    "Something with this name is already here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里已有同名的文件或文件夹。"
           }
         }
       }
@@ -6263,6 +6933,16 @@
         }
       }
     },
+    "Terms of service" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务条款"
+          }
+        }
+      }
+    },
     "That code did not work. Paste it again." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6393,6 +7073,16 @@
         }
       }
     },
+    "The working folders changed meanwhile. Check them and save again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作目录刚被改过，请检查后再保存。"
+          }
+        }
+      }
+    },
     "Then" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6459,6 +7149,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这个聊天从下一次回复起不再用 %@，改用你的默认 %@。"
+          }
+        }
+      }
+    },
+    "This computer is offline." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台电脑离线了。"
+          }
+        }
+      }
+    },
+    "This computer's user can't create folders here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台电脑上的用户无权在这里新建文件夹。"
           }
         }
       }
@@ -6823,16 +7533,6 @@
         }
       }
     },
-    "Turn it on on the web" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Web 上开启"
-          }
-        }
-      }
-    },
     "Turn it on to chat here." : {
       "localizations" : {
         "zh-Hans" : {
@@ -7113,6 +7813,16 @@
         }
       }
     },
+    "Update rome-node on this computer to create folders." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在这台电脑上更新 rome-node，才能新建文件夹。"
+          }
+        }
+      }
+    },
     "Updating tasks" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7149,6 +7859,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "改用 Rome 额度"
+          }
+        }
+      }
+    },
+    "Use this folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用这个文件夹"
           }
         }
       }
@@ -7207,6 +7927,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "语音对话"
+          }
+        }
+      }
+    },
+    "Voice conversation in progress" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音对话进行中"
+          }
+        }
+      }
+    },
+    "Back to the voice conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到语音对话"
           }
         }
       }
@@ -7381,6 +8121,16 @@
         }
       }
     },
+    "Welcome," : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎，"
+          }
+        }
+      }
+    },
     "What can you watch for me?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7411,6 +8161,16 @@
         }
       }
     },
+    "What should we get done?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天要做点什么？"
+          }
+        }
+      }
+    },
     "What works, and what does not?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7437,6 +8197,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Rome 能做什么"
+          }
+        }
+      }
+    },
+    "What's this topic about?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个话题聊什么？"
           }
         }
       }
@@ -7497,6 +8267,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "进行中"
+          }
+        }
+      }
+    },
+    "Working folders" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作目录"
           }
         }
       }
@@ -7993,16 +8773,6 @@
         }
       }
     },
-    "Sent to your Rome and your AI model, whose terms apply · Never sold or used for ads · Delete anytime · [Privacy Policy](https://romeos.cc/privacy)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发送到你的 Rome 和你的 AI 模型，适用其条款 · 绝不出售，也不用于广告 · 随时可删除 · [隐私政策](https://romeos.cc/privacy)"
-          }
-        }
-      }
-    },
     "Daily health summary" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8179,6 +8949,356 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你选了 %@"
+          }
+        }
+      }
+    },
+    "Actions for %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的操作"
+          }
+        }
+      }
+    },
+    "Couldn't load the team." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法加载团队。"
+          }
+        }
+      }
+    },
+    "Couldn't remove %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法移除 %@。"
+          }
+        }
+      }
+    },
+    "Everyone on the team can see and do everything in this Rome, including inviting and removing members." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "团队里的每个人都能看到并操作这个 Rome 里的一切，包括邀请和移除成员。"
+          }
+        }
+      }
+    },
+    "Members" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "成员"
+          }
+        }
+      }
+    },
+    "No one else yet" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有其他人"
+          }
+        }
+      }
+    },
+    "Not signed in yet" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没登录过"
+          }
+        }
+      }
+    },
+    "People you invite to this Rome show here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你邀请进这个 Rome 的人会显示在这里。"
+          }
+        }
+      }
+    },
+    "Remove" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除"
+          }
+        }
+      }
+    },
+    "Remove %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@？"
+          }
+        }
+      }
+    },
+    "Team" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "团队"
+          }
+        }
+      }
+    },
+    "They lose access to this Rome at once. Every pending invite link ends too, so send new ones to anyone still invited." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对方会立刻失去这个 Rome 的访问权。所有待接受的邀请链接也会作废，请给仍在邀请中的人重新发送。"
+          }
+        }
+      }
+    },
+    "Sent to your Rome and the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply · Never sold or used for ads · Delete anytime · [Privacy Policy](https://romeos.cc/privacy)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到你的 Rome 和它使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT），适用其条款 · 绝不出售，也不用于广告 · 随时可删除 · [隐私政策](https://romeos.cc/privacy)"
+          }
+        }
+      }
+    },
+    "Anthropic (Claude)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anthropic（Claude）"
+          }
+        }
+      }
+    },
+    "OpenAI (ChatGPT)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenAI（ChatGPT）"
+          }
+        }
+      }
+    },
+    "%@ or %@, whichever your Rome uses" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 或 %@（以你的 Rome 实际使用的为准）"
+          }
+        }
+      }
+    },
+    "%@ and %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 和 %@"
+          }
+        }
+      }
+    },
+    "Sent to %@ to write your Agent's replies." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送给 %@，用来生成你的 Agent 的回复。"
+          }
+        }
+      }
+    },
+    "Sent through Rome Cloud to its speech provider to turn it into text and speak replies. The text then goes to %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "经 Rome Cloud 发送给它的语音服务商，用来转成文字和朗读回复。转出的文字再发送给 %@。"
+          }
+        }
+      }
+    },
+    "Sent through Rome Cloud to %@ to turn it into text and speak replies. The text then goes to %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "经 Rome Cloud 发送给 %@，用来转成文字和朗读回复。转出的文字再发送给 %@。"
+          }
+        }
+      }
+    },
+    "Only what you allow. Sent to %@ when your Agent needs it to answer you." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只发送你允许的数据。你的 Agent 需要用它来回答你时，会发送给 %@。"
+          }
+        }
+      }
+    },
+    "What Rome sends, and to whom" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 发送什么、发给谁"
+          }
+        }
+      }
+    },
+    "Messages and photos" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消息和照片"
+          }
+        }
+      }
+    },
+    "Your voice" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的语音"
+          }
+        }
+      }
+    },
+    "Health, calendar and location" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "健康、日历和位置"
+          }
+        }
+      }
+    },
+    "Your Agent's replies come from an AI model run by another company. To answer you, Rome sends what you share to your Rome, and from there to the companies below." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Agent 的回复由其他公司运行的 AI 模型生成。为了回答你，Rome 会把你分享的内容发送到你的 Rome，再由它发送给下面这些公司。"
+          }
+        }
+      }
+    },
+    "Your Rome can use %@ or %@, as AI Tools shows. Their terms apply. Never sold or used for ads. [Privacy Policy](https://romeos.cc/privacy)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Rome 可以使用 %@ 或 %@，具体见 AI 工具。适用其条款。绝不出售，也不用于广告。[隐私政策](https://romeos.cc/privacy)"
+          }
+        }
+      }
+    },
+    "AI and your data" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 与你的数据"
+          }
+        }
+      }
+    },
+    "Agree and continue" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同意并继续"
+          }
+        }
+      }
+    },
+    "Report reply" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "举报回复"
+          }
+        }
+      }
+    },
+    "Reported. Thank you." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已举报，谢谢。"
+          }
+        }
+      }
+    },
+    "Reply: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回复：%@"
+          }
+        }
+      }
+    },
+    "What's wrong with it? (optional)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有什么问题？（选填）"
+          }
+        }
+      }
+    },
+    "The Rome team gets this reply and your note." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 团队会收到这条回复和你的说明。"
+          }
+        }
+      }
+    },
+    "Report" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "举报"
           }
         }
       }

@@ -7,17 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  ArrowUp,
-  Cpu,
-  Folder,
-  FolderOpen,
-  Laptop,
-  MoreHorizontal,
-  Paperclip,
-  Plus,
-  X,
-} from "lucide-react";
+import { ArrowUp, Cpu, MoreHorizontal, Paperclip, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,8 +26,6 @@ import type {
   ChatComposerSendControls,
   ChatComposerSnapshot,
 } from "@/components/chat/ChatComposer";
-import { ProjectSelector } from "@/components/project-selector";
-import { useChatLocations } from "@/hooks/use-chat-locations";
 import { useSettings } from "@/hooks/use-settings";
 import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
@@ -55,19 +43,19 @@ import { extractFilesFromClipboard } from "@/lib/clipboard-files";
 import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
 import { randomUUID } from "@/lib/random-uuid";
 import type { ChatErrorNotice, PendingUpload } from "@/lib/chat-types";
-import { appendFolderLine, deviceFolderLabel, type FolderSelection } from "@/lib/device-folder";
+import { NEW_TOPIC_DRAFT } from "@/lib/chat-draft-storage";
 import { cn } from "@/lib/utils";
 import { ErrorEventView } from "../entries/ErrorEventView";
 import { ReplyBar } from "../reply/ReplyBar";
-import { useReplyDraft } from "../reply/reply-draft";
-import { ComposerChip } from "./ComposerChip";
+import { commentFormField, useReplyDraft } from "../reply/reply-draft";
 import { PendingUploadsList } from "./PendingUploadsList";
 import { usePendingAttachments } from "./use-pending-attachments";
 import { useFittedPlaceholder } from "./use-fitted-placeholder";
 import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
 import { SlashSkillMenu } from "./SlashSkillMenu";
-import { useChatDraft } from "./use-chat-draft";
+import { useChatDraft, useSaveDraftField } from "./use-chat-draft";
+import { useSlotTap } from "./use-slot-tap";
 import { useVoiceConversation } from "./use-voice-conversation";
 import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
 import { spokenInsertion, useVoiceInput } from "./use-voice-input";
@@ -80,7 +68,7 @@ import {
   VoiceConversationMute,
   VoiceConversationText,
 } from "./VoiceConversationControl";
-import type { ReplyTarget } from "../reply/reply-draft";
+import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
 const TEXTAREA_MAX_HEIGHT = 240;
 
@@ -101,7 +89,7 @@ export interface ConciergeComposerProps {
   chatName?: string | null;
   /** Replaces the default or topic placeholder while a chain is in focus. */
   placeholder?: string;
-  /** The chat whose draft the field keeps. */
+  /** The chat whose draft the field keeps. A topic chat not started yet, one with `startChat`, keeps its draft as the new topic's. */
   chatId?: string | null;
   /** What a voice conversation has heard of the guardian and not sent yet, empty once sent. */
   onVoiceHeard?: (text: string) => void;
@@ -122,7 +110,9 @@ export interface ConciergeComposerProps {
 }
 
 /**
- * The Concierge chat's composer: one line of text between a `+` and Send.
+ * The Concierge chat's composer: one line of text between a `+` and Send,
+ * which shows once there is something to send. While the field is empty its
+ * place starts a voice conversation.
  * The `+` menu holds file upload and a model submenu, the only two things a
  * texting conversation changes. It sends what `ChatComposer` sends, so the
  * chat posts its turns the same way.
@@ -156,9 +146,11 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       ? settings.webchatReasoningEffort
       : DEFAULT_REASONING_EFFORT;
 
-    const draft = useChatDraft(chatId);
-    const { text: inputText, setText: setInputText, sendEnded } = draft;
-    const [draftSkill, setDraftSkill] = useState<SkillSelection | null>(null);
+    const draft = useChatDraft(chatId ?? (startChat ? NEW_TOPIC_DRAFT : null));
+    const { text: inputText, setText: setInputText, sendEnded, save: saveDraft } = draft;
+    const [draftSkill, setDraftSkill] = useState<SkillSelection | null>(
+      () => draft.saved?.skill ?? null,
+    );
     const {
       uploads: pendingUploads,
       set: setPendingUploads,
@@ -170,14 +162,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       remove: removePendingUpload,
       cancel: cancelUpload,
       track: trackUpload,
-    } = usePendingAttachments();
-    // One folder for the next message only; it goes out as a line of text.
-    const [folder, setFolder] = useState<FolderSelection | null>(null);
-    const [folderPickerOpen, setFolderPickerOpen] = useState(false);
-    const [folderSearch, setFolderSearch] = useState("");
-    // Set by the menu item, read once the menu has closed and returned focus.
-    const openPickerAfterCloseRef = useRef(false);
-    const locations = useChatLocations(folderPickerOpen);
+    } = usePendingAttachments(draft.saved?.uploads);
+    useSaveDraftField(saveDraft, "uploads", pendingUploads);
+    useSaveDraftField(saveDraft, "skill", draftSkill);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     // An open topic chat's own name, shortened to fit the box's one line.
     const namedPlaceholder = useFittedPlaceholder(textareaRef, chatName, (name) =>
@@ -197,8 +184,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       inputId: string;
       text: string;
       uploads: PendingUpload[];
-      folder: FolderSelection | null;
       skill: SkillSelection | null;
+      /** The comments it carried, as they are sent. */
+      comments: string;
     } | null>(null);
 
     const voice = useVoiceInput({
@@ -255,10 +243,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         uploads: PendingUpload[],
         inputId?: string,
         replyTo?: ReplyTarget,
-        pickedFolder: FolderSelection | null = null,
         skillName?: string,
+        comments?: DraftComment[],
       ): ChatComposerSnapshot => ({
-        text: appendFolderLine(text, pickedFolder),
+        text,
         uploads,
         reasoningEffort,
         // A session keeps its project; the field is only read for a draft.
@@ -266,8 +254,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         inputId,
         replyTo,
         skillName,
+        comments,
+        // During a voice conversation a message joins the turn Rome is
+        // answering, or waits for it, rather than cutting off what it says.
+        ...(conversation.active ? { priority: "next" as const } : {}),
       }),
-      [reasoningEffort],
+      [reasoningEffort, conversation.active],
     );
 
     const runSend = useCallback(async () => {
@@ -275,16 +267,18 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       const text = inputText.trim();
       const rawText = inputText;
       const uploads = pendingUploads;
-      const pickedFolder = folder;
       const skill = draftSkill;
-      if (!text && uploads.length === 0 && !pickedFolder && !skill) return;
+      const comments = replyDraft?.comments ?? [];
+      if (!text && uploads.length === 0 && !skill && comments.length === 0) return;
       const failed = failedSendRef.current;
+      // An edited comment is a new message, so it takes a new input id.
+      const sentComments = commentFormField(comments);
       const inputId =
         failed &&
         failed.text === text &&
         failed.uploads === uploads &&
-        failed.folder === pickedFolder &&
-        failed.skill === skill
+        failed.skill === skill &&
+        failed.comments === sentComments
           ? failed.inputId
           : randomUUID();
       // Text alone clears at once and comes back on failure. Attachments keep
@@ -299,32 +293,36 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       if (clearsOptimistically) {
         setInputText("");
         setPendingUploads([]);
-        setFolder(null);
         setDraftSkill(null);
         clearedAt = replyDraft?.clear();
       }
       try {
-        await invokeOnSend(snapshotOf(text, uploads, inputId, replyTo, pickedFolder, skill?.name));
+        await invokeOnSend(snapshotOf(text, uploads, inputId, replyTo, skill?.name, comments));
         failedSendRef.current = null;
         if (!clearsOptimistically) {
-          replyDraft?.clear();
+          // A comment or reply picked while the upload ran was not sent, so it stays.
+          replyDraft?.clearSent?.(replyTo, comments);
           removeSentUploads(uploads);
           setInputText((current) => (current === rawText ? "" : current));
-          sendEnded(rawText, true);
-          setFolder((current) => (current === pickedFolder ? null : current));
+          sendEnded({ text: rawText, uploads, skill, reply: replyTo, comments }, true);
           setDraftSkill((current) => (current === skill ? null : current));
         }
       } catch {
-        failedSendRef.current = { inputId, text, uploads, folder: pickedFolder, skill };
+        failedSendRef.current = {
+          inputId,
+          text,
+          uploads,
+          skill,
+          comments: sentComments,
+        };
         if (clearsOptimistically) {
           // Text typed or dictated while the send was pending is newer than
           // what failed. Dictated words are not in the field until listening ends.
           setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
-          sendEnded(text, false);
+          sendEnded({ text, skill, reply: replyTo, comments }, false);
           setPendingUploads(uploads);
-          setFolder(pickedFolder);
           setDraftSkill(skill);
-          if (replyTo) replyDraft?.restore(replyTo, clearedAt);
+          if (replyTo || comments.length > 0) replyDraft?.restore(replyTo, clearedAt, comments);
         }
       }
     }, [
@@ -333,7 +331,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       pendingUploads,
       setPendingUploads,
       removeSentUploads,
-      folder,
       draftSkill,
       invokeOnSend,
       snapshotOf,
@@ -370,7 +367,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           if (uploadInFlightRef.current || (!trimmed && pendingUploads.length === 0 && !skillName))
             return;
           const uploads = pendingUploads;
-          void invokeOnSend(snapshotOf(trimmed, uploads, undefined, undefined, null, skillName))
+          void invokeOnSend(snapshotOf(trimmed, uploads, undefined, undefined, skillName))
             .then(() => removeSentUploads(uploads))
             .catch(() => {
               // The chat shows the error; the inputs stay for a retry.
@@ -397,7 +394,21 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       ],
     );
 
-    const empty = !inputText.trim() && pendingUploads.length === 0 && !folder && !draftSkill;
+    const empty =
+      !inputText.trim() &&
+      pendingUploads.length === 0 &&
+      !draftSkill &&
+      !replyDraft?.comments?.length;
+    // Send's place, at the row's end, holds one control at a time, as in
+    // ChatGPT and Claude: Send once there is something to send, during a voice
+    // conversation too; otherwise the conversation's end while one runs, Stop
+    // while a turn runs, or else the voice conversation. The field is wider
+    // for having no Send while empty.
+    const offersConversation = conversation.available && !voice.active && !(isStreaming && onStop);
+    // Typed words or files sent during a conversation go as a message, as in
+    // ChatGPT (see `snapshotOf`); its End moves beside Mute meanwhile.
+    const endInSlot = conversation.active && empty && !uploadInFlight;
+    const tapSlot = useSlotTap();
     const sendLabel = isStreaming ? t("composer.sendWhileRunningTitle") : t("composer.sendTitle");
     const showModel = !!modelSelection;
     const [showAllModels, setShowAllModels] = useState(false);
@@ -480,31 +491,19 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               disabled={uploadInFlight}
               uploadProgress={uploadInFlight ? uploadProgress : undefined}
             />
-            {folder ? (
-              <div className="mb-2">
-                <ComposerChip
-                  icon={
-                    folder.kind === "device" ? (
-                      <Laptop className="size-3.5" aria-hidden />
-                    ) : (
-                      <Folder className="size-3.5" aria-hidden />
-                    )
-                  }
-                  title={folder.kind === "device" ? folder.folder.path : folder.path}
-                  removeLabel={t("concierge.removeFolder")}
-                  onRemove={uploadInFlight ? undefined : () => setFolder(null)}
-                >
-                  {folder.kind === "device" ? deviceFolderLabel(folder.folder) : folder.name}
-                </ComposerChip>
-              </div>
-            ) : null}
           </div>
           {/* While voice input is on, the field takes the whole first row and the
               controls wrap below it, beside the waveform. The field keeps its
               place in the tree, so focus and the words heard so far stay. */}
-          <div className={cn("flex items-end gap-2", voice.active && "flex-wrap")}>
-            {/* The selector anchors to this box: the popover opens above the +. */}
-            <div className="relative flex">
+          <div
+            className={cn(
+              // A phone's controls each fill a 44px touch box, so their
+              // gaps shrink to leave the text more of the row.
+              "flex items-end gap-2 [@media(hover:none)]:gap-1",
+              voice.active && "flex-wrap",
+            )}
+          >
+            <div className="flex">
               <DropdownMenu
                 onOpenChange={(open) => {
                   // Each open starts on the short model list.
@@ -524,32 +523,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                     <Plus aria-hidden />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  side="top"
-                  align="start"
-                  sideOffset={8}
-                  className="w-44"
-                  // The menu hands focus back to the +, which the popover would
-                  // read as a click outside and close at once. Skip that return
-                  // and open the selector instead.
-                  onCloseAutoFocus={(event) => {
-                    if (!openPickerAfterCloseRef.current) return;
-                    openPickerAfterCloseRef.current = false;
-                    event.preventDefault();
-                    setFolderPickerOpen(true);
-                  }}
-                >
+                <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-44">
                   <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
                     <Paperclip aria-hidden />
                     {t("composer.uploadFiles")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      openPickerAfterCloseRef.current = true;
-                    }}
-                  >
-                    <FolderOpen aria-hidden />
-                    {t("concierge.chooseFolder")}
                   </DropdownMenuItem>
                   {showModel && modelSelection ? (
                     <DropdownMenuSub>
@@ -595,48 +572,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <ProjectSelector
-                hideTrigger
-                t={t}
-                projectCatalog={locations.query.data?.projects ?? null}
-                projectsLoading={locations.query.isPending}
-                projectsError={
-                  locations.query.error && !locations.query.data
-                    ? t("project.errors.loadFailed")
-                    : null
-                }
-                devices={locations.query.data?.devices ?? null}
-                draftProjectName={folder?.kind === "project" ? folder.name : DEFAULT_PROJECT_NAME}
-                draftProjectLabel={folder?.kind === "project" ? folder.name : DEFAULT_PROJECT_NAME}
-                defaultProjectName={DEFAULT_PROJECT_NAME}
-                deviceFolder={folder?.kind === "device" ? folder.folder : null}
-                menuOpen={folderPickerOpen}
-                searchQuery={folderSearch}
-                setSearchQuery={setFolderSearch}
-                onToggleMenu={() => {
-                  setFolderPickerOpen((open) => !open);
-                  setFolderSearch("");
-                }}
-                onPickProject={(name) => {
-                  const project = locations.query.data?.projects.projects.find(
-                    (candidate) => candidate.name === name,
-                  );
-                  // The default project is "no project": it clears the pick.
-                  // `path` is the project's absolute folder.
-                  setFolder(
-                    project && name !== DEFAULT_PROJECT_NAME
-                      ? { kind: "project", name, path: project.path }
-                      : null,
-                  );
-                  setFolderPickerOpen(false);
-                  setFolderSearch("");
-                }}
-                onPickDeviceFolder={(picked) => {
-                  setFolder({ kind: "device", folder: picked });
-                  setFolderPickerOpen(false);
-                  setFolderSearch("");
-                }}
-              />
             </div>
             {/* At least as tall as the buttons beside it, with one line of text
                 centered, so the text sits on their center line until it wraps.
@@ -681,7 +616,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       if (skillPicker.handleKeyDown(event)) return;
                       if (event.key === "Escape" && replyDraft?.target) {
                         event.preventDefault();
-                        replyDraft.clear();
+                        replyDraft.dropReply();
                         return;
                       }
                       if (shouldSubmitOnEnter(event, { enterSends: !coarsePointer })) {
@@ -722,14 +657,11 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               <div aria-hidden className="flex-1" />
             ) : null}
             {voice.available && !conversation.active && (voice.active || !uploadInFlight) ? (
-              <VoiceInputButton state={voice.state} onToggle={voice.toggle} />
-            ) : null}
-            {conversation.available && !conversation.active && !voice.active && !uploadInFlight ? (
-              <VoiceConversationButton
-                onStart={() => {
-                  onVoiceStart?.();
-                  conversation.start();
-                }}
+              <VoiceInputButton
+                state={voice.state}
+                // Send's place empties as a send clears the field, which can
+                // bring voice input under the second tap of a double tap.
+                onToggle={() => tapSlot("listen", voice.toggle)}
               />
             ) : null}
             {conversation.active ? (
@@ -738,7 +670,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   muted={conversation.muted}
                   onToggle={conversation.toggleMute}
                 />
-                <VoiceConversationEnd onEnd={conversation.end} />
+                {/* Send's place holds Send or the upload's cancel: End waits beside Mute. */}
+                {endInSlot ? null : (
+                  <VoiceConversationEnd quiet onEnd={() => tapSlot("end", conversation.end)} />
+                )}
               </>
             ) : null}
             {/* Hidden while voice input is on, so its square is never mistaken for voice input's. */}
@@ -747,7 +682,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                onClick={onStop}
+                onClick={() => tapSlot("stop", onStop)}
                 title={t("composer.stopGenerating")}
                 aria-label={t("composer.stopGenerating")}
                 className="touch-target"
@@ -755,7 +690,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 <span aria-hidden="true" className="inline-block size-2.5 bg-foreground" />
               </Button>
             )}
-            {conversation.active ? null : uploadInFlight ? (
+            {uploadInFlight ? (
               <Button
                 variant="secondary"
                 size="icon-sm"
@@ -766,9 +701,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               >
                 <X aria-hidden />
               </Button>
-            ) : (
+            ) : !empty ? (
               <Button
-                variant={empty ? "secondary" : "default"}
                 size="icon-sm"
                 // Keep focus in the textarea, so a phone keeps its keyboard up
                 // (see ChatComposer's Send for the full story).
@@ -787,16 +721,27 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                     textarea.focus({ preventScroll: true });
                   }
                   textareaFocusedAtPressRef.current = false;
-                  void runSend();
+                  tapSlot("send", () => void runSend());
                 }}
-                disabled={empty || voice.active}
+                disabled={voice.active}
                 title={sendLabel}
                 aria-label={sendLabel}
                 className="touch-target"
               >
                 <ArrowUp aria-hidden />
               </Button>
-            )}
+            ) : conversation.active ? (
+              <VoiceConversationEnd onEnd={() => tapSlot("end", conversation.end)} />
+            ) : offersConversation ? (
+              <VoiceConversationButton
+                onStart={() =>
+                  tapSlot("voice", () => {
+                    onVoiceStart?.();
+                    conversation.start();
+                  })
+                }
+              />
+            ) : null}
           </div>
         </form>
       </>

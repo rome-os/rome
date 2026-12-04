@@ -48,6 +48,10 @@ async function openComposer(page: Page) {
   // A shared runner can render the route far slower than a warm local machine.
   await expect(page.locator(`${BOX} textarea`)).toBeVisible({ timeout: 30_000 });
   await page.evaluate(() => document.fonts.ready);
+  // Send shows only once there is something to send.
+  await expect(page.locator(`${BOX} button[aria-label="Send"]`)).toHaveCount(0);
+  await page.locator(`${BOX} textarea`).fill("Plan Saturday");
+  await expect(page.locator(`${BOX} button[aria-label="Send"]`)).toBeVisible();
 }
 
 // Rects come back fractional, so rows compare to the nearest pixel.

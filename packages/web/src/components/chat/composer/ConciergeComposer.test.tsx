@@ -8,7 +8,7 @@ import i18n from "@/i18n";
 import type { ChatComposerHandle, ChatComposerSnapshot } from "../ChatComposer";
 import { ConciergeComposer, type ConciergeComposerProps } from "./ConciergeComposer";
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
-import type { ReplyTarget } from "../reply/reply-draft";
+import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -24,6 +24,7 @@ function renderComposer(
   reply?: ReplyTarget,
   selector = true,
   ref?: React.Ref<ChatComposerHandle>,
+  comments?: Omit<DraftComment, "id">[],
 ) {
   rs.spyOn(globalThis, "fetch").mockImplementation(
     (async (input: RequestInfo | URL) =>
@@ -49,22 +50,6 @@ function renderComposer(
             enableModelSelector: selector,
             webchatReasoningEffort: "low",
           }),
-        "/api/chat/locations": () =>
-          Response.json({
-            projects: {
-              rootPath: "/home/alex/.rome/default/projects",
-              defaultPath: "/home/alex/.rome/default/projects",
-              projects: [{ name: "app", path: "/home/alex/.rome/default/projects/app" }],
-            },
-            devices: [{ id: "0f3c", name: "workstation", platform: "macos" }],
-          }),
-        "/api/devices/0f3c/files": () =>
-          Response.json({
-            path: "/home/alex",
-            parent: "/home",
-            entries: [],
-            truncated: false,
-          }),
       })[new URL(String(input), "http://rome.test").pathname]?.() ??
       Response.json({}, { status: 404 })) as typeof fetch,
   );
@@ -74,7 +59,7 @@ function renderComposer(
   });
   const tree = (next: Partial<ConciergeComposerProps>) => (
     <QueryClientProvider client={client}>
-      <ReplyDraftHarness initial={reply}>
+      <ReplyDraftHarness initial={reply} comments={comments}>
         <ConciergeComposer ref={ref} onSend={onSend} {...next} />
       </ReplyDraftHarness>
     </QueryClientProvider>
@@ -224,17 +209,21 @@ describe("ConciergeComposer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("is one text line between + and Send, and sends on Enter", async () => {
+  it("is one text line between + and Send, which shows once there is text, and sends on Enter", async () => {
     const { onSend } = renderComposer();
     const box = screen.getByPlaceholderText("Message");
     expect(box.getAttribute("rows")).toBe("1");
-    // Only the + and Send sit around the text: no toolbar row.
+    // Only the + sits by the empty text: no toolbar row, and no Send yet.
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
       "Add files or change the model",
-      expect.any(String),
     ]);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    await userEvent.type(box, "hi{Enter}");
+    await userEvent.type(box, "hi");
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Add files or change the model",
+      "Send",
+    ]);
+    await userEvent.type(box, "{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0][0]).toMatchObject({ text: "hi", uploads: [] });
     expect((box as HTMLTextAreaElement).value).toBe("");
@@ -273,13 +262,81 @@ describe("ConciergeComposer", () => {
     expect(onChange).toHaveBeenCalledWith("openai/gpt-6-luna");
   });
 
-  it("leaves the model out when the chat cannot change its model", async () => {
+  it("holds only file upload when the chat cannot change its model", async () => {
     renderComposer();
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     screen.getByRole("button", { name: "Add files or change the model" }).focus();
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("menuitem", { name: /Upload files/ })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: /Model/ })).toBeNull();
+    // No folder: a topic chat's working folders are set in its Settings.
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+  });
+});
+
+describe("ConciergeComposer comments", () => {
+  const comments = [
+    {
+      note: "why so short?",
+      quotes: [{ messageId: "a1", author: "agent" as const, quote: "nine to noon" }],
+    },
+  ];
+
+  it("sends comments without text, and clears them", async () => {
+    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    expect(await screen.findByRole("button", { name: "Remove comment" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0][0]).toMatchObject({ text: "", comments });
+    expect(screen.queryByRole("button", { name: "Remove comment" })).toBeNull();
+  });
+
+  it("puts the comments back when the send fails", async () => {
+    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    onSend.mockRejectedValueOnce(new Error("offline"));
+    await screen.findByRole("button", { name: "Remove comment" });
+
+    await userEvent.type(screen.getByPlaceholderText("Message"), "and lunch?{Enter}");
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("button", { name: "Remove comment" })).toBeTruthy();
+  });
+
+  it("sends an edited comment after a failed send as a new message", async () => {
+    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    onSend.mockRejectedValueOnce(new Error("offline"));
+    await screen.findByRole("button", { name: "Remove comment" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Comment: why so short?" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit comment" }));
+    const field = screen.getByRole("textbox", { name: "Comment" });
+    fireEvent.change(field, { target: { value: "too short" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    const [first, second] = onSend.mock.calls.map(([snapshot]) => snapshot);
+    expect(second.comments?.[0].note).toBe("too short");
+    expect(second.inputId).not.toBe(first.inputId);
+  });
+
+  it("keeps the comments when Esc drops the reply", async () => {
+    renderComposer(
+      {},
+      { messageId: "a1", author: "agent", preview: "Lisbon" },
+      true,
+      undefined,
+      comments,
+    );
+    await screen.findByRole("button", { name: "Cancel reply" });
+
+    await userEvent.type(screen.getByPlaceholderText("Message"), "{Escape}");
+
+    expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove comment" })).toBeTruthy();
   });
 });
 
@@ -344,95 +401,5 @@ describe("ConciergeComposer reply", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Cancel reply" }));
 
     expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
-  });
-
-  describe("choosing a folder", () => {
-    const openPicker = async () => {
-      await userEvent.click(screen.getByRole("button", { name: "Add files or change the model" }));
-      await userEvent.click(await screen.findByRole("menuitem", { name: /Choose folder/ }));
-      return screen.findByRole("combobox");
-    };
-    const pickDeviceFolder = async () => {
-      await openPicker();
-      await userEvent.click(await screen.findByRole("option", { name: /workstation/ }));
-      await userEvent.click(await screen.findByRole("button", { name: "Use this folder" }));
-    };
-    const deviceLine = '- Folder: "/home/alex" on Rome node device "workstation" (id 0f3c)';
-    // The placeholder changes once a file is attached, so find it by role.
-    const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
-
-    it("opens the selector from the + menu with focus in its search field, and keeps it open", async () => {
-      renderComposer();
-      const search = await openPicker();
-      await waitFor(() => expect(document.activeElement).toBe(search));
-      expect(await screen.findByRole("option", { name: /Rome Cloud/ })).toBeTruthy();
-      expect(screen.getByRole("option", { name: /workstation/ })).toBeTruthy();
-      // No new-project row in this selector.
-      expect(screen.queryByText("Create project")).toBeNull();
-      expect(screen.queryByRole("menuitem")).toBeNull();
-    });
-
-    it("sends a device folder as a line of text and clears the chip", async () => {
-      const { onSend } = renderComposer();
-      await pickDeviceFolder();
-      expect(await screen.findByRole("button", { name: "Remove folder" })).toBeTruthy();
-
-      await userEvent.type(box(), "run the tests{Enter}");
-
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect(onSend.mock.calls[0][0].text).toBe(`run the tests\n\n${deviceLine}`);
-      expect(screen.queryByRole("button", { name: "Remove folder" })).toBeNull();
-    });
-
-    it("sends a Rome project by its path, and nothing once the chip is removed", async () => {
-      const { onSend } = renderComposer();
-      await openPicker();
-      await userEvent.click(await screen.findByRole("option", { name: /Rome Cloud/ }));
-      await userEvent.click(await screen.findByRole("option", { name: /app/ }));
-      await userEvent.type(box(), "hi{Enter}");
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect(onSend.mock.calls[0][0].text).toBe(
-        'hi\n\n- Folder: "/home/alex/.rome/default/projects/app" (Rome project "app")',
-      );
-
-      await pickDeviceFolder();
-      await userEvent.click(await screen.findByRole("button", { name: "Remove folder" }));
-      await userEvent.type(box(), "again{Enter}");
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-      expect(onSend.mock.calls[1][0].text).toBe("again");
-    });
-
-    it("sends a folder alone, and puts the folder back when the send fails", async () => {
-      const { onSend } = renderComposer();
-      onSend.mockRejectedValueOnce(new Error("offline"));
-      await pickDeviceFolder();
-
-      await userEvent.click(screen.getByRole("button", { name: "Send" }));
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect(onSend.mock.calls[0][0].text).toBe(deviceLine);
-      expect(await screen.findByRole("button", { name: "Remove folder" })).toBeTruthy();
-
-      await userEvent.type(box(), "retry{Enter}");
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-      expect(onSend.mock.calls[1][0].text).toBe(`retry\n\n${deviceLine}`);
-    });
-
-    it("keeps the text, the attachments and the folder when a send with files fails", async () => {
-      const { onSend } = renderComposer();
-      onSend.mockRejectedValueOnce(new Error("offline"));
-      await pickDeviceFolder();
-      const file = new File(["x"], "notes.txt", { type: "text/plain" });
-      await userEvent.upload(
-        document.querySelector('input[type="file"]') as HTMLInputElement,
-        file,
-      );
-      await userEvent.type(box(), "see notes{Enter}");
-
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect(onSend.mock.calls[0][0].uploads).toHaveLength(1);
-      expect(box().value).toBe("see notes");
-      expect(await screen.findByRole("button", { name: "Remove folder" })).toBeTruthy();
-      expect(screen.getByText("notes.txt")).toBeTruthy();
-    });
   });
 });

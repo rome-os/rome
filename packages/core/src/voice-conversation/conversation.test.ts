@@ -4,6 +4,10 @@ import type { StreamAgentEvent } from "@rome-os/app-runtime";
 import { SpeakerError, type SpeakerSession } from "../voice-output/speaker.js";
 import {
   createConversation,
+  FAREWELL,
+  FAREWELL_LIMIT_MS,
+  FAREWELL_TAIL_MS,
+  OVER_SPEECH_WAIT_MS,
   SPOKEN_TURN_NOTE,
   THINKING_TONE_AFTER_MS,
   THINKING_TONE_EVERY_MS,
@@ -11,6 +15,7 @@ import {
   type ReplyEvent,
   type ReplyTurn,
 } from "./conversation.js";
+import type { OverSpeech } from "./over-speech.js";
 
 const RATE = 24_000;
 /** `ms` of audio at the speaker's rate. */
@@ -48,7 +53,31 @@ function scriptedTurn() {
   };
 }
 
-function setup() {
+/** A judge of words said over the reply, whose verdicts the test gives. */
+function standInJudge() {
+  const asked: { heard: string; saying: readonly string[]; finished: boolean }[] = [];
+  const answers: { resolve: (is: OverSpeech) => void; reject: (err: Error) => void }[] = [];
+  return {
+    asked,
+    judge: (heard: string, saying: readonly string[], finished: boolean) => {
+      asked.push({ heard, saying, finished });
+      return new Promise<OverSpeech>((resolve, reject) => answers.push({ resolve, reject }));
+    },
+    /** Gives the verdict on question `index`. */
+    answer(index: number, is: OverSpeech) {
+      answers[index]?.resolve(is);
+    },
+    fail(index: number) {
+      answers[index]?.reject(new Error("model unavailable"));
+    },
+  };
+}
+
+function setup(
+  options: {
+    judge?: (heard: string, saying: readonly string[], finished: boolean) => Promise<OverSpeech>;
+  } = {},
+) {
   let at = 0;
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
   const clock = {
@@ -80,6 +109,7 @@ function setup() {
   const turns: ReturnType<typeof scriptedTurn>[] = [];
   const said: { id: string; text: string }[] = [];
   let stops = 0;
+  let ends = 0;
   let failed: string | null = null;
   const speaker: SpeakerSession = {
     format: { encoding: "pcm_s16le", sampleRate: RATE },
@@ -104,8 +134,12 @@ function setup() {
     fail: (reason) => {
       failed = reason;
     },
+    end: () => {
+      ends++;
+    },
     schedule: clock.schedule,
     now: clock.now,
+    ...(options.judge ? { judge: options.judge } : {}),
   });
   conversation.attach(speaker);
   const states = () =>
@@ -134,6 +168,7 @@ function setup() {
     states,
     speak,
     stops: () => stops,
+    ends: () => ends,
     failed: () => failed,
   };
 }
@@ -369,6 +404,22 @@ describe("voice conversation", () => {
     expect(t.sent).toEqual(["查一下天气", "我查一下明天"]);
   });
 
+  it("drops the echo of Rome's line when recognition adds a particle to it", async () => {
+    const t = setup();
+    t.conversation.heard("对话了吗", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "我查一下。\n" });
+    await settled();
+    t.speak(0, 800);
+    t.clock.advance(300);
+    t.conversation.heard("我查一下啊。", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["对话了吗"]);
+    expect(t.signals[0]?.aborted).toBe(false);
+  });
+
   it("drops an English short first line heard late, but sends part of a sentence as an answer", async () => {
     const t = setup();
     t.conversation.heard("check the build", "");
@@ -591,13 +642,13 @@ describe("voice conversation", () => {
     expect(t.played).toHaveLength(3);
   });
 
-  it("plays the tone as soon as the agent starts work, such as a task, then every 8 s", async () => {
+  it("plays the tone as soon as the agent starts work, such as reading its tasks, then every 8 s", async () => {
     const t = setup();
     t.conversation.heard("帮我查一下这个 PR", "");
     t.conversation.endpoint();
     await settled();
     t.clock.advance(1000);
-    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_start", input: {} });
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_list", input: {} });
     await settled();
     t.clock.advance(THINKING_TONE_ON_WORK_MS - 1);
     expect(t.played).toEqual([]);
@@ -606,6 +657,85 @@ describe("voice conversation", () => {
     t.clock.advance(THINKING_TONE_EVERY_MS);
     expect(t.played).toHaveLength(2);
     expect(t.said).toEqual([]);
+  });
+
+  it("names slow work in one line as the agent starts writing the call, then plays the tone in the quiet", async () => {
+    const t = setup();
+    t.conversation.heard("帮我查一下这个 PR", "");
+    t.conversation.endpoint();
+    await settled();
+    const delta = (id: string, tool: string, content: string) =>
+      t.turns[0]?.push({ type: "tool_input_delta", toolUseId: id, tool, content });
+    // Quick work gets no line.
+    delta("c1", "mcp__concierge__chat_list", "{}");
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_list", input: {} });
+    await settled();
+    expect(t.said).toEqual([]);
+    // A task's line comes with the first of its call, long before the call is whole.
+    delta("c2", "mcp__concierge__chat_start", '{"brief": "查');
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好，我交给人去办。"]);
+    delta("c2", "mcp__concierge__chat_start", '一下"}');
+    t.turns[0]?.push({ type: "tool_use", id: "c2", tool: "mcp__concierge__chat_start", input: {} });
+    t.turns[0]?.push({ type: "tool_use", id: "c3", tool: "WebSearch", input: {} });
+    await settled();
+    // One line a reply.
+    expect(t.said.map((s) => s.text)).toEqual(["好，我交给人去办。"]);
+    t.speak(0, 1000);
+    expect(t.states().at(-1)).toBe("speaking");
+    // After the line, the tone waits a full quiet.
+    t.clock.advance(1000 + THINKING_TONE_EVERY_MS - 1);
+    expect(t.played).toHaveLength(1);
+    t.clock.advance(1);
+    expect(t.played).toHaveLength(2);
+    t.turns[0]?.push({ type: "said", text: "好，我让人去查了。" });
+    t.turns[0]?.end();
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好，我交给人去办。", "好，我让人去查了。"]);
+  });
+
+  it("names an action call's work once its input names the action, in the reply's language", async () => {
+    const t = setup();
+    t.conversation.heard("what's on my calendar", "");
+    t.conversation.endpoint();
+    await settled();
+    const delta = (content: string) =>
+      t.turns[0]?.push({
+        type: "tool_input_delta",
+        toolUseId: "c1",
+        tool: "mcp__rome__execute_action",
+        content,
+      });
+    delta('{"action_');
+    await settled();
+    expect(t.said).toEqual([]);
+    delta('name": "core:personal_data_query", "json_args": {}}');
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["Let me check your data."]);
+  });
+
+  it("says no line once the reply has begun, and takes a kind's lines in turn", async () => {
+    const t = setup();
+    t.conversation.heard("帮我查个东西", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "said", text: "好的。" });
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "mcp__concierge__chat_start", input: {} });
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好的。"]);
+
+    t.conversation.heard("再查一个", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[1]?.push({ type: "tool_use", id: "c1", tool: "WebSearch", input: {} });
+    t.turns[1]?.end();
+    await settled();
+    t.conversation.heard("还有一个", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[2]?.push({ type: "tool_use", id: "c1", tool: "WebSearch", input: {} });
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好的。", "我上网查一下。", "我搜一下。"]);
   });
 
   it("plays no sooner tone for a call that is no work, such as a reaction", async () => {
@@ -686,12 +816,517 @@ describe("voice conversation", () => {
       message: () => {},
       audio: () => {},
       fail: (reason) => reasons.push(reason),
+      end: () => {},
     });
     const reasons: string[] = [];
     refused.heard("你好", "");
     refused.endpoint();
     await settled();
     expect(reasons).toEqual(["chat-refused"]);
+  });
+});
+
+describe("saying goodbye", () => {
+  // Rome answers the turn `text` with `reply`, and starts to play it.
+  async function answered(t: ReturnType<typeof setup>, text: string, reply: string) {
+    t.conversation.heard(text, "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns
+      .at(-1)
+      ?.push({ type: "turn_start", turnId: "t1", agent: "core:main" } as StreamAgentEvent, {
+        type: "text",
+        content: reply,
+        agent: "core:main",
+      });
+    t.turns.at(-1)?.end();
+    await settled();
+    t.speak(t.said.length - 1, 2000);
+  }
+
+  it("sends nothing, says a farewell, and ends once it has played", () => {
+    const t = setup();
+    t.conversation.heard("好的，", "拜拜");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual([]);
+    expect(t.messages.filter((m) => m.type === "turn")).toEqual([]);
+    // The words heard are cleared, so the client keeps nothing to send.
+    expect(t.messages.filter((m) => m.type === "heard").at(-1)).toEqual({
+      type: "heard",
+      settled: "",
+      pending: "",
+    });
+    expect(t.said.map((s) => s.text)).toEqual([FAREWELL.zh]);
+
+    t.speak(0, 800);
+    t.clock.advance(800 + FAREWELL_TAIL_MS - 1);
+    expect(t.ends()).toBe(0);
+    t.clock.advance(1);
+    expect(t.ends()).toBe(1);
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.ends()).toBe(1);
+    expect(t.failed()).toBeNull();
+  });
+
+  it("says it in the language the guardian spoke", () => {
+    const t = setup();
+    t.conversation.heard("OK, bye!", "");
+    t.conversation.endpoint();
+    expect(t.said.map((s) => s.text)).toEqual([FAREWELL.en]);
+  });
+
+  it("stops the reply playing, and takes nothing said after it", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点，在三楼会议室。");
+    const stops = t.stops();
+    t.conversation.heard("拜拜", "");
+    t.conversation.endpoint();
+    expect(t.stops()).toBe(stops + 1);
+    expect(t.said.at(-1)?.text).toBe(FAREWELL.zh);
+
+    t.conversation.heard("等一下", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["明天几点开会？"]);
+  });
+
+  it("ends anyway when the farewell cannot be spoken", () => {
+    const t = setup();
+    t.conversation.heard("再见", "");
+    t.conversation.endpoint();
+    t.clock.advance(FAREWELL_LIMIT_MS - 1);
+    expect(t.ends()).toBe(0);
+    t.clock.advance(1);
+    expect(t.ends()).toBe(1);
+  });
+
+  it("ends without a second farewell when said back to Rome's own, or as it comes back", async () => {
+    for (const [turn, reply, back] of [
+      ["我先去忙了", "好的，拜拜。", "拜拜"],
+      ["我先去忙了", "好的，拜拜。", "好的拜拜"],
+      ["That's all for now", "Okay, bye.", "Okay, bye."],
+    ] as const) {
+      const t = setup();
+      await answered(t, turn, reply);
+      const said = t.said.length;
+      // Heard while Rome's farewell plays: its own voice, or the guardian's answer.
+      t.conversation.heard(back, "");
+      t.conversation.endpoint();
+      expect(t.sent, back).toEqual([turn]);
+      // Rome says nothing more.
+      expect(t.said.length, back).toBe(said);
+      // It ends once Rome's own words have played.
+      t.clock.advance(2000 + FAREWELL_TAIL_MS - 1);
+      expect(t.ends(), back).toBe(0);
+      t.clock.advance(1);
+      expect(t.ends(), back).toBe(1);
+    }
+  });
+
+  it("waits for a reply still coming when said back to its farewell, then ends as it has played", async () => {
+    const t = setup();
+    t.conversation.heard("我先去忙了", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "turn_start", turnId: "t1", agent: "core:main" } as StreamAgentEvent, {
+      type: "text_delta",
+      content: "好的，拜拜。",
+      agent: "core:main",
+    });
+    await settled();
+    t.speak(0, 1000);
+    t.conversation.heard("拜拜", "");
+    t.conversation.endpoint();
+    // The reply's stream ends with nothing more to say.
+    t.clock.advance(500);
+    t.turns[0]?.end();
+    await settled();
+    t.clock.advance(500 + FAREWELL_TAIL_MS - 1);
+    expect(t.ends()).toBe(0);
+    t.clock.advance(1);
+    expect(t.ends()).toBe(1);
+  });
+
+  it("is not a turn that answers or asks", () => {
+    const t = setup();
+    for (const said of ["好的", "就这样吧", "要挂了吗？"]) {
+      t.conversation.heard(said, "");
+      t.conversation.endpoint();
+    }
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.ends()).toBe(0);
+    expect(t.sent).toEqual(["好的", "就这样吧", "要挂了吗？"]);
+  });
+});
+
+describe("words said over the reply, with a judge", () => {
+  /** A reply of two sentences, the first playing for 3 s. */
+  async function speaking(t: ReturnType<typeof setup>) {
+    t.conversation.heard("讲个故事", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "从前有座山。山里有座庙。" });
+    await settled();
+    t.speak(0, 3000);
+    expect(t.states().at(-1)).toBe("speaking");
+  }
+
+  it("goes on speaking when the guardian only listens along, and sends the words with their next turn", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+
+    t.conversation.heard("", "嗯");
+    // The model is asked about the words, with what Rome is saying.
+    expect(j.asked).toEqual([{ heard: "嗯", saying: ["从前有座山。"], finished: false }]);
+    j.answer(0, "backchannel");
+    await settled();
+    // The same words with punctuation are not asked about again.
+    t.conversation.heard("嗯，", "");
+    t.conversation.endpoint();
+    expect(j.asked).toHaveLength(1);
+    await settled();
+    expect(t.stops()).toBe(0);
+    expect(t.messages.filter((m) => m.type === "clear")).toEqual([]);
+    expect(t.sent).toEqual(["讲个故事"]);
+    expect(t.states().at(-1)).toBe("speaking");
+
+    // The rest of the reply is still said and played, and the words wait.
+    t.turns[0]?.end();
+    await settled();
+    t.speak(1, 1000);
+    t.clock.advance(5000);
+    expect(t.sent).toEqual(["讲个故事"]);
+    // They go to the chat with the guardian's next turn.
+    t.conversation.heard("那庙里有谁", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["讲个故事", "嗯， 那庙里有谁"]);
+  });
+
+  it("asks again, told the turn has ended, when the words so far were too few to tell", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("", "OK");
+    j.answer(0, "unsure");
+    await settled();
+    t.conversation.heard("OK", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(j.asked.map((a) => [a.heard, a.finished])).toEqual([
+      ["OK", false],
+      ["OK", true],
+    ]);
+    j.answer(1, "backchannel");
+    await settled();
+    expect(t.stops()).toBe(0);
+    expect(t.sent).toEqual(["讲个故事"]);
+  });
+
+  it("bounds how long Rome talks over the guardian, however many questions their words take", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("", "那个");
+    t.clock.advance(1000);
+    j.answer(0, "unsure");
+    await settled();
+    t.conversation.heard("", "那个我想");
+    expect(j.asked).toHaveLength(2);
+    // The wait runs from the first question, not from each.
+    t.clock.advance(OVER_SPEECH_WAIT_MS - 1000);
+    expect(t.stops()).toBe(1);
+  });
+
+  it("stops at once for a short word the model takes as the turn", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+
+    // Two characters: the word count alone would not stop Rome.
+    t.conversation.heard("", "等下");
+    expect(t.stops()).toBe(0);
+    j.answer(0, "interrupt");
+    await settled();
+    expect(t.stops()).toBe(1);
+    expect(t.messages.at(-2)).toEqual({ type: "clear" });
+    expect(t.states().at(-1)).toBe("listening");
+
+    t.conversation.heard("等下", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["讲个故事", "等下"]);
+  });
+
+  it("waits for the verdict on a turn ended over the reply, and sends held words with the next turn", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+
+    t.conversation.heard("OK", "");
+    t.conversation.endpoint();
+    await settled();
+    // The verdict on the words asked about decides the turn: Rome goes on meanwhile.
+    expect(j.asked.map((a) => a.heard)).toEqual(["OK"]);
+    expect(t.sent).toEqual(["讲个故事"]);
+    j.answer(0, "backchannel");
+    await settled();
+    expect(t.sent).toEqual(["讲个故事"]);
+    expect(t.stops()).toBe(0);
+
+    // A turn of the guardian's while Rome still speaks takes the held words with it.
+    t.conversation.heard("那庙里有谁", "");
+    j.answer(1, "interrupt");
+    await settled();
+    t.conversation.endpoint();
+    await settled();
+    expect(t.stops()).toBe(1);
+    expect(t.sent).toEqual(["讲个故事", "OK 那庙里有谁"]);
+  });
+
+  it("stops the reply as without a judge when no verdict comes in time, or the judge fails", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+
+    // Slow: the word count decides once the wait is over.
+    t.conversation.heard("", "停一下");
+    expect(t.stops()).toBe(0);
+    t.clock.advance(OVER_SPEECH_WAIT_MS);
+    expect(t.stops()).toBe(1);
+    t.conversation.heard("停一下", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["讲个故事", "停一下"]);
+
+    // A turn ended over the reply with no verdict in time is sent, and stops it.
+    t.turns[1]?.push({ type: "text_delta", content: "好的。我停下了。" });
+    await settled();
+    t.speak(2, 3000);
+    t.conversation.heard("OK", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toHaveLength(2);
+    t.clock.advance(OVER_SPEECH_WAIT_MS);
+    await settled();
+    expect(t.sent).toEqual(["讲个故事", "停一下", "OK"]);
+    expect(t.stops()).toBe(2);
+
+    // Failed: the word count decides.
+    t.turns[2]?.push({ type: "text_delta", content: "收到。还有别的吗？" });
+    await settled();
+    t.speak(4, 3000);
+    t.conversation.heard("", "嗯");
+    j.fail(j.asked.length - 1);
+    await settled();
+    expect(t.stops()).toBe(2);
+    // Too few words to stop Rome by count: the next words are asked about again.
+    t.conversation.heard("", "嗯，等一下");
+    expect(t.stops()).toBe(2);
+    j.fail(j.asked.length - 1);
+    await settled();
+    expect(t.stops()).toBe(3);
+  });
+
+  it("lets go of words held for the end of the reply when the guardian says goodbye", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("嗯", "");
+    j.answer(0, "backchannel");
+    await settled();
+    t.conversation.endpoint();
+    await settled();
+
+    t.conversation.heard("拜拜", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.said.at(-1)?.text).toBe(FAREWELL.zh);
+    t.speak(t.said.length - 1, 500);
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.ends()).toBe(1);
+    expect(t.sent).toEqual(["讲个故事"]);
+  });
+
+  it("sends an answer said after Rome's audio, while the agent's turn is still ending, without judging it", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.speak(1, 1000);
+    // The audio has played, but the turn has not ended.
+    t.clock.advance(4500);
+    expect(t.states().at(-1)).toBe("thinking");
+    t.conversation.heard("好的", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(j.asked).toEqual([]);
+    expect(t.sent).toEqual(["讲个故事", "好的"]);
+  });
+
+  it("holds a backchannel judged while Rome spoke, though the turn ends after its audio", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.turns[0]?.end();
+    await settled();
+    t.conversation.heard("", "嗯");
+    j.answer(0, "backchannel");
+    await settled();
+    t.speak(1, 500);
+    t.clock.advance(5000);
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["讲个故事"]);
+    expect(t.stops()).toBe(0);
+  });
+
+  it("judges a turn that ends while the one before awaits its verdict together with it", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(j.asked.map((a) => [a.heard, a.finished])).toEqual([
+      ["嗯", false],
+      ["嗯", false],
+      ["嗯 嗯", true],
+    ]);
+    // Earlier questions failing leaves nothing unhandled.
+    j.fail(0);
+    j.fail(1);
+    j.answer(2, "backchannel");
+    await settled();
+    expect(t.stops()).toBe(0);
+    expect(t.sent).toEqual(["讲个故事"]);
+  });
+
+  it("tells the judge only the sentences that have begun to play, though speech runs ahead", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    t.conversation.heard("讲个故事", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "从前有座山。山里有座庙。要再讲一个吗？" });
+    await settled();
+    for (let i = 0; i < 3; i++) t.speak(i, 3000);
+    t.conversation.heard("", "嗯");
+    expect(j.asked[0]?.saying).toEqual(["从前有座山。"]);
+    j.answer(0, "backchannel");
+    await settled();
+    t.clock.advance(3500);
+    t.conversation.heard("", "嗯，好");
+    expect(j.asked[1]?.saying).toEqual(["从前有座山。", "山里有座庙。"]);
+  });
+
+  it("forgets the sentences a stopped reply never played, and what came before the guardian's turn", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    t.conversation.heard("讲个故事", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "从前有座山。要再讲一个吗？" });
+    await settled();
+    for (let i = 0; i < 2; i++) t.speak(i, 3000);
+    t.clock.advance(1000);
+    // Stopped before its question played.
+    t.conversation.heard("", "换一个");
+    j.answer(0, "interrupt");
+    await settled();
+    t.conversation.heard("换一个", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[1]?.push({ type: "text_delta", content: "好的。" });
+    t.turns[1]?.end();
+    await settled();
+    t.speak(2, 3000);
+    t.clock.advance(2500);
+    t.conversation.heard("", "嗯");
+    // Nor what Rome said before the guardian's turn, such as a question it answered.
+    expect(j.asked.at(-1)?.saying).toEqual(["好的。"]);
+  });
+
+  it("does not ask about Rome's own words when recognition turns the words into them", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("", "从前有座小");
+    // While the question is out, recognition settles the words as Rome's own sentence.
+    t.conversation.heard("", "从前有座山");
+    j.answer(0, "unsure");
+    await settled();
+    expect(j.asked.map((a) => a.heard)).toEqual(["从前有座小"]);
+  });
+
+  it("leaves a lone word to the verdict at the end of the turn, however late the end comes", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("", "嗯");
+    j.answer(0, "unsure");
+    await settled();
+    t.clock.advance(OVER_SPEECH_WAIT_MS + 100);
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(j.asked.map((a) => [a.heard, a.finished])).toEqual([
+      ["嗯", false],
+      ["嗯", true],
+    ]);
+    j.answer(1, "backchannel");
+    await settled();
+    expect(t.stops()).toBe(0);
+    expect(t.sent).toEqual(["讲个故事"]);
+  });
+
+  it("does not stop Rome on an interrupt verdict once the words have become its own", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("", "从前有座小");
+    t.conversation.heard("", "从前有座山");
+    j.answer(0, "interrupt");
+    await settled();
+    expect(t.stops()).toBe(0);
+  });
+
+  it("sends a joined turn judged a backchannel when the reply has already stopped", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    await settled();
+    t.conversation.heard("", "等一下");
+    j.answer(1, "interrupt");
+    await settled();
+    expect(t.stops()).toBe(1);
+    t.conversation.heard("等一下", "");
+    t.conversation.endpoint();
+    await settled();
+    j.answer(2, "backchannel");
+    await settled();
+    expect(t.sent).toEqual(["讲个故事", "嗯 等一下"]);
+  });
+
+  it("asks nothing of words said once Rome has finished speaking", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await speaking(t);
+    t.turns[0]?.end();
+    await settled();
+    t.speak(1, 1000);
+    t.clock.advance(5000);
+    expect(t.states().at(-1)).toBe("listening");
+
+    t.conversation.heard("好的", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(j.asked).toEqual([]);
+    expect(t.sent).toEqual(["讲个故事", "好的"]);
   });
 });
 
@@ -707,6 +1342,7 @@ describe("the spoken turn's note", () => {
       "the details are in the chat",
       "only mentioned on the call",
       "may be made by voice",
+      "core:set_call_voice",
     ]) {
       expect(SPOKEN_TURN_NOTE).toContain(rule);
     }

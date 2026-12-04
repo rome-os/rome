@@ -6,7 +6,7 @@ import { SettingsGroup, SettingsGroupFooter } from "./settings-group";
 afterEach(cleanup);
 
 describe("SettingsGroup", () => {
-  it("insets the group heading to the 16px row column in muted aux type with an 8px gap", () => {
+  it("sets the group heading in section type on the row edge with a 4px gap", () => {
     render(
       <SettingsGroup title="System">
         <div>Row content</div>
@@ -17,13 +17,10 @@ describe("SettingsGroup", () => {
     const heading = screen.getByRole("heading", { level: 2, name: "System" });
     const header = heading.parentElement;
 
-    expect(region.className).toContain("gap-2");
-    expect(region.className).not.toContain("gap-3");
-    expect(header?.className).toContain("px-4");
-    expect(heading.className).toContain("text-aux");
-    expect(heading.className).toContain("text-muted-foreground");
-    expect(heading.className).not.toContain("text-section");
-    expect(heading.className).not.toContain("text-foreground");
+    expect(region.className).toContain("gap-1");
+    expect(header?.className).not.toContain("px-4");
+    expect(heading.className).toContain("text-section");
+    expect(heading.className).toContain("text-foreground");
   });
 
   it("preserves an explicit heading id and wires aria-labelledby to it", () => {
@@ -40,7 +37,7 @@ describe("SettingsGroup", () => {
     expect(region.getAttribute("aria-labelledby")).toBe("device-connection-title");
   });
 
-  it("renders SettingsGroupFooter aligned to the same 16px inset in muted aux type", () => {
+  it("renders SettingsGroupFooter on the row edge in muted aux type", () => {
     render(
       <SettingsGroup title="Model ID mappings">
         <div>Rows</div>
@@ -50,7 +47,7 @@ describe("SettingsGroup", () => {
 
     const footer = screen.getByText("Leave a field blank to use the default model ID.");
     expect(footer.tagName).toBe("P");
-    expect(footer.className).toContain("px-4");
+    expect(footer.className).not.toContain("px-4");
     expect(footer.className).toContain("text-aux");
     expect(footer.className).toContain("text-muted-foreground");
   });

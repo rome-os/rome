@@ -78,7 +78,8 @@
     "warningTitle": "这个代码只属于你",
     "warningBody": "只从你自己的账号发送，不要分享给任何人。谁发送了它，谁就得到你在 Rome 的权限。",
     "errorTitle": "无法获取代码",
-    "noPerson": "这个登录不属于这个 Rome 上的任何人。请让守护者邀请你的邮箱。"
+    "noPerson": "这个登录不属于这个 Rome 上的任何人。请向守护者要一个邀请链接。",
+    "discordNote": "Rome 官方 Discord bot 的账号不用代码：在 设置 → 团队 里你的名字下面选择“连接 Discord”。"
   },
   "connections": {
     "loading": "正在加载连接",
@@ -650,8 +651,7 @@
       "servers": "服务器",
       "empty": "加到服务器后，就能在频道里 @Rome。",
       "manage": "更多",
-      "disconnect": "断开 Discord",
-      "linkedAs": "已为 {{name}} 启用私聊"
+      "disconnect": "断开 Discord"
     },
     "telegramUser": {
       "fallbackName": "Telegram 用户",
@@ -710,20 +710,59 @@
   "team": {
     "members": {
       "title": "成员",
-      "description": "这里的人可以像你一样使用这个 Rome。",
-      "peopleCount_one": "{{count}} 人",
-      "peopleCount_other": "{{count}} 人",
-      "inputLabel": "对方 Rome 账号的邮箱",
-      "placeholder": "name@example.com",
-      "add": "添加",
-      "empty": "添加成员之前，只有你能使用这个 Rome。",
-      "remove": "移除 {{email}}",
-      "invalidEmails": "邮箱地址无效：{{emails}}",
-      "savedFlash": "团队已保存",
+      "description": "团队里的每个人都能看到并操作这个 Rome 里的一切，包括邀请和移除成员。",
+      "empty": "还没有其他人。邀请别人一起用这个 Rome。",
+      "active": "已加入",
+      "notSignedIn": "还没登录过",
+      "notSignedInHint": "通过邮箱添加，用这个邮箱登录就能进来。",
+      "actions": "{{name}} 的操作",
+      "removeAction": "移除",
+      "removeTitle": "移除 {{email}}？",
+      "removeBody": "对方会立刻失去这个 Rome 的访问权。所有待接受的邀请链接也会作废，请给仍在邀请中的人重新发送。",
       "saveFailedFallback": "保存团队失败。",
-      "loadFailed": "加载团队失败",
-      "tooMany": "最多允许 {{limit}} 个邮箱",
-      "emailTooLong": "邮箱超过 {{limit}} 个字符"
+      "loadFailed": "加载团队失败"
+    },
+    "invite": {
+      "emailLabel": "邮箱",
+      "placeholder": "用邮箱邀请 — name@example.com",
+      "invalidEmail": "请输入有效的邮箱地址。",
+      "send": "发送邀请",
+      "sending": "正在发送…",
+      "sentTo": "邀请已发到 {{email}}",
+      "linkLabel": "邀请链接",
+      "copy": "复制",
+      "copiedShort": "已复制",
+      "done": "关闭",
+      "tooMany": "最多同时有 20 个待接受的邀请链接，请先撤销一个。",
+      "failed": "邀请没能创建，请重试。",
+      "pendingTitle": "待接受的邀请",
+      "rowLink": "邀请链接",
+      "sentMeta": "邀请已发送 · {{when}}过期",
+      "linkMeta": "未发邮件 · {{when}}过期",
+      "copyAction": "复制链接",
+      "resendAction": "重发",
+      "revokeAction": "撤销",
+      "revokeLabel": "撤销给 {{name}} 的邀请",
+      "copied": "链接已复制",
+      "revoked": "邀请已撤销",
+      "cooldown": "请等一分钟再重发这个邀请。",
+      "notDelivered": "没能发邮件给 {{email}}",
+      "noEmail": "这个 Rome 不能发邮件",
+      "handOverBody": "邀请已创建。复制下面的链接，自己发给对方。",
+      "undeliveredMeta": "邮件没有送达 · 请自己分享链接",
+      "retryAction": "重发邮件"
+    },
+    "discord": {
+      "connect": "连接 Discord",
+      "directElsewhere": "私信目前发到另一个 Rome。",
+      "useHere": "改到这里",
+      "disconnect": "断开",
+      "connectFailed": "无法打开 Discord，请重试。",
+      "disconnectFailed": "无法断开 Discord，请重试。",
+      "notConnected": "未连接",
+      "guardian": "守护者",
+      "morePlatforms": "连接更多平台",
+      "comingSoonAll": "更多平台敬请期待。"
     }
   },
   "aiTools": {
@@ -777,15 +816,15 @@
       "apiKeyNeedsUpdate": "API 密钥需要更新",
       "signedInWith": "已通过 <1>{{method}}</1> 登录",
       "signedIn": "已登录",
-      "accountType": "账号类型：<1>{{type}}</1>"
+      "justNow": "刚刚"
     },
     "authSource": {
       "environmentApiKey": "运行环境中的 API 密钥"
     },
     "usage": {
       "unavailable": "用量暂时不可用。",
-      "fiveHour": "5 小时已用",
-      "sevenDay": "7 天已用",
+      "fiveHour": "5 小时窗口",
+      "sevenDay": "7 天窗口",
       "resetsIn": "<1>{{time}}</1> 后重置"
     },
     "logIn": "登录",
@@ -876,7 +915,8 @@
       "creditsBecomeDefaultStay": "新聊天默认使用 Rome 额度。已有聊天留在 {{leaving}}，等你重新登录。",
       "pause": "聊天会暂停，直到你重新登录。",
       "pauseOrCredits": "聊天会暂停，直到你重新登录，或让所有聊天改用 Rome 额度。"
-    }
+    },
+    "lastChecked": "上次检查：{{time}}"
   },
   "advanced": {
     "presentationMode": {
@@ -992,7 +1032,7 @@
     "uptimePrefix": "已运行 {{uptime}}",
     "buildPrefix": "版本 {{sha}} · 构建于 {{builtAt}}",
     "computerUse": {
-      "title": "计算机操作",
+      "title": "浏览器操作",
       "refresh": "刷新",
       "loadFailed": "无法刷新浏览器连接",
       "loading": "正在检查浏览器连接…",

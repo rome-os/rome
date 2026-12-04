@@ -2,6 +2,8 @@ import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { ChatProviders } from "../webchat/chat-providers.js";
 import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
+import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
+import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
 import type { DeviceConnectionsRepository } from "../connections/device/repository.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
@@ -68,6 +70,7 @@ import type { Permissions } from "../access/permissions.js";
 import type { DashboardAccessState } from "../access/dashboard-access-state.js";
 import type { DashboardAccessStore } from "../access/dashboard-access-store.js";
 import type { VisitorAllowListSync } from "../access/visitor-allowlist-sync.js";
+import type { TeamInviteDelivery } from "../access/team-invites.js";
 import type { PhoneWatching } from "../lib/phone-watching.js";
 import type { DashboardActivity } from "../lib/dashboard-activity.js";
 import type { RelayDrainer } from "../relay/drainer.js";
@@ -206,6 +209,7 @@ export interface ApiDeps {
     | "getStatus"
     | "start"
     | "listFiles"
+    | "createFolder"
     | "listDevices"
     | "renameDevice"
     | "removeDevice"
@@ -280,12 +284,19 @@ export interface ApiDeps {
   dashboardAccessStore: DashboardAccessStore;
   /** Sends each saved dashboard allow-list to Rome Cloud in the background. */
   visitorAllowListSync: VisitorAllowListSync;
+  /** Emails invite links from this Rome's own mailbox and tells the guardian
+   *  who joined. Absent, invites can only be copied. */
+  teamInviteDelivery?: TeamInviteDelivery;
   /** The chats the guardian's phone app holds open on the live-events socket. */
   phoneWatching?: PhoneWatching;
   /** Where each listening session's speech becomes text, as Rome Cloud grants it. */
   voiceInput?: VoiceInputSource;
   /** Where voice conversation mode's speaking sessions come from. Only a conversation opens one. */
   speaker?: SpeakerSource;
+  /** Opens a judge, for one voice conversation, of what words said over Rome's reply mean. */
+  overSpeechJudges?: () => OverSpeechJudge;
+  /** Tells voice conversations in progress that Settings or the agent picked another voice or speed. */
+  speakingChanges?: SpeakingChanges;
   /** Whether the guardian is at a web dashboard, from its signals on the live-events socket. */
   dashboardActivity?: DashboardActivity;
   /** Webhook relay drainer — present so the Integrations settings route can

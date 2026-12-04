@@ -2,17 +2,37 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// One message field's voice conversation: whether it runs, Rome's state,
-/// mute, and why the last one ended on its own. As in a call, it goes on with
-/// the screen locked or another app in front (the `audio` background mode). A
-/// call or Siri pauses it, and it goes on after unless the system says not to.
-/// The screen stays on while it runs in front.
+/// Where a voice conversation's words show: the chat it talks in.
+@MainActor
+protocol VoiceConversationWords: AnyObject {
+    /// The guardian's words not sent yet, as they grow; empty shows none.
+    func voiceHeard(_ words: String)
+    /// Rome sent the guardian's turn to the chat as the message `inputId`.
+    func voiceTurnSent(_ text: String, inputId: String)
+    /// The chat refused a turn, so nothing sent in this conversation was stored.
+    func voiceTurnsRefused()
+}
+
+/// The open instance's one voice conversation (`Workspace.voiceConversation`):
+/// which chat it talks in, whether it runs, Rome's state, mute, and why the
+/// last one ended on its own. As in a call, it goes on wherever the guardian
+/// goes: another chat, Settings, an app, the drawer, a thread, the Lock Screen
+/// or another app in front (the `audio` background mode). Only End, the Lock
+/// Screen's end, an error or closing the instance ends it. A call or Siri
+/// pauses it, and it goes on after unless the system says not to. The screen
+/// stays on while it runs in front.
 @MainActor
 @Observable
 final class VoiceConversationController: VoiceConversationRemoteControl {
     private(set) var active = false
     private(set) var state: VoiceConversationState = .listening
     private(set) var muted = false
+    /// The chat the conversation talks in, or the last one did: its field
+    /// shows the controls, and the notice of how it ended.
+    private(set) var chatId: String?
+    /// A new topic chat's conversation is making its chat: `chatId` is the
+    /// blank page's draft key until then, which no page can be returned to.
+    private(set) var makingChat = false
     /// Why the last conversation ended on its own; it goes on the next edit,
     /// send or start. One without a fault also goes once seen for a while.
     private(set) var notice: VoiceConversationStopReason?
@@ -27,6 +47,12 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     @ObservationIgnored private let remote: VoiceConversationRemote
     /// Where the app's trips to the background and audio interruptions are told.
     @ObservationIgnored private let center: NotificationCenter
+    /// Counts starts, so a chat made for one conversation never lands on a later one.
+    @ObservationIgnored private var starts = 0
+    /// The chat that shows the guardian's words as they are heard, then sent.
+    @ObservationIgnored weak var words: VoiceConversationWords?
+    /// What Rome has heard of the guardian's turn, not sent yet.
+    @ObservationIgnored private var heard = ""
 
     init(noticeTimer: VoiceNoticeTimer = VoiceNoticeTimer(), center: NotificationCenter = .default,
          makeAudio: @escaping @MainActor () -> VoiceConversationAudio = VoiceConversationAudios.make,
@@ -41,13 +67,30 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
 
     /// Starts a voice conversation in `chat`. Does nothing while one runs, or
     /// without a signed-in instance.
-    func start(service: VoiceInputService, chat: String) {
+    func start(service: VoiceInputService, chat: String, words: VoiceConversationWords? = nil) {
         guard conversation == nil, let request = service.conversationSocketRequest() else { return }
-        start(request: request, chat: chat)
+        start(request: request, chat: chat, words: words)
     }
 
-    func start(request: URLRequest, chat: String, session: URLSession = .shared) {
+    /// Starts a voice conversation on a new topic chat's blank page, `draft`.
+    /// Once the microphone is allowed, `makeChat` makes the chat, and the
+    /// conversation talks in it from then on: a refused microphone makes
+    /// none. nil from `makeChat` ends the conversation without a notice.
+    func start(service: VoiceInputService, draft: String, makeChat: @escaping @MainActor () async -> (chat: String, words: VoiceConversationWords?)?) {
+        guard conversation == nil, let request = service.conversationSocketRequest() else { return }
+        start(request: request, chat: draft, makeChat: makeChat)
+    }
+
+    func start(request: URLRequest, chat: String, words: VoiceConversationWords? = nil,
+               makeChat: (@MainActor () async -> (chat: String, words: VoiceConversationWords?)?)? = nil,
+               session: URLSession = .shared) {
         guard conversation == nil else { return }
+        starts += 1
+        let start = starts
+        self.words = words
+        chatId = chat
+        makingChat = makeChat != nil
+        heard = ""
         notice = nil
         noticeTimer.cancel()
         state = .listening
@@ -61,14 +104,31 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         remote.current = self
         let audio = makeAudio()
         self.audio = audio
+        // The made chat is where the conversation's controls and words go.
+        var make: (@MainActor () async -> String?)?
+        if let makeChat {
+            make = { @MainActor [weak self] in
+                guard let made = await makeChat() else { return nil }
+                // Only while this conversation runs: ended meanwhile, another may have started.
+                if let self, self.active, self.starts == start {
+                    self.chatId = made.chat
+                    self.words = made.words
+                    self.makingChat = false
+                }
+                return made.chat
+            }
+        }
         let conversation = VoiceConversation(
             request: request,
             chatId: chat,
+            makeChat: make,
             audio: audio,
             session: session,
             handlers: .init(
-                onState: { [weak self] state in self?.state = state },
-                onEnded: { [weak self] reason in self?.ended(reason) }
+                onState: { [weak self] state in self?.changed(state) },
+                onEnded: { [weak self] reason in self?.ended(reason) },
+                onHeard: { [weak self] words in self?.heardSoFar(words) },
+                onTurn: { [weak self] text, inputId in self?.words?.voiceTurnSent(text, inputId: inputId) }
             )
         )
         self.conversation = conversation
@@ -78,14 +138,6 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
 
     /// The guardian's End.
     func end() { conversation?.end() }
-
-    /// The field now writes in the chat itself, or, `here` false, in a thread
-    /// or a reply to one message. A conversation's turns go to the chat itself,
-    /// where the thread would not show them, so it ends, as the guardian's End
-    /// does, with no line.
-    func fieldMoved(here: Bool) {
-        if !here { end() }
-    }
 
     func toggleMute() {
         setMuted(!muted)
@@ -107,11 +159,25 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         return muted ? 0 : audio.microphoneLevel
     }
 
-    /// The field is going away with the chat: the conversation ends, as on
-    /// the dashboard, and a notice that goes by itself goes too.
-    func leave() {
-        conversation?.end()
-        if let notice, notice.endsWithoutFault { dismissNotice() }
+    /// `chat`'s field is back on screen, perhaps with a new store: the words
+    /// heard show in it again. Another chat's field changes nothing.
+    func attach(words: VoiceConversationWords?, in chat: String?) {
+        guard active, let chat, chat == chatId else { return }
+        self.words = words
+        showHeard()
+    }
+
+    /// `chat`'s field left the screen. The conversation goes on; a notice
+    /// there that goes by itself goes now.
+    func left(_ chat: String?) {
+        guard !active, let chat, chat == chatId, let notice, notice.endsWithoutFault else { return }
+        dismissNotice()
+    }
+
+    /// The guardian's own edit in `chat`'s field, or a send: its notice goes.
+    func edited(in chat: String?) {
+        guard let chat, chat == chatId else { return }
+        edited()
     }
 
     /// The guardian's own edit in the field, or a send: the notice goes.
@@ -120,10 +186,32 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         dismissNotice()
     }
 
+    func changed(_ state: VoiceConversationState) {
+        self.state = state
+        showHeard()
+    }
+
+    func heardSoFar(_ words: String) {
+        heard = words
+        showHeard()
+    }
+
+    /// The words heard, in the chat. None while Rome speaks: what is heard
+    /// then may be Rome's own voice, so they wait until it stops.
+    private func showHeard() {
+        words?.voiceHeard(state == .speaking ? "" : heard)
+    }
+
     private func ended(_ reason: VoiceConversationStopReason?) {
+        heard = ""
+        words?.voiceHeard("")
+        // A refused turn stored nothing: the chat drops what showed it as sent.
+        if reason == .chatRefused { words?.voiceTurnsRefused() }
+        words = nil
         conversation = nil
         audio = nil
         active = false
+        makingChat = false
         muted = false
         state = .listening
         UIApplication.shared.isIdleTimerDisabled = false

@@ -7,7 +7,8 @@ import { currentSessionActor, type SessionActor } from "../access/session-actor.
 import type { DrizzleDb } from "../db/index.js";
 import type { Transcriber, TranscriptionListener } from "../voice-input/transcriber.js";
 import type { SpeakerListener } from "../voice-output/speaker.js";
-import type { SpeakerSource } from "../voice-output/speaker-source.js";
+import type { SpeakerSource, SpeakingChoice } from "../voice-output/speaker-source.js";
+import { createSpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { ReplyTurn } from "./conversation.js";
 import {
   attachVoiceConversationServer,
@@ -80,7 +81,7 @@ function standInTranscriber() {
 /** A speaker that speaks each sentence as 100 ms of silence at once. */
 function standInSpeaker(outcome: "ok" | "not-configured" = "ok") {
   const said: string[] = [];
-  const choices: unknown[] = [];
+  const choices: (SpeakingChoice | undefined)[] = [];
   let closed = false;
   const source: SpeakerSource = {
     async open(listener: SpeakerListener, choice) {
@@ -106,7 +107,13 @@ function standInSpeaker(outcome: "ok" | "not-configured" = "ok") {
       };
     },
   };
-  return { source, said, choices, closed: () => closed };
+  // What each session would speak in now, as its provider asks before a sentence.
+  const speaksIn = () =>
+    choices.map((choice) => ({
+      voice: typeof choice?.voice === "function" ? choice.voice() : choice?.voice,
+      speed: typeof choice?.speed === "function" ? choice.speed() : choice?.speed,
+    }));
+  return { source, said, choices, speaksIn, closed: () => closed };
 }
 
 const replyOf = (text: string): ReplyTurn => ({
@@ -153,6 +160,7 @@ describe("voice conversation socket", () => {
     const inputIds: string[] = [];
     const guardian: SessionActor = { kind: "guardian", userId: "seat", via: "cookie" };
     const usage: { status: string; seconds: number }[] = [];
+    const speakingChanges = createSpeakingChanges();
     const { client, messages, audio, closed } = await connect(
       {
         listening: {
@@ -163,6 +171,7 @@ describe("voice conversation socket", () => {
         },
         speaker: mouth.source,
         speaking: async () => ({ voice: "Reid", speed: 1.2 }),
+        speakingChanges,
         canTalkIn: async () => true,
         send: async (chatId, text, inputId) => {
           inputIds.push(inputId);
@@ -192,7 +201,10 @@ describe("voice conversation socket", () => {
     expect(sent).toEqual([{ chatId: "chat-1", text: "合并了吗？", actor: guardian }]);
     expect(mouth.said).toEqual(["好的，已经合并了。"]);
     // It speaks in the voice and at the speed picked in Settings.
-    expect(mouth.choices).toEqual([{ voice: "Reid", speed: 1.2 }]);
+    expect(mouth.speaksIn()).toEqual([{ voice: "Reid", speed: 1.2 }]);
+    // A voice or speed picked during the call, such as by voice, applies from the next sentence.
+    speakingChanges.publish({ voice: "Grace", speed: 0.9 });
+    expect(mouth.speaksIn()).toEqual([{ voice: "Grace", speed: 0.9 }]);
     expect(audio).toEqual([4800]);
     // The turn names the message it was sent as.
     expect(messages).toContainEqual({ type: "turn", text: "合并了吗？", inputId: inputIds[0] });
@@ -203,9 +215,44 @@ describe("voice conversation socket", () => {
     expect(messages.at(-1)).toEqual({ type: "ended" });
     expect(ear.aborted()).toBe(true);
     expect(mouth.closed()).toBe(true);
+    // An ended call stops following the picks.
+    speakingChanges.publish({ voice: "Adrian", speed: 1.3 });
+    expect(mouth.speaksIn()).toEqual([{ voice: "Grace", speed: 0.9 }]);
     expect(usage).toEqual([
       expect.objectContaining({ sessionId: "session-1", status: "ended", seconds: 0 }),
     ]);
+  });
+
+  it("says a farewell and ends as the guardian's own end once they say goodbye", async () => {
+    const ear = standInTranscriber();
+    const mouth = standInSpeaker();
+    const sent: string[] = [];
+    const { client, messages, audio, closed } = await connect({
+      listening: {
+        open: async () => ({
+          ok: true,
+          source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+        }),
+      },
+      speaker: mouth.source,
+      canTalkIn: async () => true,
+      send: async (_chatId, text) => {
+        sent.push(text);
+        return replyOf("好的。");
+      },
+      voiceTerms: async () => [],
+    });
+
+    client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
+    await until(() => messages.some((m) => m.type === "ready"), "ready");
+    ear.listener().onText("好的，拜拜。", "");
+    ear.listener().onEndpoint?.();
+    await closed;
+    expect(sent).toEqual([]);
+    expect(mouth.said).toEqual(["好，再见。"]);
+    expect(audio).toEqual([4800]);
+    expect(messages.at(-1)).toEqual({ type: "ended" });
+    expect(mouth.closed()).toBe(true);
   });
 
   it("ends at once, listening to nothing, when speaking is not set up", async () => {
@@ -225,6 +272,39 @@ describe("voice conversation socket", () => {
     await closed;
     expect(messages).toEqual([{ type: "error", reason: "unavailable" }]);
     expect(listened).toBe(0);
+  });
+
+  it("opens a judge of words said over the reply once the conversation starts, and closes it at the end", async () => {
+    const ear = standInTranscriber();
+    let opened = 0;
+    let closedJudges = 0;
+    const { client, messages, closed } = await connect({
+      listening: {
+        open: async () => ({
+          ok: true,
+          source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+        }),
+      },
+      speaker: standInSpeaker().source,
+      canTalkIn: async () => true,
+      send: async () => replyOf("好的。"),
+      judges: () => {
+        opened++;
+        return {
+          judge: async () => "backchannel",
+          close: () => {
+            closedJudges++;
+          },
+        };
+      },
+    });
+    client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
+    await until(() => messages.some((m) => m.type === "ready"), "ready");
+    expect(opened).toBe(1);
+    expect(closedJudges).toBe(0);
+    client.send(JSON.stringify({ type: "stop" }));
+    await closed;
+    expect(closedJudges).toBe(1);
   });
 
   it("refuses a chat that cannot take spoken turns before opening any session", async () => {

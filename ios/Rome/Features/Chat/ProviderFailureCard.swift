@@ -21,7 +21,8 @@ struct ProviderFailureCardView: View {
         // A turn that waits or needs the guardian stands out; a model change
         // does not. Never red: red is for what cannot recover.
         let accented = kind != .model
-        let actions = isVisitor ? [] : ProviderFailureAction.of(part, now: now)
+        // A member answers the card too, in any chat they open.
+        let actions = ProviderFailureAction.of(part, now: now, member: isVisitor)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: Self.symbol(kind))

@@ -58,7 +58,8 @@ struct InteractionRow: View {
                 submitting: store.resolvingApproval[part.approvalId],
                 error: store.approvalErrors[part.approvalId],
                 resolvedAt: RomeDate.parse(store.approvals[part.approvalId]?.resolvedAt ?? store.approvals[part.approvalId]?.updatedAt),
-                canResolve: !isVisitor
+                canResolve: !isVisitor,
+                chatId: store.sessionId
             ) { approve in
                 store.resolve(part.approvalId, approve: approve)
             }
@@ -86,10 +87,7 @@ struct InteractionRow: View {
             }, press: { name, context in
                 try await store.answerWidget(widgetId: part.widgetId, name: name, context: context)
             }, waiting: part.waits ? .init(answered: answered) : nil)
-            // An agent card, Rome's own card the agent composed, takes the
-            // chat's width as on the web; an app's card and a card the agent
-            // waits on keep a bubble's (docs/domains/chats.md#agent-card).
-            .bubbleWidth(full: part.appId == "core" && !part.waits)
+            .bubbleWidth()
         case .webOnly(_, let kind, let done):
             WebOnlyCard(kind: kind, done: done, sessionId: store.sessionId)
                 .bubbleWidth()
@@ -104,7 +102,12 @@ struct InteractionRow: View {
             ProviderFailureCardView(part: part, messageId: messageId, store: store)
                 .bubbleWidth()
         case .routineDraft(_, let part):
-            RoutineDraftCardView(part: part, status: store.routineStatus(part), canTurnOn: !isVisitor, sessionId: store.sessionId)
+            RoutineDraftCardView(
+                part: part, status: store.routineStatus(part), canTurnOn: !isVisitor,
+                turningOn: store.turningOn.contains(part.toolUseId), error: store.turnOnErrors[part.toolUseId]
+            ) {
+                Task { await store.turnOn(part) }
+            }
                 .task { if !isVisitor { await store.loadRoutines() } }
                 .bubbleWidth()
         default:

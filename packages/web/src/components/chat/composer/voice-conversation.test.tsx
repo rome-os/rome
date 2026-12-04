@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
-import type { ChatComposerHandle } from "../ChatComposer";
+import type { ChatComposerHandle, ChatComposerSnapshot } from "../ChatComposer";
 import { ConciergeComposer } from "./ConciergeComposer";
 
 // The conversation itself: the test plays Rome.
@@ -66,6 +66,9 @@ function renderComposer(
     onVoiceStart?: () => void;
     onVoiceHeard?: (text: string) => void;
     onVoiceTurn?: (text: string, inputId: string) => void;
+    isStreaming?: boolean;
+    onStop?: () => void;
+    onSend?: (snapshot: ChatComposerSnapshot) => void;
   } = { chatId: "concierge" },
 ) {
   rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
@@ -80,13 +83,20 @@ function renderComposer(
     <MemoryRouter>
       <QueryClientProvider client={client}>
         <ReplyDraftHarness>
-          <ConciergeComposer ref={ref} {...props} onSend={() => {}} />
+          <ConciergeComposer ref={ref} {...props} onSend={props.onSend ?? (() => {})} />
         </ReplyDraftHarness>
       </QueryClientProvider>
     </MemoryRouter>
   );
   const view = render(tree(chat));
   return { ...view, rerender: (props: typeof chat) => view.rerender(tree(props)) };
+}
+
+// A tap on Send's place right after another, on what replaced it, is the
+// second tap of a double tap and is dropped. A later tap is the guardian's.
+function later() {
+  const at = Date.now() + 1_000;
+  rs.spyOn(Date, "now").mockReturnValue(at);
 }
 
 describe("voice conversation in the Concierge's message field", () => {
@@ -148,7 +158,8 @@ describe("voice conversation in the Concierge's message field", () => {
     expect(icon("Unmute")).toContain("lucide-mic-off");
     expect(screen.getByRole("status").textContent).toBe("Muted");
 
-    fireEvent.click(screen.getByRole("button", { name: "End" }));
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
     expect(conversation.ended).toBe(1);
     expect(document.querySelector("[data-voice-conversation-capsule]")).toBeNull();
     expect(screen.getByRole("button", { name: "Voice conversation" })).toBeTruthy();
@@ -196,12 +207,14 @@ describe("voice conversation in the Concierge's message field", () => {
 
   it("puts the words a conversation ended before sending in the field", async () => {
     renderComposer(true);
-    const field = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    // The field still takes typing during the conversation.
+    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: "Also" } });
-    fireEvent.click(screen.getByRole("button", { name: "Voice conversation" }));
 
     conversation.unsent = "remind me at seven";
-    fireEvent.click(screen.getByRole("button", { name: "End" }));
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
     expect(field.value).toBe("Also remind me at seven");
     // Nothing is sent: the guardian decides.
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
@@ -209,9 +222,9 @@ describe("voice conversation in the Concierge's message field", () => {
 
   it("saves the words as the chat's draft when leaving the chat ends the conversation", async () => {
     const { unmount } = renderComposer(true);
-    const field = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: "Also" } });
-    fireEvent.click(screen.getByRole("button", { name: "Voice conversation" }));
 
     conversation.unsent = "remind me at seven";
     unmount();
@@ -220,6 +233,111 @@ describe("voice conversation in the Concierge's message field", () => {
     renderComposer(true);
     const reopened = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
     expect(reopened.value).toBe("Also remind me at seven");
+  });
+
+  it("holds the voice conversation in Send's place while the field is empty, and Send once it is not", async () => {
+    renderComposer(true);
+    expect(await screen.findByRole("button", { name: "Voice conversation" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Voice conversation" })).toBeTruthy();
+  });
+
+  it("sends typed words during a conversation, with End beside Mute until the field empties", async () => {
+    const sent: Array<[string, string | undefined]> = [];
+    renderComposer(true, undefined, {
+      chatId: "concierge",
+      onSend: (snapshot) => sent.push([snapshot.text, snapshot.priority]),
+    });
+    // Outside a conversation a message supersedes the running turn, as the chat sends by default.
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "before" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(sent).toEqual([["before", undefined]]);
+    sent.length = 0;
+    later();
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    // Files can be added as in any turn.
+    expect(
+      (screen.getByRole("button", { name: "Add files or change the model" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    const ends = () => screen.getAllByRole("button", { name: "End voice conversation" });
+    const last = () => {
+      const buttons = document.querySelectorAll("[data-chat-composer-box] button");
+      return buttons[buttons.length - 1]?.getAttribute("aria-label");
+    };
+    expect(last()).toBe("End voice conversation");
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "https://rome.test/pr/1" } });
+    // Send takes End's place; End, one only, waits beside Mute.
+    expect(last()).toBe("Send");
+    expect(ends()).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Mute" }).nextElementSibling).toBe(ends()[0]);
+
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // It joins the turn Rome is answering, or waits for it: the spoken reply is not cut off.
+    expect(sent).toEqual([["https://rome.test/pr/1", "next"]]);
+    // The conversation goes on, and End is back in Send's place.
+    expect(conversation.ended).toBe(0);
+    expect(document.querySelector("[data-voice-conversation-capsule]")).toBeTruthy();
+    expect(last()).toBe("End voice conversation");
+    // A second tap of the send's double tap does not end it.
+    fireEvent.click(ends()[0]);
+    expect(conversation.ended).toBe(0);
+  });
+
+  it("ends the conversation from beside Mute while typed words wait, keeping them", async () => {
+    renderComposer(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "draft" } });
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
+    expect(conversation.ended).toBe(1);
+    expect(field.value).toBe("draft");
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+  });
+
+  it("holds Stop there instead while a turn runs", async () => {
+    renderComposer(true, undefined, { chatId: "concierge", isStreaming: true, onStop: () => {} });
+    await screen.findByRole("button", { name: "Start voice input" });
+    expect(screen.getByRole("button", { name: "Stop generating" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  });
+
+  it("drops the second tap of a double tap on what took the first one's place", async () => {
+    renderComposer(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    // At once on the end that took its place: the same double tap.
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
+    expect(conversation.ended).toBe(0);
+    expect(document.querySelector("[data-voice-conversation-capsule]")).toBeTruthy();
+
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
+    expect(conversation.ended).toBe(1);
+  });
+
+  it("does not stop the turn a send just started on a double tap", async () => {
+    const onStop = rs.fn();
+    const { rerender } = renderComposer(true, undefined, { chatId: "concierge", onStop });
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // The send starts a turn, and Stop takes Send's place.
+    rerender({ chatId: "concierge", onStop, isStreaming: true });
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onStop).not.toHaveBeenCalled();
+
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 
   it("tells the chat a conversation starts, as the click starts it", async () => {

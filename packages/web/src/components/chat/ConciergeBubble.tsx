@@ -1,9 +1,18 @@
-import { memo, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Ellipsis } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConciergeMessageMeta } from "@/components/chat/ConciergeMessageMeta";
 import { IconButton } from "@/components/ui/icon-button";
 import type { ReplySource } from "@/components/chat/reply/reply-source";
+import { useQuoteScope } from "@/components/chat/reply/quote-scope";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 
@@ -83,6 +92,14 @@ export const ConciergeBubble = memo(function ConciergeBubble({
     () => (reply ? { ...reply, scope: () => boxRef.current } : null),
     [reply],
   );
+  const quoteScope = useQuoteScope(scopedReply);
+  const box = useCallback(
+    (node: HTMLDivElement | null) => {
+      boxRef.current = node;
+      quoteScope(node);
+    },
+    [quoteScope],
+  );
 
   const onTap = (event: MouseEvent<HTMLElement>) => {
     if (!touch) return;
@@ -113,7 +130,7 @@ export const ConciergeBubble = memo(function ConciergeBubble({
           touch && "[-webkit-tap-highlight-color:transparent]",
         )}
         onClick={onTap}
-        ref={boxRef}
+        ref={box}
       >
         {children}
         {touch ? (

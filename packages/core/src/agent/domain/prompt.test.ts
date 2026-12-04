@@ -137,6 +137,15 @@ describe("buildThreadContextBlock", () => {
     expect(buildThreadContextBlock(tc, project, null)).not.toContain("your account here");
   });
 
+  it("names the chat's platform once, first, when it is known", () => {
+    const tc: ThreadContext = { channel: "slack_app", threadId: "C1", threadType: "group" };
+    expect(buildThreadContextBlock(tc, project, null, "slack")?.split("\n").slice(0, 2)).toEqual([
+      "<thread_context>",
+      "platform: slack",
+    ]);
+    expect(buildThreadContextBlock(tc, project)).not.toContain("platform:");
+  });
+
   it("returns null when there is no thread context", () => {
     expect(buildThreadContextBlock(undefined, project)).toBeNull();
     expect(buildThreadContextBlock(null, project)).toBeNull();
@@ -246,6 +255,7 @@ describe("buildDeviceFolderBlock", () => {
         "<device_folder>",
         'Work in folder "/Users/ray/code/foo" on Rome node device "macbook" (id b1c4d8e4, macos). Your local working directory is NOT this folder.',
         "Run programs there with `rome-node device run b1c4d8e4 exec` and cwd set to that folder.",
+        "To show a file from there in chat, copy it under your projects folder with `rome-node cp b1c4d8e4:<path> <local path>`, then call `core:show_file` on the copy.",
         "</device_folder>",
       ].join("\n"),
     );

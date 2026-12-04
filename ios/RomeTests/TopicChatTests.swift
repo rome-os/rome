@@ -59,6 +59,34 @@ import Testing
         #expect(TopicChatsStore.title(store.chat("topic-1")) == "Kyoto trip")
     }
 
+    /// A refetch that brings the same list writes nothing the drawer's rows
+    /// read. The drawer refetches each time it opens, and a write redraws
+    /// every row, which can cut short a press or a swipe on one: the press
+    /// then lands as a tap, and the chat opens instead of its menu.
+    @Test func anUnchangedRefetchRedrawsNoRow() async {
+        let backend = FakeBackend()
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Kyoto", main: false, unread: 0)]
+        backend.sessionRows = [ChatSession(id: "topic-1", name: "Kyoto", activityAt: "2026-12-01T10:00:00.000Z", pinnedAt: "2026-12-01T11:00:00.000Z")]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await until { store.isPinned("topic-1") }
+        final class Flag: @unchecked Sendable { var on = false }
+        let written = Flag()
+        withObservationTracking {
+            _ = store.isPinned("topic-1")
+            _ = store.chats
+            _ = store.loaded
+        } onChange: { written.on = true }
+        store.refresh()
+        await settle()
+        #expect(!written.on)
+        // A real change is still drawn.
+        backend.sessionRows = [ChatSession(id: "topic-1", name: "Kyoto", activityAt: "2026-12-01T10:00:00.000Z", pinnedAt: nil)]
+        store.refresh()
+        await until { !store.isPinned("topic-1") }
+        #expect(written.on)
+    }
+
     /// The drawer's fold lasts across launches, per instance, and goes with the account.
     @Test func theFoldIsKeptPerInstance() {
         let defaults = UserDefaults(suiteName: "topics-fold-\(UUID())")!

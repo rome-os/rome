@@ -2,10 +2,12 @@
 // docs/architecture/channels.md.
 
 import { z } from "zod";
+import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
+  Actor,
   AuthScheme,
   ConnectionDescriptor,
   Credential,
@@ -14,7 +16,7 @@ import type {
   SecretRecord,
   Talker,
 } from "../../types.js";
-import { DiscordAppAdapter } from "./adapter.js";
+import { DiscordAppAdapter, type DiscordAppAccountLink } from "./adapter.js";
 import { type DiscordAppCloud, DiscordAppRefused, isDiscordAppCredentialError } from "./worker.js";
 
 const log = createLogger("discord-app");
@@ -75,6 +77,9 @@ export interface DiscordAppDescriptorDeps {
   depositUrl: () => Promise<string | null>;
   /** The name of the person a Discord account belongs to, for the card. */
   nameOf: (userId: string) => Promise<string | undefined>;
+  /** Takes a Discord account a person connected in Settings → Team, and
+   *  answers what to tell the account. */
+  accountLinked?: (link: DiscordAppAccountLink) => Promise<string | null>;
 }
 
 /** Connect, with no form: the Worker starts depositing into this instance's
@@ -168,6 +173,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               botUsername,
               depositKey,
               cloud: deps.cloud,
+              ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
             });
           }
 
@@ -231,6 +237,34 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             async send(chatId, message) {
               try {
                 return await adapter.send(chatId, message);
+              } catch (error) {
+                if (isDiscordAppCredentialError(error)) {
+                  throw new CredentialRejected({ grant: "bot", cause: error });
+                }
+                throw error;
+              }
+            },
+          };
+        },
+      },
+      // The `discord` CLI's REST calls (api/routes/discord-cli.ts), passed to
+      // the Worker's proxy as they are.
+      actor: {
+        build(): Actor {
+          return {
+            operations: () => [
+              {
+                name: "discord.api.request",
+                description: "Execute a Discord REST API request as Rome's Discord bot.",
+                inputSchema: { type: "object" },
+              },
+            ],
+            async invoke(call) {
+              if (call.operation !== "discord.api.request") {
+                throw new Error(`Unknown Discord operation "${call.operation}"`);
+              }
+              try {
+                return await deps.cloud.api(call.input as ConnectionApiRequest);
               } catch (error) {
                 if (isDiscordAppCredentialError(error)) {
                   throw new CredentialRejected({ grant: "bot", cause: error });

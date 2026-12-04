@@ -155,6 +155,38 @@ describe("the Discord gateway Worker and Rome Cloud, as the instance calls them"
     ).rejects.toBeInstanceOf(DiscordAppRefused);
   });
 
+  it("asks Rome Cloud for a person's account link, naming them twice", async () => {
+    const { cloud, calls } = answering(200, { url: "https://discord.com/oauth2/authorize?y=1" });
+    expect(await cloud.accountLinkUrl({ personId: "person-1", byAccountId: "acct-member" })).toBe(
+      "https://discord.com/oauth2/authorize?y=1",
+    );
+    expect(calls[0]).toMatchObject({
+      url: "https://cloud.test/api/instance/discord/link-url",
+      method: "POST",
+      body: { personId: "person-1", byAccountId: "acct-member" },
+    });
+    await expect(
+      answering(200, { url: "https://evil.test/" }).cloud.accountLinkUrl({ personId: "p" }),
+    ).rejects.toThrow();
+  });
+
+  it("stops one account's direct messages and opens a direct message, by Discord ids only", async () => {
+    const stop = answering(200, { removed: true });
+    expect(await stop.cloud.removeUser("123")).toEqual({ removed: true });
+    expect(stop.calls[0]).toMatchObject({
+      url: "https://discord.romeos.io/v1/bindings/users/123",
+      method: "DELETE",
+    });
+    const open = answering(200, { id: "456", type: 1 });
+    expect(await open.cloud.openDirect("123")).toBe("456");
+    expect(open.calls[0]).toMatchObject({
+      url: "https://discord.romeos.io/v1/discord/users/@me/channels",
+      method: "POST",
+      body: { recipient_id: "123" },
+    });
+    await expect(stop.cloud.removeUser("../x")).rejects.toThrow();
+  });
+
   it("reads this instance's servers through the proxy, with icons only from icon hashes", async () => {
     const { cloud, calls } = answering(200, [
       { id: "500000000000000005", name: "Lab", icon: "a".repeat(32) },
@@ -173,6 +205,92 @@ describe("the Discord gateway Worker and Rome Cloud, as the instance calls them"
     ]);
     expect(calls[0]?.method).toBe("GET");
     expect(new URL(calls[0]?.url ?? "").pathname).toBe("/v1/discord/users/@me/guilds");
+  });
+
+  it("passes the discord CLI's REST calls to the proxy as they are, and Discord's answer back", async () => {
+    const calls: Array<{ url: string; method: string; headers: Headers; body: unknown }> = [];
+    const fetchImpl = (async (url: URL, init: RequestInit) => {
+      calls.push({
+        url: url.toString(),
+        method: String(init.method),
+        headers: new Headers(init.headers),
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      return Response.json([{ id: "9", content: "hello" }], {
+        status: 200,
+        headers: { "x-ratelimit-remaining": "4", "set-cookie": "a=b" },
+      });
+    }) as unknown as typeof fetch;
+    const cloud = romeCloudDiscordApp(fetchImpl);
+    const read = await cloud.api({
+      method: "GET",
+      path: "/channels/444444444444444444/messages",
+      query: [
+        ["limit", "50"],
+        ["before", "333333333333333333"],
+      ],
+      headers: { "x-audit-log-reason": "why", authorization: "Bot stolen" },
+      body: null,
+      timeoutMs: 5000,
+    });
+    expect(read).toEqual({
+      response: {
+        status: 200,
+        headers: { "content-type": "application/json", "x-ratelimit-remaining": "4" },
+        body: [{ id: "9", content: "hello" }],
+      },
+    });
+    await cloud.api({
+      method: "POST",
+      path: "/channels/444444444444444444/messages",
+      query: [],
+      headers: {},
+      body: { content: "hi" },
+      timeoutMs: 5000,
+    });
+    expect(calls.map(({ url, method, body }) => ({ url, method, body }))).toEqual([
+      {
+        url: "https://discord.romeos.io/v1/discord/channels/444444444444444444/messages?limit=50&before=333333333333333333",
+        method: "GET",
+        body: undefined,
+      },
+      {
+        url: "https://discord.romeos.io/v1/discord/channels/444444444444444444/messages",
+        method: "POST",
+        body: { content: "hi" },
+      },
+    ]);
+    expect(calls[0]?.headers.get("authorization")).toBe("Bearer instance-jwt");
+    expect(calls[0]?.headers.get("x-audit-log-reason")).toBe("why");
+    expect(calls[0]?.headers.get("content-type")).toBeNull();
+    expect(calls[1]?.headers.get("content-type")).toBe("application/json");
+  });
+
+  it("hands back Discord's and the proxy's refusals, and throws only for a refused Rome", async () => {
+    const request = {
+      method: "GET" as const,
+      path: "/channels/4/messages",
+      query: [],
+      headers: {},
+      body: null,
+      timeoutMs: 5000,
+    };
+    expect(await answering(403, { error: "not_bound" }).cloud.api(request)).toMatchObject({
+      response: { status: 403, body: { error: "not_bound" } },
+    });
+    expect(
+      await answering(401, { message: "401: Unauthorized", code: 0 }).cloud.api(request),
+    ).toMatchObject({ response: { status: 401 } });
+    const refused = await answering(401, { error: "invalid_token" })
+      .cloud.api(request)
+      .catch((error: unknown) => error);
+    expect(isDiscordAppCredentialError(refused)).toBe(true);
+    const down = romeCloudDiscordApp((async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch);
+    expect(await down.api(request)).toEqual({
+      error: { type: "network", message: "Rome could not reach Discord's service." },
+    });
   });
 
   it("reads the bindings, keeping only well-formed rows", async () => {

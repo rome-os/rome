@@ -30,8 +30,10 @@ import type { TranscriptionUsageSink } from "../usage/recorder.js";
 import type { TranscriptionStream } from "../voice-input/transcriber.js";
 import type { ListeningSource, VoiceInputSource } from "../voice-input/voice-input-source.js";
 import { readVoiceTerms } from "../voice-input/voice-terms.js";
-import type { SpeakerSource, SpeakingChoice } from "../voice-output/speaker-source.js";
+import type { SpeakerSource } from "../voice-output/speaker-source.js";
+import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import { createConversation, type ReplyTurn } from "./conversation.js";
+import type { OverSpeechJudge } from "./over-speech.js";
 
 const log = createLogger("voice-conversation");
 
@@ -48,12 +50,19 @@ export interface VoiceConversationDeps {
   listening: Pick<VoiceInputSource, "open">;
   speaker: SpeakerSource;
   /** The voice and speed picked in Settings, read as each conversation starts. */
-  speaking?: () => Promise<SpeakingChoice | undefined>;
+  speaking?: () => Promise<{ voice?: string; speed?: number } | undefined>;
+  /** A voice or speed picked while a conversation runs, which it speaks in from its next sentence. */
+  speakingChanges?: Pick<SpeakingChanges, "subscribe">;
   /** Whether `chatId` can take spoken turns from the ambient session actor, asked before any session opens. */
   canTalkIn(chatId: string): Promise<boolean>;
   /** Sends the speaker's turn into `chatId` as the message `inputId`, and resolves with the turn that answers it. `signal` aborts once the conversation stops waiting. */
   send(chatId: string, text: string, inputId: string, signal: AbortSignal): Promise<ReplyTurn>;
   usage?: TranscriptionUsageSink | null;
+  /**
+   * Opens a judge for one conversation, of what words said over Rome's reply
+   * mean. Without one, a few words stop the reply.
+   */
+  judges?: () => OverSpeechJudge;
   voiceTerms?: () => Promise<string[]>;
   maxConversationMs?: number;
   /**
@@ -136,6 +145,14 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
   // Each spoken turn's hold on the chat, until its reply is read.
   const following = new Set<() => void>();
   let chatId: string | null = null;
+  // Opened once the conversation starts, for a chat that takes spoken turns.
+  let judge: OverSpeechJudge | null = null;
+  // How it speaks: as picked when it starts, then as picked while it runs.
+  let speaking: { voice?: string; speed?: number } = {};
+  const unfollowSpeaking =
+    deps.speakingChanges?.subscribe((picked) => {
+      speaking = picked;
+    }) ?? (() => {});
 
   const reply = (message: VoiceConversationServerMessage) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
@@ -182,6 +199,16 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       if (!closed && ws.readyState === WebSocket.OPEN) ws.send(pcm, { binary: true });
     },
     fail: (reason) => close({ type: "error", reason }),
+    // The guardian said goodbye: as their own end, the client shows no fault.
+    end: () => close({ type: "ended" }),
+    ...(deps.judges
+      ? {
+          judge: (heard: string, saying: readonly string[], finished: boolean) =>
+            judge
+              ? judge.judge(heard, saying, finished)
+              : Promise.reject(new Error("No judge yet")),
+        }
+      : {}),
   });
 
   // Every listening session is a Rome Cloud session, so each one reports.
@@ -200,10 +227,12 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
   };
 
   const settle = (outcome: string) => {
+    unfollowSpeaking();
     for (const release of [...following]) release();
     if (alive) clearInterval(alive);
     if (limit) clearTimeout(limit);
     conversation.close();
+    judge?.close();
     stream?.abort();
     log.info("voice conversation ended", { outcome, bytes });
     reportUsage(outcome);
@@ -241,10 +270,11 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       : await deps.canTalkIn(to);
     if (!canTalk) return fail("chat-refused");
     if (closed) return;
-    const spoken = await deps.speaker.open(
-      conversation.speakerListener,
-      await (deps.speaking ?? (async () => undefined))(),
-    );
+    speaking = (await (deps.speaking ?? (async () => undefined))()) ?? {};
+    const spoken = await deps.speaker.open(conversation.speakerListener, {
+      voice: () => speaking.voice,
+      speed: () => speaking.speed,
+    });
     if (closed) {
       if (spoken.ok) spoken.session.close();
       return;
@@ -254,6 +284,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       return fail(spoken.reason === "not-configured" ? "unavailable" : "speaking-failed");
     }
     conversation.attach(spoken.session);
+    judge = deps.judges?.() ?? null;
     const [opened, terms] = await Promise.all([
       deps.listening.open(),
       Promise.resolve()

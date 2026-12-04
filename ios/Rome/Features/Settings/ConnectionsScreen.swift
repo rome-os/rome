@@ -297,7 +297,7 @@ struct DataFlowSection: View {
             // What the Rome does with it, in the same card under the flow.
             Group {
                 if capability.syncSource != nil {
-                    Text("Sent to your Rome and your AI model, whose terms apply · Never sold or used for ads · Delete anytime · [Privacy Policy](https://romeos.cc/privacy)")
+                    Text("Sent to your Rome and the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply · Never sold or used for ads · Delete anytime · [Privacy Policy](https://romeos.cc/privacy)")
                 } else {
                     Text("Read only when you ask · [Privacy Policy](https://romeos.cc/privacy)")
                 }

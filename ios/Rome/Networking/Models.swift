@@ -152,6 +152,41 @@ struct ReplyTarget: Codable, Hashable, Sendable {
     var body: [String: JSONValue] { ["replyToMessageId": .string(messageId)] }
 }
 
+/// A comment the guardian is writing on text they selected in the chat
+/// (docs/domains/chats.md#comment), waiting in the composer for the next send.
+struct CommentDraft: Codable, Hashable, Identifiable, Sendable {
+    /// One message's selected text.
+    struct Quote: Codable, Hashable, Sendable {
+        let messageId: String
+        let text: String
+        /// `guardian`, `agent` or `automated`, for how the quote reads.
+        var author: String? = nil
+        /// An automated sender's name.
+        var name: String? = nil
+    }
+
+    var id = UUID()
+    var quotes: [Quote]
+    var note: String
+
+    /// Most comments one message carries, and most quotes one comment carries.
+    static let maxComments = 10
+    static let maxQuotes = 10
+
+    /// As `POST /chat/sessions/:id/turns` takes it (`CommentRequest`).
+    var request: JSONValue {
+        .object([
+            "note": .string(note),
+            "quotes": .array(quotes.map { .object(["messageId": .string($0.messageId), "quote": .string($0.text)]) }),
+        ])
+    }
+
+    /// As the sent message will show it, before the server has stored it.
+    var part: MessagePart.CommentPart {
+        MessagePart.CommentPart(quotes: quotes.map { MessagePart.ReplyQuote(messageId: $0.messageId, author: $0.author, name: $0.name, text: $0.text) }, note: note)
+    }
+}
+
 struct TraceSummary: Codable, Hashable, Sendable {
     var totalSteps: Int?
     var turnStatus: String?
@@ -984,6 +1019,19 @@ struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
     var date: Date? { createdAt.flatMap(RomeDate.parse) }
 }
 
+// MARK: - Team
+
+/// `GET /dashboard-access`: the people of this Rome's team (its members), by
+/// email, and which of them have signed in. Pending invite links ride along
+/// in the answer; the app does not read them.
+struct TeamMembers: Codable, Equatable, Sendable {
+    /// The members' emails.
+    var cloudEmailAccess: [String]
+    /// The members' emails that have signed in at least once; nil from an
+    /// instance before invite links (#2970).
+    var joined: [String]? = nil
+}
+
 // MARK: - Personal data
 
 /// The answer of `POST /personal-data/ingest`.
@@ -1045,4 +1093,119 @@ struct PersonalDataCatalog: Codable, Equatable, Sendable {
 /// The answer of `DELETE /personal-data/sources/:source/origins/:origin`.
 struct PersonalDataDeleteReply: Codable, Equatable, Sendable {
     var deletedPoints: Int?
+}
+
+/// A topic chat's working folder (`WorkingFolder` in the API types): a
+/// project in the instance's projects folder, or a folder on a computer.
+/// The Concierge starts the chat's tasks in one of them.
+struct WorkingFolder: Codable, Hashable, Identifiable, Sendable {
+    enum Kind: String, Codable, Sendable { case project, device }
+
+    var kind: Kind
+    /// A project's name in the projects folder, or a real path on the device.
+    var path: String
+    var deviceId: String? = nil
+    var deviceName: String? = nil
+    var platform: String? = nil
+
+    static func project(_ name: String) -> WorkingFolder { WorkingFolder(kind: .project, path: name) }
+
+    static func device(_ id: String, name: String, path: String) -> WorkingFolder {
+        WorkingFolder(kind: .device, path: path, deviceId: id, deviceName: name)
+    }
+
+    var id: String { kind == .project ? "p:\(path)" : "d:\(deviceId ?? ""):\(path)" }
+
+    /// The folder's own name: the path's last part.
+    var name: String {
+        let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        return parts.last.map(String.init) ?? path
+    }
+
+    /// As a client sends it (`WorkingFolderInput`): a project path, or a
+    /// device and a path.
+    var input: JSONValue {
+        switch kind {
+        case .project: .object(["kind": .string("project"), "path": .string(path)])
+        case .device: .object(["kind": .string("device"), "deviceId": .string(deviceId ?? ""), "path": .string(path)])
+        }
+    }
+
+    /// The same folder, whatever the server named its device.
+    func same(_ other: WorkingFolder) -> Bool { id == other.id }
+}
+
+/// `GET` and `PATCH /concierge/chats/:chatId/settings`: a topic chat's
+/// name and working folders.
+struct TopicChatSettings: Codable, Equatable, Sendable {
+    var name: String
+    var workingFolders: [WorkingFolder]
+}
+
+/// `GET /chat/locations`: the places a working folder can be picked from.
+/// `devices` is nil when Rome could not read the device list in time; it
+/// already leaves out devices with no folders, such as phones.
+struct ChatLocations: Decodable, Equatable, Sendable {
+    struct Project: Decodable, Equatable, Hashable, Sendable {
+        var name: String
+        var displayName: String?
+        var label: String { displayName ?? name }
+    }
+
+    struct Catalog: Decodable, Equatable, Sendable {
+        var projects: [Project]
+    }
+
+    struct Device: Decodable, Equatable, Hashable, Identifiable, Sendable {
+        var id: String
+        var name: String
+        var platform: String?
+    }
+
+    var projects: Catalog
+    var devices: [Device]?
+
+    /// The project every chat runs in when none is picked: no folder to add.
+    static let defaultProject = "default"
+
+    /// The projects a folder can be picked from, the default one left out.
+    var pickableProjects: [Project] { projects.projects.filter { $0.name != Self.defaultProject } }
+
+    /// Whether there is anything to pick at all.
+    var hasPlaces: Bool { !pickableProjects.isEmpty || !(devices ?? []).isEmpty }
+}
+
+/// `GET /devices/:deviceId/files`: one folder on a computer.
+struct DeviceFolderListing: Decodable, Equatable, Sendable {
+    struct Entry: Decodable, Equatable, Sendable {
+        var name: String
+        var type: String
+        /// Set when the request asked for hidden entries. An older instance
+        /// sends none and keeps them, so a dot name counts as hidden then.
+        var hidden: Bool?
+
+        var isHidden: Bool { hidden ?? name.hasPrefix(".") }
+    }
+
+    /// Real path, symlinks resolved.
+    var path: String
+    /// Nil at the filesystem root.
+    var parent: String?
+    var entries: [Entry]
+    var truncated: Bool?
+
+    /// The folders in it, in name order.
+    var folders: [String] {
+        entries.filter { $0.type == "dir" }.map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// The folders a search shows, in name order: with no search, the ones
+    /// not hidden; with one, every folder whose name matches, hidden or not.
+    func folders(matching query: String) -> [String] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return entries
+            .filter { $0.type == "dir" && (query.isEmpty ? !$0.isHidden : $0.name.localizedCaseInsensitiveContains(query)) }
+            .map(\.name)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
 }

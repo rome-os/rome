@@ -39,11 +39,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     why: "only the guardian resets the vault, and a shell never types its PIN",
   },
   "packages/core/src/api/routes/account-codes.ts": {
-    lines: [
-      'if (actor.kind === "guardian") {',
-      'return (await access.members()).find((m) => m.role === "guardian")?.personId ?? null;',
-      'if (actor.kind === "guardian" && actor.via !== "cookie") {',
-    ],
+    lines: ['if (actor.kind === "guardian" && actor.via !== "cookie") {'],
     why: "links an account to the guardian's person",
   },
   "packages/core/src/personal-data/routes.ts": {
@@ -105,11 +101,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'if (actor.kind === "guardian" && guardian) {',
       '} else if (actor.kind === "visitor") {',
       'actor?.kind === "guardian" &&',
+      'const role = sender.kind === "guardian" ? "guardian" : "member";',
     ],
-    why: "labels who said it",
-  },
-  "packages/core/src/api/routes/webchat-reply.ts": {
-    lines: [': (name ?? (author === "guardian" ? "Guardian" : "Rome")),'],
     why: "labels who said it",
   },
   "packages/core/src/app-host/api.ts": {

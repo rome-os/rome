@@ -1,7 +1,33 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const INPUT = "[data-chat-composer-box] textarea";
-const KEY = "rome:new-chat-draft";
+
+/** The New chat page's draft as IndexedDB holds it, in the shape the old record had. */
+function storedDraft(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<Record<string, unknown> | null>((resolve) => {
+        const req = indexedDB.open("rome-chat-drafts");
+        req.onsuccess = () => {
+          const get = req.result.transaction("drafts").objectStore("drafts").get("new-chat");
+          get.onsuccess = () => {
+            const row = get.result;
+            req.result.close();
+            resolve(
+              row
+                ? {
+                    text: row.text,
+                    skill: row.skill,
+                    projectPath: row.context?.projectPath,
+                    agentMention: row.context?.agentMention,
+                  }
+                : null,
+            );
+          };
+        };
+      }),
+  );
+}
 
 declare global {
   interface Window {
@@ -68,13 +94,15 @@ test("navigation and reload restore text/context, but do not replay consumed pre
   await expect(page.locator(INPUT)).toHaveValue("explicit prefill");
   const text = "  中文🙂 unsent\nsecond line  ";
   await page.locator(INPUT).fill(text);
-  const draft = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)!), KEY);
-  expect(draft).toMatchObject({
-    text,
-    projectPath: "research",
-    agentMention: { agentName: "agent" },
-    skill: { name: "draft_skill" },
-  });
+  await expect
+    .poll(() => storedDraft(page))
+    .toMatchObject({
+      text,
+      projectPath: "research",
+      agentMention: { agentName: "agent" },
+      skill: { name: "draft_skill" },
+    });
+  const draft = await storedDraft(page);
   await navigate(page, "/apps");
   await expect(page.locator(INPUT)).toHaveCount(0);
   await navigate(page, "/chat");
@@ -82,9 +110,7 @@ test("navigation and reload restore text/context, but do not replay consumed pre
   await page.reload();
   await expect(page.locator(INPUT)).toHaveValue(text);
   await expect(page.getByRole("button", { name: /^(Remove skill|移除技能)$/ })).toBeVisible();
-  expect(await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)!), KEY)).toEqual(
-    draft,
-  );
+  expect(await storedDraft(page)).toEqual(draft);
   await page.screenshot({ path: test.info().outputPath("restored.png") });
 });
 
@@ -107,7 +133,7 @@ test("failed create restores text/context and never posts to a real backend", as
   ).toEqual(["POST /api/chat/sessions"]);
   await page.reload();
   await expect(page.locator(INPUT)).toHaveValue("retry this");
-  expect(await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)!), KEY)).toMatchObject(
-    { text: "retry this", projectPath: "research", skill: { name: "draft_skill" } },
-  );
+  await expect
+    .poll(() => storedDraft(page))
+    .toMatchObject({ text: "retry this", projectPath: "research", skill: { name: "draft_skill" } });
 });

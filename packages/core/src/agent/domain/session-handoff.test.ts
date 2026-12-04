@@ -107,7 +107,9 @@ describe("handoffSections", () => {
     }).join("\n");
     expect(text).toContain("<handoff>\n- Agreed: Friday.\n</handoff>");
     expect(text).toContain("<open_tasks>\n- t-1 · Book dinner · active\n</open_tasks>");
-    expect(text).toContain("[2026-11-12T08:00:00.000Z] Guardian: Friday at 7");
+    expect(text).toContain(
+      '<message at="2026-11-12T08:00:00.000Z" who="Guardian">Friday at 7</message>',
+    );
   });
 
   it("leaves out the sections it has nothing for", () => {

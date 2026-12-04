@@ -7,6 +7,7 @@ import App from "./App";
 import { GuardianTimestampProvider } from "./components/guardian-timestamp-provider";
 import { ThemeProvider } from "./hooks/use-theme";
 import { initAnalytics } from "./lib/analytics";
+import { loadChatDrafts } from "./lib/chat-draft-storage";
 import { injectThemeCss } from "./lib/theme";
 import { queryClient } from "./lib/query-client";
 import { trackVisualViewport } from "./lib/visual-viewport";
@@ -33,6 +34,11 @@ trackVisualViewport();
  * behind a dynamic import (see rome-os/rome#383).
  */
 export function renderApp() {
+  // Drafts are read before the first render, so a chat opens with its draft.
+  void loadChatDrafts().then(mount, mount);
+}
+
+function mount() {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

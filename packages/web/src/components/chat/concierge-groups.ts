@@ -1,7 +1,7 @@
 import type { SystemInputSource } from "@rome/api-types/trace-segments";
 import type { ProviderOutagePart, QuotaSwitchPart } from "@rome/api-types/chat";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
-import { userMessageText } from "@/components/chat/chat-view";
+import { hasComments, userMessageText } from "@/components/chat/chat-view";
 import { replyTarget } from "@/components/chat/reply/reply-drawing";
 import type { ChatRow } from "@/components/chat/chat-view";
 import type { ChatMessage } from "@/lib/chat-types";
@@ -72,7 +72,9 @@ const UNREAD_DIVIDER: ConciergeItem = { kind: "unread", key: "unread-divider" };
 
 /** Whether the Concierge draws something for `message`. */
 export function isRenderable(message: ChatMessage): boolean {
-  if (message.role === "user") return userMessageText(message.content).length > 0;
+  if (message.role === "user") {
+    return userMessageText(message.content).length > 0 || hasComments(message.content);
+  }
   return parseMessageEntries(message).some((part) => part.type !== "text" || part.content.trim());
 }
 

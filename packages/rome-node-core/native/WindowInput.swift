@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 
 struct WindowInput {
-    enum Button: String {
+    enum Button: String, Sendable {
         case left, right, middle
 
         var button: CGMouseButton {
@@ -31,6 +31,26 @@ struct WindowInput {
         case scroll(CGPoint, Int32, Int32)
         case key(String)
         case text(String)
+    }
+
+    enum PointerFeedback: Equatable, Sendable {
+        case move(CGPoint)
+        case click(CGPoint, Button, Int)
+        case dragStart(CGPoint, Button)
+        case dragMove(CGPoint)
+        case dragEnd(CGPoint)
+        case dragCancel(CGPoint)
+        case scroll(CGPoint, Int32, Int32)
+        // Glide to the point so the cursor arrives at the deadline, given in system uptime.
+        case approach(CGPoint, TimeInterval)
+
+        var point: CGPoint {
+            switch self {
+            case .move(let point), .approach(let point, _), .click(let point, _, _), .dragStart(let point, _),
+                 .dragMove(let point), .dragEnd(let point), .dragCancel(let point), .scroll(let point, _, _):
+                return point
+            }
+        }
     }
 
     let operation: Operation
@@ -343,7 +363,9 @@ struct WindowInput {
     // send validates before dispatching a batch. release can run after send rejects the drag.
     func execute(window: WindowRow, locate: (CGPoint) throws -> CGPoint,
                  lookupKey: (String, CGEventFlags) -> (CGKeyCode, CGEventFlags)?,
-                 send: (CGPoint?, [CGEvent]) throws -> Void, release: (CGEvent) throws -> Void) throws {
+                 send: (CGPoint?, [CGEvent]) throws -> Void, release: (CGEvent) throws -> Void,
+                 approach: (CGPoint) throws -> Void = { _ in },
+                 onPointer: (PointerFeedback) -> Void = { _ in }) throws {
         guard let source = CGEventSource(stateID: .privateState) else { throw Failure("action_rejected") }
         var eventNumber = Int.random(in: 1...1_000_000_000)
         func mouse(_ type: CGEventType, at point: CGPoint, button: Button = .left, count: Int = 0) throws -> CGEvent {
@@ -380,19 +402,26 @@ struct WindowInput {
         switch operation {
         case .click(let local, let button, let count):
             let point = try locate(local)
+            try approach(point)
             for index in 1...count {
                 try send(point, [mouse(button.events.down, at: point, button: button, count: index),
                                  mouse(button.events.up, at: point, button: button, count: index)])
+                onPointer(.click(point, button, index))
                 eventNumber += 1
             }
         case .move(let local):
             let point = try locate(local)
+            try approach(point)
             try send(point, [mouse(.mouseMoved, at: point)])
+            onPointer(.move(point))
         case .drag(let from, let to, let button, let steps):
             let start = try locate(from), end = try locate(to)
+            try approach(start)
             try send(end, [])
             var up = try mouse(button.events.up, at: start, button: button, count: 1)
             try send(start, [mouse(button.events.down, at: start, button: button, count: 1)])
+            onPointer(.dragStart(start, button))
+            var lastPoint = start
             do {
                 for step in 1...steps {
                     let fraction = CGFloat(step) / CGFloat(steps)
@@ -402,16 +431,21 @@ struct WindowInput {
                     let nextUp = try mouse(button.events.up, at: point, button: button, count: 1)
                     try send(point, [mouse(button.events.drag, at: point, button: button, count: 1)])
                     up = nextUp
+                    lastPoint = point
+                    onPointer(.dragMove(point))
                 }
                 try send(end, [up])
             } catch {
                 try? release(up)
+                onPointer(.dragCancel(lastPoint))
                 throw error
             }
+            onPointer(.dragEnd(end))
         case .scroll(let local, let x, let y):
             let point = try locate(local)
             guard let wheel = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
                                       wheel1: -y, wheel2: -x, wheel3: 0) else { throw Failure("action_rejected") }
+            try approach(point)
             let event = try mouse(.mouseMoved, at: point)
             // The wheel initializer has no window number parameter. Keep the AppKit routing
             // information and copy the deltas from a Core Graphics wheel event.
@@ -423,6 +457,7 @@ struct WindowInput {
                 event.setIntegerValueField(field, value: wheel.getIntegerValueField(field))
             }
             try send(point, [event])
+            onPointer(.scroll(point, x, y))
         case .key(let name):
             if let code = Self.keys[name.lowercased()] {
                 try send(nil, key(code, flags: flags))

@@ -40,8 +40,11 @@ struct TaskChatScreen: View {
         .task(id: "\(chatId)|\(visibleChat == chatId)") { if visibleChat == chatId { await store.readChatSession() } }
         .floatingTopBar { header }
         .overlay(alignment: .top) {
-            TranscriptBanners(store: store)
-                .padding(.top, 62)
+            VStack(spacing: 8) {
+                VoiceConversationReturnSlot(workspace: workspace, chat: chatId)
+                TranscriptBanners(store: store)
+            }
+            .padding(.top, 62)
         }
         .background(Palette.bg.ignoresSafeArea())
         .composerDraft(workspace.drafts, chat: chatId, text: $draft, attachments: attachments, transcript: store)
@@ -58,6 +61,8 @@ struct TaskChatScreen: View {
                 voiceKey: chatId,
                 voiceField: .taskChat,
                 onScreen: visibleChat == chatId && !store.share.isSelecting,
+                // None starts here; voice input waits while one talks elsewhere.
+                call: workspace.voiceConversation,
                 onSend: {
                     guard !attachments.isPreparing else { return }
                     if store.send(draft, images: attachments.images, fromComposer: true) {
@@ -159,7 +164,7 @@ struct TaskChatScreen: View {
     /// hint while the chat does not follow the default.
     private func footer(_ store: TranscriptStore) -> AnyView? {
         let running = store.running && store.loaded
-        let hint = PinnedHintLine.footer(store, visitor: workspace.isVisitor)
+        let hint = PinnedHintLine.footer(store)
         guard running || hint != nil else { return nil }
         return AnyView(VStack(spacing: 0) {
             if running { runningLine(store) }
@@ -244,7 +249,7 @@ private struct TaskChatRow: View, Equatable {
                 UserBubble(text: text, images: images, pending: pending, onRetry: { actions.retry(id) }, onDelete: info.isPending ? { actions.remove(id) } : nil, menu: menu)
             }
         case .agentText(_, let text, _, let forwardedFrom, let position):
-            AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, menu: menu)
+            AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, menu: replyMenu(text))
         case .tools, .approval, .question, .webOnly, .aiTools, .providerFailure, .routineDraft, .connect, .widgetUI:
             InteractionRow(row: row, store: store)
         case .providerOutage:
@@ -272,6 +277,14 @@ private struct TaskChatRow: View, Equatable {
         let actions = store.actions
         let onShare: (() -> Void)? = info.canShare ? { [rowId = row.id] in actions.share(fromRow: rowId) } : nil
         return BubbleMenu(date: info.date, onShare: onShare)
+    }
+
+    /// The Agent's reply also takes Report.
+    private func replyMenu(_ text: String) -> BubbleMenu {
+        var menu = self.menu
+        let actions = store.actions
+        if let id = row.messageId { menu.onReport = { actions.report(messageId: id, text: text) } }
+        return menu
     }
 }
 

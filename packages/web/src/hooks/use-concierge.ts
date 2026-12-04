@@ -1,7 +1,9 @@
 import type {
   ConciergeChatDto,
+  ConciergeChatStartRequest,
   ConciergeChatsResponse,
   ConciergeChatWorkResponse,
+  WorkingFolderInput,
 } from "@rome/api-types/concierge";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
@@ -220,11 +222,17 @@ export function useConciergeChatWork(chatId: string, enabled: boolean) {
   });
 }
 
-/** Starts an untitled topic chat, which its first message names, and answers it. */
-export async function startConciergeTopicChat(): Promise<ConciergeChatDto> {
+/**
+ * Starts an untitled topic chat, which its first message names, with the
+ * working folders its blank page picked, and answers it.
+ */
+export async function startConciergeTopicChat(
+  workingFolders: WorkingFolderInput[] = [],
+): Promise<ConciergeChatDto> {
+  const body: ConciergeChatStartRequest = workingFolders.length > 0 ? { workingFolders } : {};
   return fetchJson<ConciergeChatDto>("/api/concierge/chats", {
     method: "POST",
-    json: {},
+    json: body,
     fallback: "",
   });
 }

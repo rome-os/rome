@@ -8,6 +8,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rst
 import { romeNewsConfig } from "@/config/quick-entries";
 import { LAST_CONCIERGE_KEY, seedChatListMode } from "@/test/chat-list-mode";
 import { loadNewChatDraft, saveNewChatDraft } from "@/lib/new-chat-draft-storage";
+import {
+  currentAuthEpoch,
+  loadChatDraft,
+  NEW_TOPIC_DRAFT,
+  saveChatDraft,
+} from "@/lib/chat-draft-storage";
 import i18n from "@/i18n";
 import { ChatComponent, type ChatComponentProps, GREETING_ONLY_HOME_KEY } from "./ChatComponent";
 import * as chatModule from "./Chat" with { rstest: "importActual" };
@@ -280,9 +286,11 @@ function renderChatComponent(
 }
 
 describe("ChatComponent draft file drops", () => {
-  it("renders the send button as an icon-only control", () => {
+  it("shows no Send until there is something to send, then an icon-only one", () => {
     renderChatComponent();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
     const sendButton = screen.getByRole("button", { name: "Send" });
 
     expect(sendButton.textContent).toBe("");
@@ -373,10 +381,11 @@ describe("ChatComponent topic chat draft", () => {
       }
       return original(input, init);
     }) as typeof fetch);
-    // The Concierge's empty state, not the home greeting.
-    expect(await screen.findByRole("region", { name: "Suggestions" })).toBeTruthy();
-    // The header's status capsule says the welcome until the first message.
-    expect(screen.getByText("What's on your mind?")).toBeTruthy();
+    // The Concierge's empty state, not the home greeting: New chat's greeting,
+    // centered with the composer, until the first send.
+    expect(await screen.findByRole("heading", { name: "What's this topic about?" })).toBeTruthy();
+    expect(screen.queryByText("What's on your mind?")).toBeNull();
+    expect(document.querySelector("[data-draft-center-spacer]")).toBeTruthy();
     const badge = document.querySelector("[data-concierge-header-badge]");
     expect(badge).not.toBeNull();
     const composer = await screen.findByRole("textbox");
@@ -389,11 +398,77 @@ describe("ChatComponent topic chat draft", () => {
     expect(document.querySelector("[data-concierge-header-badge]")).toBe(badge);
     // An untitled topic chat, which its first message names.
     expect(posted).toEqual([{ url: "/api/concierge/chats", body: {} }]);
+    expect(screen.queryByRole("heading", { name: "What's this topic about?" })).toBeNull();
+    expect(document.querySelector("[data-draft-center-spacer]")).toBeNull();
     const turnPost = fetchSpy.mock.calls.find(
       ([url, init]) =>
         String(url) === "/api/chat/sessions/topic-9/turns" && init?.method === "POST",
     );
     expect((turnPost?.[1]?.body as FormData | undefined)?.get("text")).toBe("Plan my week");
+  });
+});
+
+describe("ChatComponent new topic draft hand-off", () => {
+  beforeEach(() => {
+    chatStub.enabled = false;
+  });
+
+  it("hands its working folders to the chat its first send makes", async () => {
+    saveChatDraft(
+      NEW_TOPIC_DRAFT,
+      { workingFolders: [{ kind: "project", path: "website" }] },
+      currentAuthEpoch(),
+    );
+    const onSessionCreated = rs.fn();
+    const { fetchSpy } = renderChatComponent(
+      { onSessionCreated },
+      { sessions: [], projects: [] },
+      { pathname: "/chat", state: { conciergeTopic: true } },
+    );
+    const original = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST" && String(input) === "/api/concierge/chats")
+        return Response.json({ id: "topic-9", name: "New Chat", main: false, unread: 0 });
+      return original(input, init);
+    }) as typeof fetch);
+    await screen.findByRole("textbox");
+    await userEvent.setup().keyboard("Plan my week{Enter}");
+
+    await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith("topic-9"));
+    expect(loadChatDraft(NEW_TOPIC_DRAFT)).toBeNull();
+  });
+
+  it("leaves a newer topic draft alone when the first send's chat is made late", async () => {
+    const onSessionCreated = rs.fn();
+    const { fetchSpy } = renderChatComponent(
+      { onSessionCreated },
+      { sessions: [], projects: [] },
+      { pathname: "/chat", state: { conciergeTopic: true } },
+    );
+    let made: () => void = () => {};
+    const original = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST" && String(input) === "/api/concierge/chats") {
+        await new Promise<void>((resolve) => {
+          made = resolve;
+        });
+        return Response.json({ id: "topic-9", name: "New Chat", main: false, unread: 0 });
+      }
+      return original(input, init);
+    }) as typeof fetch);
+    await screen.findByRole("textbox");
+    await userEvent.setup().keyboard("Plan my week{Enter}");
+    await waitFor(() =>
+      expect(fetchSpy.mock.calls.some(([url]) => String(url) === "/api/concierge/chats")).toBe(
+        true,
+      ),
+    );
+    // Another new topic draft, started while the chat is made.
+    saveChatDraft(NEW_TOPIC_DRAFT, { text: "another idea" }, currentAuthEpoch());
+    await act(async () => made());
+
+    await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith("topic-9"));
+    expect(loadChatDraft(NEW_TOPIC_DRAFT)?.text).toBe("another idea");
   });
 });
 
@@ -503,14 +578,17 @@ describe("ChatComponent Concierge", () => {
     expect(screen.getByTestId("chat-location").textContent).toBe("/chat/concierge POP");
   });
 
-  it("shows the main chat the same empty state as a topic chat", async () => {
+  it("opens a blank main chat on a new topic chat's page, with its own greeting and no folders or suggestions", async () => {
     renderChatComponent(
       { sessionId: "concierge" },
       { sessions: [], projects: [] },
       "/chat/concierge",
     );
-    expect(await screen.findByRole("region", { name: "Suggestions" })).toBeTruthy();
-    expect(screen.getByText("What's on your mind?")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "What should we get done?" })).toBeTruthy();
+    expect(document.querySelector("[data-draft-center-spacer]")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
+    expect(screen.queryByText("What's on your mind?")).toBeNull();
+    expect(screen.queryByRole("button", { name: /working folder/i })).toBeNull();
   });
 });
 

@@ -26,6 +26,45 @@ final class FakeBackend: RomeBackend {
     /// Set, every message read fails with it.
     var messagesError: APIError?
 
+    /// The voice conversation's voice and speed, as saved; a set error fails the save.
+    var speaking = VoiceSpeaking.standard
+    var speakingSaveError: APIError?
+    var savedSpeaking: [VoiceSpeaking] = []
+    /// A sample's WAV; nil fails it.
+    var sample: Data?
+    var sampleAsks: [(VoiceSpeaking, String)] = []
+
+    func voiceSpeaking() async throws -> VoiceSpeaking { speaking }
+
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking {
+        if let speakingSaveError { throw speakingSaveError }
+        savedSpeaking.append(speaking)
+        self.speaking = speaking
+        return speaking
+    }
+
+    func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data {
+        sampleAsks.append((speaking, language))
+        guard let sample else { throw APIError.server(status: 502, message: "The voice could not be played") }
+        return sample
+    }
+
+    /// The routines `GET /routines` answers; nil fails the read.
+    var routineList: [RoutineRef]?
+    /// What `POST /routines` answers, and the bodies it was sent.
+    var createReply: Result<RoutineRef, APIError> = .failure(.notFound)
+    var created: [JSONValue] = []
+
+    func routines() async throws -> [RoutineRef] {
+        guard let routineList else { throw APIError.notFound }
+        return routineList
+    }
+
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef {
+        created.append(body)
+        return try createReply.get()
+    }
+
     /// Set, the page each read answers, by the cursor it passes (nil for the
     /// newest), as the server hands them out; a page missing fails.
     var servedPages: [String?: MessagePage] = [:]
@@ -108,6 +147,36 @@ final class FakeBackend: RomeBackend {
         let chat = ConciergeChat(id: "topic-\(topicChats.count + 1)", name: "", main: false, unread: 0)
         topicChats.append(chat)
         return chat
+    }
+
+    func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat {
+        guard !workingFolders.isEmpty else { return try await startTopicChat() }
+        calls.append("start in \(workingFolders.map(\.id).joined(separator: ","))")
+        if startFails { throw APIError.network }
+        let chat = ConciergeChat(id: "topic-\(topicChats.count + 1)", name: "", main: false, unread: 0)
+        topicChats.append(chat)
+        return chat
+    }
+
+    /// Each topic chat's settings, as the server has them.
+    var topicSettingsById: [String: TopicChatSettings] = [:]
+    /// The next settings save answers this, as a refusal.
+    var settingsError: APIError?
+
+    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+        calls.append("settings \(chatId)")
+        guard let settings = topicSettingsById[chatId] else { throw APIError.notFound }
+        return settings
+    }
+
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
+        calls.append("save \(chatId) name=\(name ?? "-") folders=\(workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(expected.map { $0.map(\.id).joined(separator: ",") } ?? "-")")
+        if let settingsError { self.settingsError = nil; throw settingsError }
+        var settings = topicSettingsById[chatId] ?? TopicChatSettings(name: "", workingFolders: [])
+        if let name { settings.name = name }
+        if let workingFolders { settings.workingFolders = workingFolders }
+        topicSettingsById[chatId] = settings
+        return settings
     }
 
     func renameChat(_ id: String, to name: String) async throws {
@@ -222,6 +291,28 @@ final class FakeBackend: RomeBackend {
         shareLinks.removeAll { $0.id == id }
     }
 
+    /// The team as the instance holds it; a set error fails the read.
+    var teamMembers = TeamMembers(cloudEmailAccess: [])
+    var teamError: APIError?
+    /// Every email a removal asked for, in order.
+    var removedMembers: [String] = []
+    /// Set, every removal fails with it.
+    var removeMemberError: APIError?
+    /// Runs inside a removal, before it answers.
+    var duringRemoveMember: (() async -> Void)?
+
+    func team() async throws -> TeamMembers {
+        if let teamError { throw teamError }
+        return teamMembers
+    }
+
+    func removeMember(email: String) async throws {
+        removedMembers.append(email)
+        await duringRemoveMember?()
+        if let removeMemberError { throw removeMemberError }
+        teamMembers.cloudEmailAccess.removeAll { $0 == email }
+    }
+
     /// The files of the last send.
     var sentFiles: [OutgoingFile] = []
 
@@ -285,6 +376,14 @@ final class FakeBackend: RomeBackend {
 
     /// The reply each send named, in order.
     var sentReplies: [ReplyTarget?] = []
+    /// The comments each send carried, in order.
+    var sentComments: [[CommentDraft]] = []
+
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn {
+        sentComments.append(comments)
+        return try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: reply)
+    }
+
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         sentReplies.append(reply)
         return try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)

@@ -42,6 +42,7 @@ A file shown in a dashboard chat is a copy in the profile's `assets` folder unde
 **Contracts:**
 
 - The copy is read-only and never changes. The dashboard serves it at `/api/assets/<id>.<ext>` behind the same session check as the rest of `/api`, and the browser may cache it for a year. If the agent later overwrites the original file and shows it again, the earlier message keeps the earlier bytes.
+- Only `core:show_file` and attaching make these URLs. The route serves only the names the store gives, so a file written into `assets` by hand, or a URL made up for it, opens nothing.
 - An attached file's message links to that URL. The agent's copy of the turn also names the file's local path, so it can read the file.
 - `core:show_file` takes an absolute path to a regular file of at most 100 MB under the projects, memory or assets folder, with links resolved first. It refuses keys, credentials, `.env` files, databases and the insides of `.git`, `.ssh` and similar folders. It returns the URL and the Markdown that shows the file.
 - Only images, audio, video, and PDFs open in the browser. Every other type downloads.

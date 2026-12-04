@@ -433,6 +433,7 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Cards and Tiles
 - **Card:** Warm Paper on the canvas, 12px radius, hairline border, 16px padding, 16px gap between header, content, and footer. Title is `text-section`, description is `text-ui` in Muted Ink. No shadow at rest. Interactive cards take `shadow-4` on hover.
+- **Settings:** A card marks a separate thing, such as a connection, a device, or a figure. A section of rows is not one, so Settings draws it with no card: a `text-section` heading, rows on the heading's left edge with hairlines between them, and 32px between sections. The dialog's sidebar and content share `app-canvas`, so a card that stays is marked by its hairline alone.
 - **Tile:** 8px radius, 12px padding, strong hairline border. Hover recesses the fill. A selected tile takes a coral border, a 5% coral fill, and a 1px coral ring.
 - **Alert:** 8px radius, 12px by 16px padding, `text-ui` in both rows with the title at weight 600, and a 16px leading icon. Default is Warm Paper with a hairline and a Muted Ink description. Status variants use the tint, ink, and edge of their family and set the description to `foreground`.
 

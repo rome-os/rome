@@ -787,6 +787,23 @@ final class TranscriptStore {
         share.begin(turn: turn)
     }
 
+    // MARK: Report
+
+    /// The reply the Report sheet is open on.
+    var reporting: ReportTarget?
+
+    /// A reply's Report: the sheet opens on it.
+    func beginReport(messageId: String, text: String) {
+        reporting = ReportTarget(chatId: sessionId, messageId: messageId, text: text)
+    }
+
+    /// Sends the report as feedback, with the reply's ids and words, so it
+    /// reaches the same triage as Settings' Send feedback (App Review
+    /// guideline 1.2).
+    func sendReport(_ target: ReportTarget, note: String) async throws {
+        try await backend.sendFeedback(target.body(note: note), context: target.context)
+    }
+
     // MARK: Replies
 
     /// The message the guardian replies to, quoted in the reply bar above the
@@ -839,6 +856,62 @@ final class TranscriptStore {
     func restoreReply(_ target: ReplyTarget) {
         guard kind == .concierge else { return }
         quote = target
+    }
+
+    // MARK: Comments
+
+    /// The comments on selected text waiting in the composer for the next
+    /// send (docs/domains/chats.md#comment), as chips beside the reply bar.
+    private(set) var comments: [CommentDraft] = []
+    /// Ask Rome on a selection, or a chip tapped to edit: the note card is up.
+    var askingRome: AskRomeRequest?
+
+    /// Whether a selection in this chat offers Ask Rome: a Concierge chat,
+    /// whose messages take a Reply.
+    var takesComments: Bool { kind == .concierge }
+
+    /// Ask Rome on `text` selected in the message `messageId`: the note card
+    /// opens for a new comment. Past the most a message takes, it says so.
+    func askRome(messageId: String, text: String) {
+        guard takesComments else { return }
+        let quote = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !quote.isEmpty else { return }
+        guard comments.count < CommentDraft.maxComments else {
+            say(String(localized: "A message takes at most \(CommentDraft.maxComments) comments. Send these first."))
+            return
+        }
+        let original = threadFocus?.transcript.message(messageId) ?? message(messageId)
+        let author = original.map { $0.isUser ? ($0.sender?.kind == "automated" ? "automated" : "guardian") : "agent" }
+        textSelection.end()
+        askingRome = AskRomeRequest(comment: CommentDraft(quotes: [CommentDraft.Quote(messageId: messageId, text: quote, author: author, name: author == "automated" ? original?.sender?.name : nil)], note: ""), editing: false)
+    }
+
+    /// A chip tapped: its note card opens to edit it.
+    func editComment(_ id: UUID) {
+        guard let comment = comments.first(where: { $0.id == id }) else { return }
+        askingRome = AskRomeRequest(comment: comment, editing: true)
+    }
+
+    /// The note card's Add or Save.
+    func saveComment(_ comment: CommentDraft) {
+        askingRome = nil
+        if let index = comments.firstIndex(where: { $0.id == comment.id }) {
+            comments[index] = comment
+        } else if comments.count < CommentDraft.maxComments {
+            comments.append(comment)
+        }
+    }
+
+    /// A chip's ✕, or Delete on its card.
+    func removeComment(_ id: UUID) {
+        if askingRome?.comment.id == id { askingRome = nil }
+        comments.removeAll { $0.id == id }
+    }
+
+    /// The comments went out with a send, or a restored draft brings them back.
+    func setComments(_ next: [CommentDraft]) {
+        guard takesComments || next.isEmpty else { return }
+        comments = Array(next.prefix(CommentDraft.maxComments))
     }
 
     /// How many older pages a tap on a quote loads before it gives up.
@@ -1037,23 +1110,24 @@ final class TranscriptStore {
     @discardableResult
     /// Sends the guardian's text with any photos (JPEG). Photos alone are a
     /// message too. `fromComposer`: the composer's content, cleared as it goes.
-    func send(_ text: String, images: [ComposerImage] = [], fromComposer: Bool = false, reply: ReplyTarget? = nil) -> Bool {
-        send(text, images: images, files: [], fromComposer: fromComposer, keepsDraft: true, reply: reply) != nil
+    func send(_ text: String, images: [ComposerImage] = [], fromComposer: Bool = false, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) -> Bool {
+        send(text, images: images, files: [], fromComposer: fromComposer, keepsDraft: true, reply: reply, comments: comments) != nil
     }
 
     /// The send's `inputId`, or nil when there is nothing to send. `files`:
     /// anything other than photos, which only a resend carries. A resend
     /// keeps no draft: its original stays on the instance, and shows again
     /// with its Retry if the copy is lost.
-    private func send(_ text: String, images: [ComposerImage], files: [OutgoingFile], fromComposer: Bool = false, keepsDraft: Bool, reply: ReplyTarget?) -> String? {
+    private func send(_ text: String, images: [ComposerImage], files: [OutgoingFile], fromComposer: Bool = false, keepsDraft: Bool, reply: ReplyTarget?, comments: [CommentDraft] = []) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !images.isEmpty || !files.isEmpty else { return nil }
+        // A message of comments alone is a message too.
+        guard !trimmed.isEmpty || !images.isEmpty || !files.isEmpty || !comments.isEmpty else { return nil }
         let inputId = UUID().uuidString.lowercased()
-        pending.append(PendingSend(id: inputId, text: trimmed, images: images, files: files, createdAt: .now, state: .sending, reply: reply, keepsDraft: keepsDraft))
+        pending.append(PendingSend(id: inputId, text: trimmed, images: images, files: files, createdAt: .now, state: .sending, reply: reply, comments: comments, keepsDraft: keepsDraft))
         if kind == .concierge {
             markRunning()
         }
-        deliver(inputId: inputId, text: trimmed, images: images, files: files, fromComposer: fromComposer, keepsDraft: keepsDraft, reply: reply)
+        deliver(inputId: inputId, text: trimmed, images: images, files: files, fromComposer: fromComposer, keepsDraft: keepsDraft, reply: reply, comments: comments)
         return inputId
     }
 
@@ -1106,20 +1180,22 @@ final class TranscriptStore {
     func retry(_ id: String) {
         if let index = pending.firstIndex(where: { $0.id == id }) {
             pending[index].state = .sending
-            deliver(inputId: id, text: pending[index].text, images: pending[index].images, files: pending[index].files, keepsDraft: pending[index].keepsDraft, reply: pending[index].reply)
+            deliver(inputId: id, text: pending[index].text, images: pending[index].images, files: pending[index].files, keepsDraft: pending[index].keepsDraft, reply: pending[index].reply, comments: pending[index].comments)
             return
         }
         // The instance keeps what it stored under its own `inputId` and drops a
         // second send of it as a duplicate, so this goes as a new message.
         guard let messageId = id.split(separator: ":").first.map(String.init), !resending.contains(messageId),
-              let stored = message(messageId),
-              let raw = stored.parts.compactMap(\.textContent).first
+              let stored = message(messageId)
         else { return }
+        // A message of comments alone has no text; its comments go again too.
+        let raw = stored.parts.compactMap(\.textContent).first ?? ""
+        let comments = Self.resendComments(of: stored)
         let (text, uploads) = UploadLines.split(raw)
-        guard !text.isEmpty || !uploads.isEmpty else { return }
+        guard !text.isEmpty || !uploads.isEmpty || !comments.isEmpty else { return }
         let target = Self.resendTarget(of: stored)
         guard !uploads.isEmpty else {
-            if let inputId = send(text, images: [], files: [], keepsDraft: false, reply: target) { recordResend(of: messageId, as: inputId) }
+            if let inputId = send(text, images: [], files: [], keepsDraft: false, reply: target, comments: comments) { recordResend(of: messageId, as: inputId) }
             return
         }
         // The instance takes files only as bytes, so its stored copies are
@@ -1131,7 +1207,14 @@ final class TranscriptStore {
                 say(String(localized: "Couldn't send. Try again"))
                 return
             }
-            if let inputId = send(text, images: images, files: files, keepsDraft: false, reply: target) { recordResend(of: messageId, as: inputId) }
+            if let inputId = send(text, images: images, files: files, keepsDraft: false, reply: target, comments: comments) { recordResend(of: messageId, as: inputId) }
+        }
+    }
+
+    /// The comments a stored message carried, to send again with it.
+    static func resendComments(of message: ChatMessage) -> [CommentDraft] {
+        message.parts.compactMap(\.comment).map { comment in
+            CommentDraft(quotes: comment.quotes.map { CommentDraft.Quote(messageId: $0.messageId, text: $0.text, author: $0.author, name: $0.name) }, note: comment.note)
         }
     }
 
@@ -1163,10 +1246,10 @@ final class TranscriptStore {
         return (images, files)
     }
 
-    private func deliver(inputId: String, text: String, images: [ComposerImage], files: [OutgoingFile] = [], fromComposer: Bool = false, keepsDraft: Bool = true, reply: ReplyTarget? = nil) {
+    private func deliver(inputId: String, text: String, images: [ComposerImage], files: [OutgoingFile] = [], fromComposer: Bool = false, keepsDraft: Bool = true, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) {
         // Kept as the chat's draft until the server takes it.
         // Kept with the reply it was for, so a lost send comes back there.
-        if keepsDraft, let drafts { drafts.store.sending(chat: drafts.chat, inputId: inputId, text: text, photos: images, fromComposer: fromComposer, reply: reply) }
+        if keepsDraft, let drafts { drafts.store.sending(chat: drafts.chat, inputId: inputId, text: text, photos: images, fromComposer: fromComposer, reply: reply, comments: comments) }
         Task {
             do {
                 let turn = try await backend.send(
@@ -1175,7 +1258,8 @@ final class TranscriptStore {
                     files: OutgoingFile.photos(images) + files,
                     inputId: inputId,
                     priority: kind == .concierge ? .now : .next,
-                    reply: reply
+                    reply: reply,
+                    comments: comments
                 )
                 if let index = pending.firstIndex(where: { $0.id == inputId }) {
                     pending[index].state = .sent
@@ -1288,6 +1372,45 @@ final class TranscriptStore {
         }
         routinesRead = (.now, task)
         await task.value
+    }
+
+    // MARK: Voice conversation
+
+    /// The row that holds a voice conversation's words while Rome hears them.
+    static let heardID = "voice-heard"
+    /// The turns a voice conversation sent here, until the chat has them.
+    @ObservationIgnored private var voiceSent: Set<String> = []
+
+    /// Routine cards turning their routine on, by tool use id.
+    private(set) var turningOn: Set<String> = []
+    /// Why a routine card could not turn its routine on, by tool use id.
+    private(set) var turnOnErrors: [String: String] = [:]
+
+    /// A routine card's Turn it on: makes the routine as the dashboard's card
+    /// does, in this chat. The card shows it on at once.
+    func turnOn(_ part: MessagePart.RoutineDraftPart) async {
+        guard let body = RoutineCardText.createBody(part, chatId: sessionId), !turningOn.contains(part.toolUseId) else { return }
+        turningOn.insert(part.toolUseId)
+        turnOnErrors[part.toolUseId] = nil
+        defer { turningOn.remove(part.toolUseId) }
+        do {
+            let made = try await backend.createRoutine(body)
+            var list = routines ?? []
+            list.removeAll { $0.id == made.id }
+            list.append(RoutineRef(id: made.id, name: made.name ?? part.name, key: made.key ?? part.routineKey, enabled: made.enabled ?? true))
+            routines = list
+        } catch APIError.server(let status, _) where status == 409 && part.routineKey != nil {
+            // Made already, by another press or client, and left as it is,
+            // perhaps paused: its own state is read rather than taken as on.
+            routinesRead = nil
+            await loadRoutines()
+            // Not read back: say so rather than offer a press that 409s again.
+            if routineStatus(part)?.routineId == nil {
+                turnOnErrors[part.toolUseId] = String(localized: "Already on. Open Routines to see it.")
+            }
+        } catch {
+            turnOnErrors[part.toolUseId] = RoutineCardText.failure(error)
+        }
     }
 
     // MARK: Approvals
@@ -1624,5 +1747,48 @@ final class UnreadPill {
         settle?.cancel()
         settle = nil
         if phase != .waiting { phase = .waiting }
+    }
+}
+
+/// A voice conversation in this chat shows the guardian's words as Rome hears
+/// them, faint at the end of the chat, then as the message Rome sent them as,
+/// which the stored message replaces by its id, as the web does.
+extension TranscriptStore: VoiceConversationWords {
+    func voiceHeard(_ words: String) {
+        let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = pending.filter { $0.id != Self.heardID }
+        if !text.isEmpty {
+            next.append(PendingSend(id: Self.heardID, text: text, createdAt: .now, state: .heard, keepsDraft: false))
+        }
+        if next != pending { pending = next }
+    }
+
+    func voiceTurnSent(_ text: String, inputId: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = pending.filter { $0.id != Self.heardID }
+        if !text.isEmpty, !next.contains(where: { $0.id == inputId }), !messages.contains(where: { $0.id == inputId }) {
+            next.append(PendingSend(id: inputId, text: text, createdAt: .now, state: .sent, keepsDraft: false))
+            voiceSent.insert(inputId)
+        }
+        if next != pending { pending = next }
+        if kind == .concierge { markRunning() }
+        // Rome stores the turn just after it says so, and never announces it:
+        // read now, then again, as a typed send does, so the reply never
+        // draws above the words it answers.
+        resync()
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if await !self.refreshLatest() {
+                try? await Task.sleep(for: .seconds(3))
+                await self.refreshLatest()
+            }
+        }
+    }
+
+    func voiceTurnsRefused() {
+        let refused = voiceSent
+        voiceSent = []
+        if pending.contains(where: { refused.contains($0.id) }) { pending.removeAll { refused.contains($0.id) } }
+        resync()
     }
 }

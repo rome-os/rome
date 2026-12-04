@@ -1,4 +1,5 @@
 import { DevicesSection } from "@/components/devices-section";
+import { TeamSection } from "@/components/team-section";
 import { SettingsGroup, SettingsGroupFooter } from "@/components/settings-group";
 import { Measure, Section } from "@rome-os/ui/page";
 import { useState, useEffect, useCallback, useId, useRef, type ReactNode } from "react";
@@ -21,7 +22,7 @@ import type {
   FavorRechargePackView,
 } from "@rome/api-types/favors";
 import { artifactLocalName } from "@/lib/artifact-name";
-import { apiErrorMessageFrom, getApiErrorMessage } from "@/lib/api-error";
+import { getApiErrorMessage } from "@/lib/api-error";
 import { fetchJson } from "@/lib/fetch-json";
 import { setPresentationMode, usePresentationMode } from "@/lib/presentation-mode";
 import { relativeTime } from "@/lib/routine-language";
@@ -33,7 +34,6 @@ import {
   CreditCard,
   History,
   Languages,
-  Mail,
   Monitor,
   Moon,
   Info,
@@ -55,8 +55,6 @@ import {
 import { Spinner } from "@rome-os/ui/spinner";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -94,7 +92,6 @@ import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
 import { useInvalidateSettings } from "@/hooks/use-settings";
 import { useTheme } from "@/hooks/use-theme";
-import { parseEmailTextarea } from "@/lib/email-list";
 import { StatusIndicator } from "@/lib/connection-status";
 import type { ThemePreference } from "@/lib/theme";
 import {
@@ -104,10 +101,6 @@ import {
   type SupportedLanguage,
 } from "@/i18n";
 import type { ComposioCliStatus } from "@/lib/provider-types";
-import {
-  DASHBOARD_ACCESS_MAX_EMAIL_LENGTH,
-  DASHBOARD_ACCESS_MAX_EMAILS,
-} from "@rome/api-types/dashboard-access";
 import { Page } from "@rome-os/ui/page";
 import {
   CONNECTIONS_REFRESH_INTERVAL_MS,
@@ -115,7 +108,6 @@ import {
   type ApiConnection,
 } from "@/lib/connections-api";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
-import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 
 // ── Types ──────────────────────────────────────────────
 
@@ -145,6 +137,13 @@ export const TABS = [
 ] as const;
 
 type Tab = (typeof TABS)[number];
+
+// Favors is hidden from the Settings menu while the feature is not offered.
+// `/settings/favors` still opens it, so the feature keeps working for anyone with the link.
+const HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(["Favors"]);
+
+/** The tabs the Settings menu lists, in order. */
+export const MENU_TABS: readonly Tab[] = TABS.filter((tab) => !HIDDEN_TABS.has(tab));
 
 // Only these tabs read what `loadAll` fetches (/api/settings). Team, Connections,
 // Devices and Favors own their requests, and Appearance reads the theme/i18n context, so neither the initial settings load
@@ -526,7 +525,7 @@ function FavorRequestRow({
   const declineBusy = busy === `decline:${request.id}`;
 
   return (
-    <div className="border-b border-border px-4 py-4 last:border-b-0">
+    <div className="border-b border-border py-4 last:border-b-0">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -711,7 +710,7 @@ function FavorsSection() {
   const history = requests.filter((request) => request.status !== "pending");
 
   return (
-    <Section>
+    <Section className="gap-8">
       <div className="grid gap-3 sm:grid-cols-3">
         <Card>
           <CardContent>
@@ -745,15 +744,15 @@ function FavorsSection() {
         </Card>
       </div>
 
-      <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+      <Section className="gap-1">
+        <div className="flex items-center justify-between gap-3">
           <h3 className="text-section text-foreground">Recharge</h3>
           <CreditCard className="size-4 text-muted-foreground" />
         </div>
         {packs.length === 0 ? (
-          <p className="px-4 py-4 text-ui text-muted-foreground">No recharge packs configured.</p>
+          <p className="py-4 text-ui text-muted-foreground">No recharge packs configured.</p>
         ) : (
-          <div className="grid gap-2 p-4 sm:grid-cols-2">
+          <div className="grid gap-2 py-4 sm:grid-cols-2">
             {packs.map((pack) => (
               <Button
                 key={pack.id}
@@ -781,12 +780,12 @@ function FavorsSection() {
         )}
       </Section>
 
-      <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-        <div className="border-b border-border px-4 py-3">
+      <Section className="gap-1">
+        <div>
           <h3 className="text-section text-foreground">Awaiting your payment decision</h3>
         </div>
         {pending.length === 0 ? (
-          <p className="px-4 py-4 text-ui text-muted-foreground">No pending favor requests.</p>
+          <p className="py-4 text-ui text-muted-foreground">No pending favor requests.</p>
         ) : (
           pending.map((request) => (
             <FavorRequestRow
@@ -802,8 +801,8 @@ function FavorsSection() {
       </Section>
 
       {failed.length > 0 && (
-        <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-          <div className="border-b border-border px-4 py-3">
+        <Section className="gap-1">
+          <div>
             <h3 className="text-section text-foreground">Failed owner-side actions</h3>
           </div>
           {failed.map((request) => (
@@ -819,12 +818,12 @@ function FavorsSection() {
         </Section>
       )}
 
-      <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-        <div className="border-b border-border px-4 py-3">
+      <Section className="gap-1">
+        <div>
           <h3 className="text-section text-foreground">Paid action requests</h3>
         </div>
         {history.length === 0 ? (
-          <p className="px-4 py-4 text-ui text-muted-foreground">No paid action requests yet.</p>
+          <p className="py-4 text-ui text-muted-foreground">No paid action requests yet.</p>
         ) : (
           history.map((request) => (
             <FavorRequestRow
@@ -839,16 +838,16 @@ function FavorsSection() {
         )}
       </Section>
 
-      <Section className="gap-0 overflow-hidden rounded-12 border border-border bg-surface">
-        <div className="border-b border-border px-4 py-3">
+      <Section className="gap-1">
+        <div>
           <h3 className="text-section text-foreground">Ledger</h3>
         </div>
         {ledger.length === 0 ? (
-          <p className="px-4 py-4 text-ui text-muted-foreground">No ledger entries yet.</p>
+          <p className="py-4 text-ui text-muted-foreground">No ledger entries yet.</p>
         ) : (
           <div className="divide-y divide-border">
             {ledger.map((entry) => (
-              <div key={entry.id} className="flex items-center justify-between gap-4 px-4 py-3">
+              <div key={entry.id} className="flex items-center justify-between gap-4 py-3">
                 <div className="min-w-0">
                   <p className="truncate text-ui text-foreground">
                     {favorLedgerKindLabel(entry.kind)}
@@ -1428,210 +1427,5 @@ function AccessControlSection({
         />
       </FormRows>
     </SettingsGroup>
-  );
-}
-
-// ── Section: Team ──────────────────────────────────────
-// Who may use this Rome as the guardian does: the dashboard allow-list.
-
-interface DashboardAccessConfig {
-  cloudEmailAccess: string[];
-}
-
-/** The team as one surface: a heading row with the count, the add field, then
- * one row per address. */
-function TeamSection() {
-  const { t } = useTranslation("settings");
-  const [emails, setEmails] = useState<string[]>([]);
-  const [draft, setDraft] = useState("");
-  const [draftError, setDraftError] = useState("");
-  const [saving, setSaving] = useState(false);
-  // Every save sends the whole list, so nothing is added or removed until the
-  // saved list has loaded: a save over a list that failed to load would drop
-  // everyone on it.
-  const [load, setLoad] = useState<"loading" | "failed" | "loaded">("loading");
-
-  const loadEmails = useCallback(async () => {
-    setLoad("loading");
-    try {
-      const dashboardAccess = await fetchJson<DashboardAccessConfig>("/api/dashboard-access", {
-        fallback: "Failed to load dashboard access.",
-      });
-      setEmails(dashboardAccess.cloudEmailAccess);
-      setLoad("loaded");
-    } catch (error) {
-      console.error("Failed to load the team", error);
-      setLoad("failed");
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadEmails();
-  }, [loadEmails]);
-
-  // A save past a limit names the limit. Anything else shows the server's message.
-  async function saveErrorMessage(response: Response): Promise<string> {
-    const data = (await response.json().catch(() => null)) as { error?: unknown } | null;
-    if (data?.error === "too_many_emails") {
-      return t("team.members.tooMany", { limit: DASHBOARD_ACCESS_MAX_EMAILS });
-    }
-    if (data?.error === "email_too_long") {
-      return t("team.members.emailTooLong", {
-        limit: DASHBOARD_ACCESS_MAX_EMAIL_LENGTH,
-      });
-    }
-    return apiErrorMessageFrom(data, t("team.members.saveFailedFallback"));
-  }
-
-  // Saves `next` right away; on failure rolls the list back to `previous` so
-  // the UI never shows a state the server rejected. Mutations are disabled
-  // while a save is in flight, so `previous` is always the server's state.
-  async function persistEmails(next: string[], previous: string[]) {
-    setSaving(true);
-    try {
-      const updated: DashboardAccessConfig = { cloudEmailAccess: next };
-      const response = await fetch("/api/dashboard-access", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updated),
-      });
-      if (!response.ok) throw new Error(await saveErrorMessage(response));
-      toast.success(t("team.members.savedFlash"));
-    } catch (error) {
-      setEmails(previous);
-      toast.error(error instanceof Error ? error.message : t("team.members.saveFailedFallback"));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  // Moves the addresses in `raw` into the list and auto-saves. Valid ones are
-  // appended (deduped); invalid ones stay in the input with an error so the
-  // user can fix them.
-  function commitDraft(raw: string) {
-    const parsed = parseEmailTextarea(raw);
-    const seen = new Set(emails);
-    const added = parsed.emails.filter((email) => !seen.has(email));
-    if (added.length > 0) {
-      const next = [...emails, ...added];
-      setEmails(next);
-      void persistEmails(next, emails);
-    }
-    if (parsed.invalid.length > 0) {
-      setDraft(parsed.invalid.join(" "));
-      setDraftError(
-        t("team.members.invalidEmails", {
-          emails: parsed.invalid.join(", "),
-        }),
-      );
-      return;
-    }
-    setDraft("");
-    setDraftError("");
-  }
-
-  function handlePaste(event: React.ClipboardEvent<HTMLInputElement>) {
-    const text = event.clipboardData.getData("text");
-    if (!/[\s,;]/.test(text.trim())) return;
-    event.preventDefault();
-    commitDraft(`${draft} ${text}`);
-  }
-
-  function removeEmail(email: string) {
-    const next = emails.filter((entry) => entry !== email);
-    setEmails(next);
-    void persistEmails(next, emails);
-  }
-
-  if (load === "loading") return null;
-  if (load === "failed") {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-start gap-3">
-          <p className="text-ui text-destructive">{t("team.members.loadFailed")}</p>
-          <Button type="button" size="sm" onClick={() => void loadEmails()}>
-            <RefreshCw data-icon="inline-start" />
-            {t("page.retry")}
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  return (
-    <FormRows>
-      <FormRow>
-        <FormRowHeading>
-          <FormRowLabel>{t("team.members.title")}</FormRowLabel>
-          <FormRowDescription>{t("team.members.description")}</FormRowDescription>
-        </FormRowHeading>
-        <FormRowControl>
-          <Badge variant="muted">{t("team.members.peopleCount", { count: emails.length })}</Badge>
-        </FormRowControl>
-      </FormRow>
-      <div className="px-4 py-3">
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <Input
-              id="team-emails"
-              size="md"
-              icon={<Mail />}
-              type="email"
-              value={draft}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                if (draftError) setDraftError("");
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || isImeCompositionEvent(event)) return;
-                event.preventDefault();
-                commitDraft(draft);
-              }}
-              onPaste={handlePaste}
-              disabled={saving}
-              placeholder={t("team.members.placeholder")}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={draftError ? true : undefined}
-              aria-label={t("team.members.inputLabel")}
-            />
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="md"
-            disabled={saving || !draft.trim()}
-            onClick={() => commitDraft(draft)}
-          >
-            {t("team.members.add")}
-          </Button>
-        </div>
-        {draftError && <p className="mt-2 text-aux text-destructive-fg">{draftError}</p>}
-      </div>
-      {emails.length > 0 ? (
-        <ul aria-label={t("team.members.title")} className="divide-y divide-border">
-          {emails.map((email) => (
-            <li key={email} className="flex items-center gap-3 px-4 py-3">
-              <Avatar size="sm">
-                <AvatarFallback className="bg-primary/15 text-primary">
-                  {email[0]?.toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              <span className="min-w-0 flex-1 truncate text-ui text-foreground">{email}</span>
-              <IconButton
-                size="sm"
-                label={t("team.members.remove", { email })}
-                icon={<X />}
-                className="text-muted-foreground hover:text-foreground"
-                disabled={saving}
-                onClick={() => removeEmail(email)}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="px-4 py-3 text-ui text-muted-foreground">{t("team.members.empty")}</p>
-      )}
-    </FormRows>
   );
 }

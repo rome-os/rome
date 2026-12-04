@@ -74,7 +74,8 @@ export class SenderLabels {
     const member = line.account ? (members.get(accountKey(line.account)) ?? null) : null;
     return {
       id: line.id,
-      sender: line.senderName,
+      // A message that showed no name reads its account's own id.
+      sender: line.senderName ?? line.account?.id ?? null,
       who: whoSaid(line, member),
       text: line.text,
       at: line.at,

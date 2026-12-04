@@ -511,6 +511,23 @@ final class HostRig {
         #expect(rig.gateway.attempts.count == 2)
     }
 
+    /// Before the guardian agrees to the AI data consent, the device
+    /// answers nothing: held, it disconnects, and Agree brings it back.
+    @Test func aHeldDeviceStaysOffUntilConsent() async {
+        let rig = HostRig()
+        let socket = await rig.online()
+        rig.host.setHeld(true)
+        #expect(socket.closed)
+        #expect(rig.host.status == .off)
+        rig.gateway.enqueue(FakeSocket())
+        rig.host.setActive(true)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(rig.gateway.attempts.count == 1, "foreground alone does not bring it back")
+        rig.host.setHeld(false)
+        #expect(await eventually { rig.host.status == .online })
+        #expect(rig.gateway.attempts.count == 2)
+    }
+
     @Test func itConnectsOnlyWhileTheAppIsInFront() async {
         let rig = HostRig()
         rig.host.sync()

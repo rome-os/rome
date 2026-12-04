@@ -1,5 +1,9 @@
 import { clearChatDraft } from "./chat-draft-storage";
-import type { DeviceFilesResponse } from "@rome/api-types/devices";
+import type {
+  DeviceFilesResponse,
+  DeviceFolderCreate,
+  DeviceFolderCreated,
+} from "@rome/api-types/devices";
 import type { TopicChatSettings, TopicChatSettingsUpdate } from "@rome/api-types/concierge";
 import type {
   AgentCatalogGroup,
@@ -146,7 +150,10 @@ export async function archiveSession(
     headers: JSON_HEADERS,
     body: JSON.stringify({ archived, ...options }),
   });
-  return jsonOrThrow<ChatSession>(res);
+  const session = await jsonOrThrow<ChatSession>(res);
+  // An archived chat is read-only, so its unsent draft has nowhere to go.
+  if (archived) clearChatDraft(sessionId);
+  return session;
 }
 
 /** Pin or unpin a topic chat, which keeps it at the top of the chat list. */
@@ -502,12 +509,28 @@ export async function listDeviceFiles(
   path?: string,
   signal?: AbortSignal,
 ): Promise<DeviceFilesResponse> {
-  const query = path ? `?path=${encodeURIComponent(path)}` : "";
-  const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/files${query}`, {
+  // Hidden entries come marked; the picker shows them only when a search matches.
+  const query = new URLSearchParams({ ...(path ? { path } : {}), includeHidden: "1" });
+  const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/files?${query}`, {
     credentials: "include",
     signal,
   });
   return jsonOrThrow<DeviceFilesResponse>(res);
+}
+
+/** Creates one folder, `name` inside `parent`, on a device. Resolves to its real path. */
+export async function createDeviceFolder(
+  deviceId: string,
+  parent: string,
+  name: string,
+): Promise<string> {
+  const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/folders`, {
+    method: "POST",
+    credentials: "include",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ parent, name } satisfies DeviceFolderCreate),
+  });
+  return (await jsonOrThrow<DeviceFolderCreated>(res)).path;
 }
 
 export async function updateSessionProject(

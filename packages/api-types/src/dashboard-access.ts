@@ -24,3 +24,42 @@ export function checkDashboardAccessLimits(
   }
   return distinct.size > DASHBOARD_ACCESS_MAX_EMAILS ? "too_many_emails" : null;
 }
+
+/** An invite link that still works, as `GET /api/dashboard-access` lists it. */
+export interface TeamInvite {
+  id: string;
+  /** The link's path on this Rome, `/join/<secret>`. */
+  path: string;
+  /** The link's full public address, or null when this Rome has none another person can open. */
+  url: string | null;
+  /** When the link stops working, ISO 8601. */
+  expiresAt: string;
+  /** The address the link was last emailed to, or null when it was only copied. */
+  sentTo: string | null;
+  /**
+   * The address the link's last email did not reach, or null. Cleared once an
+   * email to it gets through. Absent from an instance that predates it.
+   */
+  undeliveredTo?: string | null;
+}
+
+/** `GET /api/dashboard-access`. */
+export interface DashboardAccessView {
+  /** The members' emails. */
+  cloudEmailAccess: string[];
+  /** The members' emails that have signed in at least once. */
+  joined: string[];
+  invites: TeamInvite[];
+}
+
+/** What became of an invite email: sent, failed at Rome Cloud, or not possible on this Rome. */
+export type TeamInviteEmailOutcome = "sent" | "failed" | "unavailable";
+
+/** `POST /api/team/invites` and `POST /api/team/invites/:id/resend`. */
+export interface TeamInviteResult {
+  invite: TeamInvite;
+  /** The link's full address, or null when this Rome has no public one. */
+  url: string | null;
+  /** Present when an email was asked for. */
+  email?: TeamInviteEmailOutcome;
+}

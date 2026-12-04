@@ -8,16 +8,24 @@ import {
   normalizeDashboardAccessConfig,
   type DashboardAccessConfig,
 } from "../../access/dashboard-access-config.js";
+import { inviteView } from "../../access/team-invites.js";
 import type { ApiDeps } from "../deps.js";
 
 export function dashboardAccessRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
+  // The members' emails, which of them have signed in, and the invite links
+  // that still work.
   app.get("/dashboard-access", async (c) => {
     const config: DashboardAccessConfig = {
       cloudEmailAccess: await deps.dashboardAccessStore.shownEmails(),
     };
-    return c.json(config);
+    const invites = await deps.dashboardAccessStore.invites(Date.now());
+    return c.json({
+      ...config,
+      joined: await deps.dashboardAccessStore.joinedEmails(),
+      invites: invites.map(inviteView),
+    });
   });
 
   app.put("/dashboard-access", async (c) => {
@@ -46,6 +54,15 @@ export function dashboardAccessRoutes(deps: ApiDeps): Hono {
     // that finish out of order still send the newer list.
     deps.visitorAllowListSync.push(saved);
 
+    return c.json({ ok: true });
+  });
+
+  // Removes one member. The Team page uses it instead of the whole-list PUT,
+  // so a person who joined through a link after the page loaded stays.
+  app.delete("/team/members/:email", async (c) => {
+    const saved = await deps.dashboardAccessStore.removeMember(c.req.param("email"));
+    await deps.dashboardAccessState.load(deps.db);
+    deps.visitorAllowListSync.push(saved);
     return c.json({ ok: true });
   });
 

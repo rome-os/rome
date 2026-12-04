@@ -167,7 +167,8 @@ struct TaskAskView: View {
                     submitting: store.resolvingApproval[approval.id],
                     error: store.approvalErrors[approval.id],
                     resolvedAt: nil,
-                    canResolve: !isVisitor
+                    canResolve: !isVisitor,
+                    chatId: store.sessionId
                 ) { approve in
                     store.resolve(approval.id, approve: approve, watch: false)
                 }

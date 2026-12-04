@@ -15,10 +15,10 @@ import { useTranslation } from "react-i18next";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProjectSelector } from "@/components/project-selector";
-import { SourceConnect } from "@/components/sync/SourceConnect";
 import { cn } from "@/lib/utils";
 import { extractFilesFromClipboard } from "@/lib/clipboard-files";
-import { ChatApiError, createProject as apiCreateProject, saveSetting } from "@/lib/chat-api";
+import { ChatApiError, saveSetting } from "@/lib/chat-api";
+import { useProjectCreator } from "@/hooks/use-project-creator";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
 import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { useChatLocations } from "@/hooks/use-chat-locations";
@@ -34,13 +34,12 @@ import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard
 import type {
   AgentMention,
   PendingUpload,
-  ProjectOption,
   ReasoningEffort,
   ChatErrorNotice,
 } from "@/lib/chat-types";
 import { ErrorEventView } from "./entries/ErrorEventView";
 import { AgentMentionChip } from "./composer/AgentMentionChip";
-import { useChatDraft } from "./composer/use-chat-draft";
+import { useChatDraft, useSaveDraftField } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
 import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
 import { PendingUploadsList } from "./composer/PendingUploadsList";
@@ -49,6 +48,7 @@ import { ReasoningEffortMenu } from "./composer/ReasoningEffortMenu";
 import { SkillCommandChip, type SkillSelection } from "./composer/SkillCommandChip";
 import { SlashSkillMenu } from "./composer/SlashSkillMenu";
 import { useSlashSkill } from "./composer/use-slash-skill";
+import { useSlotTap } from "./composer/use-slot-tap";
 import { findMentionToken, useTokenPicker } from "./composer/use-token-picker";
 import { useVoiceInput } from "./composer/use-voice-input";
 import {
@@ -59,7 +59,12 @@ import {
 import { VoiceInputSpokenText } from "./composer/VoiceInputSpokenText";
 import { WorkspaceContextChips } from "./composer/WorkspaceContextChips";
 import { ReplyBar } from "./reply/ReplyBar";
-import { useReplyDraft, type ReplyTarget } from "./reply/reply-draft";
+import {
+  commentFormField,
+  useReplyDraft,
+  type DraftComment,
+  type ReplyTarget,
+} from "./reply/reply-draft";
 import {
   COMPOSER_HINT_KEYS,
   composerHints,
@@ -74,6 +79,7 @@ import {
   type NewChatDraft,
   saveNewChatDraft,
 } from "@/lib/new-chat-draft-storage";
+import { clearSentChatDraft, NEW_CHAT_DRAFT } from "@/lib/chat-draft-storage";
 import { randomUUID } from "@/lib/random-uuid";
 import { chatSearchShortcutForPlatform } from "@/lib/chat-search-shortcut";
 import type { DraftDeviceFolder } from "@/lib/device-folder";
@@ -98,9 +104,15 @@ export interface ChatComposerSnapshot {
   // Resending an unchanged draft after a failure reuses it, so a turn the server
   // accepted before the failure is returned rather than recorded twice.
   inputId?: string;
+  // The comments this turn carries, sent as `comments` (docs/domains/chats.md#comment).
+  comments?: DraftComment[];
   // The message this turn replies to, sent as `replyToMessageId` (and
   // `replyQuote` for a selection).
   replyTo?: ReplyTarget;
+  // How a Concierge message meets a running turn, sent as `priority`. Unset,
+  // it supersedes the turn ("now"); during a voice conversation it joins the
+  // turn or waits for it ("next"), so the spoken reply is not cut off.
+  priority?: "now" | "next";
 }
 
 export interface ChatComposerSendControls {
@@ -260,7 +272,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     return { authEpoch, storedDraft: persistNewChatDraft ? loadNewChatDraft() : null };
   });
   const draft = useChatDraft(chatId, storedDraft?.text);
-  const { text: inputText, setText: setInputText, sendEnded } = draft;
+  const { text: inputText, setText: setInputText, sendEnded, save: saveDraft } = draft;
   const sessionCreatedRef = useRef(false);
   // The send-time clear must not re-save the unchanged context in its effect.
   const skipNextDraftSaveRef = useRef(false);
@@ -275,7 +287,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     remove: removePendingUpload,
     cancel: cancelUpload,
     track: trackUpload,
-  } = usePendingAttachments();
+  } = usePendingAttachments(draft.saved?.uploads ?? storedDraft?.uploads);
 
   // When `pinnedAgentMention` is set, the session is already bound to an
   // agent — the `@` menu and the local draftAgentMention are inert.
@@ -320,8 +332,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   }, [hints]);
 
   const [draftSkill, setDraftSkill] = useState<SkillSelection | null>(
-    () => storedDraft?.skill ?? null,
+    () => draft.saved?.skill ?? storedDraft?.skill ?? null,
   );
+  // An open chat keeps its attachments and skill; a new chat keeps them in its own draft below.
+  useSaveDraftField(saveDraft, "uploads", pendingUploads);
+  useSaveDraftField(saveDraft, "skill", draftSkill);
 
   const { data: settings } = useSettings();
   const signedInProviders = useSignedInProviders();
@@ -364,8 +379,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   );
   const locations = useChatLocations(showProjectSelector);
   const projectCatalog = locations.query.data?.projects ?? null;
-  // Errors from creating a project; a failed load shows from the query below.
-  const [projectsError, setProjectsError] = useState<string | null>(null);
   const locationsError = locations.query.error;
   const loadError =
     locationsError && !locations.query.data
@@ -379,13 +392,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const [composerError, setComposerError] = useState<string | null>(null);
   const [draftProjectMenuOpen, setDraftProjectMenuOpen] = useState(false);
   const [projectSearchQuery, setProjectSearchQuery] = useState("");
-  const [createProjectFormOpen, setCreateProjectFormOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState("");
-  const [creatingProject, setCreatingProject] = useState(false);
-  // When the optional source link is set, a
-  // freshly-created project opens the connect wizard in link mode.
-  const [connectOnCreate, setConnectOnCreate] = useState(false);
-  const [pendingConnectPath, setPendingConnectPath] = useState<string | null>(null);
 
   const newChatDraft = useCallback(
     (text: string): NewChatDraft => ({
@@ -395,8 +401,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       agentMention: draftAgentMention,
       skill: draftSkill,
       ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
+      uploads: pendingUploads,
     }),
-    [draftProjectName, draftDeviceFolder, draftAgentMention, draftSkill],
+    [draftProjectName, draftDeviceFolder, draftAgentMention, draftSkill, pendingUploads],
   );
   const { keep: keepChatDraft } = draft;
   const keepDraft = useCallback(
@@ -454,6 +461,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     text: string;
     uploads: PendingUpload[];
     skill: SkillSelection | null;
+    /** The comments it carried, as they are sent. */
+    comments: string;
   } | null>(null);
 
   // Resize the textarea to fit its content. The `onInput` handler below also
@@ -555,34 +564,16 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     [t, invalidateSettings],
   );
 
-  const createProjectAndSelect = useCallback(async () => {
-    const name = newProjectName.trim();
-    if (!name) {
-      setProjectsError(t("project.errors.nameRequired"));
-      return;
-    }
-    setCreatingProject(true);
-    setProjectsError(null);
-    try {
-      const data: ProjectOption = await apiCreateProject(name);
-      locations.addProject(data);
-      setNewProjectName("");
-      setCreateProjectFormOpen(false);
+  const projectCreator = useProjectCreator({
+    menuOpen: draftProjectMenuOpen,
+    blocked: () => uploadInFlightRef.current,
+    onCreated: (project) => {
       setProjectSearchQuery("");
-      setDraftProjectName(data.name);
+      setDraftProjectName(project.name);
       setDraftDeviceFolder(null);
       setDraftProjectMenuOpen(false);
-      if (connectOnCreate) {
-        setPendingConnectPath(data.name);
-        setConnectOnCreate(false);
-      }
-    } catch (error) {
-      const fallback = t("project.errors.createFailed");
-      setProjectsError(error instanceof ChatApiError && error.message ? error.message : fallback);
-    } finally {
-      setCreatingProject(false);
-    }
-  }, [newProjectName, t, connectOnCreate, locations.addProject]);
+    },
+  });
 
   const invokeOnSend = useCallback(
     (snapshot: ChatComposerSnapshot, clearDraftOnAdoption = false) =>
@@ -636,7 +627,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           skillName,
         };
         void invokeOnSend(snapshot)
-          .then(() => removeSentUploads(snapshot.uploads))
+          .then(() => {
+            removeSentUploads(snapshot.uploads);
+            // A new chat's draft no longer follows the tray once the send made the chat.
+            if (persistNewChatDraft)
+              clearSentChatDraft(NEW_CHAT_DRAFT, { uploads: snapshot.uploads });
+          })
           .catch(() => {
             // The imperative submit path leaves its inputs in place, so the
             // parent error banner is sufficient and the turn remains retryable.
@@ -661,6 +657,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       draftAgentMention,
       onSend,
       invokeOnSend,
+      persistNewChatDraft,
     ],
   );
 
@@ -684,9 +681,13 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     if (locked || uploadInFlight || uploadInFlightRef.current || voice.active) return;
     // A skill chip alone is a sendable turn — the server-expanded prompt asks
     // the agent to read the skill and ask what to do with it.
-    if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill) return;
+    const comments = replyDraft?.comments ?? [];
+    if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill && comments.length === 0)
+      return;
 
     const text = inputText.trim();
+    // An edited comment is a new message, so it takes a new input id.
+    const sentComments = commentFormField(comments);
     // The textarea holds the untrimmed value; compare against that when
     // deciding whether the user edited the box during an upload.
     const rawText = inputText;
@@ -694,7 +695,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const skill = draftSkill;
     const failed = failedSendRef.current;
     const inputId =
-      failed && failed.text === text && failed.uploads === uploads && failed.skill === skill
+      failed &&
+      failed.text === text &&
+      failed.uploads === uploads &&
+      failed.skill === skill &&
+      failed.comments === sentComments
         ? failed.inputId
         : randomUUID();
     const snapshot: ChatComposerSnapshot = {
@@ -710,6 +715,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       skillName: skill?.name,
       inputId,
       replyTo: replyDraft?.target ?? undefined,
+      comments,
     };
 
     // A text-only turn clears optimistically — it is accepted or rejected in
@@ -735,35 +741,51 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       await invokeOnSend(snapshot, persistNewChatDraft);
       failedSendRef.current = null;
       if (!clearsOptimistically) {
-        replyDraft?.clear();
+        // A comment or reply picked while the upload ran was not sent, so it stays.
+        replyDraft?.clearSent?.(snapshot.replyTo, comments);
         removeSentUploads(uploads);
         setDraftSkill((current) => (current === skill ? null : current));
         // Anything typed during the upload is newer than what was sent, so it
         // survives; only the exact text that went out is cleared.
         setInputText((current) => (current === rawText ? "" : current));
-        sendEnded(rawText, true);
+        sendEnded({ text: rawText, uploads, skill, reply: snapshot.replyTo, comments }, true);
       }
     } catch {
-      failedSendRef.current = { inputId, text, uploads, skill };
+      failedSendRef.current = { inputId, text, uploads, skill, comments: sentComments };
       // Before the returns below: the field may be gone, but the chat keeps it.
-      if (clearsOptimistically) sendEnded(persistNewChatDraft ? rawText : text, false);
+      if (clearsOptimistically)
+        sendEnded(
+          { text: persistNewChatDraft ? rawText : text, skill, reply: snapshot.replyTo, comments },
+          false,
+        );
       // Words dictated while the send was pending are newer than what failed,
       // though they are not in the field's value until listening ends.
       const newer = Boolean(textareaRef.current?.value) || voiceActiveRef.current;
+      const failedDraft: NewChatDraft = {
+        version: 1,
+        text: rawText,
+        projectPath: draftProjectName,
+        agentMention: draftAgentMention,
+        skill,
+        ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
+        uploads,
+      };
+      // New chat cleared its draft as an upload's send started. When the page
+      // was left meanwhile and no chat was made, the message goes back there,
+      // unless a newer draft took its place.
+      if (
+        persistNewChatDraft &&
+        !textareaRef.current &&
+        !clearsOptimistically &&
+        !sessionCreatedRef.current &&
+        !loadNewChatDraft()
+      ) {
+        saveNewChatDraft(failedDraft, authEpoch);
+      }
       if (persistNewChatDraft && (!textareaRef.current || (clearsOptimistically && newer))) return;
       // A failed turn in an adopted session belongs there, not in New chat.
       if (persistNewChatDraft && !sessionCreatedRef.current) {
-        saveNewChatDraft(
-          {
-            version: 1,
-            text: rawText,
-            projectPath: draftProjectName,
-            agentMention: draftAgentMention,
-            skill,
-            ...(draftDeviceFolder ? { deviceFolder: draftDeviceFolder } : {}),
-          },
-          authEpoch,
-        );
+        saveNewChatDraft(failedDraft, authEpoch);
       }
       if (clearsOptimistically) {
         // Text typed while the send was pending survives a failure; only an
@@ -777,7 +799,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         );
         setPendingUploads(uploads);
         setDraftSkill(skill);
-        if (snapshot.replyTo) replyDraft?.restore(snapshot.replyTo);
+        if (snapshot.replyTo || comments.length > 0) {
+          replyDraft?.restore(snapshot.replyTo, undefined, comments);
+        }
       }
       // Nothing to restore otherwise — a cancelled or failed upload never
       // cleared the text or the attachment tray in the first place.
@@ -868,7 +892,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     if (mentionPicker.handleKeyDown(e)) return;
     if (e.key === "Escape" && replyDraft?.target) {
       e.preventDefault();
-      replyDraft.clear();
+      replyDraft.dropReply();
       return;
     }
     if (shouldSubmitOnEnter(e, { enterSends: !coarsePointer })) {
@@ -890,6 +914,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     ? t("composer.sendWhileRunningTitle")
     : t("composer.sendTitle");
   const showCancelUpload = uploadInFlight;
+  const hasContent =
+    Boolean(inputText.trim()) ||
+    pendingUploads.length > 0 ||
+    Boolean(draftSkill) ||
+    Boolean(replyDraft?.comments?.length);
+  const tapSlot = useSlotTap();
   const cancelUploadLabel = t("composer.cancelUpload");
 
   return (
@@ -1053,7 +1083,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 t={t}
                 projectCatalog={projectCatalog}
                 projectsLoading={locations.query.isPending}
-                projectsError={projectsError ?? loadError}
+                projectsError={projectCreator.error ?? loadError}
                 devices={locations.query.data?.devices ?? null}
                 draftProjectName={draftProjectName}
                 draftProjectLabel={draftProjectLabel}
@@ -1061,21 +1091,13 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 menuOpen={draftProjectMenuOpen}
                 searchQuery={projectSearchQuery}
                 setSearchQuery={setProjectSearchQuery}
-                createFormOpen={createProjectFormOpen}
-                setCreateFormOpen={setCreateProjectFormOpen}
-                newProjectName={newProjectName}
-                setNewProjectName={setNewProjectName}
-                creatingProject={creatingProject}
-                connectOnCreate={connectOnCreate}
-                setConnectOnCreate={setConnectOnCreate}
+                {...projectCreator.selectorProps}
                 onToggleMenu={async () => {
                   if (uploadInFlightRef.current) return;
                   const nextOpen = !draftProjectMenuOpen;
                   setDraftProjectMenuOpen(nextOpen);
-                  setProjectsError(null);
                   if (!nextOpen) {
                     setProjectSearchQuery("");
-                    setCreateProjectFormOpen(false);
                   } else {
                     // The menu shows the cached answer; this only refreshes it.
                     void locations.query.refetch();
@@ -1087,7 +1109,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   setDraftDeviceFolder(null);
                   setDraftProjectMenuOpen(false);
                   setProjectSearchQuery("");
-                  setCreateProjectFormOpen(false);
                 }}
                 deviceFolder={draftDeviceFolder}
                 onPickDeviceFolder={(folder) => {
@@ -1096,20 +1117,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   setDraftProjectName(DEFAULT_PROJECT_NAME);
                   setDraftProjectMenuOpen(false);
                   setProjectSearchQuery("");
-                  setCreateProjectFormOpen(false);
-                }}
-                onCreateProject={() => {
-                  if (!uploadInFlightRef.current) void createProjectAndSelect();
                 }}
               />
             )}
-            {pendingConnectPath ? (
-              <SourceConnect
-                projectPath={pendingConnectPath}
-                open={!!pendingConnectPath}
-                onClose={() => setPendingConnectPath(null)}
-              />
-            ) : null}
+            {projectCreator.connectDialog}
             {textOnly ? null : (
               <Button
                 type="button"
@@ -1158,7 +1169,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           {/* Stop sits just left of Send. */}
           <div className="flex items-center gap-2 self-end [grid-area:send]">
             {voice.available && (voice.active || !uploadInFlight) ? (
-              <VoiceInputButton state={voice.state} onToggle={voice.toggle} />
+              <VoiceInputButton
+                state={voice.state}
+                // Send's place empties as a send clears the field, which can
+                // bring voice input under the second tap of a double tap.
+                onToggle={() => tapSlot("listen", voice.toggle)}
+              />
             ) : null}
             {/* Hidden while voice input is on, so its square is never mistaken for voice input's. */}
             {isStreaming && onStop && !voice.active && (
@@ -1166,7 +1182,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                onClick={onStop}
+                onClick={() => tapSlot("stop", onStop)}
                 className="touch-target"
                 title={t("composer.stopGenerating")}
                 aria-label={t("composer.stopGenerating")}
@@ -1185,13 +1201,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
               >
                 <X aria-hidden />
               </Button>
-            ) : (
+            ) : hasContent ? (
+              // Send shows once there is something to send, as in ChatGPT and
+              // Claude: an empty field leaves the row to the text.
               <Button
-                variant={
-                  !inputText.trim() && pendingUploads.length === 0 && !draftSkill
-                    ? "secondary"
-                    : "default"
-                }
                 size="icon-sm"
                 // A press on Send must not take focus from the textarea: on a
                 // phone that blur closes the soft keyboard after every turn.
@@ -1214,20 +1227,16 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                     textarea.focus({ preventScroll: true });
                   }
                   textareaFocusedAtPressRef.current = false;
-                  void runSend();
+                  tapSlot("send", () => void runSend());
                 }}
-                disabled={
-                  uploadInFlight ||
-                  voice.active ||
-                  (!inputText.trim() && pendingUploads.length === 0 && !draftSkill)
-                }
+                disabled={uploadInFlight || voice.active}
                 title={sendActionLabel}
                 aria-label={sendActionLabel}
                 className="touch-target"
               >
                 <ArrowUp aria-hidden />
               </Button>
-            )}
+            ) : null}
           </div>
         </div>
       </form>

@@ -1,18 +1,22 @@
 import { useMutation } from "@tanstack/react-query";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { Measure, Section } from "@rome-os/ui/page";
-import { Fragment, Suspense, useCallback, useEffect, useId, useState } from "react";
+import {
+  Fragment,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { lazy } from "@/lib/lazy-with-reload";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { ChevronDown, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { Spinner } from "@rome-os/ui/spinner";
 
-import {
-  AI_TOOL_ACTION_BUTTON_CLASS,
-  AiToolSignInButtons,
-  type AiToolSignInMethod,
-} from "@/components/ai-tool-sign-in-buttons";
 import {
   AiToolBrandIcon,
   ModelProviderIcon,
@@ -85,6 +89,8 @@ const CodexDeviceLoginModal = lazy(() =>
 );
 
 // ── Section: AI Tools ──────────────────────────────────
+
+const AI_TOOL_ACTION_BUTTON_CLASS = "rounded-8 bg-surface-elevated hover:bg-surface-hover";
 
 export interface AIToolStatus {
   loggedIn: boolean;
@@ -304,7 +310,7 @@ function ChatgptSettingsDropdown() {
     <>
       <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className={AI_TOOL_ACTION_BUTTON_CLASS}>
+          <Button variant="outline" className={AI_TOOL_ACTION_BUTTON_CLASS}>
             {t("aiTools.codexCredits.settingsButton")}
             <ChevronDown data-icon="inline-end" />
           </Button>
@@ -451,38 +457,6 @@ interface AiToolsPanelProps {
 
 const AI_TOOLS_STATUS_REFRESH_MS = 30 * 60 * 1000;
 
-function getSignInMethods(
-  providerId: string,
-  t: (key: string) => string,
-  handlers: {
-    openChatgptModal: () => void;
-    openDeviceLogin: () => void;
-    openTerminal: (preset: string) => void;
-  },
-): AiToolSignInMethod[] {
-  if (providerId === "codex-login") {
-    return [
-      {
-        id: "browser",
-        label: t("aiTools.methods.browser"),
-        onClick: handlers.openChatgptModal,
-      },
-      {
-        id: "deviceCode",
-        label: t("aiTools.methods.deviceCode"),
-        onClick: handlers.openDeviceLogin,
-      },
-    ];
-  }
-  return [
-    {
-      id: "terminal",
-      label: t("aiTools.logIn"),
-      onClick: () => handlers.openTerminal(providerId),
-    },
-  ];
-}
-
 function formatAccountType(value: string | undefined): string | null {
   if (!value) return null;
   return value
@@ -557,76 +531,86 @@ const USAGE_TONE_CLASSES: Record<UsageTone, { bar: string; text: string }> = {
   muted: { bar: "bg-border-strong", text: "text-muted-foreground" },
 };
 
-function UsageBar({
+/** The window as a tile: its share used, how far its time has run, and when it resets. */
+function UsageWindowTile({
   label,
   window,
   windowKey,
-  resetsInLabel,
 }: {
   label: string;
   window: UsageWindowStatus | undefined;
   windowKey: "fiveHour" | "sevenDay";
-  resetsInLabel: string;
 }) {
+  useMinuteTick();
   const usagePercent = window?.usedPercent;
   const timePercent = getTimeElapsedPercent(window?.resetsAt, windowKey);
   const tone = getUsageTone(usagePercent, timePercent);
   const classes = USAGE_TONE_CLASSES[tone];
-  const usageWidth =
-    usagePercent !== undefined && Number.isFinite(usagePercent)
-      ? Math.min(100, Math.max(0, usagePercent))
-      : 0;
+  const hasUsage = usagePercent !== undefined && Number.isFinite(usagePercent);
+  const usageWidth = hasUsage ? Math.min(100, Math.max(0, usagePercent)) : 0;
   const resetText = formatResetIn(window?.resetsAt);
   const hasMarker = timePercent !== undefined && Number.isFinite(timePercent);
-  const markerLeft = hasMarker ? Math.min(98, Math.max(2, timePercent!)) : null;
+  // The marker is the share of the window's time that has passed. The tone
+  // compares the usage with it, so the marker is what explains the color.
+  const markerLeft = hasMarker ? Math.min(98, Math.max(2, timePercent)) : null;
 
   return (
-    <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-aux text-muted-foreground">{label}</span>
-        <span className={`text-title ${classes.text}`}>
-          {usagePercent !== undefined && Number.isFinite(usagePercent)
-            ? Math.round(usagePercent)
-            : "—"}
-          <span className="ml-1 text-ui">%</span>
+    <div className="min-w-0 rounded-8 border border-border bg-surface-muted/50 px-4 py-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="text-ui text-foreground">{label}</span>
+          {resetText && (
+            <span className="text-aux text-muted-foreground tabular-nums">
+              <Trans
+                i18nKey="settings:aiTools.usage.resetsIn"
+                values={{ time: resetText }}
+                components={{ 1: <span /> }}
+              />
+            </span>
+          )}
+        </div>
+        <span
+          className={`text-ui tabular-nums ${
+            !hasUsage
+              ? "text-muted-foreground"
+              : tone === "warning" || tone === "destructive"
+                ? classes.text
+                : "text-foreground"
+          }`}
+        >
+          {hasUsage ? `${Math.round(usagePercent)}%` : "—"}
         </span>
       </div>
-      <div className="relative mt-2 h-2 rounded-full bg-border-subtle">
+      <div className="relative mt-2 h-1.5 rounded-full bg-border-subtle">
         <div
           className={`absolute inset-y-0 left-0 rounded-full ${classes.bar}`}
           style={{ width: `${usageWidth}%` }}
         />
         {markerLeft !== null && (
           <div
-            className="absolute top-[-3px] bottom-[-3px] w-px bg-foreground"
+            className="absolute -top-0.5 -bottom-0.5 w-px bg-muted-foreground"
             style={{ left: `${markerLeft}%` }}
             aria-hidden
           />
         )}
       </div>
-      {resetText && markerLeft !== null && (
-        <div className="relative mt-1 h-4">
-          <span
-            className="absolute -translate-x-1/2 whitespace-nowrap text-aux text-muted-foreground"
-            style={{ left: `${markerLeft}%` }}
-          >
-            <Trans
-              i18nKey={resetsInLabel}
-              values={{ time: resetText }}
-              components={{ 1: <span className="text-foreground" /> }}
-            />
-          </span>
-        </div>
-      )}
     </div>
   );
 }
 
-function AiToolIcon({ icon }: { icon: AiToolBrandIconName }) {
-  const color =
-    icon === "claude" ? "text-[#d97757]" : icon === "gemini" ? "text-[#4285f4]" : "text-foreground";
+function AiToolIcon({ icon, muted = false }: { icon: AiToolBrandIconName; muted?: boolean }) {
+  const color = muted
+    ? "text-muted-foreground"
+    : icon === "claude"
+      ? "text-[#d97757]"
+      : icon === "gemini"
+        ? "text-[#4285f4]"
+        : "text-foreground";
   return (
-    <span className={`flex size-7 shrink-0 items-center justify-center ${color}`} aria-hidden>
+    <span
+      className={`flex size-10 shrink-0 items-center justify-center rounded-8 bg-surface-muted ${color}`}
+      aria-hidden
+    >
       <AiToolBrandIcon icon={icon} className="size-5" />
     </span>
   );
@@ -649,17 +633,82 @@ function AnthropicCompatibleProviderLogo({ providerId }: { providerId: string })
   );
 }
 
+/** "just now", "5 min. ago": how long since the usage was read. */
+function checkedAgo(value: string | undefined, locale: string, t: TFunction<"settings">) {
+  if (!value) return null;
+  const at = Date.parse(value);
+  if (Number.isNaN(at)) return null;
+  const seconds = Math.min(0, Math.round((at - Date.now()) / 1_000));
+  const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
+  const time =
+    seconds > -60
+      ? t("aiTools.status.justNow")
+      : seconds > -3_600
+        ? formatter.format(Math.ceil(seconds / 60), "minute")
+        : seconds > -86_400
+          ? formatter.format(Math.ceil(seconds / 3_600), "hour")
+          : formatter.format(Math.ceil(seconds / 86_400), "day");
+  return time;
+}
+
+/** Re-renders each minute, so "Last checked …" and "Resets in …" keep moving. */
+function useMinuteTick() {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((tick) => tick + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+}
+
+/** "Last checked 5 min. ago", beside Refresh. */
+function LastChecked({ at }: { at: string | undefined }) {
+  const { t, i18n } = useTranslation("settings");
+  useMinuteTick();
+  const time = checkedAgo(at, i18n.language, t);
+  if (!time) return null;
+  return (
+    <span className="text-ui text-muted-foreground">{t("aiTools.lastChecked", { time })}</span>
+  );
+}
+
+/** A provider card's status pill. */
+function StatusPill({
+  tone,
+  children,
+}: {
+  tone: "success" | "warning" | "muted";
+  children: ReactNode;
+}) {
+  return (
+    <Badge variant={tone} className="whitespace-nowrap">
+      {tone !== "muted" && (
+        <span
+          className={`size-1.5 rounded-full ${tone === "success" ? "bg-success" : "bg-warning"}`}
+          aria-hidden
+        />
+      )}
+      {children}
+    </Badge>
+  );
+}
+
 /**
- * The default-provider control on a signed-in provider's row: a badge on the
+ * The default-provider control on a signed-in provider's card: a badge on the
  * default, "Set as default" on the others. With one provider signed in it is
  * simply the default, so only the badge shows.
  */
 export function DefaultProviderControl({
   provider,
   state,
+  buttonVariant = "outline",
+  buttonSize = "sm",
+  buttonClassName = AI_TOOL_ACTION_BUTTON_CLASS,
 }: {
   provider: DefaultModelProvider;
   state: DefaultProviderState | null | undefined;
+  buttonVariant?: ComponentProps<typeof Button>["variant"];
+  buttonSize?: ComponentProps<typeof Button>["size"];
+  buttonClassName?: string;
 }) {
   const { t } = useTranslation("settings");
   if (!state?.signedIn[provider]) return null;
@@ -670,9 +719,15 @@ export function DefaultProviderControl({
   // between the two accounts.
   if (provider === "rome_credits") return null;
   if (!state.signedIn.anthropic || !state.signedIn.openai) return null;
-  return <MakeDefaultProviderButton provider={provider} className={AI_TOOL_ACTION_BUTTON_CLASS} />;
+  return (
+    <MakeDefaultProviderButton
+      provider={provider}
+      variant={buttonVariant}
+      size={buttonSize}
+      className={buttonClassName}
+    />
+  );
 }
-
 /** "{to} is now the default, because {from} was removed." until the guardian dismisses it. */
 function DefaultProviderNote({ state }: { state: DefaultProviderState | null | undefined }) {
   const { t } = useTranslation("settings");
@@ -1116,27 +1171,54 @@ export function AiToolsPanel({
   const PanelMeasure = showHeader ? Measure : Fragment;
   const PanelSection = showHeader ? Section : Fragment;
 
+  // The default first, the rest in their listed order.
+  // As the Default badge decides it: a default whose sign-in expired keeps its place.
+  const defaultStatusKey =
+    defaultProvider?.provider === "anthropic"
+      ? "claude"
+      : defaultProvider?.provider === "openai"
+        ? "codex"
+        : null;
+  const sortsFirst = (statusKey: AiToolProviderId) =>
+    statusKey === defaultStatusKey && toolStatus[statusKey]?.loggedIn === true;
+  const orderedProviders = [...visibleProviders].sort(
+    (a, b) => Number(sortsFirst(b.statusKey)) - Number(sortsFirst(a.statusKey)),
+  );
+  // The latest usage read across the signed-in accounts, for "Last checked".
+  const lastCheckedAt = orderedProviders
+    .map((provider) => toolStatus[provider.statusKey])
+    .filter((status) => status?.loggedIn === true)
+    .map((status) => status?.usage?.checkedAt)
+    .filter((at): at is string => at !== undefined && !Number.isNaN(Date.parse(at)))
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+
   return (
     <PanelMeasure>
       <PanelSection>
         {showHeader && <DefaultProviderNote state={defaultProvider} />}
-        <div className="divide-y divide-border overflow-hidden rounded-8 border border-border bg-surface">
+        <div className="flex flex-col gap-3">
           {showRomeCredits && romeCredits && statusLoaded && noAccountLoggedIn && (
-            <RomeCreditsRow
-              credits={romeCredits}
-              defaultControl={
-                <DefaultProviderControl provider="rome_credits" state={defaultProvider} />
-              }
-            />
+            <div className="overflow-hidden rounded-12 border border-border bg-surface py-2">
+              <RomeCreditsRow
+                credits={romeCredits}
+                defaultControl={
+                  <DefaultProviderControl provider="rome_credits" state={defaultProvider} />
+                }
+              />
+            </div>
           )}
-          {visibleProviders.map((provider) => {
+          {orderedProviders.map((provider) => {
             const status = toolStatus[provider.statusKey];
             const isLoggedIn = status?.loggedIn === true;
             // Revoked credentials read as a distinct "needs re-login" badge (and
             // still offer the sign-in buttons, since loggedIn is false).
             const needsReauth = status?.needsReauth === true;
             const providerName = t(`aiTools.providers.${provider.i18nKey}.name` as const);
-            const accountType = formatAccountType(status?.accountType);
+            const defaultKey: DefaultModelProvider =
+              provider.statusKey === "claude" ? "anthropic" : "openai";
+            const isDefault =
+              defaultProvider?.provider === defaultKey &&
+              defaultProvider.signedIn[defaultKey] === true;
             const usesManagedApiKey =
               provider.id === "claude-login" &&
               (status?.authMethod === "stored-compatible" ||
@@ -1144,245 +1226,239 @@ export function AiToolsPanel({
             const usesEnvironmentApiKey =
               provider.id === "claude-login" && status?.authMethod === "environment";
             const usesApiKey = usesManagedApiKey || usesEnvironmentApiKey;
+            const accountType = formatAccountType(status?.accountType);
             const apiKeyProviderName =
               configuredAnthropicProvider?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
                 ? t("aiTools.otherProviders.custom.providerName")
                 : (configuredAnthropicProvider?.providerName ?? accountType ?? providerName);
-
             const shouldShowUsage =
               !usesApiKey && shouldShowAiToolUsage(showUsage, status, provider.available);
+            const connected = isLoggedIn || usesApiKey;
+            const statusPill = loadingStatus ? null : isLoggedIn ? (
+              <StatusPill tone="success">
+                {usesApiKey ? t("aiTools.status.apiKeyActive") : t("aiTools.status.connected")}
+              </StatusPill>
+            ) : needsReauth ? (
+              <StatusPill tone="warning">
+                {usesApiKey
+                  ? t("aiTools.status.apiKeyNeedsUpdate")
+                  : t("aiTools.status.needsReauth")}
+              </StatusPill>
+            ) : (
+              <StatusPill tone="muted">{t("aiTools.status.notConnected")}</StatusPill>
+            );
+
+            // The line under the name.
+            let subtitle: ReactNode = null;
+            if (usesManagedApiKey && configuredAnthropicProvider) {
+              subtitle = (
+                <span className="flex items-center gap-2">
+                  <AnthropicCompatibleProviderLogo
+                    providerId={configuredAnthropicProvider.provider}
+                  />
+                  <span>{apiKeyProviderName}</span>
+                </span>
+              );
+            } else if (usesEnvironmentApiKey) {
+              subtitle = t("aiTools.authSource.environmentApiKey");
+            } else if (isLoggedIn) {
+              // As before, a phone shows the method alone.
+              subtitle = status.authMethod ? (
+                <>
+                  <span className="hidden sm:inline">
+                    <Trans
+                      i18nKey="aiTools.status.signedInWith"
+                      t={t}
+                      values={{ method: status.authMethod }}
+                      components={{ 1: <span /> }}
+                    />
+                  </span>
+                  <span className="sm:hidden">{status.authMethod}</span>
+                </>
+              ) : (
+                t("aiTools.status.signedIn")
+              );
+            }
+
+            const destructiveGhost =
+              "text-destructive hover:bg-destructive/10 hover:text-destructive";
+            const logoutPendingHere = logoutProvider === provider.statusKey && logoutPending;
+
+            // The controls beside the status pill.
+            let headerActions: ReactNode;
+            if (usesManagedApiKey && configuredAnthropicProvider) {
+              headerActions = (
+                <>
+                  <Button
+                    variant="outline"
+                    className={AI_TOOL_ACTION_BUTTON_CLASS}
+                    onClick={openAnthropicProviderDialog}
+                  >
+                    {t("aiTools.otherProviders.changeProvider")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => setRemoveAnthropicProviderOpen(true)}
+                    disabled={savingAnthropicProvider}
+                    className={destructiveGhost}
+                  >
+                    {t("common.remove")}
+                  </Button>
+                </>
+              );
+            } else if (connected) {
+              headerActions = (
+                <>
+                  {provider.id === "claude-login" && (
+                    <Button
+                      variant="outline"
+                      className={AI_TOOL_ACTION_BUTTON_CLASS}
+                      title={t("aiTools.otherProviders.apiProvidersTooltip")}
+                      onClick={openAnthropicProviderDialog}
+                    >
+                      {t("aiTools.otherProviders.apiKey")}
+                    </Button>
+                  )}
+                  {provider.statusKey === "codex" && status?.authMode === "chatgpt" && (
+                    <ChatgptSettingsDropdown />
+                  )}
+                  {!usesApiKey && (
+                    <Button
+                      variant="ghost"
+                      disabled={logoutPendingHere}
+                      aria-label={logoutPendingHere ? t("aiTools.loggingOut") : undefined}
+                      onClick={() => {
+                        setLogoutError(null);
+                        setLogoutProvider(provider.id === "codex-login" ? "codex" : "claude");
+                      }}
+                      className={destructiveGhost}
+                    >
+                      {logoutPendingHere ? (
+                        <>
+                          <Spinner
+                            data-icon="inline-start"
+                            size="sm"
+                            label={t("aiTools.loggingOut")}
+                          />
+                          <span aria-hidden>{t("aiTools.loggingOut")}</span>
+                        </>
+                      ) : (
+                        t("aiTools.logOut")
+                      )}
+                    </Button>
+                  )}
+                </>
+              );
+            } else {
+              // The two ways to sign in, side by side at equal weight.
+              headerActions =
+                provider.id === "codex-login" ? (
+                  <ButtonGroup>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className={AI_TOOL_ACTION_BUTTON_CLASS}
+                      onClick={() => setChatgptModalOpen(true)}
+                    >
+                      {t("aiTools.methods.browser")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className={AI_TOOL_ACTION_BUTTON_CLASS}
+                      onClick={() => setDeviceLoginModalOpen(true)}
+                    >
+                      {t("aiTools.methods.deviceCode")}
+                    </Button>
+                  </ButtonGroup>
+                ) : (
+                  <ButtonGroup>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className={AI_TOOL_ACTION_BUTTON_CLASS}
+                      onClick={() => setTerminalPreset(provider.id)}
+                    >
+                      {t("aiTools.logIn")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className={AI_TOOL_ACTION_BUTTON_CLASS}
+                      title={t("aiTools.otherProviders.apiProvidersTooltip")}
+                      onClick={openAnthropicProviderDialog}
+                    >
+                      {t("aiTools.otherProviders.apiKey")}
+                    </Button>
+                  </ButtonGroup>
+                );
+            }
+
             return (
-              <div key={provider.id} className="px-4 py-2">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-                  <div className="flex min-w-0 grow items-center gap-2">
-                    <AiToolIcon icon={provider.icon} />
+              <div
+                key={provider.id}
+                data-ai-tool-card={provider.statusKey}
+                className={`overflow-hidden rounded-12 border bg-surface ${
+                  connected || needsReauth ? "border-border" : "border-dashed border-border-strong"
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+                  <div className="flex min-w-0 grow basis-60 items-center gap-3">
+                    <AiToolIcon icon={provider.icon} muted={!connected && !needsReauth} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <p className="text-ui text-foreground">{providerName}</p>
-                        {provider.available && !loadingStatus && (
-                          <span
-                            className={`inline-flex items-center gap-1 whitespace-nowrap text-aux ${
-                              isLoggedIn
-                                ? "text-success-fg"
-                                : needsReauth
-                                  ? "text-warning-fg"
-                                  : "text-muted-foreground"
-                            }`}
-                          >
-                            <span
-                              className={`size-1.5 rounded-full ${
-                                isLoggedIn
-                                  ? "bg-success"
-                                  : needsReauth
-                                    ? "bg-warning"
-                                    : "bg-muted-foreground/50"
-                              }`}
-                            />
-                            {isLoggedIn
-                              ? usesApiKey
-                                ? t("aiTools.status.apiKeyActive")
-                                : t("aiTools.status.connected")
-                              : needsReauth
-                                ? usesApiKey
-                                  ? t("aiTools.status.apiKeyNeedsUpdate")
-                                  : t("aiTools.status.needsReauth")
-                                : t("aiTools.status.notConnected")}
-                          </span>
+                        <h3 className="text-section text-foreground">{providerName}</h3>
+                        {isLoggedIn && isDefault && (
+                          <DefaultProviderControl provider={defaultKey} state={defaultProvider} />
                         )}
+                        {isLoggedIn && status.authMethod && accountType && !usesApiKey && (
+                          <Badge variant="muted">{accountType}</Badge>
+                        )}
+                        {isLoggedIn && !isDefault && (
+                          <DefaultProviderControl
+                            provider={defaultKey}
+                            state={defaultProvider}
+                            buttonVariant="ghost"
+                            buttonSize="xs"
+                            buttonClassName="text-muted-foreground"
+                          />
+                        )}
+                        {!connected && !needsReauth && statusPill}
                       </div>
-                      {usesApiKey ? (
-                        usesManagedApiKey && configuredAnthropicProvider ? (
-                          <p className="flex items-center gap-2 text-aux text-muted-foreground">
-                            <AnthropicCompatibleProviderLogo
-                              providerId={configuredAnthropicProvider.provider}
-                            />
-                            <span className="text-foreground">{apiKeyProviderName}</span>
-                          </p>
-                        ) : (
-                          <p className="text-aux text-muted-foreground">
-                            {t("aiTools.authSource.environmentApiKey")}
-                          </p>
-                        )
-                      ) : isLoggedIn ? (
-                        <p className="truncate text-aux text-muted-foreground">
-                          {status.authMethod ? (
-                            <>
-                              <span className="hidden sm:inline">
-                                <Trans
-                                  i18nKey="aiTools.status.signedInWith"
-                                  t={t}
-                                  values={{ method: status.authMethod }}
-                                  components={{
-                                    1: <span className="text-foreground" />,
-                                  }}
-                                />
-                              </span>
-                              <span className="sm:hidden">{status.authMethod}</span>
-                              {accountType && (
-                                <>
-                                  <span className="mx-2">·</span>
-                                  <span className="hidden sm:inline">
-                                    <Trans
-                                      i18nKey="aiTools.status.accountType"
-                                      t={t}
-                                      values={{ type: accountType }}
-                                      components={{
-                                        1: <span className="text-foreground" />,
-                                      }}
-                                    />
-                                  </span>
-                                  <span className="sm:hidden">{accountType}</span>
-                                </>
-                              )}
-                            </>
-                          ) : (
-                            t("aiTools.status.signedIn")
-                          )}
-                        </p>
+                      {subtitle ? (
+                        <p className="mt-1 text-ui text-muted-foreground">{subtitle}</p>
                       ) : null}
                     </div>
                   </div>
-                  {provider.available && (
-                    <div className="ml-auto flex shrink-0 items-center gap-2">
-                      {(provider.statusKey === "claude" || provider.statusKey === "codex") &&
-                        isLoggedIn && (
-                          <DefaultProviderControl
-                            provider={provider.statusKey === "claude" ? "anthropic" : "openai"}
-                            state={defaultProvider}
-                          />
-                        )}
-                      {provider.id === "claude-login" &&
-                      usesManagedApiKey &&
-                      configuredAnthropicProvider ? (
-                        <ButtonGroup>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className={AI_TOOL_ACTION_BUTTON_CLASS}
-                            onClick={openAnthropicProviderDialog}
-                          >
-                            {t("aiTools.otherProviders.changeProvider")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setRemoveAnthropicProviderOpen(true)}
-                            disabled={savingAnthropicProvider}
-                            className={`${AI_TOOL_ACTION_BUTTON_CLASS} text-destructive hover:bg-destructive/10 hover:text-destructive`}
-                          >
-                            {t("common.remove")}
-                          </Button>
-                        </ButtonGroup>
-                      ) : provider.id === "claude-login" && !usesApiKey && !isLoggedIn ? (
-                        <ButtonGroup>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className={AI_TOOL_ACTION_BUTTON_CLASS}
-                            onClick={() => setTerminalPreset(provider.id)}
-                          >
-                            {t("aiTools.logIn")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className={AI_TOOL_ACTION_BUTTON_CLASS}
-                            title={t("aiTools.otherProviders.apiProvidersTooltip")}
-                            onClick={openAnthropicProviderDialog}
-                          >
-                            {t("aiTools.otherProviders.apiKey")}
-                          </Button>
-                        </ButtonGroup>
-                      ) : (
-                        <>
-                          {provider.id === "claude-login" && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className={AI_TOOL_ACTION_BUTTON_CLASS}
-                              title={t("aiTools.otherProviders.apiProvidersTooltip")}
-                              onClick={openAnthropicProviderDialog}
-                            >
-                              {t("aiTools.otherProviders.apiKey")}
-                            </Button>
-                          )}
-                          {provider.statusKey === "codex" &&
-                            isLoggedIn &&
-                            status?.authMode === "chatgpt" && <ChatgptSettingsDropdown />}
-                          {!usesApiKey &&
-                            (isLoggedIn ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={logoutProvider === provider.statusKey && logoutPending}
-                                aria-label={
-                                  logoutProvider === provider.statusKey && logoutPending
-                                    ? t("aiTools.loggingOut")
-                                    : undefined
-                                }
-                                onClick={() => {
-                                  setLogoutError(null);
-                                  setLogoutProvider(
-                                    provider.id === "codex-login" ? "codex" : "claude",
-                                  );
-                                }}
-                                className={`${AI_TOOL_ACTION_BUTTON_CLASS} shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive`}
-                              >
-                                {logoutProvider === provider.statusKey && logoutPending ? (
-                                  <>
-                                    <Spinner
-                                      data-icon="inline-start"
-                                      size="sm"
-                                      label={t("aiTools.loggingOut")}
-                                    />
-                                    <span aria-hidden>{t("aiTools.loggingOut")}</span>
-                                  </>
-                                ) : (
-                                  t("aiTools.logOut")
-                                )}
-                              </Button>
-                            ) : (
-                              <AiToolSignInButtons
-                                methods={getSignInMethods(provider.id, t, {
-                                  openChatgptModal: () => setChatgptModalOpen(true),
-                                  openDeviceLogin: () => setDeviceLoginModalOpen(true),
-                                  openTerminal: (preset) => setTerminalPreset(preset),
-                                })}
-                              />
-                            ))}
-                        </>
-                      )}
-                    </div>
-                  )}
+                  <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                    {(connected || needsReauth) && statusPill}
+                    {headerActions}
+                  </div>
                 </div>
 
                 {shouldShowUsage && (
-                  <>
-                    <div className="my-3 border-t border-border" />
-                    {status.usage?.error && (
+                  <div className="border-t border-border p-4">
+                    {status.usage?.error ? (
                       <p role="alert" className="mb-3 text-ui text-destructive">
                         {t("aiTools.usage.unavailable")}
                       </p>
+                    ) : null}
+                    {provider.statusKey === "codex" && status.authMode === "chatgpt" && (
+                      <ChatgptCreditsUsage usage={status.usage} />
                     )}
-                    {provider.statusKey === "codex" &&
-                      isLoggedIn &&
-                      status.authMode === "chatgpt" && <ChatgptCreditsUsage usage={status.usage} />}
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1px_1fr] sm:gap-4">
-                      <UsageBar
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <UsageWindowTile
                         label={t("aiTools.usage.fiveHour")}
                         window={status.usage?.error ? undefined : status.usage?.fiveHour}
                         windowKey="fiveHour"
-                        resetsInLabel="settings:aiTools.usage.resetsIn"
                       />
-                      <div className="hidden bg-border sm:block" aria-hidden />
-                      <UsageBar
+                      <UsageWindowTile
                         label={t("aiTools.usage.sevenDay")}
                         window={status.usage?.error ? undefined : status.usage?.sevenDay}
                         windowKey="sevenDay"
-                        resetsInLabel="settings:aiTools.usage.resetsIn"
                       />
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
             );
@@ -1392,19 +1468,19 @@ export function AiToolsPanel({
         {/* Below the list rather than in a header row of its own, so the list
           starts right under the tabs like the other settings tabs. */}
         {showHeader && (
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            {refreshError && (
+          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+            {refreshError ? (
               <p role="alert" className="text-ui text-destructive">
                 {refreshError}
               </p>
-            )}
+            ) : null}
+            {showUsage && <LastChecked at={lastCheckedAt} />}
             <Button
               type="button"
-              variant="ghost"
-              size="sm"
+              variant="outline"
               onClick={() => void handleRefresh()}
               disabled={refreshPending}
-              className="text-muted-foreground"
+              className={AI_TOOL_ACTION_BUTTON_CLASS}
             >
               {refreshPending ? (
                 <Spinner data-icon="inline-start" size="sm" aria-hidden />

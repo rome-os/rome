@@ -7,8 +7,23 @@ export interface DeviceStatus {
   name: string;
   platform: string | null;
   status: "connected" | "not_connected" | "unknown";
+  /**
+   * When the device last reached Rome Cloud with its sign-in, from the list's
+   * `last_used_at`. Null when it never has or the value is no time, absent from a list that
+   * predates it.
+   */
+  lastUsedAt?: string | null;
   /** The device's audit log, from system.info. Absent for hosts that predate it. */
   audit?: { state: "ok" | "unavailable"; code?: string; message?: string };
+}
+
+/**
+ * Cloud's time as the ISO form the status schema takes, or null for one that
+ * is missing or unreadable, so a display-only field never fails the list.
+ */
+function isoTime(raw: unknown): string | null {
+  const time = typeof raw === "string" ? Date.parse(raw) : Number.NaN;
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
 export interface DevicesStatus {
@@ -73,6 +88,7 @@ export class DeviceStatusReader {
         name: typeof item.device_name === "string" ? item.device_name : item.id,
         platform: typeof item.platform === "string" ? item.platform : null,
         status: "unknown",
+        ...("last_used_at" in item ? { lastUsedAt: isoTime(item.last_used_at) } : {}),
       };
     });
     // Bound both parallel requests and each refresh's work, including large account histories.

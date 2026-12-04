@@ -8,7 +8,7 @@ Identity keeps a record of the identities that Rome knows, such as people, and i
 
 Rome knows a **person** by a record of its own: an id that Rome gave, a name and a picture. Outside Rome, the same person is an **account** on each platform that they use, such as a Telegram account, a Slack account or an email address. Identity records which account **belongs to** which person, so that Rome can ask who is behind an account.
 
-An account that Identity has no record for belongs to **nobody**. To prove that an account belongs to a person, Rome uses an **account code**. Rome shows a unique account code to the person while they are signed in, and the person sends it to Rome from the account. Identity then records that the account belongs to the person.
+An account that Identity has no record for belongs to **nobody**. To prove that an account belongs to a person, Rome uses an **account code**. Rome shows a unique account code to the person while they are signed in, and the person sends it to Rome from the account. Identity then records that the account belongs to the person. A Discord account needs no code: the signed-in person approves on Discord's own page that Rome may read which account is theirs, and Identity records the account Discord names.
 
 | Word | What it is |
 | --- | --- |
@@ -21,7 +21,7 @@ An account that Identity has no record for belongs to **nobody**. To prove that 
 ## Constraints
 
 - **An account belongs to at most one person.** A person can have many accounts, and an account never has two persons. Case: a Telegram account belongs to Mei. Recording it as Lin's is refused, and it still belongs to Mei.
-- **Identity records an account as a person's only when someone Rome trusts has shown that it is theirs.** The person proved it with an account code, Rome Cloud verified it at sign-in, or the guardian said so. Case: a Telegram account with the same name and picture as a member belongs to nobody until the member sends a code from it.
+- **Identity records an account as a person's only when someone Rome trusts has shown that it is theirs.** The person proved it with an account code, Discord named it after the person approved on Discord's page, Rome Cloud verified it at sign-in, or the guardian said so. Case: a Telegram account with the same name and picture as a member belongs to nobody until the member sends a code from it.
 
 ## Behavior at the edges
 
@@ -46,10 +46,10 @@ Identity uses no other part of Rome. The common layer that every part uses, such
 ### Decided against
 
 - **A role on a person.** Identity would then answer two questions, and every part that only asks who is behind an account would depend on roles.
-- **Rome Cloud's own id for a user as the account of a sign-in, in place of the email address.** The guardian invites a person by email address before that person has signed in, and Rome Cloud's id is known only at sign-in. Rome would need one more step that joins the invited address to the id, and an exception for the guardian.
+- **Rome Cloud's own id for a user as the account of a sign-in, in place of the email address.** A person can be invited by email address before that person has signed in, and Rome Cloud's id is known only at sign-in. Rome would need one more step that joins the invited address to the id, and an exception for the guardian.
 
 ### Accepted limits
 
 - **An email address that passes to someone else still belongs to the same person in Rome.** It stays so until that person is removed. Case: a member leaves their company, and the company gives the address to a new employee. The new employee signs in to Rome as that member.
-- **A new sign-in address belongs to nobody, also when a known person moved to it.** The guardian must invite the new address.
+- **A new sign-in address belongs to nobody, also when a known person moved to it.** The guardian must invite the person again.
 - **An account code proves only that the sender had the code.** Case: Mei gives her code to Lin, and Lin sends it from Lin's Telegram account. That account is then recorded as Mei's.

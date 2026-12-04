@@ -39,6 +39,7 @@ import { loadConfig } from "./config.js";
 import { createVoiceInputSource } from "./voice-input/index.js";
 import { createRomeCloudSpeechCredentials } from "./voice-output/rome-cloud-speech-credentials.js";
 import { createSpeakerSource } from "./voice-output/speaker-source.js";
+import { createOverSpeechJudge } from "./voice-conversation/over-speech.js";
 import { resolveCloudAuthEnabled } from "./access/cloud-auth-gate.js";
 import { createLogger } from "./logger.js";
 import {
@@ -74,14 +75,18 @@ import { createUsageAppDirectory } from "./usage/app-directory.js";
 import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attribution.js";
 import { UsageRecorder } from "./usage/recorder.js";
 import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
-import { type SessionActor, withoutSessionActor } from "./access/session-actor.js";
+import {
+  currentSessionActor,
+  type SessionActor,
+  withoutSessionActor,
+} from "./access/session-actor.js";
 import type { TeamActor } from "./access/team.js";
 import { reportBootVersion, commitBootVersion } from "./instance/boot-version-report.js";
 import { getBuildInfo } from "./build-info.js";
 import { containerUptimeMs } from "./instance/runtime.js";
 import {
   AppActionSchemaCache,
-  appActionSchemaCacheBuild,
+  appActionSchemaCacheScope,
 } from "./apps/actions/app-action-schema-cache.js";
 import {
   initTelemetry,
@@ -261,6 +266,8 @@ import {
 import { chatPromptFacts } from "./core/chat-prompt-facts.js";
 import { ROME_AGENT_TRAITS } from "./concierge/agent-traits.js";
 import { registerAgentNameAction } from "./app-host/agent-name-action.js";
+import { registerCallVoiceAction } from "./voice-output/call-voice-action.js";
+import { createSpeakingChanges } from "./voice-output/speaking-settings.js";
 import { agentToolNames, registerAgentTools } from "./wiring/agent-tools.js";
 import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
@@ -297,6 +304,8 @@ import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
+import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
+import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
 import { createAppStartedDispatcher } from "./apps/app-started.js";
 import { AgentSessionBridge } from "./core/agent-session-bridge.js";
@@ -338,6 +347,7 @@ import { Permissions } from "./access/permissions.js";
 import { loadAppPermissions } from "./apps/app-permissions.js";
 import { DashboardAccessState } from "./access/dashboard-access-state.js";
 import { DashboardAccessStore } from "./access/dashboard-access-store.js";
+import { teamInviteDelivery } from "./access/team-invites.js";
 import {
   VisitorAllowListSync,
   syncStoredVisitorAllowList,
@@ -428,6 +438,7 @@ import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
+  DISCORD_APP_KIND,
   deliverDiscordFrame,
   discordApp,
   isDiscordFrame,
@@ -1587,6 +1598,11 @@ async function main() {
       }),
       chatInstructions: taskChatInstructions({ webchatRepo }),
       ownAccountName: ownAccountNames(connectionRegistry),
+      // Rome is the dashboard's platform (docs/domains/chats.md).
+      platformOfChannel: (channel) => {
+        const platform = platformOfChannel(channel);
+        return platform === "webchat" ? "dashboard" : platform;
+      },
       sessionTracing: romeSessionTracing,
       turnUsage: new TurnUsageReporter({ usage: usageRecorder, apps: appCatalog }),
       folders: agentFolders(),
@@ -1952,6 +1968,9 @@ async function main() {
     telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },
   });
   const agentNameEvents = registerAgentNameAction(actionRegistry, { settingsRepo });
+  // Voice conversations in progress follow a voice or speed picked during them.
+  const speakingChanges = createSpeakingChanges();
+  registerCallVoiceAction(actionRegistry, { settingsRepo, changes: speakingChanges });
   // The messages the stopped process left open settle before any turn runs.
   const settledMarks = await settleMarksAfterRestart(
     concierge.deps.tasks.repo,
@@ -2133,10 +2152,11 @@ async function main() {
   });
   // Importing every app action module costs seconds of CPU on a small VM, and
   // boot needs only their schemas. A warm-pool VM boots once before a claim, so
-  // the claim boot finds every schema here.
+  // the claim boot finds every schema here, and so does the boot after an
+  // upgrade that leaves the app-runtime SDK alone.
   const appActionSchemaCache = await AppActionSchemaCache.load(
     getProfileAppActionSchemaCachePath(),
-    appActionSchemaCacheBuild(getBuildInfo()),
+    await appActionSchemaCacheScope(),
   );
   const appActionReload = await registerAppActions(
     actionLoader,
@@ -2406,6 +2426,8 @@ async function main() {
     // oauth_pending_attempts table for the begin-redirect + return-leg redeem.
     db,
   });
+  // The Discord accounts people connect in Settings → Team.
+  const teamDiscordAccounts = discordAccounts(db, accountProfilesRepo);
   // The kinds of connection laid out under connections/kinds/. Leaving a kind
   // out is deleting its line.
   const connectionKinds: KindMount[] = [
@@ -2426,6 +2448,26 @@ async function main() {
         (await createIdentity(db).personOf({ platform: "discord", accountId: userId }))?.name ??
         undefined,
       requester: requestRomeCloudAccount,
+      isOn: () =>
+        connectionRegistry
+          .all()
+          .some((connection) => connection.connectionKind === DISCORD_APP_KIND),
+      person: async () => ownBrowserPerson(db, await currentSessionActor()),
+      accountLinked: (link) => teamDiscordAccounts.linked(link),
+      accounts: {
+        of: (personId) => teamDiscordAccounts.of(personId),
+        teamNames: () => teamDiscordAccounts.byEmail([...dashboardAccessState.cloudEmails()]),
+        guardian: async () => {
+          const personId = await guardianPerson(db);
+          const account = personId ? await teamDiscordAccounts.of(personId) : null;
+          const name = await settingsRepo.get<unknown>("guardianName");
+          return {
+            name: typeof name === "string" && name ? name : null,
+            discord: account,
+          };
+        },
+        unlinked: (personId, userId) => teamDiscordAccounts.unlinked(personId, userId),
+      },
     }),
     linkedin({
       syncSink: refreshingAfter(
@@ -2523,6 +2565,7 @@ async function main() {
         tell: answerUnknownSenders({
           registry: connectionRegistry,
           publicOrigin: () => getConfiguredInstanceOrigin(),
+          connectsOnTeam: (connectionKind) => connectionKind === DISCORD_APP_KIND,
         }),
         isRomes: (account) =>
           connectedAccounts.get({ platform: account.platform, accountId: account.id }) !== null,
@@ -2987,8 +3030,15 @@ async function main() {
       }),
       transcriptionUsage: usageRecorder,
       speaker: createSpeakerSource({ credentials: speechCredentials }),
+      overSpeechJudges: () => createOverSpeechJudge(modelResolver),
+      speakingChanges,
       dashboardAccessStore,
       visitorAllowListSync,
+      teamInviteDelivery: teamInviteDelivery({
+        send: (mail) => mailProvider.send(mail),
+        provision: () => mailProvider.provision(),
+        notify: (body) => notifyClient.send({ body }),
+      }),
       phoneWatching,
       dashboardActivity,
       relayDrainer,

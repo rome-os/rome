@@ -122,6 +122,9 @@ final class DemoBackend: RomeBackend {
     private var counter = 0
     /// Share links, by chat.
     private var shares: [String: [ChatShareLink]] = [:]
+    /// The team: two members who signed in, and one who has not yet.
+    private var members = ["maya@example.com", "leo.chen@example.com", "sam@studio.dev"]
+    private var joinedMembers: Set<String> = ["maya@example.com", "leo.chen@example.com"]
 
     /// `updateRequired`: the full data on a Rome below the app's minimum, so the
     /// update page shows; "Update now" brings it up to date after a few seconds.
@@ -132,7 +135,9 @@ final class DemoBackend: RomeBackend {
     /// `longChat`: the full data with a main chat long enough to page, ending
     /// in a long digest that folds: what a cold launch from kept rows meets.
     /// It has more topic chats than the drawer's first page, too.
-    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat, olderTopics }
+    /// `voice`: the full data on a Rome that offers a voice conversation,
+    /// with a voice picked that is not the first.
+    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat, olderTopics, voice }
     private let variant: Variant
 
     init(variant: Variant = .full) {
@@ -262,6 +267,49 @@ final class DemoBackend: RomeBackend {
         topicChats.append(chat)
         messages[chat.id] = []
         return chat
+    }
+
+    /// A project and a computer to pick working folders from.
+    func chatLocations() async throws -> ChatLocations {
+        try JSONDecoder().decode(ChatLocations.self, from: Data(#"{"projects":{"projects":[{"name":"default"},{"name":"website","displayName":"website"},{"name":"trip-notes","displayName":"trip-notes"}]},"devices":[{"id":"demo-mac","name":"MacBook Pro","platform":"macos"}]}"#.utf8))
+    }
+
+    /// Folders made with New folder, by their parent.
+    private var demoNewFolders: [String: [String]] = [:]
+
+    func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing {
+        let here = path ?? "/Users/demo"
+        let names = (here == "/Users/demo" ? [".cache", ".config", ".ssh", "code", "Documents", "Downloads"] : ["rome", "website"]) + (demoNewFolders[here] ?? [])
+        return DeviceFolderListing(path: here, parent: here == "/" ? nil : "/", entries: names.map { .init(name: $0, type: "dir", hidden: $0.hasPrefix(".")) }, truncated: false)
+    }
+
+    func createProject(name: String) async throws -> ChatLocations.Project {
+        ChatLocations.Project(name: name, displayName: name)
+    }
+
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String {
+        demoNewFolders[parent, default: []].append(name)
+        return parent.hasSuffix("/") ? parent + name : parent + "/" + name
+    }
+
+    /// Each topic chat's settings, as Settings changed them.
+    private var demoTopicSettings: [String: TopicChatSettings] = [:]
+
+    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+        if let settings = demoTopicSettings[chatId] { return settings }
+        let name = topicChats.first { $0.id == chatId }?.name ?? ""
+        return TopicChatSettings(name: name, workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")])
+    }
+
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
+        var settings = try await topicSettings(chatId: chatId)
+        if let name {
+            settings.name = name
+            if let index = topicChats.firstIndex(where: { $0.id == chatId }) { topicChats[index].name = name }
+        }
+        if let workingFolders { settings.workingFolders = workingFolders }
+        demoTopicSettings[chatId] = settings
+        return settings
     }
 
     var origin: URL? { nil }
@@ -407,6 +455,16 @@ final class DemoBackend: RomeBackend {
     func revokeShare(id: String) async throws {
         try await pause(0.2)
         for key in shares.keys { shares[key]?.removeAll { $0.id == id } }
+    }
+
+    func team() async throws -> TeamMembers {
+        try await pause(0.25)
+        return TeamMembers(cloudEmailAccess: members, joined: members.filter(joinedMembers.contains))
+    }
+
+    func removeMember(email: String) async throws {
+        try await pause(0.2)
+        members.removeAll { $0 == email }
     }
 
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn {
@@ -670,13 +728,20 @@ final class DemoBackend: RomeBackend {
             )
         }
         let price = ChatOutput.Source(chatId: "chat-price", name: "价格追踪：发提醒邮件")
+        // More than ten, so the tab offers its filters.
         return [
             output("out-plan", "written", "京都行程.md", mime: "text/markdown", minutesAgo: 12),
             output("out-hotel", "shown", "hotel.jpg", link: "/projects/demo/trip/hotel.jpg", mime: "image/jpeg", minutesAgo: 40),
+            output("out-route", "shown", "route-map.jpg", link: "/projects/demo/trip/hotel.jpg", mime: "image/jpeg", minutesAgo: 90),
             output("out-prices", "written", "price-history.csv", mime: "text/csv", minutesAgo: 150, from: price),
             output("out-kitchen", "shown", "kitchen.jpg", link: "/projects/demo/home/kitchen.jpg", mime: "image/jpeg", minutesAgo: 2 * 1440),
             output("out-report", "written", "weekly_report.pdf", mime: "application/pdf", minutesAgo: 3 * 1440),
+            output("out-receipts", "written", "receipts-november.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", minutesAgo: 4 * 1440),
             output("out-script", "written", "rename-photos.py", mime: "text/x-python", minutesAgo: 5 * 1440, missing: true),
+            output("out-voice", "shown", "voice-note.m4a", mime: "audio/mp4", minutesAgo: 6 * 1440),
+            output("out-menu", "written", "dinner-menu.html", mime: "text/html", minutesAgo: 7 * 1440),
+            output("out-garden", "shown", "garden.mp4", mime: "video/mp4", minutesAgo: 8 * 1440),
+            output("out-notes", "written", "reading-notes.md", mime: "text/markdown", minutesAgo: 9 * 1440),
         ]
     }
 
@@ -928,6 +993,22 @@ final class DemoBackend: RomeBackend {
 
     func isGuardian() async -> Bool { variant != .visitor }
 
+    /// The voice a voice conversation speaks with, in the `voice` demo.
+    private var speaking = VoiceSpeaking(voice: "Grace", speed: 1)
+
+    func voiceConversationInfo() async throws -> VoiceConversationInfo? {
+        variant == .voice ? VoiceConversationInfo(available: true) : nil
+    }
+
+    func voiceSpeaking() async throws -> VoiceSpeaking {
+        variant == .voice ? speaking : .standard
+    }
+
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking {
+        if variant == .voice { self.speaking = speaking }
+        return speaking
+    }
+
     func apps() async throws -> [InstalledApp] {
         try await pause(0.3)
         let few = [
@@ -938,7 +1019,7 @@ final class DemoBackend: RomeBackend {
             InstalledApp(id: "browser-automation", displayName: "Browser", description: "Ships with Rome", fullHref: "/full/apps/browser-automation", origin: "builtin"),
         ]
         switch variant {
-        case .full, .visitor, .updateOffered, .longChat, .olderTopics:
+        case .full, .visitor, .updateOffered, .longChat, .olderTopics, .voice:
             return few
         case .manyApps:
             let names = ["记账本", "Recipes", "Workout plan", "家庭相册", "Plant care", "Budget", "单词卡片", "Meal planner",
@@ -962,9 +1043,19 @@ final class DemoBackend: RomeBackend {
     /// Services connected so far; GitHub is from the start.
     private var connected: [String: String] = ["github": "lin-dev"]
 
+    /// Routines turned on from a card in the demo.
+    private var madeRoutines: [RoutineRef] = []
+
     func routines() async throws -> [RoutineRef] {
         if variant == .visitor { throw APIError.server(status: 403, message: nil) }
-        return [RoutineRef(id: "r-books", name: "每周读书小结", key: "chat-routine:books", enabled: true)]
+        return [RoutineRef(id: "r-books", name: "每周读书小结", key: "chat-routine:books", enabled: true)] + madeRoutines
+    }
+
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef {
+        try await pause(0.6)
+        let made = RoutineRef(id: "r-\(madeRoutines.count + 1)", name: body["name"]?.string, key: body["key"]?.string, enabled: true)
+        madeRoutines.append(made)
+        return made
     }
 
     func connectors() async throws -> [ConnectorState] {
@@ -1012,9 +1103,7 @@ final class DemoBackend: RomeBackend {
     static let questionCards: JSONValue = try! JSONDecoder().decode(JSONValue.self, from: Data(#"{"q-hk":{"components":[{"id":"q0-text","component":"Text","text":"你是想查海口明天的天气，还是了解海口这座城市？","variant":"h5"},{"id":"q0-title","component":"Row","children":["q0-text"]},{"id":"q0-pick","component":"ChoicePicker","variant":"mutuallyExclusive","options":[{"label":"查明天的天气","value":"查明天的天气"},{"label":"了解这座城市","value":"了解这座城市"}],"value":{"path":"/answers/0/values"},"clears":{"path":"/answers/0/text"}},{"id":"q0-own","component":"TextField","label":"你是想查海口明天的天气，还是了解海口这座城市？","value":{"path":"/answers/0/text"},"variant":"shortText","placeholder":{"string":"typeOwn"},"clears":{"path":"/answers/0/values"}},{"id":"q0","component":"Column","children":["q0-title","q0-pick","q0-own"]},{"id":"send-label","component":"Text","text":{"string":"send"}},{"id":"send","component":"Button","child":"send-label","variant":"primary","action":{"event":{"name":"send","context":{"answers":{"path":"/answers"}}}},"checks":[{"condition":{"call":"or","args":{"values":[{"call":"required","args":{"value":{"path":"/answers/0/values"}}},{"call":"required","args":{"value":{"path":"/answers/0/text"}}}]}},"message":""}]},{"id":"dismiss-label","component":"Text","text":{"string":"dismiss"}},{"id":"dismiss","component":"Button","child":"dismiss-label","variant":"borderless","action":{"event":{"name":"dismiss"}}},{"id":"actions","component":"Row","children":["dismiss","send"],"justify":"end"},{"id":"root","component":"Column","children":["q0","actions"]}],"data":{"answers":[{"values":[],"text":""}]}},"q-mail":{"components":[{"id":"q0-text","component":"Text","text":"摘要里要包括哪些？","variant":"h5"},{"id":"q0-title","component":"Row","children":["q0-text"]},{"id":"q0-pick","component":"ChoicePicker","variant":"multipleSelection","options":[{"label":"需要我回复的","value":"需要我回复的","description":"别人在等你答复的邮件"},{"label":"账单和收据","value":"账单和收据"},{"label":"新闻简报","value":"新闻简报","description":"订阅的周报和新闻"}],"value":{"path":"/answers/0/values"}},{"id":"q0","component":"Column","children":["q0-title","q0-pick"]},{"id":"q1-text","component":"Text","text":"几点发给你？","variant":"h5"},{"id":"q1-title","component":"Row","children":["q1-text"]},{"id":"q1-own","component":"TextField","label":"几点发给你？","value":{"path":"/answers/1/text"},"variant":"longText","placeholder":{"string":"typeAnswer"}},{"id":"q1","component":"Column","children":["q1-title","q1-own"]},{"id":"send-label","component":"Text","text":{"string":"send"}},{"id":"send","component":"Button","child":"send-label","variant":"primary","action":{"event":{"name":"send","context":{"answers":{"path":"/answers"}}}},"checks":[{"condition":{"call":"required","args":{"value":{"path":"/answers/0/values"}}},"message":""},{"condition":{"call":"required","args":{"value":{"path":"/answers/1/text"}}},"message":""}]},{"id":"dismiss-label","component":"Text","text":{"string":"dismiss"}},{"id":"dismiss","component":"Button","child":"dismiss-label","variant":"borderless","action":{"event":{"name":"dismiss"}}},{"id":"actions","component":"Row","children":["dismiss","send"],"justify":"end"},{"id":"root","component":"Column","children":["q0","q1","actions"]}],"data":{"answers":[{"values":["需要我回复的"],"text":""},{"values":[],"text":"每天早上 8 点"}]}},"q-1":{"components":[{"id":"q0-text","component":"Text","text":"调研范围只看国内产品，还是包括海外？","variant":"h5"},{"id":"q0-title","component":"Row","children":["q0-text"]},{"id":"q0-pick","component":"ChoicePicker","variant":"mutuallyExclusive","options":[{"label":"只看国内","value":"只看国内"},{"label":"包括海外","value":"包括海外"}],"value":{"path":"/answers/0/values"},"clears":{"path":"/answers/0/text"}},{"id":"q0-own","component":"TextField","label":"调研范围只看国内产品，还是包括海外？","value":{"path":"/answers/0/text"},"variant":"shortText","placeholder":{"string":"typeOwn"},"clears":{"path":"/answers/0/values"}},{"id":"q0","component":"Column","children":["q0-title","q0-pick","q0-own"]},{"id":"send-label","component":"Text","text":{"string":"send"}},{"id":"send","component":"Button","child":"send-label","variant":"primary","action":{"event":{"name":"send","context":{"answers":{"path":"/answers"}}}},"checks":[{"condition":{"call":"or","args":{"values":[{"call":"required","args":{"value":{"path":"/answers/0/values"}}},{"call":"required","args":{"value":{"path":"/answers/0/text"}}}]}},"message":""}]},{"id":"dismiss-label","component":"Text","text":{"string":"dismiss"}},{"id":"dismiss","component":"Button","child":"dismiss-label","variant":"borderless","action":{"event":{"name":"dismiss"}}},{"id":"actions","component":"Row","children":["dismiss","send"],"justify":"end"},{"id":"root","component":"Column","children":["q0","actions"]}],"data":{"answers":[{"values":[],"text":""}]}},"q-login":{"components":[{"id":"q0-text","component":"Text","text":"深色模式下按钮用珊瑚色，还是用中性色？","variant":"h5"},{"id":"q0-title","component":"Row","children":["q0-text"]},{"id":"q0-pick","component":"ChoicePicker","variant":"mutuallyExclusive","options":[{"label":"珊瑚色","value":"珊瑚色"},{"label":"中性色","value":"中性色"}],"value":{"path":"/answers/0/values"}},{"id":"q0","component":"Column","children":["q0-title","q0-pick"]},{"id":"send-label","component":"Text","text":{"string":"send"}},{"id":"send","component":"Button","child":"send-label","variant":"primary","action":{"event":{"name":"send","context":{"answers":{"path":"/answers"}}}},"checks":[{"condition":{"call":"required","args":{"value":{"path":"/answers/0/values"}}},"message":""}]},{"id":"dismiss-label","component":"Text","text":{"string":"dismiss"}},{"id":"dismiss","component":"Button","child":"dismiss-label","variant":"borderless","action":{"event":{"name":"dismiss"}}},{"id":"actions","component":"Row","children":["dismiss","send"],"justify":"end"},{"id":"root","component":"Column","children":["q0","actions"]}],"data":{"answers":[{"values":[],"text":""}]}},"q-login-card":[{"values":["珊瑚色"],"text":""}]}"#.utf8))
 
     /// A share-location card as core stores it (`locationCardUi`).
-    /// `autoShare` marks the card as core does for a turn the guardian's own
-    /// message started, so the app may answer it by itself.
-    static func locationCard(_ toolUseId: String, reason: String, autoShare: Bool = false, appId: String = "core") -> JSONValue {
+    static func locationCard(_ toolUseId: String, reason: String, appId: String = "core") -> JSONValue {
         func c(_ id: String, _ kind: String, _ props: [String: JSONValue]) -> JSONValue {
             .object(props.merging(["id": .string(id), "component": .string(kind)]) { a, _ in a })
         }
@@ -1024,11 +1113,11 @@ final class DemoBackend: RomeBackend {
             "type": .string("pending_interaction"), "toolUseId": .string(toolUseId), "appId": .string(appId),
             "render": .object([
                 "kind": .string("inline"), "componentId": .string("location-card"), "builtin": .bool(true),
-                "props": .object(autoShare ? ["reason": .string(reason), "autoShare": .bool(true)] : ["reason": .string(reason)]),
+                "props": .object(["reason": .string(reason)]),
                 "ui": .object([
-                    "data": .object((autoShare ? ["autoShare": .bool(true)] : [:]).merging([
+                    "data": .object([
                         "romeStrings": .object(["shareLocationTitle": .string("Share your location?"), "notNow": .string("Not now"), "share": .string("Share")]),
-                    ]) { a, _ in a }),
+                    ]),
                     "components": .array([
                     c("root", "Column", ["children": ids(["title", "note", "actions"])]),
                     c("title", "Text", ["text": .object(["path": .string("/romeStrings/shareLocationTitle")]), "variant": .string("h4"), "icon": .string("map-pin")]),
@@ -1240,6 +1329,21 @@ final class DemoBackend: RomeBackend {
             .object(["type": .string("reply_to"), "messageId": .string(original), "author": .string("agent"), "text": .string(quoting)]),
             .object(["type": .string("text"), "content": .string(text)]),
         ]), createdAt: RomeDate.string(date))
+    }
+
+    /// The message with a comment on text selected in `original`, as the
+    /// server stores one: after the reply's quote, before the text.
+    private func commented(_ message: ChatMessage, on original: String, quoting: String, note: String) -> ChatMessage {
+        guard var stored = try? JSONDecoder().decode([JSONValue].self, from: Data(message.content.utf8)) else { return message }
+        let comment: JSONValue = .object([
+            "type": .string("comment"), "note": .string(note),
+            "quotes": .array([.object(["messageId": .string(original), "author": .string("agent"), "text": .string(quoting)])]),
+        ])
+        let at = stored.firstIndex { $0["type"]?.string == "text" } ?? stored.count
+        stored.insert(comment, at: at)
+        var message = message
+        message.content = json(stored)
+        return message
     }
 
     private func taskPart(_ chatId: String, _ title: String, show: String, card: JSONValue? = nil, at date: Date, session: String = conciergeChatID) -> ChatMessage {
@@ -1465,7 +1569,7 @@ final class DemoBackend: RomeBackend {
             user("k4", "顺便看下四月京都的天气。", at: at(8, 58), session: "topic-trip"),
             agent("四月白天 15–20 度，早晚凉，带件外套。月初樱花还在。", at: at(8, 59), session: "topic-trip"),
             agent("酒店比较好了：河原町那家离车站最近，价格中等。\n\n![河原町酒店外观](/api/projects/asset/hotel.jpg?path=projects%2Fdemo%2Ftrip%2Fhotel.jpg)\n\n要我按它来排吗？", at: at(9, 20), session: "topic-trip", id: "k5"),
-            reply("k6", "就按它排。", to: "k5", quoting: "酒店比较好了：河原町那家离车站最近，价格中等。", at: at(9, 24), session: "topic-trip"),
+            commented(reply("k6", "就按它排。", to: "k5", quoting: "酒店比较好了：河原町那家离车站最近，价格中等。", at: at(9, 24), session: "topic-trip"), on: "k5", quoting: "离车站最近", note: "走过去要几分钟？"),
         ]
         // A photo the guardian sent, stored the way the server stores it, and a long reply.
         let kitchen = "projects/demo/home/kitchen.jpg"
@@ -1644,7 +1748,16 @@ final class DemoBackend: RomeBackend {
             ], at: at(11, 2), session: routine),
             // The AI tools card was answered on the web: its row says Done.
             parts([.object(["type": .string("interaction_result"), "toolUseId": .string("ai-1"), "output": .object(["connected": .bool(true)])])], at: at(11, 3), session: routine, role: "user"),
+            // A request for vault secrets: approved with the PIN, on the web only.
+            parts([.object([
+                "type": .string("approval_card"), "approvalId": .string("ap-vault"), "actionName": .string(MessagePart.ApprovalPart.vaultApply), "status": .string("pending"),
+                "preview": .object(["kind": .string("secret_access"), "title": .string("使用保险库里的密钥"), "summary": .string("读取出版社后台的账号，查本周的新书目录"), "fields": .array([
+                    .object(["label": .string("密钥"), "value": .string("PUBLISHER_LOGIN")]),
+                    .object(["label": .string("时长"), "value": .string("15 分钟")]),
+                ])]),
+            ])], at: at(11, 4), session: routine),
         ]
+        approvals["ap-vault"] = ApprovalRecord(id: "ap-vault", status: "pending")
         // What goes wrong: a limit before a turn ran, a turn that failed midway, a
         // switch of model, and messages the instance could not hand over.
         func marked(_ message: ChatMessage, _ reaction: String?, status: String? = nil, inputState: String? = nil, turn: String? = nil) -> ChatMessage {

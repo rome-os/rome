@@ -119,18 +119,113 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
         #expect(RoutineCardText.status(.notOn) == "Not on")
         #expect(RoutineCardText.status(.on(routineId: "r")) == "On")
         #expect(RoutineCardText.status(.paused(routineId: "r")) == "Paused")
-        #expect(RoutineCardText.link(nil) == "Turn it on on the web")
-        #expect(RoutineCardText.link(.notOn) == "Turn it on on the web")
-        #expect(RoutineCardText.link(.on(routineId: "r")) == "Open in Routines")
     }
 
-    /// An unsaved proposal is turned on from its own card, so the link opens
-    /// that card's chat; Routines cannot turn it on. A saved routine opens its page.
-    @Test func theLinkGoesWhereTheRoutineCanBeTurnedOn() {
-        let origin = URL(string: "https://me.romeos.cc")!
-        #expect(RoutineCardText.destination(.notOn, origin: origin, sessionId: "topic-1", mainChatServerID: nil).absoluteString == "https://me.romeos.cc/chat/topic-1")
-        #expect(RoutineCardText.destination(nil, origin: origin, sessionId: conciergeChatID, mainChatServerID: "c-42").absoluteString == "https://me.romeos.cc/message")
-        #expect(RoutineCardText.destination(.paused(routineId: "r2"), origin: origin, sessionId: "topic-1", mainChatServerID: nil).absoluteString == "https://me.romeos.cc/routines/r2")
+    /// Turn it on sends what the dashboard's card sends: the card's key, and
+    /// the chat it is in. The main chat's stand-in id is no chat to name.
+    @Test func turningItOnSendsTheCardsRoutine() {
+        let card = draft("schedule")
+        #expect(RoutineCardText.createBody(card, chatId: "topic-1") == .object([
+            "name": .string("Friday digest"), "trigger": .object(["type": .string("schedule")]),
+            "actionName": .string("digest"), "args": .object([:]), "enabled": .bool(true),
+            "key": .string("chat-routine:1"), "chatId": .string("topic-1"),
+        ]))
+        // The guardian's main chat is `concierge` on the server too: named, so
+        // the routine works for it and lists there.
+        #expect(RoutineCardText.createBody(card, chatId: conciergeChatID)?["chatId"] == .string(conciergeChatID))
+        #expect(RoutineCardText.createBody(draft("schedule", key: nil), chatId: "c")?["key"] == nil)
+        // Offered only once the routines were read and none is the card's.
+        #expect(RoutineCardText.offersTurnOn(card, status: .notOn))
+        #expect(!RoutineCardText.offersTurnOn(card, status: nil))
+        #expect(!RoutineCardText.offersTurnOn(card, status: .on(routineId: "r")))
+    }
+
+    /// Before it is turned on, the card says exactly what will run, as the
+    /// web's Details does: the message and channel, or the summary and
+    /// fields, and the action.
+    @Test func aDraftSaysWhatWillRun() {
+        let message = draft("schedule", preview: ["kind": "sensitive_message", "text": "Rent is due Friday", "channel": "telegram"])
+        #expect(RoutineCardText.rows(message, details: true) == [
+            .init(label: "Runs", value: "Every Friday at 9:00 AM"),
+            .init(label: "Then", value: "Send a message"),
+            .init(label: "Details", value: "Rent is due Friday"),
+            .init(label: "Channel", value: "telegram"),
+            .init(label: "Action", value: "digest", code: true),
+        ])
+        let generic = draft("schedule", preview: ["kind": "generic", "title": "Post to Slack", "summary": "Weekly digest", "fields": [["label": "Channel", "value": "#team"]]])
+        #expect(RoutineCardText.rows(generic, details: true).suffix(3) == [
+            .init(label: "Details", value: "Weekly digest"),
+            .init(label: "Channel", value: "#team"),
+            .init(label: "Action", value: "digest", code: true),
+        ])
+        // Once on, the card is its summary again.
+        #expect(RoutineCardText.rows(message) == Array(RoutineCardText.rows(message, details: true).prefix(2)))
+    }
+
+    /// A card written without the action it fires cannot be made here.
+    @Test func aCardWithoutItsActionOffersNoTurnOn() {
+        let part: [String: Any] = ["type": "routine_draft_card", "toolUseId": "t1", "routineKey": "chat-routine:1",
+                                   "draft": ["name": "Digest", "trigger": ["type": "schedule"], "watchLabel": "", "thenSummary": ""]]
+        guard case .routineDraft(let parsed) = parts([part]).first else { Issue.record("no routine card"); return }
+        #expect(parsed.spec == nil)
+        #expect(!RoutineCardText.offersTurnOn(parsed, status: .notOn))
+        #expect(RoutineCardText.createBody(parsed, chatId: "c") == nil)
+    }
+
+    @MainActor
+    @Test func aRoutineTurnedOnShowsOnAtOnce() async {
+        let backend = FakeBackend()
+        backend.routineList = []
+        backend.createReply = .success(RoutineRef(id: "r9", name: "Friday digest", key: "chat-routine:1", enabled: true))
+        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
+        await store.loadRoutines()
+        let card = draft("schedule")
+        #expect(store.routineStatus(card) == .notOn)
+        await store.turnOn(card)
+        #expect(backend.created.count == 1)
+        #expect(store.routineStatus(card) == .on(routineId: "r9"))
+        #expect(store.turningOn.isEmpty && store.turnOnErrors.isEmpty)
+    }
+
+    /// Made already elsewhere and paused since: the card reads it, not "On".
+    @MainActor
+    @Test func aRoutineMadeAlreadyShowsItsOwnState() async {
+        let backend = FakeBackend()
+        backend.routineList = []
+        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
+        await store.loadRoutines()
+        backend.routineList = [RoutineRef(id: "r2", name: "Friday digest", key: "chat-routine:1", enabled: false)]
+        backend.createReply = .failure(.server(status: 409, message: "A routine with this key already exists"))
+        await store.turnOn(draft("schedule"))
+        #expect(store.routineStatus(draft("schedule")) == .paused(routineId: "r2"))
+        #expect(store.turnOnErrors.isEmpty)
+    }
+
+    /// Made already, but the list cannot be read back: the card says so
+    /// rather than offer a press that is refused again.
+    @MainActor
+    @Test func aRoutineMadeAlreadyButUnreadSaysSo() async {
+        let backend = FakeBackend()
+        backend.routineList = []
+        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
+        await store.loadRoutines()
+        backend.routineList = nil
+        backend.createReply = .failure(.server(status: 409, message: "A routine with this key already exists"))
+        await store.turnOn(draft("schedule"))
+        #expect(store.turnOnErrors["t1"] == "Already on. Open Routines to see it.")
+    }
+
+    @MainActor
+    @Test func aRefusedRoutineSaysWhy() async {
+        let backend = FakeBackend()
+        backend.routineList = []
+        backend.createReply = .failure(.server(status: 400, message: "Unknown action: digest"))
+        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
+        await store.loadRoutines()
+        await store.turnOn(draft("schedule"))
+        #expect(store.turnOnErrors["t1"] == "Unknown action: digest")
+        #expect(store.routineStatus(draft("schedule")) == .notOn)
+        #expect(RoutineCardText.failure(APIError.decoding) == "Could not turn it on")
     }
 
     @MainActor

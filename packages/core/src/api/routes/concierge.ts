@@ -101,7 +101,9 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     } satisfies ConciergeChatWorkResponse);
   });
 
-  // Starts a topic chat for the caller on their main chat's model. 404 without the Concierge service.
+  // Starts a topic chat for the caller on their main chat's model, with the
+  // working folders it names. 404 without the Concierge service; 400 with the
+  // reason for a folder that fails its check.
   app.post("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
@@ -115,8 +117,15 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       return c.json({ error: "name must not be empty" }, 400);
     }
-    const chat = await concierge.startTopicChat(owner, body.name);
-    return c.json({ ...chat, unread: 0 }, 201);
+    // Working folders a new chat's blank page picked: each is checked as its
+    // Settings dialog checks it, and a refused one starts no chat.
+    try {
+      const chat = await concierge.startTopicChat(owner, body.name, body.workingFolders);
+      return c.json({ ...chat, unread: 0 }, 201);
+    } catch (error) {
+      if (!(error instanceof TopicChatSettingsError)) throw error;
+      return c.json({ error: error.message, code: error.code }, 400);
+    }
   });
 
   // A topic chat's settings: its name and working folders. Every member

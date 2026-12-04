@@ -63,29 +63,11 @@
       "findingMessage": "正在查找消息…"
     },
     "messageDetails": "消息详情",
-    "chooseFolder": "选择文件夹…",
-    "removeFolder": "移除文件夹",
+    "draftFolders": "话题工作目录",
+    "addWorkingFolder": "添加工作目录",
     "composerMenu": "添加文件或切换模型",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
-    "empty": {
-      "welcome": "有什么想法？",
-      "label": "建议",
-      "starters": {
-        "life": {
-          "label": "账单和杂事放这里",
-          "text": "把我的账单、快递和其他杂事放在这里，到期前提醒我"
-        },
-        "work": {
-          "label": "跟进工作和会议",
-          "text": "在这里跟进我的工作：项目进度、PR 和会议"
-        },
-        "trip": {
-          "label": "规划下个月的旅行",
-          "text": "帮我规划下个月的旅行，相关的事都放在这里"
-        }
-      }
-    },
     "activity": {
       "idle": "空闲",
       "needsYou": "等你回复",
@@ -213,7 +195,23 @@
     "closeChain": "关闭回复串",
     "loadingChain": "正在加载回复串",
     "loadFailed": "无法加载回复串",
-    "retry": "重试"
+    "retry": "重试",
+    "chipPrefix": "回复："
+  },
+  "comment": {
+    "askRome": "Ask Rome",
+    "placeholder": "问问 Rome…",
+    "note": "评论",
+    "add": "添加",
+    "save": "保存",
+    "edit": "编辑评论",
+    "remove": "删除评论",
+    "preview": "评论：{{note}}",
+    "noNote": "没写评论，只有引用",
+    "tooManyQuotes": "一条评论最多引用 {{max}} 条消息。",
+    "tooManyComments": "一条消息最多带 {{max}} 条评论，先发送这些吧。",
+    "close": "关闭",
+    "cancel": "取消"
   },
   "senderGuardian": "守护者",
   "inputState": {
@@ -619,12 +617,14 @@
     "createTitle": "创建项目",
     "createPlaceholder": "新项目名称",
     "createButton": "创建",
+    "connectOnCreate": "创建后与 GitHub 仓库同步",
     "createAction": "创建项目",
     "searchPlaceholder": "搜索项目…",
     "listLabel": "项目列表",
     "clearSearch": "清除搜索",
     "noProjectsFound": "在 {{path}} 中未找到项目。",
     "noMatches": "没有匹配的项目。",
+    "noProjects": "还没有项目。",
     "noMatchesQuery": "没有项目匹配 “{{query}}”。",
     "noProjectSelected": "未选择项目",
     "errors": {
@@ -642,6 +642,19 @@
       "truncated": "只显示前 1,000 项。",
       "up": "返回上一级",
       "useFolder": "使用此文件夹",
+      "newFolder": "新建文件夹",
+      "newFolderPlaceholder": "文件夹名称",
+      "createFolder": "创建",
+      "newFolderErrors": {
+        "already_exists": "这里已有同名的文件或文件夹。",
+        "invalid_name": "文件夹名称不能包含 / 或 \\。",
+        "upgrade_required": "请先在这台设备上更新 rome-node，才能新建文件夹。",
+        "offline": "设备离线。",
+        "not_found": "这个文件夹已不存在。",
+        "not_a_directory": "这个路径不是文件夹。",
+        "permission_denied": "设备上的用户无权在这里新建文件夹。",
+        "unavailable": "无法新建文件夹。"
+      },
       "thisDevice": "本机",
       "reasons": {
         "offline": "离线",
@@ -686,6 +699,8 @@
     "greeting": "你好 {{name}},",
     "greetingFallback": "欢迎,",
     "headline": "我们从哪里开始?",
+    "mainHeadline": "今天要做点什么?",
+    "topicHeadline": "这个话题聊什么?",
     "pinnedChats": "置顶对话",
     "romeNews": "Rome 动态",
     "startWithPrompt": "试试这些提示"
@@ -743,7 +758,7 @@
     "start": "语音对话",
     "mute": "静音",
     "unmute": "取消静音",
-    "end": "结束",
+    "end": "结束语音对话",
     "state": {
       "listening": "在听",
       "thinking": "在想",

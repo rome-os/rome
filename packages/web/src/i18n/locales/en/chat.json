@@ -63,29 +63,11 @@
       "findingMessage": "Finding message…"
     },
     "messageDetails": "Message details",
-    "chooseFolder": "Choose folder…",
-    "removeFolder": "Remove folder",
+    "draftFolders": "Topic working folders",
+    "addWorkingFolder": "Add working folder",
     "composerMenu": "Add files or change the model",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
-    "empty": {
-      "welcome": "What's on your mind?",
-      "label": "Suggestions",
-      "starters": {
-        "life": {
-          "label": "Keep my bills and errands here",
-          "text": "Keep my bills, deliveries and other errands here, and remind me before anything is due"
-        },
-        "work": {
-          "label": "Track my work and meetings",
-          "text": "Track my work here: project progress, PRs and meetings"
-        },
-        "trip": {
-          "label": "Plan next month's trip",
-          "text": "Help me plan next month's trip, and keep everything about it here"
-        }
-      }
-    },
     "activity": {
       "idle": "Idle",
       "needsYou": "Waiting for your answer",
@@ -213,7 +195,23 @@
     "closeChain": "Close reply chain",
     "loadingChain": "Loading reply chain",
     "loadFailed": "Could not load the reply chain",
-    "retry": "Retry"
+    "retry": "Retry",
+    "chipPrefix": "Reply:"
+  },
+  "comment": {
+    "askRome": "Ask Rome",
+    "placeholder": "Ask Rome about this…",
+    "note": "Comment",
+    "add": "Add",
+    "save": "Save",
+    "edit": "Edit comment",
+    "remove": "Remove comment",
+    "preview": "Comment: {{note}}",
+    "noNote": "No comment, just the quote",
+    "tooManyQuotes": "Select at most {{max}} messages for one comment.",
+    "tooManyComments": "A message takes at most {{max}} comments. Send these first.",
+    "close": "Close",
+    "cancel": "Cancel"
   },
   "senderGuardian": "Guardian",
   "inputState": {
@@ -619,12 +617,14 @@
     "createTitle": "Create project",
     "createPlaceholder": "New project name",
     "createButton": "Create",
+    "connectOnCreate": "Sync with a GitHub repo after creating",
     "createAction": "Create project",
     "searchPlaceholder": "Search projects…",
     "listLabel": "Projects",
     "clearSearch": "Clear search",
     "noProjectsFound": "No projects found in {{path}}.",
     "noMatches": "No matching projects.",
+    "noProjects": "No projects yet.",
     "noMatchesQuery": "No projects match “{{query}}”.",
     "noProjectSelected": "no project selected",
     "errors": {
@@ -642,6 +642,19 @@
       "truncated": "Showing the first 1,000 items.",
       "up": "Up one level",
       "useFolder": "Use this folder",
+      "newFolder": "New folder",
+      "newFolderPlaceholder": "Folder name",
+      "createFolder": "Create",
+      "newFolderErrors": {
+        "already_exists": "Something with this name is already here.",
+        "invalid_name": "A folder name can't contain / or \\.",
+        "upgrade_required": "Update rome-node on this device to create folders.",
+        "offline": "The device is offline.",
+        "not_found": "This folder no longer exists.",
+        "not_a_directory": "This path is not a folder.",
+        "permission_denied": "The device's user can't create folders here.",
+        "unavailable": "Could not create the folder."
+      },
       "thisDevice": "This device",
       "reasons": {
         "offline": "Offline",
@@ -686,6 +699,8 @@
     "greeting": "Hi {{name}},",
     "greetingFallback": "Welcome,",
     "headline": "What should we create?",
+    "mainHeadline": "What should we get done?",
+    "topicHeadline": "What's this topic about?",
     "pinnedChats": "Pinned chats",
     "romeNews": "Rome News",
     "startWithPrompt": "Start with a prompt"
@@ -743,7 +758,7 @@
     "start": "Voice conversation",
     "mute": "Mute",
     "unmute": "Unmute",
-    "end": "End",
+    "end": "End voice conversation",
     "state": {
       "listening": "Listening",
       "thinking": "Thinking",

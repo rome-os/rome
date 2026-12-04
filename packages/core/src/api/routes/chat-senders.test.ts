@@ -4,7 +4,7 @@ import { TurnLinks } from "../../sessions/turn-links.js";
 import { buildAgent, createTestDb, type TestDb } from "../../test/helpers.js";
 import { ChatsWebChatRepository } from "../../webchat/chats-webchat-repository.js";
 import { WebChatRepository } from "../../webchat/repository.js";
-import { resolveChatSenders } from "./chat-senders.js";
+import { resolveChatSenders, whoWrote } from "./chat-senders.js";
 import { resolveReply } from "./webchat-reply.js";
 
 const text = (content: string) => JSON.stringify([{ type: "text", content }]);
@@ -122,6 +122,26 @@ describe("resolveChatSenders and resolveReply", () => {
       ownRowOnly: true,
     });
     expect(quote).toMatchObject({ ok: true, part: { author: "automated", name: "Milo" } });
-    if (quote.ok) expect(quote.promptLine).toContain("Milo: Status?");
+    if (quote.ok) expect(quote.promptElement).toContain('who="agent Milo">Status?</message>');
+  });
+});
+
+describe("whoWrote", () => {
+  it("names a person by name and role, as a connected account's sender reads", () => {
+    expect(whoWrote({ kind: "guardian", name: "Ana Lopez", avatarUrl: null })).toBe(
+      "Ana Lopez, guardian",
+    );
+    expect(whoWrote({ kind: "guardian", name: null, avatarUrl: null })).toBe("guardian");
+    expect(
+      whoWrote({ kind: "visitor", accountId: "a", name: "bo@example.com", avatarUrl: null }),
+    ).toBe("bo@example.com, member");
+  });
+
+  it("names what sent an automated message, never a person", () => {
+    const automated = { kind: "automated" as const, iconUrl: null };
+    expect(whoWrote({ ...automated, sourceType: "routine", name: "Morning brief" })).toBe(
+      "routine Morning brief",
+    );
+    expect(whoWrote({ ...automated, sourceType: null, name: null })).toBe("automation");
   });
 });

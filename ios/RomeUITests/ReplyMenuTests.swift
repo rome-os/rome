@@ -3,7 +3,7 @@ import XCTest
 /// Reply in the Chat, on the demo's long chat: Reply in the long-press menu
 /// opens the reply bar, and the replied message stays in view above the
 /// keyboard instead of the list going to the bottom. A swipe on a message
-/// replies to nothing.
+/// replies to nothing. Report on an Agent's reply sends it as feedback.
 final class ReplyMenuTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -85,5 +85,28 @@ final class ReplyMenuTests: XCTestCase {
         reply.tap()
         XCTAssertTrue(app.buttons["Cancel reply"].waitForExistence(timeout: 5), "no reply bar")
         assertInView(app, message, label: label)
+    }
+
+    /// Report in an Agent reply's menu opens the Report sheet, which sends
+    /// it; the guardian's own message has no Report.
+    @MainActor
+    func testReportInTheMenuSendsTheReply() {
+        let app = launch()
+        let question = bubble(app, "个问题")
+        question.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5), "no menu")
+        XCTAssertFalse(app.buttons["Report"].exists, "Report on the guardian's own message")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        let answer = bubble(app, "个回答")
+        answer.press(forDuration: 1.2)
+        let report = app.buttons["Report"]
+        XCTAssertTrue(report.waitForExistence(timeout: 5), "no Report in the menu")
+        report.tap()
+        let note = app.textFields["report-note"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "no Report sheet")
+        note.tap()
+        note.typeText("Made up facts")
+        app.buttons["report-send"].tap()
+        XCTAssertTrue(app.staticTexts["Reported. Thank you."].waitForExistence(timeout: 5), "the report did not send")
     }
 }

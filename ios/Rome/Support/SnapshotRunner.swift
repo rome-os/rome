@@ -30,6 +30,8 @@ enum DebugCommand: Equatable {
     case connectSheet(String?)
     /// An AI account's login sheet at its code step, in a stand-in frame; nil closes it.
     case aiLoginSheet(AIAccount?)
+    /// The working folder picker opened on these levels, in a stand-in frame; nil closes it.
+    case folderPicker([FolderPickerRoute]?)
 }
 
 /// Health sync's demo: a few syncs of today and yesterday.
@@ -366,8 +368,43 @@ enum SnapshotRunner {
                 model.debugCommand = .route([.taskChat(chatId: "chat-notion", title: "同步 Notion 数据库")])
             }
             await capture("11-settings", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([]) }
+            // Settings is longer than a screen: its end, with Sign out and Delete account.
+            if only.isEmpty || only.contains("11k-settings-end") {
+                model.debugHealthScroll = nil
+                model.debugCommand = .settings([])
+                try? await Task.sleep(for: .seconds(1.5))
+                await capture("11k-settings-end", style: styleName, in: directory, wait: 1) { model.debugHealthScroll = "end" }
+                model.debugHealthScroll = nil
+            }
+            // Where voice input and a voice conversation are offered: the Voice
+            // group. Offered once Settings is open, as opening it asks the demo,
+            // which offers neither.
+            if only.isEmpty || only.contains("11j-settings-conversation-voice") {
+                model.debugCommand = .settings([])
+                try? await Task.sleep(for: .seconds(1.5))
+                await capture("11j-settings-conversation-voice", style: styleName, in: directory, wait: 1.5) {
+                    model.workspace?.voiceInput.debugOfferVoice()
+                }
+                model.workspace?.voiceInput.debugOfferVoice(false)
+            }
             await capture("11b-settings-shared-links", style: styleName, in: directory, wait: 1.5) {
                 model.debugCommand = .settings([.sharedLinks])
+            }
+            await capture("11k-settings-team", style: styleName, in: directory, wait: 1.5) {
+                model.debugCommand = .settings([.team])
+            }
+            await capture("11x-settings-ai-data", style: styleName, in: directory, wait: 1.5) {
+                model.debugCommand = .settings([.aiData])
+            }
+            // The consent page before Chat, as after a first sign-in.
+            if only.isEmpty || only.contains("11y-ai-consent") {
+                model.debugCommand = .settings(nil)
+                try? await Task.sleep(for: .seconds(0.8))
+                await capture("11y-ai-consent", style: styleName, in: directory, wait: 1.5) {
+                    AIConsent.shared.debugAsk = true
+                }
+                AIConsent.shared.debugAsk = false
+                try? await Task.sleep(for: .seconds(0.8))
             }
             // The AI Tools row in each state, then its page and the two logins.
             for (name, preview) in [("11c-settings-ai-ready", DemoBackend.AIModelPreview.ready), ("11d-settings-ai-paused", .paused), ("11e-settings-ai-login", .needsLogin), ("11f-settings-ai-not-set-up", .notSetUp), ("11g-settings-ai-credits", .credits)] {
@@ -623,6 +660,14 @@ enum SnapshotRunner {
             model.workspace?.topics.setFolded(false)
             try? await Task.sleep(for: .seconds(0.8))
             await capture("25-topic-blank", style: styleName, in: directory, wait: 1.2) { model.debugCommand = .section(.newTopic(UUID())) }
+            // The working folder picker at each level: Rome Cloud and the
+            // computers, Rome Cloud's projects, and a computer's home folder.
+            let demoMac = ChatLocations.Device(id: "demo-mac", name: "MacBook Pro", platform: "macos")
+            for (name, routes) in [("68-folder-picker", [FolderPickerRoute]()), ("68b-folder-picker-projects", [.rome]), ("68c-folder-picker-computer", [.device(demoMac, path: nil)])] {
+                await capture(name, style: styleName, in: directory, wait: 1.5) { model.debugCommand = .folderPicker(routes) }
+                model.debugCommand = .folderPicker(nil)
+                try? await Task.sleep(for: .seconds(0.4))
+            }
             await capture("29-topic-photo-long-reply", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-home")) }
             // The same reply unfolded, its chevron pointing up.
             AgentBubble.startsExpanded = true
@@ -724,6 +769,8 @@ enum SnapshotRunner {
             // Accessibility text: the sign-in and update pages scroll above their buttons.
             model.dynamicTypeOverride = .accessibility3
             await capture("35-login-ax3", style: styleName, in: directory, wait: 1) { model.debugSetPhase(.signedOut) }
+            // Signed in with no Rome running: Sign out and Delete account stack.
+            await capture("35b-login-stopped-ax3", style: styleName, in: directory, wait: 1) { model.debugSetPhase(.stopped(instanceName: String(localized: "My Rome"))) }
             await capture("36-update-ax3", style: styleName, in: directory, wait: 2) { model.openDemo(.updateRequired) }
             await capture("36b-update-background-ax3", style: styleName, in: directory, wait: 2) {
                 model.demoMinimums = .init(blocking: DemoBackend.offeredFromVersion, background: DemoBackend.releasedVersion)
@@ -753,8 +800,6 @@ enum SnapshotRunner {
             await capture("49-update-drawer", style: styleName, in: directory) { model.debugCommand = .drawer(true) }
             model.debugCommand = .drawer(false)
             try? await Task.sleep(for: .seconds(0.8))
-            await capture("50-update-offered-page", style: styleName, in: directory, wait: 1.2) { model.update.openPage() }
-            model.update.closePage()
             // A background upgrade from the drawer: its row while it runs and
             // when it fails, then the line above the composer once it lands.
             let target = DemoBackend.releasedVersion

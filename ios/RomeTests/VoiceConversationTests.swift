@@ -18,12 +18,62 @@ import Testing
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"error","reason":"chat-refused"}"#.utf8)) == .error(.chatRefused))
     }
 
-    @Test func theWordsAndCaptionsAreLeftToTheChat() {
-        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"heard","settled":"a","pending":"b"}"#.utf8)) == nil)
+    /// The guardian's words, settled and pending as one, and the message
+    /// Rome sent the turn as. Rome's own captions are left out.
+    @Test func readsTheWordsHeardAndTheTurnSent() {
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"heard","settled":"Book a ","pending":"table"}"#.utf8)) == .heard("Book a table"))
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"heard","settled":"","pending":""}"#.utf8)) == .heard(""))
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"turn","text":"Book a table","inputId":"in-1"}"#.utf8)) == .turn(text: "Book a table", inputId: "in-1"))
+        // An instance before `inputId` names no message to show.
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"turn","text":"a"}"#.utf8)) == nil)
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"caption","text":"a"}"#.utf8)) == nil)
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"something-new"}"#.utf8)) == nil)
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"state","state":"dreaming"}"#.utf8)) == nil)
+    }
+
+    /// While Rome speaks, what is heard may be its own voice: the chat shows
+    /// none of it until Rome stops.
+    @Test func theWordsHeardWaitWhileRomeSpeaks() {
+        let words = WordsSink()
+        let controller = VoiceConversationController()
+        controller.words = words
+        controller.heardSoFar("Book a")
+        #expect(words.heard.last == "Book a")
+        controller.changed(.speaking)
+        controller.heardSoFar("Book a table")
+        #expect(words.heard.last == "")
+        controller.changed(.listening)
+        #expect(words.heard.last == "Book a table")
+    }
+
+    /// The words grow in one faint row at the end of the chat, then become
+    /// the message Rome sent, which the stored copy replaces by its id.
+    @Test func theChatShowsTheWordsThenTheSentTurn() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
+        store.voiceHeard("Book a")
+        store.voiceHeard("Book a table ")
+        #expect(store.pending.map(\.id) == [TranscriptStore.heardID])
+        #expect(store.pending.first?.text == "Book a table" && store.pending.first?.state == .heard)
+        store.voiceTurnSent("Book a table", inputId: "in-1")
+        #expect(store.pending.map(\.id) == ["in-1"])
+        #expect(store.pending.first?.state == .sent)
+        // Nothing heard: no row.
+        store.voiceHeard("  ")
+        #expect(store.pending.map(\.id) == ["in-1"])
+        // The stored message takes its place.
+        backend.stored = [ChatMessage(id: "in-1", sessionId: "s", role: "user", content: #"[{"type":"text","content":"Book a table"}]"#, createdAt: RomeDate.string(.now))]
+        await store.reload()
+        #expect(store.pending.isEmpty)
+    }
+
+    /// A chat that refused the turn stored nothing: the row that showed it sent goes.
+    @Test func aRefusedTurnLeavesNoMessage() {
+        let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: FakeBackend())
+        store.voiceTurnSent("Book a table", inputId: "in-1")
+        store.voiceHeard("and a taxi")
+        store.voiceTurnsRefused()
+        #expect(store.pending.map(\.id) == [TranscriptStore.heardID])
     }
 
     @Test func aReasonFromANewerInstanceStillEndsTheConversation() {
@@ -60,6 +110,76 @@ import Testing
         #expect(!Composer.offersConversation(field: .taskChat, chat: "task", available: true, here: true))
         #expect(!Composer.offersConversation(field: .chat, chat: nil, available: true, here: true))
         #expect(!Composer.offersConversation(field: .chat, chat: "concierge", available: false, here: true))
+    }
+
+    // MARK: Send's place
+
+    @Test func sendsPlaceHoldsSendThenStopThenTheConversation() {
+        // Something to send: Send, whatever else holds.
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: true) == .send)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: false, listening: true, offersConversation: true) == .send)
+        // Empty: Stop while a turn runs, else the conversation where offered, else nothing.
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: true) == .stop)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: true) == .voice)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false) == nil)
+        // Listening has its own stop beside it.
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: true, offersConversation: true) == nil)
+    }
+
+    /// In this chat's voice conversation the place holds its end, and Send
+    /// while typed words wait (End moves before Mute then); Rome is stopped
+    /// by talking over it, so Stop never shows.
+    @Test func duringAConversationSendsPlaceHoldsEndOrSend() {
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false, inConversation: true) == .end)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: false, inConversation: true) == .end)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: false, inConversation: true) == .send)
+        // Send cleared the field and End came back: the second tap of a double tap is dropped.
+        let start = Date(timeIntervalSince1970: 1_000)
+        #expect(Composer.dropsSlotTap(.end, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .send, at: start)))
+    }
+
+    /// While a conversation talks in one chat, another chat's field is a
+    /// plain one: typed words get Send, no Mute or End shows there, and no
+    /// second conversation is offered.
+    @Test func anotherChatsFieldStaysPlainDuringAConversation() {
+        #expect(Composer.conversationTalksHere(running: true, in: "chat", chat: "chat"))
+        #expect(!Composer.conversationTalksHere(running: true, in: "chat", chat: "other"))
+        #expect(!Composer.conversationTalksHere(running: true, in: "chat", chat: nil))
+        #expect(!Composer.conversationTalksHere(running: false, in: "chat", chat: "chat"))
+        let here = Composer.conversationTalksHere(running: true, in: "chat", chat: "other")
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: false, listening: false, offersConversation: false, inConversation: here) == .send)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: false, inConversation: here) == .send)
+        // Empty, it holds Stop while that chat's turn runs, else nothing: never End.
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: false, inConversation: here) == .stop)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false, inConversation: here) == nil)
+        #expect(!Composer.offersConversation(field: .topicChat, chat: "other", available: true, here: true, running: true))
+        #expect(!Composer.offersConversation(field: .chat, chat: "concierge", available: true, here: true, running: true))
+    }
+
+    /// The line to return to a voice conversation shows on every page but
+    /// its chat's: another chat, a task chat, Apps or Search (no chat).
+    @Test func theReturnLineShowsAwayFromTheConversationsChat() {
+        #expect(!VoiceConversationReturnSlot.shows(running: true, in: "main", page: "main"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "main", page: "topic"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: "main"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: "task"))
+        #expect(VoiceConversationReturnSlot.shows(running: true, in: "topic", page: nil))
+        // None runs, or it has no chat: no line.
+        #expect(!VoiceConversationReturnSlot.shows(running: false, in: "topic", page: "main"))
+        #expect(!VoiceConversationReturnSlot.shows(running: true, in: nil, page: "main"))
+    }
+
+    @Test func theSecondTapOfADoubleTapOnSendsPlaceIsDropped() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let sent = Composer.SlotTap(control: .send, at: start)
+        // Send cleared the field and Stop took its place: the same double tap.
+        #expect(Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(0.2), after: sent))
+        #expect(Composer.dropsSlotTap(.voice, at: start.addingTimeInterval(0.2), after: sent))
+        #expect(Composer.dropsSlotTap(.end, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .voice, at: start)))
+        // A later tap, or another tap on the same control, is the guardian's.
+        #expect(!Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(Composer.slotDoubleTap), after: sent))
+        #expect(!Composer.dropsSlotTap(.send, at: start.addingTimeInterval(0.2), after: sent))
+        #expect(!Composer.dropsSlotTap(.voice, at: start, after: nil))
     }
 
     @Test func theInstancesAnswerShowsTheControlAndIsKeptForTheNextLaunch() async {
@@ -180,8 +300,10 @@ import Testing
         #expect(!controller.active)
         #expect(controller.notice == .interrupted)
         #expect(audio.resumed == 0)
-        // Leaving the chat takes a line that goes by itself down with it.
-        controller.leave()
+        // Leaving another chat leaves it; leaving its own takes a line that goes by itself down.
+        controller.left("other")
+        #expect(controller.notice == .interrupted)
+        controller.left("chat")
         #expect(controller.notice == nil)
     }
 
@@ -401,16 +523,142 @@ import Testing
         #expect(audio.closed)
     }
 
-    @Test func openingAThreadOrAReplyEndsTheConversationWithNoLine() async {
+    /// The conversation is the instance's, not a field's: leaving its chat
+    /// (another chat, Settings, the drawer, a thread) and edits in other chats
+    /// leave it running. Only End ends it.
+    @Test func leavingItsChatKeepsTheConversationGoing() {
         let audio = FakeAudio(allowed: true)
         let controller = VoiceConversationController(makeAudio: { audio })
         controller.start(request: Self.request, chat: "chat")
-        controller.fieldMoved(here: true)
+        #expect(controller.chatId == "chat")
+        controller.left("chat")
+        controller.left("other")
+        controller.edited(in: "other")
         #expect(controller.active)
-        // Its turns would go to the chat itself, where the thread hides them.
-        controller.fieldMoved(here: false)
+        #expect(!audio.closed)
+        controller.end()
         #expect(!controller.active)
+        #expect(audio.closed)
+        // The chat it talked in stays named, for the notice of how it ended.
+        #expect(controller.chatId == "chat")
+    }
+
+    /// Back in its chat, perhaps with a new store, the words heard show there
+    /// again; another chat's field takes nothing.
+    @Test func itsChatComingBackShowsTheWordsAgain() {
+        let first = WordsSink()
+        let again = WordsSink()
+        let elsewhere = WordsSink()
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) })
+        controller.start(request: Self.request, chat: "chat", words: first)
+        controller.heardSoFar("Book a")
+        controller.attach(words: elsewhere, in: "other")
+        controller.attach(words: elsewhere, in: nil)
+        controller.heardSoFar("Book a table")
+        #expect(first.heard.last == "Book a table")
+        #expect(elsewhere.heard.isEmpty)
+        controller.attach(words: again, in: "chat")
+        #expect(again.heard.last == "Book a table")
+        controller.end()
+        // Ended, it attaches to nothing.
+        let late = WordsSink()
+        controller.attach(words: late, in: "chat")
+        #expect(late.heard.isEmpty)
+    }
+
+    /// A notice shows in the chat the conversation ended in: only that chat's
+    /// own edit takes a fault's line down.
+    @Test func aNoticeBelongsToTheChatItEndedIn() async {
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: false) })
+        controller.start(request: Self.request, chat: "chat")
+        await waitUntil { !controller.active }
+        #expect(controller.notice == .microphoneBlocked)
+        controller.edited(in: "other")
+        controller.edited(in: nil)
+        controller.left("chat")
+        #expect(controller.notice == .microphoneBlocked)
+        controller.edited(in: "chat")
         #expect(controller.notice == nil)
+    }
+
+    // MARK: A new topic chat's blank page
+
+    /// A new topic chat's blank page offers a conversation too: it makes
+    /// the chat once the microphone is allowed, then talks and shows its
+    /// words there.
+    @Test func aBlankPagesConversationMakesItsChatOnceTheMicrophoneIsOn() async throws {
+        #expect(Composer.offersConversation(field: .topicChat, chat: "blank-1", available: true, here: true))
+        let server = try SilentServer()
+        defer { server.stop() }
+        let audio = FakeAudio(allowed: true)
+        let words = WordsSink()
+        var made = 0
+        let controller = VoiceConversationController(makeAudio: { audio })
+        controller.start(request: try await server.request(), chat: "blank-1", makeChat: {
+            made += 1
+            #expect(audio.started == false)
+            return ("topic-new", words)
+        })
+        // The page's own field shows it while the chat is made; no page can
+        // be returned to yet.
+        #expect(controller.active)
+        #expect(controller.chatId == "blank-1")
+        #expect(controller.makingChat)
+        await waitUntil { controller.chatId == "topic-new" }
+        #expect(!controller.makingChat)
+        await waitUntil { audio.started }
+        #expect(made == 1)
+        controller.heardSoFar("Plan a trip")
+        #expect(words.heard.last == "Plan a trip")
+        controller.end()
+    }
+
+    /// A chat made for a conversation that ended meanwhile never lands on the
+    /// conversation started after it.
+    @Test func aChatMadeTooLateLeavesTheNextConversationAlone() async throws {
+        let server = try SilentServer()
+        defer { server.stop() }
+        let request = try await server.request()
+        let gate = MadeChatGate()
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) })
+        controller.start(request: request, chat: "blank-1", makeChat: { await gate.wait() })
+        await waitUntil { gate.waiting }
+        controller.end()
+        #expect(!controller.makingChat)
+        let words = WordsSink()
+        controller.start(request: request, chat: "topic-b", words: words)
+        gate.open(("topic-a", WordsSink()))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(controller.active)
+        #expect(controller.chatId == "topic-b")
+        controller.heardSoFar("Still here")
+        #expect(words.heard.last == "Still here")
+        controller.end()
+    }
+
+    /// A refused microphone makes no empty chat, and says so on the page.
+    @Test func aRefusedMicrophoneMakesNoChat() async {
+        var made = 0
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: false) })
+        controller.start(request: Self.request, chat: "blank-1", makeChat: {
+            made += 1
+            return ("topic-new", nil)
+        })
+        await waitUntil { !controller.active }
+        #expect(made == 0)
+        #expect(controller.notice == .microphoneBlocked)
+        #expect(controller.chatId == "blank-1")
+    }
+
+    /// A chat that cannot be made ends the conversation with no line of its
+    /// own: the page says the chat could not start.
+    @Test func aChatThatCannotBeMadeEndsTheConversation() async {
+        let audio = FakeAudio(allowed: true)
+        let controller = VoiceConversationController(makeAudio: { audio })
+        controller.start(request: Self.request, chat: "blank-1", makeChat: { nil })
+        await waitUntil { !controller.active }
+        #expect(controller.notice == nil)
+        #expect(!audio.started)
         #expect(audio.closed)
     }
 
@@ -548,4 +796,117 @@ private final class FakePresence: VoiceConversationPresence {
     func show() { shown += 1 }
     func setMuted(_ muted: Bool) { mutes.append(muted) }
     func hide() { hidden += 1 }
+}
+
+/// Holds a new topic chat's creation until the test lets it finish.
+@MainActor
+private final class MadeChatGate {
+    private(set) var waiting = false
+    private var made: (chat: String, words: VoiceConversationWords?)??
+
+    func wait() async -> (chat: String, words: VoiceConversationWords?)? {
+        waiting = true
+        while made == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        return made ?? nil
+    }
+
+    func open(_ made: (chat: String, words: VoiceConversationWords?)?) {
+        self.made = .some(made)
+    }
+}
+
+/// Records what a voice conversation hands its chat.
+@MainActor
+private final class WordsSink: VoiceConversationWords {
+    var heard: [String] = []
+    var sent: [(text: String, inputId: String)] = []
+    var refused = 0
+    func voiceHeard(_ words: String) { heard.append(words) }
+    func voiceTurnSent(_ text: String, inputId: String) { sent.append((text, inputId)) }
+    func voiceTurnsRefused() { refused += 1 }
+}
+
+/// Settings' voice and speed of a voice conversation, and their sample (#2694).
+@MainActor
+@Suite struct ConversationVoiceTests {
+    private final class StubPlayer: VoiceSamplePlaying {
+        var played: [Data] = []
+        var done: (@MainActor (Bool) -> Void)?
+        var stops = 0
+        func play(_ wav: Data, done: @escaping @MainActor (Bool) -> Void) -> Bool {
+            played.append(wav)
+            self.done = done
+            return true
+        }
+        func stop() { stops += 1 }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func pickingAVoiceSavesItAndPlaysItsSample() async {
+        let backend = FakeBackend()
+        backend.sample = Data("wav".utf8)
+        let player = StubPlayer()
+        let model = ConversationVoiceModel(backend: backend, player: player, language: "zh")
+        await model.load()
+        #expect(model.speaking == .standard)
+        await model.pick(voice: "Reid")
+        #expect(backend.savedSpeaking == [VoiceSpeaking(voice: "Reid", speed: 1)])
+        await waitUntil { !player.played.isEmpty }
+        #expect(backend.sampleAsks.first?.1 == "zh")
+        #expect(model.samplePlaying)
+        // Heard in full, it plays again without asking the provider.
+        player.done?(true)
+        #expect(!model.samplePlaying)
+        model.toggleSample()
+        #expect(player.played.count == 2 && backend.sampleAsks.count == 1)
+        // The same pick again changes nothing.
+        await model.pick(voice: "Reid")
+        #expect(backend.savedSpeaking.count == 1)
+    }
+
+    @Test func aSpeedIsSavedAsTheWebSavesIt() async {
+        let backend = FakeBackend()
+        let model = ConversationVoiceModel(backend: backend, player: StubPlayer())
+        await model.load()
+        await model.pick(speed: 1.2)
+        #expect(backend.savedSpeaking == [VoiceSpeaking(voice: "Iris", speed: 1.2)])
+        #expect(VoiceSpeaking(voice: "Iris", speed: 1.2).json == .object(["voice": .string("Iris"), "speed": .number(1.2)]))
+        #expect(VoiceSpeaking.speeds.map(VoiceSpeaking.speedText) == ["0.9×", "1×", "1.1×", "1.2×", "1.3×"])
+        #expect(VoiceSpeaking.voices.allSatisfy { !VoiceSpeaking.describe($0).isEmpty })
+    }
+
+    @Test func aFailedSaveKeepsThePickBeforeAndSaysSo() async {
+        let backend = FakeBackend()
+        backend.speakingSaveError = .server(status: 400, message: "Pick a listed voice")
+        let model = ConversationVoiceModel(backend: backend, player: StubPlayer())
+        await model.load()
+        await model.pick(voice: "Nina")
+        #expect(model.speaking == .standard)
+        #expect(model.failed && model.status == "Failed to load voice conversation settings")
+    }
+
+    @Test func aSampleThatCannotPlaySaysSo() async {
+        let backend = FakeBackend()
+        let model = ConversationVoiceModel(backend: backend, player: StubPlayer())
+        await model.load()
+        model.toggleSample()
+        #expect(model.sampleLoading)
+        await waitUntil { !model.sampleLoading }
+        #expect(model.sampleFailed && model.status == "This voice couldn't play. Try again.")
+    }
+
+    /// A streamed WAV leaves its sizes unknown; the player gets them filled in.
+    @Test func aStreamedSampleGetsItsSizes() {
+        var wav = Data("RIFF".utf8) + Data([0xFF, 0xFF, 0xFF, 0xFF]) + Data("WAVEfmt ".utf8)
+        wav += Data(count: 20)
+        wav += Data("data".utf8) + Data([0xFF, 0xFF, 0xFF, 0xFF]) + Data(count: 100)
+        let sized = WAVSamplePlayer.sized(wav)
+        #expect(sized.count == 144)
+        #expect(Array(sized[4..<8]) == [136, 0, 0, 0])
+        #expect(Array(sized[40..<44]) == [100, 0, 0, 0])
+        #expect(WAVSamplePlayer.sized(Data("nope".utf8)) == Data("nope".utf8))
+    }
 }

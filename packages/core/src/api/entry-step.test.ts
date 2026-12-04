@@ -55,6 +55,14 @@ describe("the dashboard's entry step", () => {
       depositUrl: async () => null,
       nameOf: async () => undefined,
       requester: async () => undefined,
+      isOn: () => false,
+      person: async () => null,
+      accounts: {
+        of: async () => null,
+        teamNames: async () => ({}),
+        guardian: async () => ({ name: null, discord: null }),
+        unlinked: async () => {},
+      },
     });
     const wired = { ...deps, connectionKinds: [discord] };
     app = buildApp(wired, { port: 0, host: "127.0.0.1" }).app;
@@ -134,6 +142,7 @@ describe("the dashboard's entry step", () => {
       "GET /api/auth/me",
       "GET /api/auth/verify",
       "GET /api/auth/visitor/callback",
+      "GET /api/auth/visitor/invites/some-token",
       "GET /api/bootstrap",
       "GET /api/health",
       "GET /api/instance/enroll/callback",

@@ -41,6 +41,9 @@ enum MessagePart: Hashable, Sendable {
     case providerOutage(ProviderOutagePart)
     /// The message a reply quotes (`reply_to`), drawn inside the reply's bubble.
     case replyTo(ReplyQuote)
+    /// The guardian's comment on text selected in the chat (`comment`), drawn
+    /// at the top of their message's bubble.
+    case comment(CommentPart)
     /// Parts the web dashboard does not show in a transcript either (tool
     /// calls, thinking, usage, a reply's quote).
     case other(type: String)
@@ -93,6 +96,14 @@ enum MessagePart: Hashable, Sendable {
         "subagent_start", "subagent_result", "reply_to", "handoff", "submission_card",
     ]
 
+    /// `comment`: the guardian's note on text they selected, one quote per
+    /// message the selection covered, as the server snapshotted them. The
+    /// note may be empty.
+    struct CommentPart: Hashable, Sendable {
+        let quotes: [ReplyQuote]
+        let note: String
+    }
+
     /// `reply_to`: what a reply quotes, as the server snapshotted it.
     struct ReplyQuote: Hashable, Sendable {
         let messageId: String
@@ -132,6 +143,21 @@ enum MessagePart: Hashable, Sendable {
         let trigger: Trigger
         /// The key the routine is created with; nil on a card written before keys.
         let routineKey: String?
+        /// What `POST /routines` creates it from, as the card holds it: the
+        /// trigger as written, the action it fires and its arguments. Nil
+        /// when the card lacks them, so it cannot be turned on here.
+        var spec: Spec? = nil
+        /// What the action's own preview says it will do, beyond its title:
+        /// the message it sends or its summary, then its channel or fields.
+        /// Shown before the routine is turned on, as the web's Details shows it.
+        var previewBody: String? = nil
+        var previewFields: [ApprovalPart.Field] = []
+
+        struct Spec: Hashable, Sendable {
+            let trigger: JSONValue
+            let actionName: String
+            let args: JSONValue
+        }
     }
 
     struct ForwardedFrom: Hashable, Sendable {
@@ -146,6 +172,11 @@ enum MessagePart: Hashable, Sendable {
         let summary: String?
         let fields: [Field]
         let storedStatus: String?
+
+        /// A request for vault secrets: it is approved with the guardian's
+        /// PIN, which only the dashboard takes, so the app cannot approve it.
+        var needsPIN: Bool { actionName == Self.vaultApply }
+        static let vaultApply = "system:vault_apply"
 
         struct Field: Hashable, Sendable {
             let label: String
@@ -307,6 +338,13 @@ enum MessagePart: Hashable, Sendable {
         case "reply_to":
             guard let messageId = value["messageId"]?.string else { return .other(type: type) }
             return .replyTo(ReplyQuote(messageId: messageId, author: value["author"]?.string, name: value["name"]?.string, text: value["text"]?.string ?? ""))
+        case "comment":
+            let quotes = (value["quotes"]?.array ?? []).compactMap { quote -> ReplyQuote? in
+                guard let messageId = quote["messageId"]?.string else { return nil }
+                return ReplyQuote(messageId: messageId, author: quote["author"]?.string, name: quote["name"]?.string, text: quote["text"]?.string ?? "")
+            }
+            guard !quotes.isEmpty else { return .other(type: type) }
+            return .comment(CommentPart(quotes: quotes, note: value["note"]?.string ?? ""))
         default:
             return hiddenTypes.contains(type) ? .other(type: type) : .webOnly(.unknown)
         }
@@ -331,15 +369,31 @@ enum MessagePart: Hashable, Sendable {
         // The action's own preview says what really fires; Chat's prose is the fallback.
         let preview = draft["preview"]
         var then = draft["thenSummary"]?.string ?? ""
+        var body: String?
+        var fields: [ApprovalPart.Field] = []
         switch preview?["kind"]?.string {
         case "generic":
             if let title = preview?["title"]?.string, !title.isEmpty { then = title }
+            body = preview?["summary"]?.string
+            fields = (preview?["fields"]?.array ?? []).compactMap { field in
+                guard let label = field["label"]?.string, let value = field["value"]?.string else { return nil }
+                return ApprovalPart.Field(label: label, value: value)
+            }
         case "sensitive_message":
             then = String(localized: "Send a message")
+            body = preview?["text"]?.string
+            if let channel = preview?["channel"]?.string, !channel.isEmpty {
+                fields = [.init(label: String(localized: "Channel"), value: channel)]
+            }
         default:
             break
         }
         let filter = draft["filterSummary"]?.string
+        var spec: RoutineDraftPart.Spec?
+        if let trigger = draft["trigger"], trigger["type"]?.string != nil,
+           let action = draft["actionName"]?.string, !action.isEmpty {
+            spec = .init(trigger: trigger, actionName: action, args: draft["args"] ?? .object([:]))
+        }
         return RoutineDraftPart(
             toolUseId: toolUseId,
             name: name,
@@ -348,7 +402,10 @@ enum MessagePart: Hashable, Sendable {
             filterSummary: filter?.isEmpty == false ? filter : nil,
             thenSummary: then,
             trigger: trigger,
-            routineKey: key
+            routineKey: key,
+            spec: spec,
+            previewBody: body?.isEmpty == false ? body : nil,
+            previewFields: fields
         )
     }
 
@@ -450,7 +507,7 @@ extension MessagePart {
     var isVisible: Bool {
         switch self {
         case .text(let text, _, _): return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .other, .interactionResult, .replyTo: return false
+        case .other, .interactionResult, .replyTo, .comment: return false
         case .providerFailure(let failure): return !failure.drawsNothing
         default: return true
         }
@@ -459,6 +516,12 @@ extension MessagePart {
     /// The quote of a reply part.
     var replyQuote: ReplyQuote? {
         if case .replyTo(let quote) = self { return quote }
+        return nil
+    }
+
+    /// The comment of a comment part.
+    var comment: CommentPart? {
+        if case .comment(let comment) = self { return comment }
         return nil
     }
 

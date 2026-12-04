@@ -75,6 +75,7 @@ import { projectsFilesRoutes } from "./routes/projects-files.js";
 import { syncRoutes } from "./routes/sync.js";
 import { publicAccessRoutes } from "./routes/public-access.js";
 import { dashboardAccessRoutes } from "./routes/dashboard-access.js";
+import { teamInvitesRoutes } from "./routes/team-invites.js";
 import { accountCodesRoutes } from "./routes/account-codes.js";
 import { desktopProxyRoutes } from "./routes/desktop-proxy.js";
 import { appAssetsRoutes } from "./routes/app-assets.js";
@@ -186,6 +187,7 @@ export function buildApp(
   api.route("/", desktopRoutes());
   api.route("/", publicAccessRoutes(deps));
   api.route("/", dashboardAccessRoutes(deps));
+  api.route("/", teamInvitesRoutes(deps));
   api.route("/", accountCodesRoutes(deps));
   api.route("/", aiToolsRoutes(deps));
   api.route("/", actionsRoutes(deps));
@@ -432,6 +434,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
             listening: deps.voiceInput ?? NO_VOICE_INPUT,
             speaker: deps.speaker,
             speaking: () => readSpeakingPick(deps.settingsRepo),
+            ...(deps.speakingChanges ? { speakingChanges: deps.speakingChanges } : {}),
             canTalkIn: (chatId) => webchatRuntime.canSendSpoken(chatId),
             send: (chatId, text, inputId, signal) =>
               webchatRuntime.sendSpoken(chatId, text, signal, inputId),
@@ -439,6 +442,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
               ? { follow: deps.phoneWatching.watch.bind(deps.phoneWatching) }
               : {}),
             usage: deps.transcriptionUsage ?? null,
+            ...(deps.overSpeechJudges ? { judges: deps.overSpeechJudges } : {}),
           })
         : null;
       server.on("error", (err) => {

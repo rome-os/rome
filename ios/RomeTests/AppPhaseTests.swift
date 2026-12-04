@@ -26,6 +26,20 @@ import Testing
         #expect(model.node.isSignedIn)
     }
 
+    /// The device answers no live reads until the account agrees to the AI
+    /// data consent, from launch on, and again after sign-out.
+    @Test func theDeviceIsHeldUntilTheAccountHasConsent() async {
+        AIConsent.shared.forget()
+        let model = AppModel()
+        #expect(model.node.held)
+        model.appDidBecomeActive()
+        #expect(model.node.held, "coming to the front does not release it")
+        model.aiConsentGiven()
+        #expect(AIConsent.shared.given)
+        #expect(!model.node.held)
+        AIConsent.shared.forget()
+    }
+
     @Test func leavingTheSignedInPhasesClosesTheGame() {
         let model = AppModel()
         model.stackGame = StackGameLaunch(fromUpdate: true)

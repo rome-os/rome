@@ -50,6 +50,7 @@ import type { DeviceFolderDevices } from "../webchat/device-folder.js";
 import {
   applyFolderChanges,
   checkWorkingFolders,
+  type WorkingFolderChecks,
   removalKeys,
   sameLocations,
   workingFoldersBlock,
@@ -316,7 +317,7 @@ export interface ConciergeDeps {
   /** The chats each person's phone app holds open; nothing said there is pushed to them. */
   phoneWatching?: Pick<PhoneWatching, "watchersOf">;
   /** Whether each person is at a web dashboard; while they are, nothing is pushed to them. */
-  dashboardActivity?: Pick<DashboardActivity, "activeOwners">;
+  dashboardActivity?: Pick<DashboardActivity, "seen">;
 }
 
 /** A backend turn where it runs, with the message it answers when it reports on a task. */
@@ -413,7 +414,7 @@ export class ConciergeService {
           quietUntil: async (at, owner) =>
             (await this.attachedFollowing?.quietUntil(at, owner)) ?? null,
           watchersOf: (chatId) => deps.phoneWatching?.watchersOf(chatId) ?? new Set(),
-          activeOwners: () => deps.dashboardActivity?.activeOwners() ?? new Set(),
+          dashboards: () => deps.dashboardActivity?.seen() ?? new Map(),
           // A visitor has no language setting of their own; the dashboard's is the guardian's.
           language: async () => {
             const stored = await this.deps.settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);
@@ -678,11 +679,7 @@ export class ConciergeService {
       );
     }
     const check = (input: unknown) =>
-      checkWorkingFolders(input, settings.workingFolders, {
-        projectPaths: async () =>
-          (await this.deps.webchatRepo.listProjects()).map((project) => project.path),
-        ...(this.deps.devices ? { devices: this.deps.devices } : {}),
-      });
+      checkWorkingFolders(input, settings.workingFolders, this.workingFolderChecks());
     let workingFolders: WorkingFolder[] | undefined;
     let added: WorkingFolder[] = [];
     let removed: string[] = [];
@@ -871,11 +868,26 @@ export class ConciergeService {
   /**
    * Starts a topic chat of `owner` on the model their main chat uses, and
    * answers it. With no name it is untitled (an empty name), and its first
-   * message names it.
+   * message names it. `workingFolders`, as a new chat's blank page picks them,
+   * are checked as its Settings dialog checks them before the chat is made,
+   * so a refused folder starts no chat.
    */
-  async startTopicChat(owner: ConciergeOwner, name?: string): Promise<ConciergeChatRef> {
+  async startTopicChat(
+    owner: ConciergeOwner,
+    name?: string,
+    workingFolders?: unknown,
+  ): Promise<ConciergeChatRef> {
     const trimmed = name?.trim() ?? "";
     if (name !== undefined && !trimmed) throw new Error("A topic chat needs a name");
+    let folders: WorkingFolder[] = [];
+    if (workingFolders !== undefined) {
+      try {
+        folders = await checkWorkingFolders(workingFolders, [], this.workingFolderChecks());
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new TopicChatSettingsError(message, "invalid");
+      }
+    }
     const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
     const id = uuidv7();
     await this.deps.webchatRepo.createSession(
@@ -893,8 +905,18 @@ export class ConciergeService {
       // A topic chat takes the main chat's model as its owner or Rome chose it.
       main?.largeModelSelection ? (main.largeModelSelectionBy ?? null) : "auto",
     );
+    if (folders.length > 0) await this.deps.webchatRepo.setWorkingFolders(id, folders);
     log.info("concierge topic chat started", { chatId: id });
     return { id, name: trimmed, main: false };
+  }
+
+  /** What checking a topic chat's working folders needs. */
+  private workingFolderChecks(): WorkingFolderChecks {
+    return {
+      projectPaths: async () =>
+        (await this.deps.webchatRepo.listProjects()).map((project) => project.path),
+      ...(this.deps.devices ? { devices: this.deps.devices } : {}),
+    };
   }
 
   /**

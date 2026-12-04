@@ -151,6 +151,12 @@ export interface TopicChatSettingsUpdate {
 /** `POST /api/concierge/chats`. Without a name the chat is untitled until its first message names it. */
 export interface ConciergeChatStartRequest {
   name?: string;
+  /**
+   * The chat's working folders, as its blank page picked them before the
+   * first message. Checked as the Settings dialog checks them: a folder that
+   * fails starts no chat, and the server answers 400 with the reason.
+   */
+  workingFolders?: WorkingFolderInput[];
 }
 
 /**

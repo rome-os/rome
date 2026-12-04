@@ -6,6 +6,42 @@ struct VoiceConversationInfo: Decodable, Equatable, Sendable {
     var available: Bool
 }
 
+/// The voice a voice conversation speaks in, and how fast, as Settings picks
+/// them on the web and here. Every conversation reads them as it starts.
+struct VoiceSpeaking: Codable, Hashable, Sendable {
+    var voice: String
+    var speed: Double
+
+    /// What Rome speaks with until one is picked.
+    static let standard = VoiceSpeaking(voice: "Iris", speed: 1)
+
+    /// The speech provider's voices Settings offers, as the web lists them.
+    static let voices = ["Iris", "Grace", "Nina", "Adrian", "Daniel", "Reid"]
+    /// Multiples of the voice's own pace; the provider takes 0.7 to 1.3.
+    static let speeds: [Double] = [0.9, 1, 1.1, 1.2, 1.3]
+
+    /// What each voice sounds like, in the web's words.
+    static func describe(_ voice: String) -> String {
+        switch voice {
+        case "Iris": String(localized: "Female · clear and patient")
+        case "Grace": String(localized: "Female · calm, unhurried American")
+        case "Nina": String(localized: "Female · young and upbeat, British")
+        case "Adrian": String(localized: "Male · deep and composed")
+        case "Daniel": String(localized: "Male · low, steady British baritone")
+        case "Reid": String(localized: "Male · low, unhurried American")
+        default: ""
+        }
+    }
+
+    /// "1.1×".
+    static func speedText(_ speed: Double) -> String {
+        let number = speed == speed.rounded() ? String(Int(speed)) : String(format: "%.1f", speed)
+        return "\(number)×"
+    }
+
+    var json: JSONValue { .object(["voice": .string(voice), "speed": .number(speed)]) }
+}
+
 /// What Rome is doing in a voice conversation: waiting for the guardian,
 /// working on their turn, or playing the reply.
 enum VoiceConversationState: String, Sendable, Equatable {
@@ -51,21 +87,27 @@ enum VoiceConversationStopReason: String, Sendable, Equatable {
     var endsWithoutFault: Bool { self == .interrupted }
 }
 
-/// A message from the instance on `/ws/voice-conversation`. The guardian's
-/// words and the reply's text reach the chat as ordinary messages, so the
-/// phone reads only what drives the audio and the capsule.
+/// A message from the instance on `/ws/voice-conversation`. The reply's
+/// text reaches the chat as ordinary messages; the guardian's words show as
+/// they are heard, then as the message Rome sent them as.
 enum VoiceConversationServerMessage: Equatable, Sendable {
     /// Listening started; the reply's audio comes at this rate.
     case ready(sampleRate: Int)
     case state(VoiceConversationState)
+    /// What Rome has heard of the guardian's turn so far, settled and
+    /// pending together. Empty once nothing is to show.
+    case heard(String)
+    /// The guardian's turn ended, and Rome sent `text` to the chat as the
+    /// message `inputId`.
+    case turn(text: String, inputId: String)
     /// The guardian spoke over the reply: drop what has not played.
     case clear
     case alive
     case ended
     case error(VoiceConversationStopReason)
 
-    /// nil for anything the phone does not act on (`heard`, `turn`,
-    /// `caption`) or does not know, which it ignores.
+    /// nil for anything the phone does not act on (`caption`) or does not
+    /// know, which it ignores.
     init?(json data: Data) {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = object["type"] as? String
@@ -77,6 +119,11 @@ enum VoiceConversationServerMessage: Equatable, Sendable {
         case "state":
             guard let state = (object["state"] as? String).flatMap(VoiceConversationState.init(rawValue:)) else { return nil }
             self = .state(state)
+        case "heard":
+            self = .heard((object["settled"] as? String ?? "") + (object["pending"] as? String ?? ""))
+        case "turn":
+            guard let text = object["text"] as? String, let inputId = object["inputId"] as? String, !inputId.isEmpty else { return nil }
+            self = .turn(text: text, inputId: inputId)
         case "clear": self = .clear
         case "alive": self = .alive
         case "ended": self = .ended

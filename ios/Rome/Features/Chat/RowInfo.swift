@@ -13,6 +13,8 @@ struct RowInfo: Hashable {
     /// The quote a reply draws, on its first bubble: not for a reply that sits
     /// right under what it answers, or in a run of replies to one message.
     var quote: MessagePart.ReplyQuote?
+    /// The comments a guardian message carries, on its first bubble.
+    var comments: [MessagePart.CommentPart] = []
     /// The badge on a guardian message: Rome's status, else the Concierge's reaction.
     var mark: MessageMark?
     /// The row is a send the app still holds, which only it can drop.
@@ -38,6 +40,7 @@ struct RowInfo: Hashable {
         for message in messages { byID[message.id] = message }
         let pendingIDs = Set(pending.map(\.id))
         let pendingReplies = Dictionary(pending.compactMap { send in send.reply.map { (send.id, $0.messageId) } }) { first, _ in first }
+        let pendingComments = Dictionary(pending.map { ($0.id, $0.comments.map(\.part)) }) { first, _ in first }
         var infos: [String: RowInfo] = [:]
         for (index, row) in rows.enumerated() {
             var info = RowInfo()
@@ -61,9 +64,15 @@ struct RowInfo: Hashable {
                 if let quote = Self.quote(of: message, row: row), Self.drawsQuote(message, row: row, previous: Self.messageAbove(index, rows: rows, byID: byID)) {
                     info.quote = quote
                 }
-            } else if let original = pendingReplies[row.id].flatMap({ byID[$0] }) {
-                // A send not stored yet quotes the held message it replies to.
-                info.quote = MessagePart.ReplyQuote(of: original)
+                if message.isUser, row.id == Self.firstBubble(of: message) {
+                    info.comments = message.parts.compactMap(\.comment)
+                }
+            } else {
+                if let original = pendingReplies[row.id].flatMap({ byID[$0] }) {
+                    // A send not stored yet quotes the held message it replies to.
+                    info.quote = MessagePart.ReplyQuote(of: original)
+                }
+                info.comments = pendingComments[row.id] ?? []
             }
             infos[row.id] = info
         }
@@ -87,8 +96,10 @@ struct RowInfo: Hashable {
         switch row {
         case .agentText:
             return true
-        case .userText(_, _, _, let state):
-            return state == nil && row.messageId != nil && (message.inputState == nil || message.inputState == "consumed")
+        case .userText(_, let text, let images, let state):
+            // A message of comments alone takes no Reply: the server quotes
+            // text, or a message's photos.
+            return !(text.isEmpty && images.isEmpty) && state == nil && row.messageId != nil && (message.inputState == nil || message.inputState == "consumed")
         default:
             return false
         }
@@ -109,9 +120,18 @@ struct RowInfo: Hashable {
 
     /// The quote a reply carries, drawn on the first bubble or card of its message only.
     private static func quote(of message: ChatMessage, row: TranscriptRow) -> MessagePart.ReplyQuote? {
+        guard row.id == firstBubble(of: message) else { return nil }
+        return message.parts.lazy.compactMap(\.replyQuote).first
+    }
+
+    /// The row id of a message's first bubble or card: its first text or task
+    /// part's, else, for a message of comments alone, its first comment's.
+    static func firstBubble(of message: ChatMessage) -> String? {
         let parts = message.parts
-        guard let first = parts.firstIndex(where: { $0.textContent != nil || $0.isTaskChat }),
-              row.id == "\(message.id):\(first)" else { return nil }
-        return parts.lazy.compactMap(\.replyQuote).first
+        let said = parts.firstIndex { part in
+            part.isTaskChat || (part.textContent.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false)
+        }
+        guard let first = said ?? parts.firstIndex(where: { $0.comment != nil }) else { return nil }
+        return "\(message.id):\(first)"
     }
 }

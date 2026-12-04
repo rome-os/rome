@@ -85,6 +85,16 @@ describe("speaker source", () => {
     expect(fake.received[0]).toMatchObject({ voice: "Reid", speed: 1.2 });
   });
 
+  it("falls back to the credential's voice while a voice reader names none", async () => {
+    const source = createSpeakerSource({ credentials: granted() });
+    const outcome = await source.open(listener, { voice: () => undefined, speed: () => 1.1 });
+    if (!outcome.ok) throw new Error(`expected a session, got ${outcome.reason}`);
+    opened.push(outcome.session);
+    outcome.session.say("a", "你好。");
+    await until(() => fake.received.some((m) => "text" in m));
+    expect(fake.received[0]).toMatchObject({ voice: "Bryce", speed: 1.1 });
+  });
+
   it("says plainly that nothing is set up while there is no credential source", async () => {
     const source = createSpeakerSource({
       credentials: NO_SPEECH_CREDENTIALS,

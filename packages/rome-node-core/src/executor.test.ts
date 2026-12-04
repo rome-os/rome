@@ -7,6 +7,7 @@ import {
   readFile,
   realpath,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -569,6 +570,48 @@ describe("fs.list", () => {
     const { response, body } = await executeFrame("fs.list", { path: dir });
     expect(response).toMatchObject({ ok: true, result: { path: dir, entries: [] } });
     expect(body.byteLength).toBe(0);
+  });
+});
+
+describe("fs.mkdir", () => {
+  async function folder() {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "rome node mkdir 空格-")));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    return dir;
+  }
+  const make = async (args?: unknown) => (await execute("fs.mkdir", args)).payload;
+
+  it("creates one folder in the parent and returns its real path", async () => {
+    const dir = await folder();
+    expect(await make({ parent: dir, name: "新 folder" })).toMatchObject({
+      ok: true,
+      result: { path: join(dir, "新 folder") },
+    });
+    expect((await stat(join(dir, "新 folder"))).isDirectory()).toBe(true);
+  });
+
+  it("refuses a name that exists, a missing parent, and names that are not one segment", async () => {
+    const dir = await folder();
+    await mkdir(join(dir, "taken"));
+    expect(await make({ parent: dir, name: "taken" })).toMatchObject({
+      ok: false,
+      error: { code: "already_exists" },
+    });
+    expect(await make({ parent: join(dir, "missing"), name: "a" })).toMatchObject({
+      ok: false,
+      error: { code: "not_found" },
+    });
+    for (const args of [
+      { parent: dir, name: "a/b" },
+      { parent: dir, name: "a\\b" },
+      { parent: dir, name: ".." },
+      { parent: dir, name: "" },
+      { parent: "", name: "a" },
+      { name: "a" },
+      "a",
+    ])
+      expect(await make(args)).toMatchObject({ ok: false, error: { code: "invalid_args" } });
+    expect(await readdir(dir)).toEqual(["taken"]);
   });
 });
 

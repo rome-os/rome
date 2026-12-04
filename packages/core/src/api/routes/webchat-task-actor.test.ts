@@ -110,6 +110,11 @@ function harness(owner = "guardian") {
     agentSessionManager: { open },
     skillCatalog: { find: () => undefined, list: () => [] },
     settingsRepo: { get: async () => undefined },
+    // The guardian's seat and visitor profiles, read to name who wrote a
+    // message: none here.
+    db: {
+      select: () => ({ from: () => ({ limit: async () => [], where: async () => [] }) }),
+    },
     guardianPerson: async () => null,
     sessionOpeningFor: () => ({}),
     concierge: {

@@ -329,7 +329,7 @@ export function ConnectionsSection({
             ) : null}
             {shownConnected.length > 0 ? (
               <section className="flex flex-col gap-2" aria-labelledby="connected-heading">
-                <h3 id="connected-heading" className="text-aux text-muted-foreground">
+                <h3 id="connected-heading" className="text-section text-foreground">
                   {t("connections.sections.connected", {
                     count: connectedCards.length + connectedServices.length,
                   })}
@@ -343,7 +343,7 @@ export function ConnectionsSection({
             shownAvailableServices.length > 0 ||
             showComposioSignIn ? (
               <section className="flex flex-col gap-2" aria-labelledby="add-heading">
-                <h3 id="add-heading" className="text-aux text-muted-foreground">
+                <h3 id="add-heading" className="text-section text-foreground">
                   {t("connections.sections.add")}
                 </h3>
                 {/* Composio services need the Composio account. Signed out, its

@@ -4438,7 +4438,7 @@ describe("AgentRunner", () => {
           const firstPrompt = provider.calls[2]?.prompt ?? "";
           expect(firstPrompt).toContain(`<handoff>\n${HANDOFF}\n</handoff>`);
           expect(firstPrompt).toContain("<open_tasks>\n- t-1 · Book dinner · active");
-          expect(firstPrompt).toContain("Guardian: Friday at 7 then");
+          expect(firstPrompt).toContain('who="Guardian">Friday at 7 then</message>');
           // Nothing of the handoff turn reached the chat: one turn, answered by the successor.
           expect(renewedEvents.filter((event) => event.type === "turn_start")).toHaveLength(1);
           expect(
@@ -4504,7 +4504,9 @@ describe("AgentRunner", () => {
           expect(asked.context).toBe(1);
           expect(provider.calls.at(-1)?.prompt).toContain("<continuation>");
           expect(provider.calls.at(-1)?.prompt).not.toContain("<handoff>");
-          expect(provider.calls.at(-1)?.prompt).toContain("Guardian: Friday at 7 then");
+          expect(provider.calls.at(-1)?.prompt).toContain(
+            'who="Guardian">Friday at 7 then</message>',
+          );
         });
 
         /** Lets a turn end's background renewal run, as a guardian's pause would. */
@@ -4686,7 +4688,7 @@ describe("AgentRunner", () => {
           expect(prompt).toContain("<continuation>");
           expect(prompt).not.toContain("<handoff>");
           expect(prompt).toContain("<open_tasks>\n- t-1 · Book dinner · active");
-          expect(prompt).toContain("Guardian: Friday at 7 then");
+          expect(prompt).toContain('who="Guardian">Friday at 7 then</message>');
           expect(provider.sessions[1]?.config.systemPrompt).toContain(
             identity.text === "**Agent Name:** YoYo" ? "YoYo" : "Be kind.",
           );
@@ -7324,8 +7326,8 @@ describe("AgentRunner", () => {
       // them the guardian but the guardian's own.
       const order = ["12 May", "Noted.", "4417"].map((text) => first.indexOf(text));
       expect(order).toEqual([...order].sort((a, b) => a - b));
-      expect(first).toMatch(/Ouou \[[^\]]*guardian[^\]]*\][^\n]*12 May/);
-      expect(first).not.toMatch(/Sam \[[^\]]*guardian/);
+      expect(first).toMatch(/from="Ouou" who="[^"]*guardian[^"]*">[^\n]*12 May/);
+      expect(first).not.toMatch(/from="Sam" who="[^"]*guardian/);
       expect(second).not.toContain("12 May");
     });
 
@@ -7490,8 +7492,8 @@ describe("AgentRunner", () => {
       );
 
       const prompt = providerPrompts[0] ?? "";
-      expect(prompt).toContain("Bob: ambient update");
-      expect(prompt).toContain("Dana: second update");
+      expect(prompt).toContain('from="Bob">ambient update');
+      expect(prompt).toContain('from="Dana">second update');
       expect(prompt).not.toContain("legacy update");
       expect(seen).toHaveLength(1);
       expect(seen[0]?.ids).toEqual([7, 8]);
@@ -7566,7 +7568,7 @@ describe("AgentRunner", () => {
         ],
         { threadId: "open-chat" },
       );
-      expect(prompt.split("Bob: the question")).toHaveLength(2);
+      expect(prompt.split('from="Bob">the question')).toHaveLength(2);
     });
 
     it("carries the line that started a thread before Rome's first line in it", async () => {
@@ -7587,8 +7589,10 @@ describe("AgentRunner", () => {
         ],
         { threadId: "thread-1", parentThreadId: "parent-chat" },
       );
-      expect(prompt).toContain("Bob: start here");
-      expect(prompt.indexOf("Bob: start here")).toBeLessThan(prompt.indexOf("Rome: on it"));
+      expect(prompt).toContain('from="Bob">start here');
+      expect(prompt.indexOf('from="Bob">start here')).toBeLessThan(
+        prompt.indexOf('from="Rome">on it'),
+      );
     });
 
     it("carries only the newest 20 unseen lines, and counts the rest", async () => {
@@ -7607,9 +7611,9 @@ describe("AgentRunner", () => {
       const prompt = await linkedPrompt(unseen, { threadId: "bounded-chat" });
 
       expect(prompt).toContain("[1 earlier messages omitted]");
-      expect(prompt).not.toContain("Participant: ambient 1\n");
-      expect(prompt).toContain("Participant: ambient 2");
-      expect(prompt).toContain("Participant: ambient 21");
+      expect(prompt).not.toContain('from="Participant">ambient 1<');
+      expect(prompt).toContain('from="Participant">ambient 2<');
+      expect(prompt).toContain('from="Participant">ambient 21<');
     });
 
     it("quotes the platform's copy of the message replied to when Rome holds none", async () => {
@@ -7656,7 +7660,7 @@ describe("AgentRunner", () => {
       );
 
       expect(providerPrompts[0]).toContain(
-        "<reply_context>\nRome: Jack Ma profile\n</reply_context>",
+        '<reply_context>\n<message from="Rome">Jack Ma profile</message>\n</reply_context>',
       );
     });
     it("reads who said the turn's message when the turn runs, not when it was queued", async () => {
@@ -7720,7 +7724,7 @@ describe("AgentRunner", () => {
       release();
       await Promise.all([first, second]);
 
-      expect(prompts[1]).toContain('<current_message from="Ana" who="Ana Lopez, member">');
+      expect(prompts[1]).toContain('from="Ana" who="Ana Lopez, member">');
     });
   });
 

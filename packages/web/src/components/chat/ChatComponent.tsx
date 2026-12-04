@@ -11,8 +11,16 @@ import type {
   RomeNewsDefinition,
 } from "@rome-os/rome-web-components/news-item/schema";
 import type { ChatComposerHandle } from "@/components/chat/ChatComposer";
-import { ChatEmptyState } from "@/components/chat/ChatEmptyState";
+import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState";
+import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
 import { getSession } from "@/lib/chat-api";
+import {
+  clearUnchangedChatDraft,
+  currentAuthEpoch,
+  loadChatDraft,
+  NEW_TOPIC_DRAFT,
+  saveChatDraft,
+} from "@/lib/chat-draft-storage";
 import { readChatListMode, readLastConciergeChatId } from "@/lib/chat-list-mode";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { emitSessionsChanged } from "@/lib/session-events";
@@ -28,7 +36,11 @@ import {
 } from "@/hooks/use-concierge";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import type { AgentMention } from "@/lib/chat-types";
+import type { WorkingFolder } from "@rome/api-types/concierge";
 import { readStored, writeStored } from "@/lib/stored-preference";
+
+/** A draft that picked no working folders, one array so callbacks built on it stay stable. */
+const NO_FOLDERS: WorkingFolder[] = [];
 
 export type { SessionMessage };
 
@@ -85,7 +97,7 @@ export function ChatComponent({
   initialSkillName,
   navbarSlot,
 }: ChatComponentProps) {
-  const { i18n } = useTranslation("chat");
+  const { t, i18n } = useTranslation("chat");
 
   const { data: settings } = useSettings();
   const concierge = useConciergeChat();
@@ -96,6 +108,8 @@ export function ChatComponent({
     // The guardian's main chat, opened by its fixed id before it is loaded.
     (concierge.chatId === null && sessionId === CONCIERGE_CHAT_ID) ||
     conciergeChats.some((chat) => chat.id === sessionId);
+  const isMainConcierge =
+    sessionId != null && sessionId === (concierge.chatId ?? CONCIERGE_CHAT_ID);
   const coarsePointer = useCoarsePointer();
   const guardianName = (settings?.guardianName as string | undefined) ?? "";
   const mainAgentDisplayName =
@@ -131,6 +145,26 @@ export function ChatComponent({
     setTopicDraftKey(wantsTopicDraft ? draftKey + 1 : null);
   }
   const topicDraft = topicDraftKey === draftKey && (!sessionId || sessionId === createdSessionId);
+  // The working folders a topic chat draft picked, which its first send
+  // starts the chat with. They are part of the new topic's draft, so a new
+  // draft starts with the ones picked last.
+  const [picked, setPicked] = useState<{ draftKey: number; folders: WorkingFolder[] }>({
+    draftKey,
+    folders: [],
+  });
+  const draftFolders =
+    picked.draftKey === draftKey
+      ? picked.folders
+      : (loadChatDraft(NEW_TOPIC_DRAFT)?.workingFolders ?? NO_FOLDERS);
+  const pickFolders = useCallback(
+    (folders: WorkingFolder[]) => {
+      setPicked({ draftKey, folders });
+      saveChatDraft(NEW_TOPIC_DRAFT, { workingFolders: folders }, currentAuthEpoch());
+    },
+    [draftKey],
+  );
+  // While the first send starts the chat, the folders it sends are fixed.
+  const [startingTopic, setStartingTopic] = useState(false);
   const surfaceKey = !sessionId || sessionId === createdSessionId ? `draft-${draftKey}` : sessionId;
   // Queued before the host's own update, so the render that receives the new
   // sessionId already knows this surface created it and keeps the key.
@@ -291,10 +325,25 @@ export function ChatComponent({
   // other chat out, and those do no pre-read work.
   const mayBeConcierge = isConcierge || conciergeChats.length === 0;
   const startTopicChat = useCallback(async () => {
-    const chat = await startConciergeTopicChat();
-    void refreshTopicChats(queryClient);
-    return chat.id;
-  }, [queryClient]);
+    setStartingTopic(true);
+    const handed = loadChatDraft(NEW_TOPIC_DRAFT);
+    try {
+      const chat = await startConciergeTopicChat(
+        draftFolders.map((folder) =>
+          folder.kind === "project"
+            ? { kind: "project", path: folder.path }
+            : { kind: "device", deviceId: folder.deviceId, path: folder.path },
+        ),
+      );
+      // The chat holds what the draft held. A part changed while the chat was
+      // made, as by a newer topic draft, stays.
+      if (handed) clearUnchangedChatDraft(NEW_TOPIC_DRAFT, handed);
+      void refreshTopicChats(queryClient);
+      return chat.id;
+    } finally {
+      setStartingTopic(false);
+    }
+  }, [queryClient, draftFolders]);
   const recoverMissingSession = useCallback(
     async (missingSessionId: string) => {
       try {
@@ -329,7 +378,26 @@ export function ChatComponent({
         conciergeMainChatId={concierge.chatId ?? CONCIERGE_CHAT_ID}
         conciergeName={conciergeName}
         startSession={topicDraft ? startTopicChat : undefined}
-        centerDraftComposer={greetingOnlyHome && !topicDraft}
+        draftFolders={
+          topicDraft ? (
+            <DraftWorkingFolders
+              folders={draftFolders}
+              disabled={startingTopic}
+              onChange={pickFolders}
+            />
+          ) : undefined
+        }
+        // The main chat and a topic chat open on the same blank page; only
+        // the headline, and a new topic chat's folders, tell them apart.
+        blankGreeting={
+          isConcierge ? (
+            <DraftGreeting
+              guardianName={guardianName}
+              headline={t(isMainConcierge ? "empty.mainHeadline" : "empty.topicHeadline")}
+            />
+          ) : undefined
+        }
+        centerDraftComposer={isConcierge || greetingOnlyHome}
         emptyState={
           <ChatEmptyState
             guardianName={guardianName}

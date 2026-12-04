@@ -30,6 +30,23 @@ protocol RomeBackend: AnyObject, Sendable {
     func conciergeChats() async throws -> [ConciergeChat]
     /// Starts an untitled topic chat, which its first message names.
     func startTopicChat() async throws -> ConciergeChat
+    /// Starts a topic chat with the working folders its blank page picked.
+    /// A folder that fails its check starts no chat (400, with the reason).
+    func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat
+    /// A topic chat's name and working folders.
+    func topicSettings(chatId: String) async throws -> TopicChatSettings
+    /// Changes a topic chat's settings: a nil field stays. `expected` is the
+    /// list as last read; when the stored one differs the server answers 409.
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings
+    /// The projects and computers a working folder can be picked from.
+    func chatLocations() async throws -> ChatLocations
+    /// One folder on a computer; nil `path` is the device's own start.
+    /// Hidden entries come marked, for a search to find.
+    func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing
+    /// Creates a Rome Cloud project, as the web's "Create project" does.
+    func createProject(name: String) async throws -> ChatLocations.Project
+    /// Creates one folder, `name` inside `parent`, on a computer. Returns its real path.
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String
     func renameChat(_ id: String, to name: String) async throws
     /// Pins or unpins a topic chat, which keeps it atop the drawer's list.
     func pinChat(_ id: String, pinned: Bool) async throws
@@ -58,6 +75,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn
     /// A send that replies to a message (`replyToMessageId`).
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn
+    /// Sends with the guardian's comments on text selected in the chat; a
+    /// message of comments alone needs no text.
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn
     /// A file in the chats' project folder, by its `/projects/…` path without the slash.
     func asset(path: String) async throws -> Data
     /// The same file shrunk to `width` (600 or 900) by an instance that can, and
@@ -172,7 +192,17 @@ protocol RomeBackend: AnyObject, Sendable {
     func voiceConversationInfo() async throws -> VoiceConversationInfo?
     /// The instance's voice conversation socket, signed in; nil without a real instance.
     func voiceConversationSocket() -> URLRequest?
+    /// `GET /api/voice-conversation/settings`: the voice a conversation speaks in, and how fast.
+    func voiceSpeaking() async throws -> VoiceSpeaking
+    /// `PUT /api/voice-conversation/settings`: answers what was saved.
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking
+    /// `POST /api/voice-conversation/preview`: a sample sentence in that voice,
+    /// at that speed, as a WAV file. `language` is "zh" or "en".
+    func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data
     func sendFeedback(_ text: String) async throws
+    /// Feedback with more of the app's context in `client`, such as a
+    /// reported reply's ids.
+    func sendFeedback(_ text: String, context: [String: JSONValue]) async throws
     func upgradeCheck() async throws -> UpgradeCheck
     func startUpgrade(target: String) async throws -> UpgradeStarted
     func buildInfo() async throws -> BuildInfo
@@ -188,6 +218,10 @@ protocol RomeBackend: AnyObject, Sendable {
     func connectors() async throws -> [ConnectorState]
     /// `GET /api/routines`: the guardian's routines. A visitor gets an error.
     func routines() async throws -> [RoutineRef]
+    /// `POST /api/routines`: makes a routine and turns it on, as a routine
+    /// card's Turn it on does. A keyed routine that already exists answers
+    /// 409, which throws.
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef
     /// Tells Chat in `chatId` that `service` is connected, so it goes on.
     func notifyServiceConnected(chatId: String, service: String) async
     /// `PUT /api/device-connections`: this phone's connections, in full.
@@ -201,6 +235,11 @@ protocol RomeBackend: AnyObject, Sendable {
     func allShares() async throws -> [ChatShareLink]
     /// Revokes a share link: it stops opening.
     func revokeShare(id: String) async throws
+    /// The team's members, as Settings › Team on the web lists them.
+    func team() async throws -> TeamMembers
+    /// Removes one member: they lose access at once, and every pending
+    /// invite link ends too.
+    func removeMember(email: String) async throws
 }
 
 @MainActor
@@ -228,6 +267,46 @@ final class LiveBackend: RomeBackend {
 
     func startTopicChat() async throws -> ConciergeChat {
         try await client.post("/concierge/chats", json: .object([:]), as: ConciergeChat.self)
+    }
+
+    func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat {
+        guard !workingFolders.isEmpty else { return try await startTopicChat() }
+        return try await client.post("/concierge/chats", json: .object(["workingFolders": .array(workingFolders.map(\.input))]), as: ConciergeChat.self)
+    }
+
+    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+        try await client.get("/concierge/chats/\(escape(chatId))/settings")
+    }
+
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
+        var body: [String: JSONValue] = [:]
+        if let name { body["name"] = .string(name) }
+        if let workingFolders { body["workingFolders"] = .array(workingFolders.map(\.input)) }
+        if let expected { body["expectedWorkingFolders"] = .array(expected.map(\.input)) }
+        let data = try await client.patch("/concierge/chats/\(escape(chatId))/settings", json: .object(body))
+        do { return try JSONDecoder().decode(TopicChatSettings.self, from: data) } catch { throw APIError.decoding }
+    }
+
+    func chatLocations() async throws -> ChatLocations {
+        try await client.get("/chat/locations")
+    }
+
+    func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing {
+        // Strictly encoded: a `+` in a folder name must not reach the server as a space.
+        let query = (path.map { [URLQueryItem(name: "path", value: $0)] } ?? []) + [URLQueryItem(name: "includeHidden", value: "1")]
+        let data = try await client.getData("/devices/\(escape(deviceId))/files", query: query)
+        do { return try JSONDecoder().decode(DeviceFolderListing.self, from: data) } catch { throw APIError.decoding }
+    }
+
+    func createProject(name: String) async throws -> ChatLocations.Project {
+        let data = try await client.post("/chat/projects", json: .object(["name": .string(name)]))
+        do { return try JSONDecoder().decode(ChatLocations.Project.self, from: data) } catch { throw APIError.decoding }
+    }
+
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String {
+        struct Created: Decodable { var path: String }
+        let data = try await client.post("/devices/\(escape(deviceId))/folders", json: .object(["parent": .string(parent), "name": .string(name)]))
+        do { return try JSONDecoder().decode(Created.self, from: data).path } catch { throw APIError.decoding }
     }
 
     func renameChat(_ id: String, to name: String) async throws {
@@ -301,8 +380,13 @@ final class LiveBackend: RomeBackend {
     }
 
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
+        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: reply, comments: [])
+    }
+
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn {
         var body: [String: JSONValue] = ["text": .string(text), "inputId": .string(inputId), "priority": .string(priority.rawValue)]
         if let reply { body.merge(reply.body) { _, new in new } }
+        if !comments.isEmpty { body["comments"] = .array(comments.map(\.request)) }
         if !files.isEmpty {
             body["files"] = .array(files.map { .object(["name": .string($0.name), "mimeType": .string($0.mimeType), "dataBase64": .string($0.dataBase64)]) })
         }
@@ -536,6 +620,10 @@ final class LiveBackend: RomeBackend {
         try await client.get("/routines", reportsUnauthorized: false)
     }
 
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef {
+        try await client.post("/routines", json: body, as: RoutineRef.self)
+    }
+
     func notifyServiceConnected(chatId: String, service: String) async {
         _ = try? await client.post("/concierge/chats/\(escape(chatId))/service-connected", json: .object(["service": .string(service)]))
     }
@@ -571,6 +659,24 @@ final class LiveBackend: RomeBackend {
         client.socketRequest(VoiceConversationWire.socketPath)
     }
 
+    func voiceSpeaking() async throws -> VoiceSpeaking {
+        try await client.get("/voice-conversation/settings")
+    }
+
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking {
+        let data = try await client.put("/voice-conversation/settings", json: speaking.json)
+        return (try? JSONDecoder().decode(VoiceSpeaking.self, from: data)) ?? speaking
+    }
+
+    func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data {
+        var body = speaking.json
+        if case .object(var fields) = body {
+            fields["language"] = .string(language)
+            body = .object(fields)
+        }
+        return try await client.post("/voice-conversation/preview", json: body)
+    }
+
     func apps() async throws -> [InstalledApp] {
         let list: AppList = try await client.get("/apps")
         return list.apps
@@ -579,10 +685,16 @@ final class LiveBackend: RomeBackend {
     func webSessionCookie() -> HTTPCookie? { client.sessionCookie() }
 
     func sendFeedback(_ text: String) async throws {
+        try await sendFeedback(text, context: [:])
+    }
+
+    func sendFeedback(_ text: String, context: [String: JSONValue]) async throws {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        // The app and version are always the app's own; context cannot replace them.
+        let reporter = context.merging(["app": .string("ios"), "version": .string(version)]) { _, own in own }
         try await client.post("/feedback", json: .object([
             "body": .string(text),
-            "client": .object(["app": .string("ios"), "version": .string(version)]),
+            "client": .object(reporter),
         ]))
     }
 
@@ -619,6 +731,16 @@ final class LiveBackend: RomeBackend {
 
     func revokeShare(id: String) async throws {
         try await client.delete("/chat/shares/\(escape(id))")
+    }
+
+    func team() async throws -> TeamMembers {
+        try await client.get("/dashboard-access")
+    }
+
+    /// One person, on the server, as the web's Team page removes them: a
+    /// person who joined after the list loaded stays.
+    func removeMember(email: String) async throws {
+        try await client.delete("/team/members/\(escape(email))")
     }
 
     private func escape(_ value: String) -> String {
@@ -670,6 +792,9 @@ enum ToolCallExtractor {
 }
 
 extension RomeBackend {
+    /// Demo data and test doubles send the text alone.
+    func sendFeedback(_ text: String, context: [String: JSONValue]) async throws { try await sendFeedback(text) }
+
     func threadPage(sessionId: String, anchor: String, before: String?, after: String?, limit: Int) async throws -> ThreadPage {
         throw APIError.notFound
     }
@@ -710,10 +835,22 @@ extension RomeBackend {
     func connectors() async throws -> [ConnectorState] { [] }
     func agentName() async -> String? { nil }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
+    func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }
+    func topicSettings(chatId: String) async throws -> TopicChatSettings { throw APIError.notFound }
+    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings { throw APIError.notFound }
+    func chatLocations() async throws -> ChatLocations { throw APIError.notFound }
+    func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing { throw APIError.notFound }
+    func createProject(name: String) async throws -> ChatLocations.Project { throw APIError.notFound }
+    func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String { throw APIError.notFound }
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?) async throws -> CreatedTurn {
         try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority)
     }
+    /// Stand-ins take the comments with the reply's send.
+    func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn {
+        try await send(sessionId: sessionId, text: text, files: files, inputId: inputId, priority: priority, reply: reply)
+    }
     func routines() async throws -> [RoutineRef] { throw APIError.notFound }
+    func createRoutine(_ body: JSONValue) async throws -> RoutineRef { throw APIError.notFound }
     func notifyServiceConnected(chatId: String, service: String) async {}
     func reportDeviceConnections(_ report: DeviceConnectionReport) async throws {}
     /// Demo data and test doubles have no read mark: no unread line.
@@ -726,6 +863,9 @@ extension RomeBackend {
     func voiceInputSocket() -> URLRequest? { nil }
     func voiceConversationInfo() async throws -> VoiceConversationInfo? { nil }
     func voiceConversationSocket() -> URLRequest? { nil }
+    func voiceSpeaking() async throws -> VoiceSpeaking { .standard }
+    func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking { speaking }
+    func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data { throw APIError.notFound }
     func apps() async throws -> [InstalledApp] { [] }
     func webSessionCookie() -> HTTPCookie? { nil }
     func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus { try await aiTools() }
@@ -744,6 +884,8 @@ extension RomeBackend {
     func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink { throw APIError.notFound }
     func allShares() async throws -> [ChatShareLink] { [] }
     func revokeShare(id: String) async throws {}
+    func team() async throws -> TeamMembers { TeamMembers(cloudEmailAccess: []) }
+    func removeMember(email: String) async throws {}
 }
 
 /// The Concierge's name as the dashboard shows it: trimmed, and nil when

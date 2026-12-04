@@ -1,10 +1,16 @@
-import type { DeviceFilesResponse, DeviceList, DevicesStatus } from "@rome/api-types/devices";
+import type {
+  DeviceFilesResponse,
+  DeviceFolderCreate,
+  DeviceFolderCreated,
+  DeviceList,
+  DevicesStatus,
+} from "@rome/api-types/devices";
 import { validateCustomAnthropicEnv } from "@rome/api-types/anthropic-compatible-env";
 import {
   listAnthropicCompatibleProviderSummaries,
   type AnthropicCompatibleProviderSummary,
 } from "@rome/api-types/anthropic-compatible-providers";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import type { ComputerUseStatus } from "@rome/api-types/computer-use";
 import type { VoiceInputInfo } from "@rome/api-types/voice-input";
 import type { VoiceConversationInfo } from "@rome/api-types/voice-conversation";
@@ -33,6 +39,9 @@ import {
   DASHBOARD_ACCESS_MAX_EMAIL_LENGTH,
   DASHBOARD_ACCESS_MAX_EMAILS,
   checkDashboardAccessLimits,
+  type DashboardAccessView,
+  type TeamInvite,
+  type TeamInviteResult,
 } from "@rome/api-types/dashboard-access";
 
 // Settings-page fixtures: the AI Tools tab and the access-control sections of
@@ -53,30 +62,178 @@ const disconnectedBrowserLastSeen = fromNow(-2 * HOUR);
 
 // Connection states sampled from the source instance. Account identifiers are
 // synthetic and quota windows stay relative to the fixture clock.
+//
+// Windows are anchored to load, not to a date. A quota that resets in the past
+// reads as expired and the panel drops the countdown entirely, so a literal
+// timestamp would silently stop exercising these meters the day after it was
+// written.
+const usageWindow = (usedPercent: number, resetsInMs: number) => ({
+  usedPercent,
+  remainingPercent: 100 - usedPercent,
+  resetsAt: fromNow(resetsInMs),
+});
+const claudeUsage = (
+  fiveHour = usageWindow(0, 4 * HOUR + 33 * MINUTE),
+  sevenDay = usageWindow(0, 5 * DAY + 16 * HOUR),
+): NonNullable<AIToolStatus["usage"]> => ({
+  checkedAt: fromNow(-5 * MINUTE),
+  source: "claude-cli",
+  fiveHour,
+  sevenDay,
+});
+const claudeMax = (usage = claudeUsage()): AIToolStatus => ({
+  loggedIn: true,
+  email: "guardian@example.com",
+  authMethod: "claude.ai",
+  accountType: "max",
+  usage,
+});
+const chatgptPlus: AIToolStatus = {
+  loggedIn: true,
+  email: "guardian@example.com",
+  authMode: "chatgpt",
+  accountType: "plus",
+  usage: {
+    checkedAt: fromNow(-40 * MINUTE),
+    source: "codex app-server",
+    credits: { hasCredits: true, unlimited: false, balance: "1240" },
+    fiveHour: usageWindow(18, 3 * HOUR),
+    sevenDay: usageWindow(41, 2 * DAY + 4 * HOUR),
+  },
+};
+
+/**
+ * One AI Tools state per name. `?aiTools=<name>` on the mock dashboard's URL
+ * seeds it at load, so each card state opens directly; without it the first
+ * one stands. Writes still go through the stores below.
+ */
+interface AiToolsMockState {
+  claude: AIToolStatus;
+  codex: AIToolStatus;
+  configured?: AnthropicCompatibleConfiguredSummary;
+  defaultProvider: DefaultModelProvider | null;
+  note?: DefaultProviderState["note"];
+  credits?: RomeCreditsView | null;
+  /** How the status read answers: slow keeps the first load showing. */
+  status?: "slow" | "fails";
+}
+
+const minimax: AnthropicCompatibleConfiguredSummary = {
+  provider: "minimax",
+  providerName: "MiniMax",
+  hasApiKey: true,
+  updatedAt: fromNow(-3 * DAY),
+};
+
+const AI_TOOLS_MOCK_STATES: Record<string, AiToolsMockState> = {
+  // Claude Max connected and the default, ChatGPT not connected.
+  claude: { claude: claudeMax(), codex: { loggedIn: false }, defaultProvider: "anthropic" },
+  // Both signed in, ChatGPT the default: Claude offers "Set as default".
+  both: { claude: claudeMax(), codex: chatgptPlus, defaultProvider: "openai" },
+  // Use ahead of the window's time: amber on the 5-hour window, red on the week.
+  pace: {
+    claude: claudeMax(
+      claudeUsage(usageWindow(40, 3 * HOUR + 10 * MINUTE), usageWindow(83, 2 * DAY)),
+    ),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // The 5-hour window is used up.
+  limit: {
+    claude: claudeMax(
+      claudeUsage(usageWindow(100, 2 * HOUR + 10 * MINUTE), usageWindow(64, 4 * DAY)),
+    ),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // The usage read failed.
+  "usage-error": {
+    claude: claudeMax({
+      checkedAt: fromNow(-2 * MINUTE),
+      source: "claude oauth usage",
+      error: "Claude usage request failed with HTTP 429",
+    }),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // Signed in, usage not read yet.
+  "usage-missing": {
+    claude: { ...claudeMax(), usage: undefined },
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // Claude's sign-in was revoked; it stays the default.
+  reauth: {
+    claude: { loggedIn: false, needsReauth: true },
+    codex: chatgptPlus,
+    defaultProvider: "anthropic",
+  },
+  // Claude on a MiniMax key, ChatGPT on an OpenAI API key.
+  "api-key": {
+    claude: { loggedIn: true, authMethod: "stored-compatible", accountType: "MiniMax" },
+    codex: { loggedIn: true, authMode: "apikey", accountType: "api_key" },
+    configured: minimax,
+    defaultProvider: "anthropic",
+  },
+  // The saved MiniMax key was refused.
+  "api-key-expired": {
+    claude: { loggedIn: false, needsReauth: true, authMethod: "stored-compatible" },
+    codex: { loggedIn: false },
+    configured: { ...minimax, needsReauth: true },
+    defaultProvider: "anthropic",
+  },
+  // A key from Rome's environment.
+  "env-key": {
+    claude: { loggedIn: true, authMethod: "environment", accountType: "API key" },
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+  },
+  // No account: Rome credits run the chats.
+  none: {
+    claude: { loggedIn: false },
+    codex: { loggedIn: false },
+    defaultProvider: "rome_credits",
+  },
+  // No account and no Rome credits.
+  "none-no-credits": {
+    claude: { loggedIn: false },
+    codex: { loggedIn: false },
+    defaultProvider: null,
+    credits: null,
+  },
+  // Claude was logged out, so ChatGPT took the default.
+  note: {
+    claude: { loggedIn: false },
+    codex: chatgptPlus,
+    defaultProvider: "openai",
+    note: { from: "anthropic", to: "openai", at: fromNow(-10 * MINUTE) },
+  },
+  // The first status read has not answered.
+  loading: {
+    claude: claudeMax(),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+    status: "slow",
+  },
+  // The status read fails.
+  "status-error": {
+    claude: claudeMax(),
+    codex: { loggedIn: false },
+    defaultProvider: "anthropic",
+    status: "fails",
+  },
+};
+
+const aiToolsMockState =
+  AI_TOOLS_MOCK_STATES[
+    typeof window === "undefined"
+      ? ""
+      : (new URLSearchParams(window.location.search).get("aiTools") ?? "")
+  ] ?? AI_TOOLS_MOCK_STATES.claude;
+
 const aiToolStatus: Record<string, AIToolStatus> = {
-  claude: {
-    loggedIn: true,
-    email: "guardian@example.com",
-    authMethod: "claude.ai",
-    accountType: "max",
-    usage: {
-      checkedAt: fromNow(-5 * MINUTE),
-      source: "claude-cli",
-      // Windows are anchored to load, not to a date. A quota that resets in the
-      // past reads as expired and the panel drops the countdown entirely, so a
-      // literal timestamp would silently stop exercising these meters the day
-      // after it was written.
-      fiveHour: {
-        usedPercent: 0,
-        remainingPercent: 100,
-        resetsAt: fromNow(4 * HOUR + 33 * MINUTE),
-      },
-      sevenDay: { usedPercent: 0, remainingPercent: 100, resetsAt: fromNow(5 * DAY + 16 * HOUR) },
-    },
-  },
-  codex: {
-    loggedIn: false,
-  },
+  claude: aiToolsMockState.claude,
+  codex: aiToolsMockState.codex,
 };
 
 // The real catalog, not a copy of it. Building the summaries through the same
@@ -85,31 +242,37 @@ const aiToolStatus: Record<string, AIToolStatus> = {
 const anthropicProviders: AnthropicCompatibleProviderSummary[] =
   listAnthropicCompatibleProviderSummaries();
 
-// Starts unconfigured: a configured Anthropic-compatible provider takes over
-// the Claude row, which would hide the subscription state seeded above. The
-// configured branch is one dialog away, and the PUT below makes it stick.
-let configuredAnthropic: AnthropicCompatibleConfiguredSummary | null = null;
+// Unconfigured unless the state names a key: a configured Anthropic-compatible
+// provider takes over the Claude card. The PUT below makes one stick.
+let configuredAnthropic: AnthropicCompatibleConfiguredSummary | null =
+  aiToolsMockState.configured ?? null;
 
 // The signup grant is US$10. Part of it is spent so the meter has something to
 // show.
-const romeCredits: RomeCreditsView = {
-  grantedMicros: "10000000",
-  balanceMicros: "7420000",
-  availableMicros: "7420000",
-  enabled: true,
-  models: ["gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"],
-};
+const romeCredits: RomeCreditsView | null =
+  aiToolsMockState.credits === undefined
+    ? {
+        grantedMicros: "10000000",
+        balanceMicros: "7420000",
+        availableMicros: "7420000",
+        enabled: true,
+        models: ["gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"],
+      }
+    : aiToolsMockState.credits;
 
 // ── Default provider ───────────────────────────────────
 
-let defaultProvider: DefaultModelProvider | null = "anthropic";
-let defaultNote: DefaultProviderState["note"] = undefined;
+let defaultProvider: DefaultModelProvider | null = aiToolsMockState.defaultProvider;
+let defaultNote: DefaultProviderState["note"] = aiToolsMockState.note;
 
 const defaultProviderState = (): DefaultProviderState => {
-  const anthropic = aiToolStatus.claude?.loggedIn === true;
-  const openai = aiToolStatus.codex?.loggedIn === true;
+  // A sign-in that expired still counts, as it does in core.
+  const signedIn = (status: AIToolStatus | undefined) =>
+    status?.loggedIn === true || status?.needsReauth === true;
+  const anthropic = signedIn(aiToolStatus.claude);
+  const openai = signedIn(aiToolStatus.codex);
   // Rome credits run chats only while no AI account is logged in.
-  const romeCreditsUsable = hasUsableRomeCredits(romeCredits);
+  const romeCreditsUsable = romeCredits !== null && hasUsableRomeCredits(romeCredits);
   return {
     provider: defaultProvider,
     signedIn: { anthropic, openai, rome_credits: !anthropic && !openai && romeCreditsUsable },
@@ -154,9 +317,32 @@ export const publicAccess: { config: PublicAccessConfig } = {
 };
 
 /** Who may reach the dashboard itself over Rome Cloud, independent of any app. */
-const dashboardAccess: { cloudEmailAccess: string[] } = {
+const dashboardAccess: DashboardAccessView = {
   cloudEmailAccess: ["partner@example.com", "sitter@example.com"],
+  joined: ["partner@example.com"],
+  invites: [
+    {
+      id: "invite-1",
+      path: "/join/mock-invite-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      url: null,
+      expiresAt: fromNow(6 * DAY),
+      sentTo: "friend@example.com",
+    },
+  ],
 };
+
+/** A link the mock makes: a fixed-length secret, as core's has. */
+function mockInvite(sentTo: string | null, undeliveredTo: string | null = null): TeamInvite {
+  const id = `invite-${Math.random().toString(36).slice(2, 10)}`;
+  return {
+    id,
+    path: `/join/${id.padEnd(43, "x").slice(0, 43)}`,
+    url: null,
+    expiresAt: fromNow(7 * DAY),
+    sentTo,
+    undeliveredTo,
+  };
+}
 
 // ── Favors ─────────────────────────────────────────────
 
@@ -307,12 +493,27 @@ const macHome = "/Users/ray";
 const macFolders: Record<string, string[]> = {
   "/": ["Applications", "Library", "System", "Users"],
   "/Users": ["Shared", "ray"],
-  [macHome]: ["Desktop", "Documents", "Downloads", "code", "notes"],
+  [macHome]: [
+    ".cache",
+    ".config",
+    ".ssh",
+    "Applications",
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Library",
+    "Movies",
+    "Music",
+    "Pictures",
+    "Public",
+    "code",
+    "notes",
+  ],
   [`${macHome}/code`]: ["rome", "rspack", "midscene", "dotfiles"],
   [`${macHome}/code/rome`]: ["docs", "packages", "rome_apps", "scripts"],
 };
 
-function macFiles(path: string | null): DeviceFilesResponse | null {
+function macFiles(path: string | null, includeHidden: boolean): DeviceFilesResponse | null {
   const real = path ? path.replace(/(.)\/+$/, "$1") : macHome;
   const folders = macFolders[real] ?? (real.startsWith(`${macHome}/`) ? [] : null);
   if (!folders) return null;
@@ -320,10 +521,13 @@ function macFiles(path: string | null): DeviceFilesResponse | null {
   return {
     path: real,
     parent,
+    // As the route answers: dot entries only on request, then marked.
     entries: [
       ...folders.map((name) => ({ name, type: "dir" as const })),
       ...(real === macHome ? [{ name: ".zshrc", type: "file" as const }] : []),
-    ],
+    ]
+      .filter((entry) => includeHidden || !entry.name.startsWith("."))
+      .map((entry) => (includeHidden ? { ...entry, hidden: entry.name.startsWith(".") } : entry)),
     truncated: false,
   };
 }
@@ -334,14 +538,43 @@ export const pickerDevices: DeviceList["devices"] = [
   { id: "linux", name: "Development workstation", platform: "linux" },
   { id: "windows", name: "Windows PC", platform: "windows" },
   { id: "build", name: "Build server", platform: "linux" },
+  { id: "iphone-a", name: "iPhone 18", platform: "ios" },
+  { id: "iphone-b", name: "iPhone 18", platform: "ios" },
 ];
 
 /** `/api/devices`. Rename and remove change it until the mock reloads. */
 const statusDevices: DevicesStatus["devices"] = [
   { id: "mac", name: "MacBook Pro", platform: "macos", status: "connected" },
   { id: "linux", name: "Development workstation", platform: "linux", status: "connected" },
-  { id: "windows", name: "Windows PC", platform: "windows", status: "not_connected" },
-  { id: "build", name: "Build server", platform: "linux", status: "not_connected" },
+  {
+    id: "windows",
+    name: "Windows PC",
+    platform: "windows",
+    status: "not_connected",
+    lastUsedAt: fromNow(-2 * HOUR),
+  },
+  {
+    id: "build",
+    name: "Build server",
+    platform: "linux",
+    status: "not_connected",
+    lastUsedAt: fromNow(-12 * DAY),
+  },
+  // Two phones with one name, told apart by when each was last active.
+  {
+    id: "iphone-a",
+    name: "iPhone 18",
+    platform: "ios",
+    status: "not_connected",
+    lastUsedAt: fromNow(-25 * MINUTE),
+  },
+  {
+    id: "iphone-b",
+    name: "iPhone 18",
+    platform: "ios",
+    status: "not_connected",
+    lastUsedAt: fromNow(-3 * DAY),
+  },
 ];
 
 // The System app serves these; the mock keeps whatever the page last saved.
@@ -364,10 +597,27 @@ export const settingsHandlers = [
     if (params.deviceId !== "mac") {
       return HttpResponse.json({ error: "offline" }, { status: 503 });
     }
-    const folder = macFiles(new URL(request.url).searchParams.get("path"));
+    const query = new URL(request.url).searchParams;
+    const folder = macFiles(query.get("path"), query.get("includeHidden") === "1");
     return folder
       ? HttpResponse.json(folder)
       : HttpResponse.json({ error: "not_found" }, { status: 404 });
+  }),
+  // Adds the folder until the mock reloads.
+  http.post("/api/devices/:deviceId/folders", async ({ params, request }) => {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (params.deviceId !== "mac") {
+      return HttpResponse.json({ error: "offline" }, { status: 503 });
+    }
+    const { parent, name } = (await request.json()) as DeviceFolderCreate;
+    const siblings = macFolders[parent] ?? (parent.startsWith(`${macHome}/`) ? [] : null);
+    if (!siblings) return HttpResponse.json({ error: "not_found" }, { status: 404 });
+    if (siblings.includes(name)) {
+      return HttpResponse.json({ error: "already_exists" }, { status: 409 });
+    }
+    macFolders[parent] = [...siblings, name].sort((a, b) => a.localeCompare(b));
+    const path = `${parent === "/" ? "" : parent}/${name}`;
+    return HttpResponse.json({ path } satisfies DeviceFolderCreated, { status: 201 });
   }),
   http.post("/api/devices/start", () => new HttpResponse(null, { status: 204 })),
   http.get("/api/devices", () =>
@@ -425,13 +675,28 @@ export const settingsHandlers = [
       ],
     } satisfies ComputerUseStatus),
   ),
-  http.get("/api/ai-tools/status", () =>
-    HttpResponse.json({
+  http.get("/api/ai-tools/status", async () => {
+    if (aiToolsMockState.status === "slow") await delay("infinite");
+    if (aiToolsMockState.status === "fails") {
+      return HttpResponse.json({ error: "Status unavailable" }, { status: 500 });
+    }
+    return HttpResponse.json({
       ...aiToolStatus,
       anthropicCompatible: configuredAnthropic,
       defaultProvider: defaultProviderState(),
-    }),
-  ),
+    });
+  }),
+  // A refresh reads the accounts again. The pause shows its pending state.
+  http.post("/api/ai-tools/refresh", async () => {
+    await delay(1500);
+    for (const status of Object.values(aiToolStatus)) {
+      if (status.usage) status.usage = { ...status.usage, checkedAt: fromNow(0) };
+    }
+    return HttpResponse.json({
+      claude: aiToolStatus.claude,
+      codex: aiToolStatus.codex,
+    });
+  }),
   http.get("/api/ai-tools/default", () =>
     HttpResponse.json({ defaultProvider: defaultProviderState() }),
   ),
@@ -528,6 +793,49 @@ export const settingsHandlers = [
     dashboardAccess.cloudEmailAccess = body.cloudEmailAccess;
     return HttpResponse.json(dashboardAccess);
   }),
+  // An email to an address on example.com is sent; any other address fails, so
+  // the mock shows both endings of an invite.
+  http.post("/api/team/invites", async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as { email?: string };
+    const email = body.email?.trim().toLowerCase() || null;
+    const sent = email !== null && email.endsWith("@example.com");
+    const invite = mockInvite(sent ? email : null, sent ? null : email);
+    dashboardAccess.invites.push(invite);
+    const result: TeamInviteResult = {
+      invite,
+      url: null,
+      ...(email ? { email: sent ? "sent" : "failed" } : {}),
+    };
+    return HttpResponse.json(result, { status: 201 });
+  }),
+  http.post("/api/team/invites/:id/resend", ({ params }) => {
+    const invite = dashboardAccess.invites.find((entry) => entry.id === params.id);
+    const to = invite?.undeliveredTo ?? invite?.sentTo;
+    if (!invite || !to) return HttpResponse.json({ error: "not_found" }, { status: 404 });
+    // A retry gets through, so the mock shows the row turn back to sent.
+    invite.sentTo = to;
+    invite.undeliveredTo = null;
+    return HttpResponse.json({ invite, url: null, email: "sent" } satisfies TeamInviteResult);
+  }),
+  http.delete("/api/team/members/:email", ({ params }) => {
+    const email = decodeURIComponent(String(params.email));
+    dashboardAccess.cloudEmailAccess = dashboardAccess.cloudEmailAccess.filter((e) => e !== email);
+    dashboardAccess.joined = dashboardAccess.joined.filter((e) => e !== email);
+    dashboardAccess.invites = [];
+    return HttpResponse.json({ ok: true });
+  }),
+  http.delete("/api/team/invites/:id", ({ params }) => {
+    const before = dashboardAccess.invites.length;
+    dashboardAccess.invites = dashboardAccess.invites.filter((entry) => entry.id !== params.id);
+    return dashboardAccess.invites.length < before
+      ? HttpResponse.json({ ok: true })
+      : HttpResponse.json({ error: "not_found" }, { status: 404 });
+  }),
+  http.get("/api/auth/visitor/invites/:token", ({ params }) =>
+    dashboardAccess.invites.some((entry) => entry.path === `/join/${String(params.token)}`)
+      ? HttpResponse.json({ inviter: "Ray", expiresAt: fromNow(6 * DAY) })
+      : HttpResponse.json({ error: "invite_invalid" }, { status: 404 }),
+  ),
   http.get("/api/favors/balance", () => HttpResponse.json(favorBalance)),
   // The envelopes carry the cursors the real routes return, even though the
   // Favors tab reads only `requests` and `entries` — a fixture that drops them

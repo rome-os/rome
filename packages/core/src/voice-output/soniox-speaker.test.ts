@@ -143,6 +143,22 @@ describe("soniox speaker: one stream per sentence", () => {
     });
   });
 
+  it("asks a voice or speed reader as each sentence starts, so a change applies from the next one", async () => {
+    speakAtOnce();
+    const heard = listen();
+    let speaking: { voice?: string; speed?: number } = {};
+    const session = open(heard, { voice: () => speaking.voice, speed: () => speaking.speed });
+    session.say("a", "你好。");
+    await until(() => heard.ended.length === 1);
+    speaking = { voice: "Reid", speed: 0.9 };
+    session.say("b", "慢一点了。");
+    await until(() => heard.ended.length === 2);
+    // Nothing picked: the default voice at the provider's own pace.
+    expect(configs()[0]).toMatchObject({ voice: "Iris" });
+    expect(configs()[0]).not.toHaveProperty("speed");
+    expect(configs()[1]).toMatchObject({ voice: "Reid", speed: 0.9 });
+  });
+
   it("sends each sentence on its own stream and closes it with text_end in the same message", async () => {
     const heard = listen();
     const session = open(heard, { maxConcurrentStreams: 3 });

@@ -46,6 +46,7 @@ struct ChatScreen: View {
         }
         // Reply brings the keyboard up.
         .onChange(of: store.replies) { composerFocused = true }
+        .askRomeCard(store)
         .pageBackground()
         // The task links in its messages draw the task chats' live status.
         .environment(\.taskLinks, workspace.taskLinks(forChat: store.sessionId))
@@ -74,22 +75,24 @@ struct ChatScreen: View {
                         QuoteBar(message: store.quotedMessage) { store.dismissQuote() }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    if ConciergeStarters.visible(loaded: store.readOnce, empty: store.rowsEmpty) {
-                        ConciergeStarters { store.send($0.text) }
-                    }
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil) {
+                    CommentChips(store: store)
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
-                        if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply) {
+                        if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply, comments: store.comments) {
                             draft = ""
                             _ = attachments.take()
                             store.cancelQuote()
+                            store.setComments([])
                         }
+                    } onStop: {
+                        store.stopTurn()
                     }
                 }
                 .shareModeComposer(store.share)
                 .animation(.easeOut(duration: 0.2), value: store.rowsEmpty)
                 .animation(.easeOut(duration: 0.2), value: store.quote)
+                .animation(.easeOut(duration: 0.2), value: store.comments)
                 .padding(.horizontal, Metrics.pagePadding)
                 .readableColumn()
                 .padding(.top, 6)
@@ -138,30 +141,21 @@ struct ChatScreen: View {
                 actionTitle: "Try again"
             ) { Task { await workspace.openConcierge() } }
         case .ready:
-            if store.readOnce && store.rowsEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Spacer()
-                    Text("What needs doing?")
-                        .romeFont(30, .bold)
-                        .tracking(-0.8)
-                    Text("I turn bigger jobs into tasks and tell you when they're done.")
-                        .romeFont(16)
-                        .lineSpacing(5)
-                        .foregroundStyle(Palette.sub)
-                    Spacer()
-                    Spacer()
+            if BlankChatPage.shows(loaded: store.readOnce, empty: store.rowsEmpty) {
+                // The blank page a new topic chat has, with the main chat's headline.
+                VStack(alignment: .leading, spacing: 0) {
+                    BlankChatGreeting(headline: BlankChatCopy.mainHeadline, name: workspace.accountLabel)
                     // A pinned chat always says so, an empty one too: its
                     // last row, as the transcript would have it.
-                    if let hint = PinnedHintLine.footer(store, visitor: workspace.isVisitor) {
+                    if let hint = PinnedHintLine.footer(store) {
                         hint
                     }
                 }
-                .padding(.horizontal, 32)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .readableColumn()
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
             } else {
-                TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: PinnedHintLine.footer(store, visitor: workspace.isVisitor), latestRequest: workspace.latestRequest) { row, previous in
+                TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: PinnedHintLine.footer(store), latestRequest: workspace.latestRequest) { row, previous in
                     SharedConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
                 }
                 .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }
@@ -209,7 +203,7 @@ private struct ChatHeaderBar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        // The main Chat is only shared: no Rename, Archive or Delete.
+        // The main Chat is only shared: no Settings, Archive or Delete.
         ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), tasks: workspace.taskList(forChat: conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() })
             .shareModeHeader(store.share)
     }
@@ -235,8 +229,8 @@ private struct ChatHeaderFade: ViewModifier {
     }
 }
 
-/// What shows under the main Chat's header: the access notice, the store's
-/// banners and the push prompt. It reads their state itself, and the status
+/// What shows under the main Chat's header: a voice conversation in a topic
+/// chat, the access notice, the store's banners and the push prompt. It reads their state itself, and the status
 /// the header's capsule hangs under it with.
 private struct ChatBanners: View {
     let workspace: Workspace
@@ -257,12 +251,14 @@ private struct ChatBanners: View {
     /// Something shows below the header row.
     static func shows(workspace: Workspace, store: TranscriptStore, model: AppModel) -> Bool {
         model.accessNotice != nil || TranscriptBanners.shows(store) || offersPush(workspace, model)
+            || VoiceConversationReturnSlot.shows(running: workspace.voiceConversation.active, in: workspace.voiceConversation.chatId, page: workspace.concierge.sessionId)
     }
 
     private var offersPush: Bool { Self.offersPush(workspace, model) }
 
     var body: some View {
         VStack(spacing: 8) {
+            VoiceConversationReturnSlot(workspace: workspace, chat: workspace.concierge.sessionId)
             if let hint = model.accessNotice {
                 TopBanner(kind: .info, text: hint)
                     .onTapGesture { model.accessNotice = nil }
@@ -302,8 +298,16 @@ struct SharedConciergeRow: View {
     var body: some View {
         ConciergeRow(row: row, info: info, store: store, tasks: tasks, tinted: tinted, quotesInteractive: quotesInteractive)
             .equatable()
+            .environment(\.askRome, askRome)
             .shareSelectable(row, share: store.share, top: top)
             .padding(.top, -top)
+    }
+
+    /// A message that takes a Reply takes comments on its text too, but not
+    /// inside a reply chain in focus (docs/domains/chats.md#comment).
+    private var askRome: AskRomeTarget? {
+        guard store.takesComments, store.threadFocus == nil, info.canReply, let id = row.ownMessageId else { return nil }
+        return AskRomeTarget(messageId: id, store: store)
     }
 }
 
@@ -350,6 +354,14 @@ struct ConciergeRow: View, Equatable {
         return BubbleMenu(date: info.date, onReply: onReply, onShare: onShare)
     }
 
+    /// The Agent's reply also takes Report.
+    private func replyMenu(_ text: String) -> BubbleMenu {
+        var menu = self.menu
+        let actions = store.actions
+        if let id = row.messageId { menu.onReport = { actions.report(messageId: id, text: text) } }
+        return menu
+    }
+
     var body: some View {
         content.environment(\.rowTinted, tinted)
     }
@@ -364,9 +376,9 @@ struct ConciergeRow: View, Equatable {
         case .userText(let id, let text, let images, let pending):
             UserBubble(text: text, images: images, pending: pending, onRetry: { actions.retry(id) }, onDelete: info.isPending ? { actions.remove(id) } : nil, menu: menu,
                        mark: info.mark,
-                       quote: info.quote, onQuote: quoteAction())
+                       quote: info.quote, onQuote: quoteAction(), comments: info.comments)
         case .agentText(_, let text, _, let forwardedFrom, let position):
-            AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, onOpenChat: { openChat($0, $1) }, menu: menu,
+            AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, onOpenChat: { openChat($0, $1) }, menu: replyMenu(text),
                         quote: info.quote, onQuote: quoteAction())
         case .sourceLabel(_, let text):
             SourceLabelLine(text: text)
@@ -432,7 +444,8 @@ struct ChatHeader: View {
     var tasks: TaskListStore? = nil
     var onCloseThread: (() -> Void)? = nil
     /// A topic chat's options in the "…" menu; the main Chat has none.
-    var onRename: (() -> Void)? = nil
+    /// Settings: its name and working folders.
+    var onSettings: (() -> Void)? = nil
     /// Whether the topic chat is pinned, for Pin or Unpin.
     var pinned = false
     /// Pin (true) or unpin (false) a topic chat.
@@ -441,6 +454,9 @@ struct ChatHeader: View {
     /// An archived topic chat's Unarchive, in place of Archive.
     var onUnarchive: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
+    /// A topic chat before its first message: the right holds nothing, since
+    /// it has no outputs, settings or anything to share until the chat exists.
+    var blank = false
 
     var body: some View {
         // The row is as tall as the identity with its name alone, so the
@@ -459,8 +475,11 @@ struct ChatHeader: View {
                 }
                 .accessibilityIdentifier("close-reply-chain")
                 .frame(width: ChatHeaderButtons.width, alignment: .trailing)
+            } else if blank {
+                // As wide as the capsule, so the identity stays in the middle.
+                Color.clear.frame(width: ChatHeaderButtons.width, height: 44)
             } else {
-            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onRename: onRename, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
+            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
         }
         .padding(.horizontal, 12)
@@ -699,9 +718,8 @@ enum MenuTitle {
 
 /// The right of a chat's header: one glass capsule holding Tasks and "…".
 /// Tasks opens the Agent page on its Tasks tab, with a dot while a task needs
-/// the guardian; a chat with no task list yet (a blank topic chat) has "…"
-/// alone, as the web does. "…" holds what else the Agent page shows (Outputs),
-/// then what is done to the chat: a topic chat's Rename and Pin
+/// the guardian; a blank topic chat shows neither (`ChatHeader.blank`). "…" holds what else the Agent page shows (Outputs),
+/// then what is done to the chat: a topic chat's Settings and Pin
 /// or Unpin, then Share, then Archive and Delete. An archived topic chat has
 /// Share, Unarchive and Delete. The main Chat is only shared. Every link is
 /// listed in Settings, never here. Each button keeps a 44 pt target; the targets overlap so the
@@ -713,7 +731,8 @@ struct ChatHeaderButtons: View {
     let title: String
     let tasks: TaskListStore?
     let onAgent: (AgentTab?) -> Void
-    var onRename: (() -> Void)? = nil
+    /// A topic chat's Settings: its name and working folders.
+    var onSettings: (() -> Void)? = nil
     var pinned = false
     var onPin: ((Bool) -> Void)? = nil
     var onArchive: (() -> Void)? = nil
@@ -747,8 +766,8 @@ struct ChatHeaderButtons: View {
                     if !title.isEmpty { Text(verbatim: MenuTitle.oneLine(title)) }
                 }
                 Section {
-                    if let onRename {
-                        Button(action: onRename) { Label("Rename", systemImage: "pencil") }
+                    if let onSettings {
+                        Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }
                     }
                     if let onPin {
                         TopicPinButton(pinned: pinned) { onPin(!pinned) }

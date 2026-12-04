@@ -112,18 +112,15 @@ export async function resolveAutomatedSender(
 }
 
 /**
- * The line that opens an automated message's prompt. In a task chat the
- * guardian did not type the brief but reads the answer, which the Concierge
- * may pass on to them as it is, so the line says to write to them.
+ * Who a dashboard message's sender is, as the agent reads it in the message's
+ * `who`: a person by name and role, as a connected account's sender reads,
+ * or what sent it for them, such as `agent Atlas` or `routine Morning brief`.
  */
-export function automatedMessageNotice(
-  sender: Extract<ChatMessageSender, { kind: "automated" }>,
-  options: { guardianReadsAnswer?: boolean } = {},
-): string {
-  const name = sender.name ? promptSafeSourceName(sender.name) : "";
-  const from = name ? ` from ${sender.sourceType ?? "automation"} ${JSON.stringify(name)}` : "";
-  const reads = options.guardianReadsAnswer
-    ? ' The guardian reads your answer: write it to them as "you".'
-    : "";
-  return `[Automated message${from}. The guardian did not type this.${reads}]`;
+export function whoWrote(sender: ChatMessageSender): string {
+  if (sender.kind === "automated") {
+    const name = sender.name ? promptSafeSourceName(sender.name) : "";
+    return [sender.sourceType ?? "automation", name].filter(Boolean).join(" ");
+  }
+  const role = sender.kind === "guardian" ? "guardian" : "member";
+  return sender.name ? `${sender.name}, ${role}` : role;
 }

@@ -44,6 +44,18 @@ private func message(_ id: String, _ content: String, at seconds: TimeInterval) 
         #expect(skipped.outcome == .dismissed && SettledOutcome.answer(skipped.outcome!.output) == "Dismissed")
     }
 
+    /// A request for vault secrets takes the PIN, which only the dashboard
+    /// takes: the card sends the guardian there instead of offering buttons.
+    /// A task's forwarded card and a chat's own card read it alike.
+    @Test func aVaultRequestIsApprovedOnTheWeb() throws {
+        let forwarded = try #require(card(#"{"kind":"approval","id":"ap-v","title":"Use a secret","actionName":"system:vault_apply","since":7,"preview":{"kind":"secret_access","title":"Use PUBLISHER_LOGIN"}}"#))
+        #expect(forwarded.approvalPart?.needsPIN == true)
+        #expect(try #require(card(approval())).approvalPart?.needsPIN == false)
+        let stored = #"[{"type":"approval_card","approvalId":"ap-v","actionName":"system:vault_apply","status":"pending","preview":{"kind":"secret_access","title":"Use PUBLISHER_LOGIN"}}]"#
+        guard case .approval(let part) = MessagePart.parse(stored).first else { Issue.record("no approval"); return }
+        #expect(part.needsPIN && part.title == "Use PUBLISHER_LOGIN")
+    }
+
     @Test func anApprovalAndItsOutcomesAreRead() throws {
         let open = try #require(card(approval()))
         #expect(open.approvalPart?.approvalId == "ap" && open.approvalPart?.title == "Send the mail" && !open.settled)

@@ -1,12 +1,18 @@
 import AuthenticationServices
 import SwiftUI
 
-/// Board 1: sign in with Rome Cloud, then open an instance on our own.
+/// Board 1: sign in with Google, Microsoft or Apple, the choices of Rome
+/// Cloud's own sign-in page, then open an instance on our own.
 struct LoginView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showDebugMenu = false
+    /// The sign-in running is Apple's, so no browser button shows progress.
+    @State private var signingInWithApple = false
+    /// The browser sign-in running: its button shows progress.
+    @State private var signingInWith: CloudLoginProvider?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -127,9 +133,32 @@ struct LoginView: View {
                 ForEach(Self.signedOutActions(browserSignIn: model.browserSignIn), id: \.self) { action in
                     switch action {
                     case .signIn:
-                        PrimaryButton(title: "Sign in with Rome Cloud", loadingTitle: "Signing in", loading: model.phase == .signingIn) {
-                            signIn()
+                        // Rome Cloud's sign-in page offers the same three, in
+                        // this order. Google and Microsoft open their own page.
+                        ForEach(CloudLoginProvider.allCases, id: \.self) { provider in
+                            ProviderButton(
+                                provider: provider,
+                                loading: model.phase == .signingIn && signingInWith == provider,
+                                disabled: model.phase == .signingIn && signingInWith != provider
+                            ) {
+                                signIn(with: provider)
+                            }
                         }
+                        // App Store Review Guideline 4.8: Apple is offered as
+                        // an equal, the same size. It signs in on the phone.
+                        SignInWithAppleButton(.continue) { request in
+                            request.requestedScopes = [.fullName, .email]
+                        } onCompletion: { result in
+                            signInWithApple(result)
+                        }
+                        // White in both schemes, outlined here as the others
+                        // are: the system outline does not follow a capsule.
+                        .signInWithAppleButtonStyle(.white)
+                        .frame(height: 54)
+                        .clipShape(Capsule())
+                        .overlay { ProviderButton.outline(colorScheme) }
+                        .disabled(model.phase == .signingIn)
+                        .opacity(model.phase == .signingIn ? (signingInWithApple ? 0.85 : 0.4) : 1)
                     case .openInBrowser:
                         PrimaryButton(title: "Open in browser") { if let site = model.browserSignIn { openURL(site) } }
                     case .tryAgain:
@@ -151,7 +180,13 @@ struct LoginView: View {
                     .background(Palette.dangerSoft, in: Capsule())
                 }
                 SecondaryButton(title: "Try again") { Task { await model.retry() } }
-                signOutButton
+                // Signed in with no Rome to open: Settings is out of reach, so
+                // the account can be deleted from here. Side by side when they
+                // fit, stacked at large text sizes.
+                ViewThatFits {
+                    HStack(spacing: 24) { signOutButton; deleteAccountButton }
+                    VStack(spacing: 0) { signOutButton; deleteAccountButton }
+                }
             default:
                 EmptyView()
             }
@@ -167,32 +202,139 @@ struct LoginView: View {
         browserSignIn == nil ? [.signIn] : [.openInBrowser, .tryAgain, .signOut]
     }
 
+    private var deleteAccountButton: some View {
+        Button("Delete account") { AccountDeletion.openPage(webAuthenticationSession, model: model) }
+            .romeFont(17)
+            .foregroundStyle(Palette.destructive)
+            .frame(minHeight: 44)
+            .accessibilityHint("Opens your Rome Cloud account page")
+    }
+
     private var signOutButton: some View {
         Button("Sign out") { Task { await model.signOut() } }
             .romeFont(17)
             .foregroundStyle(Palette.sub)
-            .frame(height: 44)
+            .frame(minHeight: 44)
     }
 
-    /// The shared browser session, so the Rome Cloud and Google sign-in the
+    /// The shared browser session, so the Google or Microsoft account the
     /// guardian already has in Safari is offered instead of an empty form.
-    /// Signing out here does not end that sign-in: Rome Cloud's authorize page
-    /// names the account and offers another.
-    private func signIn() {
-        let request = model.beginSignIn()
+    /// The provider asks which account each time, and Rome Cloud's authorize
+    /// page names the one signing in.
+    private func signIn(with provider: CloudLoginProvider) {
+        let start = model.beginSignIn(with: provider)
+        signingInWith = provider
         Task {
-            let result: Result<URL, Error>
-            do {
-                let url = try await webAuthenticationSession.authenticate(
-                    using: request.authorizeURL,
-                    callbackURLScheme: request.callbackScheme,
-                    preferredBrowserSession: .shared
-                )
-                result = .success(url)
-            } catch {
-                result = .failure(error)
+            defer { signingInWith = nil }
+            await authenticate(start.request, at: start.url)
+        }
+    }
+
+    private func authenticate(_ request: CloudSignInRequest, at url: URL) async {
+        let result: Result<URL, Error>
+        do {
+            let callback = try await webAuthenticationSession.authenticate(
+                using: url,
+                callbackURLScheme: request.callbackScheme,
+                preferredBrowserSession: .shared
+            )
+            result = .success(callback)
+        } catch {
+            result = .failure(error)
+        }
+        await model.finishSignIn(request, callback: result)
+    }
+
+    /// Apple's sheet signs in on the phone and hands Rome Cloud a one-time
+    /// code. A new Apple Account then picks its Rome address in the browser,
+    /// which ends as the Rome Cloud sign-in does.
+    private func signInWithApple(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .success(let authorization):
+            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+                  let data = credential.authorizationCode,
+                  let code = String(data: data, encoding: .utf8)
+            else {
+                model.appleSignInFailed(canceled: false)
+                return
             }
-            await model.finishSignIn(request, callback: result)
+            signingInWithApple = true
+            Task {
+                defer { signingInWithApple = false }
+                guard let signUp = await model.signInWithApple(
+                    code: code,
+                    givenName: credential.fullName?.givenName,
+                    familyName: credential.fullName?.familyName
+                ) else { return }
+                await authenticate(signUp.request, at: signUp.url)
+            }
+        case .failure(let error):
+            model.appleSignInFailed(canceled: (error as? ASAuthorizationError)?.code == .canceled)
+        }
+    }
+}
+
+/// A browser sign-in's button, drawn as Sign in with Apple's beside it: white,
+/// outlined on a light page, with the provider's own mark.
+private struct ProviderButton: View {
+    let provider: CloudLoginProvider
+    var loading = false
+    var disabled = false
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Group {
+                    if loading {
+                        Spinner(size: 16, lineWidth: 2.2, color: .black, trackOpacity: 0.2)
+                    } else {
+                        Image(decorative: provider.mark).resizable().scaledToFit()
+                    }
+                }
+                .frame(width: 17, height: 17)
+                // Sign in with Apple's title at this height.
+                Text(provider.title)
+                    .romeFont(21, .medium)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(.white, in: Capsule())
+            .overlay { Self.outline(colorScheme) }
+            .opacity(loading ? 0.85 : (disabled ? 0.4 : 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressScaleStyle(scale: 0.98))
+        .disabled(loading || disabled)
+        .sensoryFeedback(.impact(weight: .medium), trigger: loading)
+    }
+
+    /// The white button's black outline, on a light page only.
+    @ViewBuilder
+    static func outline(_ scheme: ColorScheme) -> some View {
+        if scheme == .light {
+            Capsule().strokeBorder(.black, lineWidth: 1).allowsHitTesting(false)
+        }
+    }
+}
+
+private extension CloudLoginProvider {
+    var title: LocalizedStringKey {
+        switch self {
+        case .google: "Continue with Google"
+        case .microsoft: "Continue with Microsoft"
+        }
+    }
+
+    /// The provider's own logo, in its colors.
+    var mark: String {
+        switch self {
+        case .google: "GoogleMark"
+        case .microsoft: "MicrosoftMark"
         }
     }
 }

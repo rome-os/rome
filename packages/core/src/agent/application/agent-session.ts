@@ -411,6 +411,9 @@ interface ManagerDeps {
    *  in a message, or null when the connection reports none. Absent, the
    *  thread context names no account. */
   ownAccountName?: (connectionId: string) => Promise<string | null>;
+  /** The platform the chat a channel opened is on, such as `slack` or
+   *  `dashboard`. Absent, the thread context names no platform. */
+  platformOfChannel?: (channel: string) => string | null;
   /** Where agents work: the default working directory and the projects folder. */
   folders: AgentFolders;
   /** Where the session logs. */
@@ -4347,6 +4350,7 @@ class AgentSessionImpl implements AgentSession {
             relativePath: workingPath ? projectPath(this.deps.folders, workingPath) : null,
           },
           accountName,
+          this.deps.platformOfChannel?.(tc.channel),
         );
         if (block) {
           userPrompt = `${block}\n\n${userPrompt}`;

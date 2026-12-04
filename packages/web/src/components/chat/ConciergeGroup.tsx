@@ -42,8 +42,9 @@ const GuardianBubble = memo(
         copyText={text}
         createdAt={msg.createdAt}
         feedbackTurn={null}
+        // A message of comments alone has no text to quote.
         reply={
-          isSettledUserMessage(msg)
+          text && isSettledUserMessage(msg)
             ? {
                 messageId: msg.id,
                 sessionId: msg.sessionId,

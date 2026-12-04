@@ -840,24 +840,17 @@ describe("Concierge tools", () => {
       return found.handler(input);
     };
 
-    it("starts a task that reports to that chat, and links it by the dashboard's public address", async () => {
+    it("starts a task that reports to that chat, and links it as on the dashboard", async () => {
       const s = setup();
       const chatId = await connectionChat(s);
-      const before = process.env.PANTHEON_INSTANCE_ORIGIN;
-      process.env.PANTHEON_INSTANCE_ORIGIN = "https://ray.romeos.test";
-      let result: Awaited<ReturnType<typeof run>>;
-      try {
-        result = await run(there(s, chatId), s, "chat_start", {
-          title: "Flights",
-          brief: "Find flights to Tokyo",
-        });
-      } finally {
-        if (before === undefined) delete process.env.PANTHEON_INSTANCE_ORIGIN;
-        else process.env.PANTHEON_INSTANCE_ORIGIN = before;
-      }
+      const result = await run(there(s, chatId), s, "chat_start", {
+        title: "Flights",
+        brief: "Find flights to Tokyo",
+      });
       expect(result.isError).toBeFalsy();
       const started = JSON.parse(result.content[0]!.text) as { chatId: string; link: string };
-      expect(started.link).toBe(`[Flights](https://ray.romeos.test/chat/${started.chatId})`);
+      // The platform's send opens it on the dashboard's public address.
+      expect(started.link).toBe(`[Flights](#rome-task=${started.chatId})`);
       const found = await s.taskRepo.getWithChat(started.chatId);
       expect(found?.conciergeChat).toMatchObject({ id: chatId, main: false, onConnection: true });
       // Its news goes to that chat while it is live, not to the main chat.
@@ -888,24 +881,6 @@ describe("Concierge tools", () => {
       expect(s.chats.startChat).toHaveBeenLastCalledWith(expect.anything(), "guardian");
       await run(as(undefined), s, "chat_start", { title: "Trains", brief: "Find trains" });
       expect(s.chats.startChat).toHaveBeenLastCalledWith(expect.anything(), "guardian");
-    });
-
-    it("names the task by its title alone where the dashboard has no public address", async () => {
-      const s = setup();
-      const chatId = await connectionChat(s);
-      const saved = { ...process.env };
-      for (const key of ["PANTHEON_INSTANCE_ORIGIN", "PANTHEON_DOMAIN", "ROME_INSTANCE_SLUG"]) {
-        delete process.env[key];
-      }
-      try {
-        const result = await run(there(s, chatId), s, "chat_start", {
-          title: "Flights",
-          brief: "Find flights to Tokyo",
-        });
-        expect((JSON.parse(result.content[0]!.text) as { link: string }).link).toBe("Flights");
-      } finally {
-        process.env = saved;
-      }
     });
 
     it("reacts to the message of the turn through the chat's account", async () => {
@@ -1263,6 +1238,30 @@ describe("Concierge tools", () => {
         const result = await run(there(s, chatId), s, "answer_forward", { chatId: task });
         expect(result.isError).toBeFalsy();
         expect(said.at(-1)?.text).toBe(long);
+      });
+
+      it("sends the answer when replyTo names no message there, quoting the turn's message", async () => {
+        const s = setup();
+        const chatId = await connectionChat(s);
+        const said: Array<{ text: string; replyTo?: string }> = [];
+        s.deps.sayInChat = async (_chat, message) => {
+          said.push(message);
+          return "1";
+        };
+        s.deps.webchatRepo.getTurnChatMessages = (async () => [
+          { id: "800000000000000001", role: "user", content: textContent("@Rome the plan?") },
+        ]) as never;
+        const task = await started(s, chatId, concluded("Gist.", "| Day | Plan |"));
+        // The model sees no message ids there, and may guess the channel's.
+        const result = await run(there(s, chatId), s, "answer_forward", {
+          chatId: task,
+          replyTo: "900",
+        });
+        expect(result.isError).toBeFalsy();
+        expect(said.at(-1)).toMatchObject({
+          text: "| Day | Plan |",
+          replyTo: "800000000000000001",
+        });
       });
 
       it("refuses private there, and sends nothing", async () => {
@@ -1847,6 +1846,26 @@ describe("Concierge tools", () => {
     const result = await s.tool("chat_start", { title: "Build", brief: "Build it", skill });
     expect(result.isError).not.toBe(true);
     expect(s.send).toHaveBeenCalledWith(expect.anything(), { text: "Build it" }, CONCIERGE_ACCOUNT);
+  });
+
+  it("chat_start refuses a title longer than a chat name may be, before starting anything", async () => {
+    const s = setup();
+    const title = "Folder picker: hide dotfiles, search, new folder/project";
+    const result = await s.tool("chat_start", { title, brief: "Build it" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("title is too long: 56 characters, at most 50");
+    expect(s.chats.startChat).not.toHaveBeenCalled();
+    expect(s.send).not.toHaveBeenCalled();
+    expect(await s.tasks.repo.listForAgent(false)).toEqual([]);
+  });
+
+  it("chat_start names the chat with a title of exactly 50 characters, counted in graphemes", async () => {
+    const s = setup();
+    // 49 letters and one emoji of several code points: 50 characters as a person counts them.
+    const title = `${"a".repeat(49)}👩‍💻`;
+    const result = await s.tool("chat_start", { title, brief: "Build it" });
+    expect(result.isError).not.toBe(true);
+    expect(s.deps.webchatRepo.updateSessionName).toHaveBeenCalledWith("task-1", title);
   });
 
   it("chat_start answers the started chat when naming it fails", async () => {
@@ -2833,6 +2852,37 @@ describe("Concierge tools", () => {
     );
   });
 
+  it("starts a topic chat with the working folders its blank page picked", async () => {
+    const s = setup();
+    const chat = await s.service.startTopicChat("guardian", undefined, [
+      { kind: "project", path: "rome-oss" },
+      { kind: "project", path: "rome-oss" },
+    ]);
+    expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(chat.id, [
+      { kind: "project", path: "rome-oss" },
+    ]);
+    expect(s.sessions.get(chat.id)?.workingFolders).toEqual([
+      { kind: "project", path: "rome-oss" },
+    ]);
+  });
+
+  it("starts no topic chat when a picked working folder is refused", async () => {
+    const s = setup();
+    s.service.deps.devices = {
+      listFiles: async () => ({ ok: false as const, code: "offline" as const }),
+      listDevices: async () => ({
+        devices: [{ id: "mac-1", name: "MacBook", platform: "macos" }],
+      }),
+    };
+    await expect(
+      s.service.startTopicChat("guardian", undefined, [
+        { kind: "device", deviceId: "mac-1", path: "/tmp/x" },
+      ]),
+    ).rejects.toMatchObject({ code: "invalid", message: expect.stringContaining("offline") });
+    expect(s.deps.webchatRepo.createSession).not.toHaveBeenCalled();
+    expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+  });
+
   it("chat_start asks for a brief that opens with the guardian's request and adds no delivery form", async () => {
     const s = setup();
     const tools = await buildConciergeTools(s.service, s.context());
@@ -3080,6 +3130,31 @@ describe("Concierge tools", () => {
       expect(replies).toEqual(["ack-1", "ack-1"]);
     });
 
+    it("replies to the message replyTo names, for a card and a question card alike", async () => {
+      const s = await withRows(cardRow("card-1"), questionRow("ask-1"));
+      s.messages.set(CONCIERGE_CHAT, [
+        ...(s.messages.get(CONCIERGE_CHAT) ?? []),
+        { id: "g1", role: "user", turnId: "concierge-turn-1", content: textContent("Any news?") },
+      ]);
+      const answered = rs.spyOn(s.taskRepo, "answerMessage");
+      const card = text(await s.tool("card_forward", { cardId: "card-1", replyTo: "g1" }));
+      const ask = text(await s.tool("card_forward", { cardId: "ask-1", replyTo: "g1" }));
+      const replyOf = (id: string) =>
+        s.messages.get(CONCIERGE_CHAT)?.find((row) => row.id === id)?.replyTo;
+      expect([replyOf(card.messageId), replyOf(ask.messageId)]).toEqual(["g1", "g1"]);
+      // The guardian message the result card replies to is answered.
+      expect(answered).toHaveBeenCalledWith(CONCIERGE_CHAT, "g1");
+    });
+
+    it("refuses a replyTo that names no message of this chat, and sends nothing", async () => {
+      const s = await withRows(cardRow("card-1"));
+      const before = stored(s).length;
+      const result = await s.tool("card_forward", { cardId: "card-1", replyTo: "elsewhere" });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("No message elsewhere in this chat");
+      expect(stored(s)).toHaveLength(before);
+    });
+
     it("sends a card once when it is forwarded twice in a turn", async () => {
       const s = await withRows(cardRow("card-1"));
       const first = text(await s.tool("card_forward", { cardId: "card-1" }));
@@ -3160,12 +3235,13 @@ describe("Concierge tools", () => {
       expect(stored(s)).toHaveLength(before);
     });
 
-    it("takes the card's id alone, and describes itself by id", async () => {
+    it("takes the card's id and no content, and describes itself by id", async () => {
       const s = setup();
       const tools = await buildConciergeTools(s.service, s.context());
       const forward = tools.find((candidate) => candidate.name === "card_forward")!;
       expect(Object.keys((forward.inputSchema as { properties: object }).properties)).toEqual([
         "cardId",
+        "replyTo",
       ]);
       expect(forward.description).toContain("`card id=…` line");
       expect(forward.description).toContain("`cardId`");
@@ -3273,6 +3349,42 @@ describe("Concierge tools", () => {
       ]);
       expect(cards[0]).toMatchObject({ forwardedFrom: { chatId: "task-1", title: "Trip" } });
       expect(result.cards.map((id: string) => said(s, id)?.replyTo)).toEqual(["ack-1", "ack-1"]);
+    });
+
+    it("replies to the message replyTo names, and its cards follow it there", async () => {
+      const s = await withRows(
+        answerRow(concluded("Gist.", TABLE)),
+        cardRow("card-1", "Total ¥2,870."),
+      );
+      s.messages.set(CONCIERGE_CHAT, [
+        ...(s.messages.get(CONCIERGE_CHAT) ?? []),
+        {
+          id: "g1",
+          role: "user",
+          turnId: "concierge-turn-1",
+          content: textContent("Send me the full plan"),
+        },
+      ]);
+      const answered = rs.spyOn(s.taskRepo, "answerMessage");
+      const result = text(await s.tool("answer_forward", { chatId: "task-1", replyTo: "g1" }));
+      const row = said(s, result.messageId);
+      expect(row?.replyTo).toBe("g1");
+      expect(JSON.parse(row?.content ?? "[]")[0]).toMatchObject({
+        type: "reply_to",
+        messageId: "g1",
+      });
+      expect(result.cards.map((id: string) => said(s, id)?.replyTo)).toEqual(["g1"]);
+      // The guardian message it replies to is answered.
+      expect(answered).toHaveBeenCalledWith(CONCIERGE_CHAT, "g1");
+    });
+
+    it("refuses a replyTo that names no message of this chat, and sends nothing", async () => {
+      const s = await withRows(answerRow(concluded("Gist.", TABLE)));
+      const before = s.messages.get(CONCIERGE_CHAT)?.length;
+      const result = await s.tool("answer_forward", { chatId: "task-1", replyTo: "elsewhere" });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("No message elsewhere in this chat");
+      expect(s.messages.get(CONCIERGE_CHAT)?.length).toBe(before);
     });
 
     it("still sends the answer when one of its cards cannot be shown, and names that card", async () => {
@@ -3426,13 +3538,14 @@ describe("Concierge tools", () => {
       expect(result.content[0].text).toContain("No task chat no-such-chat");
     });
 
-    it("takes the task's chatId alone", async () => {
+    it("takes the task's chatId, and no content", async () => {
       const s = setup();
       const tools = await buildConciergeTools(s.service, s.context());
       const forward = tools.find((candidate) => candidate.name === "answer_forward")!;
       expect(Object.keys((forward.inputSchema as { properties: object }).properties)).toEqual([
         "chatId",
         "private",
+        "replyTo",
       ]);
       expect(forward.description).toContain("you pass no content");
     });
@@ -3600,6 +3713,17 @@ describe("Concierge task chats", () => {
       expect((await s.tool("chat_update", { chatId, archived: "yes" })).isError).toBe(true);
       expect((await s.tool("chat_update", { chatId, note: 7 })).isError).toBe(true);
       expect((await s.storedChats.getSession(chatId))?.name).toBe("Flights");
+    });
+
+    it("refuses a name longer than a chat name may be with the same rule as chat_start, changing nothing", async () => {
+      const { s, chatId } = await startFlights();
+      const refused = await s.tool("chat_update", { chatId, name: "a".repeat(51) });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain("name is too long: 51 characters, at most 50");
+      expect((await s.storedChats.getSession(chatId))?.name).toBe("Flights");
+      expect(text(await s.tool("chat_update", { chatId, name: "a".repeat(50) }))).toMatchObject({
+        title: "a".repeat(50),
+      });
     });
   });
 
@@ -8271,6 +8395,60 @@ describe("scheduled tasks", () => {
     } finally {
       later.mockRestore();
     }
+  });
+
+  it("accepts and lists a fixed zone, keeps it on edits, and clears it with null", async () => {
+    const s = setup();
+    const schedules = withSchedules(s, "every_run");
+    const tools = await buildConciergeTools(s.service, s.context());
+    for (const name of ["chat_start", "chat_update"]) {
+      expect(tools.find((tool) => tool.name === name)?.inputSchema).toMatchObject({
+        properties: { schedule: { properties: { tzid: { type: ["string", "null"] } } } },
+      });
+    }
+    const fixed = { ...view("every_run"), tzid: "Asia/Taipei" };
+    schedules.of.mockResolvedValue(fixed);
+    const started = JSON.parse(
+      (
+        await s.tool("chat_start", {
+          title: "Taipei summary",
+          brief: "Sum up my last day",
+          schedule: { at: "12:25", tzid: "Asia/Taipei", days: ["mon", "tue", "wed", "thu", "fri"] },
+        })
+      ).content[0].text,
+    );
+    expect(schedules.set).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: started.chatId }),
+      expect.objectContaining({
+        at: "12:25",
+        tzid: "Asia/Taipei",
+        days: ["mon", "tue", "wed", "thu", "fri"],
+      }),
+    );
+    const listed = JSON.parse((await s.tool("chat_list", { includeEnded: true })).content[0].text);
+    expect(
+      listed.find((chat: { chatId: string }) => chat.chatId === started.chatId)?.schedule.tzid,
+    ).toBe("Asia/Taipei");
+    await s.tool("chat_update", { chatId: started.chatId, schedule: { at: "08:00" } });
+    expect(schedules.set).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ tzid: "Asia/Taipei" }),
+    );
+    await s.tool("chat_update", { chatId: started.chatId, schedule: { at: "08:00", tzid: null } });
+    expect(schedules.set).toHaveBeenLastCalledWith(expect.anything(), {
+      at: "08:00",
+      report: "every_run",
+      brief: "Sum up my last day",
+    });
+    schedules.set.mockClear();
+    const invalid = await s.tool("chat_update", {
+      chatId: started.chatId,
+      name: "Changed",
+      schedule: { at: "08:00", tzid: "Not/AZone" },
+    });
+    expect(invalid.content[0].text).toContain("IANA");
+    expect(schedules.set).not.toHaveBeenCalled();
+    expect((await s.storedChats.getSession(started.chatId))?.name).toBe("Taipei summary");
   });
 
   it("starts a scheduled task's chat without running it, and schedules its brief", async () => {

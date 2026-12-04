@@ -8,7 +8,9 @@ import {
 } from "@rome-os/node-core/client";
 import {
   deviceFilesResponseSchema,
+  deviceFolderCreatedSchema,
   devicesStatusSchema,
+  type DeviceFolderCreateErrorCode,
   type DeviceList,
   type DeviceFilesErrorCode,
   type DeviceFilesResponse,
@@ -30,7 +32,12 @@ export type DeviceRunResult =
   | { ok: true; result: unknown }
   | { ok: false; code: string; message: string };
 
+export type DeviceFolderCreateResult =
+  | { ok: true; path: string }
+  | { ok: false; code: DeviceFolderCreateErrorCode };
+
 const pathErrors = new Set<string>(["not_found", "not_a_directory", "permission_denied"]);
+const createErrors = new Set<string>(["already_exists", "invalid_name"]);
 
 /** Maps an fs.list failure to what the folder picker can tell the guardian. */
 function filesErrorCode(code: string): DeviceFilesErrorCode {
@@ -126,6 +133,41 @@ export function createNodeDevicesService(
         const folder = deviceFilesResponseSchema.safeParse(response.result);
         return folder.success
           ? { ok: true, folder: folder.data }
+          : { ok: false, code: "unavailable" };
+      } catch (error) {
+        if (error instanceof DaemonVersionError) {
+          client?.disconnect();
+          client = undefined;
+        }
+        return { ok: false, code: "unavailable" };
+      }
+    },
+    /**
+     * Creates one folder in `parent` through the device's `fs.mkdir` action.
+     * A device from before that action answers `upgrade_required`.
+     */
+    async createFolder(
+      deviceId: string,
+      parent: string,
+      name: string,
+    ): Promise<DeviceFolderCreateResult> {
+      try {
+        client ??= createClient();
+        const response = await client.run(deviceId, "fs.mkdir", { parent, name });
+        if (!response.ok) {
+          const code = response.error.code;
+          return {
+            ok: false,
+            code: createErrors.has(code)
+              ? (code as DeviceFolderCreateErrorCode)
+              : code === "invalid_args"
+                ? "invalid_name"
+                : filesErrorCode(code),
+          };
+        }
+        const created = deviceFolderCreatedSchema.safeParse(response.result);
+        return created.success
+          ? { ok: true, path: created.data.path }
           : { ok: false, code: "unavailable" };
       } catch (error) {
         if (error instanceof DaemonVersionError) {

@@ -13,10 +13,17 @@ final class VoiceConversation {
         var onState: (VoiceConversationState) -> Void
         /// Called once, last. nil when the guardian ended it.
         var onEnded: (VoiceConversationStopReason?) -> Void
+        /// What Rome has heard of the guardian's turn so far; empty once sent.
+        var onHeard: (String) -> Void = { _ in }
+        /// Rome sent the guardian's turn to the chat as the message `inputId`.
+        var onTurn: (_ text: String, _ inputId: String) -> Void = { _, _ in }
     }
 
     private let request: URLRequest
-    private let chatId: String
+    private var chatId: String
+    /// Makes the chat it talks in, once the microphone is allowed: a new
+    /// topic chat's conversation. nil when the chat exists already.
+    private let makeChat: (@MainActor () async -> String?)?
     private let audio: VoiceConversationAudio
     private let handlers: Handlers
     private let session: URLSession
@@ -37,9 +44,10 @@ final class VoiceConversation {
     /// Ends the conversation when a call or Siri never says it ended.
     private var interruption: Task<Void, Never>?
 
-    init(request: URLRequest, chatId: String, audio: VoiceConversationAudio, session: URLSession = .shared, handlers: Handlers) {
+    init(request: URLRequest, chatId: String, makeChat: (@MainActor () async -> String?)? = nil, audio: VoiceConversationAudio, session: URLSession = .shared, handlers: Handlers) {
         self.request = request
         self.chatId = chatId
+        self.makeChat = makeChat
         self.audio = audio
         self.session = session
         self.handlers = handlers
@@ -50,6 +58,14 @@ final class VoiceConversation {
             guard await audio.requestAccess() else { return finish(.microphoneBlocked) }
             // Ended while the system asked.
             guard !done else { return }
+            // Only now, so a refused microphone leaves no empty chat. One
+            // that cannot be made ends the conversation; its page says why.
+            if let makeChat {
+                guard let made = await makeChat() else { return finish(nil) }
+                // Ended while the chat was made: the chat stays, empty.
+                guard !done else { return }
+                chatId = made
+            }
             connect()
             do {
                 let sender = sender
@@ -262,6 +278,10 @@ final class VoiceConversation {
             deadline?.cancel()
             deadline = nil
         case .state(let state): handlers.onState(state)
+        case .heard(let words): handlers.onHeard(words)
+        case .turn(let text, let inputId):
+            handlers.onHeard("")
+            handlers.onTurn(text, inputId)
         case .clear: audio.clear()
         case .alive: break
         case .ended: finish(nil)

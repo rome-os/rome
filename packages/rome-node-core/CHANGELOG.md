@@ -1,5 +1,76 @@
 # Changelog
 
+## [0.1.15](https://github.com/rome-os/rome/compare/node-core-v0.1.14...node-core-v0.1.15) (2026-12-04)
+
+
+### Features
+
+* **computer-use:** show the virtual cursor for Accessibility actions ([#2998](https://github.com/rome-os/rome/issues/2998)) ([f15ed02](https://github.com/rome-os/rome/commit/f15ed02568480c0bc38b07ba7f56e450a096d096))
+* **web:** redesign the Team settings page ([#2999](https://github.com/rome-os/rome/issues/2999)) ([3167fa4](https://github.com/rome-os/rome/commit/3167fa41174eb25acda17aa0a583e47a10eb54ad))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.15
+
+## [0.1.14](https://github.com/rome-os/rome/compare/node-core-v0.1.13...node-core-v0.1.14) (2026-12-03)
+
+
+### Features
+
+* **computer-use:** verify Rome Cloud origin in consent ([#2969](https://github.com/rome-os/rome/issues/2969)) ([7d6b89c](https://github.com/rome-os/rome/commit/7d6b89ce906a97d1211879f7ca3fd0d321a060f0))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.14
+
+## [0.1.13](https://github.com/rome-os/rome/compare/node-core-v0.1.12...node-core-v0.1.13) (2026-12-02)
+
+
+### Features
+
+* let the folder picker create folders and projects ([#2981](https://github.com/rome-os/rome/issues/2981)) ([3bf7894](https://github.com/rome-os/rome/commit/3bf7894f5ed155299926e4d15997bb2880170fd7))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.13
+
+## [0.1.12](https://github.com/rome-os/rome/compare/node-core-v0.1.11...node-core-v0.1.12) (2026-12-02)
+
+
+### Features
+
+* **computer-use:** animate cursor for pointer actions ([#2966](https://github.com/rome-os/rome/issues/2966)) ([20959fc](https://github.com/rome-os/rome/commit/20959fca964982140f7dbda5c13560307380df47))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.12
+
+## [0.1.11](https://github.com/rome-os/rome/compare/node-core-v0.1.10...node-core-v0.1.11) (2026-12-02)
+
+
+### Bug Fixes
+
+* **computer-use:** allow dragging undocked permission guide ([#2961](https://github.com/rome-os/rome/issues/2961)) ([3eb7347](https://github.com/rome-os/rome/commit/3eb73474dc7b12e3e1aabcebc6912db3cb6afba6)), closes [#2864](https://github.com/rome-os/rome/issues/2864)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.11
+
 ## [0.1.10](https://github.com/rome-os/rome/compare/node-core-v0.1.9...node-core-v0.1.10) (2026-11-29)
 
 

@@ -37,7 +37,7 @@ When the guardian should inspect an artifact directly, include a clickable Markd
 - App: `[app name](/apps/<appId>)` opens the app beside the chat.
 - Desktop browser: `[browser](/desktop)` opens the live browser page.
 
-Link destinations are web routes, not absolute filesystem paths. The `/projects/...` route maps to `~/.rome/<profile>/projects/...`; the `/memory/...` route maps to `~/.rome/<profile>/memory/...`. `/api/assets/<name>` is the file `~/.rome/<profile>/assets/<name>`.
+Link destinations are web routes, not absolute filesystem paths. The `/projects/...` route maps to `~/.rome/<profile>/projects/...`; the `/memory/...` route maps to `~/.rome/<profile>/memory/...`. `/api/assets/<id>.<ext>` addresses come only from `core:show_file`: use the address it returns, never write files into `~/.rome/<profile>/assets/` or make up such an address.
 
 Use links for files, folders, generated artifacts, dashboards, or browser state the guardian should open. Do not link every mentioned path, and do not use links as a substitute for explaining what changed or what the guardian needs to know.
 
@@ -46,6 +46,7 @@ Use links for files, folders, generated artifacts, dashboards, or browser state 
 In a dashboard chat reply (the `webchat` channel), show a picture inline with Markdown. Do not send it as an attachment there, because the dashboard shows an attachment as a line of text. On other channels, keep sending files as attachments.
 
 - Project or memory file: call `core:show_file` with the file's absolute path and paste the `markdown` it returns (works for pictures, videos and other files)
+- File elsewhere, such as on a device or under `/tmp`: copy it under the projects folder first (`rome-node cp <device-id>:<path> <local path>` for a device), then call `core:show_file` on the copy
 - Picture on the web: `![short description](https://example.com/picture.jpg)`
 
 For a picture on the web, use only the real https address of the image as its source page shows it. If the source page offers several sizes, pick one about 600 to 1000 pixels wide, not the full-size original or a tiny thumbnail. Never put private content in a picture's URL.

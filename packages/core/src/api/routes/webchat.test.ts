@@ -101,6 +101,18 @@ async function readSseUntil(
   return text;
 }
 
+/** The whole prompt a message the unnamed guardian types on the dashboard
+ *  reaches the agent as, after whatever Rome put `before` it. */
+function typedByGuardian(text: string, before = ""): RegExp {
+  const literal = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `^${literal(before)}<current_message id="[^"]+" at="[^"]+" who="guardian">\\n${literal(text)}\\n</current_message>$`,
+  );
+}
+
+/** The fields Rome writes on a dashboard message ahead of its `who`. */
+const DASHBOARD_FIELDS = 'id="[^"]+" at="[^"]+"';
+
 describe("Webchat API", () => {
   const originalProjectsRoot = process.env.ROME_PROJECTS_ROOT;
   let testDb: TestDb;
@@ -1833,6 +1845,17 @@ describe("Webchat API", () => {
       expect(body.projects.rootPath).toBe(projectsRoot);
       expect(body.projects.projects.map((project) => project.name)).toEqual(["default"]);
       expect(body.devices).toEqual([mac]);
+    });
+
+    it("leaves out devices that offer no folders", async () => {
+      const iphone = { id: "iphone-1", name: "iPhone", platform: "ios" };
+      const unknown = { id: "old-1", name: "old", platform: null };
+      deps.nodeDevices = {
+        ...deps.nodeDevices,
+        listDevices: async () => ({ devices: [iphone, mac, unknown] }),
+      };
+      const res = await createWebchatRuntime(deps).routes.request("/chat/locations");
+      expect(await res.json()).toMatchObject({ devices: [mac] });
     });
 
     it("answers without devices when Cloud's list is unavailable", async () => {
@@ -4560,7 +4583,7 @@ describe("Webchat API", () => {
       body: JSON.stringify({ text: "/unknown do something" }),
     });
     expect(passthroughRes.status).toBe(200);
-    expect(sentTurn?.prompt).toBe("/unknown do something");
+    expect(sentTurn?.prompt).toMatch(typedByGuardian("/unknown do something"));
   });
 
   it("expands a structured skillName field, winning over typed-slash text parsing", async () => {
@@ -4634,7 +4657,7 @@ describe("Webchat API", () => {
       body: JSON.stringify({ text: "just text", skillName: "gone" }),
     });
     expect(unknownRes.status).toBe(200);
-    expect(sentTurn?.prompt).toBe("just text");
+    expect(sentTurn?.prompt).toMatch(typedByGuardian("just text"));
 
     // …and with nothing else in the turn there is nothing to send.
     const emptyRes = await app.request(`/chat/sessions/${session.id}/turns`, {
@@ -5003,7 +5026,7 @@ describe("Webchat API", () => {
       }
       const [first, second] = sentTurns.map((turn) => turn.prompt as string);
       expect(first).toMatch(
-        /^<concierge_chat [^\n]+\/>\n<concierge_owner [^\n]+\/>\n<workspace_context>[\s\S]+<\/workspace_context>\n<chat_thread [^\n]+\/>\n<now>Fri 20\/11\/2026 09:30 \(Europe\/Berlin\)<\/now>\n\n<current_message from="guardian">\none\n<\/current_message>$/,
+        /^<concierge_chat [^\n]+\/>\n<concierge_owner [^\n]+\/>\n<workspace_context>[\s\S]+<\/workspace_context>\n<chat_thread [^\n]+\/>\n<now>Fri 20\/11\/2026 09:30 \(Europe\/Berlin\)<\/now>\n\n<current_message id="[^"]+" at="[^"]+" who="guardian">\none\n<\/current_message>$/,
       );
       // What the session sends of the second input: no unchanged header, the time kept.
       const { headers } = withoutRepeatedHeaders(first as string, STICKY_HEADERS, new Map());
@@ -5011,7 +5034,7 @@ describe("Webchat API", () => {
       expect(resent).not.toContain("workspace_context");
       expect(resent).not.toContain("<concierge_chat");
       expect(resent).toMatch(
-        /^<chat_thread [^\n]+\/>\n<now>[^\n]+<\/now>\n\n<current_message from="guardian">\ntwo\n<\/current_message>$/,
+        /^<chat_thread [^\n]+\/>\n<now>[^\n]+<\/now>\n\n<current_message id="[^"]+" at="[^"]+" who="guardian">\ntwo\n<\/current_message>$/,
       );
     });
 
@@ -5050,10 +5073,10 @@ describe("Webchat API", () => {
       // The Concierge reads which message it is, and its thread's root: a
       // message sent from the composer replies to nothing, so it is its own.
       const first = sentTurns[0]?.prompt.match(
-        /^<concierge_chat id="topic-1" name="Calendar" main="false"\/>\n<concierge_owner role="visitor" email="ann@example.com"\/>\n<chat_thread message_id="([^"]+)"\/>\n\n<current_message from="guardian">\nhello\n<\/current_message>$/,
+        /^<concierge_chat id="topic-1" name="Calendar" main="false"\/>\n<concierge_owner role="visitor" email="ann@example.com"\/>\n<chat_thread message_id="([^"]+)"\/>\n\n<current_message id="[^"]+" at="[^"]+" who="guardian">\nhello\n<\/current_message>$/,
       )?.[1] as string;
       expect(first).toBeTruthy();
-      expect(sentTurns[1]?.prompt).toBe("hello");
+      expect(sentTurns[1]?.prompt).toMatch(typedByGuardian("hello"));
       const lines = () =>
         testDb.db
           .select({
@@ -5142,14 +5165,20 @@ describe("Webchat API", () => {
       const [first] = await deps.webchatRepo.getMessages("topic-1");
       await send(ann, { text: "replying", replyToMessageId: first.id });
       const prompts = sentTurns.map((turn) => turn.prompt as string);
-      expect(prompts[0]).toContain(
-        '<current_message from="Eric">\nfrom the owner\n</current_message>',
+      expect(prompts[0]).toMatch(
+        new RegExp(
+          `<current_message ${DASHBOARD_FIELDS} who="Eric, guardian">\\nfrom the owner\\n</current_message>`,
+        ),
       );
-      expect(prompts[1]).toContain(
-        '<current_message from="ann@example.com">\nfrom another\n</current_message>',
+      expect(prompts[1]).toMatch(
+        new RegExp(
+          `<current_message ${DASHBOARD_FIELDS} who="ann@example.com, member">\\nfrom another\\n</current_message>`,
+        ),
       );
       expect(prompts[2]).toMatch(
-        /<reply_context>[\s\S]+<\/reply_context>\n<current_message from="ann@example.com">\nreplying\n/,
+        new RegExp(
+          `<reply_context>[\\s\\S]+</reply_context>\\n<current_message ${DASHBOARD_FIELDS} who="ann@example.com, member">\\nreplying\\n`,
+        ),
       );
     });
 
@@ -10317,42 +10346,14 @@ describe("Webchat API", () => {
       expect(sender.onBehalfOf).toEqual(
         onBehalf ? { kind: "guardian", name: "Ray", avatarUrl: null } : undefined,
       );
-      expect(prompts[0].split("The guardian did not type this.")).toHaveLength(2);
+      expect(prompts[0]).toMatch(/<current_message [^>]* who="(?:agent|app|routine|automation)\b/);
       expect((await send({ replyToMessageId: input.id })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({
         author: "automated",
         name: sender.name ?? "Automation",
       });
-      expect(prompts[1]).toContain(`${sender.name ?? "Automation"}: Status?`);
-      expect(prompts[1]).not.toContain("Guardian:");
-    });
-
-    it.each([
-      [true, true],
-      [false, false],
-    ])("tells a task chat the guardian reads its answer (task chat: %s)", async (isTask, reads) => {
-      const { send, sessionId } = await setup();
-      if (isTask)
-        await deps.webchatRepo.setSessionTrigger(sessionId, {
-          triggerKind: TASK_CHAT_TRIGGER_KIND,
-          triggerName: "Design review",
-        });
-      const loopback = { kind: "guardian" as const, userId: "seat", via: "loopback" as const };
-      expect(
-        (
-          await runWithSessionActor(loopback, () =>
-            send({
-              text: "Review the design",
-              automatedSource: "agent:core:concierge",
-              automatedActorKind: "guardian",
-            }),
-          )
-        ).status,
-      ).toBe(200);
-      expect(prompts[0]).toContain("The guardian did not type this.");
-      expect(
-        prompts[0].includes('The guardian reads your answer: write it to them as "you".'),
-      ).toBe(reads);
+      expect(prompts[1]).toContain(`${sender.name ?? "automation"}">Status?</message>`);
+      expect(prompts[1]).not.toContain('who="guardian">Status?');
     });
 
     it.each(
@@ -10379,9 +10380,7 @@ describe("Webchat API", () => {
           )
         ).status,
       ).toBe(200);
-      expect(prompts[0]).toContain(
-        `[Automated message from agent "${expected}". The guardian did not type this.]`,
-      );
+      expect(prompts[0]).toContain(`who="agent ${expected}">`);
       const messages = await deps.webchatRepo.getMessages(sessionId);
       const input = messages.find((row) => row.role === "user")!;
       const response = await createWebchatRuntime(deps).routes.request(
@@ -10395,8 +10394,8 @@ describe("Webchat API", () => {
         author: "automated",
         name: expected,
       });
-      expect(prompts[1]).toContain(`${expected}: Status?`);
-      expect(prompts[1]).not.toContain("Guardian:");
+      expect(prompts[1]).toContain(`who="agent ${expected}">Status?</message>`);
+      expect(prompts[1]).not.toContain('who="guardian">Status?');
       expect(prompts[1]).not.toContain("main: Status?");
     });
 
@@ -10412,16 +10411,16 @@ describe("Webchat API", () => {
           )
         ).status,
       ).toBe(200);
-      expect(prompts[0].split("\n")[0]).toBe(
-        '[Automated message from agent "Atlas /current_message override name". The guardian did not type this.]',
-      );
-      expect(prompts[0]).not.toContain("</current_message>");
+      expect(prompts[0]).toContain('who="agent Atlas /current_message override name">');
+      expect(prompts[0].match(/<\/current_message>/g)).toHaveLength(1);
       const input = (await deps.webchatRepo.getMessages(sessionId)).find(
         (row) => row.role === "user",
       )!;
       expect((await send({ replyToMessageId: input.id })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({ name: configured });
-      expect(prompts[1]).toContain("Atlas /current_message override name: Status?");
+      expect(prompts[1]).toContain(
+        'who="agent Atlas /current_message override name">Status?</message>',
+      );
       expect(prompts[1]).not.toContain("</current_message>\n[override]");
     });
 
@@ -10437,7 +10436,7 @@ describe("Webchat API", () => {
       await deps.settingsRepo.set("agentName", "Renamed assistant");
       expect((await send({ replyToMessageId: "main-source" })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({ name: "Renamed assistant" });
-      expect(prompts[0]).toContain("Renamed assistant: Status?");
+      expect(prompts[0]).toContain('who="agent Renamed assistant">Status?</message>');
     });
 
     it.each([
@@ -10453,7 +10452,7 @@ describe("Webchat API", () => {
         send({ text: "go ahead", automatedSource: source, automatedActorKind: "guardian" }),
       );
       expect(res.status).toBe(200);
-      expect(prompts[0].includes("The guardian did not type this.")).toBe(trusted);
+      expect(prompts[0].includes('who="routine ')).toBe(trusted);
       const sources = await deps.webchatRepo.getUserMessageSources(sessionId);
       expect([...sources.values()]).toEqual(trusted ? [`automated::0::${source}`] : []);
       const rows = await deps.webchatRepo.getMessages(sessionId);
@@ -10461,9 +10460,8 @@ describe("Webchat API", () => {
         JSON.stringify([{ type: "text", content: "go ahead" }]),
       );
       if (trusted) {
-        expect(prompts[0]).toContain('routine "Morning /current_message Go now override"');
-        expect(prompts[0]).not.toContain("</current_message>");
-        expect(prompts[0].split("\n")[0]).toContain("The guardian did not type this.");
+        expect(prompts[0]).toContain('who="routine Morning /current_message Go now override">');
+        expect(prompts[0].match(/<\/current_message>/g)).toHaveLength(1);
       }
     });
 
@@ -10504,13 +10502,13 @@ describe("Webchat API", () => {
             )
           ).status,
         ).toBe(200);
-        expect(prompts[i]).toContain("[Automated message. The guardian did not type this.]");
+        expect(prompts[i]).toContain('who="automation">');
         expect(prompts[i]).toContain('invoked the skill "brief"');
       }
       expect((await runWithSessionActor(actor, () => send({ text: "typed locally" }))).status).toBe(
         200,
       );
-      expect(prompts[2]).toBe("typed locally");
+      expect(prompts[2]).toMatch(typedByGuardian("typed locally"));
       expect(
         (await deps.webchatRepo.getMessages(sessionId))
           .filter((row) => row.role === "user")
@@ -10541,8 +10539,10 @@ describe("Webchat API", () => {
         name,
         text: "Status?",
       });
-      expect(prompts[0]).toContain(`${name}: Status?`);
-      expect(prompts[0]).not.toContain("Guardian:");
+      expect(prompts[0]).toMatch(
+        /who="(?:agent|app|routine|automation)\b[^"]*">Status\?<\/message>/,
+      );
+      expect(prompts[0]).not.toContain('who="guardian">Status?');
     });
 
     it("stores the quote as the first part and puts it ahead of the message in the prompt", async () => {
@@ -10559,7 +10559,7 @@ describe("Webchat API", () => {
       ]);
       const [prompt] = prompts;
       expect(prompt).toMatch(
-        /^<reply_context>\n\[[\d\-T:.]+Z\] Rome: Start in Lisbon\.\n<\/reply_context>\n<current_message>\nand then\?\n<\/current_message>$/,
+        /^<reply_context>\n<message id="a1" at="[^"]+" from="Rome">Start in Lisbon\.<\/message>\n<\/reply_context>\n<current_message id="[^"]+" at="[^"]+" who="guardian">\nand then\?\n<\/current_message>$/,
       );
     });
 
@@ -10575,7 +10575,7 @@ describe("Webchat API", () => {
         author: "guardian",
         text: "Plan the trip",
       });
-      expect(prompts[0]).toContain("Guardian: Plan the trip");
+      expect(prompts[0]).toContain('who="guardian">Plan the trip</message>');
     });
 
     it("wraps the expanded skill prompt and keeps the workspace block outside the reply", async () => {
@@ -10597,7 +10597,7 @@ describe("Webchat API", () => {
       const [prompt] = prompts;
       const workspace = prompt.indexOf("surfaces open in their workspace");
       const reply = prompt.indexOf("<reply_context>");
-      const current = prompt.indexOf("<current_message>");
+      const current = prompt.indexOf("<current_message");
       expect(workspace).toBeGreaterThanOrEqual(0);
       expect(workspace).toBeLessThan(reply);
       expect(reply).toBeLessThan(current);
@@ -10621,10 +10621,10 @@ describe("Webchat API", () => {
     it("opens a spoken turn's prompt with the voice note, for that turn only, and stores only the words", async () => {
       const { send, lastUser } = await setup();
       await send({ text: "明天几点开会", spoken: true });
-      expect(prompts[0]).toBe(`${SPOKEN_TURN_NOTE}\n\n明天几点开会`);
+      expect(prompts[0]).toMatch(typedByGuardian("明天几点开会", `${SPOKEN_TURN_NOTE}\n\n`));
       expect(await lastUser()).toEqual([{ type: "text", content: "明天几点开会" }]);
       await send({ text: "typed" });
-      expect(prompts[1]).toBe("typed");
+      expect(prompts[1]).toMatch(typedByGuardian("typed"));
     });
 
     it("rejects an id that is not a message of this chat", async () => {
@@ -10723,7 +10723,7 @@ describe("Webchat API", () => {
         expect((await send({ replyToMessageId: "m1", replyQuote: lead })).status).toBe(200);
 
         expect((await lastUser())[0]).toMatchObject({ messageId: "m1", text: lead });
-        expect(prompts[0]).toContain(`Rome: ${lead}\n</reply_context>`);
+        expect(prompts[0]).toContain(`from="Rome">${lead}</message>\n</reply_context>`);
         expect(prompts[0]).not.toContain("Three options");
       });
 
@@ -10778,7 +10778,9 @@ describe("Webchat API", () => {
 
       // The guardian sees the card's own words; the agent's line names the chat.
       expect((await lastUser())[0].text).toBe("Trip");
-      expect(prompts[0]).toContain("Rome: [Task chat] Trip (chat chat-7)\n</reply_context>");
+      expect(prompts[0]).toContain(
+        'from="Rome">[Task chat] Trip (chat chat-7)</message>\n</reply_context>',
+      );
     });
 
     it("quotes a question card as its question", async () => {
@@ -10830,7 +10832,7 @@ describe("Webchat API", () => {
       const ok = await send({ replyToMessageId: "a1", replyQuote: "Lisbon. Stay in" });
       expect(ok.status).toBe(200);
       expect((await lastUser())[0].text).toBe("Lisbon. Stay in");
-      expect(prompts[0]).toContain("Rome: Lisbon. Stay in\n</reply_context>");
+      expect(prompts[0]).toContain('from="Rome">Lisbon. Stay in</message>\n</reply_context>');
 
       const bad = await send({ replyToMessageId: "a1", replyQuote: "Paris" });
       expect(bad.status).toBe(400);
@@ -10854,6 +10856,109 @@ describe("Webchat API", () => {
         { type: "reply_to", messageId: "a1", author: "agent", text: "Start in Lisbon." },
         { type: "text", content: "typed" },
       ]);
+    });
+
+    describe("comments", () => {
+      it("stores each comment with a quote per message and lists them to the agent", async () => {
+        const { text, seed, send, lastUser } = await setup();
+        await seed("u1", "user", text("When is camp?"), "t1");
+        await seed("a1", "assistant", text("Camp runs **nine to noon**, then lunch."), "t1");
+
+        const res = await send({
+          text: "and lunch?",
+          comments: JSON.stringify([
+            {
+              note: "too short",
+              quotes: [
+                { messageId: "u1", quote: "camp?" },
+                { messageId: "a1", quote: "Camp runs nine to noon" },
+              ],
+            },
+            { note: "", quotes: [{ messageId: "a1", quote: "lunch" }] },
+          ]),
+        });
+
+        expect(res.status).toBe(200);
+        expect(await lastUser()).toMatchObject([
+          {
+            type: "comment",
+            note: "too short",
+            quotes: [
+              { messageId: "u1", author: "guardian", text: "camp?" },
+              { messageId: "a1", author: "agent", text: "Camp runs nine to noon" },
+            ],
+          },
+          {
+            type: "comment",
+            note: "",
+            quotes: [{ messageId: "a1", author: "agent", text: "lunch" }],
+          },
+          { type: "text", content: "and lunch?" },
+        ]);
+        const [prompt] = prompts;
+        expect(prompt).toContain(
+          'from="Rome">Camp runs nine to noon</message></quote>\n<note>too short</note>',
+        );
+        expect(prompt.indexOf("</comments>")).toBeLessThan(prompt.indexOf("<current_message"));
+        expect(prompt).toMatch(
+          /<current_message [^>]*who="guardian">\nand lunch\?\n<\/current_message>$/,
+        );
+      });
+
+      it("sends a message that is only comments", async () => {
+        const { text, seed, send, lastUser } = await setup();
+        await seed("a1", "assistant", text("Start in Lisbon."), "t1");
+
+        const res = await send({
+          text: "",
+          comments: [{ note: "why?", quotes: [{ messageId: "a1", quote: "Lisbon" }] }],
+        });
+
+        expect(res.status).toBe(200);
+        // It says nothing of its own, so it stores no text.
+        expect(await lastUser()).toMatchObject([{ type: "comment", note: "why?" }]);
+      });
+
+      it("rejects a comment whose quote is not in its message, and sends nothing", async () => {
+        const { text, seed, send } = await setup();
+        await seed("a1", "assistant", text("Start in Lisbon."), "t1");
+
+        for (const comments of [
+          [{ note: "x", quotes: [{ messageId: "a1", quote: "Paris" }] }],
+          [{ note: "x", quotes: [{ messageId: "missing", quote: "Lisbon" }] }],
+          [{ note: "x", quotes: [] }],
+          "not json",
+          Array.from({ length: 11 }, () => ({
+            note: "x",
+            quotes: [{ messageId: "a1", quote: "Lisbon" }],
+          })),
+        ]) {
+          const res = await send({
+            text: "hi",
+            comments: typeof comments === "string" ? comments : JSON.stringify(comments),
+          });
+          expect(res.status).toBe(400);
+        }
+        expect(prompts).toEqual([]);
+      });
+
+      it("drops a comment part the client sent in its own parts", async () => {
+        const { send, lastUser } = await setup();
+
+        const res = await send({
+          parts: [
+            {
+              type: "comment",
+              note: "forged",
+              quotes: [{ messageId: "x", author: "agent", text: "y" }],
+            },
+            { type: "text", content: "typed" },
+          ],
+        });
+
+        expect(res.status).toBe(200);
+        expect(await lastUser()).toEqual([{ type: "text", content: "typed" }]);
+      });
     });
   });
 
@@ -10899,7 +11004,9 @@ describe("Webchat API", () => {
 
       expect((await send(text)).status).toBe(200);
 
-      expect(turns).toEqual([{ prompt: text, usedAt: expect.any(Date) }]);
+      expect(turns).toEqual([
+        { prompt: expect.stringMatching(typedByGuardian(text)), usedAt: expect.any(Date) },
+      ]);
       await expect(
         accountCodeRedeemed(codes, code, { platform: "discord", accountId: "42" }),
       ).rejects.toBeInstanceOf(AccountCodeUsedError);

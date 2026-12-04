@@ -24,10 +24,12 @@ import { http, HttpResponse } from "msw";
 import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatsResponse,
+  type ConciergeChatStartRequest,
   type ConciergeChatWorkResponse,
   type TopicChatSettings,
   type TopicChatSettingsUpdate,
   type WorkingFolder,
+  type WorkingFolderInput,
 } from "@rome/api-types/concierge";
 import type { Capability } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
@@ -1347,6 +1349,20 @@ const topicWorkingFolders: Record<string, WorkingFolder[]> = {
   "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
 };
 
+/** Working folders as a client sends them, stored with their device's name. */
+function storedFolders(folders: WorkingFolderInput[]): WorkingFolder[] {
+  return folders.map((folder) =>
+    folder.kind === "project"
+      ? folder
+      : {
+          ...folder,
+          deviceName:
+            pickerDevices.find((device) => device.id === folder.deviceId)?.name ?? folder.deviceId,
+          platform: null,
+        },
+  );
+}
+
 const messageText = (message: ChatMessage): string =>
   (JSON.parse(message.content) as TranscriptPart[])
     .flatMap((b) => (b.type === "text" ? [b.content] : []))
@@ -1681,6 +1697,17 @@ const upgradeStatus = (): Omit<UpgradeStatus, "receivedAt"> => ({
   serverNow: Date.now(),
 });
 
+/** A Discord avatar for the mock, drawn inline so the mock needs no network. */
+const mockAvatar = (color: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${color}"/><circle cx="32" cy="26" r="12" fill="#fff"/><rect x="14" y="42" width="36" height="16" rx="8" fill="#fff"/></svg>`,
+  )}`;
+
+/** The mock's signed-in person's Discord account, for Settings → Team. */
+const mockTeamDiscord: {
+  you: { userId: string; name: string; avatarUrl: string } | null;
+} = { you: null };
+
 /** A server icon for the mock, drawn inline so the mock needs no network. */
 const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6f5e"/><stop offset="1" stop-color="#7cc4a4"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><path d="M18 70 L40 40 L54 58 L64 46 L80 70 Z" fill="#f4efe4"/><circle cx="68" cy="28" r="8" fill="#f4efe4"/></svg>',
@@ -1751,10 +1778,14 @@ export const handlers = [
     } satisfies ConciergeChatsResponse),
   ),
   http.post("/api/concierge/chats", async ({ request }) => {
-    const body = (await request.json().catch(() => ({}))) as { name?: string };
+    const body = (await request.json().catch(() => ({}))) as ConciergeChatStartRequest;
     const id = `mock-topic-${chatSessions.length + 1}`;
     transcripts[id] = [];
     chatSessions.push(session(id, body.name?.trim() ?? "", "default", CONCIERGE_AGENT_ID));
+    // The working folders its blank page picked, stored as Settings stores them.
+    if (body.workingFolders?.length) {
+      topicWorkingFolders[id] = storedFolders(body.workingFolders);
+    }
     return HttpResponse.json(
       { id, name: body.name?.trim() ?? "", main: false, unread: 0 },
       {
@@ -1781,17 +1812,7 @@ export const handlers = [
     const body = (await request.json()) as TopicChatSettingsUpdate;
     if (body.name) chat.name = body.name;
     if (body.workingFolders) {
-      topicWorkingFolders[chat.id] = body.workingFolders.map((folder) =>
-        folder.kind === "project"
-          ? folder
-          : {
-              ...folder,
-              deviceName:
-                pickerDevices.find((device) => device.id === folder.deviceId)?.name ??
-                folder.deviceId,
-              platform: null,
-            },
-      );
+      topicWorkingFolders[chat.id] = storedFolders(body.workingFolders);
     }
     return HttpResponse.json({
       name: chat.name,
@@ -1895,7 +1916,8 @@ export const handlers = [
   // model behind it, so a session always reads as idle.
   http.get("/api/chat/sessions/:sessionId/turns", () => HttpResponse.json([] as TurnInfo[])),
   // A sent message is only recorded: no turn starts, so nothing answers it. It
-  // replies to the message the owner picked, else to nothing.
+  // replies to the message the owner picked, else to nothing, and carries the
+  // comments the owner added.
   http.post("/api/chat/sessions/:sessionId/turns", async ({ params, request }) => {
     const sessionId = String(params.sessionId);
     const messages = transcripts[sessionId];
@@ -1918,6 +1940,24 @@ export const handlers = [
             },
           ]
         : []),
+      // Comments keep what the client sent, as core's snapshot of them does.
+      ...(
+        JSON.parse(String(form.get("comments") ?? "[]")) as {
+          note: string;
+          quotes: { messageId: string; quote: string }[];
+        }[]
+      ).map((comment) => ({
+        type: "comment",
+        note: comment.note,
+        quotes: comment.quotes.map(({ messageId, quote }) => {
+          const quoted = messages.find((message) => message.id === messageId);
+          return {
+            messageId,
+            author: quoted?.role === "user" ? "guardian" : "agent",
+            text: quote,
+          };
+        }),
+      })),
       text(String(form.get("text") ?? "")),
     ]);
     messages.push({
@@ -2127,7 +2167,7 @@ export const handlers = [
       ],
     }),
   ),
-  // Rome's own Discord bot: the servers and accounts bound to this Rome.
+  // Rome's own Discord bot: the servers bound to this Rome.
   http.get("/api/connections/discord-app/servers", () =>
     HttpResponse.json({
       servers: [
@@ -2144,7 +2184,6 @@ export const handlers = [
           createdAt: Date.now(),
         },
       ],
-      users: [{ userId: "300000000000000001", name: "Mock Member", createdAt: Date.now() }],
     }),
   ),
   http.post("/api/connections/discord-app/install-link", () =>
@@ -2153,6 +2192,36 @@ export const handlers = [
   http.delete("/api/connections/discord-app/servers/:serverId", () =>
     HttpResponse.json({ removed: true, left: true }),
   ),
+  // Settings → Team: the signed-in person's Discord account and the team's.
+  // Connect opens Discord's page; Disconnect clears the account, Connect brings
+  // it back on the next read, so both rows of the mock can be seen.
+  http.get("/api/connections/discord-app/team", () =>
+    HttpResponse.json({
+      on: true,
+      you: mockTeamDiscord.you,
+      directHere: mockTeamDiscord.you ? false : null,
+      guardian: { name: "Ray", discord: mockTeamDiscord.you },
+      members: {
+        "partner@example.com": {
+          userId: "300000000000000001",
+          name: "Partner",
+          avatarUrl: mockAvatar("#3ba55c"),
+        },
+      },
+    }),
+  ),
+  http.post("/api/connections/discord-app/account-link", () => {
+    mockTeamDiscord.you = {
+      userId: "300000000000000002",
+      name: "Mei",
+      avatarUrl: mockAvatar("#eb459e"),
+    };
+    return HttpResponse.json({ url: "https://discord.com/oauth2/authorize?client_id=mock" });
+  }),
+  http.delete("/api/connections/discord-app/account", () => {
+    mockTeamDiscord.you = null;
+    return HttpResponse.json({ removed: true });
+  }),
   // An authorized grant is what puts Disconnect on a card, so seeding the three
   // above without this would make every one of those buttons fail locally.
   // Teardown is real here, the way the route runs it: the grant relocks and

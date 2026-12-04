@@ -101,7 +101,6 @@
     "loadMore": "Load {{count}} more",
     "settings": "List settings",
     "search": "Search pages, apps, and chats",
-    "searchShortcut": "Search pages, apps, and chats ({{shortcut}})",
     "searchDescription": "Find a Rome page or an app by name, or a chat by title, project, or message content. Type @ to start a new chat with an agent.",
     "searchPlaceholder": "Search pages, apps, and chats, or type @ to message an agent",
     "searchClear": "Clear search",

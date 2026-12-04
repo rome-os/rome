@@ -18,6 +18,7 @@ import {
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import {
   deviceFolderErrorReason,
+  offersFolders,
   readDeviceFolderRules,
   resolveDeviceFolder,
 } from "../../webchat/device-folder.js";
@@ -135,11 +136,7 @@ import {
   refreshTaskInputActor,
   type TaskInputClaim,
 } from "../../webchat/task-input-actor.js";
-import {
-  resolveChatSenders,
-  resolveAutomatedSender,
-  automatedMessageNotice,
-} from "./chat-senders.js";
+import { resolveAutomatedSender, resolveChatSenders, whoWrote } from "./chat-senders.js";
 import { artifactLocalName, isCoreMainAgentId } from "../../apps/artifact-id.js";
 import { automatedSenderId, automatedSource } from "../../webchat/automated-source.js";
 import {
@@ -161,7 +158,7 @@ import type {
   BackendTurnOptions,
 } from "../../app-host/backend-turn.js";
 import { z } from "zod";
-import { currentMessageSection, withReplyContext } from "../../agent/index.js";
+import { commentsSection, currentMessageSection, replyContextSection } from "../../agent/index.js";
 import {
   answersFromQuestionCard,
   parseAskQuestionInput,
@@ -169,7 +166,12 @@ import {
   questionCardFromAnswers,
   questionCardUi,
 } from "../../agent/index.js";
-import { resolveReply, type ReplyResolution } from "./webchat-reply.js";
+import {
+  resolveComments,
+  resolveReply,
+  type CommentsResolution,
+  type ReplyResolution,
+} from "./webchat-reply.js";
 import { connectCardUiFromProps } from "../../connections/connect-card.js";
 import { claimAgentCard, isShowCardTool } from "../../chats/agent-card.js";
 import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../connections/device/live-route.js";
@@ -188,14 +190,17 @@ const log = createLogger("api:webchat");
 
 const inputPrioritySchema = z.enum(["now", "next"]).optional();
 
-// Client-sent parts never carry a reply: only `replyToMessageId` builds one.
+// Client-sent parts never carry a reply or a comment: only `replyToMessageId`
+// and `comments` build them.
 /** The line that names the guardian's message to the Concierge, so an answer can name it as `replyTo`. */
 function chatThreadLine(messageId: string): string {
   return `<chat_thread message_id="${messageId}"/>`;
 }
 
-const isReplyToPart = (part: unknown): boolean =>
-  typeof part === "object" && part !== null && (part as { type?: unknown }).type === "reply_to";
+const isQuotingPart = (part: unknown): boolean =>
+  typeof part === "object" &&
+  part !== null &&
+  ["reply_to", "comment"].includes((part as { type?: unknown }).type as string);
 
 // The agent's config when the loader has it. An agent the loader cannot
 // resolve gets the default policy; the turn reports the missing agent itself.
@@ -3010,14 +3015,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/projects", async (c) => c.json(await projectCatalog()));
 
   // Everything the new-chat location menu shows, in one answer, so the menu
-  // draws once. `devices` is null when Cloud's list is unavailable or slow.
+  // draws once. `devices` is null when Cloud's list is unavailable or slow,
+  // and leaves out devices with no folders, such as phones.
   app.get("/chat/locations", async (c) => {
     c.header("Cache-Control", "no-store");
     const [projects, list] = await Promise.all([
       projectCatalog(),
       withinBudget(deps.nodeDevices.listDevices(), LOCATIONS_DEVICE_LIST_BUDGET_MS),
     ]);
-    return c.json({ projects, devices: list?.devices ?? null });
+    return c.json({ projects, devices: list?.devices.filter(offersFolders) ?? null });
   });
 
   app.post("/chat/projects", async (c) => {
@@ -4148,6 +4154,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
      */
     replyToMessageId?: unknown;
     replyQuote?: unknown;
+    /**
+     * The guardian's comments on text selected in this chat, a list of
+     * `CommentRequest` (JSON in a form). Core snapshots each as a `comment`
+     * part and lists them to the agent in `<comments>`. Ignored on an
+     * interaction resolution.
+     */
+    comments?: unknown;
   };
 
   // The chats whose last input carried an open workspace. In memory: after a
@@ -4201,6 +4214,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         priority: getString("priority"),
         replyToMessageId: getString("replyToMessageId"),
         replyQuote: getString("replyQuote"),
+        comments: getString("comments"),
       };
     }
     return await c.req.json<SendBody>().catch(() => ({}) as SendBody);
@@ -4220,6 +4234,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       [
         body.text,
         body.replyQuote,
+        body.comments === undefined || typeof body.comments === "string"
+          ? body.comments
+          : JSON.stringify(body.comments),
         Array.isArray(body.parts) ? JSON.stringify(body.parts) : undefined,
         ...(Array.isArray(body.files) ? body.files.map((file) => file?.name) : []),
       ]
@@ -4309,9 +4326,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     // A skill selection with no task text is a valid turn on its own — the
     // expanded prompt tells the agent to read the skill and ask what to do.
+    // So are comments: what they quote and say is the message.
+    const commented = body.comments !== undefined && body.comments !== "";
     if (
       !sessionId ||
-      (!body.text?.trim() && uploadedFiles.length === 0 && !resolution && !skillName)
+      (!body.text?.trim() && uploadedFiles.length === 0 && !resolution && !skillName && !commented)
     ) {
       return answer({ error: "session id and text or files are required" }, 400);
     }
@@ -4477,6 +4496,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // message's chat thread (docs/domains/chats.md#chat-thread). The client
     // names it, so the quote it showed and the reply stored are one message.
     const repliedTo = body.replyToMessageId || undefined;
+    // An agent whose text is private speaks one message per tool call, so
+    // each of its rows is a message of its own.
+    const ownRowOnly =
+      resolveAgentPolicy(agentPolicySource(deps.agentLoader, session.agentName ?? "main"))
+        .finalText === "private";
     let reply: Extract<ReplyResolution, { ok: true }> | undefined;
     if (!resolution && repliedTo !== undefined) {
       if (body.replyQuote !== undefined && typeof body.replyQuote !== "string") {
@@ -4487,16 +4511,20 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         messageId: repliedTo,
         // A selection quotes only what the owner picked on the Reply button.
         quote: body.replyQuote === "" ? undefined : body.replyQuote,
-        // An agent whose text is private speaks one message per tool call, so
-        // each of its rows is a message of its own.
-        ownRowOnly:
-          resolveAgentPolicy(agentPolicySource(deps.agentLoader, session.agentName ?? "main"))
-            .finalText === "private",
+        ownRowOnly,
       });
       if (!resolved.ok) {
         return answer({ error: resolved.error }, 400);
       }
       if (resolved.ok) reply = resolved;
+    }
+    // What the owner selected in the chat and said about it
+    // (docs/domains/chats.md#comment).
+    let comments: Extract<CommentsResolution, { ok: true }> | undefined;
+    if (!resolution && commented) {
+      const resolved = await resolveComments(deps, { sessionId, raw: body.comments, ownRowOnly });
+      if (!resolved.ok) return answer({ error: resolved.error }, 400);
+      comments = resolved;
     }
 
     const sessionProjectPath = normalizeSelectedWebchatProjectPath(
@@ -4577,7 +4605,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // dismissed): record the dismissal with this message so the card closes
     // here too, and tell the agent the guardian answered in chat instead.
     const skippedCardIds =
-      !resolution && displayText.trim()
+      !resolution && (displayText.trim() || comments)
         ? [...openSuspensions].filter(([, card]) => card.dismissedByReply).map(([id]) => id)
         : [];
     const turnPrompt =
@@ -4587,18 +4615,24 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : modelPrompt;
     // The quote rides this input's own prompt, so a steered or queued input
     // keeps it.
-    // A message a person writes in a Concierge chat names them, the owner too,
-    // since every member writes there.
+    // Every dashboard message names who wrote it, as a connected account's
+    // message does: a person, or what sent it for them. In a Concierge chat
+    // that tells the members apart, since every member writes there.
     const sender =
-      isConciergeChat(session) && !saidBy && actor
+      automated ??
+      (!saidBy && actor
         ? (await resolveChatSenders(deps, new Map([["", actor]]))).get("")
-        : undefined;
-    const writer = sender ? { name: sender.name ?? sender.kind } : null;
-    const quotedPrompt = reply
-      ? withReplyContext(turnPrompt, reply.promptLine, writer)
-      : writer
-        ? currentMessageSection(turnPrompt, writer).join("\n")
-        : turnPrompt;
+        : undefined);
+    const writer = {
+      id: inputId,
+      at: new Date(receivedAtMs),
+      who: sender ? whoWrote(sender) : null,
+    };
+    const quotedPrompt = [
+      ...(reply ? replyContextSection(reply.promptElement) : []),
+      ...(comments ? commentsSection(comments.prompt) : []),
+      ...currentMessageSection(turnPrompt, writer),
+    ].join("\n");
     const repliedPrompt =
       body.spoken === true ? `${SPOKEN_TURN_NOTE}\n\n${quotedPrompt}` : quotedPrompt;
     // Prepend `<workspace_context>` for this turn only. Lives on the
@@ -4613,12 +4647,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const contextPrompt = workspaceSection
       ? `${workspaceSection}\n\n${repliedPrompt}`
       : repliedPrompt;
-    const notice = automated
-      ? automatedMessageNotice(automated, {
-          guardianReadsAnswer: session.triggerKind === TASK_CHAT_TRIGGER_KIND,
-        })
-      : null;
-    const noticedPrompt = notice ? `${notice}\n\n${contextPrompt}` : contextPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -4626,7 +4654,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       : null;
     const conciergeHeader =
       conciergeChat && deps.concierge ? await deps.concierge.turnHeader(conciergeChat) : null;
-    let promptText = conciergeHeader ? `${conciergeHeader}\n\n${noticedPrompt}` : noticedPrompt;
+    let promptText = conciergeHeader ? `${conciergeHeader}\n\n${contextPrompt}` : contextPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
@@ -4734,9 +4762,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // protocol below rather than leaving an empty session behind.
     const userParts = [
       ...(reply ? [reply.part] : []),
+      ...(comments?.parts ?? []),
       ...(Array.isArray(body.parts) && body.parts.length > 0
-        ? body.parts.filter((part) => !isReplyToPart(part))
-        : [{ type: "text", content: displayText }]),
+        ? body.parts.filter((part) => !isQuotingPart(part))
+        : // A message of comments alone says nothing of its own.
+          comments && !displayText.trim()
+          ? []
+          : [{ type: "text", content: displayText }]),
       ...skippedCardIds.map((toolUseId) => ({
         type: "interaction_result",
         toolUseId,
@@ -4816,8 +4848,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // per-turn lines after them never hide an unchanged one.
       const sticky = workspaceSection ? `${conciergeHeader}\n${workspaceSection}` : conciergeHeader;
       const now = (await deps.concierge?.nowLine?.(sessionId)) ?? "";
-      const body = notice ? `${notice}\n\n${repliedPrompt}` : repliedPrompt;
-      promptText = `${sticky}\n${stopped ? `${stopped}\n` : ""}${line}${now ? `\n${now}` : ""}\n\n${body}`;
+      promptText = `${sticky}\n${stopped ? `${stopped}\n` : ""}${line}${now ? `\n${now}` : ""}\n\n${repliedPrompt}`;
     }
 
     // Whether the chat's session was still open: a turn on it starts warm.

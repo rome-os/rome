@@ -1,95 +1,70 @@
-import { z } from "zod";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
-import { draftDeviceFolderSchema } from "@/lib/device-folder";
-import { randomUUID } from "./random-uuid";
+import type { SkillSelection } from "@/components/chat/composer/SkillCommandChip";
+import {
+  clearChatDraft,
+  currentAuthEpoch,
+  invalidateChatDrafts,
+  loadChatDraft,
+  NEW_CHAT_DRAFT,
+  saveChatDraft,
+} from "./chat-draft-storage";
+import type { AgentMention, PendingUpload } from "./chat-types";
+import type { DraftDeviceFolder } from "./device-folder";
 
-const KEY = "rome:new-chat-draft";
-const AUTH_EPOCH_KEY = "rome:auth-epoch";
-const schema = z.object({
-  version: z.literal(1),
-  text: z.string(),
-  projectPath: z.string(),
-  agentMention: z
-    .object({
-      appId: z.string(),
-      agentName: z.string(),
-      appLabel: z.string(),
-      iconUrl: z.string().nullable().optional(),
-    })
-    .nullable(),
-  skill: z
-    .object({
-      name: z.string(),
-      localName: z.string().optional(),
-      description: z.string().optional(),
-      iconUrl: z.string().nullable().optional(),
-    })
-    .nullable(),
-  // Optional, so drafts saved before device folders existed still load.
-  deviceFolder: draftDeviceFolderSchema.nullable().optional(),
-});
-const recordSchema = schema.extend({ authEpoch: z.string().default("") });
-export type NewChatDraft = z.infer<typeof schema>;
+export { currentAuthEpoch };
 
-export function currentAuthEpoch(): string | null {
-  try {
-    return localStorage.getItem(AUTH_EPOCH_KEY) ?? "";
-  } catch {
-    return null;
-  }
+/** The New chat page's draft: the chat draft kept under `NEW_CHAT_DRAFT`, with its picks. */
+export interface NewChatDraft {
+  version: 1;
+  text: string;
+  projectPath: string;
+  agentMention: AgentMention | null;
+  skill: SkillSelection | null;
+  deviceFolder?: DraftDeviceFolder | null;
+  uploads?: PendingUpload[];
 }
 
 export function loadNewChatDraft(): NewChatDraft | null {
-  try {
-    const result = recordSchema.safeParse(JSON.parse(sessionStorage.getItem(KEY) ?? "null"));
-    if (!result.success) return null;
-    const { authEpoch, ...draft } = result.data;
-    if (authEpoch !== currentAuthEpoch()) {
-      clearNewChatDraft();
-      return null;
-    }
-    return draft;
-  } catch {
-    return null;
-  }
+  const draft = loadChatDraft(NEW_CHAT_DRAFT);
+  if (!draft) return null;
+  return {
+    version: 1,
+    text: draft.text,
+    projectPath: draft.context?.projectPath ?? DEFAULT_PROJECT_NAME,
+    agentMention: draft.context?.agentMention ?? null,
+    skill: draft.skill,
+    ...(draft.context?.deviceFolder ? { deviceFolder: draft.context.deviceFolder } : {}),
+    ...(draft.uploads.length ? { uploads: draft.uploads } : {}),
+  };
 }
 
 export function saveNewChatDraft(draft: NewChatDraft, authEpoch = currentAuthEpoch()) {
-  if (
-    !draft.text &&
-    draft.projectPath === DEFAULT_PROJECT_NAME &&
-    !draft.agentMention &&
-    !draft.skill &&
-    !draft.deviceFolder
-  ) {
-    clearNewChatDraft();
-    return;
-  }
-  try {
-    if (authEpoch === null || authEpoch !== currentAuthEpoch()) {
-      clearNewChatDraft();
-      return;
-    }
-    sessionStorage.setItem(KEY, JSON.stringify({ ...draft, authEpoch }));
-  } catch {
-    // Disabled storage must not break editing.
-  }
+  const picked =
+    draft.projectPath !== DEFAULT_PROJECT_NAME || draft.agentMention || draft.deviceFolder;
+  saveChatDraft(
+    NEW_CHAT_DRAFT,
+    {
+      text: draft.text,
+      skill: draft.skill,
+      context: picked
+        ? {
+            projectPath: draft.projectPath,
+            agentMention: draft.agentMention,
+            deviceFolder: draft.deviceFolder ?? null,
+          }
+        : null,
+      ...(draft.uploads ? { uploads: draft.uploads } : {}),
+    },
+    authEpoch,
+  );
 }
 
 export function clearNewChatDraft() {
-  try {
-    sessionStorage.removeItem(KEY);
-  } catch {
-    // Disabled storage must not break editing or logout.
-  }
+  clearChatDraft(NEW_CHAT_DRAFT);
 }
 
 /** Invalidates drafts in every tab when they next load, without sharing their content. */
 export function invalidateNewChatDrafts() {
   clearNewChatDraft();
-  try {
-    localStorage.setItem(AUTH_EPOCH_KEY, randomUUID());
-  } catch {
-    // Disabled storage must not break logout.
-  }
+  invalidateChatDrafts();
 }

@@ -300,12 +300,17 @@ func runApprovedExecution(path: String, parent: pid_t) throws -> Never {
     let app = NSApplication.shared
     try requireAccessoryPolicy(current: app.activationPolicy, set: app.setActivationPolicy)
     let admission = Admission()
+    let signals = stopSignals(for: admission)
     let delegate = ExecutionAppDelegate { admission.terminate($0) }
     app.delegate = delegate
     DispatchQueue.global(qos: .userInitiated).async {
-        do { try ExecutionHandoff.serve(path: path, parent: parent, admission: admission); exit(0) }
-        catch let failure as Failure where failure.code == "connection_closed" { exit(0) }
-        catch { exit(1) }
+        let code: Int32
+        do { try ExecutionHandoff.serve(path: path, parent: parent, admission: admission); code = 0 }
+        catch let failure as Failure where failure.code == "connection_closed" { code = 0 }
+        catch { code = 1 }
+        signals.forEach { $0.cancel() }
+        // The window worker enqueues overlay teardown before the executor returns.
+        DispatchQueue.main.async { exit(code) }
     }
     withExtendedLifetime(delegate) { app.run() }
     exit(0)

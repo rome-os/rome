@@ -48,16 +48,14 @@ describe("dashboard access error account", () => {
     expect(screen.getByRole("alert").textContent).toContain(
       "You are signed in to Rome Cloud as lin+work@example.com.",
     );
-    expect(screen.getByRole("alert").textContent).toContain(
-      "ask its guardian to invite this email",
-    );
+    expect(screen.getByRole("alert").textContent).toContain("ask its guardian for an invite link");
   });
 
   it.each(["", "#email="])("keeps the generic message without an email (%s)", (hash) => {
     renderLogin(`/login?visitor=error&reason=forbidden${hash}`);
 
     expect(screen.getByRole("alert").textContent).toBe(
-      "Your Rome Cloud email doesn't have access to this Rome. Ask its guardian to invite your email.",
+      "Your Rome Cloud email doesn't have access to this Rome. Ask its guardian for an invite link.",
     );
   });
 

@@ -1,0 +1,37 @@
+/* Settings has no section cards: a group of rows is a section of the page, and
+   only a separate thing (a connection, a device, a figure) keeps a card. The
+   rules are scoped to the Settings dialog, which sets `data-settings-flat`. */
+
+/* The sidebar, the content pane and any card that stays share `app-canvas`, so
+   a card's hairline alone marks it. */
+[data-settings-flat] {
+  --surface: var(--app-canvas);
+  background-color: var(--app-canvas);
+}
+
+/* Row groups lose their fill, border and radius, and rows lose their side
+   inset, so a row's text starts on the heading's left edge and its control
+   ends on the column's right edge. Hairlines stay between rows. */
+[data-settings-flat] [data-slot="form-rows"],
+[data-settings-flat] [data-settings-rows] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+[data-settings-flat] [data-slot="form-rows"] > *,
+[data-settings-flat] [data-slot="form-rows"] > ul > li,
+[data-settings-flat] [data-settings-rows] > * {
+  padding-inline: 0;
+}
+/* `divide-y` draws under every child but the last, and some row groups end in
+   hidden portal anchors. With no card edge to cover it, that hairline shows. */
+[data-settings-flat] [data-slot="form-rows"] > :not(:has(~ :not([hidden]))),
+[data-settings-flat] [data-settings-rows] > :not(:has(~ :not([hidden]))) {
+  border-bottom-width: 0;
+}
+/* A switch's hit area reaches past its end. With no side inset, that would run
+   past the row's right edge, so it stops at the switch's own end. */
+[data-settings-flat] [data-slot="form-row"] [data-slot="switch"]::after {
+  inset-inline-end: 0;
+}

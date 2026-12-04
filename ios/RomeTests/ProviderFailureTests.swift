@@ -340,14 +340,22 @@ import Testing
         #expect(PinnedHint.confirmBody(kept, default: nil) == "This chat follows your default from its next reply.")
     }
 
-    @Test func theHintIsTheTranscriptsLastRowForTheGuardianOnly() async {
+    /// The hint is the transcript's last row while the chat is pinned, for
+    /// the guardian and a member alike: the footer takes no visitor flag.
+    @Test func theHintIsTheTranscriptsLastRowWhilePinned() async {
         let backend = FakeBackend()
         backend.chatSessionRead = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "openai"))
         let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
-        #expect(PinnedHintLine.footer(store, visitor: false) == nil)
+        #expect(PinnedHintLine.footer(store) == nil)
         await store.readChatSession()
-        #expect(PinnedHintLine.footer(store, visitor: false) != nil)
-        #expect(PinnedHintLine.footer(store, visitor: true) == nil)
+        #expect(PinnedHintLine.footer(store) != nil)
+    }
+
+    /// A member gets the card's buttons, all but Log in to the guardian's account.
+    @Test func aMemberAnswersAFailureCardButDoesNotLogIn() {
+        let part = failure(["provider": "openai", "reason": "login", "card": "account", "alternatives": ["anthropic"]])
+        #expect(ProviderFailureAction.of(part) == [.logIn, .switchTo(.anthropic), .retry])
+        #expect(ProviderFailureAction.of(part, member: true) == [.switchTo(.anthropic), .retry])
     }
 
     @Test func backToDefaultHidesTheHint() async {

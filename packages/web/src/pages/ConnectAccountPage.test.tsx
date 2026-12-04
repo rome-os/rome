@@ -147,7 +147,7 @@ describe("ConnectAccountPage", () => {
     renderPage(json({ error: "This sign-in belongs to no person", code: "no_person" }, 403));
     getCode();
     expect(await screen.findByText("Could not get a code")).toBeTruthy();
-    expect(screen.getByText(/Ask the guardian to invite your email/)).toBeTruthy();
+    expect(screen.getByText(/Ask the guardian for an invite link/)).toBeTruthy();
   });
 
   it("gives only the failure for any other refusal", async () => {

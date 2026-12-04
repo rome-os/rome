@@ -1,7 +1,11 @@
 import PhotosUI
 import SwiftUI
 
-/// The capsule composer: a growing text field and a round send button.
+/// The capsule composer: a growing text field and one round control in
+/// Send's place, as in ChatGPT and Claude. It is Send once there is something
+/// to send; otherwise Stop while a turn runs, or the voice conversation where
+/// one is offered; during a conversation, its end, which moves before Mute
+/// while typed words wait to be sent.
 struct Composer: View {
     @Binding var text: String
     let placeholder: String
@@ -27,6 +31,17 @@ struct Composer: View {
     /// voice conversation's turns go to the chat itself, where the thread
     /// would not show them, so none is offered then.
     var conversationHere = true
+    /// Comments wait for the send: a message of comments alone is one too.
+    var hasComments = false
+    /// The chat that shows a voice conversation's words as they are heard.
+    var voiceWords: VoiceConversationWords? = nil
+    /// The instance's one voice conversation (`Workspace.voiceConversation`),
+    /// wherever it talks; nil (demo data, previews) offers none. It outlives
+    /// this field: leaving the chat does not end it.
+    var call: VoiceConversationController? = nil
+    /// A new topic chat's blank page, which has no chat yet: a voice
+    /// conversation started here makes it. nil elsewhere.
+    var newChat: NewChatConversation? = nil
     let onSend: () -> Void
     var onStop: () -> Void = {}
 
@@ -38,13 +53,14 @@ struct Composer: View {
     @State private var editorHeight: CGFloat?
     @State private var overflows = false
     @State private var voice = VoiceInputController()
-    @State private var conversation = VoiceConversationController()
     @State private var textHandle = ComposerTextHandle()
     @State private var choosingPhotos = false
     @State private var takingPhoto = false
     @State private var picked: [PhotosPickerItem] = []
     /// The text without what an input method is still composing (pinyin).
     @State private var committedText = ""
+    /// The last tap on Send's place, to drop the second tap of a double tap.
+    @State private var lastSlotTap: SlotTap?
 
     /// The + and Send sit on the text's last line, 36 pt tall.
     private var controlPadding: CGFloat {
@@ -52,17 +68,20 @@ struct Composer: View {
     }
 
     private var hasPhotos: Bool { !(attachments?.images.isEmpty ?? true) }
+    /// Something to send, ready or not: Send shows from the first letter,
+    /// pinyin still being composed included, and waits while photos are made small.
+    private var hasDraft: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments || (attachments?.isPreparing ?? false)
+    }
     private var canSend: Bool {
         guard !(attachments?.isPreparing ?? false) else { return false }
         // Sending waits for the spoken words to land.
         guard !voice.active else { return false }
-        // The voice conversation sends what is said; End shows in Send's place.
-        guard !conversation.active else { return false }
-        return !committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos
+        return !committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments
     }
 
     private var usesRows: Bool {
-        focused || multiline || text.contains("\n") || expanded || hasPhotos || voice.active || conversation.active || dynamicTypeSize.isAccessibilitySize
+        focused || multiline || text.contains("\n") || expanded || hasPhotos || voice.active || callHere || dynamicTypeSize.isAccessibilitySize
     }
 
     private var shapeAnimation: Animation? {
@@ -70,38 +89,67 @@ struct Composer: View {
     }
 
     private var compactWidth: CGFloat {
-        composerWidth - compactGutter * 2 - leadingInset(rows: false) - trailingInset(rows: false)
+        composerWidth - leadingInset(rows: false) - trailingInset(rows: false)
+    }
+    private var showsExpansion: Bool { (overflows || expanded) && !voice.active && !callHere }
+
+    /// Where a voice conversation started here talks: the chat, or a blank
+    /// page's draft until its chat is made.
+    private var conversationKey: String? { voiceKey ?? newChat?.draft }
+
+    /// The voice conversation talks in this field's chat: its capsule, Mute and End show here.
+    private var callHere: Bool {
+        Self.conversationTalksHere(running: call?.active ?? false, in: call?.chatId, chat: conversationKey)
     }
 
-    private var compactGutter: CGFloat { composerWidth >= 340 ? 24 : 0 }
-    private var showsExpansion: Bool { (overflows || expanded) && !voice.active && !conversation.active }
+    /// Whether a voice conversation runs in `chat`, this field's. In another
+    /// chat the field stays a plain one: Send for typed words, no Mute, no
+    /// End (that chat and the line at the top of the page hold those).
+    static func conversationTalksHere(running: Bool, in talking: String?, chat: String?) -> Bool {
+        guard running, let chat else { return false }
+        return talking == chat
+    }
+
+    /// Why this chat's last voice conversation ended on its own, if it did.
+    private var callNotice: VoiceConversationStopReason? {
+        guard let call, !call.active, let conversationKey, call.chatId == conversationKey else { return nil }
+        return call.notice
+    }
 
     /// Whether this field offers a voice conversation: Chat and topic chats,
-    /// on an instance that offers one, outside a thread or a reply.
+    /// a new one's blank page included, on an instance that offers one,
+    /// outside a thread or a reply.
+    /// One at a time: none is offered while one runs in another chat.
     private var offersConversation: Bool {
-        Self.offersConversation(field: voiceField, chat: voiceKey, available: voiceInput?.conversationAvailable ?? false, here: conversationHere)
+        guard let call else { return false }
+        return Self.offersConversation(field: voiceField, chat: conversationKey, available: voiceInput?.conversationAvailable ?? false, here: conversationHere, running: call.active)
     }
 
-    static func offersConversation(field: VoiceInputField, chat: String?, available: Bool, here: Bool) -> Bool {
-        field != .taskChat && chat != nil && available && here
+    static func offersConversation(field: VoiceInputField, chat: String?, available: Bool, here: Bool, running: Bool = false) -> Bool {
+        field != .taskChat && chat != nil && available && here && !running
     }
+
+    /// Voice input shows where the instance offers it, except while a voice
+    /// conversation runs: it would take the conversation's microphone.
+    private var showsVoiceInput: Bool { (voiceInput?.available ?? false) && !(call?.active ?? false) }
 
     private func leadingInset(rows: Bool) -> CGFloat { rows || attachments == nil ? 18 : 51 }
-    /// Send, and 44 pt more for each voice control beside it.
+    /// Send's place, kept while it is empty so the text does not reflow as
+    /// Send shows, and 44 pt more for voice input beside it.
     private func trailingInset(rows: Bool) -> CGFloat {
         guard !rows else { return 18 }
-        return 51 + ((voiceInput?.available ?? false) ? 44 : 0) + (offersConversation ? 44 : 0)
+        return 51 + (showsVoiceInput ? 44 : 0)
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            if conversation.active {
-                VoiceConversationCapsule(state: conversation.state, muted: conversation.muted, level: conversation.level)
+            if callHere, let call {
+                VoiceConversationCapsule(state: call.state, muted: call.muted, level: call.level)
                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
             }
             field
         }
-        .animation(shapeAnimation, value: conversation.active)
+        .animation(shapeAnimation, value: callHere)
     }
 
     /// The field itself: the notices, the photos, the text and its controls.
@@ -111,7 +159,7 @@ struct Composer: View {
                 VoiceInputNotice(stop: notice)
                     .padding(.top, 10)
                     .padding(.horizontal, 18)
-            } else if let stop = conversation.notice {
+            } else if let stop = callNotice {
                 VoiceConversationNotice(reason: stop)
                     .padding(.top, 10)
                     .padding(.horizontal, 18)
@@ -137,7 +185,7 @@ struct Composer: View {
                 onReturn: returnSends,
                 onEdit: {
                     voice.edited(service: voiceInput, chat: voiceKey)
-                    conversation.edited()
+                    call?.edited(in: conversationKey)
                 },
                 expanded: expanded,
                 compactWidth: compactWidth,
@@ -198,11 +246,11 @@ struct Composer: View {
         .onChange(of: text.isEmpty) { _, empty in if empty { expanded = false } }
         // Frosted glass: the transcript behind blurs out so the placeholder
         // reads. In light the glass alone barely parts from the page, so it
-        // keeps an edge.
-        .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true, frost: Frost.composer)
+        // keeps an edge. Not interactive: a tall field opens the + menu over
+        // itself, and interactive glass takes the tap meant for the menu.
+        .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), frost: Frost.composer)
         .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
         .shadow(color: Palette.softShadow, radius: 7, x: 0, y: 4)
-        .padding(.horizontal, usesRows ? 0 : compactGutter)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { composerWidth = $0 }
         .animation(shapeAnimation, value: usesRows)
         .animation(shapeAnimation, value: showsExpansion)
@@ -212,23 +260,30 @@ struct Composer: View {
         .task(id: onScreen) { if onScreen { await voiceInput?.refresh() } }
         // A field mounted hidden, such as the main Chat under another section,
         // arrives when it shows.
-        .onAppear { if onScreen { voice.arrive(service: voiceInput, chat: voiceKey) } }
+        .onAppear {
+            guard onScreen else { return }
+            voice.arrive(service: voiceInput, chat: voiceKey)
+            // Back in the chat a voice conversation talks in, perhaps with a new store.
+            call?.attach(words: voiceWords, in: conversationKey)
+        }
+        // A voice conversation goes on when its field leaves: only its own notice may go.
         .onDisappear {
             voice.leave(service: voiceInput, chat: voiceKey)
-            conversation.leave()
+            call?.left(conversationKey)
         }
         .onChange(of: voice.state) { voice.stateShown() }
-        .onChange(of: conversationHere) { _, here in conversation.fieldMoved(here: here) }
         .onChange(of: onScreen) { _, now in
             if now {
                 voice.arrive(service: voiceInput, chat: voiceKey)
+                call?.attach(words: voiceWords, in: conversationKey)
             } else {
                 voice.leave(service: voiceInput, chat: voiceKey)
-                conversation.leave()
+                call?.left(conversationKey)
                 expanded = false
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: canSend)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hasDraft)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: stopVisible)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: attachments?.images.count)
         .photosPicker(
@@ -271,80 +326,149 @@ struct Composer: View {
     private func sendWhenHeard() {
         voice.stopAndSend {
             guard !(attachments?.isPreparing ?? false),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments
             else { return }
             voice.edited(service: voiceInput, chat: voiceKey)
-            conversation.edited()
+            call?.edited(in: conversationKey)
             onSend()
         }
     }
 
-    /// The voice controls, and Send or the turn's stop. During a voice
-    /// conversation: mute and End alone.
+    /// Voice input, and Send's place: Send, or the turn's stop, or the voice
+    /// conversation. During a voice conversation: Mute, and its end in Send's
+    /// place; typed words to send put Send there and End before Mute.
     @ViewBuilder private var controls: some View {
-        if conversation.active {
+        if callHere, let call {
             Group {
-                VoiceConversationMuteButton(muted: conversation.muted) { conversation.toggleMute() }
-                VoiceConversationEndButton { conversation.end() }
+                // Before Mute, so the first typed letter leaves Mute where it was.
+                if hasDraft {
+                    VoiceConversationEndButton(prominent: false) { tapSlot(.end) { call.end() } }
+                }
+                VoiceConversationMuteButton(muted: call.muted) { call.toggleMute() }
+                slot
             }
             .transition(.scale.combined(with: .opacity))
         } else {
-            if let voiceInput, voiceInput.available {
+            if let voiceInput, showsVoiceInput {
                 VoiceInputButton(state: voice.state) {
                     // A conversation's old notice would hide what listening says.
-                    conversation.edited()
+                    call?.edited(in: conversationKey)
                     voice.toggle(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
                 }
             }
-            if offersConversation, !voice.active, let voiceInput, let voiceKey {
-                VoiceConversationButton {
-                    focused = false
-                    // Listening's old notice would hide what the conversation says.
-                    voice.edited(service: voiceInput, chat: voiceKey)
-                    conversation.start(service: voiceInput, chat: voiceKey)
-                }
-                .transition(.scale.combined(with: .opacity))
-            }
-            sendOrStop
+            slot
         }
     }
 
-    /// Send, or the turn's stop while it runs.
-    private var sendOrStop: some View {
-        Group {
-            // While listening, the field's stop is the voice control's.
-            if stopVisible && !canSend && !voice.active {
-                Button(action: onStop) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Palette.bg)
-                        .frame(width: 12, height: 12)
-                        .frame(width: 36, height: 36)
-                        .background(Palette.fg, in: Circle())
-                        .opacity(stopping ? 0.5 : 1)
+    /// Send's place: see `slotControl`.
+    @ViewBuilder private var slot: some View {
+        switch Self.slotControl(hasDraft: hasDraft, turnRuns: stopVisible, listening: voice.active, offersConversation: offersConversation, inConversation: callHere) {
+        case .send:
+            sendButton
+        case .stop:
+            Button { tapSlot(.stop, onStop) } label: {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(Palette.bg)
+                    .frame(width: 12, height: 12)
+                    .frame(width: 36, height: 36)
+                    .background(Palette.fg, in: Circle())
+                    .opacity(stopping ? 0.5 : 1)
+            }
+            .disabled(stopping)
+            .accessibilityLabel("Stop")
+            .buttonStyle(PressScaleStyle(scale: 0.9))
+            .transition(.scale.combined(with: .opacity))
+        case .voice:
+            if let voiceInput, voiceKey != nil || newChat != nil {
+                VoiceConversationButton {
+                    tapSlot(.voice) {
+                        focused = false
+                        // Listening's old notice would hide what the conversation says.
+                        voice.edited(service: voiceInput, chat: voiceKey)
+                        if let voiceKey {
+                            call?.start(service: voiceInput, chat: voiceKey, words: voiceWords)
+                        } else if let newChat {
+                            call?.start(service: voiceInput, draft: newChat.draft, makeChat: newChat.make)
+                        }
+                    }
                 }
-                .disabled(stopping)
-                .accessibilityLabel("Stop")
-                .transition(.scale.combined(with: .opacity))
-            } else {
-                Button {
-                    voice.edited(service: voiceInput, chat: voiceKey)
-                    conversation.edited()
-                    onSend()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .romeFont(16, .bold)
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Palette.primary, in: Circle())
-                        .opacity(canSend ? 1 : 0.35)
-                }
-                .disabled(!canSend)
-                .accessibilityLabel("Send")
-                .accessibilityIdentifier("send")
                 .transition(.scale.combined(with: .opacity))
             }
+        case .end:
+            if let call {
+                VoiceConversationEndButton { tapSlot(.end) { call.end() } }
+            }
+        case nil:
+            // The place stays, so voice input beside it does not move as Send
+            // comes and goes.
+            Color.clear
+                .frame(width: 36, height: 36)
+                .accessibilityHidden(true)
         }
+    }
+
+    /// What Send's place holds: Send once there is something to send, during
+    /// a voice conversation too; otherwise the conversation's end while one
+    /// talks in this chat, Stop while a turn runs, or the voice conversation
+    /// where one is offered. While listening, the field's stop is the voice
+    /// control's, and an empty field holds nothing here.
+    static func slotControl(hasDraft: Bool, turnRuns: Bool, listening: Bool, offersConversation: Bool, inConversation: Bool = false) -> SlotControl? {
+        if hasDraft { return .send }
+        // A voice conversation stops Rome itself, by talking over it.
+        if inConversation { return .end }
+        if listening { return nil }
+        if turnRuns { return .stop }
+        return offersConversation ? .voice : nil
+    }
+
+    private var sendButton: some View {
+        Button {
+            tapSlot(.send) {
+                voice.edited(service: voiceInput, chat: voiceKey)
+                call?.edited(in: conversationKey)
+                onSend()
+            }
+        } label: {
+            Image(systemName: "arrow.up")
+                .romeFont(16, .bold)
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(Palette.primary, in: Circle())
+                .opacity(canSend ? 1 : 0.35)
+        }
+        .disabled(!canSend)
+        .accessibilityLabel("Send")
+        .accessibilityIdentifier("send")
         .buttonStyle(PressScaleStyle(scale: 0.9))
+        .transition(.scale.combined(with: .opacity))
+    }
+
+    /// Runs a tap on Send's place, unless it is the second tap of a double
+    /// tap: what the first tap did changed the control there, so the second
+    /// would stop the turn a send started, or end the conversation a tap began.
+    private func tapSlot(_ control: SlotControl, _ act: () -> Void) {
+        let now = Date()
+        guard !Self.dropsSlotTap(control, at: now, after: lastSlotTap) else { return }
+        lastSlotTap = SlotTap(control: control, at: now)
+        act()
+    }
+
+    /// What Send's place holds.
+    enum SlotControl { case send, stop, voice, end }
+
+    struct SlotTap {
+        let control: SlotControl
+        let at: Date
+    }
+
+    /// How soon after a tap on Send's place a tap on what replaced it is dropped.
+    static let slotDoubleTap: TimeInterval = 0.6
+
+    /// Whether a tap on `control` at `at` is the second tap of a double tap on
+    /// Send's place: a different control there, this soon after the last tap.
+    static func dropsSlotTap(_ control: SlotControl, at: Date, after last: SlotTap?) -> Bool {
+        guard let last, last.control != control else { return false }
+        return at.timeIntervalSince(last.at) < slotDoubleTap
     }
 
     private func plusMenu(_ attachments: ComposerAttachments) -> some View {
@@ -368,9 +492,17 @@ struct Composer: View {
                 .contentShape(Circle())
         }
         // The camera would cover the voice controls while they listen.
-        .disabled(attachments.isFull || voice.active || conversation.active)
+        .disabled(attachments.isFull || voice.active || callHere)
         .accessibilityLabel("Add photos")
     }
+}
+
+/// A new topic chat's blank page, for a voice conversation started on it:
+/// `draft` keys the page until `make` makes its chat, which answers the chat
+/// and where its words show, or nil when it could not.
+struct NewChatConversation {
+    let draft: String
+    let make: @MainActor () async -> (chat: String, words: VoiceConversationWords?)?
 }
 
 /// The photos waiting in the composer, each with an ×.

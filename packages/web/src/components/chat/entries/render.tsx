@@ -161,11 +161,14 @@ export function renderSingleEntry(
       const blockIx = textBlockIx(block);
       const disclosureStateKey =
         turnId !== undefined && blockIx !== undefined ? `${turnId}:${blockIx}` : undefined;
+      // An answer's text is what Ask Rome quotes of a turn (`data-quote-text`);
+      // narration on the way to it is not.
+      const answer = block.turnPhase === "commentary" ? undefined : "";
       // In the transcript every text block is its own bubble, so consecutive
       // narration reads as separate utterances under one speaker.
       if (transcript) {
         return (
-          <ChatBubble key={key} tone="received">
+          <ChatBubble key={key} tone="received" data-quote-text={answer}>
             <TextBlock
               content={block.content}
               compact={compact}
@@ -187,12 +190,13 @@ export function renderSingleEntry(
           />
         </div>
       ) : (
-        <TextBlock
-          key={key}
-          content={block.content}
-          compact={compact}
-          disclosureStateKey={disclosureStateKey}
-        />
+        <div key={key} data-quote-text className="contents">
+          <TextBlock
+            content={block.content}
+            compact={compact}
+            disclosureStateKey={disclosureStateKey}
+          />
+        </div>
       );
     }
     case "turn_recap":

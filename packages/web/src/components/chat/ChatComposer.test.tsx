@@ -141,6 +141,30 @@ describe("text-only composer", () => {
   });
 });
 
+describe("Send's place", () => {
+  afterEach(() => {
+    cleanup();
+    rs.restoreAllMocks();
+  });
+
+  it("does not stop the turn a send just started on a double tap", async () => {
+    const onStop = rs.fn();
+    const { rerenderWith } = renderComposer({ onStop });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // The send starts a turn, and Stop moves into Send's place.
+    rerenderWith({ onStop, isStreaming: true });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Send" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onStop).not.toHaveBeenCalled();
+
+    // A later tap is the guardian's.
+    rs.spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("placeholder hints", () => {
   it("restores its original placeholder without replacing the input or changing its draft", () => {
     const { rerenderWith } = renderComposer({});
@@ -1039,7 +1063,7 @@ describe("New chat draft", () => {
     expect(loadNewChatDraft()).toEqual(created ? null : draft);
   });
 
-  it("restores storage after an attachment send fails before session creation", async () => {
+  it("restores storage, attachments included, after an attachment send fails before session creation", async () => {
     saveNewChatDraft(draft);
     const composerRef = createRef<ChatComposerHandle>();
     let rejectSend!: (error: Error) => void;
@@ -1059,13 +1083,50 @@ describe("New chat draft", () => {
     expect(input().disabled).toBe(true);
     expect(loadNewChatDraft()).toBeNull();
     await act(async () => rejectSend(new Error("create failed")));
-    await waitFor(() => expect(loadNewChatDraft()).toEqual(draft));
+    await waitFor(() =>
+      expect(loadNewChatDraft()).toEqual({
+        ...draft,
+        uploads: [{ id: expect.any(String), file: expect.any(File) }],
+      }),
+    );
     expect(input().value).toBe(draft.text);
     expect(input().disabled).toBe(false);
     first.unmount();
     renderComposer({ persistNewChatDraft: true });
     expect(input().value).toBe(draft.text);
-    expect(screen.queryByText("notes.txt")).toBeNull();
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+  });
+
+  it.each([
+    [false, "puts the failed message back"],
+    [true, "keeps a newer draft"],
+  ])("after the page is left mid-upload and the send fails, New chat %s", async (newer) => {
+    saveNewChatDraft(draft);
+    const composerRef = createRef<ChatComposerHandle>();
+    let rejectSend!: (error: Error) => void;
+    const first = renderComposer(
+      {
+        persistNewChatDraft: true,
+        onSend: () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectSend = reject;
+          }),
+      },
+      { composerRef },
+    );
+    act(() => composerRef.current?.addFiles([new File(["fixture"], "notes.txt")]));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(loadNewChatDraft()).toBeNull();
+    first.unmount();
+    if (newer) saveNewChatDraft({ ...draft, text: "newer draft" });
+
+    await act(async () => rejectSend(new Error("create failed")));
+
+    expect(loadNewChatDraft()).toEqual(
+      newer
+        ? { ...draft, text: "newer draft" }
+        : { ...draft, uploads: [{ id: expect.any(String), file: expect.any(File) }] },
+    );
   });
 
   it.each([

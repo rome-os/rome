@@ -33,6 +33,10 @@ enum SettingsRoute: Hashable {
     case aiModel
     /// Every share link of the signed-in person.
     case sharedLinks
+    /// What Rome sends to the AI companies, as the consent page said.
+    case aiData
+    /// The members of this Rome.
+    case team
 }
 
 /// The signed-in app: Chat as the home screen, the drawer that pushes it aside,
@@ -99,6 +103,7 @@ struct MainShell: View {
     @State private var pagePreview: URL?
     @State private var appPreview: InstalledApp?
     @State private var connectPreview: String?
+    @State private var folderPickerPreview: [FolderPickerRoute]?
     @State private var loginPreview: AIAccount?
     #endif
 
@@ -199,6 +204,8 @@ struct MainShell: View {
                 connectPreview = id
             case .aiLoginSheet(let account):
                 loginPreview = account
+            case .folderPicker(let routes):
+                folderPickerPreview = routes
             case .composerPhotos, .appIdeas, nil: break
             }
         }
@@ -255,6 +262,7 @@ struct MainShell: View {
                 .environment(\.openUsage, actions.openUsage)
                 .environment(\.connectDevice, model.deviceConnectAction)
                 .environment(\.openTaskChat, actions.openTaskChat)
+                .environment(\.returnToVoiceConversation, actions.returnToVoiceConversation)
                 .environment(\.agentZoom, agentZoom)
                 .environment(\.visibleChat, visibleChat)
                 .instancePageSheet(workspace: workspace, url: $page)
@@ -350,6 +358,16 @@ struct MainShell: View {
                         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous))
                 }
                 .ignoresSafeArea(edges: .bottom)
+            }
+            if let folderPickerPreview {
+                // A large sheet's frame: the page shows a strip above it.
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.4).ignoresSafeArea()
+                    WorkingFolderPicker(backend: workspace.backend, initialRoutes: folderPickerPreview) { _ in }
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous))
+                        .padding(.top, 12)
+                }
+                .id(folderPickerPreview)
             }
         }
         #endif
@@ -478,6 +496,11 @@ struct MainShell: View {
             agentPage = AgentRoute(tasksChatId: conciergeChatID, chatKey: conciergeChatID)
         }
         actions.openTaskChat.run = { path.append(.taskChat(chatId: $0.chatId, title: $0.title)) }
+        // A page's voice conversation line: that chat in front, as from the drawer.
+        actions.returnToVoiceConversation.run = { chat in
+            show(chat == workspace.concierge.sessionId ? .chat : .topic(chat))
+            closeDrawer()
+        }
         actions.openUsage.run = { _ in
             settingsPath = []
             showSettings = true
@@ -677,6 +700,8 @@ struct MainShell: View {
                 onConnections: { settingsPath.append(.connections) },
                 onAIModel: { settingsPath.append(.aiModel) },
                 onSharedLinks: { settingsPath.append(.sharedLinks) },
+                onAIData: { settingsPath.append(.aiData) },
+                onTeam: { settingsPath.append(.team) },
                 onClose: { showSettings = false }
             )
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -709,6 +734,10 @@ struct MainShell: View {
                         AIModelScreen(store: workspace.aiModel, backend: workspace.backend)
                     case .sharedLinks:
                         SharedLinksScreen(store: workspace.sharedLinks)
+                    case .aiData:
+                        AIDataSharingScreen(workspace: workspace)
+                    case .team:
+                        TeamScreen(backend: workspace.backend)
                     }
                 }
                 .background(SwipeBackEnabler())

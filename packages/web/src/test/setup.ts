@@ -1,3 +1,5 @@
+import { afterEach } from "@rstest/core";
+
 // jsdom implements neither ResizeObserver, scrollIntoView nor pointer capture.
 // cmdk's Command constructs the first on mount and calls the second whenever the
 // roving selection moves; Radix Select, Dialog and menus poke pointer capture.
@@ -27,3 +29,10 @@ if (typeof window !== "undefined") {
 if (typeof window !== "undefined") {
   Reflect.deleteProperty(globalThis, "WebSocket");
 }
+
+// Chat drafts live in module memory, so each test starts with none. Imported
+// late: loaded here first, the store's imports would miss a test file's mocks.
+afterEach(async () => {
+  const { resetChatDraftsForTests } = await import("@/lib/chat-draft-storage");
+  await resetChatDraftsForTests();
+});

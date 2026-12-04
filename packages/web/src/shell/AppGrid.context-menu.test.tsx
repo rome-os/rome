@@ -387,4 +387,22 @@ describe("rail search", () => {
     await user.click(search);
     expect(onSearch).toHaveBeenCalledOnce();
   });
+
+  it("shows no tooltip on the collapsed rail's search icon", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/apps"]}>
+          <AppGrid onSearch={() => {}} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const search = screen.getByRole("button", { name: "Search pages, apps, and chats" });
+    expect(search.getAttribute("data-state")).toBeNull();
+    await user.hover(search);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
 });

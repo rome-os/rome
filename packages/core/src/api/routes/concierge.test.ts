@@ -178,6 +178,7 @@ describe("/concierge/chats", () => {
   let testDb: TestDb;
   let webchatRepo: WebChatRepository;
   const started: Array<string | undefined> = [];
+  const folders: unknown[] = [];
 
   const app = () => {
     const concierge = {
@@ -185,8 +186,12 @@ describe("/concierge/chats", () => {
         { id: "concierge", name: "Concierge", main: true },
         { id: "topic-1", name: "Calendar", main: false },
       ],
-      startTopicChat: async (_owner: string, name?: string) => {
+      startTopicChat: async (_owner: string, name?: string, workingFolders?: unknown) => {
+        if (Array.isArray(workingFolders) && workingFolders.length > 1) {
+          throw new TopicChatSettingsError("workingFolders[1]: the device is offline", "invalid");
+        }
         started.push(name);
+        if (workingFolders !== undefined) folders.push(workingFolders);
         return { id: "topic-2", name: name?.trim() ?? "", main: false };
       },
     } as unknown as ConciergeService;
@@ -197,6 +202,7 @@ describe("/concierge/chats", () => {
     testDb = createTestDb();
     webchatRepo = new ChatsWebChatRepository(testDb.db);
     started.length = 0;
+    folders.length = 0;
   });
   afterEach(() => testDb.close());
 
@@ -235,6 +241,27 @@ describe("/concierge/chats", () => {
     // No name: an untitled chat, which its first message names.
     expect((await post({})).status).toBe(201);
     expect(started).toEqual([" Trips ", undefined]);
+  });
+
+  it("starts a topic chat with the working folders its blank page picked, and says why one is refused", async () => {
+    const post = (body: unknown) =>
+      app().request("/concierge/chats", {
+        method: "POST",
+        headers: { ...guardian.headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const picked = [{ kind: "project", path: "rome" }];
+    expect((await post({ workingFolders: picked })).status).toBe(201);
+    expect(folders).toEqual([picked]);
+    const refused = await post({
+      workingFolders: [...picked, { kind: "device", deviceId: "mac-1", path: "/code" }],
+    });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({
+      error: "workingFolders[1]: the device is offline",
+      code: "invalid",
+    });
+    expect(started).toEqual([undefined]);
   });
 });
 
