@@ -342,6 +342,9 @@ export const FOLLOW_UP_GAP = 6;
 /** How many times the Concierge sends one task request back for what is missing. */
 export const SEND_BACK_MAX = 2;
 
+/** How many tasks one Concierge turn starts at most. */
+export const STARTS_PER_TURN_MAX = 4;
+
 /** The moments a task chat records before its result, for the progress view. */
 export const MILESTONE_KINDS = ["plan_set", "phase_done"] as const;
 export type MilestoneKind = (typeof MILESTONE_KINDS)[number];
@@ -1693,6 +1696,24 @@ export class ConciergeService {
 
   /** Each task's latest milestone, by task id, while this process runs. */
   private readonly milestones = new Map<string, Milestone>();
+  /** How many tasks each recent turn started, by chat and turn id, oldest first. */
+  private readonly starts = new Map<string, number>();
+
+  /** How many tasks turn `turnId` of chat `chatId` started so far. */
+  startsInTurn(turn: { chatId: string; turnId: string }): number {
+    return this.starts.get(`${turn.chatId}:${turn.turnId}`) ?? 0;
+  }
+
+  /** Counts a task turn `turnId` of chat `chatId` started, keeping only recent turns. */
+  countStart(turn: { chatId: string; turnId: string }): void {
+    const key = `${turn.chatId}:${turn.turnId}`;
+    const started = (this.starts.get(key) ?? 0) + 1;
+    this.starts.delete(key);
+    this.starts.set(key, started);
+    // A turn's count matters only while it runs.
+    while (this.starts.size > 100) this.starts.delete(this.starts.keys().next().value as string);
+  }
+
   /** How often each task request went back for what was missing, by task id and start message. */
   private readonly sendBacks = new Map<string, number>();
 

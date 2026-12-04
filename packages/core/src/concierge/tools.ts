@@ -45,6 +45,7 @@ import {
   isMainConciergeChat,
   MILESTONE_KINDS,
   SEND_BACK_MAX,
+  STARTS_PER_TURN_MAX,
   type MilestoneKind,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
@@ -1445,7 +1446,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The request for the other agent, which does not see this conversation: the guardian's request in their own words and language first, then only what the agent cannot know (resolved dates, facts from memory or this chat, attached file paths, the folder). A fact from memory only when the request needs it, such as a place, a date or an account, never their preferences about form. Ask for the output the guardian asked for, as they asked it, and add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card.",
+              "The request for the other agent, which does not see this conversation, written as the guardian's own, in their voice and language: their numbers, constraints and must or never phrases word for word, what they point to resolved, several messages merged into one. Add only facts settled in this conversation (a resolved date, a decision or result from this chat, attached file paths). No labels, no instructions on how to work, nothing about the guardian in the third person, no fact from memory: the agent reads memory itself. Ask for the output the guardian asked for, as they asked it, and add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card.",
           },
           skill: {
             type: "string",
@@ -1504,7 +1505,14 @@ export async function buildConciergeTools(
           // Read before any await: a message merged into the turn may change
           // who it acts for.
           const actor = context.getTurnActor?.();
-          currentTurn();
+          const turn = currentTurn();
+          // One request splits into one task per independent part, but a
+          // turn that starts many is merging or over-splitting.
+          if (service.startsInTurn(turn) >= STARTS_PER_TURN_MAX) {
+            throw new Error(
+              `Not started: this turn already started ${STARTS_PER_TURN_MAX} tasks. Keep dependent steps in one task, and send more work into a task you started with chat_send.`,
+            );
+          }
           // Checked before anything starts, so a refusal leaves nothing behind.
           const title = requireChatName(args, "title");
           const brief = requireString(args, "brief");
@@ -1638,6 +1646,7 @@ export async function buildConciergeTools(
             );
           }
           await nameChat();
+          service.countStart(turn);
           if (args.fullText === true) service.askFullText(chatId);
           const link = taskLink(title, chatId);
           if (schedule) {
@@ -1666,7 +1675,7 @@ export async function buildConciergeTools(
           text: {
             type: "string",
             description:
-              "The message for the other agent: the guardian's own words first, then only what it cannot know. A fact from memory only when the follow-up needs it, never their preferences about form.",
+              "The message for the other agent, written as the guardian's own by the rule for a brief: their words, what they point to resolved, and only facts settled in this conversation; no fact from memory.",
           },
           answers: {
             type: "string",

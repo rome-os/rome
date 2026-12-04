@@ -1997,6 +1997,17 @@ describe("Concierge tools", () => {
     );
   });
 
+  it("chat_start refuses a fifth task in one turn, before anything starts", async () => {
+    const s = setup();
+    for (const n of [1, 2, 3, 4]) {
+      expect((await s.tool("chat_start", { title: `Part ${n}`, brief: "x" })).isError).toBeFalsy();
+    }
+    const fifth = await s.tool("chat_start", { title: "Part 5", brief: "x" });
+    expect(fifth.isError).toBe(true);
+    expect(fifth.content[0].text).toContain("this turn already started 4 tasks");
+    expect(await s.taskRepo.get("task-5")).toBeNull();
+  });
+
   it("chat_send sends a result back at most twice per request when no person wrote", async () => {
     const s = setup();
     await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
@@ -3087,13 +3098,14 @@ describe("Concierge tools", () => {
     expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
   });
 
-  it("chat_start asks for a brief that opens with the guardian's request and adds no delivery form", async () => {
+  it("chat_start asks for a brief in the guardian's own voice that adds no delivery form", async () => {
     const s = setup();
     const tools = await buildConciergeTools(s.service, s.context());
     const start = tools.find((candidate) => candidate.name === "chat_start")!;
     const brief = (start.inputSchema as { properties: { brief: { description: string } } })
       .properties.brief.description;
-    expect(brief).toContain("the guardian's request in their own words and language first");
+    expect(brief).toContain("written as the guardian's own, in their voice and language");
+    expect(brief).toContain("no fact from memory: the agent reads memory itself");
     expect(brief).toContain("Ask for the output the guardian asked for, as they asked it");
     expect(brief).toContain(
       "add no delivery form they did not ask for: no file to save, no closing conclusion or summary",

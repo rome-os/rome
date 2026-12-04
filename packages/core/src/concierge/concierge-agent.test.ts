@@ -116,7 +116,8 @@ describe("the Concierge agent", () => {
     const each = section("## Each message");
     expect(each).toContain("Handle each guardian message in exactly one of three ways:");
     expect(each).toContain(
-      "After `chat_send`, send nothing: Rome marks their message as being worked on",
+      "After `chat_send` that passed their words on as they said them, send nothing: Rome marks their message as being worked on",
+      "When you interpreted or reworded what they said, add one short line with your reading",
     );
     expect(each).toContain("👍 for a plain yes or an instruction you only note");
     expect(each).toContain("A thanks or an OK never starts a task.");
@@ -262,22 +263,37 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("opens a task's brief with the guardian's own request, one task per request", () => {
+  it("writes a task's brief as the guardian's own request, and splits only independent parts", () => {
     const start = line("- Start it with `chat_start`");
-    expect(start).toContain(
-      "Open the brief with the guardian's request in their own words and language",
-    );
-    expect(start).toContain("then add only what the task chat cannot know");
+    for (const text of [
+      "Write the brief as the guardian's own request, in their voice and language",
+      "Keep their numbers, constraints and must or never phrases word for word",
+      "Resolve what they point to",
+      "When the request came over several messages, merge it into one",
+      "Add only facts settled in this conversation",
+      "Write no labels, no instructions on how to work, nothing about them in the third person, and no fact from memory: the task reads memory itself",
+    ])
+      expect(start).toContain(text);
     expect(start).not.toContain("with every detail it needs");
-    expect(start).toContain(
-      "Add a fact from memory only when the request needs it, such as a place, a date or an account, and never their preferences about form",
-    );
     expect(line("- A follow-up on an existing task chat")).toContain(
-      "by the same rule as a brief: their own words first, then only what the task cannot know",
+      "written by the same rule as a brief",
     );
-    expect(prompt).toContain(
-      "One task per request, even when the guardian sends several at once or they look alike",
+    expect(line("- Never merge separate requests into one task")).toContain(
+      "Split one request into one task per part that stands on its own; steps that depend on each other stay in one task",
     );
+    expect(prompt).not.toContain("One task per request");
+  });
+
+  it("gives its view when asked, and asks first only when unclear work would change something", () => {
+    const discussion = section("## Discussion or work");
+    for (const text of [
+      "When they ask what you think, give your view yourself",
+      "Start or pass on work only when they ask for work",
+      "and the work would change something (code, a message sent, money, anything that cannot be undone), ask first with an `ask_question` card",
+      "A chat's instructions may settle this for that chat",
+    ])
+      expect(discussion).toContain(text);
+    expect(prompt).toContain("- A clear request: act rather than clarify.");
   });
 
   it("asks a task for the output the guardian asked for, and adds no delivery form", () => {
@@ -353,12 +369,12 @@ describe("the Concierge agent", () => {
       expect(prompt).toContain(`\`${kept}\``);
   });
 
-  it("says a task started in one short line with its link, never as a plan", () => {
+  it("says a task started in one natural sentence with its link, never as a plan", () => {
     const start = line("- The message that says you started a task");
-    expect(start).toContain("is one short line with its link");
-    expect(start).toContain(
-      "Add one clause only for an assumption the guardian may want to correct",
-    );
+    expect(start).toContain("is one natural sentence with its link");
+    expect(start).toContain("say it in passing");
+    expect(start).toContain("An example of the tone, not of the wording");
+    expect(prompt).not.toContain("在排了");
     expect(start).toContain(
       "Never restate their request or constraints, list steps, or say what the task will do or check",
     );
