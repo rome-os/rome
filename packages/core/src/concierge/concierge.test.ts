@@ -7,7 +7,7 @@ import { assertWidgetAlone } from "../webchat/widget-message.js";
 import { withAskingDevice } from "../connections/device/live-route.js";
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { DrizzleTx } from "../db/index.js";
-import { POSTPONED_CHECKS } from "./service.js";
+import { FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
 import type {
   Account,
   AgentTurnFinishedEvent,
@@ -1997,6 +1997,62 @@ describe("Concierge tools", () => {
     );
   });
 
+  it("chat_send sends a result back at most twice per request when no person wrote", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
+    for (const _ of [1, 2]) {
+      expect(
+        (await s.tool("chat_send", { chatId: "task-1", text: "Prices missing" })).isError,
+      ).toBeFalsy();
+    }
+    const third = await s.tool("chat_send", { chatId: "task-1", text: "Prices missing" });
+    expect(third.isError).toBe(true);
+    expect(third.content[0].text).toContain("already went back to the task 2 times");
+    expect(s.send).toHaveBeenCalledTimes(3);
+  });
+
+  it("chat_send records an answer given for the guardian on the task's note", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
+    await s.tool("chat_update", { chatId: "task-1", note: "Booking ref in mail." });
+    const statusOf = s.service.deps.tasks.statusOf.bind(s.service.deps.tasks);
+    s.service.deps.tasks.statusOf = async (rows) =>
+      new Map([...(await statusOf(rows))].map(([id, of]) => [id, { ...of, status: "needs_you" }]));
+    for (const _ of [1, 2, 3]) {
+      expect(
+        (await s.tool("chat_send", { chatId: "task-1", text: "Use metric,\n as always" })).isError,
+      ).toBeFalsy();
+    }
+    const note = (await s.taskRepo.get("task-1"))?.note ?? "";
+    expect(note.split("\n")[0]).toBe("Booking ref in mail.");
+    expect(note).toMatch(
+      /\nDecided for the guardian \(\d{4}-\d{2}-\d{2}\): Use metric, as always$/,
+    );
+  });
+
+  it("marks a waiting task's question due a follow-up until one of the chat's last messages names it", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
+    expect(await s.service.followUpDue(CONCIERGE_CHAT, "guardian")).toBeNull();
+    const statusOf = s.service.deps.tasks.statusOf.bind(s.service.deps.tasks);
+    s.service.deps.tasks.statusOf = async (rows) =>
+      new Map([...(await statusOf(rows))].map(([id, of]) => [id, { ...of, status: "needs_you" }]));
+    const due =
+      "<follow_up_due>\n- [Flights](#rome-task=task-1) waits on their answer\n</follow_up_due>";
+    expect(await s.service.followUpDue(CONCIERGE_CHAT, "guardian")).toBe(due);
+    const chat = s.messages.get(CONCIERGE_CHAT) ?? [];
+    s.messages.set(CONCIERGE_CHAT, chat);
+    chat.push({
+      role: "assistant",
+      content: textContent("Still need your pick: [Flights](#rome-task=task-1)"),
+    });
+    expect(await s.service.followUpDue(CONCIERGE_CHAT, "guardian")).toBeNull();
+    for (let i = 0; i < FOLLOW_UP_GAP; i++) {
+      chat.push({ role: i % 2 ? "assistant" : "user", content: textContent(`Line ${i}`) });
+    }
+    expect(await s.service.followUpDue(CONCIERGE_CHAT, "guardian")).toBe(due);
+  });
+
   it("chat_send fails with the send's own words when the chat refuses it", async () => {
     const s = setup();
     await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
@@ -2079,7 +2135,7 @@ describe("Concierge tools", () => {
       ]),
     });
     const delivered = await row();
-    expect(delivered.resultKind).toBe("revision");
+    expect(delivered.resultKind).toBe("report");
     expect(String(delivered.conclusion)).toMatch(/^Day 2 moved\. y+…$/);
     expect(Array.from(String(delivered.conclusion))).toHaveLength(LIST_CONCLUSION_CHARS);
     // A later answer with nothing to report, or with no conclusion, leaves that result showing.
@@ -2089,7 +2145,7 @@ describe("Concierge tools", () => {
         turnId: "task-turn-2",
         content: JSON.stringify([{ type: "text", content: later, turnPhase: "final" }]),
       });
-      expect((await row()).resultKind).toBe("revision");
+      expect((await row()).resultKind).toBe("report");
     }
     // A running turn's plan, as one line.
     s.chats.isRunning = () => true;
@@ -2105,7 +2161,7 @@ describe("Concierge tools", () => {
       true,
     );
     expect((await row()).milestone).toBe("plan_set: Three steps, tests first.");
-    expect(await s.service.reportMilestone("no-task", "blocked", "x")).toBe(false);
+    expect(await s.service.reportMilestone("no-task", "phase_done", "x")).toBe(false);
   });
 
   it("reads a plan line and what an answer delivered", () => {
@@ -2152,17 +2208,19 @@ describe("Concierge tools", () => {
       ),
     ).not.toContain("progress_report");
     const [report] = await buildConciergeTools(s.service, inChat("task-1"));
-    const ok = await report.handler({ kind: "blocked", text: "Needs the API key." });
-    expect(JSON.parse(ok.content[0].text)).toEqual({ reported: "blocked" });
+    const ok = await report.handler({ kind: "plan_set", text: "Needs the API key." });
+    expect(JSON.parse(ok.content[0].text)).toEqual({ reported: "plan_set" });
     expect(s.service.milestoneOf("task-1")).toMatchObject({
-      kind: "blocked",
+      kind: "plan_set",
       text: "Needs the API key.",
     });
     const long = await report.handler({
-      kind: "decision",
+      kind: "phase_done",
       text: "x".repeat(MILESTONE_MAX_CHARS + 1),
     });
     expect(long.isError).toBe(true);
+    // A question or a failure is no milestone.
+    expect((await report.handler({ kind: "blocked", text: "Needs the key." })).isError).toBe(true);
     const wrong = await report.handler({ kind: "progress", text: "Halfway." });
     expect(wrong.isError).toBe(true);
   });
@@ -3688,8 +3746,9 @@ describe("Concierge tools", () => {
       }
     });
 
-    it("refuses a revision, a discussion or an outcome unless the guardian wrote this turn", async () => {
-      for (const kind of ["revision", "discussion", "outcome"]) {
+    it("refuses a report unless the guardian wrote this turn", async () => {
+      // An older task chat's words for a report read as one.
+      for (const kind of ["report", "revision", "discussion", "outcome"]) {
         const s = await withRows(
           answerRow(concluded(`${KIND_PREFIX} ${kind}\nDay 2 moved.`, TABLE)),
         );
@@ -3698,7 +3757,7 @@ describe("Concierge tools", () => {
         const before = turn.length;
         const refused = await s.tool("answer_forward", { chatId: "task-1" });
         expect(refused.isError).toBe(true);
-        expect(refused.content[0].text).toContain(`a ${kind}, not a deliverable`);
+        expect(refused.content[0].text).toContain("a report, not a deliverable");
         expect(refused.content[0].text).toContain("one say");
         expect(s.messages.get(CONCIERGE_CHAT)?.length).toBe(before);
         // An automation's input is no request for the full text.
@@ -3739,7 +3798,7 @@ describe("Concierge tools", () => {
       // Spent: the task's next revision goes as a say again.
       const again = await s.tool("answer_forward", { chatId: "task-1" });
       expect(again.isError).toBe(true);
-      expect(again.content[0].text).toContain("a revision, not a deliverable");
+      expect(again.content[0].text).toContain("a report, not a deliverable");
     });
 
     it("keeps a chat_start that asks for the full text for the task's first answer", async () => {
@@ -4206,29 +4265,21 @@ describe("Concierge events", () => {
     expect(s.turnOptions[0]?.reasoningEffort).toBe(TASK_EVENTS_EFFORT);
   });
 
-  it("tells the Concierge a milestone as its own change, with its text whole", async () => {
+  it("wakes the Concierge for no milestone: each rides the task's next report, its text whole", async () => {
     const s = setup();
     const { chatId } = await startTask(s);
     s.fakeTimers();
-    await s.service.reportMilestone(chatId, "blocked", "Needs the staging key.");
-    await rs.advanceTimersByTimeAsync(2_100);
-    expect(s.backendTurns).toHaveLength(1);
-    expect(s.backendTurns[0].prompt).toContain('changes="milestone:blocked"');
-    expect(s.backendTurns[0].prompt).toContain("\nmilestone blocked: Needs the staging key.\n");
-  });
-
-  it("wakes the Concierge for no milestone but blocked: the others ride the task's next report", async () => {
-    const s = setup();
-    const { chatId } = await startTask(s);
-    s.fakeTimers();
-    await s.service.reportMilestone(chatId, "plan_set", "3 steps: read, compare, write.");
+    for (const kind of ["plan_set", "phase_done"] as const) {
+      await s.service.reportMilestone(chatId, kind, "3 steps: read, compare, write.");
+    }
     await rs.advanceTimersByTimeAsync(10 * 60_000);
     expect(s.backendTurns).toEqual([]);
     await finishTask(s, chatId);
     await rs.advanceTimersByTimeAsync(2_100);
     expect(s.backendTurns).toHaveLength(1);
+    expect(s.backendTurns[0].prompt).toContain("milestone:phase_done");
     expect(s.backendTurns[0].prompt).toContain(
-      "\nmilestone plan_set: 3 steps: read, compare, write.\n",
+      "\nmilestone phase_done: 3 steps: read, compare, write.\n",
     );
   });
 
@@ -4374,7 +4425,7 @@ describe("Concierge events", () => {
 
   it("gives the kind the conclusion states on its own line, and the conclusion without it", async () => {
     const stated = await eventFor(concluded(`${KIND_PREFIX} revision\nDay 2 moved to Sunday.`));
-    expect(stated).toContain("\nkind: revision\nconclusion: Day 2 moved to Sunday.\n");
+    expect(stated).toContain("\nkind: report\nconclusion: Day 2 moved to Sunday.\n");
     const unstated = await eventFor(concluded("A plan for ¥2,870."));
     expect(unstated).toContain("\nkind: deliverable\nconclusion: A plan for ¥2,870.\n");
   });

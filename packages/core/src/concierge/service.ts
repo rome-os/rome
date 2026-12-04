@@ -64,7 +64,7 @@ import type { TaskEventCoalescer } from "./task-events.js";
 import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
 import type { TaskSchedules } from "./task-schedule.js";
-import { type TaskChatMessages, taskChatPlace } from "./task-chat.js";
+import { latestSaid, type TaskChatMessages, taskChatPlace } from "./task-chat.js";
 import type { TaskChecks } from "./task-checks.js";
 import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
@@ -333,8 +333,17 @@ export type ResolvedTurn = TurnParams & {
   inputLabel?: string;
 };
 
-/** The moments a task chat reports to the Concierge before its result. */
-export const MILESTONE_KINDS = ["plan_set", "decision", "blocked", "phase_done"] as const;
+/**
+ * How many of a chat's latest messages keep an open question in view: one
+ * they name or show needs no follow-up line yet.
+ */
+export const FOLLOW_UP_GAP = 6;
+
+/** How many times the Concierge sends one task request back for what is missing. */
+export const SEND_BACK_MAX = 2;
+
+/** The moments a task chat records before its result, for the progress view. */
+export const MILESTONE_KINDS = ["plan_set", "phase_done"] as const;
 export type MilestoneKind = (typeof MILESTONE_KINDS)[number];
 
 /** A milestone a task chat reported, and when. */
@@ -607,7 +616,49 @@ export class ConciergeService {
       const stored = await this.deps.webchatRepo.getSession(chat.id);
       lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
     }
+    const due = await this.followUpDue(chat.id, ownerKey).catch((error: unknown) => {
+      log.warn("follow-up check failed", {
+        chatId: chat.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    });
+    if (due) lines.push(due);
     return lines.join("\n");
+  }
+
+  /**
+   * The open questions of chat `chatId` that are due a follow-up line, as a
+   * `<follow_up_due>` block, or null for none: each task of the chat that
+   * waits on the guardian's answer, unless one of the chat's last
+   * {@link FOLLOW_UP_GAP} messages already names it or shows its card.
+   */
+  async followUpDue(chatId: string, owner: ConciergeOwner): Promise<string | null> {
+    const { tasks, messages } = this.deps;
+    const rows = await tasks.repo.listForConciergeChat(chatId, owner, new Date());
+    if (rows.length === 0) return null;
+    const status = await tasks.statusOf(rows.map((task) => task.row));
+    const waiting = rows.filter(
+      (task) => task.row.sessionId && status.get(task.row.id)?.status === "needs_you",
+    );
+    if (waiting.length === 0) return null;
+    const recent = await latestSaid(messages, taskChatPlace(chatId), FOLLOW_UP_GAP, () => true);
+    const named = (taskChatId: string) =>
+      recent.some(
+        (message) =>
+          message.body.text.includes(taskChatId) ||
+          (message.card !== undefined && JSON.stringify(message.card).includes(taskChatId)),
+      );
+    const due = waiting.filter((task) => !named(task.row.sessionId as string));
+    if (due.length === 0) return null;
+    return [
+      "<follow_up_due>",
+      ...due.map(
+        (task) =>
+          `- [${task.chat.name.replace(/[[\]]/g, "")}](#rome-task=${task.row.sessionId}) waits on their answer`,
+      ),
+      "</follow_up_due>",
+    ].join("\n");
   }
 
   /**
@@ -1642,12 +1693,27 @@ export class ConciergeService {
 
   /** Each task's latest milestone, by task id, while this process runs. */
   private readonly milestones = new Map<string, Milestone>();
+  /** How often each task request went back for what was missing, by task id and start message. */
+  private readonly sendBacks = new Map<string, number>();
+
+  /**
+   * Counts one send-back of task `taskId`'s request `request` (its start
+   * message), and answers false without counting once it went back
+   * {@link SEND_BACK_MAX} times. Kept in memory: a restart forgets it.
+   */
+  countSendBack(taskId: string, request: string | null): boolean {
+    const key = `${taskId}:${request ?? ""}`;
+    const sent = this.sendBacks.get(key) ?? 0;
+    if (sent >= SEND_BACK_MAX) return false;
+    this.sendBacks.set(key, sent + 1);
+    return true;
+  }
   private readonly fullTextAsked = new Set<string>();
 
   /**
-   * Task chat `chatId` reports a milestone: the Concierge hears it as a task
-   * event, quietly unless the task is blocked, and chat_list shows it as the
-   * task's latest. Answers false when the chat is no task's.
+   * Task chat `chatId` reports a milestone: chat_list shows it as the task's
+   * latest, and it rides the next task event something else arms, never
+   * waking the Concierge itself. Answers false when the chat is no task's.
    */
   async reportMilestone(chatId: string, kind: MilestoneKind, text: string): Promise<boolean> {
     const task = await this.deps.tasks.repo.findBySession(chatId);
@@ -1657,9 +1723,9 @@ export class ConciergeService {
     this.taskEvents?.mark({
       taskId: task.id,
       kind: `milestone:${kind}`,
-      urgent: kind === "blocked",
-      // Only a blocked task wakes the Concierge; the rest ride the next report.
-      rides: kind !== "blocked",
+      urgent: false,
+      // Progress, not news: it waits for a flush a result or a question arms.
+      rides: true,
       detail: `milestone ${kind}: ${text}`,
     });
     return true;

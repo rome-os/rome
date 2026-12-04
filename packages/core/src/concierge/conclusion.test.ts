@@ -21,7 +21,7 @@ const answer = (conclusion: string) =>
 
 describe("resultKindOf", () => {
   it("reads the kind its first line states, and gives the rest", () => {
-    for (const kind of ["deliverable", "revision", "discussion", "outcome"] as const) {
+    for (const kind of ["deliverable", "report"] as const) {
       expect(resultKindOf(`${KIND_PREFIX} ${kind}\nResult: done.`)).toEqual({
         resultKind: kind,
         text: "Result: done.",
@@ -30,9 +30,15 @@ describe("resultKindOf", () => {
     }
   });
 
+  it("reads an older task chat's revision, discussion or outcome as a report", () => {
+    for (const kind of ["revision", "discussion", "outcome"]) {
+      expect(resultKindOf(`${KIND_PREFIX} ${kind}\nResult: done.`).resultKind).toBe("report");
+    }
+  });
+
   it("forgives case, emphasis, a full-width colon and a bare word", () => {
     for (const line of ["kind: Revision", "**Kind:** revision", "Kind：revision", "revision"]) {
-      expect(resultKindOf(`${line}\nDay 2 moved.`).resultKind).toBe("revision");
+      expect(resultKindOf(`${line}\nDay 2 moved.`).resultKind).toBe("report");
     }
   });
 
@@ -44,7 +50,7 @@ describe("resultKindOf", () => {
       "## **Kind:** revision",
     ]) {
       expect(resultKindOf(`${line}\nDay 2 moved.`)).toEqual({
-        resultKind: "revision",
+        resultKind: "report",
         text: "Day 2 moved.",
         stated: true,
       });
@@ -59,7 +65,7 @@ describe("resultKindOf", () => {
       "Kind: revision day 2",
     ]) {
       expect(resultKindOf(`${line}\nDay 2 moved.`)).toEqual({
-        resultKind: "revision",
+        resultKind: "report",
         text: "day 2\nDay 2 moved.",
         stated: true,
       });
@@ -80,12 +86,12 @@ describe("resultKindOf", () => {
   it("makes a conclusion that holds only its kind line that kind, with nothing to tell", () => {
     expect(conclusionOf(answer(`${KIND_PREFIX} outcome`))).toEqual({
       kind: "found",
-      resultKind: "outcome",
+      resultKind: "report",
       text: "",
     });
     expect(conclusionOf(answer(`${KIND_PREFIX} outcome\nPR opened.`))).toEqual({
       kind: "found",
-      resultKind: "outcome",
+      resultKind: "report",
       text: "PR opened.",
     });
   });
@@ -265,7 +271,7 @@ describe("the instruction every task chat gets", () => {
       "The conclusion is a report for the Concierge, which reads it and writes to the guardian in its own words",
       "- Result: the facts: what happened and what you concluded",
       "copied exactly from the answer",
-      "only what differs from the last version",
+      "only what changed since the last version",
       "unless your brief says the guardian has not seen it",
       "- To decide: only what blocks the next step and only the guardian can settle",
       "each with the option you recommend and why",
@@ -281,8 +287,9 @@ describe("the instruction every task chat gets", () => {
 
   it("reports milestones only at their moments", () => {
     for (const text of [
-      "tell the Concierge a milestone with `progress_report` only at these moments",
-      "Typically 0 to 3 times a task, never on a timer, and never for the result itself.",
+      "record a milestone with `progress_report`: plan_set once you settle the plan, phase_done when a large part is finished",
+      "it is never how you ask them something or report a problem",
+      "Never on a timer, and never for the result itself.",
     ])
       expect(CONCLUSION_INSTRUCTION).toContain(text);
   });
@@ -291,9 +298,7 @@ describe("the instruction every task chat gets", () => {
     for (const text of [
       `Its first line states what kind of result this answer is: exactly "${KIND_PREFIX} "`,
       "- deliverable: content the guardian reads or uses",
-      "- revision: a change to a deliverable you gave earlier in this chat.",
-      "- discussion: a proposal, an analysis, or something for the guardian to decide.",
-      "- outcome: something done, such as a PR opened or a mail sent.",
+      "- report: everything else: a change to a deliverable you gave earlier in this chat, a proposal or analysis for them to decide on, or something done",
       "When unsure, write deliverable.",
       "The Concierge sends it to the guardian whole when it is a deliverable",
     ])

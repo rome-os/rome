@@ -46,11 +46,13 @@ for (const askingDeviceId of [undefined, "synthetic-device"] as const) {
     const service = {
       ownerOfChat: async () => "guardian",
       promptsHandedOn: () => [],
+      countSendBack: () => true,
       carriedReport: () => undefined,
       deps: {
         webchatRepo: repo,
         messages: {},
         tasks: {
+          statusOf: async () => new Map(),
           repo: {
             findBySession: async () => ({ id: "task" }),
             resume,
@@ -199,11 +201,13 @@ for (const pauseAt of ["lookup", "asking-device"] as const) {
       const service = {
         ownerOfChat: async () => owner,
         promptsHandedOn: () => [],
+        countSendBack: () => true,
         carriedReport: () => undefined,
         deps: {
           webchatRepo: repo,
           messages: {},
           tasks: {
+            statusOf: async () => new Map(),
             repo: {
               findBySession: async () => ({ id: "task" }),
               resume: async () => {},

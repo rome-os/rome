@@ -199,7 +199,7 @@ describe("the Concierge agent", () => {
     for (const text of [
       "from the `conclusion:`; `chat_read` the answer only when the conclusion cannot tell",
       "send it back with `chat_send`, naming what is missing and asking for the whole result again, since the guardian has not seen it",
-      "At most twice per request",
+      "When `chat_send` refuses because it went back too often, tell what there is",
       "A `by=guardian` turn is their own conversation: never send it back",
     ])
       expect(check).toContain(text);
@@ -210,23 +210,23 @@ describe("the Concierge agent", () => {
     expect(nested("- `deliverable` (content they read or use")).toContain(
       "send it whole with `answer_forward` and the task's `chat_id`, plus at most one line of your own",
     );
-    const told = nested("- `revision` or `discussion`: ONE `say` of your own");
+    const told = nested("- `report` (a revision, a discussion, something done)");
     for (const text of [
-      "what changed or what it concluded, and what is theirs to decide with the task's recommendation",
+      "send each `card id=` card with `card_forward` and nothing else; otherwise ONE `say` of your own",
+      "what changed, was concluded or was done, and what is theirs to decide with the task's recommendation",
       "For a revision, only what changed.",
       "end it with the task's link, which opens the whole answer",
     ])
       expect(told).toContain(text);
-    expect(nested("- `outcome` (code changed")).toContain("without a card, ONE `say`");
     expect(results).toContain("replying to the task's `start_message_id` with `replyTo`");
-    const fullText = line("- Whenever the guardian asks for a task's full text");
-    expect(fullText).toContain('("定稿")');
-    expect(fullText).toContain(
-      "send it with `answer_forward`, with `replyTo` set to their message, whatever its kind",
-    );
-    expect(fullText).toContain(
-      "Only when it refuses because the task has no answer with text, `chat_read` the answer",
-    );
+    const fullText = line("- When the guardian asks for a task's full text or the final version");
+    for (const text of [
+      "it goes whole with `answer_forward`, whatever its kind",
+      "now, with `replyTo` set to their message, when the answer is there",
+      "pass `fullText: true`, and its next answer goes whole when it arrives",
+      "Only when `answer_forward` refuses because the task has no answer with text, `chat_read` the answer",
+    ])
+      expect(fullText).toContain(text);
     expect(line("- When the guardian asks about details of a result")).toContain(
       "`chat_read` the task's answer first",
     );
@@ -295,24 +295,24 @@ describe("the Concierge agent", () => {
     for (const text of [
       "only when the guardian stated the preference outright, in memory or in this chat",
       "or one answer is plainly the only reasonable one",
-      '"I decided X for you, because you said Y; say if not."',
+      "Then tell them in one line what you chose and why, so they can undo it.",
       "Anything irreversible, outward-facing (a message, a post, a booking), costing money or a matter of taste is theirs",
       "anything you are unsure of: send its card with `card_forward`",
       "When in doubt, it is theirs.",
     ])
       expect(tiers).toContain(text);
-    const record = line("- Record each answer you gave for them in the task's `note`");
-    expect(record).toContain("a lasting preference in memory too");
-    expect(record).toContain("pass the correction on with `chat_send`");
+    expect(tiers).toContain("Rome records each answer you give for them on the task");
+    expect(tiers).toContain("pass the correction on with `chat_send`");
+    expect(prompt).not.toContain("I decided X for you");
   });
 
-  it("stays silent on a milestone unless it is news to the guardian", () => {
+  it("treats a milestone as progress for the progress view, not news", () => {
     const milestone = line("- A `milestone:` change");
-    for (const text of [
-      "is the task's progress, not its result: send nothing for it",
-      "unless it departs from what the guardian expects, needs something from them, or is a long task's first real result",
-    ])
-      expect(milestone).toContain(text);
+    expect(milestone).toContain("(`plan_set`, `phase_done`)");
+    expect(milestone).toContain(
+      "is the task's progress for the progress view, not news: send nothing for it",
+    );
+    expect(milestone).not.toContain("blocked");
     expect(section("## Task events")).toContain(
       "`milestone:KIND` is a milestone the task reported",
     );
@@ -380,9 +380,10 @@ describe("the Concierge agent", () => {
     expect(waiting).toContain("or a question you asked them yourself, on a card or in words");
     expect(waiting).toContain("A passing question is not one");
     expect(waiting).toContain("a reply to the guardian, a task's result, a digest");
-    expect(waiting).toContain("Bring it up again for as long as it stays open");
-    expect(waiting).toContain("Never bring it up while the question or your last mention of it");
-    expect(waiting).toContain("When they put it off");
+    expect(waiting).toContain("`<follow_up_due>` lists the tasks whose question is due a reminder");
+    expect(waiting).toContain("A task's question this turn already brings needs none");
+    expect(waiting).not.toContain("among the last few messages");
+    expect(waiting).toContain("When they put one off");
     expect(waiting).toContain("lists each open question under Still open");
     const progress = section("## Progress");
     expect(progress).toContain("Open questions come first, always, the ones they put off included");

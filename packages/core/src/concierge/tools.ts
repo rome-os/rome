@@ -44,6 +44,7 @@ import {
   isConciergeChat,
   isMainConciergeChat,
   MILESTONE_KINDS,
+  SEND_BACK_MAX,
   type MilestoneKind,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
@@ -335,6 +336,9 @@ function toolUseOf(content: string): string | undefined {
  * Concierge's. Each handler acts on the session's running turn and fails
  * when none runs.
  */
+/** How much of an answer the Concierge gave for the guardian its task's note keeps. */
+const DECIDED_NOTE_CHARS = 300;
+
 /** The longest milestone report, in characters. */
 export const MILESTONE_MAX_CHARS = 300;
 
@@ -346,7 +350,7 @@ function progressReportTool(service: ConciergeService, context: SessionToolConte
   return {
     name: "progress_report",
     description:
-      "Tell the Concierge that started this task a milestone, before your final answer: plan_set when you have settled the plan of long work, decision when you chose something the guardian may not expect, blocked when you cannot go on without something from them and ask no question card or approval (a card already reaches them), phase_done when a large part is finished. Only at those moments, typically 0 to 3 times a task, never on a timer, and never for the result itself, which your final answer carries. The Concierge stays silent unless it is news to the guardian.",
+      "Record a milestone of long work for the guardian's progress view, before your final answer: plan_set when you have settled the plan, phase_done when a large part is finished. Never on a timer and never for the result itself, which your final answer carries. It reaches the guardian only when they ask for progress: ask a question with a question card, and tell a failure in your answer.",
     inputSchema: {
       type: "object",
       required: ["kind", "text"],
@@ -1247,9 +1251,10 @@ export async function buildConciergeTools(
         "Its conclusion has nothing to report. Nothing was sent, and nothing needs to be.",
       );
     }
-    // Only a deliverable goes whole unasked: a revision, a discussion or an
-    // outcome retold whole buries what changed (rome-os/rome#2947). A
-    // conclusion that is missing or too long states no kind, so it goes.
+    // Only a deliverable goes whole unasked: a report (a revision, a
+    // discussion or an outcome) sent whole buries what changed
+    // (rome-os/rome#2947). A conclusion that is missing or too long states no
+    // kind, so it goes.
     const resultKind = conclusion.kind === "found" ? conclusion.resultKind : "unstated";
     const personWrote = await personWroteThisTurn();
     // The guardian asked for the full text when the task was started or sent
@@ -1274,7 +1279,7 @@ export async function buildConciergeTools(
     ) {
       forwarded(false);
       throw new Error(
-        `Its answer is a ${conclusion.resultKind}, not a deliverable. Nothing was sent: tell it with one say that holds only what changed or was concluded, and what is theirs to decide with the task's recommendation, ending with the task's link. Forward it whole only when the guardian asks for the full text.`,
+        "Its answer is a report, not a deliverable. Nothing was sent: tell it with one say that holds only what changed, was concluded or was done, and what is theirs to decide with the task's recommendation, ending with the task's link. Forward it whole only when the guardian asks for the full text.",
       );
     }
     const body = answerBody(text);
@@ -1692,6 +1697,25 @@ export async function buildConciergeTools(
           const relayed = onConnection
             ? undefined
             : await relayedMessage(optionalString(args, "answers"));
+          // A send no person's message carries is the Concierge's own: an
+          // answer to the task's question decided for the guardian, recorded
+          // on the task, or a send-back of its result, at most SEND_BACK_MAX
+          // times per request.
+          const own = task && !relayed && !(await personWroteThisTurn());
+          if (own) {
+            const status = (await tasks.statusOf([task])).get(task.id)?.status;
+            if (status === "needs_you") {
+              const decided = `Decided for the guardian (${new Date().toISOString().slice(0, 10)}): ${Array.from(text.replace(/\s+/g, " ").trim()).slice(0, DECIDED_NOTE_CHARS).join("")}`;
+              await tasks.repo.write(task.id, {
+                note: [task.note, decided].filter(Boolean).join("\n"),
+              });
+              log.info("concierge.decided", { chatId: currentTurn().chatId, taskChatId: chatId });
+            } else if (!service.countSendBack(task.id, task.sourceMessageId?.toString() ?? null)) {
+              throw new Error(
+                `Not sent: this request already went back to the task ${SEND_BACK_MAX} times. Tell the guardian the result there is, and in one clause what is still missing.`,
+              );
+            }
+          }
           // New work for a task the guardian or you stopped takes it up again.
           if (task) await tasks.repo.resume(task.id);
           // A scheduled task's runs are no work for one message: it links and moves none.
@@ -2153,7 +2177,7 @@ export async function buildConciergeTools(
     {
       name: "answer_forward",
       description:
-        "Send the guardian a task chat's latest final answer as it is, by the task's chatId, only when its kind is deliverable or the guardian asked for the full text in a message this turn; anything else is refused. Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, or to the message replyTo names, then every card that answer showed, each a message of its own replying to the same message. " +
+        "Send the guardian a task chat's latest final answer as it is, by the task's chatId: a deliverable, an answer the guardian asked for whole (fullText), or any answer in a turn where a person wrote; a report otherwise is refused. Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, or to the message replyTo names, then every card that answer showed, each a message of its own replying to the same message. " +
         "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
         "Send nothing that repeats it.",
       inputSchema: {

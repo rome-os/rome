@@ -54,19 +54,23 @@ const lengthOf = (text: string) => Array.from(graphemes.segment(text)).length;
 /**
  * What kind of result an answer is, as its conclusion's first line states it.
  * It decides how the result reaches the guardian: a deliverable goes whole,
- * anything else as the Concierge's own short message with the task's link.
+ * a report as the Concierge's own short message with the task's link. A
+ * report covers a revision, a discussion and an outcome.
  */
-export const RESULT_KINDS = ["deliverable", "revision", "discussion", "outcome"] as const;
+export const RESULT_KINDS = ["deliverable", "report"] as const;
 export type ResultKind = (typeof RESULT_KINDS)[number];
 
-/** How a conclusion's first line names its kind, such as `Kind: revision`. */
+/** How a conclusion's first line names its kind, such as `Kind: report`. */
 export const KIND_PREFIX = "Kind:";
 
+// The words an older task chat may still write for a report.
+const REPORT_WORDS = ["revision", "discussion", "outcome"];
+
 // Markdown emphasis, a list, heading or quote mark, a full-width colon and
-// text after the kind's word ("Kind: revision — day 2") are forgiven, and so
+// text after the kind's word ("Kind: report — day 2") are forgiven, and so
 // is a line that holds only the kind's word. Without "Kind:", the word must
 // stand alone: "Outcome of the vote" opens a deliverable.
-const KINDS = RESULT_KINDS.join("|");
+const KINDS = [...RESULT_KINDS, ...REPORT_WORDS].join("|");
 const KIND_LINE = new RegExp(
   `^[-#>*_\\s]*(?:kind[*_\\s]*[:：][*_\\s]*(${KINDS})(?![a-z])[*_\\s]*(?:[—–:：,;.-][*_\\s]*)?(.*)|(${KINDS})[*_.\\s]*)$`,
   "i",
@@ -86,10 +90,14 @@ export function resultKindOf(conclusion: string): {
 } {
   const [first = "", ...rest] = conclusion.trim().split("\n");
   const match = KIND_LINE.exec(first.trim());
-  const named = (match?.[1] ?? match?.[3])?.toLowerCase() as ResultKind | undefined;
+  const named = (match?.[1] ?? match?.[3])?.toLowerCase();
   if (!named) return { resultKind: "deliverable", text: conclusion.trim(), stated: false };
   const after = match?.[2]?.trim() ?? "";
-  return { resultKind: named, text: [after, ...rest].join("\n").trim(), stated: true };
+  return {
+    resultKind: named === "deliverable" ? "deliverable" : "report",
+    text: [after, ...rest].join("\n").trim(),
+    stated: true,
+  };
 }
 
 export type Conclusion =
@@ -193,7 +201,7 @@ export function answerBody(answer: string): string {
 export const CONCLUSION_INSTRUCTION = [
   "## Your answer and its conclusion",
   "",
-  "The guardian's Concierge started this chat for a task. Your final answer is the full text. The Concierge sends it to the guardian whole when it is a deliverable, and otherwise tells them your result in its own words from the conclusion below, with a link to this chat where they read the answer whole. Write the answer for them to read whole: lead with the result, written in the language of the guardian's request as your brief gives it, and keep its full content. Open it with no account of what you did and close it with no summary or recap: the conclusion section below is that summary.",
+  "The guardian's Concierge started this chat for a task. Your final answer is the full text. The Concierge sends it to the guardian whole when it is a deliverable, and otherwise reports your result in its own words from the conclusion below, with a link to this chat where they read the answer whole. Write the answer for them to read whole: lead with the result, written in the language of the guardian's request as your brief gives it, and keep its full content. Open it with no account of what you did and close it with no summary or recap: the conclusion section below is that summary.",
   "",
   'Write the answer to the guardian directly: call them "you", never by their name or as "the guardian", even when the brief speaks of them by name. Never mention the Concierge, the brief or this task chat in it.',
   "",
@@ -206,13 +214,11 @@ export const CONCLUSION_INSTRUCTION = [
   `The conclusion is a report for the Concierge, which reads it and writes to the guardian in its own words: write it plainly, for the Concierge. It is at most ${CONCLUSION_MAX_CHARS} characters and stands on its own. Its first line states what kind of result this answer is: exactly "${KIND_PREFIX} " and one of these words, unchanged whatever the guardian's language:`,
   "",
   "- deliverable: content the guardian reads or uses, such as an itinerary, a comparison table, a rules document or an email draft. It goes to them whole.",
-  "- revision: a change to a deliverable you gave earlier in this chat.",
-  "- discussion: a proposal, an analysis, or something for the guardian to decide.",
-  "- outcome: something done, such as a PR opened or a mail sent.",
+  "- report: everything else: a change to a deliverable you gave earlier in this chat, a proposal or analysis for them to decide on, or something done, such as a PR opened or a mail sent. The Concierge tells it in its own words.",
   "",
   "When unsure, write deliverable. Then up to three short parts, each opening with its label in the guardian's language:",
   "",
-  "- Result: the facts: what happened and what you concluded, covering every point the request asked for and nothing it did not, with the numbers, names, dates, prices, ids and links copied exactly from the answer. When this answer revises one you gave earlier in this chat, only what differs from the last version, unless your brief says the guardian has not seen it.",
+  "- Result: the facts: what happened and what you concluded, covering every point the request asked for and nothing it did not, with the numbers, names, dates, prices, ids and links copied exactly from the answer. When this answer revises one you gave earlier in this chat, only what changed since the last version, unless your brief says the guardian has not seen it.",
   "- To decide: only what blocks the next step and only the guardian can settle, each with the option you recommend and why. Leave out what can wait, and the whole part when nothing is theirs to decide.",
   "- Not included: one line naming what the answer holds that the conclusion leaves out, such as a table, a schema or the steps. Leave it out when nothing is.",
   "",
@@ -224,7 +230,7 @@ export const CONCLUSION_INSTRUCTION = [
   "",
   "Your answer here is how your result reaches the guardian: the Concierge tells them from its conclusion, sends the answer itself, or forwards your card. Never send a message into the guardian's Concierge chat yourself, with `system:send_message` or any other tool, and never set up a routine that does.",
   "",
-  "Before your final answer, tell the Concierge a milestone with `progress_report` only at these moments: plan_set once you settle the plan of long work, decision when you choose something the guardian may not expect, blocked when you cannot go on without them, phase_done when a large part is finished. Typically 0 to 3 times a task, never on a timer, and never for the result itself. Never blocked when you ask them with a question card or an approval: the card already reaches them.",
+  "In long work, before your final answer, record a milestone with `progress_report`: plan_set once you settle the plan, phase_done when a large part is finished. It shows in the guardian's progress view and reaches them only when they ask, so it is never how you ask them something or report a problem: a question goes on a question card, and a failure in your answer. Never on a timer, and never for the result itself.",
   "",
   `Only when the guardian asks for recurring work for themselves ("every day at 10:00", "each Monday"): set up no routine or schedule yourself, since the Concierge makes it a scheduled task of this chat. Do the work now if they asked for it now, and put one line before the conclusion, starting with "${RECURRING_PREFIX}" and saying when, such as "${RECURRING_PREFIX} every day at 10:00". Keep it out of the conclusion, which the guardian reads. When they asked for no recurring work, write no such line at all, not even one that says none was asked. Checks you defer while you work on the task are yours to keep.`,
 ].join("\n");
