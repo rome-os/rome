@@ -44,13 +44,14 @@ import Testing
         #expect(try await release.supports(UpdateGate.shareLinksInstanceVersion))
         #expect(backend.buildInfoReads == 1)
 
-        // The next launch has it before any read, and another instance does not.
-        backend.buildVersion = nil
+        // The next launch shows it before any read, and another instance does not.
         let next = InstanceRelease(backend: backend, host: "me.romeos.cc", defaults: defaults)
         #expect(next.answer == .release("1.1.238"))
-        #expect(try await next.supports(UpdateGate.workingFoldersInstanceVersion))
-        #expect(backend.buildInfoReads == 1)
         #expect(InstanceRelease(backend: backend, host: "team.romeos.cc", defaults: defaults).answer == nil)
+        // A feature waits for one read on this launch, then goes by it.
+        #expect(try await next.supports(UpdateGate.workingFoldersInstanceVersion))
+        #expect(try await next.supports(UpdateGate.workingFoldersInstanceVersion))
+        #expect(backend.buildInfoReads == 2)
 
         InstanceRelease.removeAll(defaults: defaults)
         #expect(InstanceRelease(backend: backend, host: "me.romeos.cc", defaults: defaults).answer == nil)
@@ -68,6 +69,50 @@ import Testing
         #expect(try await release.supports(UpdateGate.workingFoldersInstanceVersion))
         #expect(backend.buildInfoReads == 2)
         #expect(release.answer == .release("1.1.236"))
+    }
+
+    /// The instance was rolled back while the app was closed, or while the
+    /// socket was away: a kept or earlier answer that allowed a feature does
+    /// not allow it now. Read again, it refuses; unreadable, it throws.
+    @Test func aKeptOrEarlierReleaseAllowsNothingUntilReadAgain() async throws {
+        let defaults = defaults()
+        let backend = FakeBackend()
+        backend.buildVersion = "1.1.238"
+        try await InstanceRelease(backend: backend, host: "me.romeos.cc", defaults: defaults).refresh()
+
+        backend.buildVersion = "1.1.235"
+        let kept = InstanceRelease(backend: backend, host: "me.romeos.cc", defaults: defaults)
+        #expect(try await kept.supports(UpdateGate.workingFoldersInstanceVersion) == false)
+
+        backend.buildVersion = nil
+        let unreadable = InstanceRelease(backend: backend, host: "me.romeos.cc", defaults: defaults)
+        await #expect(throws: APIError.self) { try await unreadable.supports(UpdateGate.workingFoldersInstanceVersion) }
+
+        // The same on a reconnect: the answer read before it no longer counts.
+        backend.buildVersion = "1.1.238"
+        let release = InstanceRelease(backend: backend, host: nil)
+        #expect(try await release.supports(UpdateGate.workingFoldersInstanceVersion))
+        release.expire()
+        backend.buildVersion = nil
+        await #expect(throws: APIError.self) { try await release.supports(UpdateGate.workingFoldersInstanceVersion) }
+        #expect(release.answer == .release("1.1.238"), "still shown")
+    }
+
+    /// A read that started before the socket came back answers for the
+    /// connection before: the check reads again on this one.
+    @Test func aReadFromBeforeAReconnectIsReadAgain() async throws {
+        let backend = FakeBackend()
+        backend.buildVersion = "1.1.238"
+        backend.buildInfoDelay = .milliseconds(50)
+        let release = InstanceRelease(backend: backend, host: nil)
+        async let allowed = release.supports(UpdateGate.workingFoldersInstanceVersion)
+        try await Task.sleep(for: .milliseconds(10))
+        // Rolled back while that read was out.
+        backend.buildVersion = "1.1.235"
+        release.expire()
+        #expect(try await allowed == false)
+        #expect(release.answer == .release("1.1.235"))
+        #expect(backend.buildInfoReads == 2)
     }
 
     @Test func aFailedReadKeepsTheLastAnswerAndThrows() async throws {

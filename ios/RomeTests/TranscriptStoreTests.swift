@@ -578,9 +578,11 @@ final class FakeBackend: RomeBackend {
 
     func buildInfo() async throws -> BuildInfo {
         buildInfoReads += 1
+        // Answers what the instance ran when the read went out.
+        let version = buildVersion
         if let buildInfoDelay { try? await Task.sleep(for: buildInfoDelay) }
-        guard let buildVersion else { throw APIError.network }
-        return BuildInfo(version: buildVersion)
+        guard let version else { throw APIError.network }
+        return BuildInfo(version: version)
     }
 }
 

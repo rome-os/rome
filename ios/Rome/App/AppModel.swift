@@ -605,6 +605,8 @@ final class Workspace {
             case .agentName(let name): self.agentName = name
             case .reconnected:
                 Task { await self.readSettings() }
+                // The instance may have restarted on another release.
+                self.release.expire()
                 Task { try? await self.release.refresh() }
             default: break
             }
