@@ -100,6 +100,9 @@ final class APIClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("image/*", forHTTPHeaderField: "Accept")
+        // Public, so no session; a development instance behind Cloudflare
+        // Access still needs its service token, as every other request has.
+        DevAccess.stamp(&request)
         return try await send(request, reportsUnauthorized: false, limit: limit)
     }
 
