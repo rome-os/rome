@@ -210,9 +210,13 @@ final class Workspace {
     /// The release the instance runs, kept on this phone, for the features
     /// that check it.
     let release: InstanceRelease
+    /// Where the picked folders and the release are kept: the app's own
+    /// defaults, or a test's, which no other test's sign-out wipes.
+    private let defaults: UserDefaults
 
-    init(backend: RomeBackend, instanceName: String, host: String, accountLabel: String, drafts: DraftStore? = nil) {
+    init(backend: RomeBackend, instanceName: String, host: String, accountLabel: String, drafts: DraftStore? = nil, defaults: UserDefaults = .standard) {
         self.backend = backend
+        self.defaults = defaults
         self.instanceName = instanceName
         self.host = host
         self.accountLabel = accountLabel
@@ -221,7 +225,7 @@ final class Workspace {
         voiceInput = VoiceInputService(backend: backend, instance: self.drafts.instance)
         voiceConversation = VoiceConversationController()
         aiModel = AIModelStore(backend: backend)
-        release = InstanceRelease(backend: backend, host: host)
+        release = InstanceRelease(backend: backend, host: host, defaults: defaults)
         // Beside the drafts: a test's drafts in a temporary folder bring their transcripts along.
         transcripts = TranscriptCache(root: self.drafts.root.deletingLastPathComponent().appending(path: "Transcripts", directoryHint: .isDirectory), instance: self.drafts.instance, account: backend.account)
         taskChats = TaskChatsStore(backend: backend)
@@ -339,8 +343,8 @@ final class Workspace {
     /// this phone until its first message starts the chat with them, as the
     /// web keeps its new topic draft.
     var newTopicFolders: [WorkingFolder] {
-        get { access(keyPath: \.newTopicFolders); return NewTopicFolders(host: host).load() }
-        set { withMutation(keyPath: \.newTopicFolders) { NewTopicFolders(host: host).save(newValue) } }
+        get { access(keyPath: \.newTopicFolders); return NewTopicFolders(host: host, defaults: defaults).load() }
+        set { withMutation(keyPath: \.newTopicFolders) { NewTopicFolders(host: host, defaults: defaults).save(newValue) } }
     }
 
     /// Starts a topic chat, then sends it its first message, in that order.
