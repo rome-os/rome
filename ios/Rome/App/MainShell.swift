@@ -33,6 +33,8 @@ enum SettingsRoute: Hashable {
     case aiModel
     /// Every share link of the signed-in person.
     case sharedLinks
+    /// What Rome sends to the AI companies, as the consent page said.
+    case aiData
     /// The members of this Rome.
     case team
 }
@@ -698,6 +700,7 @@ struct MainShell: View {
                 onConnections: { settingsPath.append(.connections) },
                 onAIModel: { settingsPath.append(.aiModel) },
                 onSharedLinks: { settingsPath.append(.sharedLinks) },
+                onAIData: { settingsPath.append(.aiData) },
                 onTeam: { settingsPath.append(.team) },
                 onClose: { showSettings = false }
             )
@@ -731,6 +734,8 @@ struct MainShell: View {
                         AIModelScreen(store: workspace.aiModel, backend: workspace.backend)
                     case .sharedLinks:
                         SharedLinksScreen(store: workspace.sharedLinks)
+                    case .aiData:
+                        AIDataSharingScreen(workspace: workspace)
                     case .team:
                         TeamScreen(backend: workspace.backend)
                     }

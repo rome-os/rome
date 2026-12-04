@@ -200,6 +200,9 @@ protocol RomeBackend: AnyObject, Sendable {
     /// at that speed, as a WAV file. `language` is "zh" or "en".
     func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data
     func sendFeedback(_ text: String) async throws
+    /// Feedback with more of the app's context in `client`, such as a
+    /// reported reply's ids.
+    func sendFeedback(_ text: String, context: [String: JSONValue]) async throws
     func upgradeCheck() async throws -> UpgradeCheck
     func startUpgrade(target: String) async throws -> UpgradeStarted
     func buildInfo() async throws -> BuildInfo
@@ -682,10 +685,16 @@ final class LiveBackend: RomeBackend {
     func webSessionCookie() -> HTTPCookie? { client.sessionCookie() }
 
     func sendFeedback(_ text: String) async throws {
+        try await sendFeedback(text, context: [:])
+    }
+
+    func sendFeedback(_ text: String, context: [String: JSONValue]) async throws {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        // The app and version are always the app's own; context cannot replace them.
+        let reporter = context.merging(["app": .string("ios"), "version": .string(version)]) { _, own in own }
         try await client.post("/feedback", json: .object([
             "body": .string(text),
-            "client": .object(["app": .string("ios"), "version": .string(version)]),
+            "client": .object(reporter),
         ]))
     }
 
@@ -783,6 +792,9 @@ enum ToolCallExtractor {
 }
 
 extension RomeBackend {
+    /// Demo data and test doubles send the text alone.
+    func sendFeedback(_ text: String, context: [String: JSONValue]) async throws { try await sendFeedback(text) }
+
     func threadPage(sessionId: String, anchor: String, before: String?, after: String?, limit: Int) async throws -> ThreadPage {
         throw APIError.notFound
     }

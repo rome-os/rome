@@ -787,6 +787,23 @@ final class TranscriptStore {
         share.begin(turn: turn)
     }
 
+    // MARK: Report
+
+    /// The reply the Report sheet is open on.
+    var reporting: ReportTarget?
+
+    /// A reply's Report: the sheet opens on it.
+    func beginReport(messageId: String, text: String) {
+        reporting = ReportTarget(chatId: sessionId, messageId: messageId, text: text)
+    }
+
+    /// Sends the report as feedback, with the reply's ids and words, so it
+    /// reaches the same triage as Settings' Send feedback (App Review
+    /// guideline 1.2).
+    func sendReport(_ target: ReportTarget, note: String) async throws {
+        try await backend.sendFeedback(target.body(note: note), context: target.context)
+    }
+
     // MARK: Replies
 
     /// The message the guardian replies to, quoted in the reply bar above the

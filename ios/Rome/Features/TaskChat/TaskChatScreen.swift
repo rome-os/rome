@@ -249,7 +249,7 @@ private struct TaskChatRow: View, Equatable {
                 UserBubble(text: text, images: images, pending: pending, onRetry: { actions.retry(id) }, onDelete: info.isPending ? { actions.remove(id) } : nil, menu: menu)
             }
         case .agentText(_, let text, _, let forwardedFrom, let position):
-            AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, menu: menu)
+            AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, menu: replyMenu(text))
         case .tools, .approval, .question, .webOnly, .aiTools, .providerFailure, .routineDraft, .connect, .widgetUI:
             InteractionRow(row: row, store: store)
         case .providerOutage:
@@ -277,6 +277,14 @@ private struct TaskChatRow: View, Equatable {
         let actions = store.actions
         let onShare: (() -> Void)? = info.canShare ? { [rowId = row.id] in actions.share(fromRow: rowId) } : nil
         return BubbleMenu(date: info.date, onShare: onShare)
+    }
+
+    /// The Agent's reply also takes Report.
+    private func replyMenu(_ text: String) -> BubbleMenu {
+        var menu = self.menu
+        let actions = store.actions
+        if let id = row.messageId { menu.onReport = { actions.report(messageId: id, text: text) } }
+        return menu
     }
 }
 

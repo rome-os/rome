@@ -128,6 +128,13 @@ struct TranscriptList<Row: View>: View {
         .overlay(alignment: .bottom) {
             if showsBackToBottom { TranscriptBackToBottom(scroll: scroll, hidden: store.threadFocus != nil || thread != nil) }
         }
+        // A reply's Report, from its long-press menu.
+        .sheet(item: Bindable(store).reporting) { target in
+            ReportSheet(target: target) { note in try await store.sendReport(target, note: note) }
+                .presentationDetents([.medium, .large])
+                .presentationBackground(Palette.sheet)
+                .presentationCornerRadius(22)
+        }
     }
 
     private func catchUp() {

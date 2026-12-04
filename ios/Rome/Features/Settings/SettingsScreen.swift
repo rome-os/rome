@@ -118,6 +118,7 @@ struct SettingsScreen: View {
     let onConnections: () -> Void
     var onAIModel: () -> Void = {}
     var onSharedLinks: () -> Void = {}
+    var onAIData: () -> Void = {}
     var onTeam: () -> Void = {}
     let onClose: () -> Void
 
@@ -264,6 +265,15 @@ struct SettingsScreen: View {
                         }
                         .buttonStyle(RowPressStyle())
                     }
+                    // What goes to the AI companies, as the consent page said.
+                    Button(action: onAIData) {
+                        SettingsRow(systemImage: "checkmark.shield", title: "AI and your data") {
+                            Image(systemName: "chevron.right")
+                                .romeFont(13, .semibold)
+                                .foregroundStyle(Palette.sub)
+                        }
+                    }
+                    .buttonStyle(RowPressStyle())
                     // Rome Cloud's own pages: the app's terms are the service's.
                     Button { legalPage = InAppSafari.Page(url: CloudPages.privacy(origin: model.cloud.origin)) } label: {
                         SettingsRow(systemImage: "hand.raised", title: "Privacy policy") { webPageMark }

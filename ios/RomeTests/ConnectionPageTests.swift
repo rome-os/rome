@@ -13,7 +13,7 @@ import Testing
         let catalog = try Data(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Rome/Localizable.xcstrings"))
         let strings = try #require(parseJSON(String(decoding: catalog, as: UTF8.self))["strings"]?.object)
-        let key = try #require(strings.keys.first { $0.hasPrefix("Sent to your Rome and your AI model") })
+        let key = try #require(strings.keys.first { $0.hasPrefix("Sent to your Rome and the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT)") })
         #expect(key.hasSuffix("[Privacy Policy](https://romeos.cc/privacy)"))
         let chinese = try #require(strings[key]?["localizations"]?["zh-Hans"]?["stringUnit"]?["value"]?.string)
         #expect(chinese.hasSuffix("[隐私政策](https://romeos.cc/privacy)"))
@@ -31,9 +31,9 @@ import Testing
             .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Rome/InfoPlist.xcstrings"))
         let entry = try #require(parseJSON(String(decoding: catalog, as: UTF8.self))["strings"]?["NSHealthShareUsageDescription"])
         let english = try #require(entry["localizations"]?["en"]?["stringUnit"]?["value"]?.string)
-        #expect(english.contains("your Rome and your AI model"))
+        #expect(english.contains("your Rome and to the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT)"))
         #expect(!english.lowercased().contains("pause"), "there is no Pause")
         let chinese = try #require(entry["localizations"]?["zh-Hans"]?["stringUnit"]?["value"]?.string)
-        #expect(chinese.contains("AI 模型") && !chinese.contains("暂停"))
+        #expect(chinese.contains("AI 模型") && chinese.contains("Anthropic") && chinese.contains("OpenAI") && !chinese.contains("暂停"))
     }
 }

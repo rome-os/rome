@@ -956,6 +956,8 @@ final class AppModel {
             DeviceCapability(live: NodeFlag(), device: device),
         ]), device: device)
         connections = DeviceConnections(node: node)
+        // The device answers nothing until the account agreed (`AIConsent`).
+        node.setHeld(!AIConsent.shared.given)
         target.model = self
         node.onCredentialRejected = { [weak self] in self?.nodeCredentialRejected() }
         // A live Health answer leaves the app in front: the sync catches up,
@@ -1621,6 +1623,9 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstanceRecord)
         KeptIdentity.removeAll()
         VoiceInputMarks.removeAll()
+        // The AI data consent was this account's: the next one agrees again.
+        AIConsent.shared.forget()
+        node.setHeld(true)
         // The device's switches and its Recent activity.
         node.forgetAccount()
         connections.forgetAccount()
@@ -1716,6 +1721,9 @@ final class AppModel {
         }
         #endif
         guard cloud.hasCredential else { return nil }
+        // Nothing personal leaves the phone before the guardian agrees to
+        // send it to the AI companies; the sync waits and runs after Agree.
+        guard AIConsent.shared.given else { return nil }
         guard let instance = currentInstanceID == nil ? Self.rememberedInstance() : currentInstance, instance.id == instanceId, !instance.isVisitor,
               let origin = URL(string: instance.origin), let session = cloud.storedSession(for: instance),
               session.cookie == InstanceSession.guardianCookie
@@ -1941,6 +1949,15 @@ final class AppModel {
                 .map(\.request.identifier)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }
+    }
+
+    /// The guardian agreed to send their data to the AI companies
+    /// (`AIConsentScreen`): the device and the syncs it held start.
+    func aiConsentGiven() {
+        AIConsent.shared.give()
+        node.setHeld(false)
+        health.instanceOpened()
+        calendarSync.instanceOpened()
     }
 
     /// Back in front: what the screens show may be behind, whether or not the

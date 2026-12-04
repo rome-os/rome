@@ -393,6 +393,19 @@ enum SnapshotRunner {
             await capture("11k-settings-team", style: styleName, in: directory, wait: 1.5) {
                 model.debugCommand = .settings([.team])
             }
+            await capture("11x-settings-ai-data", style: styleName, in: directory, wait: 1.5) {
+                model.debugCommand = .settings([.aiData])
+            }
+            // The consent page before Chat, as after a first sign-in.
+            if only.isEmpty || only.contains("11y-ai-consent") {
+                model.debugCommand = .settings(nil)
+                try? await Task.sleep(for: .seconds(0.8))
+                await capture("11y-ai-consent", style: styleName, in: directory, wait: 1.5) {
+                    AIConsent.shared.debugAsk = true
+                }
+                AIConsent.shared.debugAsk = false
+                try? await Task.sleep(for: .seconds(0.8))
+            }
             // The AI Tools row in each state, then its page and the two logins.
             for (name, preview) in [("11c-settings-ai-ready", DemoBackend.AIModelPreview.ready), ("11d-settings-ai-paused", .paused), ("11e-settings-ai-login", .needsLogin), ("11f-settings-ai-not-set-up", .notSetUp), ("11g-settings-ai-credits", .credits)] {
                 await capture(name, style: styleName, in: directory, wait: 1.2) {
