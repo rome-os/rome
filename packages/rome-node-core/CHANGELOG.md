@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.15](https://github.com/rome-os/rome/compare/node-core-v0.1.14...node-core-v0.1.15) (2026-12-04)
+
+
+### Features
+
+* **computer-use:** show the virtual cursor for Accessibility actions ([#2998](https://github.com/rome-os/rome/issues/2998)) ([f15ed02](https://github.com/rome-os/rome/commit/f15ed02568480c0bc38b07ba7f56e450a096d096))
+* **web:** redesign the Team settings page ([#2999](https://github.com/rome-os/rome/issues/2999)) ([3167fa4](https://github.com/rome-os/rome/commit/3167fa41174eb25acda17aa0a583e47a10eb54ad))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.15
+
 ## [0.1.14](https://github.com/rome-os/rome/compare/node-core-v0.1.13...node-core-v0.1.14) (2026-12-03)
 
 
