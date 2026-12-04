@@ -127,7 +127,7 @@ export function ProfileMenu({
         type="button"
         aria-label={t("profile.menuLabel")}
         aria-describedby={statusId}
-        className="flex min-h-[var(--control-min-h)] min-w-0 flex-1 items-center gap-2 rounded-full pr-1 pl-0 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 data-[state=open]:bg-surface-hover"
+        className="flex min-h-[var(--control-min-h)] min-w-0 flex-1 items-center gap-2 rounded-full pr-1 pl-0 text-left outline-1 outline-offset-0 outline-transparent transition-colors hover:bg-surface-hover focus-visible:outline-solid focus-visible:outline-ring/50 data-[state=open]:bg-surface-hover"
       >
         {avatar}
         <span className="flex min-w-0 flex-col">
@@ -155,7 +155,7 @@ export function ProfileMenu({
         onPointerEnter={resetRefocus}
         onPointerLeave={resetRefocus}
         onBlur={resetRefocus}
-        className="rounded-full outline-none transition hover:opacity-80 focus-visible:ring-3 focus-visible:ring-ring/50 flex min-h-[var(--control-min-h)] min-w-[var(--control-min-h)] items-center justify-center"
+        className="rounded-full outline-1 outline-offset-0 outline-transparent transition hover:opacity-80 focus-visible:outline-solid focus-visible:outline-ring/50 flex min-h-[var(--control-min-h)] min-w-[var(--control-min-h)] items-center justify-center"
       >
         {avatar}
       </button>
