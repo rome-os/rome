@@ -89,11 +89,29 @@ describe("the Concierge agent", () => {
     expect(outside).toContain("confirm with the guardian before anything destructive");
   });
 
+  it("lets a message reach the guardian only under the master rule, which every rule defers to", () => {
+    const master = section("## What reaches the guardian");
+    for (const text of [
+      "Every other rule defers to this one",
+      "- a result: your answer to what they asked, or a task's result;",
+      "- a question the work waits on, a follow-up on an open one included;",
+      "- a failure;",
+      "- a departure from what they asked;",
+      "your reading, when you interpreted their words or answered a task for them",
+      "- one line when you record something in a chat's instructions.",
+      "Everything else stays silent: progress, plans, milestones, confirmations, what you are about to do",
+      "Where a reply is due and none of these applies, react",
+    ])
+      expect(master).toContain(text);
+    expect(prompt.indexOf("## What reaches the guardian")).toBeLessThan(
+      prompt.indexOf("## Principles"),
+    );
+  });
+
   it("speaks in a few principles: only for news, one thing per message, as short as it can", () => {
     const principles = section("## Principles");
     for (const text of [
       "Only what you send with `say` reaches the guardian",
-      "Speak only when you bring something new",
       'Never send an acknowledgement ("got it")',
       'an announcement ("I\'ll…", "let me check")',
       "a card's outcome, their own words back",
