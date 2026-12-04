@@ -161,6 +161,9 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     },
     capabilities: {
       talker: {
+        // Discord keeps every message of a chat, so a read finds the ones
+        // that never mentioned the bot, which the Worker does not forward.
+        reads: true,
         build(cred, kit): Talker {
           let { depositKey, botId, botUsername } = materialOf(cred.material);
           let adapter = makeAdapter();
@@ -230,6 +233,18 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             // Shown while a message is being written, by the dashboard's rule
             // for its typing dots (core/connection-typing.ts).
             typing: { show: (chatId) => adapter.showTyping(chatId) },
+            history: {
+              async read(chatId, read) {
+                try {
+                  return await adapter.readHistory(chatId, read);
+                } catch (error) {
+                  if (isDiscordAppCredentialError(error)) {
+                    throw new CredentialRejected({ grant: "bot", cause: error });
+                  }
+                  throw error;
+                }
+              },
+            },
             reactions: {
               add: (chatId, messageId, emoji) => adapter.react(chatId, messageId, emoji),
               remove: (chatId, messageId, emoji) => adapter.unreact(chatId, messageId, emoji),

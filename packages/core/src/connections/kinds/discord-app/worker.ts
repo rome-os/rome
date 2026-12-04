@@ -99,6 +99,10 @@ export interface DiscordAppCloud {
   /** One Discord REST call, as the `discord` CLI asks it, through the Worker's
    *  proxy. Discord's answer, or the proxy's refusal, comes back as it is. */
   api(request: ConnectionApiRequest): Promise<ConnectionApiResult>;
+  /** One GET of Discord's REST API as the bot, through the Worker's proxy, as
+   *  a history read asks it (discord-history.ts). Rejects as
+   *  {@link DiscordAppRefused}, with the HTTP status. */
+  get(route: `/${string}`, query?: URLSearchParams): Promise<unknown>;
 }
 
 /** A server's icon on Discord's CDN, from its icon hash; null for none or for
@@ -302,6 +306,10 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
         personId,
         ...(byAccountId ? { byAccountId } : {}),
       });
+    },
+    async get(route, query) {
+      const search = query?.toString();
+      return worker(`/v1/discord${route}${search ? `?${search}` : ""}`, "GET");
     },
     async api(request) {
       const token = await cloudBearer();
