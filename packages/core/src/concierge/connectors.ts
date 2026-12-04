@@ -15,6 +15,7 @@ import type {
   ConciergeFollowOptionDto,
   ConciergeWatchCapability,
 } from "@rome/api-types/concierge";
+import { serviceIconUrls } from "@rome/api-types/service-icons";
 import type { ConnectionView } from "../api/routes/connections.js";
 
 /** A service a watch provider connects itself, such as a Composio toolkit. */
@@ -109,6 +110,7 @@ export function mergeConnectors(input: {
     service: view.connectionKind,
     label: view.kindLabel,
     icon: `brand:${view.connectionKind}`,
+    ...serviceIconUrls(`brand:${view.connectionKind}`),
     origin: "connection",
     connectionId: view.id,
     state: view.state,
@@ -134,10 +136,12 @@ export function mergeConnectors(input: {
       service.state === "working"
         ? { state: "unlocked" }
         : { state: "needs-auth", missingGrants: [] };
+    const icon = service.glyph ? `glyph:${service.glyph}` : null;
     return {
       service: service.service,
       label: service.label,
-      icon: service.glyph ? `glyph:${service.glyph}` : null,
+      icon,
+      ...serviceIconUrls(icon),
       origin: "composio",
       connectionId: null,
       state: service.state,

@@ -388,6 +388,14 @@ export interface ConciergeConnectorDto {
    * names none; a client then shows a neutral tile.
    */
   icon: string | null;
+  /**
+   * The mark as a PNG this instance serves, with its content hash in the
+   * query; null when it has none for the service (a client shows its
+   * initial). Clients that predate it read `icon`.
+   */
+  iconUrl: string | null;
+  /** The mark in dark mode, only where it differs from `iconUrl`. */
+  iconDarkUrl?: string;
   origin: "connection" | "composio";
   /** The connection's id, or null for a Composio service or a kind never connected. */
   connectionId: string | null;

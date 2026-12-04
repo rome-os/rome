@@ -6532,6 +6532,27 @@ describe("Concierge connect_card", () => {
     expect(cards(s)[0][0].icon).toBeNull();
   });
 
+  it("carries the mark's URLs the list gave it", async () => {
+    const s = setup();
+    const iconUrl = "/service-icons/brand-github.png?v=1";
+    const iconDarkUrl = "/service-icons/brand-github-dark.png?v=2";
+    withServices(s, [
+      {
+        service: "code",
+        label: "Code host",
+        icon: "brand:github",
+        iconUrl,
+        iconDarkUrl,
+        state: null,
+        connect: null,
+      },
+    ]);
+
+    await s.tool("connect_card", { service: "code" });
+
+    expect(cards(s)[0][0]).toMatchObject({ icon: "brand:github", iconUrl, iconDarkUrl });
+  });
+
   it("says so and shows no card when the service already works", async () => {
     const s = setup();
     withServices(s, [{ service: "mail", label: "Mail", state: "working", connect: null }]);

@@ -1,5 +1,7 @@
-// Generated from packages/web/src/components/brand-icons (connection-badges,
-// composio-glyphs and the brand icon files) on main. Regenerate rather than edit.
+// The marks an instance that predates `iconUrl` on its connector entries
+// names by id alone. An instance that gives the URLs serves its marks itself
+// (packages/core/src/connections/service-icons), so this list is not kept up.
+// Remove it once older instances are gone.
 
 enum ConnectorMarks {
     /// Brand marks for `brand:<connection kind>`: the SVG, the badge, and the

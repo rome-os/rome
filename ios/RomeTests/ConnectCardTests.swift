@@ -256,6 +256,40 @@ private let composio = MessagePart.ConnectEntry.composio(
         // A card written before `icon` existed, and an unknown kind: the dashboard's way in.
         let old = MessagePart.parse(#"[{"type":"connect_card","service":"x","label":"X","connect":{"kind":"later"}}]"#)
         guard case .connectCard(let oldPart) = try #require(old.first) else { Issue.record("not a connect card"); return }
-        #expect(oldPart.icon == nil && oldPart.connect == .dashboard)
+        #expect(oldPart.icon == nil && oldPart.iconURLs == nil && oldPart.connect == .dashboard)
+    }
+
+    /// A card carries its mark's files where the instance gives them; a null
+    /// `iconUrl` is a service with no mark, not an older instance.
+    @Test func readsTheMarksFiles() throws {
+        let card = MessagePart.parse(#"[{"type":"connect_card","service":"github","label":"GitHub","icon":"brand:github","iconUrl":"/service-icons/brand-github.png?v=1","iconDarkUrl":"/service-icons/brand-github-dark.png?v=2","connect":{"kind":"dashboard"}}]"#)
+        guard case .connectCard(let part) = try #require(card.first) else { Issue.record("not a connect card"); return }
+        #expect(part.iconURLs == ConnectorIconURLs(light: "/service-icons/brand-github.png?v=1", dark: "/service-icons/brand-github-dark.png?v=2"))
+        let none = MessagePart.parse(#"[{"type":"connect_card","service":"x","label":"X","icon":null,"iconUrl":null,"connect":{"kind":"dashboard"}}]"#)
+        guard case .connectCard(let nonePart) = try #require(none.first) else { Issue.record("not a connect card"); return }
+        #expect(nonePart.iconURLs == ConnectorIconURLs(light: nil))
+
+        let entry = ConnectorState(json: .object([
+            "service": .string("telegram"), "iconUrl": .string("/service-icons/brand-telegram.png?v=3"),
+        ]))
+        #expect(entry?.iconURLs == ConnectorIconURLs(light: "/service-icons/brand-telegram.png?v=3"))
+        #expect(ConnectorState(json: .object(["service": .string("telegram")]))?.iconURLs == nil)
+    }
+
+    /// Dark mode takes the dark file where there is one, else the light one.
+    @Test func marksFileFollowsTheColorScheme() {
+        let both = ConnectorIconURLs(light: "/l.png", dark: "/d.png")
+        #expect(both.url(for: .light) == "/l.png" && both.url(for: .dark) == "/d.png")
+        let one = ConnectorIconURLs(light: "/l.png")
+        #expect(one.url(for: .dark) == "/l.png")
+        #expect(ConnectorIconURLs(light: nil).url(for: .dark) == nil)
+    }
+
+    /// A mark's file is fetched only from the instance's own origin, outside `/api`.
+    @Test func marksFilesStayOnTheInstance() {
+        #expect(APIClient.publicFileURL(origin: origin, path: "/service-icons/brand-github.png?v=1")?.absoluteString == "https://me.romeos.cc/service-icons/brand-github.png?v=1")
+        for bad in ["https://evil.example/x.png", "//evil.example/x.png", "x.png", "/api/auth/logout", "@evil.example/x.png"] {
+            #expect(APIClient.publicFileURL(origin: origin, path: bad) == nil)
+        }
     }
 }

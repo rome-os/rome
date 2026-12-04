@@ -93,6 +93,16 @@ final class APIClient: Sendable {
         return try await send(request, limit: limit)
     }
 
+    /// A public file of the instance outside `/api`, such as a service's
+    /// mark, by its path. Always on this client's own origin.
+    func getPublicFile(path: String, limit: Int = imageLimit) async throws -> Data {
+        guard let url = Self.publicFileURL(origin: origin, path: path) else { throw APIError.notFound }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        return try await send(request, reportsUnauthorized: false, limit: limit)
+    }
+
     /// Images past this are not shown: a reply can point at any file.
     static let imageLimit = 20 * 1024 * 1024
 
@@ -128,6 +138,14 @@ final class APIClient: Sendable {
         var text = originString(origin) + "/api" + apiPath
         if let percentEncodedQuery, !percentEncodedQuery.isEmpty { text += "?" + percentEncodedQuery }
         guard let url = URL(string: text), url.host() == origin.host() else { return nil }
+        return url
+    }
+
+    /// A public file's URL on `origin`, or nil for a path that would leave it.
+    static func publicFileURL(origin: URL, path: String) -> URL? {
+        guard path.hasPrefix("/"), !path.hasPrefix("//"), !path.hasPrefix("/api/"),
+              let url = URL(string: originString(origin) + path), url.host() == origin.host()
+        else { return nil }
         return url
     }
 

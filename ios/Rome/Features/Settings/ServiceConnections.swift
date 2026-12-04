@@ -196,6 +196,7 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
     let service: String
     let name: String
     let icon: String?
+    let iconURLs: ConnectorIconURLs?
     let origin: String?
     let connectionId: String?
     private(set) var state: State
@@ -221,6 +222,7 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
         service = entry.service
         name = entry.name
         icon = entry.icon
+        iconURLs = entry.iconURLs
         origin = entry.origin
         connectionId = entry.connectionId
         state = entry.working ? .working : entry.broken ? .broken : .notConnected
@@ -337,7 +339,7 @@ struct ServiceRow: View {
 
     var body: some View {
         ConnectionListRow(title: Text(verbatim: title ?? entry.name), dot: dot, state: state, last: last) {
-            ConnectorMark(icon: entry.icon, label: entry.name, size: 30)
+            ConnectorMark(icon: entry.icon, urls: entry.iconURLs, label: entry.name, size: 30)
         }
     }
 
@@ -400,7 +402,7 @@ struct ServiceConnectionScreen: View {
 
     private func header(_ entry: ServiceEntry) -> some View {
         VStack(spacing: 10) {
-            ConnectorMark(icon: entry.icon, label: entry.name, size: 72)
+            ConnectorMark(icon: entry.icon, urls: entry.iconURLs, label: entry.name, size: 72)
                 .accessibilityHidden(true)
             Text(verbatim: entry.name)
                 .romeFont(28, .bold)

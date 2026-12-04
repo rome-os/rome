@@ -181,6 +181,10 @@ export interface ConnectCardPart {
   /** The id of the service's mark, as the connector list gave it. A card
    * written before it existed has none. */
   icon?: string | null;
+  /** The mark's URLs, as the connector list gave them. A card written
+   * before they existed has none. */
+  iconUrl?: string | null;
+  iconDarkUrl?: string;
   connect: ConciergeConnectEntry;
 }
 
