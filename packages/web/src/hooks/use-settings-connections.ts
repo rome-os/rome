@@ -13,7 +13,7 @@ interface SettingsConnections {
   composio: ComposioCliStatus | null;
 }
 
-export const SETTINGS_CONNECTIONS_QUERY_KEY = ["settings", "connections"] as const;
+export const SETTINGS_CONNECTIONS_QUERY_KEY = ["settings-connections"] as const;
 
 /**
  * The Connections tab's data: `/api/connections` plus the Composio account
