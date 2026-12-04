@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -43,8 +43,25 @@ function mockConnectionsFetch(
   }) as typeof fetch);
 }
 
-function renderConnectionsSettings() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const EMAIL = {
+  id: null,
+  state: null,
+  connectionKind: "email",
+  label: "Email",
+  grants: { inbox: "unauthorized" },
+  display: {},
+  setups: {},
+  capabilities: {
+    chat: { state: "unsupported" },
+    act: { state: "unsupported" },
+    watch: { state: "unsupported" },
+  },
+  connect: null,
+};
+
+function renderConnectionsSettings(
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/settings/connections"]}>
@@ -71,25 +88,7 @@ describe("Settings connections request states", () => {
     mockConnectionsFetch(() => {
       connectionLoads += 1;
       if (connectionLoads === 1) return failed(503, "Connections service unavailable");
-      return ok({
-        connections: [
-          {
-            id: null,
-            state: null,
-            connectionKind: "email",
-            label: "Email",
-            grants: { inbox: "unauthorized" },
-            display: {},
-            setups: {},
-            capabilities: {
-              chat: { state: "unsupported" },
-              act: { state: "unsupported" },
-              watch: { state: "unsupported" },
-            },
-            connect: null,
-          },
-        ],
-      });
+      return ok({ connections: [EMAIL] });
     });
 
     renderConnectionsSettings();
@@ -110,5 +109,25 @@ describe("Settings connections request states", () => {
 
     expect(await screen.findByText("No connections available")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the last connections at once when the tab opens again, and refreshes them", async () => {
+    let connectionLoads = 0;
+    mockConnectionsFetch(() => {
+      connectionLoads += 1;
+      // The second read never answers, so only the cached list can show.
+      return connectionLoads === 1 ? ok({ connections: [EMAIL] }) : new Promise<Response>(() => {});
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = renderConnectionsSettings(queryClient);
+    await screen.findByRole("button", { name: "Open Email" });
+    first.unmount();
+
+    renderConnectionsSettings(queryClient);
+
+    // Without the cache, the tab went back to its loading skeleton.
+    expect(screen.getByRole("button", { name: "Open Email" })).toBeTruthy();
+    expect(screen.queryByLabelText("Loading connections")).toBeNull();
+    await waitFor(() => expect(connectionLoads).toBe(2));
   });
 });

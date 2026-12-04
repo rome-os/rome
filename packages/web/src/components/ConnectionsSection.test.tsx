@@ -1,11 +1,11 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import i18n from "@/i18n";
-import { ConnectionsSection } from "@/components/ConnectionsSection";
+import { COMPOSIO_WAIT_MS, ConnectionsSection } from "@/components/ConnectionsSection";
 import SettingsDialog from "@/pages/SettingsDialog";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
@@ -516,17 +516,18 @@ describe("ConnectionsSection — Composio account", () => {
     expect(screen.queryByText("Composio")).toBeNull();
   });
 
-  it("offers a Composio sign-in under Add while signed out", () => {
+  it("offers a Composio sign-in under Add while signed out", async () => {
     renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
+    await screen.findByLabelText("Search connections");
     // The sign-in stands in for the signed-out account card, even before any
     // Composio service is listed.
     expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
     expect(within(addList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 
-  it("keeps the signed-out Composio sign-in when a search names Composio", () => {
+  it("keeps the signed-out Composio sign-in when a search names Composio", async () => {
     renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
-    const input = screen.getByLabelText("Search connections");
+    const input = await screen.findByLabelText("Search connections");
     fireEvent.change(input, { target: { value: "composio" } });
     expect(within(addList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
     expect(screen.queryByText(/No service matches/)).toBeNull();
@@ -534,8 +535,9 @@ describe("ConnectionsSection — Composio account", () => {
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   });
 
-  it("lists the Composio account under Connected when signed in", () => {
+  it("lists the Composio account under Connected when signed in", async () => {
     renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: true }));
+    await screen.findByLabelText("Search connections");
     fireEvent.click(within(connectedList()).getByRole("button", { name: "Open Composio" }));
     // Connected card: the ✓ enablement bullet and a Disconnect action, no ceremony.
     expect(
@@ -544,9 +546,9 @@ describe("ConnectionsSection — Composio account", () => {
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 
-  it("the Composio sign-in opens the connect ceremony", () => {
+  it("the Composio sign-in opens the connect ceremony", async () => {
     renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
     expect(within(screen.getByRole("dialog")).getByText("Connect")).toBeTruthy();
   });
 });
@@ -716,10 +718,8 @@ describe("ConnectionsSection — Composio services", () => {
   const signedIn = () => composioStatus({ installed: true, loggedIn: true });
   const signedOut = () => composioStatus({ installed: true, loggedIn: false });
 
-  it.each([
-    { query: "gmail", list: "connected", row: "Open Gmail" },
-    { query: "linear", list: "add", row: "Connect Linear" },
-  ])("shows a late Composio match for $query in its list", async ({ query, list, row }) => {
+  /** Holds the Composio accounts read until `release()`. */
+  function holdAccounts() {
     let release: () => void = () => {};
     const loaded = new Promise<void>((resolve) => {
       release = resolve;
@@ -729,18 +729,95 @@ describe("ConnectionsSection — Composio services", () => {
       if (String(input) === "/api/apps/connector/connectors") await loaded;
       return fetch(input, init);
     });
-    renderSection([oauth("github", "authorized")], signedIn());
+    return () => release();
+  }
+
+  /** The section as the Settings page renders it, with its own query cache. */
+  function sectionTree() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return ({
+      composio,
+      loading = false,
+    }: {
+      composio: ComposioCliStatus | null;
+      loading?: boolean;
+    }) => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ConnectionsSection
+            connections={[oauth("github", "authorized")]}
+            composio={composio}
+            loading={loading}
+            error={null}
+            onRefresh={rs.fn(async () => null)}
+            onFlash={rs.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+
+  it.each([
+    { query: "gmail", list: "connected", row: "Open Gmail" },
+    { query: "linear", list: "add", row: "Connect Linear" },
+  ])("shows a late Composio match for $query in its list", async ({ query, list, row }) => {
+    // The lists are already on screen when a refresh first reports Composio
+    // signed in, so its services arrive under a search typed before them.
+    const release = holdAccounts();
+    const tree = sectionTree();
+    const view = render(tree({ composio: null }));
     fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: query } });
+    view.rerender(tree({ composio: signedIn() }));
     release();
     await screen.findByRole("button", { name: row });
     const region = list === "connected" ? connectedList() : addList();
     expect(within(region).getByRole("button", { name: row })).toBeTruthy();
   });
 
+  it("shows the lists once, with the Composio services, on the first load", async () => {
+    const release = holdAccounts();
+    renderSection([oauth("github", "authorized")], signedIn());
+    // Without the wait, the lists showed first and Gmail moved in later.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByLabelText("Loading connections")).toBeTruthy();
+    expect(screen.queryByLabelText("Search connections")).toBeNull();
+    release();
+    const gmail = await screen.findByRole("button", { name: "Open Gmail" });
+    expect(connectedList().contains(gmail)).toBe(true);
+    expect(screen.queryByLabelText("Loading connections")).toBeNull();
+  });
+
+  it("shows the lists without the Composio services when they are slow", async () => {
+    holdAccounts();
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      renderSection([oauth("github", "authorized")], signedIn());
+      expect(screen.getByLabelText("Loading connections")).toBeTruthy();
+      await act(async () => {
+        rs.advanceTimersByTime(COMPOSIO_WAIT_MS);
+      });
+      expect(screen.getByRole("button", { name: "Open GitHub" })).toBeTruthy();
+      expect(screen.queryByLabelText("Loading connections")).toBeNull();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("reads the Composio catalog while the connections still load", async () => {
+    const tree = sectionTree();
+    render(tree({ composio: null, loading: true }));
+    // Without the change, the catalog waited for the Composio status.
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === "/api/apps/connector/catalog")).toBe(true),
+    );
+  });
+
   it("moves a Composio service between the lists as a refresh connects or drops it", async () => {
     gmailGone = true;
     renderSection([oauth("github", "authorized")], signedIn());
-    fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "gmail" } });
+    fireEvent.change(await screen.findByLabelText("Search connections"), {
+      target: { value: "gmail" },
+    });
     await screen.findByRole("button", { name: "Connect Gmail" });
     expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
     gmailGone = false;
@@ -860,6 +937,7 @@ describe("ConnectionsSection — Composio services", () => {
 
   it("asks for a Composio sign-in first, and lists no connected services while signed out", async () => {
     renderSection([oauth("github", "authorized")], signedOut());
+    await screen.findByLabelText("Search connections");
     const group = addList();
     expect(within(group).getByText("Sign in to Composio to connect these services.")).toBeTruthy();
     const gmail = await within(group).findByRole("button", { name: "Connect Gmail" });

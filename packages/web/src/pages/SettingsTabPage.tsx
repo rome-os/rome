@@ -2,7 +2,7 @@ import { DevicesSection } from "@/components/devices-section";
 import { TeamSection } from "@/components/team-section";
 import { SettingsGroup, SettingsGroupFooter } from "@/components/settings-group";
 import { Measure, Section } from "@rome-os/ui/page";
-import { useState, useEffect, useCallback, useId, useRef, type ReactNode } from "react";
+import { useState, useEffect, useId, useRef, type ReactNode } from "react";
 import { VoiceConversationRows } from "@/components/voice-conversation-rows";
 import { VoiceInputRow } from "@/components/voice-input-row";
 import { ComputerUseRow } from "@/components/computer-use-section";
@@ -100,14 +100,9 @@ import {
   selectAppLanguage,
   type SupportedLanguage,
 } from "@/i18n";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import { Page } from "@rome-os/ui/page";
-import {
-  CONNECTIONS_REFRESH_INTERVAL_MS,
-  fetchConnections,
-  type ApiConnection,
-} from "@/lib/connections-api";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
+import { useSettingsConnections } from "@/hooks/use-settings-connections";
 
 // ── Types ──────────────────────────────────────────────
 
@@ -184,58 +179,8 @@ export default function SettingsPage() {
     !settled && settingsQuery.isError
       ? settingsQuery.error.message || t("page.loadFailedFallback")
       : null;
-  const [connections, setConnections] = useState<ApiConnection[]>([]);
-  const [composio, setComposio] = useState<ComposioCliStatus | null>(null);
-  const [connectionsLoading, setConnectionsLoading] = useState(true);
-  const [connectionsError, setConnectionsError] = useState<string | null>(null);
+  const connections = useSettingsConnections(activeTab === "Connections");
   const [saving, setSaving] = useState(false);
-
-  // ── Data loading ──
-
-  // The Connections tab's single data source (`/api/connections`) plus the
-  // Composio account status for the broker card.
-  const loadConnections = useCallback(
-    async (backgroundRefresh = false) => {
-      if (!backgroundRefresh) {
-        setConnectionsLoading(true);
-        setConnectionsError(null);
-      }
-      try {
-        const [connectionList, composioRes] = await Promise.all([
-          fetchConnections(),
-          fetch("/api/integrations/composio/status", { cache: "no-store" }),
-        ]);
-        setConnections(connectionList);
-        if (composioRes.ok) {
-          const payload = (await composioRes.json()) as {
-            composio?: ComposioCliStatus;
-          };
-          setComposio(payload.composio ?? null);
-        }
-        setConnectionsError(null);
-        return connectionList;
-      } catch (err) {
-        console.error("Failed to load connections data", err);
-        setConnectionsError(
-          err instanceof Error ? err.message : t("connections.loadFailedFallback"),
-        );
-        return null;
-      } finally {
-        if (!backgroundRefresh) setConnectionsLoading(false);
-      }
-    },
-    [t],
-  );
-
-  useEffect(() => {
-    if (activeTab !== "Connections") return;
-    void loadConnections();
-    const interval = window.setInterval(
-      () => void loadConnections(true),
-      CONNECTIONS_REFRESH_INTERVAL_MS,
-    );
-    return () => window.clearInterval(interval);
-  }, [activeTab, loadConnections]);
 
   // ── Helpers ──
 
@@ -308,11 +253,11 @@ export default function SettingsPage() {
           )}
           {activeTab === "Connections" && (
             <ConnectionsSection
-              connections={connections}
-              composio={composio}
-              loading={connectionsLoading}
-              error={connectionsError}
-              onRefresh={loadConnections}
+              connections={connections.connections}
+              composio={connections.composio}
+              loading={connections.loading}
+              error={connections.error}
+              onRefresh={connections.refresh}
               onFlash={(message) => toast.error(message)}
             />
           )}

@@ -33,6 +33,9 @@ import type { ComposioCliStatus } from "@/lib/provider-types";
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
 /** One card in either grid: Connected and Add read as the same anatomy. */
 const CARD = "h-auto w-full bg-surface py-2 text-left hover:bg-accent";
+/** How long the first load waits for the Composio services before showing
+ *  the lists without them. */
+export const COMPOSIO_WAIT_MS = 3_000;
 
 /**
  * The Connections tab: a search box, then two grids of the same cards,
@@ -98,9 +101,24 @@ export function ConnectionsSection({
   const composioInstalled = composio?.installed === true;
   const composioSignedIn = composioInstalled && composio?.loggedIn === true;
   const composioServices = useComposioServices({
-    installed: composioInstalled,
+    // Unknown while the first load runs, so the catalog loads alongside it.
+    installed: loading ? null : composioInstalled,
     signedIn: composioSignedIn,
   });
+  // The first load also waits for the Composio services, so the lists show
+  // once, whole, instead of growing and reordering when they arrive. A slow
+  // Composio waits only so long, and later loads keep the lists on screen.
+  const [composioSettled, setComposioSettled] = useState(false);
+  const [composioSlow, setComposioSlow] = useState(false);
+  useEffect(() => {
+    if (composioSettled) return;
+    const timer = window.setTimeout(() => setComposioSlow(true), COMPOSIO_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [composioSettled]);
+  if (!composioSettled && !loading && (!composioServices.pending || composioSlow)) {
+    setComposioSettled(true);
+  }
+  const showSkeleton = loading || (!composioSettled && composioServices.pending);
   const { connect: connectComposio, busySlug } = useComposioConnect(onFlash);
   const [openService, setOpenService] = useState<string | null>(null);
   const matchesService = (row: ComposioServiceRow, withScope: boolean) =>
@@ -249,12 +267,8 @@ export function ConnectionsSection({
   return (
     <Measure className="space-y-6">
       <Section>
-        {loading ? (
-          <div className="flex flex-col gap-2" role="status" aria-label={t("connections.loading")}>
-            {[0, 1, 2].map((index) => (
-              <Skeleton key={index} className="h-16 w-full" />
-            ))}
-          </div>
+        {showSkeleton ? (
+          <ConnectionsSkeleton label={t("connections.loading")} />
         ) : error ? (
           <Alert variant="destructive">
             <CircleAlert aria-hidden />
@@ -398,5 +412,25 @@ export function ConnectionsSection({
         ) : null}
       </Section>
     </Measure>
+  );
+}
+
+/** The loading lists, shaped like the loaded ones: the search box, then each
+ *  list's heading over its grid of cards. */
+function ConnectionsSkeleton({ label }: { label: string }) {
+  return (
+    <div className="flex flex-col gap-5" role="status" aria-label={label}>
+      <Skeleton className="h-9 w-full" />
+      {[6, 4].map((cards) => (
+        <div key={cards} className="flex flex-col gap-2">
+          <Skeleton className="h-5 w-32" />
+          <div className={TILE_GRID}>
+            {Array.from({ length: cards }, (_, index) => (
+              <Skeleton key={index} className="h-13.5" />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
