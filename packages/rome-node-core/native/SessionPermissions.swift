@@ -93,6 +93,7 @@ final class SessionPermissions: @unchecked Sendable {
     private var missing: [String] = []
     private var revoked = false
     private var staleScreenGrant = false
+    private var verifyFreshRecovery = false
     private var guideOpened = false
     private var revision = 1
     private var deadline: DispatchTime = .distantFuture
@@ -162,15 +163,23 @@ final class SessionPermissions: @unchecked Sendable {
         if let reported, !next.contains(reported) {
             next.insert(reported, at: reported == "accessibility" ? 0 : next.count)
         }
+        var staleLocalPositive = false
         let execution = socketLock.withLock { child }
         if let execution {
             let lostChild = disconnected || execution.hasExited
             // A fresh process can see a revocation before the parent's preflight does.
-            let fresh = lostChild && reported == nil && !next.contains("accessibility") ? checks.freshGrants() : nil
-            if fresh?.accessibility == false { next.insert("accessibility", at: 0) }
-            let screenMissing = reported == "screen_recording" || (lostChild && fresh?.screenRecording == false)
+            let shouldProbe = reported == nil && (openGuide || (lostChild && !next.contains("accessibility")))
+            let fresh = shouldProbe ? checks.freshGrants() : nil
+            if fresh?.accessibility == false && !next.contains("accessibility") {
+                next.insert("accessibility", at: 0)
+                staleLocalPositive = true
+            }
+            let screenMissing = reported == "screen_recording" || ((lostChild || openGuide) && fresh?.screenRecording == false)
             if screenMissing {
-                if !next.contains("screen_recording") { next.append("screen_recording") }
+                if !next.contains("screen_recording") {
+                    next.append("screen_recording")
+                    staleLocalPositive = true
+                }
             } else {
                 next.removeAll { $0 == "screen_recording" }
             }
@@ -179,8 +188,13 @@ final class SessionPermissions: @unchecked Sendable {
                 end("connection_closed")
                 throw Failure("connection_closed")
             }
+        } else if openGuide && next.isEmpty, let fresh = checks.freshGrants() {
+            if !fresh.accessibility { next.append("accessibility") }
+            if !fresh.screenRecording { next.append("screen_recording") }
+            staleLocalPositive = !next.isEmpty
         }
         guard !next.isEmpty else { return }
+        verifyFreshRecovery = staleLocalPositive
         setMissing(next)
         revoked = true
         deadline = .now() + .seconds(300)
@@ -287,9 +301,22 @@ final class SessionPermissions: @unchecked Sendable {
     private func checkGrants() throws -> [String] {
         let local = checks.missing()
         if !local.contains("screen_recording") { staleScreenGrant = false }
+        var confirmed: PermissionGrants?
+        if verifyFreshRecovery {
+            guard let fresh = checks.freshGrants() else { return missing }
+            if !fresh.accessibility || !fresh.screenRecording {
+                if !fresh.screenRecording { staleScreenGrant = false }
+                var next = staleScreenGrant ? local.filter { $0 != "screen_recording" } : local
+                if !fresh.accessibility && !next.contains("accessibility") { next.insert("accessibility", at: 0) }
+                if !fresh.screenRecording && !next.contains("screen_recording") { next.append("screen_recording") }
+                return next
+            }
+            verifyFreshRecovery = false
+            confirmed = fresh
+        }
         if local.contains("accessibility") { return staleScreenGrant ? ["accessibility"] : local }
         guard local.contains("screen_recording") else { return local }
-        guard let fresh = checks.freshGrants(), fresh.screenRecording else {
+        guard let fresh = confirmed ?? checks.freshGrants(), fresh.screenRecording else {
             staleScreenGrant = false
             return local
         }

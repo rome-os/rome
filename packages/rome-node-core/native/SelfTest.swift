@@ -1601,9 +1601,7 @@ final class SelfTest {
                 try afterBatch()
             }, release: { event in
                 releases += 1
-                try WindowInput.releaseDrag(event, identity: releaseIdentity) {
-                    try windows.post([$0], to: target.pid) { event, _ in events.append(event) }
-                }
+                try windows.releaseDrag(event, identity: releaseIdentity) { event, _ in events.append(event) }
             }, approach: { point in
                 order.append("approach \(point)")
                 try wait()
@@ -1726,6 +1724,19 @@ final class SelfTest {
             try expect(cleanup.drain() == ["cleared"], "queued binding cleanup ran after input stopped")
             try windows.withExecution(session.execution(for: "act")) { try run(typing) }
             try expect(events.count == 34, "newly admitted input can post both batches")
+        }
+        try worker.sync {
+            try rejects("screen_recording_permission_required") {
+                try windows.withExecution(session.execution(for: "act")) {
+                    try run(drag, afterBatch: {
+                        guard events.count == 2 else { return }
+                        missing.withLock { $0 = ["screen_recording"] }
+                        try expect(try !session.checkLocalAccess(), "the watchdog detects lost Screen Recording")
+                    })
+                }
+            }
+            try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseUp] && releases == 1 &&
+                       events.last?.location == midpoint, "lost Screen Recording stops drag batches and still releases the mouse")
         }
         try rejects("window_coordinate_out_of_bounds") {
             try run(action("drag", ["x": 10, "y": 20, "toX": 120, "toY": 40]))
@@ -3357,6 +3368,33 @@ final class SelfTest {
                 try expect(recovered["status"] as? String == "authorized" && recovered["revision"] as? Int == 3,
                            "restoring the grant authorizes the same connection")
             }
+        }
+        let allGranted = PermissionGrants(accessibility: true, screenRecording: true)
+        let fresh = OSAllocatedUnfairLock<PermissionGrants?>(initialState: allGranted)
+        let laggingChecks = PermissionChecks(missing: { [] }, freshGrants: { fresh.withLock { $0 } }, openGuide: { _ in true })
+        try withControllerSocket(path, store: store, consent: { _, _ in .allowSession }, permissions: laggingChecks) { fd, _, key in
+            let grant = try result(hello(fd, key, ["includeAccess": true]))
+            try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized",
+                       "the direct session starts authorized")
+            try sendBytes(fd, Wire.frame(["v": 1, "id": "watch", "method": "access_status",
+                                          "params": ["afterRevision": 1]]))
+            _ = try result(rpc(fd, "status"))
+            fresh.withLock { $0 = PermissionGrants(accessibility: false, screenRecording: true) }
+            try sendBytes(fd, Wire.frame(["v": 1, "id": "guide", "method": "open_permission_guide"]))
+            let revoked = try result(reply(fd, "watch"))
+            let guide = try result(reply(fd, "guide"))
+            try expect(revoked["status"] as? String == "needs_system_permission" && revoked["revision"] as? Int == 2 &&
+                       revoked["missing"] as? [String] == ["accessibility"] && revoked["guideOpened"] as? Bool == true &&
+                       guide as NSDictionary == revoked as NSDictionary, "the guide and watcher see the fresh denial")
+            let stillRevoked = try result(rpc(fd, "open_permission_guide"))
+            try expect(stillRevoked as NSDictionary == revoked as NSDictionary, "the fresh denial survives a recovery check")
+            fresh.withLock { $0 = nil }
+            let timedOut = try result(rpc(fd, "open_permission_guide"))
+            try expect(timedOut as NSDictionary == revoked as NSDictionary, "a probe timeout keeps the last missing grants")
+            fresh.withLock { $0 = allGranted }
+            let recovered = try result(rpc(fd, "access_status", ["afterRevision": 2]))
+            try expect(recovered["status"] as? String == "authorized" && recovered["revision"] as? Int == 3,
+                       "fresh grants authorize the same connection")
         }
         grants.lock.withLock { grants.missing = ["accessibility"] }
         let opensBeforeLegacy = grants.lock.withLock { grants.opens }

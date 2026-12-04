@@ -844,6 +844,15 @@ final class Windows: @unchecked Sendable {
         try whileCurrent { for event in events { dispatch(event, pid) } }
     }
 
+    func releaseDrag(_ event: CGEvent, identity: ProcessIdentity,
+                     dispatch: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) throws {
+        try WindowInput.releaseDrag(event, identity: identity) { event in
+            // Losing Screen Recording can stop the drag while PostEvent can still release the button.
+            try requireAccessibility()
+            dispatch(event, identity.pid)
+        }
+    }
+
     func input(_ id: String, _ action: WindowInput) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
@@ -902,7 +911,7 @@ final class Windows: @unchecked Sendable {
             }
         }, release: { event in
             // Drag cleanup runs before the input slot drains, even after admission closes.
-            try WindowInput.releaseDrag(event, identity: match.identity) { try post([$0], to: row.pid) }
+            try releaseDrag(event, identity: match.identity)
         }, approach: { point in
             try bindings.pointer.approachAndWait(point, binding: id, window: row) { try checkLive(value) }
         }, onPointer: { feedback in

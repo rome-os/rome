@@ -401,6 +401,7 @@ export class ComputerUseHost {
         const { actionId, ...args } = input;
         if (!isUuid(actionId)) throw new ComputerUseError("invalid_request");
         const { binding: id, ...action } = requestParams("act", args);
+        if (session) this.check(session);
         if (
           session?.revokedBindings?.has(id) &&
           session.phase?.status === "needs_system_permission"
@@ -960,6 +961,7 @@ export class ComputerUseHost {
     session.handshake = undefined;
     this.record(session, "cancelled");
     session.bindings.clear();
+    session.revokedBindings?.clear();
     clearTimeout(session.timer);
     session.timer = undefined;
   }

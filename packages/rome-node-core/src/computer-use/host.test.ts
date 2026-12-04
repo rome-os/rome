@@ -1295,6 +1295,53 @@ it("replays a successful action only while its binding is live and checks a new 
   expect(helper.act).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  ["cancel", "session_stopped"],
+  ["permission expiry", "binding_not_found"],
+] as const)("checks a revoked binding after %s before reporting missing permissions", async (end, code) => {
+  const helper = fakeHelper();
+  const revoke = pendingAccess();
+  helper.accessStatus.mockReturnValueOnce(revoke.promise);
+  mock.launch.mockResolvedValue(helper);
+  let now = 0;
+  const permissionTtlMs = 300_000;
+  const host = new ComputerUseHost({ now: () => now, permissionTtlMs });
+  cleanups.push(() => host.disconnect());
+  await authorizeHost(host);
+  const bound = await runHost(host, "computer.bind", { window: 1 });
+  if (!bound.ok) throw new Error("Expected a binding");
+  const { binding } = bound.result as { binding: string };
+  revoke.resolve({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await expect
+    .poll(() => runHost(host, "computer.status"))
+    .toMatchObject({
+      result: { status: "needs_system_permission" },
+    });
+
+  // Exercise the action's guard independently of the session check in prepare().
+  const session = host["sessions"].get(peer)!;
+  const act = () => host["operations"]["computer.act"].run(session, input(binding));
+  await expect(act()).rejects.toMatchObject({ code: "accessibility_permission_required" });
+  if (end === "cancel") {
+    await runHost(host, "computer.cancel");
+  } else {
+    now += permissionTtlMs;
+  }
+  await expect(act()).rejects.toMatchObject({ code });
+  if (end === "cancel") {
+    expect(session.revokedBindings?.has(binding)).toBe(false);
+  } else {
+    expect(helper.closed).toBe(true);
+  }
+  expect(await runHost(host, "computer.act", input(binding))).toMatchObject(error(code));
+  expect(helper.act).not.toHaveBeenCalled();
+});
+
 it("keeps authorization when an earlier guide refocus times out", async () => {
   const helper = fakeHelper();
   helper.initialAccess = {
