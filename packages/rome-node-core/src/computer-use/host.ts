@@ -175,6 +175,7 @@ interface Session {
   peer: string;
   launch: AbortController;
   bindings: Map<string, Binding>;
+  revokedBindings?: Set<string>;
   pending: number;
   working: boolean;
   expiresAt: number;
@@ -285,19 +286,24 @@ export class ComputerUseHost {
           }
         }
         if (args.controller || !session.phase) throw new ComputerUseError("busy");
-        if (session.phase.status === "needs_system_permission" && !session.refocusing) {
-          session.refocusing = session
-            .bridge!.openPermissionGuide()
-            .then(
-              (access) => {
-                if (session.phase?.status === "needs_system_permission")
-                  this.updateAccess(session, access);
-              },
-              () => {},
-            )
+        if (
+          session.bridge &&
+          (session.phase.status === "authorized" ||
+            session.phase.status === "needs_system_permission")
+        ) {
+          session.refocusing ??= session.bridge
+            .openPermissionGuide()
+            .then((access) => {
+              this.check(session);
+              this.updateAccess(session, access);
+            })
             .finally(() => {
               session.refocusing = undefined;
             });
+          if (session.phase.status === "authorized" || session.revokedBindings) {
+            await session.refocusing;
+            this.check(session);
+          } else void session.refocusing.catch(() => {});
         }
         return success(this.snapshot(session));
       },
@@ -395,6 +401,15 @@ export class ComputerUseHost {
         const { actionId, ...args } = input;
         if (!isUuid(actionId)) throw new ComputerUseError("invalid_request");
         const { binding: id, ...action } = requestParams("act", args);
+        if (
+          session?.revokedBindings?.has(id) &&
+          session.phase?.status === "needs_system_permission"
+        )
+          throw new ComputerUseError(
+            session.phase.missing.includes("accessibility")
+              ? "accessibility_permission_required"
+              : "screen_recording_permission_required",
+          );
         const { active, binding, bridge } = this.bound(session, id);
         const key = actionId.toLowerCase();
         let pending = binding.actions.get(key);
@@ -820,10 +835,19 @@ export class ComputerUseHost {
     }
     const previous = session.phase!;
     if ("revision" in previous && access.revision <= previous.revision) return;
+    // A newer authorized revision can reach the host before the watch delivers the intervening downgrade.
+    if (previous.status === "authorized") {
+      session.revokedBindings =
+        access.status === "needs_system_permission" ? new Set(session.bindings.keys()) : undefined;
+      session.bindings.clear();
+      this.releaseWindows(session);
+    } else if (access.status === "authorized") {
+      session.revokedBindings = undefined;
+    }
     session.phase = access;
     session.revision++;
     if (session.appPath) this.permissionCache.invalidate(session.appPath);
-    if (access.status !== previous.status)
+    if (access.status === "authorized" || access.status !== previous.status)
       this.deadline(
         session,
         access.status === "authorized" ? this.deps.sessionTtlMs : this.deps.permissionTtlMs,
@@ -868,6 +892,7 @@ export class ComputerUseHost {
       try {
         const result = await this.changeBinding(session, () => bridge.bind(window));
         this.check(session);
+        if (this.windows.get(window) !== session) throw new ComputerUseError("binding_not_found");
         const id = randomUUID();
         session.bindings.set(id, {
           nativeId: result.binding,
@@ -911,12 +936,15 @@ export class ComputerUseHost {
     session.cancelRevision++;
     if (session.stopped) return Promise.resolve(session.stopped);
     if (session.stop) return session.stop;
-    const waiting = session.phase?.status !== "authorized";
+    // A downgraded helper can still be draining input, even when it had no bindings to revoke.
+    const needsConfirmation = session.phase?.status === "authorized" || !!session.revokedBindings;
     const bridge = session.bridge;
     this.seal(session);
     session.stop =
-      bridge && !waiting ? this.stopHelper(session, bridge) : Promise.resolve(stopConfirmed);
-    if (!bridge || waiting) {
+      bridge && needsConfirmation
+        ? this.stopHelper(session, bridge)
+        : Promise.resolve(stopConfirmed);
+    if (!bridge || !needsConfirmation) {
       bridge?.close();
       session.stopped = stopConfirmed;
       session.launch.abort();

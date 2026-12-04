@@ -279,7 +279,8 @@ From the same peer, send
 accepts one signature attempt. A wrong peer, unknown challenge ID, or invalid
 signature returns `auth_failed`. Malformed action arguments return `invalid_request`. Poll `computer.status` with the returned
 `requestId` for the consent outcome. Calling `computer.request_access` with
-`{}` returns the current snapshot, including a pending challenge.
+`{}` returns the current snapshot, including a pending challenge. For an
+authorized session, it rechecks the grants and returns the same `requestId`.
 After a `{controller}` request, `computer.request_access({})` returns `busy` until the helper issues its challenge.
 With no active request, it starts session consent. A second controller request
 returns `busy` while the peer has an active request.
@@ -292,8 +293,8 @@ launch requests return `busy` until a launch falls outside the window.
 
 With `hello.params.includeAccess` set to true, the helper checks Accessibility
 and Screen Recording and returns the permission snapshot in `result.access`.
-A missing grant blocks window operations for up to five minutes. If the user
-approved this connection in the local dialog, the helper opens
+A missing grant blocks window operations for up to five minutes. If a grant
+is missing when the user approves the connection in the local dialog, the helper opens
 `--setup-permissions all` and reports the result in `guideOpened`. A connection
 that reused a Keychain grant reports `guideOpened: false` and cannot open or
 refocus the guide. Clients that omit `includeAccess` receive permission errors
@@ -302,10 +303,12 @@ from individual window operations.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `access_status` | Omit for a snapshot. Pass `{afterRevision}` to wait for a change, including after authorization. | `{status: "authorized", revision}` or `{status: "needs_system_permission", revision, missing, guideOpened}` |
-| `open_permission_guide` | Omit | The same snapshot after an attempt to open or focus the guide if a grant is missing. |
+| `open_permission_guide` | Omit | Rechecks the grants and returns the snapshot. Opens or focuses the guide if a grant is missing and local approval permits it. |
 
 `missing` contains `accessibility`, `screen_recording`, or both. Each helper
-connection accepts one outstanding watch. When the permission deadline
+connection accepts one outstanding watch. Revoking a grant releases all
+bindings and starts a new five-minute deadline on the same connection.
+After the grant returns, bind the window again. When the permission deadline
 expires, the helper sends a terminal `permissions_expired` error with a null
 ID and closes the socket. Locking the Mac, putting it to sleep, or stopping
 the session locally seals input. An opted-in host immediately receives a

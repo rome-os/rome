@@ -1142,7 +1142,7 @@ ends.
 
 | Action | Arguments and result |
 | --- | --- |
-| `computer.request_access` | `{}` starts or reuses this peer's request and returns its current status immediately. |
+| `computer.request_access` | `{}` starts or reuses this peer's request, rechecks system permissions for a live session, and returns the request's current status. |
 | `computer.status` | `{requestId?}` reads a request without opening a prompt. An unknown ID returns `not_found`. Omit the ID to read the active request, or `idle` if none exists. |
 | `computer.windows` | `{application?}` lists windows, optionally filtered by application. |
 | `computer.bind` | `{window}` returns a binding ID and `bindingTTLms`. |

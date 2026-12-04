@@ -374,6 +374,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
            admission: Admission, desktop: DesktopSession?, store: any TrustedKeyStore, consent: ConsentProvider,
            cloudTrust: RomeCloudTrust = .production,
            permissionChecks: PermissionChecks? = nil,
+           accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
            worker: DispatchQueue = DispatchQueue(label: "rome.computer-use.window", qos: .userInitiated)) throws {
     defer { listener.removeSocket() }
     let (fd, peer) = try listener.acceptHost(host, admission: admission, signed: desktop != nil)
@@ -541,37 +542,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         : nil
     defer { trustWatchdog?.cancel() }
 
-    let permissions = hello.includeAccess ? SessionPermissions(checks: permissionChecks ?? (desktop == nil ? .headless : .system),
-        locale: hello.locale, mayOpenGuide: authorization.persistent == nil || authorization.enrolled, live: {
-            try connection.verify()
-            try admission.check()
-            try checkTrust()
-        }, handoff: { try ExecutionHandoff.start(admission: admission, connection: connection) },
-        end: { reason in
-            if reason == "permissions_expired" { try? connection.send(Wire.failure(nil, reason)); connection.flush() }
-            connection.end(reason)
-        }) : nil
-    if let permissions { result["access"] = try permissions.start() }
-    defer { permissions?.close() }
-
     let access = DesktopAccess()
-    // A console scan can block without delaying the transport watchdog.
-    let accessWatchdog = desktop != nil ? DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated)) : nil
-    accessWatchdog?.setEventHandler {
-        guard (try? admission.check()) != nil else { return }
-        do {
-            if let permissions {
-                guard try permissions.executor() == nil else { return }
-                guard PermissionChecks.system.missing().isEmpty else { connection.end(); return }
-            }
-            if admission.needsAccessCheck { try access.check() }
-        } catch let failure as Failure where failure.code == "needs_system_permission" { return }
-        catch { admission.terminate((error as? Failure)?.code ?? "session_stopped") }
-    }
-    accessWatchdog?.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1), leeway: .milliseconds(100))
-    accessWatchdog?.resume()
-    defer { accessWatchdog?.cancel() }
-
     let windows = Windows(worker: worker, access: access, live: {
         try connection.verify()
         try admission.check()
@@ -581,17 +552,49 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         admission.updateBindings(count != 0)
         if let desktop { DispatchQueue.main.async { desktop.updateBinding(count) } }
     })
-    admission.whenStopped { [weak windows, weak permissions, weak connection] in
-        if admission.locallyStopped {
-            if hello.includeAccess { connection?.notifyLocalStop("cancel_requested") }
-            connection?.end()
-        }
-        permissions?.stopExecution()
+    let clearBindings: @Sendable () -> Void = { [weak windows] in
         worker.async { [weak windows] in
             windows?.stopAll()
             admission.updateBindings(false)
             if let desktop { DispatchQueue.main.async { desktop.updateBinding(0) } }
         }
+    }
+    let permissions = hello.includeAccess ? SessionPermissions(checks: permissionChecks ?? (desktop == nil ? .headless : .system),
+        locale: hello.locale, mayOpenGuide: authorization.persistent == nil || authorization.enrolled, live: {
+            try connection.verify()
+            try admission.check()
+            try checkTrust()
+        }, handoff: { try ExecutionHandoff.start(admission: admission, connection: connection) },
+        clearBindings: clearBindings, end: { reason in
+            if reason == "permissions_expired" { try? connection.send(Wire.failure(nil, reason)); connection.flush() }
+            connection.end(reason)
+        }) : nil
+    if let permissions { result["access"] = try permissions.start() }
+    defer { permissions?.close() }
+
+    // A console scan can block without delaying the transport watchdog.
+    let accessWatchdog = desktop != nil || permissions != nil ? DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated)) : nil
+    accessWatchdog?.setEventHandler {
+        guard (try? admission.check()) != nil else { return }
+        do {
+            if let permissions, try !permissions.checkLocalAccess() { return }
+            if desktop != nil, admission.needsAccessCheck { try access.check() }
+        } catch let failure as Failure where permissions != nil && failure.missingPermission != nil {
+            _ = permissions?.windowFailure(failure, from: nil)
+        }
+        catch { admission.terminate((error as? Failure)?.code ?? "session_stopped") }
+    }
+    accessWatchdog?.schedule(deadline: .now() + accessWatchdogInterval, repeating: accessWatchdogInterval, leeway: .milliseconds(100))
+    accessWatchdog?.resume()
+    defer { accessWatchdog?.cancel() }
+
+    admission.whenStopped { [weak permissions, weak connection] in
+        if admission.locallyStopped {
+            if hello.includeAccess { connection?.notifyLocalStop("cancel_requested") }
+            connection?.end()
+        }
+        permissions?.stopExecution()
+        clearBindings()
     }
     defer {
         _ = admission.stop()
@@ -647,7 +650,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                 let state = admission.stop()
                 try connection.send(Wire.reply(request.id, result: state))
             case "windows", "bind", "unbind", "observe", "act":
-                let executor = try permissions?.executor()
+                let execution = try permissions?.execution(for: request.method)
                 guard let desktop else { throw Failure("desktop_disabled") }
                 try connection.verify()
                 try checkTrust()
@@ -657,16 +660,20 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                     let response: Data?
                     var count = previousCount
                     do {
-                        if let executor { (response, count) = try executor.execute(body) }
-                        else {
-                            response = try windows.response(to: request)
+                        if let executor = execution?.child {
+                            try execution?.whileCurrent {}
+                            (response, count) = try executor.execute(body)
+                        } else {
+                            response = try windows.withExecution(execution) { try windows.response(to: request) }
                             count = windows.bindingCount
                         }
                     } catch {
-                        response = try? Wire.failure(request.id, (error as? Failure)?.code ?? "internal_error")
-                        if executor == nil { count = windows.bindingCount }
+                        let failure = error as? Failure ?? Failure("internal_error")
+                        let reason = permissions?.windowFailure(failure, from: execution) ?? failure
+                        response = try? Wire.failure(request.id, reason.code)
+                        if execution?.child == nil { count = windows.bindingCount }
                     }
-                    if executor != nil || count != previousCount {
+                    if execution?.child != nil || count != previousCount {
                         DispatchQueue.main.async { [count] in desktop.updateBinding(count) }
                     }
                     admission.finish(hasBinding: count != 0)

@@ -12,9 +12,14 @@ struct PermissionChecks: Sendable {
     let freshGrants: @Sendable () -> PermissionGrants?
     let openGuide: @Sendable (HelperLocale) -> Bool
 
+    static func accessibilityGranted(trusted: @autoclosure () -> Bool = AXIsProcessTrusted(),
+                                     canPost: @autoclosure () -> Bool = CGPreflightPostEventAccess()) -> Bool {
+        trusted() && canPost()
+    }
+
     static let system = Self(missing: {
         var missing: [String] = []
-        if !AXIsProcessTrusted() { missing.append("accessibility") }
+        if !accessibilityGranted() { missing.append("accessibility") }
         if !CGPreflightScreenCaptureAccess() { missing.append("screen_recording") }
         return missing
     }, freshGrants: { ScreenRecordingProbe.read() }, openGuide: { locale in
@@ -43,12 +48,39 @@ struct PermissionChecks: Sendable {
     static let headless = Self(missing: { [] }, freshGrants: { nil }, openGuide: { _ in false })
 }
 
+extension Failure {
+    var missingPermission: String? {
+        switch code {
+        case "accessibility_permission_required": "accessibility"
+        case "screen_recording_permission_required": "screen_recording"
+        default: nil
+        }
+    }
+}
+
 final class SessionPermissions: @unchecked Sendable {
+    struct Execution: Sendable {
+        let child: ExecutionHandoff?
+        fileprivate let generation: UInt64
+        fileprivate let permissions: SessionPermissions
+
+        // The capture lock may already be held. Only the final OS dispatch belongs under socketLock.
+        // Admission can stop while a drag still needs its release in this permission generation.
+        func whileCurrent<T>(_ dispatch: () throws -> T) throws -> T {
+            try permissions.socketLock.withLock {
+                if let grant = permissions.missing.first { throw Failure(grant + "_permission_required") }
+                guard generation == permissions.executionGeneration else { throw Failure("binding_unavailable") }
+                return try dispatch()
+            }
+        }
+    }
+
     private let checks: PermissionChecks
     private let locale: HelperLocale
     private let mayOpenGuide: Bool
     private let live: @Sendable () throws -> Void
     private let handoff: @Sendable () throws -> ExecutionHandoff
+    private let clearBindings: @Sendable () -> Void
     private let end: @Sendable (String) -> Void
     // The queue orders revisions, the waiting reply, and guide launches. Stop must be
     // able to revoke the execution socket even while a fresh probe blocks this queue.
@@ -56,7 +88,11 @@ final class SessionPermissions: @unchecked Sendable {
     private let socketLock = NSLock()
     private var child: ExecutionHandoff?
     private var closed = false
+    // The queue writes missing under socketLock so a window worker can check its generation without entering the queue.
+    private var executionGeneration: UInt64 = 0
     private var missing: [String] = []
+    private var revoked = false
+    private var staleScreenGrant = false
     private var guideOpened = false
     private var revision = 1
     private var deadline: DispatchTime = .distantFuture
@@ -64,19 +100,21 @@ final class SessionPermissions: @unchecked Sendable {
     private var waiter: (([String: Any]) throws -> Void)?
 
     init(checks: PermissionChecks, locale: HelperLocale, mayOpenGuide: Bool, live: @escaping @Sendable () throws -> Void,
-         handoff: @escaping @Sendable () throws -> ExecutionHandoff, end: @escaping @Sendable (String) -> Void) {
+         handoff: @escaping @Sendable () throws -> ExecutionHandoff, clearBindings: @escaping @Sendable () -> Void = {},
+         end: @escaping @Sendable (String) -> Void) {
         self.checks = checks
         self.locale = locale
         self.mayOpenGuide = mayOpenGuide
         self.live = live
         self.handoff = handoff
+        self.clearBindings = clearBindings
         self.end = end
     }
 
     func start() throws -> [String: Any] {
         try queue.sync {
             try live()
-            missing = checks.missing()
+            setMissing(checks.missing())
             if !missing.isEmpty {
                 deadline = .now() + .seconds(300)
                 guideOpened = mayOpenGuide && checks.openGuide(locale)
@@ -87,23 +125,96 @@ final class SessionPermissions: @unchecked Sendable {
     }
 
     func monitor() {
-        queue.async { [self] in
-            guard !missing.isEmpty else { return }
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.setEventHandler { [weak self] in self?.refresh() }
-            timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(2))
-            self.timer = timer
-            timer.resume()
-        }
+        queue.async { self.startMonitor() }
     }
 
-    func executor() throws -> ExecutionHandoff? {
+    private func startMonitor() {
+        guard timer == nil, !missing.isEmpty else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.setEventHandler { [weak self] in self?.refresh() }
+        timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(2))
+        self.timer = timer
+        timer.resume()
+    }
+
+    func execution(for method: String = "") throws -> Execution {
         try queue.sync {
+            if method == "act", revoked, let grant = missing.first { throw Failure(grant + "_permission_required") }
             guard missing.isEmpty else { throw Failure("needs_system_permission") }
             return try socketLock.withLock {
                 guard !closed else { throw Failure("cancelled") }
-                return child
+                return Execution(child: child, generation: executionGeneration, permissions: self)
             }
+        }
+    }
+
+    private func setMissing(_ next: [String]) {
+        socketLock.withLock {
+            if missing.isEmpty && !next.isEmpty { executionGeneration &+= 1 }
+            missing = next
+        }
+    }
+
+    // A live child owns Screen Recording. The parent can retain a negative preflight until it exits.
+    private func checkAuthorized(openGuide: Bool, reported: String? = nil, disconnected: Bool = false) throws {
+        guard missing.isEmpty else { return }
+        var next = checks.missing()
+        if let reported, !next.contains(reported) {
+            next.insert(reported, at: reported == "accessibility" ? 0 : next.count)
+        }
+        let execution = socketLock.withLock { child }
+        if let execution {
+            let lostChild = disconnected || execution.hasExited
+            // A fresh process can see a revocation before the parent's preflight does.
+            let fresh = lostChild && reported == nil && !next.contains("accessibility") ? checks.freshGrants() : nil
+            if fresh?.accessibility == false { next.insert("accessibility", at: 0) }
+            let screenMissing = reported == "screen_recording" || (lostChild && fresh?.screenRecording == false)
+            if screenMissing {
+                if !next.contains("screen_recording") { next.append("screen_recording") }
+            } else {
+                next.removeAll { $0 == "screen_recording" }
+            }
+            staleScreenGrant = !screenMissing
+            if next.isEmpty && lostChild {
+                end("connection_closed")
+                throw Failure("connection_closed")
+            }
+        }
+        guard !next.isEmpty else { return }
+        setMissing(next)
+        revoked = true
+        deadline = .now() + .seconds(300)
+        execution?.stop()
+        clearBindings()
+        execution?.waitForExit()
+        socketLock.withLock { child = nil }
+        try live()
+        guideOpened = openGuide && mayOpenGuide && checks.openGuide(locale)
+        startMonitor()
+        try changed()
+    }
+
+    func checkLocalAccess() throws -> Bool {
+        try queue.sync {
+            try checkAuthorized(openGuide: false)
+            return missing.isEmpty && socketLock.withLock { child == nil }
+        }
+    }
+
+    func windowFailure(_ failure: Failure, from execution: Execution?) -> Failure {
+        let disconnected = execution?.child != nil && failure.code == "connection_closed"
+        guard failure.missingPermission != nil || disconnected else { return failure }
+        return queue.sync {
+            do {
+                try live()
+                try execution?.whileCurrent {}
+                if socketLock.withLock({ child === execution?.child }) {
+                    try checkAuthorized(openGuide: false, reported: failure.missingPermission, disconnected: disconnected)
+                }
+                if disconnected, let grant = missing.first { return Failure(grant + "_permission_required") }
+            } catch let error as Failure { return error }
+            catch { return Failure("internal_error") }
+            return failure
         }
     }
 
@@ -119,8 +230,13 @@ final class SessionPermissions: @unchecked Sendable {
     func respond(_ request: Request, on connection: Connection) throws {
         try queue.sync {
             try live()
-            if request.method == "open_permission_guide", mayOpenGuide, !missing.isEmpty {
-                try openGuide()
+            if request.method == "open_permission_guide" {
+                if missing.isEmpty {
+                    try checkAuthorized(openGuide: true)
+                } else {
+                    try recover()
+                    if !missing.isEmpty, mayOpenGuide { try openGuide() }
+                }
             } else if let after = request.params?.afterRevision {
                 guard after > 0, after <= revision else { throw Failure("invalid_request") }
                 if after == revision {
@@ -147,22 +263,36 @@ final class SessionPermissions: @unchecked Sendable {
     private func refresh() {
         do {
             try live()
-            guard DispatchTime.now() < deadline else { throw Failure("permissions_expired") }
-            let next = try checkGrants()
-            guard DispatchTime.now() < deadline else { throw Failure("permissions_expired") }
-            guard next != missing else { return }
-            missing = next
-            if next.isEmpty { timer?.cancel() }
-            try changed()
+            try recover()
         } catch {
             timer?.cancel()
             end((error as? Failure)?.code ?? "cancelled")
         }
     }
 
+    private func recover() throws {
+        guard !missing.isEmpty else { return }
+        guard DispatchTime.now() < deadline else { throw Failure("permissions_expired") }
+        let next = try checkGrants()
+        guard DispatchTime.now() < deadline else { throw Failure("permissions_expired") }
+        guard next != missing else { return }
+        setMissing(next)
+        if next.isEmpty {
+            timer?.cancel()
+            timer = nil
+        }
+        try changed()
+    }
+
     private func checkGrants() throws -> [String] {
         let local = checks.missing()
-        guard local.contains("screen_recording"), let fresh = checks.freshGrants(), fresh.screenRecording else { return local }
+        if !local.contains("screen_recording") { staleScreenGrant = false }
+        if local.contains("accessibility") { return staleScreenGrant ? ["accessibility"] : local }
+        guard local.contains("screen_recording") else { return local }
+        guard let fresh = checks.freshGrants(), fresh.screenRecording else {
+            staleScreenGrant = false
+            return local
+        }
         let current = checks.missing()
         guard current.contains("screen_recording") else { return current }
         guard fresh.accessibility, !current.contains("accessibility") else { return ["accessibility"] }
@@ -173,6 +303,7 @@ final class SessionPermissions: @unchecked Sendable {
             try socketLock.withLock {
                 guard !closed else { throw Failure("cancelled") }
                 child = execution
+                staleScreenGrant = true
             }
         } catch {
             execution.stop()
