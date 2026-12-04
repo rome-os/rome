@@ -12,3 +12,11 @@ export function quickStartHelperPath(packaged: boolean): string | null {
     : join(__dirname, "..", "..", "native", "rome-quick-start");
   return existsSync(path) ? path : null;
 }
+
+/** The Rome mark the box shows, the tray's template image. Null when missing. */
+export function quickStartLogoPath(packaged: boolean): string | null {
+  const path = packaged
+    ? join(process.resourcesPath, "tray", "trayTemplate@2x.png")
+    : join(__dirname, "..", "..", "build", "tray", "trayTemplate@2x.png");
+  return existsSync(path) ? path : null;
+}

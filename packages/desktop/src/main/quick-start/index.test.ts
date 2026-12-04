@@ -89,6 +89,7 @@ function setup(overrides: Partial<QuickStartDeps> = {}, settings = memorySetting
     fetch,
     locale: () => "en",
     helperPath: "/Applications/Rome.app/Contents/Resources/native/rome-quick-start",
+    logoPath: "/Applications/Rome.app/Contents/Resources/tray/trayTemplate@2x.png",
     spawnHelper: () => {
       const helper = fakeHelper();
       helpers.push(helper);
@@ -214,6 +215,7 @@ describe("the box", () => {
       type: "show",
       chats: [],
       strings: { mainChat: "Main chat", placeholderIn: "Message in {name}" },
+      logo: "/Applications/Rome.app/Contents/Resources/tray/trayTemplate@2x.png",
     });
     expect(helper().written[1]).toEqual({
       type: "chats",

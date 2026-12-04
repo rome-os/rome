@@ -71,6 +71,8 @@ export interface QuickStartDeps {
   locale(): DesktopLocale;
   /** The helper binary; null where it was not built, and the key then only shows the main window. */
   helperPath: string | null;
+  /** The Rome mark the box shows; null leaves it out. */
+  logoPath?: string | null;
   spawnHelper?: (path: string) => QuickStartHelper;
 }
 
@@ -191,7 +193,12 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
       void deps.showMainWindow();
       return;
     }
-    write({ type: "show", chats, strings: quickStartStrings[deps.locale()] });
+    write({
+      type: "show",
+      chats,
+      strings: quickStartStrings[deps.locale()],
+      ...(deps.logoPath ? { logo: deps.logoPath } : {}),
+    });
     visible = true;
     loadChats(deps.fetch, origin)
       .then((fresh) => {

@@ -64,7 +64,7 @@ import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
 import { type QuickStart, setupQuickStart } from "./quick-start";
-import { quickStartHelperPath } from "./quick-start/helper-path";
+import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
 
 const log = createLogger("main");
 
@@ -414,6 +414,7 @@ async function bootstrap() {
             fetch: (url, init) => session.defaultSession.fetch(url, init),
             locale: locale.resolve,
             helperPath: quickStartHelperPath(app.isPackaged),
+            logoPath: quickStartLogoPath(app.isPackaged),
           })
         : null;
 

@@ -3,7 +3,7 @@
 // lines on stdin and stdout, and does all the networking itself. The helper
 // only draws the box and reports what the user typed.
 //
-// From the app:  {"type":"show","chats":[…],"strings":{…}}  {"type":"chats","chats":[…]}
+// From the app:  {"type":"show","chats":[…],"strings":{…},"logo":"/path.png"}  {"type":"chats","chats":[…]}
 //                {"type":"hide"}  {"type":"result","ok":true|false,"message":"…"}
 // To the app:    {"type":"ready"}  {"type":"visible","visible":true|false,"key":true|false}
 //                {"type":"send","chatId":"…","main":true|false,"text":"…"}
@@ -15,6 +15,9 @@ struct Chat {
   let name: String
   let main: Bool
 }
+
+/// Rome's brand orange, the Ember theme's primary (#D86F4C).
+let romeOrange = NSColor(srgbRed: 0xD8 / 255, green: 0x6F / 255, blue: 0x4C / 255, alpha: 1)
 
 struct Strings {
   var placeholder = "Ask Rome anything"
@@ -59,8 +62,17 @@ final class MessageView: NSTextView {
     let origin = NSPoint(
       x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0),
       y: textContainerInset.height)
+    // Secondary, not the system's faint placeholder grey, so it reads on glass.
     (placeholder as NSString).draw(
-      at: origin, withAttributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor])
+      at: origin, withAttributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+  }
+}
+
+/// A chat row's selection in Rome's orange rather than the system accent.
+final class ChatRowView: NSTableRowView {
+  override func drawSelection(in dirtyRect: NSRect) {
+    romeOrange.withAlphaComponent(0.28).setFill()
+    NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 6, yRadius: 6).fill()
   }
 }
 
@@ -74,6 +86,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
   let panel: Panel
   let message = MessageView()
+  let logo = NSImageView()
   let messageScroll = NSScrollView()
   let target = NSButton()
   let sendButton = NSButton()
@@ -112,19 +125,41 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
   // MARK: Layout
 
+  /// Liquid Glass on macOS 26 and later, tinted with Rome's orange; the
+  /// translucent material before it. Returns the view and where content goes.
+  func makeBackground() -> (root: NSView, content: NSView) {
+    #if compiler(>=6.2)
+      if #available(macOS 26.0, *) {
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = 22
+        glass.tintColor = romeOrange.withAlphaComponent(0.12)
+        let content = NSView()
+        glass.contentView = content
+        return (glass, content)
+      }
+    #endif
+    let blur = NSVisualEffectView()
+    blur.material = .popover
+    blur.blendingMode = .behindWindow
+    blur.state = .active
+    blur.wantsLayer = true
+    blur.layer?.cornerRadius = 16
+    blur.layer?.masksToBounds = true
+    return (blur, blur)
+  }
+
   func build() {
-    let glass = NSVisualEffectView()
-    glass.material = .popover
-    glass.blendingMode = .behindWindow
-    glass.state = .active
-    glass.wantsLayer = true
-    glass.layer?.cornerRadius = 14
-    glass.layer?.masksToBounds = true
-    panel.contentView = glass
+    let (root, glass) = makeBackground()
+    panel.contentView = root
+
+    logo.imageScaling = .scaleProportionallyUpOrDown
+    logo.contentTintColor = romeOrange
+    logo.translatesAutoresizingMaskIntoConstraints = false
 
     message.delegate = self
-    message.font = .systemFont(ofSize: 18)
+    message.font = .systemFont(ofSize: 20)
     message.textColor = .labelColor
+    message.insertionPointColor = romeOrange
     message.drawsBackground = false
     message.isRichText = false
     message.allowsUndo = true
@@ -142,7 +177,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     target.isBordered = false
     target.imagePosition = .imageTrailing
     target.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
-    target.contentTintColor = .secondaryLabelColor
+    target.contentTintColor = romeOrange
     target.target = self
     target.action = #selector(togglePicker)
 
@@ -150,7 +185,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     sendButton.image = NSImage(
       systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: strings.send)?
       .withSymbolConfiguration(.init(pointSize: 22, weight: .regular))
-    sendButton.contentTintColor = .controlAccentColor
+    sendButton.contentTintColor = romeOrange
     sendButton.target = self
     sendButton.action = #selector(send)
 
@@ -194,7 +229,12 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     picker.addArrangedSubview(tableScroll)
     picker.isHidden = true
 
-    let stack = NSStackView(views: [messageScroll, controls, errorLabel, picker])
+    let input = NSStackView(views: [logo, messageScroll])
+    input.orientation = .horizontal
+    input.alignment = .top
+    input.spacing = 10
+
+    let stack = NSStackView(views: [input, controls, errorLabel, picker])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 8
@@ -204,7 +244,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     textHeight = messageScroll.heightAnchor.constraint(equalToConstant: 30)
     tableHeight = tableScroll.heightAnchor.constraint(equalToConstant: QuickStart.rowHeight)
-    for view in [messageScroll, controls, picker, line, filter, tableScroll] as [NSView] {
+    for view in [input, messageScroll, controls, picker, line, filter, tableScroll] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
     }
     NSLayoutConstraint.activate([
@@ -212,10 +252,12 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
       stack.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
       stack.topAnchor.constraint(equalTo: glass.topAnchor),
       stack.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
-      glass.widthAnchor.constraint(equalToConstant: QuickStart.width),
-      messageScroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
-      controls.widthAnchor.constraint(equalTo: messageScroll.widthAnchor),
-      picker.widthAnchor.constraint(equalTo: messageScroll.widthAnchor),
+      root.widthAnchor.constraint(equalToConstant: QuickStart.width),
+      input.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+      logo.widthAnchor.constraint(equalToConstant: 26),
+      logo.heightAnchor.constraint(equalToConstant: 26),
+      controls.widthAnchor.constraint(equalTo: input.widthAnchor),
+      picker.widthAnchor.constraint(equalTo: input.widthAnchor),
       line.widthAnchor.constraint(equalTo: picker.widthAnchor),
       filter.widthAnchor.constraint(equalTo: picker.widthAnchor),
       tableScroll.widthAnchor.constraint(equalTo: picker.widthAnchor),
@@ -228,7 +270,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     if let layout = message.layoutManager, let container = message.textContainer {
       layout.ensureLayout(for: container)
       let used = layout.usedRect(for: container).height + message.textContainerInset.height * 2
-      textHeight.constant = min(max(used, 30), QuickStart.maxTextHeight)
+      textHeight.constant = min(max(used, 32), QuickStart.maxTextHeight)
     }
     tableHeight.constant =
       CGFloat(max(1, min(shown.count, QuickStart.visibleRows))) * (QuickStart.rowHeight + 2)
@@ -252,6 +294,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     sendButton.toolTip = strings.send
     sendButton.isEnabled =
       !sending && !message.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    sendButton.contentTintColor = sendButton.isEnabled ? romeOrange : .tertiaryLabelColor
   }
 
   // MARK: Showing
@@ -369,6 +412,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     picker.isHidden = false
     refilter()
     panel.makeFirstResponder(filter)
+    (filter.currentEditor() as? NSTextView)?.insertionPointColor = romeOrange
   }
 
   func closePicker(focus: Bool) {
@@ -452,6 +496,10 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     return cell
   }
 
+  func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+    ChatRowView()
+  }
+
   func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
     shown.indices.contains(row)
   }
@@ -462,6 +510,11 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     switch json["type"] as? String {
     case "show":
       if let raw = json["strings"] as? [String: Any] { strings = Strings(raw) }
+      // The Rome mark, a template image drawn in Rome's orange.
+      if logo.image == nil, let path = json["logo"] as? String, let image = NSImage(contentsOfFile: path) {
+        image.isTemplate = true
+        logo.image = image
+      }
       setChats(json["chats"])
       show()
     case "chats":

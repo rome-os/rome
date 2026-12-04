@@ -5,7 +5,7 @@
  * compiler, nothing is built and the app runs without quick start.
  */
 import { spawnSync } from "child_process";
-import { mkdirSync } from "fs";
+import { mkdirSync, readdirSync } from "fs";
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 
@@ -16,12 +16,44 @@ export const QUICK_START_BINARY = resolve(root, "native/rome-quick-start");
 /** The macOS the app supports (electron-builder.yml `minimumSystemVersion`). */
 const MINIMUM_MACOS = "13.0";
 
+/** The macOS SDK version an Xcode builds against, or 0 when it can't say. */
+function sdkVersion(developerDir) {
+  const result = spawnSync("xcrun", ["--sdk", "macosx", "--show-sdk-version"], {
+    encoding: "utf8",
+    env: developerDir ? { ...process.env, DEVELOPER_DIR: developerDir } : process.env,
+  });
+  return result.status === 0 ? Number.parseFloat(result.stdout) || 0 : 0;
+}
+
+/**
+ * An Xcode whose SDK has Liquid Glass (macOS 26), when the selected one does
+ * not: CI images keep newer Xcodes beside the default. Undefined keeps the
+ * selected Xcode, and the box then draws the older translucent material.
+ */
+function developerDirWithGlass() {
+  if (sdkVersion() >= 26) return undefined;
+  let apps = [];
+  try {
+    apps = readdirSync("/Applications").filter((name) => /^Xcode.*\.app$/.test(name));
+  } catch {
+    return undefined;
+  }
+  const found = apps
+    .map((name) => `/Applications/${name}/Contents/Developer`)
+    .map((dir) => ({ dir, version: sdkVersion(dir) }))
+    .filter(({ version }) => version >= 26)
+    .sort((a, b) => b.version - a.version)[0];
+  if (!found) console.warn("No macOS 26 SDK: the quick start box builds without Liquid Glass.");
+  return found?.dir;
+}
+
 export function buildQuickStart() {
   if (process.platform !== "darwin") return;
   // CI builds each architecture in its own job and names it here.
   const arch = process.env.ROME_DESKTOP_NATIVE_ARCH ?? process.arch;
   const target = `${arch === "x64" ? "x86_64" : "arm64"}-apple-macos${MINIMUM_MACOS}`;
   mkdirSync(dirname(QUICK_START_BINARY), { recursive: true });
+  const developerDir = developerDirWithGlass();
   const result = spawnSync(
     "xcrun",
     [
@@ -35,7 +67,10 @@ export function buildQuickStart() {
       QUICK_START_BINARY,
       QUICK_START_SOURCE,
     ],
-    { stdio: "inherit" },
+    {
+      stdio: "inherit",
+      env: { ...process.env, ...(developerDir ? { DEVELOPER_DIR: developerDir } : {}) },
+    },
   );
   if (result.error || result.status !== 0) {
     throw new Error(
