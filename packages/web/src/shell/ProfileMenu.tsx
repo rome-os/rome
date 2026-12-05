@@ -1,12 +1,13 @@
+import type { NodeThisDeviceState } from "@rome-os/node-ui";
 import { clearAllChatDrafts } from "@/lib/chat-draft-storage";
 import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { LogOut, MessageSquarePlus, Settings, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { ShareFeedbackDialog } from "@/components/share-feedback";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,24 +16,50 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
+import { useThisDevice } from "@/hooks/use-this-device";
 import { clearExplicitAppLanguage } from "@/i18n";
 import { syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
+
+/** The dot's color per state of this computer. A disabled computer has no dot, and a connecting one pulses. */
+const DOT_CLASS: Record<Exclude<NodeThisDeviceState, "disabled">, string> = {
+  connected: "bg-success",
+  connecting: "bg-warning motion-safe:animate-pulse",
+  offline: "bg-subtle-foreground",
+};
 
 // The signed-in identity anchor at the sidebar bottom: the Rome Cloud avatar
 // when available, with initials as the local/password fallback. It opens the
 // account menu (Settings, Feedback, Log out). Password and cloud guardians
 // still resolve to the same guardian identity; only the bound Cloud profile
-// supplies a picture.
-export function ProfileMenu() {
+// supplies a picture. In the Mac app it also carries this computer: its state
+// beside the avatar, a dot on the bare rail and words under the name on the
+// labelled one, and the Computer use switch in the menu.
+export function ProfileMenu({
+  labelled = false,
+  tooltipSide = "top",
+}: {
+  /** The rail shows names, so the name and this computer's state fit beside the avatar. */
+  labelled?: boolean;
+  tooltipSide?: "top" | "right";
+}) {
   const { t } = useTranslation("common");
   const navigate = useNavigate();
   const { data: identity } = useDashboardIdentity();
+  const device = useThisDevice();
   const [signingOut, setSigningOut] = useState(false);
   // The dialog lives outside the menu: selecting an item closes the dropdown,
   // which would unmount a dialog rendered inside it.
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [tipOpen, setTipOpen] = useState(false);
+  // Closing the menu hands focus back to the trigger, and a focus-opened tooltip would flash
+  // right after. The flag holds until the pointer crosses the trigger's edge or focus leaves it.
+  const refocused = useRef(false);
+  const statusId = useId();
 
   // The guardian's row is just their name: the role goes without saying on
   // their own instance. With no name there is no header, and the avatar shows
@@ -47,6 +74,15 @@ export function ProfileMenu() {
   const initial = title?.trim().charAt(0).toUpperCase() ?? "";
   const avatarUrl =
     identity?.kind === "guardian" || identity?.kind === "visitor" ? identity.avatarUrl : null;
+
+  const state = device ? device.state : null;
+  const wide = labelled && device != null;
+  // An app that always connects reports the connection apart from Computer use.
+  const stateLabel = !device
+    ? null
+    : device.connection && device.computerUse === false
+      ? t(`thisComputer.tooltip.limited.${device.connection}`)
+      : t(`thisComputer.tooltip.${device.state}`);
 
   async function signOut() {
     if (signingOut) return;
@@ -70,58 +106,147 @@ export function ProfileMenu() {
     window.location.assign("/login");
   }
 
+  const avatar = (
+    <Avatar>
+      {avatarUrl ? <AvatarImage src={avatarUrl} alt="" /> : null}
+      <AvatarFallback className="bg-primary/15 text-primary">
+        {initial || <UserRound className="size-4" aria-hidden />}
+      </AvatarFallback>
+      {!wide && state && state !== "disabled" ? (
+        <AvatarBadge data-slot="computer-dot" className={DOT_CLASS[state]} />
+      ) : null}
+    </Avatar>
+  );
+
+  const resetRefocus = () => {
+    refocused.current = false;
+  };
+  const trigger =
+    wide && state ? (
+      <button
+        type="button"
+        aria-label={t("profile.menuLabel")}
+        aria-describedby={statusId}
+        className="flex min-h-[var(--control-min-h)] min-w-0 flex-1 items-center gap-2 rounded-full pr-1 pl-0 text-left outline-1 outline-offset-0 outline-transparent transition-colors hover:bg-surface-hover focus-visible:outline-solid focus-visible:outline-ring/50 data-[state=open]:bg-surface-hover"
+      >
+        {avatar}
+        <span className="flex min-w-0 flex-col">
+          {title ? <span className="truncate text-ui text-foreground">{title}</span> : null}
+          <span
+            id={statusId}
+            className="flex min-w-0 items-center gap-1 text-aux text-muted-foreground"
+          >
+            {state === "disabled" ? null : (
+              <span
+                aria-hidden
+                data-slot="computer-dot"
+                className={`size-1.5 shrink-0 rounded-full ${DOT_CLASS[state]}`}
+              />
+            )}
+            <span className="truncate">{t(`thisComputer.status.${state}`)}</span>
+          </span>
+        </span>
+      </button>
+    ) : (
+      <button
+        type="button"
+        aria-label={t("profile.menuLabel")}
+        title={stateLabel ? undefined : (title ?? t("profile.menuLabel"))}
+        onPointerEnter={resetRefocus}
+        onPointerLeave={resetRefocus}
+        onBlur={resetRefocus}
+        className="rounded-full outline-1 outline-offset-0 outline-transparent transition hover:opacity-80 focus-visible:outline-solid focus-visible:outline-ring/50 flex min-h-[var(--control-min-h)] min-w-[var(--control-min-h)] items-center justify-center"
+      >
+        {avatar}
+      </button>
+    );
+
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            aria-label={t("profile.menuLabel")}
-            title={title ?? t("profile.menuLabel")}
-            className="rounded-full outline-none transition hover:opacity-80 focus-visible:ring-3 focus-visible:ring-ring/50 flex min-h-[var(--control-min-h)] min-w-[var(--control-min-h)] items-center justify-center"
+      <TooltipProvider delayDuration={150}>
+        <DropdownMenu open={open} onOpenChange={setOpen}>
+          <Tooltip
+            open={stateLabel != null && !wide && tipOpen && !open}
+            onOpenChange={(next) => setTipOpen(next && !refocused.current)}
           >
-            <Avatar>
-              {avatarUrl ? <AvatarImage src={avatarUrl} alt="" /> : null}
-              <AvatarFallback className="bg-primary/15 text-primary">
-                {initial || <UserRound className="size-4" aria-hidden />}
-              </AvatarFallback>
-            </Avatar>
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start" className="w-56">
-          {title ? (
-            <>
-              <DropdownMenuLabel className="flex flex-col gap-1">
-                <span className="truncate text-ui text-foreground">{title}</span>
-                {subtitle ? <span className="truncate text-aux">{subtitle}</span> : null}
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-            </>
-          ) : null}
-          <DropdownMenuItem onSelect={() => navigate("/settings")}>
-            <Settings aria-hidden />
-            {t("nav.settings")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setFeedbackOpen(true)}>
-            <MessageSquarePlus aria-hidden />
-            {t("feedback.open")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            disabled={signingOut}
-            onSelect={(event) => {
-              // Keep the menu open while the logout request is in flight so the
-              // disabled state is visible and a double-click can't fire twice.
-              event.preventDefault();
-              void signOut();
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+            </TooltipTrigger>
+            {stateLabel != null && !wide ? (
+              <TooltipContent side={tooltipSide} collisionPadding={8}>
+                {stateLabel}
+              </TooltipContent>
+            ) : null}
+          </Tooltip>
+          <DropdownMenuContent
+            side="top"
+            align="start"
+            className="w-56"
+            onCloseAutoFocus={() => {
+              refocused.current = true;
             }}
           >
-            <LogOut aria-hidden />
-            {t("profile.signOut")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            {/* The wide trigger already shows the name. */}
+            {title && (!wide || subtitle) ? (
+              <>
+                <DropdownMenuLabel className="flex flex-col gap-1">
+                  <span className="truncate text-ui text-foreground">{title}</span>
+                  {subtitle ? <span className="truncate text-aux">{subtitle}</span> : null}
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+              </>
+            ) : null}
+            {device ? (
+              <>
+                {/* The whole row toggles and the menu stays open, so the switch shows the result. */}
+                <DropdownMenuItem
+                  role="menuitemcheckbox"
+                  aria-checked={device.state !== "disabled"}
+                  disabled={device.busy}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    device.onEnabledChange(device.state === "disabled");
+                  }}
+                  className="justify-between gap-3"
+                >
+                  {t("thisComputer.label")}
+                  <Switch
+                    size="sm"
+                    checked={device.state !== "disabled"}
+                    disabled={device.busy}
+                    tabIndex={-1}
+                    aria-hidden
+                    className="pointer-events-none"
+                  />
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            ) : null}
+            <DropdownMenuItem onSelect={() => navigate("/settings")}>
+              <Settings aria-hidden />
+              {t("nav.settings")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setFeedbackOpen(true)}>
+              <MessageSquarePlus aria-hidden />
+              {t("feedback.open")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={signingOut}
+              onSelect={(event) => {
+                // Keep the menu open while the logout request is in flight so the
+                // disabled state is visible and a double-click can't fire twice.
+                event.preventDefault();
+                void signOut();
+              }}
+            >
+              <LogOut aria-hidden />
+              {t("profile.signOut")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TooltipProvider>
       <ShareFeedbackDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
     </>
   );

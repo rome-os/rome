@@ -329,7 +329,7 @@ final class FakeBackend: RomeBackend {
         guard let data = apiFiles[path] else { throw APIError.notFound }
         return data
     }
-    var origin: URL? { nil }
+    var origin: URL? = nil
 
     /// The task list each read answers, by chat; a missing one fails.
     var taskLists: [String: TaskListResponse] = [:]
@@ -544,6 +544,20 @@ final class FakeBackend: RomeBackend {
         notified.append((chatId, service))
     }
 
+    /// An app's call, recorded and answered as `connectCall` is, at `/api/apps/<appId>/<path>`.
+    func appCall(appId: String, method: String, path: String, body: JSONValue?) async throws -> ConnectReply {
+        try await connectCall(method: method, apiPath: "/api/apps/\(appId)/\(path)", body: body)
+    }
+
+    /// Each OAuth start asked, and the page it answers; nil fails it.
+    var oauthStarts: [(provider: String, reconnect: Bool)] = []
+    var oauthRedirect: String? = "https://romeos.cc/connections/github/authorize?state=s"
+    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
+        oauthStarts.append((provider, reconnect))
+        guard let oauthRedirect else { throw APIError.server(status: 503, message: nil) }
+        return oauthRedirect
+    }
+
     var check: Result<UpgradeCheck, Error> = .success(UpgradeCheck(current: .init(version: "1.0.0"), latest: .init(version: "1.0.0"), upgradeAvailable: false))
     var startResults: [Result<UpgradeStarted, Error>] = []
     var started: [String] = []
@@ -561,9 +575,28 @@ final class FakeBackend: RomeBackend {
         return try (startResults.isEmpty ? .success(UpgradeStarted(status: "started", target: target)) : startResults.removeFirst()).get()
     }
 
+    /// What `GET /settings` answers; nil fails the read.
+    var instanceSettingsAnswer: InstanceSettings? = InstanceSettings()
+    /// How many times `/settings` was read.
+    var settingsReads = 0
+
+    func instanceSettings() async -> InstanceSettings? {
+        settingsReads += 1
+        return instanceSettingsAnswer
+    }
+
+    /// How many times `/build-info` was read.
+    var buildInfoReads = 0
+    /// How long `/build-info` takes to answer.
+    var buildInfoDelay: Duration?
+
     func buildInfo() async throws -> BuildInfo {
-        guard let buildVersion else { throw APIError.network }
-        return BuildInfo(version: buildVersion)
+        buildInfoReads += 1
+        // Answers what the instance ran when the read went out.
+        let version = buildVersion
+        if let buildInfoDelay { try? await Task.sleep(for: buildInfoDelay) }
+        guard let version else { throw APIError.network }
+        return BuildInfo(version: version)
     }
 }
 

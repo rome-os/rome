@@ -89,8 +89,9 @@ it("drops the device list when a later read cannot reach the service", async () 
 
 it("holds the devices page in place while the first read is pending", async () => {
   renderDevices(() => new Promise(() => {}));
-  expect(await screen.findByRole("button", { name: "Link device" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Devices" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Devices" })).toBeTruthy();
+  // Link device waits for the list, so both draw together.
+  expect(screen.queryByRole("button", { name: "Link device" })).toBeNull();
   // The service-recovery page waits for an answer that says the service needs it.
   expect(screen.queryByRole("heading", { name: "Connect a device" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();

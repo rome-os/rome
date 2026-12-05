@@ -1321,6 +1321,13 @@ describe("watchProvidersOf", () => {
       ["linear", "Linear", "glyph:linear"],
       ["telegram_user", "Telegram (Composio)", null],
     ]);
+    // Each mark's PNG, where this instance has one; a dark one where it differs.
+    const github = connectors.find((c) => c.service === "github");
+    expect(github?.iconUrl).toMatch(/^\/service-icons\/brand-github\.png\?v=[0-9a-f]{12}$/);
+    expect(github?.iconDarkUrl).toMatch(
+      /^\/service-icons\/brand-github-dark\.png\?v=[0-9a-f]{12}$/,
+    );
+    expect(connectors.at(-1)?.iconUrl).toBeNull();
   });
 });
 

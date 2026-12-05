@@ -1,10 +1,13 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
 import { SoleSlotScope } from "@/components/connection-slot-card";
+import { DetailPane } from "@/components/connections/detail-pane";
 import { DiscordServersSection } from "@/components/connections/discord-servers-section";
+import type { TeamDiscord } from "@/components/team-discord";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 
 beforeAll(async () => {
@@ -45,6 +48,14 @@ function answering(handlers: Record<string, () => Response>) {
 const section = (onDisconnect = () => {}) =>
   render(<DiscordServersSection onDisconnect={onDisconnect} disconnecting={false} />);
 
+const TEAM: TeamDiscord = {
+  on: true,
+  you: null,
+  directHere: null,
+  guardian: null,
+  members: {},
+};
+
 function officialApp(state: ConnectionSlot["state"], identity: string | null) {
   const slot: ConnectionSlot = {
     key: "bot",
@@ -57,15 +68,18 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
     activeSetupCid: null,
     link: null,
   };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <SoleSlotScope>
-      <ChannelConnectCard
-        config={CHANNEL_CONFIGS.discord_app}
-        slot={slot}
-        role="primary"
-        onRefresh={() => {}}
-      />
-    </SoleSlotScope>,
+    <QueryClientProvider client={client}>
+      <SoleSlotScope>
+        <ChannelConnectCard
+          config={CHANNEL_CONFIGS.discord_app}
+          slot={slot}
+          role="primary"
+          onRefresh={() => {}}
+        />
+      </SoleSlotScope>
+    </QueryClientProvider>,
   );
 }
 
@@ -78,23 +92,34 @@ async function openMenuOf(name: string) {
 }
 
 describe("the servers Rome's Discord bot was added to", () => {
-  it.each([
-    ["Rome Assistant", "Rome Assistant"],
-    [null, "Rome"],
-  ])("shows the official app summary for identity %s above the server list", async (identity, title) => {
+  it("names no account above the servers, then shows the person's own Discord account", async () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
+      "GET /api/connections/discord-app/team": () => Response.json(TEAM),
     });
-    officialApp("working", identity);
+    officialApp("working", "Rome Assistant");
 
-    const badge = screen.getByText("Official app");
-    const summary = badge.closest("[data-slot=card]");
-    expect(summary?.classList.contains("max-w-md")).toBe(true);
-    expect(summary?.contains(screen.getByText(title))).toBe(true);
     expect(await screen.findByText("Ray's Lab")).toBeTruthy();
-    expect(screen.getByText("@Rome in a channel.")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: /Disconnect/ })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
+    expect(screen.queryByText("Official app")).toBeNull();
+    expect(screen.queryByText("Rome Assistant")).toBeNull();
+    expect(await screen.findByText("Your account")).toBeTruthy();
+    expect(screen.getByText("Connect yours to message Rome directly.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Discord" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Connect more platforms/ })).toBeNull();
+  });
+
+  it("drops the hint once the person's own account is connected", async () => {
+    answering({
+      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
+      "GET /api/connections/discord-app/team": () =>
+        Response.json({ ...TEAM, you: { userId: "7", name: "Mei", avatarUrl: null } }),
+    });
+    officialApp("working", null);
+
+    expect(await screen.findByText("Mei")).toBeTruthy();
+    expect(screen.getByText("Your account")).toBeTruthy();
+    expect(screen.queryByText("Connect yours to message Rome directly.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Disconnect your account" })).toBeTruthy();
   });
 
   it("shows the official app badge and both actions when the connection is broken", () => {
@@ -109,7 +134,7 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(calls).not.toContain("GET /api/connections/discord-app/servers");
   });
 
-  it("lists servers, and leaves each person's Discord account to Settings → Team", async () => {
+  it("lists servers, with how to reach Rome under the heading", async () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
     });
@@ -134,14 +159,29 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(calls).toContain("DELETE /api/connections/discord-app/servers/5");
   });
 
-  it("disconnects Discord from the bottom of the page", async () => {
+  it("disconnects Discord from the menu at the end of the pane's header", async () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
     });
     const onDisconnect = rs.fn();
-    section(onDisconnect);
+    render(
+      <DetailPane
+        label="Discord"
+        backLabel="Connections"
+        onClose={() => {}}
+        mark={null}
+        status={null}
+      >
+        <DiscordServersSection onDisconnect={onDisconnect} disconnecting={false} />
+      </DetailPane>,
+    );
     await screen.findByText("Ray's Lab");
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Discord" }));
+    const header = screen.getByRole("heading", { name: "Discord" }).parentElement
+      ?.parentElement as HTMLElement;
+    const trigger = within(header).getByRole("button", { name: "More" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Disconnect Discord" }));
     expect(onDisconnect).toHaveBeenCalledTimes(1);
   });
 

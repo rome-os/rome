@@ -39,27 +39,32 @@ import { useConciergeName } from "@/hooks/use-concierge";
 
 /**
  * The Composio services as Settings › Connections rows. The catalog loads once
- * Composio is installed; the connected accounts only while signed in, since the
- * Connector API refuses to list them otherwise. Signed out, every catalog
- * service is available and none is connected.
+ * Composio is installed, or alongside the Composio status while that is still
+ * unknown (`installed: null`), so the rows do not wait for one more round
+ * trip. The connected accounts load only while signed in, since the Connector
+ * API refuses to list them otherwise. Signed out, every catalog service is
+ * available and none is connected.
+ *
+ * `pending` is true while rows Composio will add are still loading, so the
+ * page can show its lists once, whole.
  */
 export function useComposioServices({
   installed,
   signedIn,
 }: {
-  installed: boolean;
+  installed: boolean | null;
   signedIn: boolean;
 }) {
   const catalog = useQuery({
     queryKey: COMPOSIO_CATALOG_QUERY_KEY,
     queryFn: fetchComposioCatalog,
-    enabled: installed,
+    enabled: installed !== false,
     staleTime: Number.POSITIVE_INFINITY,
   });
   const accounts = useQuery({
     queryKey: COMPOSIO_ACCOUNTS_QUERY_KEY,
     queryFn: fetchComposioAccounts,
-    enabled: installed && signedIn,
+    enabled: installed === true && signedIn,
     // A connection finished in another tab must show when the guardian comes
     // back, however soon, so focus always refetches.
     staleTime: 0,
@@ -69,12 +74,15 @@ export function useComposioServices({
   // in, the accounts must load too, or a connected service would pass for an
   // available one.
   const rows =
-    catalog.data && (!signedIn || accounts.data)
+    installed === true && catalog.data && (!signedIn || accounts.data)
       ? composioServiceRows(catalog.data, signedIn ? (accounts.data ?? []) : [])
       : { connected: [], available: [] };
   useConnectReturnNotice(catalog.data, catalog.data !== undefined || catalog.isError);
   return {
     rows,
+    pending:
+      (installed !== false && catalog.isPending) ||
+      (installed === true && signedIn && accounts.isPending),
     error: catalog.error ?? (signedIn ? accounts.error : null),
     retry: () => {
       void catalog.refetch();

@@ -32,23 +32,20 @@ struct NewTopicFolders {
     }
 }
 
-/// Whether an instance takes working folders: a version known to be at or
-/// above the release that brought them, whatever the app's minimums are
-/// (the app runs below the background minimum while it updates). The demo
-/// data always does. Asked only when a new topic chat starts, so the blank
-/// page's folder row never waits for it.
+/// Whether an instance takes working folders: at or above the release that
+/// brought them, whatever the app's minimums are (the app runs below the
+/// background minimum while it updates). The demo data always does. Asked
+/// only when a new topic chat starts, from the release the workspace keeps,
+/// so the blank page's folder row never waits for it.
 enum WorkingFolderSupport {
-    static func at(_ version: String?) -> Bool {
-        guard let version, UpdateGate.isVersion(version) else { return false }
-        return UpdateGate.isSupported(version, minimum: UpdateGate.workingFoldersInstanceVersion)
-    }
-
+    /// Throws when the release is not known and cannot be read: whether the
+    /// instance would take the folders is then unknown.
     @MainActor
-    static func of(_ backend: RomeBackend) async -> Bool {
+    static func of(_ release: InstanceRelease, backend: RomeBackend) async throws -> Bool {
         #if DEBUG
         if backend is DemoBackend { return true }
         #endif
-        return at(try? await backend.buildInfo().version)
+        return try await release.supports(UpdateGate.workingFoldersInstanceVersion)
     }
 }
 

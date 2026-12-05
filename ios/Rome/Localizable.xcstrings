@@ -2815,6 +2815,16 @@
         }
       }
     },
+    "Diagram" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图表"
+          }
+        }
+      }
+    },
     "Didn't finish" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9299,6 +9309,106 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "举报"
+          }
+        }
+      }
+    },
+    "Could not disconnect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法断开连接"
+          }
+        }
+      }
+    },
+    "Could not load services" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法加载服务"
+          }
+        }
+      }
+    },
+    "Needs reconnecting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要重新连接"
+          }
+        }
+      }
+    },
+    "Disconnect %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "断开 %@？"
+          }
+        }
+      }
+    },
+    "Disconnect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "断开连接"
+          }
+        }
+      }
+    },
+    "Your Rome can no longer use this account. Chats, tasks and follows that use it stop until it is connected again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "断开后，你的 Rome 不能再使用这个账号。用到它的聊天、任务和关注会停下，直到重新连接。"
+          }
+        }
+      }
+    },
+    "Reconnect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新连接"
+          }
+        }
+      }
+    },
+    "Connect it in Settings → Connections on the web, from a computer." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在电脑上打开网页版「设置 → 连接」进行连接。"
+          }
+        }
+      }
+    },
+    "From %@ to your Rome, then to your AI model" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 %@ 到你的 Rome，再到你的 AI 模型"
+          }
+        }
+      }
+    },
+    "Read when a chat or task needs it, and sent to the AI model your Rome uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply · [Privacy Policy](https://romeos.cc/privacy)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天或任务需要时读取，并发送到你的 Rome 使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT），适用其条款 · [隐私政策](https://romeos.cc/privacy)"
           }
         }
       }

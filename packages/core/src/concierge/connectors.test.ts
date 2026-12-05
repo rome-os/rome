@@ -39,6 +39,8 @@ describe("agentViewOf", () => {
     service: "github",
     label: "GitHub",
     icon: "brand:github",
+    iconUrl: "/service-icons/brand-github.png?v=1",
+    iconDarkUrl: "/service-icons/brand-github-dark.png?v=2",
     origin: "connection",
     connectionId: "c1",
     state: "working",

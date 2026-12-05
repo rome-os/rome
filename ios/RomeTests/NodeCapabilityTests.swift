@@ -241,6 +241,35 @@ extension NodeHostTests {
         #expect(attempts == 2)
     }
 
+    /// Each return to the app reports; one the same as the last that landed
+    /// goes again only after `resendAfter`, so the Rome still hears from the
+    /// device, and a Rome just opened, or after a sign-out, hears it at once.
+    @Test func anUnchangedReportIsNotSentAgainForAWhile() async {
+        let rig = HostRig(deviceOn: false)
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let connections = DeviceConnections(node: rig.host, defaults: rig.defaults, now: { clock })
+        connections.device = { ("dev-1", "iPhone") }
+        var sent = 0
+        connections.send = { _ in sent += 1; return true }
+        await connections.report().value
+        await connections.report().value
+        #expect(sent == 1, "the same report, just landed, is not sent again")
+
+        rig.host.setLive("device", on: true)
+        _ = await eventually { sent == 2 }
+        #expect(sent == 2, "a change is sent")
+        await connections.report(force: true).value
+        #expect(sent == 3, "a Rome just opened is told anyway")
+
+        clock += DeviceConnections.resendAfter
+        await connections.report().value
+        #expect(sent == 4, "once a while has passed, it goes again")
+
+        await connections.reportNone()
+        await connections.report().value
+        #expect(sent == 6, "after the empty report of a sign-out, the next goes")
+    }
+
     @Test func signOutsEmptyReportGoesFirstAndWaitsNoLongerThanItsLimit() async {
         let rig = HostRig(deviceOn: false)
         let connections = DeviceConnections(node: rig.host, defaults: rig.defaults)

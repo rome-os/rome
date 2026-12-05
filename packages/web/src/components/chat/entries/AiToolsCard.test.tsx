@@ -226,6 +226,19 @@ describe("AiToolsCard", () => {
     expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
   });
 
+  it("hands its probe to the panel it mounts instead of reading the status twice", async () => {
+    const fetchSpy = mockStatus({ claude: { loggedIn: false }, codex: { loggedIn: false } });
+
+    render(<AiToolsCard toolUseId="t-shared" onSubmit={rs.fn()} />);
+
+    expect(await screen.findByText("ChatGPT")).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const statusReads = fetchSpy.mock.calls.filter(
+      ([input]) => String(input) === "/api/ai-tools/status",
+    );
+    expect(statusReads).toHaveLength(1);
+  });
+
   it("lets the chat card own the embedded provider panel width", async () => {
     mockStatus({ claude: { loggedIn: false }, codex: { loggedIn: false } });
     const { container } = render(<AiToolsCard toolUseId="wide-card" onSubmit={rs.fn()} />);

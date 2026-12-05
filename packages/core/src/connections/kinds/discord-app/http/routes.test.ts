@@ -36,7 +36,7 @@ function app(over: Partial<DiscordAppCloud> = {}, deps: Partial<Deps> = {}) {
       teamNames: async () => ({
         "mei@example.test": { userId: "8", name: "Mei", avatarUrl: null },
       }),
-      guardian: async () => ({ name: "Ray", discord: null }),
+      guardian: async () => null,
       unlinked: async () => {},
     },
     ...deps,
@@ -118,7 +118,7 @@ describe("each person's own Discord account, for Settings → Team", () => {
       on: true,
       you: { userId: "7", name: "ray", avatarUrl: null },
       directHere: true,
-      guardian: { name: "Ray", discord: null },
+      guardian: null,
       members: { "mei@example.test": { userId: "8", name: "Mei", avatarUrl: null } },
     });
     const elsewhere = await app({
@@ -176,7 +176,7 @@ describe("each person's own Discord account, for Settings → Team", () => {
         accounts: {
           of: async () => ({ userId: "7", name: "ray", avatarUrl: null }),
           teamNames: async () => ({}),
-          guardian: async () => ({ name: null, discord: null }),
+          guardian: async () => null,
           unlinked: async (personId, userId) => {
             steps.push(`forget ${personId} ${userId}`);
           },
@@ -199,7 +199,7 @@ describe("each person's own Discord account, for Settings → Team", () => {
         accounts: {
           of: async () => ({ userId: "7", name: "ray", avatarUrl: null }),
           teamNames: async () => ({}),
-          guardian: async () => ({ name: null, discord: null }),
+          guardian: async () => null,
           unlinked: async () => {
             forgot = true;
           },

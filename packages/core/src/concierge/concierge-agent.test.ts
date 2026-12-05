@@ -505,6 +505,19 @@ describe("the Concierge agent", () => {
       expect(rule).toContain(text);
   });
 
+  it("reads a group's earlier messages itself when a mention leans on them", () => {
+    const rule = line("- In a group on a connection");
+    for (const text of [
+      "`thread type: group`",
+      "you may hear only the messages that mention you",
+      "`system:fetch_channel_history`",
+      "`limit: 15`",
+      "`nextCursor`",
+      "A message that stands on its own needs no read.",
+    ])
+      expect(rule).toContain(text);
+  });
+
   it("tells no answer that carries no news, and judges every task turn by what it says", () => {
     const results = section("## Results");
     expect(results).toContain(

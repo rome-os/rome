@@ -365,7 +365,8 @@ struct SettingsScreen: View {
                     HStack(spacing: 6) {
                         Circle().fill(Palette.success).frame(width: 7, height: 7)
                         // The version before the host: a long domain is cut, never the version.
-                        if let version = InstanceLine.version(model.update.runningVersion) {
+                        // The instance's own answer; Rome Cloud's check only when it has none.
+                        if let version = InstanceLine.version(workspace.release.answer?.version ?? model.update.runningVersion) {
                             Text(verbatim: "\(version) ·").fixedSize()
                         }
                         Text(verbatim: workspace.host).lineLimit(1).truncationMode(.middle)

@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "Service marks are PNG files the instance serves, at the URLs its connector list and connect cards give; an older instance gets the marks the app ships.",
+      "pr": 3028,
+      "server": "#3028"
+    }
+  ]
 }

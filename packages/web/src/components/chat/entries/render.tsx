@@ -350,6 +350,8 @@ export function renderSingleEntry(
           service={block.service}
           label={block.label}
           icon={block.icon}
+          iconUrl={block.iconUrl}
+          iconDarkUrl={block.iconDarkUrl}
           connect={block.connect}
           chatId={sid}
         />

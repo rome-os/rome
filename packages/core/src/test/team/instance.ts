@@ -120,7 +120,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
       accounts: {
         of: async () => null,
         teamNames: async () => ({}),
-        guardian: async () => ({ name: null, discord: null }),
+        guardian: async () => null,
         unlinked: async () => {},
       },
     }),

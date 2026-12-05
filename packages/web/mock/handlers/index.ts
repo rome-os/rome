@@ -2200,7 +2200,7 @@ export const handlers = [
       on: true,
       you: mockTeamDiscord.you,
       directHere: mockTeamDiscord.you ? false : null,
-      guardian: { name: "Ray", discord: mockTeamDiscord.you },
+      guardian: mockTeamDiscord.you,
       members: {
         "partner@example.com": {
           userId: "300000000000000001",

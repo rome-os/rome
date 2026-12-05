@@ -16,26 +16,7 @@ struct ConnectionsRow: View {
     }
 }
 
-/// A row that opens a page: its state as plain text, then a chevron.
-struct SettingsValueRow: View {
-    let systemImage: String
-    let title: LocalizedStringKey
-    let value: String
-    var last = false
-
-    var body: some View {
-        SettingsRow(systemImage: systemImage, title: title, last: last) {
-            HStack(spacing: 6) {
-                Text(verbatim: value).romeFont(17).foregroundStyle(Palette.sub)
-                Image(systemName: "chevron.right")
-                    .romeFont(13, .semibold)
-                    .foregroundStyle(Palette.sub)
-            }
-        }
-    }
-}
-
-/// What a connection's row says on its right.
+/// A connection's state on its row: the words VoiceOver reads, and the dot.
 enum ConnectionRowValue {
     static func text(connected: Bool, live: Bool, sync: HealthSyncStatus?) -> String {
         guard connected else { return String(localized: "Not connected") }
@@ -43,14 +24,23 @@ enum ConnectionRowValue {
         let syncing = sync.map { $0 != .off } ?? false
         return live || syncing ? String(localized: "On") : String(localized: "Off")
     }
+
+    /// The row's dot for the same state: none when not connected.
+    static func dot(connected: Bool, live: Bool, sync: HealthSyncStatus?) -> ConnectionDot? {
+        guard connected else { return nil }
+        if sync == .needsSignIn { return .attention }
+        let syncing = sync.map { $0 != .off } ?? false
+        return live || syncing ? .on : .off
+    }
 }
 
 /// Settings → Connections: this phone's connections, one per capability,
-/// how rome-node stands, and the web page for accounts and services.
+/// how rome-node stands, then the Rome's accounts and services.
 struct ConnectionsScreen: View {
     let isVisitor: Bool
+    let services: ServiceConnectionsStore
     let onConnection: (String) -> Void
-    let onWeb: () -> Void
+    let onService: (String) -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -58,37 +48,38 @@ struct ConnectionsScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 8) {
-                    SettingsGroup(header: node.device.thisDevice) {
+                    // The header carries whether the Rome can reach this
+                    // device now, at its end, while any Live access is on.
+                    HStack(spacing: 8) {
+                        Text(node.device.thisDevice)
+                            .romeFont(13, .medium)
+                            .foregroundStyle(Palette.sub)
+                        Spacer(minLength: 8)
+                        if node.anyLive {
+                            NodeStatusRow(status: node.status, inset: false)
+                        }
+                    }
+                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                    SettingsGroup {
                         let capabilities = node.registry.capabilities
                         ForEach(Array(capabilities.enumerated()), id: \.element.id) { index, capability in
-                            let value = value(capability)
+                            let state = state(capability)
                             Button { onConnection(capability.id) } label: {
-                                SettingsValueRow(systemImage: capability.symbol, title: LocalizedStringKey(capability.title.key), value: value, last: index == capabilities.count - 1)
+                                ConnectionListRow(title: Text(capability.title), dot: ConnectionRowValue.dot(connected: state.connected, live: state.live, sync: state.sync), state: ConnectionRowValue.text(connected: state.connected, live: state.live, sync: state.sync), last: index == capabilities.count - 1) {
+                                    Image(systemName: capability.symbol)
+                                        .romeFont(15)
+                                        .foregroundStyle(Palette.fg)
+                                        .frame(width: 30, height: 30)
+                                        .background(Palette.secondaryFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
                             }
                             .buttonStyle(RowPressStyle())
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(Text(capability.title))
-                            .accessibilityValue(Text(verbatim: value))
-                            .accessibilityAddTraits(.isButton)
                         }
-                    }
-                    if node.anyLive {
-                        NodeStatusRow(status: node.status)
                     }
                 }
-                // Accounts and services connect on the dashboard, which is the guardian's.
+                // The Rome's accounts and services are the guardian's.
                 if !isVisitor {
-                    SettingsGroup {
-                        Button(action: onWeb) {
-                            SettingsRow(systemImage: "macwindow", title: "Accounts and services", last: true) {
-                                Image(systemName: "arrow.up.right")
-                                    .romeFont(13, .semibold)
-                                    .foregroundStyle(Palette.sub)
-                            }
-                        }
-                        .buttonStyle(RowPressStyle())
-                        .accessibilityHint("Opens Connections on the web")
-                    }
+                    ServiceAccountsSection(store: services, onService: onService)
                 }
             }
             .padding(.horizontal, 16)
@@ -101,19 +92,18 @@ struct ConnectionsScreen: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func value(_ capability: any NodeCapability) -> String {
+    private func state(_ capability: any NodeCapability) -> (connected: Bool, live: Bool, sync: HealthSyncStatus?) {
         let sync = model.sourceSync(capability.syncSource).flatMap { $0.canSync ? $0.status : nil }
-        return ConnectionRowValue.text(
-            connected: model.connections.isConnected(capability),
-            live: model.node.liveSwitches[capability.id] ?? false,
-            sync: sync
-        )
+        return (model.connections.isConnected(capability), model.node.liveSwitches[capability.id] ?? false, sync)
     }
 }
 
 /// rome-node's state, under a card: whether the Rome can reach the phone now.
 struct NodeStatusRow: View {
     let status: NodeHost.Status
+    /// Under a card, in line with its rows' text; false where the line sits
+    /// in a header that is inset already.
+    var inset = true
 
     var body: some View {
         HStack(spacing: 6) {
@@ -122,7 +112,7 @@ struct NodeStatusRow: View {
                 .romeFont(13)
                 .foregroundStyle(Palette.sub)
         }
-        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+        .padding(.horizontal, inset ? SettingsGroup<EmptyView>.textInset : 0)
         .accessibilityElement(children: .combine)
     }
 }
@@ -283,11 +273,11 @@ struct DataFlowSection: View {
         let device = model.node.device
         SettingsGroup(header: "Where your data goes") {
             HStack(alignment: .top, spacing: 4) {
-                FlowNode(symbol: device.symbol, label: device.thisDevice)
+                FlowNode(symbol: device.symbol, label: Text(device.thisDevice))
                 FlowArrow()
-                FlowNode(symbol: "server.rack", label: "Your Rome")
+                FlowNode(symbol: "server.rack", label: Text("Your Rome"))
                 FlowArrow()
-                FlowNode(symbol: "sparkle", label: "Your AI model")
+                FlowNode(symbol: "sparkle", label: Text("Your AI model"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 16)
@@ -313,9 +303,9 @@ struct DataFlowSection: View {
     }
 }
 
-private struct FlowNode: View {
+struct FlowNode: View {
     let symbol: String
-    let label: LocalizedStringKey
+    let label: Text
 
     var body: some View {
         VStack(spacing: 8) {
@@ -323,7 +313,7 @@ private struct FlowNode: View {
                 .romeFont(26)
                 .foregroundStyle(Palette.fg)
                 .frame(height: 32)
-            Text(label)
+            label
                 .romeFont(12)
                 .foregroundStyle(Palette.sub)
                 .multilineTextAlignment(.center)
@@ -334,7 +324,7 @@ private struct FlowNode: View {
     }
 }
 
-private struct FlowArrow: View {
+struct FlowArrow: View {
     var body: some View {
         Image(systemName: "chevron.right")
             .romeFont(12, .semibold)

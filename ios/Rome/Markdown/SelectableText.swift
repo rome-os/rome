@@ -83,7 +83,7 @@ enum SelectableText {
             case .code(_, let text):
                 flush()
                 segments.append(.code(position: position, code(text, style: style)))
-            case .rule, .image, .table, .pictures:
+            case .rule, .image, .table, .pictures, .diagram:
                 flush()
                 segments.append(.block(position: position, block))
             }
@@ -115,7 +115,7 @@ enum SelectableText {
                 // No chips, as in a heading.
                 pieces.append(Piece(text: inline(text, size: style.scaled(style.fontSize), weight: .regular, color: UIColor(Palette.sub)),
                                     style: paragraph))
-            case .code, .rule, .image, .table, .pictures:
+            case .code, .rule, .image, .table, .pictures, .diagram:
                 continue
             }
             // The block's last paragraph keeps the stack's spacing below it.

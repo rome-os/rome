@@ -204,6 +204,8 @@ enum MessagePart: Hashable, Sendable {
         let label: String
         /// `brand:<kind>` or `glyph:<id>`; nil on a card written before it existed.
         let icon: String?
+        /// The mark's files; nil on a card written before they existed.
+        var iconURLs: ConnectorIconURLs? = nil
         let connect: ConnectEntry
     }
 
@@ -287,6 +289,7 @@ enum MessagePart: Hashable, Sendable {
                 service: service,
                 label: value["label"]?.string ?? service,
                 icon: value["icon"]?.string,
+                iconURLs: ConnectorIconURLs(json: value),
                 connect: ConnectEntry(json: value["connect"])
             ))
         case "task_chat":

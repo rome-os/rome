@@ -2276,6 +2276,8 @@ export async function buildConciergeTools(
             service: connector.service,
             label: connector.label,
             icon: connector.icon,
+            ...(connector.iconUrl ? { iconUrl: connector.iconUrl } : {}),
+            ...(connector.iconDarkUrl ? { iconDarkUrl: connector.iconDarkUrl } : {}),
             // A service with no entry can only be connected from Settings.
             connect: connector.connect ?? { kind: "dashboard" },
           });

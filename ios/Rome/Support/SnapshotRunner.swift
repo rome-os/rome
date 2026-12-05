@@ -496,6 +496,13 @@ enum SnapshotRunner {
             await capture("13-connections", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections]) }
             model.debugCommand = .settings(nil)
             try? await Task.sleep(for: .seconds(0.6))
+            // Accounts and services: one working, one to reconnect, and one
+            // only the web sets up.
+            for (name, key) in [("13k-service-working", "connection/github#c-github"), ("13l-service-broken", "connection/google#c-google"), ("13m-service-web-only", "connection/telegram")] {
+                await capture(name, style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections, .service(key)]) }
+                model.debugCommand = .settings(nil)
+                try? await Task.sleep(for: .seconds(0.6))
+            }
             // The Health page is longer than a screen: its top and its end.
             model.debugHealthScroll = nil
             await capture("14-connection-health", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections, .connection(health)]) }

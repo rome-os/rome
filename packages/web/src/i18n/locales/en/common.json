@@ -171,7 +171,12 @@
   },
   "thisComputer": {
     "label": "Computer use",
-    "auditLog": "Computer use log",
+    "status": {
+      "connected": "Connected",
+      "connecting": "Connecting…",
+      "offline": "Not connected",
+      "disabled": "Computer use off"
+    },
     "tooltip": {
       "connected": "Rome can use this computer",
       "connecting": "Connecting…",

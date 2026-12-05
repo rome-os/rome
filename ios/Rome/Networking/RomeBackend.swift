@@ -86,6 +86,9 @@ protocol RomeBackend: AnyObject, Sendable {
     /// An instance URL a reply points at: the path after `/api`, and its query
     /// still percent-encoded, sent as written.
     func apiFile(path: String, query: String?) async throws -> Data
+    /// A public file of the instance, such as a service's mark, by its path
+    /// (`/service-icons/…`).
+    func publicFile(path: String) async throws -> Data
     /// The instance's origin, when there is a real one.
     var origin: URL? { get }
     /// An event a widget fired, sent to core by the widget's id. Core decides
@@ -155,8 +158,6 @@ protocol RomeBackend: AnyObject, Sendable {
     func followDefault(sessionId: String) async throws -> ChatSession
     /// The account's Rome credits; nil when the instance has none.
     func romeCredits() async throws -> RomeCreditsResponse.Credits?
-    /// `showAiToolUsage` in `GET /settings`: on unless the guardian turned it off.
-    func showsAIToolUsage() async -> Bool
     /// The terminal socket that runs Claude's login (`claude-login`), opened;
     /// nil without one.
     func claudeLoginSocket() -> LoginSocket?
@@ -173,9 +174,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func search(_ query: String) async throws -> [SearchHit]
     /// The guardian's display name on this instance.
     func me() async throws -> AccountIdentity?
-    /// The Concierge's own name, as the dashboard shows it (`agentName` in
-    /// `GET /settings`); nil when none is set or it cannot be read.
-    func agentName() async -> String?
+    /// What the app reads of `GET /settings`, in one read; nil when it
+    /// cannot be read.
+    func instanceSettings() async -> InstanceSettings?
     /// Whether this session is the instance's guardian, not a visitor.
     func isGuardian() async -> Bool
     /// The instance's apps, every origin; `AppLinks.mine` picks the guardian's.
@@ -216,6 +217,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func appCall(appId: String, method: String, path: String, body: JSONValue?) async throws -> ConnectReply
     /// `GET /api/concierge/connectors`: every service Chat can use, and its state.
     func connectors() async throws -> [ConnectorState]
+    /// `POST /api/oauth/<provider>/start`: starts connecting `provider` with
+    /// this app's session, and answers the page where the guardian gives access.
+    func startOAuth(provider: String, reconnect: Bool) async throws -> String
     /// `GET /api/routines`: the guardian's routines. A visitor gets an error.
     func routines() async throws -> [RoutineRef]
     /// `POST /api/routines`: makes a routine and turns it on, as a routine
@@ -399,6 +403,10 @@ final class LiveBackend: RomeBackend {
         try await client.getFile(apiPath: path, percentEncodedQuery: query)
     }
 
+    func publicFile(path: String) async throws -> Data {
+        try await client.getPublicFile(path: path)
+    }
+
     /// `projects/…` from the projects route, `memory/…` from memory's.
     func asset(path: String) async throws -> Data {
         try await asset(path: path, width: nil)
@@ -555,11 +563,6 @@ final class LiveBackend: RomeBackend {
         return response.credits
     }
 
-    func showsAIToolUsage() async -> Bool {
-        guard let settings: JSONValue = try? await client.get("/settings", reportsUnauthorized: false) else { return true }
-        return settings["showAiToolUsage"]?.bool ?? true
-    }
-
     func claudeLoginSocket() -> LoginSocket? {
         var request = client.socketRequest("/ws/terminal")
         guard let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
@@ -591,9 +594,9 @@ final class LiveBackend: RomeBackend {
         try await client.get("/chat/sessions/search", query: [URLQueryItem(name: "q", value: query)])
     }
 
-    func agentName() async -> String? {
+    func instanceSettings() async -> InstanceSettings? {
         guard let settings: JSONValue = try? await client.get("/settings", reportsUnauthorized: false) else { return nil }
-        return AgentName.display(settings["agentName"]?.string)
+        return InstanceSettings(json: settings)
     }
 
     func me() async throws -> AccountIdentity? {
@@ -613,6 +616,13 @@ final class LiveBackend: RomeBackend {
     func connectors() async throws -> [ConnectorState] {
         let body: JSONValue = try await client.get("/concierge/connectors")
         return (body["connectors"]?.array ?? []).compactMap(ConnectorState.init(json:))
+    }
+
+    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
+        let query = reconnect ? [URLQueryItem(name: "reconnect", value: "1")] : []
+        let body: JSONValue = try await client.post("/oauth/\(escape(provider))/start", query: query, as: JSONValue.self)
+        guard let redirect = body["redirectUrl"]?.string else { throw APIError.decoding }
+        return redirect
     }
 
     func routines() async throws -> [RoutineRef] {
@@ -803,6 +813,8 @@ extension RomeBackend {
     func archiveChat(_ id: String, stoppingWork: Bool) async throws { try await archiveChat(id) }
     func deleteChat(_ id: String, stoppingWork: Bool) async throws { try await deleteChat(id) }
     func chatWork(chatId: String) async throws -> ConciergeChatWork { throw APIError.notFound }
+    /// Test doubles start no OAuth.
+    func startOAuth(provider: String, reconnect: Bool) async throws -> String { throw APIError.notFound }
     /// Test doubles hold no linked files.
     func linkedFile(_ file: LinkedFile) async throws -> Data { throw APIError.notFound }
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }
@@ -833,7 +845,9 @@ extension RomeBackend {
     func connectCall(method: String, apiPath: String, body: JSONValue?) async throws -> ConnectReply { throw APIError.notFound }
     func appCall(appId: String, method: String, path: String, body: JSONValue?) async throws -> ConnectReply { throw APIError.notFound }
     func connectors() async throws -> [ConnectorState] { [] }
-    func agentName() async -> String? { nil }
+    /// Demo data and test doubles serve no files.
+    func publicFile(path: String) async throws -> Data { throw APIError.notFound }
+    func instanceSettings() async -> InstanceSettings? { InstanceSettings() }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }
     func topicSettings(chatId: String) async throws -> TopicChatSettings { throw APIError.notFound }
@@ -876,7 +890,6 @@ extension RomeBackend {
     func chatSession(_ id: String) async throws -> ChatSession { throw APIError.notFound }
     func followDefault(sessionId: String) async throws -> ChatSession { throw APIError.notFound }
     func romeCredits() async throws -> RomeCreditsResponse.Credits? { nil }
-    func showsAIToolUsage() async -> Bool { true }
     func claudeLoginSocket() -> LoginSocket? { nil }
     func answerInteraction(sessionId: String, toolUseId: String, output: JSONValue) async throws { throw APIError.notFound }
     func switchProviderFailure(messageId: String, change: JSONValue) async throws -> Bool { throw APIError.notFound }

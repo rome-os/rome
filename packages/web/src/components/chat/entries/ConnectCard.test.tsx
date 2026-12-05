@@ -122,7 +122,7 @@ describe("ConnectCard", () => {
   it("puts the service's mark before its name", () => {
     const { container } = renderCard();
 
-    const mark = container.querySelector("svg");
+    const mark = container.querySelector("img");
     const name = screen.getByText("Mail");
     expect(mark).not.toBeNull();
     expect(mark?.compareDocumentPosition(name)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -131,7 +131,7 @@ describe("ConnectCard", () => {
   it("shows a tile with the initial for a service with no icon", () => {
     const { container } = renderCard(OAUTH, null);
 
-    expect(container.querySelector("svg")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("M")).toBeTruthy();
   });
 

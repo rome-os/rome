@@ -246,7 +246,9 @@ struct AIDefaultDialog: Equatable, Identifiable {
 final class AIModelStore {
     private let backend: RomeBackend
     private(set) var status: AIToolsStatus?
-    private(set) var showsUsage = true
+    /// Whether usage shows beside each account: the instance's setting,
+    /// which the workspace reads with the rest of its settings.
+    var showsUsage = true
     private(set) var credits: RomeCreditsResponse.Credits?
     /// The account a logout is on its way for.
     private(set) var loggingOut: AIAccount?
@@ -272,9 +274,7 @@ final class AIModelStore {
 
     /// Reads it all again. A failed read keeps what is shown.
     func refresh() async {
-        async let usage = backend.showsAIToolUsage()
         if let read = try? await backend.aiTools() { status = read }
-        showsUsage = await usage
         if showsCredits {
             credits = try? await backend.romeCredits()
         }
