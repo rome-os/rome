@@ -70,7 +70,11 @@ const readUrl = (chatId: string, cursor?: string) =>
   `${listUrl(chatId)}?grouping=${TASK_LIST_PANEL_GROUPING}${
     cursor ? `&endedBefore=${encodeURIComponent(cursor)}` : ""
   }`;
-const changedSchema = z.object({ chatId: z.string(), follows: z.literal(true).optional() });
+const changedSchema = z.object({
+  chatId: z.string(),
+  follows: z.literal(true).optional(),
+  list: z.literal(false).optional(),
+});
 
 /** How many ended rows show at first, and how many more each "Show more" adds. */
 export const ENDED_PAGE = TASK_LIST_ENDED_PAGE;
@@ -106,9 +110,10 @@ export function useChatTaskList(chatId: string | null) {
     {
       [TASK_LIST_CHANGED_EVENT]: {
         schema: changedSchema,
-        fn: ({ follows }) => {
+        fn: ({ follows, list }) => {
           if (!chatId) return;
-          void reread();
+          // Only another chat's task changed, which this list does not show.
+          if (list !== false) void reread();
           // A new or changed follow may name a source the snapshot has not read.
           if (follows) void refreshConciergeConnectors(queryClient);
         },

@@ -969,11 +969,15 @@ struct MarkdownText: View {
             }
             return linkOpener?.run(url) ?? .systemAction
         })
-        // The task chats this text names are read for their chips.
+        // The task chats this text names are watched for their chips while
+        // it is drawn; the text going away ends the task.
         .task(id: source) {
             guard let taskLinks else { return }
             let ids = TaskLink.ids(in: source)
-            if !ids.isEmpty { taskLinks.register(ids) }
+            guard !ids.isEmpty else { return }
+            taskLinks.watch(ids)
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            taskLinks.unwatch(ids)
         }
         .fullScreenCover(item: $viewer) { start in
             PhotoViewer(images: gallery, start: start.index)

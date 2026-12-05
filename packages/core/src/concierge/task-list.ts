@@ -32,6 +32,7 @@ import {
 } from "./following.js";
 import type { TaskChecks } from "./task-checks.js";
 import { CONCIERGE_TASK_RUN_ACTION, scheduleOfRoutine } from "./task-schedule.js";
+import { inChatPanel } from "./tasks.js";
 import type { ConciergeOwner } from "../webchat/owner.js";
 
 const log = createLogger("concierge-task-list");
@@ -53,7 +54,11 @@ export interface ChatTaskListDeps {
     listForChatPanel(owner: ConciergeOwner, chatId: string): Promise<ConciergeTaskDto[]>;
     repo: {
       onChange(
-        listener: (task: { owner: string; conciergeChat: { id: string } }) => void,
+        listener: (task: {
+          row: { id: string };
+          owner: string;
+          conciergeChat: { id: string; onConnection?: true };
+        }) => void,
       ): () => void;
       /** Which of `chatIds` are the chat's task chats, each with its task, ended or not. */
       taskChatsAmong(
@@ -95,6 +100,16 @@ function spent(routine: Routine): boolean {
     routine.lastFiredAt !== undefined &&
     routine.nextRunAt === undefined
   );
+}
+
+/** What a burst of changes told a chat's list, as {@link ChatTaskList.watch} says it. */
+export interface TaskListChange {
+  /** A follow was among what changed. */
+  follows: boolean;
+  /** The tasks that changed, any of the owner's. */
+  taskIds: string[];
+  /** Whether what the chat's list shows may have changed. */
+  list: boolean;
 }
 
 export class ChatTaskList {
@@ -219,53 +234,66 @@ export class ChatTaskList {
    * Calls `changed` whenever something chat `chatId`'s list holds may have
    * changed: one of its owner's tasks, a routine of the chat or of one of
    * its task chats, one that is a check or a schedule, or a follow. A burst
-   * calls it once, saying whether a follow was among what changed. Returns
-   * the unsubscribe.
+   * calls it once, saying whether a follow was among what changed, which
+   * tasks changed, and whether the list may have. Returns the unsubscribe.
    */
   watch(
     chatId: string,
     owner: ConciergeOwner,
-    changed: (what: { follows: boolean }) => void,
+    changed: (what: TaskListChange) => void,
   ): () => void {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
     let follows = false;
-    const tell = () => {
+    let list = false;
+    const taskIds = new Set<string>();
+    // Whether each task was in this chat's list when it last changed. A task
+    // seen for the first time may have just left the list, so it counts as
+    // the list's change until that is known.
+    const shown = new Map<string, boolean>();
+    const tell = (what: { list: boolean; taskId?: string; follows?: boolean }) => {
+      if (what.list) list = true;
+      if (what.taskId) taskIds.add(what.taskId);
+      if (what.follows) follows = true;
       if (closed || timer) return;
       timer = setTimeout(() => {
         timer = null;
-        const what = { follows };
+        const told = { follows, taskIds: [...taskIds], list };
         follows = false;
-        if (!closed) changed(what);
+        list = false;
+        taskIds.clear();
+        if (!closed) changed(told);
       }, CHANGE_SETTLE_MS);
     };
+    const listChange = () => tell({ list: true });
     const stops = [
       this.deps.tasks.repo.onChange((task) => {
-        if (task.owner === owner) tell();
+        if (task.owner !== owner) return;
+        const before = shown.get(task.row.id);
+        const now = inChatPanel(task.conciergeChat, chatId, owner);
+        shown.set(task.row.id, now);
+        tell({ taskId: task.row.id, list: now || before !== false });
       }),
       this.deps.routineEngine.onChange((routineId) => {
         void this.deps.routines
           .findById(routineId)
           .then(async (row) => {
             // A deleted routine may have been this chat's: tell it.
-            if (!row) return tell();
+            if (!row) return listChange();
             const routine = toRoutine(row);
-            if (this.concerns(routine, row.chatId, chatId)) return tell();
+            if (this.concerns(routine, row.chatId, chatId)) return listChange();
             if (row.chatId && !NOT_A_CHAT_ROUTINE.has(routine.actionName)) {
               const taskChats = await this.deps.tasks.repo.taskChatsAmong(
                 [row.chatId],
                 chatId,
                 owner,
               );
-              if (taskChats.length > 0) tell();
+              if (taskChats.length > 0) listChange();
             }
           })
-          .catch(() => tell());
+          .catch(listChange);
       }),
-      this.deps.following?.()?.onChange?.(() => {
-        follows = true;
-        tell();
-      }) ?? (() => {}),
+      this.deps.following?.()?.onChange?.(() => tell({ list: true, follows: true })) ?? (() => {}),
     ];
     return () => {
       closed = true;

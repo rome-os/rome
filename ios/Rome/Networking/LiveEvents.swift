@@ -27,11 +27,14 @@ enum LiveEvent: Sendable {
     case agentName(String?)
     /// A chat was renamed.
     case sessionName(sessionId: String, name: String)
-    /// Something a Concierge chat's task list holds changed
-    /// (`tasks_changed` on `chat.tasks:<chatId>`): read the list again.
-    /// `follows`: a follow was among what changed, so its source's state is
-    /// read again too (`GET /concierge/connectors`).
-    case taskListChanged(chatId: String, follows: Bool = false)
+    /// Something a Concierge chat's task list holds changed, or a task of
+    /// its owner's other Concierge chats (`tasks_changed` on
+    /// `chat.tasks:<chatId>`). `follows`: a follow was among what changed, so
+    /// its source's state is read again too (`GET /concierge/connectors`).
+    /// `taskIds`: the tasks that changed, so a task link reads only these
+    /// again; nil from an older instance, when any may have. `list`: false
+    /// when the list shows none of what changed, so it is not read again.
+    case taskListChanged(chatId: String, follows: Bool = false, taskIds: [String]? = nil, list: Bool = true)
     /// Events may have been missed: the app came back to the foreground, or
     /// the socket came back after a drop. Listeners refetch what they show.
     case reconnected
@@ -372,7 +375,12 @@ final class LiveEventsSocket: LiveEventSource {
             return .sessionName(sessionId: id, name: name)
         case "tasks_changed":
             guard let id = data["chatId"]?.string else { return nil }
-            return .taskListChanged(chatId: id, follows: data["follows"]?.bool == true)
+            return .taskListChanged(
+                chatId: id,
+                follows: data["follows"]?.bool == true,
+                taskIds: data["taskIds"]?.array.map { $0.compactMap(\.string) },
+                list: data["list"]?.bool != false
+            )
         case "message_insert":
             guard let message = data.decoded(ChatMessage.self) else { return nil }
             return .messageInsert(message)

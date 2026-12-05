@@ -89,6 +89,20 @@ export interface TaskStatusView extends ConciergeTaskStatusResult {
   expiredWaitAt: number | null;
 }
 
+/**
+ * Whether a task from Concierge chat `from` shows in `owner`'s chat
+ * `chatId`'s task list: its own chat's, and the main chat also lists the
+ * tasks started from chats on connected accounts, such as Discord, which
+ * have no task list of their own.
+ */
+export function inChatPanel(
+  from: { id: string; onConnection?: true },
+  chatId: string,
+  owner: ConciergeOwner,
+): boolean {
+  return from.id === chatId || (chatId === mainChatIdOf(owner) && from.onConnection === true);
+}
+
 export class ConciergeTasks {
   private notSynced = new Set<string>();
   private facts: TaskFactSources | null = null;
@@ -361,15 +375,8 @@ export class ConciergeTasks {
     now = Date.now(),
   ): Promise<ConciergeTaskDto[]> {
     const rows = await this.repo.listForPanel(new Date(now - doneDays * DAY_MS));
-    // The main chat also lists the tasks started from chats on connected
-    // accounts, such as Discord, which have no task list of their own.
-    const main = chatId === mainChatIdOf(owner);
     return this.toDtos(
-      rows.filter(
-        (row) =>
-          row.owner === owner &&
-          (row.conciergeChat.id === chatId || (main && row.conciergeChat.onConnection === true)),
-      ),
+      rows.filter((row) => row.owner === owner && inChatPanel(row.conciergeChat, chatId, owner)),
     );
   }
 

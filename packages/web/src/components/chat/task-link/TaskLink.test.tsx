@@ -55,17 +55,18 @@ function renderLinks(
   pane: ToolTasksHost | null = null,
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const live = fakeSocketLiveEventsClient();
+  const tree = (body: React.ReactNode, scope: string | null = chatId) => (
     <QueryClientProvider client={client}>
-      <LiveEventsClientContext.Provider value={fakeSocketLiveEventsClient()}>
+      <LiveEventsClientContext.Provider value={live}>
         <MemoryRouter initialEntries={["/chat/concierge"]}>
           <ToolTasksContext.Provider value={pane}>
             <Routes>
               <Route
                 path="/chat/concierge"
                 element={
-                  <TaskLinksScope chatId={chatId}>
-                    <p>{children}</p>
+                  <TaskLinksScope chatId={scope}>
+                    <p>{body}</p>
                   </TaskLinksScope>
                 }
               />
@@ -74,8 +75,14 @@ function renderLinks(
           </ToolTasksContext.Provider>
         </MemoryRouter>
       </LiveEventsClientContext.Provider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const rendered = render(tree(children));
+  return {
+    ...rendered,
+    rerender: (body: React.ReactNode, scope?: string | null) =>
+      rendered.rerender(tree(body, scope === undefined ? chatId : scope)),
+  };
 }
 
 function paneHost(compact: boolean, openTask = rs.fn()): ToolTasksHost {
@@ -215,5 +222,105 @@ describe("a task link in a Concierge message", () => {
       });
     });
     expect(await screen.findByRole("link", { name: "Agenda, Done" })).toBeTruthy();
+  });
+  it("reads again only the drawn task chats a change names, an ended one too", async () => {
+    known = [
+      { id: "a", name: "First", status: "active", endReason: null },
+      { id: "b", name: "Second", status: "active", endReason: null },
+      { id: "c", name: "Third", status: "ended", endReason: "done" },
+    ];
+    renderLinks(
+      <>
+        {link("a", "First")} {link("b", "Second")} {link("c", "Third")}
+      </>,
+    );
+    await screen.findByRole("link", { name: "Third, Done" });
+    expect(asked).toEqual(["a,b,c"]);
+    const socket = acceptLatestSocket();
+    const change = (data: Record<string, unknown>) =>
+      act(() => {
+        socket.receive({
+          type: "event",
+          topic: chatTasksTopicName("concierge"),
+          event: "tasks_changed",
+          data: { chatId: "concierge", ...data },
+        });
+      });
+    // Fails with every chip read on every change.
+    known = [{ ...known[0]!, status: "ended", endReason: "done" }, known[1]!, known[2]!];
+    change({ taskIds: ["a", "elsewhere"] });
+    expect(await screen.findByRole("link", { name: "First, Done" })).toBeTruthy();
+    expect(asked).toEqual(["a,b,c", "a"]);
+    // A change that names none of them reads nothing.
+    change({ taskIds: ["elsewhere"], list: false });
+    // An ended task its chat takes up again moves again.
+    known = [known[0]!, known[1]!, { ...known[2]!, status: "active", endReason: null }];
+    change({ taskIds: ["c"] });
+    expect(await screen.findByRole("link", { name: "Third, Active" })).toBeTruthy();
+    // An older server names none: every drawn one is read.
+    change({});
+    await waitFor(() => expect(asked).toEqual(["a,b,c", "a", "c", "a,b,c"]));
+  });
+
+  it("reads a chip drawn later alone, and many in pages the server takes", async () => {
+    known = Array.from({ length: 150 }, (_, i) => ({
+      id: `t${String(i).padStart(3, "0")}`,
+      name: `Task ${i}`,
+      status: "active" as const,
+      endReason: null,
+    }));
+    const { rerender } = renderLinks(
+      <>
+        {known.slice(0, 120).map((task) => (
+          <span key={task.id}>{link(task.id, task.name)}</span>
+        ))}
+      </>,
+    );
+    await screen.findByRole("link", { name: "Task 119, Active" });
+    // Fails with one read of every id: the server reads the first ones only.
+    expect(asked.map((ids) => ids.split(",").length)).toEqual([100, 20]);
+    asked = [];
+    rerender(
+      <>
+        {known.slice(0, 121).map((task) => (
+          <span key={task.id}>{link(task.id, task.name)}</span>
+        ))}
+      </>,
+    );
+    await screen.findByRole("link", { name: "Task 120, Active" });
+    expect(asked).toEqual(["t120"]);
+  });
+  it("reads a task chat that changed while its chip was not drawn once it is drawn again", async () => {
+    known = [{ id: "a", name: "First", status: "active", endReason: null }];
+    const { rerender } = renderLinks(link("a", "First"));
+    await screen.findByRole("link", { name: "First, Active" });
+    rerender(<>Scrolled away</>);
+    known = [{ ...known[0]!, status: "needs_you" }];
+    act(() => {
+      acceptLatestSocket().receive({
+        type: "event",
+        topic: chatTasksTopicName("concierge"),
+        event: "tasks_changed",
+        data: { chatId: "concierge", taskIds: ["a"] },
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked).toEqual(["a"]);
+    rerender(link("a", "First"));
+    expect(await screen.findByRole("link", { name: "First, Needs you" })).toBeTruthy();
+    expect(asked).toEqual(["a", "a"]);
+  });
+  it("draws a chat's chips at once when it is shown again, and reads them again", async () => {
+    known = [{ id: "a", name: "First", status: "active", endReason: null }];
+    const { rerender } = renderLinks(link("a", "First"));
+    await screen.findByRole("link", { name: "First, Active" });
+    // Another chat is shown, then this one again.
+    rerender(link("a", "First"), null);
+    known = [{ ...known[0]!, status: "needs_you" }];
+    rerender(link("a", "First"), "concierge");
+    // Fails when the chips start over: the link reads as its text first.
+    expect(screen.getByRole("link", { name: "First, Active" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "First, Needs you" })).toBeTruthy();
+    expect(asked).toEqual(["a", "a"]);
   });
 });

@@ -58,6 +58,9 @@ struct ChatScreen: View {
         .pageBackground()
         // The task links in its messages draw the task chats' live status.
         .environment(\.taskLinks, workspace.taskLinks(forChat: store.sessionId))
+        // Listened to only while on screen: the chat stays mounted, faded
+        // out, under the other sections.
+        .holdsTaskLinks(visible ? workspace.taskLinks(forChat: store.sessionId) : nil)
         .providerFailurePrompts(store, workspace: workspace)
         // Whether the chat follows the default, read each time it opens.
         .task(id: "\(store.sessionId)|\(visible)") { if visible { await store.readChatSession() } }
