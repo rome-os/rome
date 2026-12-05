@@ -2,25 +2,52 @@
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import i18n from "@/i18n";
+import type { DesktopQuickStartShortcut } from "@/lib/electron-shell";
 import { ShortcutsGroup } from "./shortcuts-group";
 
 rs.mock("@/hooks/use-concierge", () => ({ useConciergeName: () => "Milo" }));
 
-const ALT_SPACE = { accelerator: "Alt+Space", label: "⌥Space", registered: true };
+const ALT_SPACE: DesktopQuickStartShortcut = {
+  accelerator: "Alt+Space",
+  label: "⌥Space",
+  registered: true,
+  recording: false,
+  problem: null,
+};
+const RECORDING: DesktopQuickStartShortcut = { ...ALT_SPACE, recording: true };
+const OFF: DesktopQuickStartShortcut = {
+  accelerator: null,
+  label: null,
+  registered: false,
+  recording: false,
+  problem: null,
+};
 
-function bridge(initial: unknown = ALT_SPACE) {
+/** The Mac app's bridge; `push` is the app telling the page the key changed. */
+function bridge(initial: DesktopQuickStartShortcut | null = ALT_SPACE) {
+  let listener: ((shortcut: DesktopQuickStartShortcut) => void) | null = null;
   const value = {
     get: rs.fn(async () => initial),
-    set: rs.fn(),
-    record: rs.fn(async () => {}),
+    record: rs.fn(async (recording: boolean) => (recording ? RECORDING : ALT_SPACE)),
+    turnOff: rs.fn(async () => OFF),
+    onChange: rs.fn((callback: (shortcut: DesktopQuickStartShortcut) => void) => {
+      listener = callback;
+      return () => {
+        listener = null;
+      };
+    }),
   };
   window.rome = { quickStartShortcut: value };
-  return value;
+  const push = async (shortcut: DesktopQuickStartShortcut) => {
+    await act(async () => listener?.(shortcut));
+  };
+  return { ...value, push, listening: () => listener !== null };
 }
 
 async function mount() {
-  render(<ShortcutsGroup />);
+  const view = render(<ShortcutsGroup />);
   await act(async () => {});
+  return view;
 }
 
 const keyButton = () => screen.getByRole("button", { name: "Change the quick start shortcut" });
@@ -42,108 +69,71 @@ describe("ShortcutsGroup", () => {
     expect(screen.queryByText("Shortcuts")).toBeNull();
   });
 
-  it("shows the key the Mac app holds", async () => {
+  it("shows the key the Mac app holds, with ✕ to turn it off", async () => {
     bridge();
     await mount();
     expect(screen.getByText("Shortcuts")).toBeTruthy();
     expect(screen.getByText("Opens a box for a message to Milo from any app")).toBeTruthy();
     expect(keyButton().textContent).toBe("⌥Space");
+    expect(screen.getByRole("button", { name: "Turn off the shortcut" })).toBeTruthy();
   });
 
-  it("records a new key, letting the old one through meanwhile", async () => {
+  it("has the Mac app record a new key, and shows what the app made of it", async () => {
     const app = bridge();
-    const next = { accelerator: "Command+Shift+K", label: "⇧⌘K", registered: true };
-    app.set.mockResolvedValue({ shortcut: next, refused: null });
     await mount();
-    fireEvent.click(keyButton());
-    const recorder = screen.getByRole("button", { name: "Type a shortcut…" });
+    await act(async () => {
+      fireEvent.click(keyButton());
+    });
     expect(app.record).toHaveBeenLastCalledWith(true);
-    fireEvent.keyDown(recorder, { key: "Meta", metaKey: true });
-    expect(app.set).not.toHaveBeenCalled();
-    await act(async () => {
-      fireEvent.keyDown(recorder, { key: "k", code: "KeyK", metaKey: true, shiftKey: true });
-    });
-    expect(app.set).toHaveBeenCalledExactlyOnceWith({
-      code: "KeyK",
-      meta: true,
-      ctrl: false,
-      alt: false,
-      shift: true,
-    });
+    const recorder = screen.getByRole("button", { name: "Type a shortcut…" });
+    expect(recorder.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Turn off the shortcut" })).toBeNull();
+
+    await app.push({ ...RECORDING, problem: { reason: "invalid" } });
+    expect(screen.getByRole("alert").textContent).toBe("Use ⌃ or ⌥ with a key.");
+
+    await app.push({ ...ALT_SPACE, accelerator: "Shift+Command+K", label: "⇧⌘K" });
     expect(keyButton().textContent).toBe("⇧⌘K");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("keeps the old key on Esc", async () => {
+  it("says ⌥D belongs to the share shortcut, and when a key does not work", async () => {
     const app = bridge();
     await mount();
-    fireEvent.click(keyButton());
-    fireEvent.keyDown(screen.getByRole("button", { name: "Type a shortcut…" }), {
-      key: "Escape",
-    });
-    expect(app.record).toHaveBeenLastCalledWith(false);
-    expect(app.set).not.toHaveBeenCalled();
-    expect(keyButton().textContent).toBe("⌥Space");
-  });
-
-  it("says why the Mac app refused a key, and keeps the old one", async () => {
-    const app = bridge();
-    app.set.mockResolvedValue({ shortcut: ALT_SPACE, refused: { reason: "taken", label: "⌃⌥2" } });
-    await mount();
-    fireEvent.click(keyButton());
-    await act(async () => {
-      fireEvent.keyDown(screen.getByRole("button", { name: "Type a shortcut…" }), {
-        key: "2",
-        code: "Digit2",
-        ctrlKey: true,
-        altKey: true,
-      });
-    });
-    expect(screen.getByRole("alert").textContent).toBe(
-      "⌃⌥2 is used by another app. Choose another shortcut.",
-    );
-    expect(keyButton().textContent).toBe("⌥Space");
-  });
-
-  it("says ⌥D belongs to the share shortcut", async () => {
-    const app = bridge();
-    app.set.mockResolvedValue({
-      shortcut: ALT_SPACE,
-      refused: { reason: "reserved", label: "⌥D" },
-    });
-    await mount();
-    fireEvent.click(keyButton());
-    await act(async () => {
-      fireEvent.keyDown(screen.getByRole("button", { name: "Type a shortcut…" }), {
-        key: "d",
-        code: "KeyD",
-        altKey: true,
-      });
-    });
+    await app.push({ ...RECORDING, problem: { reason: "reserved", label: "⌥D" } });
     expect(screen.getByRole("alert").textContent).toBe(
       "⌥D is Rome's share shortcut. Choose another shortcut.",
     );
-  });
-
-  it("says when another app already holds the key", async () => {
-    bridge({ ...ALT_SPACE, registered: false });
-    await mount();
+    await app.push({
+      ...ALT_SPACE,
+      registered: false,
+      problem: { reason: "taken", label: "⌥Space" },
+    });
     expect(screen.getByRole("alert").textContent).toBe(
-      "⌥Space is used by another app. Choose another shortcut.",
+      "⌥Space does not work right now. Another app or macOS may be using it. Choose another shortcut.",
     );
   });
 
-  it("turns the key off", async () => {
+  it("ends recording when the key loses focus, or Settings closes", async () => {
+    const app = bridge(RECORDING);
+    const view = await mount();
+    fireEvent.blur(screen.getByRole("button", { name: "Type a shortcut…" }));
+    expect(app.record).toHaveBeenLastCalledWith(false);
+
+    app.record.mockClear();
+    view.unmount();
+    expect(app.record).toHaveBeenCalledExactlyOnceWith(false);
+    expect(app.listening()).toBe(false);
+  });
+
+  it("turns the key off with ✕", async () => {
     const app = bridge();
-    app.set.mockResolvedValue({
-      shortcut: { accelerator: null, label: null, registered: false },
-      refused: null,
-    });
     await mount();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+      fireEvent.click(screen.getByRole("button", { name: "Turn off the shortcut" }));
     });
-    expect(app.set).toHaveBeenCalledExactlyOnceWith(null);
+    expect(app.turnOff).toHaveBeenCalledOnce();
     expect(keyButton().textContent).toBe("Off");
-    expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Turn off the shortcut" })).toBeNull();
   });
 });

@@ -39,11 +39,11 @@
       "description": "在任意应用中打开一个小框，给 {{name}} 发消息",
       "recording": "请按下快捷键…",
       "change": "更改快速开始的快捷键",
-      "turnOff": "关闭",
+      "turnOff": "关闭快捷键",
       "off": "已关闭",
-      "taken": "{{key}} 已被其他应用占用，请换一个快捷键。",
+      "taken": "{{key}} 现在用不了，可能被其他应用或系统占用。请换一个快捷键。",
       "reserved": "{{key}} 是 Rome 的分享快捷键，请换一个快捷键。",
-      "needsModifier": "快捷键需要包含 ⌘、⌃ 或 ⌥。"
+      "invalid": "请用 ⌃ 或 ⌥ 加一个键。"
     }
   },
   "common": {

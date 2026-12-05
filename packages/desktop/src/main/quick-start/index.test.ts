@@ -1,3 +1,4 @@
+import { EventEmitter } from "events";
 import { PassThrough } from "stream";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
@@ -23,9 +24,9 @@ rs.mock("../logger", () => ({
 }));
 
 import {
-  changeQuickStartKey,
   type QuickStartDeps,
   type QuickStartHelper,
+  type RecorderContents,
   setupQuickStart,
 } from "./index";
 import { QUICK_START_KEY } from "./state";
@@ -116,12 +117,17 @@ describe("the quick start key", () => {
       accelerator: "Alt+Space",
       label: "⌥Space",
       registered: true,
+      recording: false,
+      problem: null,
     });
   });
 
   it("says when another app holds it", () => {
     electron.taken.add("Alt+Space");
-    expect(setup().quickStart.shortcut()).toMatchObject({ registered: false });
+    expect(setup().quickStart.shortcut()).toMatchObject({
+      registered: false,
+      problem: { reason: "taken", label: "⌥Space" },
+    });
   });
 
   it("moves to a new key and saves it, or keeps the old one when another app holds the new one", () => {
@@ -148,60 +154,177 @@ describe("the quick start key", () => {
       accelerator: null,
       label: null,
       registered: false,
+      recording: false,
+      problem: null,
     });
-  });
-
-  it("lets the key through while Settings records a new one", () => {
-    const { quickStart } = setup();
-    quickStart.setRecording(true);
-    expect(electron.shortcuts.size).toBe(0);
-    quickStart.setRecording(false);
-    expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
   });
 });
 
-describe("changeQuickStartKey", () => {
-  const key = (
+/** A page in the main window: keys pressed in it, and whether main let them through. */
+function fakePage() {
+  const emitter = new EventEmitter();
+  let destroyed = false;
+  const contents = {
+    on: (event: string, listener: (...args: unknown[]) => void) => {
+      emitter.on(event, listener);
+      return contents;
+    },
+    removeListener: (event: string, listener: (...args: unknown[]) => void) => {
+      emitter.removeListener(event, listener);
+      return contents;
+    },
+    isDestroyed: () => destroyed,
+  };
+  /** Presses `key` (a KeyboardEvent key) at `code`; true when the page got it. */
+  const press = (
+    key: string,
     code: string,
-    mods: Partial<Record<"meta" | "ctrl" | "alt" | "shift", boolean>>,
-  ) => ({
-    code,
-    meta: false,
-    ctrl: false,
-    alt: false,
-    shift: false,
-    ...mods,
+    mods: Partial<Record<"meta" | "control" | "alt" | "shift", boolean>> = {},
+  ) => {
+    let prevented = false;
+    const input = {
+      type: "keyDown",
+      key,
+      code,
+      meta: false,
+      control: false,
+      alt: false,
+      shift: false,
+      isAutoRepeat: false,
+      ...mods,
+    };
+    emitter.emit("before-input-event", { preventDefault: () => (prevented = true) }, input);
+    return !prevented;
+  };
+  return {
+    contents: contents as unknown as RecorderContents,
+    press,
+    listeners: () => emitter.eventNames().length,
+    emit: (event: string) => emitter.emit(event),
+    destroy: () => {
+      destroyed = true;
+      emitter.emit("destroyed");
+    },
+  };
+}
+
+describe("recording a new key", () => {
+  it("pauses Rome's keys, takes a usable key, and holds it from then on", () => {
+    const settings = memorySettings();
+    const pauseOtherKeys = rs.fn();
+    const { quickStart } = setup({ pauseOtherKeys }, settings);
+    const changed = rs.fn();
+    quickStart.onChange(changed);
+    const page = fakePage();
+    quickStart.record(page.contents);
+    expect(electron.shortcuts.size).toBe(0);
+    expect(pauseOtherKeys).toHaveBeenLastCalledWith(true);
+    expect(quickStart.shortcut()).toMatchObject({
+      recording: true,
+      registered: true,
+      problem: null,
+    });
+
+    // Holding a modifier is not a key yet, and the page gets none of it.
+    expect(page.press("Meta", "MetaLeft", { meta: true })).toBe(false);
+    expect(quickStart.shortcut().recording).toBe(true);
+    expect(page.press("K", "KeyK", { meta: true, shift: true })).toBe(false);
+
+    expect(quickStart.shortcut()).toMatchObject({
+      accelerator: "Shift+Command+K",
+      label: "⇧⌘K",
+      registered: true,
+      recording: false,
+    });
+    expect([...electron.shortcuts.keys()]).toEqual(["Shift+Command+K"]);
+    expect(settings.values.get(QUICK_START_KEY)).toBe("Shift+Command+K");
+    expect(pauseOtherKeys).toHaveBeenLastCalledWith(false);
+    expect(page.listeners()).toBe(0);
+    expect(changed).toHaveBeenCalled();
+    // Recording over, the page gets its keys again.
+    expect(page.press("k", "KeyK", { meta: true })).toBe(true);
   });
 
-  it("takes a usable key, and null turns the key off", () => {
-    const { quickStart } = setup();
-    expect(changeQuickStartKey(quickStart, key("KeyK", { meta: true, shift: true }))).toEqual({
-      shortcut: { accelerator: "Shift+Command+K", label: "⇧⌘K", registered: true },
-      refused: null,
-    });
-    expect(changeQuickStartKey(quickStart, null).shortcut.accelerator).toBeNull();
-  });
-
-  it("refuses a key without ⌘, ⌃ or ⌥, ⌥D, or a held key, and the old key works again", () => {
-    const { quickStart } = setup();
-    quickStart.setRecording(true);
-    expect(changeQuickStartKey(quickStart, key("KeyA", {})).refused).toEqual({
-      reason: "needs-modifier",
-    });
-    expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
-
-    quickStart.setRecording(true);
-    expect(changeQuickStartKey(quickStart, key("KeyD", { alt: true })).refused).toEqual({
-      reason: "reserved",
-      label: "⌥D",
-    });
-    expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
-
+  it("refuses a key it can't use with the reason, and keeps recording", () => {
     electron.taken.add("Control+Alt+2");
-    quickStart.setRecording(true);
-    const change = changeQuickStartKey(quickStart, key("Digit2", { ctrl: true, alt: true }));
-    expect(change.refused).toEqual({ reason: "taken", label: "⌃⌥2" });
-    expect(change.shortcut).toMatchObject({ accelerator: "Alt+Space", registered: true });
+    const { quickStart } = setup();
+    const page = fakePage();
+    quickStart.record(page.contents);
+
+    for (const [key, code, mods] of [
+      ["a", "KeyA", {}],
+      ["c", "KeyC", { meta: true }],
+      ["§", "IntlBackslash", { alt: true }],
+    ] as const) {
+      page.press(key, code, mods);
+      expect(quickStart.shortcut()).toMatchObject({
+        recording: true,
+        problem: { reason: "invalid" },
+      });
+    }
+    page.press("∂", "KeyD", { alt: true });
+    expect(quickStart.shortcut().problem).toEqual({ reason: "reserved", label: "⌥D" });
+    page.press("™", "Digit2", { control: true, alt: true });
+    expect(quickStart.shortcut().problem).toEqual({ reason: "taken", label: "⌃⌥2" });
+    expect(electron.shortcuts.size).toBe(0);
+
+    // A function key needs no modifier.
+    page.press("F13", "F13");
+    expect(quickStart.shortcut()).toMatchObject({
+      accelerator: "F13",
+      recording: false,
+      problem: null,
+    });
+  });
+
+  it("ends on Esc keeping the old key, and Delete turns the key off", () => {
+    const settings = memorySettings();
+    const { quickStart } = setup({}, settings);
+    const page = fakePage();
+    quickStart.record(page.contents);
+    expect(page.press("Escape", "Escape")).toBe(false);
+    expect(quickStart.shortcut()).toMatchObject({ accelerator: "Alt+Space", recording: false });
+    expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
+
+    quickStart.record(page.contents);
+    page.press("Backspace", "Backspace");
+    expect(quickStart.shortcut()).toMatchObject({ accelerator: null, recording: false });
+    expect(electron.shortcuts.size).toBe(0);
+    expect(settings.values.get(QUICK_START_KEY)).toBe("");
+  });
+
+  it("lets Tab move on, and ends", () => {
+    const { quickStart } = setup();
+    const page = fakePage();
+    quickStart.record(page.contents);
+    expect(page.press("Tab", "Tab")).toBe(true);
+    expect(quickStart.shortcut().recording).toBe(false);
+  });
+
+  it("ends, giving the old key back, when the page reloads, crashes or closes", () => {
+    for (const end of ["did-navigate", "render-process-gone", "destroyed"]) {
+      electron.shortcuts.clear();
+      const { quickStart } = setup();
+      const page = fakePage();
+      quickStart.record(page.contents);
+      if (end === "destroyed") page.destroy();
+      else page.emit(end);
+      expect(quickStart.shortcut().recording).toBe(false);
+      expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
+    }
+  });
+
+  it("ends when Settings stops it, and a refusal is gone once it ends", () => {
+    const { quickStart } = setup();
+    const page = fakePage();
+    quickStart.record(page.contents);
+    page.press("a", "KeyA");
+    expect(quickStart.shortcut().problem).toEqual({ reason: "invalid" });
+    quickStart.stopRecording();
+    expect(quickStart.shortcut()).toMatchObject({ recording: false, problem: null });
+    expect([...electron.shortcuts.keys()]).toEqual(["Alt+Space"]);
+    quickStart.record(page.contents);
+    expect(quickStart.shortcut().problem).toBeNull();
   });
 });
 

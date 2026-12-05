@@ -132,6 +132,13 @@ export function desktopFolderPicker():
     : null;
 }
 
+/** Why the Mac app refused a key pressed while recording, or why the saved key does not work. */
+export type DesktopQuickStartProblem =
+  | null
+  | { reason: "invalid" }
+  | { reason: "reserved"; label: string }
+  | { reason: "taken"; label: string };
+
 /** The quick start key as the Mac app holds it. */
 export interface DesktopQuickStartShortcut {
   /** Null when the key is off. */
@@ -140,35 +147,23 @@ export interface DesktopQuickStartShortcut {
   label: string | null;
   /** False when another app holds the key, so pressing it does nothing. */
   registered: boolean;
+  /** True while the Mac app waits for a new key. */
+  recording: boolean;
+  problem: DesktopQuickStartProblem;
 }
 
-/** A key pressed while Settings records the quick start key. */
-export interface DesktopKeyPress {
-  code: string;
-  meta: boolean;
-  ctrl: boolean;
-  alt: boolean;
-  shift: boolean;
-}
-
-/** What the Mac app made of a new key: the key it now holds, and why it refused one. */
-export interface DesktopQuickStartChange {
-  shortcut: DesktopQuickStartShortcut;
-  refused:
-    | null
-    | { reason: "needs-modifier" }
-    | { reason: "reserved"; label: string }
-    | { reason: "taken"; label: string };
-}
-
-/** The Mac app's quick start key, which Settings shows and changes. */
+/**
+ * The Mac app's quick start key, which Settings shows and changes. The app
+ * records a new key itself from the keys this page gets, so the page sees
+ * none of them while it records, and tells the page what came of it.
+ */
 export interface DesktopQuickStartShortcutBridge {
   /** Null where the app has no quick start. */
   get(): Promise<DesktopQuickStartShortcut | null>;
-  /** Null turns the key off. */
-  set(press: DesktopKeyPress | null): Promise<DesktopQuickStartChange>;
-  /** Lets the current key through while a new one is recorded. */
-  record(recording: boolean): Promise<void>;
+  /** Starts or ends recording. */
+  record(recording: boolean): Promise<DesktopQuickStartShortcut>;
+  turnOff(): Promise<DesktopQuickStartShortcut>;
+  onChange(callback: (shortcut: DesktopQuickStartShortcut) => void): () => void;
 }
 
 /** The quick start key's bridge, or null in a browser or an app without it. */
@@ -177,8 +172,9 @@ export function desktopQuickStartShortcut(): DesktopQuickStartShortcutBridge | n
   const bridge = (window.rome as { quickStartShortcut?: Partial<DesktopQuickStartShortcutBridge> })
     .quickStartShortcut;
   return typeof bridge?.get === "function" &&
-    typeof bridge.set === "function" &&
-    typeof bridge.record === "function"
+    typeof bridge.record === "function" &&
+    typeof bridge.turnOff === "function" &&
+    typeof bridge.onChange === "function"
     ? (bridge as DesktopQuickStartShortcutBridge)
     : null;
 }

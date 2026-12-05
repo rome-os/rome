@@ -415,8 +415,19 @@ async function bootstrap() {
             locale: locale.resolve,
             helperPath: quickStartHelperPath(app.isPackaged),
             logoPath: quickStartLogoPath(app.isPackaged),
+            pauseOtherKeys: (paused) => shareShortcut?.setPaused(paused),
           })
         : null;
+    // The open Rome's Settings shows the key as it changes, there or from the tray.
+    quickStart?.onChange(() => {
+      const origin = instanceOrigin();
+      const shortcut = quickStart?.shortcut();
+      if (!origin || !shortcut) return;
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed() || !window.webContents.getURL().startsWith(`${origin}/`)) continue;
+        window.webContents.send("quickStart:changed", shortcut);
+      }
+    });
 
     // macOS only, and not yet macOS 27: the panel window type is what makes the
     // pill unobtrusive, and it is AppKit's.

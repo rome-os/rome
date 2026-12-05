@@ -56,18 +56,32 @@ function keyName(code: string): string | null {
   if (letter) return letter[1];
   const digit = /^Digit([0-9])$/.exec(code);
   if (digit) return digit[1];
-  if (/^F([1-9]|1[0-9]|20)$/.test(code)) return code;
+  if (isFunctionKey(code)) return code;
   return NAMED_KEYS[code]?.name ?? null;
 }
 
+/** Whether `key` is a function key, which may stand alone: no app types with one. */
+function isFunctionKey(key: string): boolean {
+  return /^F([1-9]|1[0-9]|20)$/.test(key);
+}
+
 /**
- * The accelerator for a key pressed in Settings, or null when it can't be one:
- * a key with no ⌘, ⌃ or ⌥ would take that key from every app, and a modifier
- * alone is not a key.
+ * Whether these modifiers may hold a key for every app. ⌃ or ⌥ may. ⌘ alone
+ * may not: each app has its own ⌘ keys, such as ⌘C, so ⌘ needs ⇧ with it.
+ * ⇧ alone types capitals.
+ */
+function modifiersFit(mods: { meta: boolean; ctrl: boolean; alt: boolean; shift: boolean }) {
+  return mods.ctrl || mods.alt || (mods.meta && mods.shift);
+}
+
+/**
+ * The accelerator for a key pressed while Settings records, or null when it
+ * can't be one: see `modifiersFit`. A function key needs no modifier, and a
+ * modifier alone is not a key.
  */
 export function acceleratorFor(press: KeyPress): string | null {
   const key = keyName(press.code);
-  if (!key || !(press.meta || press.ctrl || press.alt)) return null;
+  if (!key || !(isFunctionKey(key) || modifiersFit(press))) return null;
   return [...MODIFIERS.filter((m) => m.of(press)).map((m) => m.name), key].join("+");
 }
 
@@ -75,15 +89,20 @@ export function acceleratorFor(press: KeyPress): string | null {
 function isAccelerator(value: string): boolean {
   const parts = value.split("+");
   const key = parts.pop();
-  if (!key || parts.length === 0) return false;
+  if (!key) return false;
   const names: string[] = MODIFIERS.map((m) => m.name);
   if (!parts.every((part) => names.includes(part))) return false;
-  if (!parts.some((part) => part !== "Shift")) return false;
-  return (
+  const known =
     /^[A-Z0-9]$/.test(key) ||
-    /^F([1-9]|1[0-9]|20)$/.test(key) ||
-    Object.values(NAMED_KEYS).some((named) => named.name === key)
-  );
+    isFunctionKey(key) ||
+    Object.values(NAMED_KEYS).some((named) => named.name === key);
+  const mods = {
+    meta: parts.includes("Command"),
+    ctrl: parts.includes("Control"),
+    alt: parts.includes("Alt"),
+    shift: parts.includes("Shift"),
+  };
+  return known && (isFunctionKey(key) || modifiersFit(mods));
 }
 
 /** `accelerator` as macOS prints it, such as ⌥Space. */

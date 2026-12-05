@@ -18,6 +18,16 @@ import { quickStartStrings } from "./strings";
 
 const log = createLogger("quick-start");
 
+/** Keys that only modify another: holding one is not a key yet. */
+const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift", "CapsLock", "Fn"]);
+
+/** Why the key Settings asked for, or the saved one, does not work. */
+export type QuickStartProblem =
+  | null
+  | { reason: "invalid" }
+  | { reason: "reserved"; label: string }
+  | { reason: "taken"; label: string };
+
 /** The quick start key as Settings and the tray show it. */
 export interface QuickStartShortcut {
   /** The accelerator, or null when the user turned the key off. */
@@ -26,28 +36,32 @@ export interface QuickStartShortcut {
   label: string | null;
   /** False when another app holds the key, so pressing it does nothing. */
   registered: boolean;
+  /** True while Settings waits for a new key. */
+  recording: boolean;
+  /** The last key refused while recording, else the saved key when another app holds it. */
+  problem: QuickStartProblem;
 }
 
-/** What a key pressed in Settings made of the quick start key. */
-export interface QuickStartChange {
-  shortcut: QuickStartShortcut;
-  refused:
-    | null
-    | { reason: "needs-modifier" }
-    | { reason: "reserved"; label: string }
-    | { reason: "taken"; label: string };
-}
+/** The part of a page's WebContents the recorder listens to. Injected in tests. */
+export type RecorderContents = Pick<Electron.WebContents, "on" | "removeListener" | "isDestroyed">;
 
 export interface QuickStart {
   shortcut(): QuickStartShortcut;
   /** Makes `accelerator` the key, or turns the key off with null. Throws, keeping the old key, when another app holds it. */
   setShortcut(accelerator: string | null): QuickStartShortcut;
-  /** Lets the key through to Settings while it records a new one. */
-  setRecording(recording: boolean): void;
+  /**
+   * Takes the next key pressed in `contents` as the new key, before the page
+   * or the menu sees it. Rome's own keys pause meanwhile. A key that can't be
+   * used is refused with the reason, and recording goes on. Esc ends it,
+   * Delete turns the key off. Recording also ends when the page goes away.
+   */
+  record(contents: RecorderContents): void;
+  /** Ends recording, keeping the old key. */
+  stopRecording(): void;
   /** Opens the box, or hides it when it shows. */
   toggle(): void;
-  /** One consumer (the tray); a second call replaces the first. */
-  onChange(callback: () => void): void;
+  /** Calls `listener` whenever what `shortcut()` returns changes. */
+  onChange(listener: () => void): () => void;
 }
 
 /** The part of the helper process this module uses. Injected in tests. */
@@ -74,6 +88,8 @@ export interface QuickStartDeps {
   /** The Rome mark the box shows; null leaves it out. */
   logoPath?: string | null;
   spawnHelper?: (path: string) => QuickStartHelper;
+  /** Pauses Rome's other global keys while Settings records, so a press of one reaches the recorder. */
+  pauseOtherKeys?: (paused: boolean) => void;
 }
 
 /** What the helper reports, one JSON object per line (swift/QuickStartPanel.swift). */
@@ -90,8 +106,10 @@ type HelperMessage =
  */
 export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps): QuickStart {
   let registered: string | null = null;
-  let recording = false;
-  let changed: (() => void) | null = null;
+  // The page recording a new key, and how to stop listening to it.
+  let recorder: { detach: () => void } | null = null;
+  let refused: QuickStartProblem = null;
+  const listeners = new Set<() => void>();
   let helper: QuickStartHelper | null = null;
   let visible = false;
   // The last list, so the box opens at once while a fresh one loads.
@@ -102,11 +120,21 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
 
   const shortcut = (): QuickStartShortcut => {
     const accelerator = current();
+    const label = accelerator ? acceleratorLabel(accelerator) : null;
+    const recording = recorder !== null;
+    // Paused while recording, which is not another app holding it.
+    const held = accelerator !== null && (recording || registered === accelerator);
     return {
       accelerator,
-      label: accelerator ? acceleratorLabel(accelerator) : null,
-      registered: accelerator !== null && registered === accelerator,
+      label,
+      registered: held,
+      recording,
+      problem: refused ?? (label && !held ? { reason: "taken", label } : null),
     };
+  };
+
+  const notify = (): void => {
+    for (const listener of listeners) listener();
   };
 
   const write = (message: Record<string, unknown>): void => {
@@ -164,23 +192,42 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
     if (!deps.helperPath) return null;
     let started: QuickStartHelper;
     try {
-      started = (deps.spawnHelper ?? ((path) => spawn(path, [], { stdio: "pipe" })))(
-        deps.helperPath,
-      );
+      // stderr is not read, so it is not a pipe: AppKit's logs could fill one
+      // and stop the helper.
+      started = (
+        deps.spawnHelper ??
+        ((path) =>
+          spawn(path, [], {
+            stdio: ["pipe", "pipe", "ignore"],
+          }) as unknown as QuickStartHelper)
+      )(deps.helperPath);
     } catch (err) {
       log.warn(`The quick start helper did not start (${String(err)})`);
       return null;
     }
     createInterface({ input: started.stdout }).on("line", onLine);
-    started.on("exit", (code) => {
-      // Started again on the next press.
+    // Started again on the next press.
+    const forget = (): void => {
       if (helper === started) {
         helper = null;
         visible = false;
       }
+    };
+    started.on("exit", (code) => {
+      forget();
       if (code) log.warn(`The quick start helper exited with ${code}`);
     });
-    started.on("error", (err) => log.warn(`The quick start helper failed (${String(err)})`));
+    // A spawn that failed, such as a helper that can't run.
+    started.on("error", (err) => {
+      forget();
+      log.warn(`The quick start helper failed (${String(err)})`);
+    });
+    // A write to a helper that has just died, before its exit arrives.
+    started.stdin.on("error", (err) => {
+      forget();
+      started.kill();
+      log.warn(`Could not write to the quick start helper (${String(err)})`);
+    });
     helper = started;
     return started;
   };
@@ -232,6 +279,91 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
     return ok;
   };
 
+  /** Rome's keys off while Settings records, so their presses reach it; back on after. */
+  const pause = (paused: boolean): void => {
+    register(paused ? null : current());
+    deps.pauseOtherKeys?.(paused);
+  };
+
+  const stopRecording = (): void => {
+    if (!recorder) return;
+    recorder.detach();
+    recorder = null;
+    // A refusal answers a key pressed while recording, so it goes with it.
+    refused = null;
+    pause(false);
+    notify();
+  };
+
+  /** A key pressed while recording: saved when it can be the key, else refused with the reason. */
+  const tryKey = (press: KeyPress): void => {
+    const accelerator = acceleratorFor(press);
+    if (!accelerator) {
+      refused = { reason: "invalid" };
+    } else if (RESERVED_ACCELERATORS.includes(accelerator)) {
+      refused = { reason: "reserved", label: acceleratorLabel(accelerator) };
+    } else if (!register(accelerator)) {
+      refused = { reason: "taken", label: acceleratorLabel(accelerator) };
+    } else {
+      // Held now; stopping registers it again from the saved value.
+      refused = null;
+      settings.write(QUICK_START_KEY, accelerator);
+      stopRecording();
+      return;
+    }
+    notify();
+  };
+
+  const record = (contents: RecorderContents): void => {
+    if (recorder) stopRecording();
+    refused = null;
+    const onInput = (event: Electron.Event, input: Electron.Input): void => {
+      if (input.type !== "keyDown") return;
+      const plain = !input.meta && !input.control && !input.alt && !input.shift;
+      // Tab moves on, as in any field, and recording ends with the focus.
+      if (plain && input.key === "Tab") {
+        stopRecording();
+        return;
+      }
+      // Nothing reaches the page or the menu while recording: Esc would close
+      // Settings, and ⌘W the window.
+      event.preventDefault();
+      if (input.isAutoRepeat || MODIFIER_KEYS.has(input.key)) return;
+      if (plain && input.key === "Escape") {
+        stopRecording();
+      } else if (plain && (input.key === "Backspace" || input.key === "Delete")) {
+        refused = null;
+        settings.write(QUICK_START_KEY, "");
+        stopRecording();
+      } else {
+        tryKey({
+          code: input.code,
+          meta: input.meta,
+          ctrl: input.control,
+          alt: input.alt,
+          shift: input.shift,
+        });
+      }
+    };
+    // The page went away: a reload, a crash, or the window closed.
+    const onGone = (): void => stopRecording();
+    contents.on("before-input-event", onInput);
+    contents.on("did-navigate", onGone);
+    contents.on("render-process-gone", onGone);
+    contents.on("destroyed", onGone);
+    recorder = {
+      detach: () => {
+        if (contents.isDestroyed()) return;
+        contents.removeListener("before-input-event", onInput);
+        contents.removeListener("did-navigate", onGone);
+        contents.removeListener("render-process-gone", onGone);
+        contents.removeListener("destroyed", onGone);
+      },
+    };
+    pause(true);
+    notify();
+  };
+
   const initial = current();
   if (initial && !register(initial)) {
     log.warn(`${acceleratorLabel(initial)} is used by another app, so quick start has no key`);
@@ -246,7 +378,7 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
   return {
     shortcut,
     setShortcut: (accelerator) => {
-      recording = false;
+      stopRecording();
       const previous = current();
       if (!register(accelerator)) {
         register(previous);
@@ -254,45 +386,17 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
           `${accelerator ? acceleratorLabel(accelerator) : ""} is used by another app.`,
         );
       }
+      refused = null;
       settings.write(QUICK_START_KEY, accelerator ?? "");
-      changed?.();
+      notify();
       return shortcut();
     },
-    setRecording: (next) => {
-      if (next === recording) return;
-      recording = next;
-      register(next ? null : current());
-    },
+    record,
+    stopRecording,
     toggle,
-    onChange: (callback) => {
-      changed = callback;
+    onChange: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
   };
-}
-
-/**
- * Applies a key pressed in Settings, or null to turn the key off. A key that
- * can't be used is refused with the reason, and the old key works again.
- */
-export function changeQuickStartKey(box: QuickStart, press: KeyPress | null): QuickStartChange {
-  const accelerator = press ? acceleratorFor(press) : null;
-  if (press && !accelerator) {
-    box.setRecording(false);
-    return { shortcut: box.shortcut(), refused: { reason: "needs-modifier" } };
-  }
-  if (accelerator && RESERVED_ACCELERATORS.includes(accelerator)) {
-    box.setRecording(false);
-    return {
-      shortcut: box.shortcut(),
-      refused: { reason: "reserved", label: acceleratorLabel(accelerator) },
-    };
-  }
-  try {
-    return { shortcut: box.setShortcut(accelerator), refused: null };
-  } catch {
-    return {
-      shortcut: box.shortcut(),
-      refused: { reason: "taken", label: accelerator ? acceleratorLabel(accelerator) : "" },
-    };
-  }
 }

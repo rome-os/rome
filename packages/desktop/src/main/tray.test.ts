@@ -378,7 +378,7 @@ describe("quickStartItems", () => {
     label: string | null;
     registered: boolean;
   }) => ({
-    shortcut: () => shortcut,
+    shortcut: () => ({ recording: false, problem: null, ...shortcut }),
     setShortcut: rs.fn(),
     toggle: rs.fn(),
   });

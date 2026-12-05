@@ -537,6 +537,10 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool
   {
     let row = table.selectedRow
+    let arrow =
+      selector == #selector(NSResponder.moveDown(_:)) || selector == #selector(NSResponder.moveUp(_:))
+    // Nothing matches the filter: there is no row to move to.
+    if arrow && shown.isEmpty { return true }
     switch selector {
     case #selector(NSResponder.moveDown(_:)):
       let next = min(row + 1, shown.count - 1)

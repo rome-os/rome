@@ -39,11 +39,19 @@ const apps = {
  */
 const quickStartShortcut = {
   get: (): Promise<QuickStartShortcut | null> => ipcRenderer.invoke("quickStart:get"),
-  /** Null turns the key off. A key that can't be used comes back refused, with the old key. */
-  set: (press: KeyPress | null): Promise<QuickStartChange> =>
-    ipcRenderer.invoke("quickStart:set", press),
-  /** Lets the current key through while Settings records a new one. */
-  record: (recording: boolean): Promise<void> => ipcRenderer.invoke("quickStart:record", recording),
+  /**
+   * Starts or ends recording. While it records, main takes the keys pressed in
+   * this page as the new key, and the page gets none of them.
+   */
+  record: (recording: boolean): Promise<QuickStartShortcut> =>
+    ipcRenderer.invoke("quickStart:record", recording),
+  turnOff: (): Promise<QuickStartShortcut> => ipcRenderer.invoke("quickStart:turnOff"),
+  onChange: (callback: (shortcut: QuickStartShortcut) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, shortcut: QuickStartShortcut) =>
+      callback(shortcut);
+    ipcRenderer.on("quickStart:changed", listener);
+    return () => ipcRenderer.removeListener("quickStart:changed", listener);
+  },
 };
 
 /**
@@ -177,19 +185,12 @@ interface QuickStartShortcut {
   accelerator: string | null;
   label: string | null;
   registered: boolean;
-}
-
-type QuickStartChange = {
-  shortcut: QuickStartShortcut;
-  refused: null | { reason: "needs-modifier" } | { reason: "taken"; label: string };
-};
-
-interface KeyPress {
-  code: string;
-  meta: boolean;
-  ctrl: boolean;
-  alt: boolean;
-  shift: boolean;
+  recording: boolean;
+  problem:
+    | null
+    | { reason: "invalid" }
+    | { reason: "reserved"; label: string }
+    | { reason: "taken"; label: string };
 }
 
 interface RuntimeStatus {

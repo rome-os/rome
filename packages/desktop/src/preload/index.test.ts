@@ -69,24 +69,33 @@ describe("preload bridge", () => {
     expect(Object.keys(remote.apps as object)).toEqual(["addToDesktop", "useWithShareShortcut"]);
   });
 
-  it("lets the open Rome's Settings read, record and change the quick start key on macOS", async () => {
+  it("lets the open Rome's Settings read, record and turn off the quick start key on macOS", async () => {
     const remote = await load("https:", "darwin");
     const shortcut = remote.quickStartShortcut as {
       get(): Promise<unknown>;
-      set(press: unknown): Promise<unknown>;
-      record(recording: boolean): Promise<void>;
+      record(recording: boolean): Promise<unknown>;
+      turnOff(): Promise<unknown>;
+      onChange(callback: (shortcut: unknown) => void): () => void;
     };
-    const press = { code: "KeyK", meta: true, ctrl: false, alt: false, shift: true };
     await shortcut.get();
     await shortcut.record(true);
-    await shortcut.set(press);
-    await shortcut.set(null);
+    await shortcut.record(false);
+    await shortcut.turnOff();
     expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([
       ["quickStart:get"],
       ["quickStart:record", true],
-      ["quickStart:set", press],
-      ["quickStart:set", null],
+      ["quickStart:record", false],
+      ["quickStart:turnOff"],
     ]);
+
+    const seen: unknown[] = [];
+    const off = shortcut.onChange((value) => seen.push(value));
+    const [channel, listener] = rs.mocked(ipcRenderer.on).mock.calls.at(-1)!;
+    expect(channel).toBe("quickStart:changed");
+    (listener as (event: unknown, value: unknown) => void)({}, { accelerator: null });
+    expect(seen).toEqual([{ accelerator: null }]);
+    off();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith("quickStart:changed", listener);
     expect((await load("https:")).quickStartShortcut).toBeUndefined();
   });
 

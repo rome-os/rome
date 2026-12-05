@@ -39,11 +39,11 @@
       "description": "Opens a box for a message to {{name}} from any app",
       "recording": "Type a shortcut…",
       "change": "Change the quick start shortcut",
-      "turnOff": "Turn off",
+      "turnOff": "Turn off the shortcut",
       "off": "Off",
-      "taken": "{{key}} is used by another app. Choose another shortcut.",
+      "taken": "{{key}} does not work right now. Another app or macOS may be using it. Choose another shortcut.",
       "reserved": "{{key}} is Rome's share shortcut. Choose another shortcut.",
-      "needsModifier": "Use a shortcut with ⌘, ⌃ or ⌥."
+      "invalid": "Use ⌃ or ⌥ with a key."
     }
   },
   "common": {

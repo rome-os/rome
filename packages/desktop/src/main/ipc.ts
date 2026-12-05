@@ -15,7 +15,7 @@ import {
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
-import { changeQuickStartKey, type QuickStart } from "./quick-start";
+import type { QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import type { RuntimeController } from "./runtime/controller";
@@ -59,17 +59,6 @@ interface CloudState {
   legacyRuntimeDir: string | null;
   device: DeviceStatus;
 }
-
-/** A key pressed in Settings for the quick start key, or null to turn the key off. */
-const keyPressSchema = z
-  .object({
-    code: z.string().min(1).max(32),
-    meta: z.boolean(),
-    ctrl: z.boolean(),
-    alt: z.boolean(),
-    shift: z.boolean(),
-  })
-  .nullable();
 
 const settingsGetSchema = z.tuple([z.string().min(1)]);
 const settingsSetSchema = z.tuple([z.string().min(1), z.string()]);
@@ -206,8 +195,9 @@ export function registerIpcHandlers(
   };
 
   // ── Quick start ──
-  // The open Rome's Settings shows and changes the key, under General. A key
-  // that can't be used is refused with the reason, and the old key stays.
+  // The open Rome's Settings shows and changes the key, under General. Main
+  // records the new key itself, from the keys Settings' page gets, and tells
+  // the page what came of it on quickStart:changed.
 
   const quickStart = (): QuickStart => {
     const box = options.quickStart?.();
@@ -221,13 +211,14 @@ export function registerIpcHandlers(
     () => options.quickStart?.()?.shortcut() ?? null,
   );
 
-  handleFromInstance("quickStart:set", dashboardOrigin, (_event, value) =>
-    changeQuickStartKey(quickStart(), keyPressSchema.parse(value)),
-  );
-
-  handleFromInstance("quickStart:record", dashboardOrigin, (_event, value) => {
-    quickStart().setRecording(z.boolean().parse(value));
+  handleFromInstance("quickStart:record", dashboardOrigin, (event, value) => {
+    const box = quickStart();
+    if (z.boolean().parse(value)) box.record(event.sender);
+    else box.stopRecording();
+    return box.shortcut();
   });
+
+  handleFromInstance("quickStart:turnOff", dashboardOrigin, () => quickStart().setShortcut(null));
 
   const { apps } = options;
   if (apps) {

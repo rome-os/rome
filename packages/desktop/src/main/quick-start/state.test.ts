@@ -34,11 +34,20 @@ describe("acceleratorFor", () => {
     expect(acceleratorFor(press("Enter", { alt: true }))).toBe("Alt+Return");
   });
 
-  it("refuses a key no app could share, and a modifier alone", () => {
+  it("takes ⌘ with ⇧, and a function key alone", () => {
+    expect(acceleratorFor(press("KeyK", { meta: true, shift: true }))).toBe("Shift+Command+K");
+    expect(acceleratorFor(press("KeyK", { meta: true, alt: true }))).toBe("Alt+Command+K");
+    expect(acceleratorFor(press("F13", {}))).toBe("F13");
+  });
+
+  it("refuses a key no app could share, ⌘ alone, and a modifier alone", () => {
     expect(acceleratorFor(press("KeyA", {}))).toBeNull();
     expect(acceleratorFor(press("KeyA", { shift: true }))).toBeNull();
+    // Each app has its own ⌘ keys, such as ⌘C and ⌘W.
+    expect(acceleratorFor(press("KeyC", { meta: true }))).toBeNull();
+    expect(acceleratorFor(press("Space", { meta: true }))).toBeNull();
     expect(acceleratorFor(press("AltLeft", { alt: true }))).toBeNull();
-    expect(acceleratorFor(press("NumpadEnter", { meta: true }))).toBeNull();
+    expect(acceleratorFor(press("NumpadEnter", { meta: true, alt: true }))).toBeNull();
   });
 });
 
@@ -65,6 +74,8 @@ describe("readQuickStartShortcut", () => {
     expect(readQuickStartShortcut(settingsWith("K"))).toBe(QUICK_START_DEFAULT);
     expect(readQuickStartShortcut(settingsWith("Shift+K"))).toBe(QUICK_START_DEFAULT);
     expect(readQuickStartShortcut(settingsWith("Hyper+K"))).toBe(QUICK_START_DEFAULT);
+    expect(readQuickStartShortcut(settingsWith("Command+C"))).toBe(QUICK_START_DEFAULT);
+    expect(readQuickStartShortcut(settingsWith("F13"))).toBe("F13");
     // ⌥D is the share shortcut's.
     expect(readQuickStartShortcut(settingsWith("Alt+D"))).toBe(QUICK_START_DEFAULT);
   });
