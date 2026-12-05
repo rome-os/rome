@@ -174,6 +174,43 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(s.kept()).toEqual([]);
   });
 
+  it("keeps every watch when several start or stop at once", async () => {
+    let action: Action | undefined;
+    let kept: GithubAppWatch[] = [{ repo: "acme/old", depositUrl: MAILBOX, depositSecret: SECRET }];
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+    registerGithubAppActions(
+      { register: (registered) => void (action = registered) },
+      { find: () => [{ state: () => "working" }] as never },
+      {
+        gatewayUrl: GATEWAY,
+        // The gateway answers with the repository it was asked for.
+        fetchImpl: (async (_url: URL, init?: RequestInit) =>
+          new Response(JSON.stringify({ repo: JSON.parse(String(init?.body)).repo }))) as never,
+        readToken: async () => "ghu_token",
+        bearer: async () => "instance-jwt",
+        // A store whose reads and writes yield, as the database's do.
+        watches: {
+          get: async () => {
+            await tick();
+            return kept;
+          },
+          set: async (watches) => {
+            await tick();
+            kept = watches;
+          },
+        },
+      },
+    );
+    const run = (args: Record<string, unknown>) => action!.execute(args, {} as never);
+    await Promise.all([
+      ...["acme/a", "acme/b", "acme/c"].map((repo) =>
+        run({ repo, depositUrl: MAILBOX, depositSecret: SECRET }),
+      ),
+      run({ repo: "acme/old", stop: true }),
+    ]);
+    expect(kept.map((w) => w.repo).sort()).toEqual(["acme/a", "acme/b", "acme/c"]);
+  });
+
   it("renews nothing, and keeps the watches, while GitHub is not connected by repository", async () => {
     const kept = [{ repo: "acme/widgets", depositUrl: MAILBOX, depositSecret: SECRET }];
     const s = setup({ state: null, kept });

@@ -162,16 +162,24 @@ export function registerGithubAppActions(
     return { status: "ok", data: body ?? {} };
   }
 
-  async function keep(watch: GithubAppWatch): Promise<void> {
-    const kept = (await options.watches.get()).filter((w) => !sameRepo(w.repo, watch.repo));
-    await options.watches.set([...kept, watch]);
-  }
-
-  async function forget(repo: string): Promise<void> {
-    const kept = await options.watches.get();
-    const left = kept.filter((w) => !sameRepo(w.repo, repo));
-    if (left.length !== kept.length) await options.watches.set(left);
-  }
+  // Every change reads the whole list and writes it back, so two at once would
+  // lose one. They take turns; core runs in one process.
+  let changes: Promise<unknown> = Promise.resolve();
+  const change = (edit: (watches: GithubAppWatch[]) => GithubAppWatch[] | null) => {
+    const next = changes.then(async () => {
+      const edited = edit(await options.watches.get());
+      if (edited) await options.watches.set(edited);
+    });
+    changes = next.catch(() => undefined);
+    return next;
+  };
+  const keep = (watch: GithubAppWatch) =>
+    change((watches) => [...watches.filter((w) => !sameRepo(w.repo, watch.repo)), watch]);
+  const forget = (repo: string) =>
+    change((watches) => {
+      const left = watches.filter((w) => !sameRepo(w.repo, repo));
+      return left.length === watches.length ? null : left;
+    });
 
   actions.register({
     config: {
