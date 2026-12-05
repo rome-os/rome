@@ -497,7 +497,8 @@ requests. A framing or request error without a usable ID uses JSON `null`.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `nonce`, `proof`, optional `locale`, `consentMode`, `controller` | `instance`, `helperPid`, `helperProof`, and a session grant or controller challenge |
+| `scope_info` | `nonce`, `proof`; optional, at most once, before `hello` | `instance`, `helperPid`, `helperProof`, `scopedConsent:true` |
+| `hello` | `nonce`, `proof`, optional `locale`, `consentMode`, `controller`, `scope` | `instance`, `helperPid`, `helperProof`, and a session grant or controller challenge |
 | `authorize` | `signature` | Session or persistent grant |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows |
