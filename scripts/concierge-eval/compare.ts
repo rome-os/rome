@@ -46,7 +46,7 @@ import {
   isClaudeModel,
   offModel,
 } from "./compare-report.js";
-import { checkCopy } from "../../packages/core/src/concierge/copy-drift.js";
+import { checkCopy } from "./copy-drift.js";
 import { askTextOf, relayCounts } from "./compare-relay.js";
 import { type Signals, signalsMarkdown, signalsOf } from "./compare-signals.js";
 import { type DriveResult, drive } from "./drive.js";
@@ -480,9 +480,6 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
       blocks: checks.reduce((n, c) => n + c.blocks, 0),
       exact: checks.reduce((n, c) => n + c.exact, 0),
       drifted: checks.flatMap((c) => c.drifted),
-      logged: logs
-        .split("\n")
-        .filter((line) => line.includes("concierge.copy_drift") && line.includes(chat.id)).length,
     };
     context = turns.map((t) => ({ trigger: t.trigger, tokens: t.contextTokens }));
     if (tasks.length > 1) notes.push(`${tasks.length} tasks`);

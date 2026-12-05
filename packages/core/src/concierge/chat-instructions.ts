@@ -6,7 +6,7 @@
 // gets those of the chat it was started from.
 // docs/domains/chats.md#chat-instructions
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   CHAT_DECISIONS_MAX,
   type ChatDecision,
@@ -173,7 +173,12 @@ export function taskInstructionsSection(instructions: ChatInstructions): string 
   ].join("\n");
 }
 
-/** A short stamp of `instructions` that changes whenever what a task reads of them does. */
+/**
+ * A short stamp of `instructions` that changes whenever what a task reads of
+ * them does: a hash of that text, so a process keeps 16 characters per task
+ * chat rather than the whole text. Empty when a task reads none.
+ */
 export function instructionsStamp(instructions: ChatInstructions): string {
-  return taskInstructionsSection(instructions) ?? "";
+  const section = taskInstructionsSection(instructions);
+  return section ? createHash("sha256").update(section).digest("hex").slice(0, 16) : "";
 }

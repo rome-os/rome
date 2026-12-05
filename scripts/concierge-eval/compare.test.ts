@@ -374,7 +374,7 @@ describe("compare accuracy and follow-ups", () => {
           { step: 2, kind: "c", want: "task", went: "self", reads: 1, chatReads: 1 },
         ],
         resultLatencyMs: [4000, 6000],
-        copy: { blocks: 3, exact: 2, drifted: [0.9], logged: 1 },
+        copy: { blocks: 3, exact: 2, drifted: [0.9] },
         context: [
           { trigger: "guardian", tokens: 20_000 },
           { trigger: "system", tokens: 30_000 },
@@ -383,7 +383,7 @@ describe("compare accuracy and follow-ups", () => {
       }),
     ]);
     expect(md).toContain(
-      "| v2 | 1/1 | 1 | 0 | 2 | 1 | 3 / 3 | 0 task(s) | 1/2 | 5.0 / 6.0 | 2/3 / 1 / 1 | 42000 | 11000 | 0 |",
+      "| v2 | 1/1 | 1 | 0 | 2 | 1 | 3 / 3 | 0 task(s) | 1/2 | 5.0 / 6.0 | 2/3 / 1 | 42000 | 11000 | 0 |",
     );
     expect(md).toContain("| v2 | mortgage-zh | 1 | 3 | c | task | **self** | 1 | yes |");
     expect(md).toContain("| v2 | mortgage-zh | 1 | 20.0 → 30.0r → 42.0r | 0 |");
