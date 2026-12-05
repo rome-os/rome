@@ -276,6 +276,7 @@ import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
 import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
 import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
+import { registerGithubAppActions } from "./connections/github-app/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -1934,6 +1935,9 @@ async function main() {
   registerOutlookActions(actionRegistry, connectionRegistry, {
     claimApprovedSend: (id, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
+  });
+  registerGithubAppActions(actionRegistry, connectionRegistry, {
+    gatewayUrl: config.githubGatewayUrl,
   });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {

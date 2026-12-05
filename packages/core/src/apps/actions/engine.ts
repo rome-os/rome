@@ -168,6 +168,9 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:gmail_send",
   "core:outlook_read",
   "core:outlook_send",
+  // Following a repository through Rome's GitHub App (connections/github-app).
+  // It reads the GitHub connection main holds and calls the GitHub gateway.
+  "core:github_app_watch",
   // The device actions (connections/device/actions.ts). The node client that
   // calls a device lives in main.
   "core:device_describe",

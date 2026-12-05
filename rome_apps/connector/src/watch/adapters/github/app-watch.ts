@@ -1,0 +1,60 @@
+// Following a repository through Rome's GitHub App instead of a repository
+// webhook. When the guardian connected GitHub by repository, the app's events
+// reach Rome through Rome Cloud's GitHub gateway, so a follow needs no admin
+// access, only the app installed on the repository. Core holds the connection
+// and calls the gateway (`core:github_app_watch`); this app hands it the relay
+// mailbox and the webhook secret its `/webhook` handler already checks.
+
+import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
+import {
+  ensureGithubWebhookSecret,
+  MISSING_RELAY_ERROR,
+} from "../../../actions/connector-github-subscribe/index.js";
+import { resolveRelayDepositUrl } from "../../../api/relay-webhook.js";
+import type { EnsureOutcome } from "../../types.js";
+
+export const GITHUB_APP_WATCH_ACTION = "core:github_app_watch";
+const NOT_CONNECTED = "github_app_not_connected:";
+
+/**
+ * Check, or start, the repository's events through Rome's GitHub App. Null when
+ * GitHub is not connected by repository: the caller then uses a repository
+ * webhook. A dry run only checks the repository can be followed.
+ */
+export async function ensureGithubAppWatch(
+  app: AppActionRuntimeDeps,
+  repo: string,
+  dryRun: boolean,
+): Promise<EnsureOutcome | null> {
+  const run = (args: Record<string, unknown>) =>
+    app.appContext.runAction(GITHUB_APP_WATCH_ACTION, { repo, ...args });
+  let result;
+  if (dryRun) {
+    result = await run({ dryRun: true });
+  } else {
+    const depositUrl = await resolveRelayDepositUrl(app.appContext.repositories.settings);
+    if (!depositUrl) {
+      // Without a mailbox nothing can arrive either way; say so only when this
+      // path is the one that applies.
+      const check = await run({ dryRun: true });
+      if (check.status === "error" && check.error.startsWith(NOT_CONNECTED)) return null;
+      return { ok: false, error: MISSING_RELAY_ERROR };
+    }
+    result = await run({ depositUrl, depositSecret: await ensureGithubWebhookSecret(app) });
+  }
+  if (result.status === "error") {
+    return result.error.startsWith(NOT_CONNECTED) ? null : { ok: false, error: result.error };
+  }
+  if (result.status !== "ok") {
+    return { ok: false, error: `${GITHUB_APP_WATCH_ACTION} did not finish (${result.status}).` };
+  }
+  // A routine filter compares exactly, and events carry GitHub's spelling.
+  const canonical = (result.data as { repo?: unknown } | undefined)?.repo;
+  if (typeof canonical === "string" && canonical !== repo) {
+    return {
+      ok: false,
+      error: `GitHub spells ${repo} as ${canonical}. Filter repository.full_name on "${canonical}"; events carry that exact value.`,
+    };
+  }
+  return { ok: true, subscription: dryRun ? "inactive" : "created" };
+}

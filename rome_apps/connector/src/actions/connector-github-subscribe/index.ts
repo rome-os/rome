@@ -22,6 +22,7 @@ import {
   type GithubHookClient,
   type GithubHookMutationInput,
 } from "../github-hook-client.js";
+import { ensureGithubAppWatch } from "../../watch/adapters/github/app-watch.js";
 import { isNonRetryableUpdateFailure, unionGithubEvents } from "./github-webhook-helpers.js";
 import { hasLegacyWebhook, migrateLegacyWebhook } from "./legacy-webhook-migration.js";
 
@@ -54,7 +55,7 @@ const inputSchema = z
     message: "Pass exactly one of `repo` or `org`.",
   });
 
-const MISSING_RELAY_ERROR =
+export const MISSING_RELAY_ERROR =
   "This instance has no relay mailbox configured. Connect the instance to Rome Cloud or fix Relay health in Settings before subscribing to GitHub events.";
 
 export interface SubscribeGithubWebhookInput {
@@ -204,6 +205,29 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ repo, org, events }) => {
+      // Connected by repository: Rome's GitHub App already sends every event of
+      // the repository, so it only has to be followed there.
+      if (repo) {
+        const viaApp = await ensureGithubAppWatch(deps, repo, false);
+        if (viaApp && !viaApp.ok) return { status: "error", error: viaApp.error };
+        if (viaApp) {
+          const topics = events.includes("*")
+            ? null
+            : events.map((e) => buildTopic("github", e.toLowerCase()));
+          return {
+            status: "ok",
+            data: {
+              target: repo,
+              via: "github_app",
+              events,
+              topics,
+              note: topics
+                ? "Bind a routine's event-bus trigger to one of `topics`."
+                : "Events fire as `provider:event:github.<event>` — bind a routine to the specific event you need.",
+            },
+          };
+        }
+      }
       const resolved = await resolveGithubHookSetup(deps);
       if (!resolved.ok) return { status: "error", error: resolved.error };
       const { octokit, relayDepositUrl, legacyInstanceUrl } = resolved.setup;

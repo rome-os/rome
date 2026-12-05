@@ -99,6 +99,7 @@ export function grantProfileFromBundle(
         withScopes(pickRawKeys(account, ["subject", "displayName", "email"])),
       );
     case "github":
+    case "github_app":
       return githubGrantProfileSchema.parse(
         withScopes(pickRawKeys(account, [...IDENTITY_KEYS, "login"])),
       );

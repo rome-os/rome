@@ -79,3 +79,4 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A Discord bot cannot show a private message inside a chat, except in answer to a command.** It sends a direct message to the account.
 - **A person who presses Connect on Rome Cloud's screen without reading it can give a place to a stranger's Rome.** The stranger's Rome can name anyone as the person who pressed Connect, and only the screen stops it.
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
+- **Only one GitHub connection at a time.** GitHub for the whole account and GitHub by repository give `gh` and `git` the same token, so connecting one is refused while the other is connected.

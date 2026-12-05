@@ -1,0 +1,135 @@
+import { describe, expect, it, rs } from "@rstest/core";
+import type { Action } from "../../apps/actions/types.js";
+import type { ConnectionState } from "../types.js";
+import { GITHUB_APP_WATCH_ACTION, registerGithubAppActions } from "./actions.js";
+
+const GATEWAY = "https://github.gateway.test";
+const MAILBOX = "https://relay.test/h/mailbox.signature";
+const SECRET = "s".repeat(64);
+
+function setup(
+  options: {
+    state?: ConnectionState | null;
+    token?: string | null;
+    answer?: { status: number; body: unknown };
+  } = {},
+) {
+  let action: Action | undefined;
+  const fetchImpl = rs.fn(
+    async (_url: URL, _init?: RequestInit) =>
+      new Response(
+        JSON.stringify(
+          options.answer?.body ?? { repo: "acme/widgets", repositoryId: 1, installationId: 2 },
+        ),
+        { status: options.answer?.status ?? 200 },
+      ),
+  );
+  const state = options.state === undefined ? "working" : options.state;
+  registerGithubAppActions(
+    { register: (registered) => void (action = registered) },
+    { find: (kind) => (kind === "github_app" ? [{ state: () => state }] : []) as never },
+    {
+      gatewayUrl: GATEWAY,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      readToken: async () => (options.token === undefined ? "ghu_token" : options.token),
+      bearer: async () => "instance-jwt",
+    },
+  );
+  const run = (args: Record<string, unknown>) =>
+    action!.execute(args, {} as never) as Promise<{
+      status: string;
+      error?: string;
+      data?: unknown;
+    }>;
+  return { run, fetchImpl, name: action!.config.name };
+}
+
+const sent = (fetchImpl: ReturnType<typeof setup>["fetchImpl"]) => {
+  const [url, init] = fetchImpl.mock.calls[0];
+  return {
+    url: String(url),
+    method: init?.method,
+    auth: new Headers(init?.headers).get("authorization"),
+    body: JSON.parse(String(init?.body)),
+  };
+};
+
+describe(GITHUB_APP_WATCH_ACTION, () => {
+  it("follows a repository through the gateway with the guardian's token and the mailbox", async () => {
+    const { run, fetchImpl, name } = setup();
+    expect(name).toBe("core:github_app_watch");
+    const result = await run({
+      repo: "acme/widgets",
+      depositUrl: MAILBOX,
+      depositSecret: SECRET,
+    });
+    expect(result).toEqual({
+      status: "ok",
+      data: { repo: "acme/widgets", repositoryId: 1, installationId: 2 },
+    });
+    expect(sent(fetchImpl)).toEqual({
+      url: `${GATEWAY}/v1/watch`,
+      method: "POST",
+      auth: "Bearer instance-jwt",
+      body: {
+        repo: "acme/widgets",
+        depositUrl: MAILBOX,
+        depositSecret: SECRET,
+        userToken: "ghu_token",
+      },
+    });
+  });
+
+  it("only checks on a dry run, naming no mailbox", async () => {
+    const { run, fetchImpl } = setup();
+    await run({ repo: "acme/widgets", dryRun: true });
+    expect(sent(fetchImpl).body).toEqual({
+      repo: "acme/widgets",
+      userToken: "ghu_token",
+      dryRun: true,
+    });
+  });
+
+  it("stops a watch with DELETE", async () => {
+    const { run, fetchImpl } = setup({ answer: { status: 200, body: { removed: true } } });
+    await run({ repo: "acme/widgets", stop: true });
+    expect(sent(fetchImpl)).toMatchObject({ method: "DELETE", body: { repo: "acme/widgets" } });
+  });
+
+  it("answers github_app_not_connected, calling nothing, when GitHub is not connected by repository", async () => {
+    for (const options of [{ state: null }, { state: "broken" as const }, { token: null }]) {
+      const { run, fetchImpl } = setup(options);
+      const result = await run({ repo: "acme/widgets", dryRun: true });
+      expect(result.error).toMatch(/^github_app_not_connected:/);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it("says where to install the app when it doesn't hold the repository", async () => {
+    const { run } = setup({
+      answer: {
+        status: 404,
+        body: {
+          error: "not_installed",
+          installUrl: "https://github.com/apps/rome-os-dev/installations/new",
+        },
+      },
+    });
+    const result = await run({ repo: "acme/widgets", dryRun: true });
+    expect(result.error).toMatch(/^github_app_not_installed:/);
+    expect(result.error).toContain("https://github.com/apps/rome-os-dev/installations/new");
+  });
+
+  it("asks for a reconnect when GitHub refuses the token", async () => {
+    const { run } = setup({ answer: { status: 401, body: { error: "bad_user_token" } } });
+    const result = await run({ repo: "acme/widgets", dryRun: true });
+    expect(result.error).toMatch(/^github_app_connection_broken:/);
+  });
+
+  it("needs the mailbox and secret to follow", async () => {
+    const { run, fetchImpl } = setup();
+    const result = await run({ repo: "acme/widgets" });
+    expect(result.status).toBe("error");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
