@@ -1918,8 +1918,6 @@ export class WebChatRepository {
     return rows.length > 0;
   }
 
-
-
   /** Keeps the device a task chat's live reads ask; null asks none in particular. */
   async setAskingDevice(id: string, deviceId: string | null): Promise<void> {
     await this.db
@@ -1941,8 +1939,10 @@ export class WebChatRepository {
   ): Promise<boolean> {
     const emptyInstructions = (value: ChatInstructions) =>
       !value.notes && value.decisions.length === 0;
-    const set: { workingFolders?: WorkingFolder[] | null; chatInstructions?: ChatInstructions | null } =
-      {};
+    const set: {
+      workingFolders?: WorkingFolder[] | null;
+      chatInstructions?: ChatInstructions | null;
+    } = {};
     if (next.workingFolders !== undefined) {
       set.workingFolders = next.workingFolders.length > 0 ? [...next.workingFolders] : null;
     }
