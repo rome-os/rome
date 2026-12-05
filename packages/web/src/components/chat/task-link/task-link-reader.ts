@@ -60,7 +60,7 @@ export class TaskLinkReader {
    */
   changed(taskIds?: readonly string[]): void {
     const named = taskIds ? new Set(taskIds) : null;
-    for (const id of named ?? this.known.keys()) {
+    for (const id of named ?? [...this.known.keys(), ...this.inFlight]) {
       if (this.known.has(id) || this.inFlight.has(id)) this.stale.add(id);
       // What the read on its way answers may be older than this change.
       if (this.inFlight.has(id)) this.changedInFlight.add(id);
