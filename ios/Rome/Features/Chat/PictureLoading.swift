@@ -118,10 +118,13 @@ final class ViewerFiles {
         guard let instance, let (path, query) = ImageFetch.request(source, width: nil) else { return }
         let file = folder(instance).appending(path: "sent-\(Self.hash("\(path)?\(query ?? "")"))")
         let generation = generation
+        let root = root
         Task {
             let written = await Task.detached(priority: .utility) { () -> Bool in
                 Self.prepare(file.deletingLastPathComponent())
-                return (try? data.write(to: file, options: [.atomic, .completeFileProtection])) != nil
+                let written = (try? data.write(to: file, options: [.atomic, .completeFileProtection])) != nil
+                Self.trim(root, limit: Self.limit)
+                return written
             }.value
             guard written else { return }
             guard generation == self.generation else {
@@ -167,6 +170,11 @@ final class ViewerFiles {
                 try FileManager.default.moveItem(at: downloaded, to: file)
                 Self.trim(root, limit: Self.limit)
             }.value
+            // Emptied while the file was moved in: it goes too.
+            guard generation == self.generation else {
+                try? FileManager.default.removeItem(at: file)
+                throw CancellationError()
+            }
             return file
         }
         running[name] = task
@@ -184,8 +192,17 @@ final class ViewerFiles {
         Task.detached(priority: .utility) {
             let manager = FileManager.default
             guard let folders = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
-            for folder in folders where folder.lastPathComponent != kept {
-                try? manager.removeItem(at: folder)
+            for folder in folders {
+                if folder.lastPathComponent != kept {
+                    try? manager.removeItem(at: folder)
+                    continue
+                }
+                // A sent photo's original is found only through this run's
+                // memory of it, which is gone now.
+                for file in (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+                    where file.lastPathComponent.hasPrefix("sent-") {
+                    try? manager.removeItem(at: file)
+                }
             }
         }
     }

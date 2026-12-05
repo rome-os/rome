@@ -338,8 +338,61 @@ final class HugeProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Streams a body of `chunks` megabytes with no declared length, one chunk
+/// at a time, and records how many went before the client stopped it.
+final class StreamingProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var sent = 0
+    static let chunks = 40
+    private var stopped = false
+    private let lock = NSLock()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        DispatchQueue.global().async { [self] in
+            for _ in 0..<Self.chunks {
+                if lock.withLock({ stopped }) { return }
+                client?.urlProtocol(self, didLoad: Data(count: 1024 * 1024))
+                Self.sent += 1
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    override func stopLoading() { lock.withLock { stopped = true } }
+}
+
 @MainActor
 @Suite struct ImageSafetyTests {
+    /// A body with no declared length stops as it passes the limit, not
+    /// once it has all come.
+    @Test func aStreamPastTheLimitIsStoppedWhileItComes() async {
+        StreamingProtocol.sent = 0
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StreamingProtocol.self]
+        let session = URLSession(configuration: configuration)
+        await #expect(throws: APIError.tooLarge) {
+            _ = try await APIClient.cappedData(for: URLRequest(url: URL(string: "https://example.com/endless.jpg")!), in: session, limit: 5 * 1024 * 1024)
+        }
+        #expect(StreamingProtocol.sent < StreamingProtocol.chunks)
+    }
+
+    /// Sign-out empties the viewer's files, a sent photo's original included.
+    @Test func signOutEmptiesTheViewersFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "rome-viewer-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let files = ViewerFiles(root: root)
+        files.reset(instance: "me.romeos.cc")
+        let source = ImageSource.instance(path: "/assets/0123456789abcdef0123456789abcdef.jpg", query: nil)
+        files.seed(source, data: Data([0xFF, 0xD8, 0xFF]))
+        for _ in 0..<100 where files.sentOriginal(source) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(files.sentOriginal(source) != nil)
+        files.removeAll()
+        #expect(files.sentOriginal(source) == nil)
+        #expect(!FileManager.default.fileExists(atPath: root.path(percentEncoded: false)))
+    }
+
     @Test func anImagePastTwentyMegabytesIsNotLoaded() async {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [HugeProtocol.self]

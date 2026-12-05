@@ -576,25 +576,31 @@ struct PictureResponse: Sendable {
 
 /// Cancels a download once it passes its limit, so a file far past it is
 /// not received whole first. The async `download(for:delegate:)` reports no
-/// written bytes to its delegate, so it watches the task's received count.
+/// written bytes to its delegate, so it watches the task's progress, as
+/// Apple's guidance for the async API has it.
 private final class DownloadLimit: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let limit: Int
     private let lock = NSLock()
     private var over = false
-    private var watch: NSKeyValueObservation?
+    private var watches: [NSKeyValueObservation] = []
     var exceeded: Bool { lock.withLock { over } }
 
     init(limit: Int) { self.limit = limit }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         let limit = Int64(limit)
-        let observation = task.observe(\.countOfBytesReceived, options: [.new]) { [weak self] task, _ in
-            guard task.countOfBytesReceived > limit || task.countOfBytesExpectedToReceive > limit else { return }
+        let check: @Sendable (Progress) -> Void = { [weak self, weak task] progress in
+            guard progress.completedUnitCount > limit || progress.totalUnitCount > limit else { return }
             self?.lock.withLock { self?.over = true }
-            task.cancel()
+            task?.cancel()
         }
-        lock.withLock { watch = observation }
+        let progress = task.progress
+        let observations = [
+            progress.observe(\.completedUnitCount, options: [.new]) { progress, _ in check(progress) },
+            progress.observe(\.totalUnitCount, options: [.new]) { progress, _ in check(progress) },
+        ]
+        lock.withLock { watches = observations }
     }
 
-    deinit { watch?.invalidate() }
+    deinit { watches.forEach { $0.invalidate() } }
 }
