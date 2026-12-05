@@ -50,7 +50,6 @@ import {
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
 import { answerBody } from "./conclusion.js";
-import { checkCopy } from "./copy-drift.js";
 import {
   ANSWER_MAX_CHARS,
   answerPart,
@@ -1016,32 +1015,7 @@ export async function buildConciergeTools(
     }
     said(chatId, turnId, text, isPrivate);
     await settleAnswered(target?.id, taskId);
-    // Observation only: the message has gone, so the check never holds up the turn.
-    void logCopy(chatId, text, taskId ?? context.getTurnReportedTask());
     return { id };
-  };
-
-  // A message that tells a task's result is checked against the task's
-  // answer: a block it copied should arrive exact. Observation only: the
-  // message is said already, and a failed check costs nothing.
-  const logCopy = async (chatId: string, text: string, taskId: string | undefined) => {
-    if (!taskId) return;
-    try {
-      const task = await tasks.repo.get(taskId);
-      if (!task?.sessionId) return;
-      const final = await finalAnswer(messages, taskChatPlace(task.sessionId));
-      const source = await finalAnswerText(webchatRepo, task.sessionId, final);
-      if (!source) return;
-      const check = checkCopy(text, source);
-      if (check.blocks === 0) return;
-      log.info(check.drifted.length > 0 ? "concierge.copy_drift" : "concierge.copy_checked", {
-        chatId,
-        taskChatId: task.sessionId,
-        ...check,
-      });
-    } catch (error) {
-      log.warn("concierge.copy_check_failed", { chatId, error: String(error) });
-    }
   };
 
   // A message answers the guardian message of this turn that it replies to,
