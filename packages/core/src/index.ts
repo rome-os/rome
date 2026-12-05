@@ -190,6 +190,7 @@ import {
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
 import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
+import { createComputerAccessCards } from "./webchat/computer-access-cards.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
 import { createAgentNames } from "./chats/accounts/agent-names.js";
 import { SentinelLogRepository } from "./db/repositories/sentinel-log.js";
@@ -336,6 +337,7 @@ import {
 import type { Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
+import { RESUME_SESSION_ACTION } from "./routines/defer.js";
 import { computerConsentCatalogEntry, ComputerConsentWatcher } from "./events/computer-consent.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
@@ -1283,9 +1285,24 @@ async function main() {
   // In-memory event bus (data plane): apps publish into it via the
   // `events.publish` RPC; the event-bus trigger provider reads from it.
   const eventBus = new EventBus();
+  const computerAccessCards = createComputerAccessCards(webchatRepo, nodeDevices);
   routineEngine.registerProvider(
     "event-bus",
-    new EventBusTriggerProvider(eventBus, routinesRepo, new ComputerConsentWatcher(nodeDevices)),
+    new EventBusTriggerProvider(
+      eventBus,
+      routinesRepo,
+      new ComputerConsentWatcher(nodeDevices),
+      async (routine, watch, payload, isActive) => {
+        const { channel, threadId } = routine.args;
+        if (
+          routine.actionName === RESUME_SESSION_ACTION &&
+          channel === "webchat" &&
+          typeof threadId === "string"
+        ) {
+          await computerAccessCards.observe(threadId, routine.id, watch, payload, isActive);
+        }
+      },
+    ),
   );
 
   // Manual triggers never fire on their own — they only run via runNow(). The
@@ -2988,6 +3005,7 @@ async function main() {
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
       cloudProfile: cloudProfileClient,
       nodeDevices,
+      computerAccessCards,
       channelsService,
       chatSettings,
       actionEngine,

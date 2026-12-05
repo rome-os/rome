@@ -8,6 +8,7 @@ import {
 import { EventBus, type BusEvent } from "../events/event-bus.js";
 import { COMPUTER_CONSENT_EVENT } from "../agent/index.js";
 import { ComputerConsentWatcher } from "../events/computer-consent.js";
+import { deferred } from "../test/kit/im/peer.js";
 import type { Routine, Trigger } from "./types.js";
 
 function buildRoutine(overrides: Partial<Routine> & { trigger: Trigger }): Routine {
@@ -159,6 +160,65 @@ describe("EventBusTriggerProvider", () => {
     expect(fire).not.toHaveBeenCalled();
     expect(provider.isActive("r-1")).toBe(true);
     provider.stop();
+  });
+
+  it.each([
+    "throw",
+    "reject",
+  ])("activates and fires before a consent observer can %s", async (failure) => {
+    const deadline = new Date(Date.now() + 60_000).toISOString();
+    const routine = buildRoutine({
+      trigger: {
+        type: "event-bus",
+        eventName: COMPUTER_CONSENT_EVENT,
+        sourcePattern: "rome-node",
+        once: true,
+        filter: [
+          { field: "deviceId", equals: "mac" },
+          { field: "requestId", equals: "a" },
+        ],
+      },
+      args: { deadline, afterRevision: 1 },
+    });
+    const order: string[] = [];
+    const persist = deferred();
+    const dispatch = deferred();
+    const observe = rs.fn((_routine: Routine, _watch: unknown, payload: unknown) => {
+      order.push(payload ? "settlement observer" : "activation observer");
+      const error = new Error("observer failed");
+      if (failure === "throw") throw error;
+      return Promise.reject(error);
+    });
+    provider = new EventBusTriggerProvider(
+      bus,
+      { update: () => persist.promise },
+      undefined,
+      observe,
+    );
+    const fire = rs.fn(() => {
+      order.push("fire");
+      return dispatch.promise;
+    });
+    try {
+      await provider.activate(routine, fire);
+      expect(observe).not.toHaveBeenCalled();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(order).toEqual(["activation observer"]);
+
+      await deadlineTimerFor(provider, routine.id).trigger();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(provider.isActive(routine.id)).toBe(false);
+      expect(order).toEqual(["activation observer"]);
+
+      persist.resolve();
+      await flush();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(order).toEqual(["activation observer", "fire", "settlement observer"]);
+    } finally {
+      persist.resolve();
+      dispatch.resolve();
+      provider.stop();
+    }
   });
 
   it("ends a once wait at its deadline when no event came, and never fires it twice", async () => {
