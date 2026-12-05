@@ -185,7 +185,7 @@ A dashboard chat where its owner talks with their Concierge: a [main chat](#main
 The one Concierge chat each owner always has.
 
 - The main chat exists while the Concierge is on, and it is never archived or deleted. The dashboard offers neither.
-- Its **Settings** hold the same as a topic chat's, its [working folders](#working-folder) and its [instructions](#chat-instructions), and its name, "Main chat", which shows greyed out and never changes. The dashboard opens them from the main chat header's ⋯ menu.
+- Its **Settings** hold the same as a topic chat's, its [working folders](#working-folder) and its [instructions](#chat-instructions), and its name, "Main chat", which shows greyed out and never changes. The dashboard opens them from the main chat header's ⋯ menu, and the iOS app from the ⋯ at the top right of the main Chat's header.
 - The dashboard's home page and its Chat entry open the main chat while the [chat list](#chat-list) is in Concierge mode. When the main chat cannot be loaded, the dashboard says so rather than opening a blank chat.
 - The dashboard opens it at `/message`, for the guardian and for each visitor alike. A topic chat is at `/chat/<id>`. The old `/chat/concierge` address redirects to `/message`.
 - Each Concierge chat gets the digest of its own follows. The main chat also gets one when nothing is new anywhere.
@@ -200,6 +200,7 @@ A Concierge chat its owner starts for one topic, such as the calendar or a proje
 - One started from the dashboard opens blank, like a new chat, and exists from its first message, which names it. One the Concierge starts with a name keeps it, and the main chat's name never changes on its own.
 - Its owner can change its **settings**, its name, its [working folders](#working-folder) and its [instructions](#chat-instructions), and **pin**, **unpin**, **archive**, **unarchive** and **delete** it. Archiving or deleting it moves its follows to its owner's main chat, and its tasks report there while it is archived or gone. The Concierge says so there. When it has follows or open tasks, the archive and delete dialogs list them and ask what happens to them: they move to the main chat, which is the default, or the follows end and the tasks stop with the chat. Stopped this way, nothing moves and the main chat gets no notice. With none, it is archived without a dialog.
 - An archived topic chat's settings cannot be changed, its name included. Its owner changes them once it is unarchived.
+- On the iOS app, pressing and holding its row in the drawer offers Settings, the same settings as its header's ⋯ menu, where its name changes too. An archived row offers only Unarchive and Delete.
 - Unarchiving it asks whether the follows its archive moved to the main chat move back to it, which is the default, or stay. Only those still in the main chat are listed: one its owner ended or moved elsewhere since is not. With none, it is unarchived without a dialog. Its tasks need no question: they read as its own again.
 - An owner may have any number of topic chats.
 - The dashboard and the iOS drawer put topic chats with no new message for seven days in an **Older** group. The group sits at the end of the list. It starts collapsed, and each device remembers whether it is open. Pinned topic chats and unread topic chats stay outside it.

@@ -31,6 +31,96 @@
         }
       }
     },
+    "Check with me before changing code." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改代码前先和我确认。"
+          }
+        }
+      }
+    },
+    "Decisions you hand over in this chat show up here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在这个对话里交给 Rome 决定的事会显示在这里。"
+          }
+        }
+      }
+    },
+    "Keep it under 2,000 characters." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请控制在 2,000 字以内。"
+          }
+        }
+      }
+    },
+    "Main chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主对话"
+          }
+        }
+      }
+    },
+    "Only the chat's owner changes these." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有这个对话的主人能改这些。"
+          }
+        }
+      }
+    },
+    "Remove “%@”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除“%@”"
+          }
+        }
+      }
+    },
+    "Saved from this chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记下的决定"
+          }
+        }
+      }
+    },
+    "These settings changed meanwhile. Check them and save again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置刚被改过，请检查后再保存。"
+          }
+        }
+      }
+    },
+    "This chat keeps 20. Remove one to make room." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个对话最多记 20 条，删掉一条才能再记。"
+          }
+        }
+      }
+    },
     "Turn it on" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5523,26 +5613,6 @@
         }
       }
     },
-    "Rename" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重命名"
-          }
-        }
-      }
-    },
-    "Rename chat" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重命名聊天"
-          }
-        }
-      }
-    },
     "Replaced" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7083,16 +7153,6 @@
         }
       }
     },
-    "The working folders changed meanwhile. Check them and save again." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "工作目录刚被改过，请检查后再保存。"
-          }
-        }
-      }
-    },
     "Then" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8387,6 +8447,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Agent 将无法再读取这些数据。它们已写入聊天或记忆中的内容会保留。同步将关闭。"
+          }
+        }
+      }
+    },
+    "Your instructions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的指令"
           }
         }
       }

@@ -18,8 +18,8 @@ struct DrawerView: View {
     @State private var retiring: TopicRetireRequest?
     /// Unarchive from an archived row's menu, while it is read and asked.
     @State private var restoring: TopicRestoreRequest?
-    /// Rename from a row's menu, while its alert is up.
-    @State private var renaming: TopicRenameRequest?
+    /// Settings from a row's menu, while its sheet is up.
+    @State private var settings: ChatSettingsRequest?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var folded: Bool { workspace.topics.folded }
@@ -77,22 +77,29 @@ struct DrawerView: View {
         }
         .zIndex(section == .topic(chat.id) ? 1 : 0)
         .drawerRow()
-        .contextMenu {
-            Button { restore(chat) } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
-            Button(role: .destructive) { retire(.delete, chat) } label: { Label("Delete", systemImage: "trash") }
-        }
+        .contextMenu { topicMenu(chat, pinned: false, archived: true) }
     }
 
-    /// No row has swipe actions: Pin, Archive and Delete are seldom used,
+    /// The same items as the chat's header "…" (`TopicHeaderMenu`): Settings,
+    /// which renames it too, Pin, Archive and Delete; an archived chat only
+    /// Unarchive and Delete. No row has swipe actions: these are seldom used,
     /// and are in the menu.
     @ViewBuilder
-    private func topicMenu(_ chat: ConciergeChat, pinned: Bool) -> some View {
-        Button {
-            renaming = TopicRenameRequest(chatId: chat.id, name: TopicChatsStore.title(chat))
-        } label: { Label("Rename", systemImage: "pencil") }
-        TopicPinButton(pinned: pinned) { pin(chat.id, !pinned) }
-        Button { retire(.archive, chat) } label: { Label("Archive", systemImage: "archivebox") }
-        Button(role: .destructive) { retire(.delete, chat) } label: { Label("Delete", systemImage: "trash") }
+    private func topicMenu(_ chat: ConciergeChat, pinned: Bool, archived: Bool = false) -> some View {
+        ForEach(TopicHeaderMenu(blank: false, archived: archived).items, id: \.self) { item in
+            switch item {
+            case .settings:
+                Button { settings = ChatSettingsRequest(chatId: chat.id) } label: { Label("Settings", systemImage: "gearshape") }
+            case .pin:
+                TopicPinButton(pinned: pinned) { pin(chat.id, !pinned) }
+            case .archive:
+                Button { retire(.archive, chat) } label: { Label("Archive", systemImage: "archivebox") }
+            case .unarchive:
+                Button { restore(chat) } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
+            case .delete:
+                Button(role: .destructive) { retire(.delete, chat) } label: { Label("Delete", systemImage: "trash") }
+            }
+        }
     }
 
     var body: some View {
@@ -259,7 +266,9 @@ struct DrawerView: View {
             .frame(maxHeight: .infinity)
             .topicRetire($retiring, workspace: workspace, onRetired: onTopicGone)
             .topicRestore($restoring, workspace: workspace)
-            .topicRename($renaming, workspace: workspace)
+            .sheet(item: $settings) { asked in
+                ChatSettingsSheet(workspace: workspace, chatId: asked.chatId)
+            }
 
             // The open Rome behind its latest release, or updating in the
             // background, for a guardian and a visitor alike.

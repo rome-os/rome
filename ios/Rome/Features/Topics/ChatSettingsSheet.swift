@@ -1,0 +1,326 @@
+import SwiftUI
+
+/// Settings asked for a Concierge chat: a topic chat's, from its header's
+/// "…" or its row in the drawer, or the main Chat's, from its header's "…".
+struct ChatSettingsRequest: Identifiable, Equatable {
+    let chatId: String
+    /// The main Chat, whose name never changes.
+    var main = false
+    var id: String { chatId }
+}
+
+/// A Concierge chat's Settings: its name, its working folders, and its
+/// instructions, the guardian's own notes and the decisions the Concierge
+/// recorded (docs/domains/chats.md#chat-instructions). The main Chat keeps its
+/// name. Changes wait for Save, which sends only what changed; when the
+/// folders or the notes changed elsewhere meanwhile, they are read again and
+/// the guardian is told. Only the chat's own person changes its instructions:
+/// anyone else reads them. An instance from before working folders has no
+/// settings to read: a topic chat's Settings then renames it only.
+struct ChatSettingsSheet: View {
+    let workspace: Workspace
+    let chatId: String
+    var main = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var loaded: ChatSettings?
+    @State private var name = ""
+    @State private var folders: [WorkingFolder] = []
+    @State private var notes = ""
+    /// Decisions taken out here, which go on Save.
+    @State private var removed: [String] = []
+    @State private var picking = false
+    @State private var saving = false
+    @State private var notice: String?
+    @State private var loadFailed = false
+    /// The instance has no chat settings: only the name is changed.
+    @State private var nameOnly = false
+
+    /// The caller changes the instructions: an older instance says nothing, and they may.
+    private var canChange: Bool { loaded?.canChangeInstructions != false }
+    /// The instance keeps instructions.
+    private var hasInstructions: Bool { loaded?.notes != nil }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if loaded != nil {
+                    Section("Name") {
+                        if main {
+                            // The main Chat keeps its name: shown, never changed.
+                            Text("Main chat").foregroundStyle(Palette.sub)
+                        } else {
+                            TextField("Name", text: $name)
+                                .submitLabel(.done)
+                        }
+                    }
+                    if !nameOnly {
+                        foldersSection
+                        if hasInstructions {
+                            notesSection
+                            decisionsSection
+                        }
+                    }
+                    if let notice {
+                        Section { Text(verbatim: notice).foregroundStyle(Palette.destructive) }
+                    }
+                } else if loadFailed {
+                    Text("Couldn't load this chat's settings.")
+                        .foregroundStyle(Palette.sub)
+                } else {
+                    HStack { Spacer(); Spinner(size: 18, color: Palette.sub); Spacer() }
+                        .listRowBackground(Color.clear)
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(!canSave)
+                }
+            }
+            .sheet(isPresented: $picking) {
+                WorkingFolderPicker(backend: workspace.backend) { picked in
+                    folders = folders.adding(picked)
+                }
+            }
+        }
+        .task { await load() }
+        // Tied to the sheet's own life: it covers the chat while it is up,
+        // however it goes away.
+        .onAppear { workspace.chatSettingsShown = true }
+        .onDisappear { workspace.chatSettingsShown = false }
+    }
+
+    private var foldersSection: some View {
+        Section {
+            ForEach(folders) { folder in
+                HStack(spacing: 10) {
+                    Image(systemName: "folder").foregroundStyle(Palette.sub).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: folder.name).foregroundStyle(Palette.fg)
+                        Text(verbatim: folder.kind == .device ? "\(folder.deviceName ?? "") · \(folder.path)" : folder.path)
+                            .romeFont(12)
+                            .foregroundStyle(Palette.sub)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        folders.removeAll { $0.same(folder) }
+                    } label: {
+                        Image(systemName: "minus.circle.fill").foregroundStyle(Palette.destructive)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(WorkingFolderCopy.remove(folder))
+                }
+            }
+            Button {
+                picking = true
+            } label: {
+                Label(WorkingFolderCopy.add, systemImage: "plus")
+            }
+        } header: {
+            Text("Working folders")
+        } footer: {
+            Text("Rome starts this chat's tasks in one of these folders.")
+        }
+    }
+
+    private var notesSection: some View {
+        let length = ChatSettingsChanges.length(notes)
+        return Section {
+            TextField("Check with me before changing code.", text: $notes, axis: .vertical)
+                .lineLimit(4...)
+                .disabled(!canChange)
+                .foregroundStyle(canChange ? Palette.fg : Palette.sub)
+        } header: {
+            Text("Your instructions")
+        } footer: {
+            if !canChange {
+                Text("Only the chat's owner changes these.")
+            } else if length > ChatSettingsChanges.countFrom {
+                HStack(alignment: .top) {
+                    if length > ChatSettingsChanges.notesMax {
+                        Text("Keep it under 2,000 characters.").foregroundStyle(Palette.destructive)
+                    }
+                    Spacer(minLength: 8)
+                    Text(verbatim: ChatSettingsChanges.count(length)).monospacedDigit()
+                }
+            }
+        }
+    }
+
+    private var shownDecisions: [ChatDecision] {
+        ChatSettingsChanges.shown(loaded?.decisions ?? [], removed: removed)
+    }
+
+    private var decisionsSection: some View {
+        let shown = shownDecisions
+        return Section {
+            if shown.isEmpty {
+                Text("Decisions you hand over in this chat show up here.")
+                    .foregroundStyle(Palette.sub)
+            }
+            ForEach(shown) { decision in
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: decision.text).foregroundStyle(Palette.fg)
+                        Text(verbatim: "“\(decision.source)” · \(ChatSettingsChanges.date(decision.at))")
+                            .romeFont(12)
+                            .foregroundStyle(Palette.sub)
+                    }
+                    Spacer(minLength: 0)
+                    if canChange {
+                        Button {
+                            removed.append(decision.id)
+                        } label: {
+                            Image(systemName: "minus.circle.fill").foregroundStyle(Palette.destructive)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Remove “\(decision.text)”"))
+                    }
+                }
+            }
+            .onDelete(perform: canChange ? { offsets in removed += offsets.map { shown[$0].id } } : nil)
+        } header: {
+            Text("Saved from this chat")
+        } footer: {
+            if shown.count >= ChatSettingsChanges.decisionsMax {
+                Text("This chat keeps 20. Remove one to make room.")
+            }
+        }
+    }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var update: ChatSettingsUpdate? {
+        loaded.map { ChatSettingsChanges.update(loaded: $0, main: main, name: trimmedName, folders: folders, notes: notes, removed: removed) }
+    }
+
+    private var canSave: Bool {
+        guard let update, !saving, main || !trimmedName.isEmpty else { return false }
+        return !update.isEmpty && ChatSettingsChanges.length(notes) <= ChatSettingsChanges.notesMax
+    }
+
+    private func load() async {
+        do {
+            show(try await workspace.chatSettings(chatId))
+        } catch APIError.notFound where !main {
+            useNameOnly()
+        } catch {
+            loadFailed = true
+        }
+    }
+
+    private func show(_ settings: ChatSettings) {
+        loaded = settings
+        name = settings.name
+        folders = settings.workingFolders
+        notes = settings.notes ?? ""
+    }
+
+    /// An instance before working folders: Settings renames a topic chat only.
+    private func useNameOnly() {
+        nameOnly = true
+        show(ChatSettings(name: TopicChatsStore.title(workspace.topicChat(chatId)), workingFolders: []))
+    }
+
+    private func save() {
+        guard let update, let loaded else { return }
+        saving = true
+        notice = nil
+        Task {
+            defer { saving = false }
+            if nameOnly {
+                if let newName = update.name, await workspace.renameTopic(chatId, to: newName) {
+                    dismiss()
+                } else {
+                    notice = String(localized: "Couldn't save. Try again")
+                }
+                return
+            }
+            do {
+                _ = try await workspace.saveChatSettings(chatId, update)
+                dismiss()
+            } catch APIError.server(409, let message) {
+                // The folders or the notes changed elsewhere, as the Concierge
+                // may change them, or the chat cannot change now (archived):
+                // read them again to tell which.
+                let fresh = try? await workspace.chatSettings(chatId)
+                let foldersChanged = fresh.map { $0.workingFolders.map(\.id) != loaded.workingFolders.map(\.id) } ?? false
+                let notesChanged = fresh.map { ($0.notes ?? "") != (loaded.notes ?? "") } ?? false
+                if let fresh, foldersChanged || notesChanged {
+                    notice = String(localized: "These settings changed meanwhile. Check them and save again.")
+                    // Only what changed elsewhere is read again; the rest keeps the guardian's edits.
+                    self.loaded = fresh
+                    if foldersChanged { folders = fresh.workingFolders }
+                    if notesChanged { notes = fresh.notes ?? "" }
+                } else {
+                    notice = message.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Couldn't save. Try again")
+                }
+            } catch APIError.server(_, let message?) where !message.isEmpty {
+                notice = message
+            } catch {
+                notice = String(localized: "Couldn't save. Try again")
+            }
+        }
+    }
+}
+
+/// What Settings saves and shows, apart from the sheet so tests reach it.
+enum ChatSettingsChanges {
+    /// The longest notes a chat keeps, as the server counts them.
+    static let notesMax = 2000
+    /// From this many characters the notes show their count.
+    static let countFrom = 1800
+    /// The most decisions a chat keeps.
+    static let decisionsMax = 20
+
+    /// Characters as the server counts them: Unicode scalars, after trimming.
+    static func length(_ notes: String) -> Int {
+        notes.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+    }
+
+    /// "1,850 / 2,000", in the phone's number format.
+    static func count(_ length: Int) -> String {
+        "\(length.formatted()) / \(notesMax.formatted())"
+    }
+
+    /// Newest first, without the ones taken out.
+    static func shown(_ decisions: [ChatDecision], removed: [String]) -> [ChatDecision] {
+        decisions.filter { !removed.contains($0.id) }.sorted { $0.at > $1.at }
+    }
+
+    /// When a decision was recorded: "Dec 3" this year, "Dec 3, 2025" before.
+    static func date(_ at: String, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = parser.date(from: at) ?? ISO8601DateFormatter().date(from: at) else { return "" }
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        return sameYear
+            ? date.formatted(.dateTime.month(.abbreviated).day())
+            : date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
+    /// Only the fields that changed: a topic chat's name, the folders with
+    /// the list as read, the notes with the notes as read, and the decisions
+    /// taken out. Instructions go only for the chat's own person.
+    static func update(loaded: ChatSettings, main: Bool, name: String, folders: [WorkingFolder], notes: String, removed: [String]) -> ChatSettingsUpdate {
+        var update = ChatSettingsUpdate()
+        if !main, name != loaded.name { update.name = name }
+        if folders.map(\.id) != loaded.workingFolders.map(\.id) {
+            update.workingFolders = folders
+            update.expectedWorkingFolders = loaded.workingFolders
+        }
+        guard loaded.canChangeInstructions != false, let read = loaded.notes else { return update }
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != read {
+            update.notes = trimmed
+            update.expectedNotes = read
+        }
+        if !removed.isEmpty { update.removeDecisions = removed }
+        return update
+    }
+}
