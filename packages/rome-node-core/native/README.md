@@ -670,12 +670,18 @@ the guide is open (with a slower Screen Recording check while System Settings
 is visible so revocations still update live without background launches once
 Settings is closed).
 
-For device status, the host verifies the release signature and uses
-LaunchServices to run `--check-permissions` in a hidden, short-lived instance.
-The command reports the helper's Accessibility and Screen Recording grants.
-The host caches the result per helper path for 30 seconds. Session starts,
-stops, disconnects, and permission errors invalidate the result.
-The host reports `on` when both are granted and `needs_permission` when either
-grant is missing. If the probe is unavailable, the host uses session-based
-status for compatibility with older helpers. An explicit cancel or confirmed
-local menu stop keeps the peer `off` until its session ends.
+For device status, the host skips helper staging and permission probing until
+this Mac opts in to Computer Use (`~/.rome-computer-use/opt-in.json` or a
+migrated window-control audit record), reporting `not_set_up` without launching
+the helper. Once opted in, the host verifies the release signature (cached per
+bundle fingerprint for background probes) and uses LaunchServices to run
+`--check-permissions` in a hidden, short-lived instance. The command reports
+the helper's Accessibility and Screen Recording grants. The host caches the
+result per helper path for 30 seconds, refreshes stale results in the
+background, retains the last definite grant across probe timeouts, and keeps
+the cache across host disconnects. Session starts, stops, and permission errors
+invalidate the result. The host reports `on` when both are granted and
+`needs_permission` when either grant is missing. If the probe is unavailable,
+the host uses session-based status for compatibility with older helpers. An
+explicit cancel or confirmed local menu stop keeps the peer `off` until its
+session ends.

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { addAbortListener, once } from "node:events";
 import {
   accessSync,
@@ -11,6 +11,8 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
+  readdirSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -18,10 +20,11 @@ import {
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, relative as relativePath, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { isRecord } from "../actions.js";
+import { isComputerUseOptedIn } from "./opt-in.js";
 import { ComputerUseError } from "./protocol.js";
 
 export const APP_NAME = "Rome Computer Use.app";
@@ -295,19 +298,144 @@ export async function launchPermissionSetup(options: PermissionSetupOptions): Pr
   }
 }
 
+function bundleFingerprint(app: string, signal: AbortSignal) {
+  const hash = createHash("sha256");
+  let cacheable = true;
+  function visit(relative: string): void {
+    signal.throwIfAborted();
+    const path = join(app, relative);
+    const info = lstatSync(path, { bigint: true });
+    if (relative === "") {
+      const uid = process.getuid?.();
+      cacheable =
+        info.isDirectory() &&
+        (info.mode & 0o022n) === 0n &&
+        (info.uid === 0n || (uid !== undefined && info.uid === BigInt(uid)));
+    }
+    let target: string | undefined;
+    let resolved: string | undefined;
+    if (info.isSymbolicLink()) {
+      target = readlinkSync(path);
+      try {
+        resolved = realpathSync(path);
+        const location = relativePath(app, resolved);
+        if (
+          !location ||
+          isAbsolute(location) ||
+          location === ".." ||
+          location.startsWith(`..${sep}`)
+        )
+          cacheable = false;
+      } catch {
+        cacheable = false;
+      }
+    }
+    hash.update(
+      JSON.stringify([
+        relative,
+        String(info.mode),
+        String(info.uid),
+        String(info.dev),
+        String(info.ino),
+        String(info.size),
+        String(info.mtimeNs),
+        String(info.ctimeNs),
+        target,
+        resolved,
+      ]),
+    );
+    if (info.isDirectory()) {
+      for (const name of readdirSync(path).sort()) {
+        visit(join(relative, name));
+      }
+    }
+  }
+  visit("");
+  const snapshot = hash.digest("hex");
+  return { snapshot, fingerprint: cacheable ? snapshot : undefined };
+}
+
+export function createProbeBundleVerifier({
+  verify = verifySignedBundle,
+  now = () => performance.now(),
+  ttlMs = 300_000,
+}: {
+  verify?: LaunchOptions["verifyBundle"];
+  now?: () => number;
+  ttlMs?: number;
+} = {}) {
+  const verified = new Map<string, { fingerprint: string; expiresAt: number }>();
+  async function verifyPath(path: string, signal: AbortSignal) {
+    let snapshot: string | undefined;
+    const app = await verifyHelperBundle(path, signal, async (appPath, verifySignal) => {
+      const before = bundleFingerprint(appPath, verifySignal);
+      snapshot = before.snapshot;
+      const cached = verified.get(appPath);
+      if (cached && cached.fingerprint === before.fingerprint && now() < cached.expiresAt) return;
+      verified.delete(appPath);
+      await verify(appPath, verifySignal);
+      if (bundleFingerprint(appPath, verifySignal).snapshot !== snapshot)
+        throw new Error("The helper bundle changed during signature verification");
+      verifySignal.throwIfAborted();
+      if (!before.fingerprint) return;
+      verified.set(appPath, { fingerprint: before.fingerprint, expiresAt: now() + ttlMs });
+      if (verified.size > 32) verified.delete(verified.keys().next().value!);
+    });
+    return { app, snapshot };
+  }
+  return {
+    verifyPath,
+    invalidate: (app: string) => verified.delete(app),
+  };
+}
+
+const probeBundleVerifier = createProbeBundleVerifier();
+
+export async function verifyProbeBundle(path: string, signal: AbortSignal): Promise<string> {
+  return (await probeBundleVerifier.verifyPath(path, signal)).app;
+}
+
+export function helperInterruption(cause: unknown) {
+  if (cause instanceof ComputerUseError) {
+    if (cause.code === "request_timeout" || cause.code === "request_aborted") return cause.code;
+    cause = cause.cause;
+  }
+  if (!isRecord(cause)) return;
+  if (cause.name === "TimeoutError" || cause.code === "ETIMEDOUT") return "request_timeout";
+  if (cause.name === "AbortError" || cause.code === "ABORT_ERR") return "request_aborted";
+}
+
 export async function probeHelperPermissions(path: string): Promise<boolean | undefined> {
+  if (!isComputerUseOptedIn()) return;
   const signal = AbortSignal.timeout(2500);
-  const app = await verifyHelperBundle(path, signal);
-  const directory = await mkdtemp("/private/tmp/rome-cu-permissions-");
+  const directory = await mkdtemp(join(tmpdir(), "rome-cu-permissions-"));
   const output = join(directory, "permissions.json");
   try {
+    const { app, snapshot } = await probeBundleVerifier.verifyPath(path, signal);
     const args = ["-n", "-g", "-j", "-W", "--stdout", output, "--stderr", "/dev/null"];
     args.push("-a", app, "--args", "--check-permissions");
     // Direct execution can inherit the host's TCC identity. LaunchServices checks the app.
-    await run("/usr/bin/open", args, { signal }).catch(() => {
+    if (!isComputerUseOptedIn()) return;
+    await run("/usr/bin/open", args, { signal }).catch((cause) => {
+      if (helperInterruption(cause)) throw cause;
       // A short-lived app can exit before open registers its wait, with valid output.
     });
-    const result: unknown = JSON.parse(await readFile(output, { encoding: "utf8", signal }));
+    signal.throwIfAborted();
+    const permissions = await readOptionalFile(output, signal);
+    // LaunchServices opens by path, so a replacement during the probe makes its output ambiguous.
+    let unchanged = false;
+    try {
+      unchanged =
+        realpathSync(path) === app && bundleFingerprint(app, signal).snapshot === snapshot;
+    } catch {
+      signal.throwIfAborted();
+      // The bundle or its link can disappear during the probe.
+    }
+    if (!unchanged) {
+      probeBundleVerifier.invalidate(app);
+      return;
+    }
+    const result: unknown = JSON.parse(permissions);
     if (
       isRecord(result) &&
       typeof result.accessibility === "boolean" &&
@@ -315,6 +443,9 @@ export async function probeHelperPermissions(path: string): Promise<boolean | un
     ) {
       return result.accessibility && result.screenRecording;
     }
+  } catch (cause) {
+    signal.throwIfAborted();
+    throw cause;
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
@@ -326,7 +457,7 @@ interface HelperPermissionCheck {
 }
 
 export interface HelperPermissionCache {
-  peek(path: string): HelperPermissionCheck | undefined;
+  peek(path: string, ttlMs?: number): HelperPermissionCheck | undefined;
   check(
     path: string,
     options?: { ttlMs?: number; force?: boolean; forceCooldownMs?: number },
@@ -334,6 +465,8 @@ export interface HelperPermissionCache {
   invalidate(path?: string): void;
   onChange(listener: () => void): () => void;
 }
+
+export const HELPER_PERMISSION_TTL_MS = 30_000;
 
 /** Shares permission probes by bundle path and retains the last result during revalidation. */
 export function createHelperPermissionCache({
@@ -345,7 +478,7 @@ export function createHelperPermissionCache({
 } = {}): HelperPermissionCache {
   const entries = new Map<
     string,
-    { checked?: HelperPermissionCheck; pending?: Promise<boolean | undefined> }
+    { checked?: HelperPermissionCheck; pending?: Promise<boolean | undefined>; retryAfter?: number }
   >();
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -353,24 +486,48 @@ export function createHelperPermissionCache({
   };
 
   return {
-    peek: (path) => entries.get(path)?.checked,
-    check(path, { ttlMs = 30_000, force = false, forceCooldownMs = 2_000 } = {}) {
+    peek(path, ttlMs = Infinity) {
+      const entry = entries.get(path);
+      const checked = entry?.checked;
+      const at = now();
+      // A brief retry delay also spares callers another bundle discovery.
+      return checked && (at - checked.checkedAt < ttlMs || at < (entry.retryAfter ?? -Infinity))
+        ? checked
+        : undefined;
+    },
+    check(path, { ttlMs = HELPER_PERMISSION_TTL_MS, force = false, forceCooldownMs = 2_000 } = {}) {
       const entry = entries.get(path) ?? {};
       if (entry.pending) return entry.pending;
       const { checked } = entry;
-      if (checked && now() - checked.checkedAt < (force ? forceCooldownMs : ttlMs)) {
+      const at = now();
+      if (
+        checked &&
+        (at < (entry.retryAfter ?? -Infinity) ||
+          at - checked.checkedAt < (force ? forceCooldownMs : ttlMs))
+      ) {
         return Promise.resolve(checked.result);
       }
       entries.set(path, entry);
       entry.pending = Promise.resolve()
         .then(() => (entries.get(path) === entry ? probe(path) : undefined))
-        .catch(() => undefined)
-        .then((result) => {
+        .then(
+          (result) => ({ result, interrupted: false }),
+          (cause) => ({ result: undefined, interrupted: Boolean(helperInterruption(cause)) }),
+        )
+        .then(({ result, interrupted }) => {
           // Invalidation detaches the entry so queued and late probes cannot repopulate it.
           if (entries.get(path) === entry) {
-            entry.checked = { result, checkedAt: now() };
+            const completedAt = now();
+            if (interrupted) {
+              entry.retryAfter = completedAt + 2_000;
+              entry.checked ??= { result: undefined, checkedAt: -Infinity };
+            } else {
+              entry.retryAfter = undefined;
+              entry.checked = { result, checkedAt: completedAt };
+            }
             entry.pending = undefined;
             notify();
+            return entry.checked.result;
           }
           return result;
         });
