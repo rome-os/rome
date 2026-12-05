@@ -8,6 +8,7 @@ import {
   type DesktopLocale,
   type MacPermissionId,
   type MacPermissions,
+  type MacSetupAction,
   NOTIFICATIONS_ENABLED_KEY,
   romeApi,
 } from "@/lib/rome-api";
@@ -162,7 +163,8 @@ export function MacSetup({ api }: { api: NonNullable<typeof romeApi.macPermissio
     );
   }
 
-  const complete = () => void run("complete", romeApi.onboarding.completeMacSetup);
+  const complete = (action: MacSetupAction) =>
+    void run("complete", () => romeApi.onboarding.completeMacSetup(action));
   return (
     <div lang={locale} className="min-h-screen bg-background px-6 pb-8 pt-16 text-foreground">
       <div className="app-drag fixed inset-x-0 top-0 z-50 h-10" aria-hidden="true" />
@@ -210,10 +212,10 @@ export function MacSetup({ api }: { api: NonNullable<typeof romeApi.macPermissio
             </p>
           )}
           <footer className="mt-5 flex items-center justify-between">
-            <Button variant="ghost" disabled={busy === "complete"} onClick={complete}>
+            <Button variant="ghost" disabled={busy === "complete"} onClick={() => complete("skip")}>
               {t.skip}
             </Button>
-            <Button disabled={busy === "complete"} onClick={complete}>
+            <Button disabled={busy === "complete"} onClick={() => complete("open")}>
               {busy === "complete" && <Loader2 className="animate-spin" aria-hidden="true" />}
               {t.openRome}
             </Button>

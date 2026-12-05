@@ -180,10 +180,10 @@ it("runs the Computer Use guide on opt-in and stops polling when both grants are
   await watch.request("computerUse");
   expect(watch.getAll().computerUse).toBe("waiting");
   expect(computerUse.setup).toHaveBeenCalledTimes(1);
-  await rs.advanceTimersByTimeAsync(2_000);
+  await rs.advanceTimersByTimeAsync(3_000);
   expect(computerUse.refreshPermissions).toHaveBeenCalledExactlyOnceWith({ force: true });
   grantComputerUse();
-  await rs.advanceTimersByTimeAsync(2_000);
+  await rs.advanceTimersByTimeAsync(6_000);
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ computerUse: "on" }));
   expect(rs.getTimerCount()).toBe(0);
   watch.dispose();
@@ -197,15 +197,22 @@ it("bounds Computer Use polling and reopens the guide when access needs to be gr
   expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
 
   await watch.openSystemSettings("computerUse");
-  await rs.advanceTimersByTimeAsync(300_000);
+  const delays = [3_000, 6_000, 12_000, 15_000, 15_000];
+  for (const [index, delay] of delays.entries()) {
+    await rs.advanceTimersByTimeAsync(delay - 1);
+    expect(computerUse.refreshPermissions).toHaveBeenCalledTimes(index);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(computerUse.refreshPermissions).toHaveBeenCalledTimes(index + 1);
+  }
+  await rs.advanceTimersByTimeAsync(300_000 - 51_000);
   expect(watch.getAll().computerUse).toBe("denied");
-  expect(computerUse.refreshPermissions).toHaveBeenCalledTimes(149);
+  expect(computerUse.refreshPermissions).toHaveBeenCalledTimes(21);
   expect(rs.getTimerCount()).toBe(0);
 
   await watch.openSystemSettings("computerUse");
   watch.dispose();
   await rs.advanceTimersByTimeAsync(300_000);
-  expect(computerUse.refreshPermissions).toHaveBeenCalledTimes(149);
+  expect(computerUse.refreshPermissions).toHaveBeenCalledTimes(21);
 });
 
 it("allows a single initial check for a Computer Use opt-in with no cached answer", async () => {
@@ -254,8 +261,8 @@ it.each([
   "complete",
   "destroyed",
   "hide",
-])("cancels a queued Computer Use recheck when onboarding exits or hides (%s)", async (action) => {
-  const { settings, computerUse } = setup({ optedIn: true, cached: true });
+])("cancels Computer Use polling and a queued recheck when onboarding exits or hides (%s)", async (action) => {
+  const { settings, computerUse } = setup({ optedIn: true, cached: false });
   computerUse.forceRefreshDelay.mockReturnValue(1_000);
   const window = new EventEmitter();
   rs.mocked(BrowserWindow.fromWebContents).mockReturnValue(
@@ -265,15 +272,16 @@ it.each([
   const sender = Object.assign(new EventEmitter(), { send: rs.fn(), mainFrame });
   const event = { sender, senderFrame: mainFrame } as unknown as IpcMainInvokeEvent;
   const stop = registerMacPermissionHandlers(settings, computerUse);
-  new Map(rs.mocked(ipcMain.handle).mock.calls).get("macPermissions:getAll")!(event);
+  const invoke = new Map(rs.mocked(ipcMain.handle).mock.calls);
+  await invoke.get("macPermissions:request")!(event, "computerUse");
   window.emit("focus");
-  expect(rs.getTimerCount()).toBe(1);
+  expect(rs.getTimerCount()).toBe(2);
   if (action === "complete") stop(event.sender);
   if (action === "destroyed") sender.emit("destroyed");
   if (action === "hide") window.emit("hide");
   expect(rs.getTimerCount()).toBe(0);
   computerUse.forceRefreshDelay.mockReturnValue(0);
-  await rs.advanceTimersByTimeAsync(2_000);
+  await rs.advanceTimersByTimeAsync(3_000);
   expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
   stop(event.sender);
 });
@@ -331,7 +339,7 @@ it("validates permission IPC in the main process and stops watching when its win
     expect.objectContaining({ computerUse: "waiting" }),
   );
   window.emit("hide");
-  await rs.advanceTimersByTimeAsync(2_000);
+  await rs.advanceTimersByTimeAsync(3_000);
   expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
   dispose(local.sender);
   expect(window.listenerCount("focus")).toBe(0);

@@ -24,11 +24,10 @@ const systemSettings = {
   microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   shareSelection: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
 };
-const poll = {
-  shareSelection: { interval: 1_500, duration: 180_000 },
-  computerUse: { interval: 2_000, duration: 300_000 },
-};
-type PolledPermission = keyof typeof poll;
+const FIRST_POLL_DELAY_MS = 3_000;
+const MAX_POLL_DELAY_MS = 15_000;
+const pollDurationMs = { shareSelection: 180_000, computerUse: 300_000 };
+type PolledPermission = keyof typeof pollDurationMs;
 type ComputerUseSettings = Pick<
   ReturnType<typeof createComputerUseSettings>,
   "status" | "cachedPermissions" | "forceRefreshDelay" | "setup" | "refreshPermissions" | "onChange"
@@ -132,8 +131,8 @@ export function watchMacPermissions(
   function start(id: PolledPermission) {
     if (!active) return;
     stop(id);
-    const { interval, duration } = poll[id];
-    const deadline = Date.now() + duration;
+    const deadline = Date.now() + pollDurationMs[id];
+    let delay = FIRST_POLL_DELAY_MS;
     const tick = async () => {
       const watch = waiting.get(id);
       if (!watch || watch.deadline !== deadline) return;
@@ -147,10 +146,11 @@ export function watchMacPermissions(
       if (waiting.get(id) !== watch) return;
       publish();
       if (waiting.get(id) === watch) {
-        watch.timer = setTimeout(tick, Math.min(interval, Math.max(0, deadline - Date.now())));
+        delay = Math.min(delay * 2, MAX_POLL_DELAY_MS);
+        watch.timer = setTimeout(tick, Math.min(delay, Math.max(0, deadline - Date.now())));
       }
     };
-    waiting.set(id, { timer: setTimeout(tick, interval), deadline });
+    waiting.set(id, { timer: setTimeout(tick, delay), deadline });
   }
 
   const off = computerUse.onChange(publish);

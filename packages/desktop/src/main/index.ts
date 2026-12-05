@@ -311,7 +311,7 @@ async function bootstrap() {
     registerMacSetupCompletion({
       getOnboardingWindow,
       ready: () => runtime.isReady(),
-      complete: () => macOnboarding.complete(runtime.getDashboardUrl()),
+      complete: (action) => macOnboarding.complete(runtime.getDashboardUrl(), action),
       stopPermissions: (win) => stopMacPermissions?.(win.webContents),
       navigate: loadDashboard,
     });

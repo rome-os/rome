@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import type { MacSetupAction } from "../main/mac-onboarding";
 import { MAC_PERMISSION_PAGE_ARGUMENT } from "../mac-permissions-bridge";
 
 const exposed = rs.hoisted(() => ({ value: undefined as Record<string, unknown> | undefined }));
@@ -171,12 +172,17 @@ it("exposes permission requests and setup completion only to the allowlisted mac
   await permissions.getAll();
   await permissions.request("microphone");
   await permissions.openSystemSettings("computerUse");
-  await (local.onboarding as { completeMacSetup(): Promise<void> }).completeMacSetup();
+  const onboarding = local.onboarding as {
+    completeMacSetup(action: MacSetupAction): Promise<void>;
+  };
+  await onboarding.completeMacSetup("skip");
+  await onboarding.completeMacSetup("open");
   expect(ipcRenderer.invoke.mock.calls).toEqual([
     ["macPermissions:getAll"],
     ["macPermissions:request", "microphone"],
     ["macPermissions:openSystemSettings", "computerUse"],
-    ["onboarding:completeMacSetup"],
+    ["onboarding:completeMacSetup", "skip"],
+    ["onboarding:completeMacSetup", "open"],
   ]);
 
   const callback = rs.fn();

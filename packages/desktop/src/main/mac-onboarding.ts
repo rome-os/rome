@@ -1,12 +1,16 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
-import { handleFromMacPermissionPage } from "./ipc-trust";
+import { z } from "zod";
 import type { SettingsAccess } from "./app-shims/store";
+import { handleFromMacPermissionPage } from "./ipc-trust";
 import { createLogger } from "./logger";
 import { notificationsEnabled, requestNotificationAuthorization } from "./notifications";
 import type { RuntimeStatus } from "./runtime/provider";
 
 const MAC_SETUP_KEY = "onboarding.macSetup";
 const log = createLogger("mac-onboarding");
+const completionArgs = z.tuple([z.enum(["skip", "open"])]);
+
+export type MacSetupAction = z.infer<typeof completionArgs>[0];
 
 export function onboardingStep(phase: RuntimeStatus["phase"], macSetupDue: boolean) {
   if (phase !== "ready") return "welcome";
@@ -41,13 +45,15 @@ export function createMacOnboarding(
       pendingDestination = url;
       return true;
     },
-    complete(dashboardUrl: string): string {
+    complete(dashboardUrl: string, action: MacSetupAction): string {
       if (!isDue()) throw new Error("Mac setup is not open.");
       settings.write(MAC_SETUP_KEY, "done");
       const url = pendingDestination ?? dashboardUrl;
       pendingDestination = undefined;
       try {
-        if (notificationsEnabled(settings)) requestNotificationAuthorization();
+        if (action === "open" && notificationsEnabled(settings)) {
+          requestNotificationAuthorization();
+        }
       } catch (error) {
         log.warn(`Could not request notification authorization (${String(error)})`);
       }
@@ -59,14 +65,15 @@ export function createMacOnboarding(
 export function registerMacSetupCompletion(options: {
   getOnboardingWindow(event: IpcMainInvokeEvent): BrowserWindow | null;
   ready(): boolean;
-  complete(): string;
+  complete(action: MacSetupAction): string;
   stopPermissions(window: BrowserWindow): void;
   navigate(window: BrowserWindow, url: string): Promise<void>;
 }) {
   handleFromMacPermissionPage("onboarding:completeMacSetup", async (event, ...args) => {
+    const [action] = completionArgs.parse(args);
     const window = options.getOnboardingWindow(event);
-    if (args.length || !window || !options.ready()) throw new Error("Mac setup is not open.");
-    const url = options.complete();
+    if (!window || !options.ready()) throw new Error("Mac setup is not open.");
+    const url = options.complete(action);
     options.stopPermissions(window);
     await options.navigate(window, url);
   });

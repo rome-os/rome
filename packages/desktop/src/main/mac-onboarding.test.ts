@@ -86,7 +86,7 @@ it("restores pending setup on relaunch with an existing credential and a differe
   const otherRome = { ...ready, dashboardUrl: "https://work.romeos.cc" };
   const afterSwitch = createMacOnboarding("darwin", settings);
   expect(afterSwitch.status(otherRome)).toEqual({ ...otherRome, macSetup: true });
-  expect(afterSwitch.complete(otherRome.dashboardUrl)).toBe(otherRome.dashboardUrl);
+  expect(afterSwitch.complete(otherRome.dashboardUrl, "skip")).toBe(otherRome.dashboardUrl);
   expect(settings.read(macSetupKey)).toBe("done");
   expect(createMacOnboarding("darwin", settings).status(otherRome)).toBe(otherRome);
 });
@@ -101,22 +101,26 @@ it("only releases deferred navigation after completion has been saved", () => {
   settings.write.mockImplementationOnce(() => {
     throw new Error("Database unavailable");
   });
-  expect(() => onboarding.complete(url)).toThrow("Database unavailable");
+  expect(() => onboarding.complete(url, "skip")).toThrow("Database unavailable");
   expect(onboarding.isDue()).toBe(true);
 
-  expect(onboarding.complete(url)).toBe(destination);
+  expect(onboarding.complete(url, "skip")).toBe(destination);
   expect(settings.write).toHaveBeenLastCalledWith(macSetupKey, "done");
   expect(onboarding.status(ready)).toBe(ready);
   expect(onboarding.deferNavigation(destination)).toBe(false);
 });
 
 it.each([
-  { preference: null, presenterFails: false },
-  { preference: "true", presenterFails: true },
-  { preference: "false", presenterFails: false },
-])("requires a ready welcome frame and opens Rome after saving setup ($preference, failure $presenterFails)", async ({
+  { action: "skip", preference: null, presenterFails: false, prompts: false },
+  { action: "skip", preference: "true", presenterFails: false, prompts: false },
+  { action: "open", preference: null, presenterFails: false, prompts: true },
+  { action: "open", preference: "true", presenterFails: true, prompts: true },
+  { action: "open", preference: "false", presenterFails: false, prompts: false },
+])("completes Mac setup through $action with preference $preference and presenter failure $presenterFails", async ({
+  action,
   preference,
   presenterFails,
+  prompts,
 }) => {
   const { onboarding, settings } = setup();
   if (preference !== null) settings.write("notifications.enabled", preference);
@@ -133,9 +137,9 @@ it.each([
   registerMacSetupCompletion({
     getOnboardingWindow: (event) => (event.senderFrame === welcomeFrame ? window : null),
     ready: () => runtimeReady,
-    complete: () => {
+    complete: (action) => {
       order.push("save");
-      return onboarding.complete(url);
+      return onboarding.complete(url, action);
     },
     stopPermissions: () => {
       order.push("stop");
@@ -149,18 +153,20 @@ it.each([
   const event = (senderFrame: { url: string }, mainFrame = senderFrame) =>
     ({ senderFrame, sender: { mainFrame } }) as IpcMainInvokeEvent;
 
-  expect(() => handler(event({ url }))).toThrow("not available");
-  await expect(handler(event(welcomeFrame))).rejects.toThrow("not open");
+  expect(() => handler(event({ url }), action)).toThrow("not available");
+  await expect(handler(event(welcomeFrame), action)).rejects.toThrow("not open");
   runtimeReady = true;
-  expect(() => handler(event({ url: "file:///Rome.app/settings.html" }))).toThrow("not available");
-  expect(() => handler(event({ ...welcomeFrame }, welcomeFrame))).toThrow("not available");
-  await expect(handler(event(welcomeFrame), true)).rejects.toThrow("not open");
+  expect(() => handler(event({ url: "file:///Rome.app/settings.html" }), action)).toThrow(
+    "not available",
+  );
+  expect(() => handler(event({ ...welcomeFrame }, welcomeFrame), action)).toThrow("not available");
+  for (const args of [[], [true], ["other"], [action, "extra"]]) {
+    await expect(handler(event(welcomeFrame), ...args)).rejects.toThrow();
+  }
   expect(order).toEqual([]);
   expect(Notification.isSupported).not.toHaveBeenCalled();
-  await handler(event(welcomeFrame));
-  expect(order).toEqual(
-    preference === "false" ? ["save", "stop", url] : ["save", "prompt:done", "stop", url],
-  );
-  await expect(handler(event(welcomeFrame))).rejects.toThrow("not open");
-  expect(Notification.isSupported).toHaveBeenCalledTimes(preference === "false" ? 0 : 1);
+  await handler(event(welcomeFrame), action);
+  expect(order).toEqual(prompts ? ["save", "prompt:done", "stop", url] : ["save", "stop", url]);
+  await expect(handler(event(welcomeFrame), "open")).rejects.toThrow("not open");
+  expect(Notification.isSupported).toHaveBeenCalledTimes(prompts ? 1 : 0);
 });

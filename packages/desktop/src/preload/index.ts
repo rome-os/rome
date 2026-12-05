@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopLocale } from "../main/locale";
+import type { MacSetupAction } from "../main/mac-onboarding";
 import type { MacPermissionId, MacPermissions } from "../main/mac-permissions";
 import { MAC_PERMISSION_PAGE_ARGUMENT } from "../mac-permissions-bridge";
 
@@ -98,7 +99,8 @@ const api = {
   ...(macPermissionPage
     ? {
         onboarding: {
-          completeMacSetup: (): Promise<void> => ipcRenderer.invoke("onboarding:completeMacSetup"),
+          completeMacSetup: (action: MacSetupAction): Promise<void> =>
+            ipcRenderer.invoke("onboarding:completeMacSetup", action),
         },
         macPermissions: {
           getAll: (): Promise<MacPermissions> => ipcRenderer.invoke("macPermissions:getAll"),

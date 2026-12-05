@@ -90,6 +90,7 @@ export type InstanceEnrollResult =
 
 export type DesktopLocale = "en" | "zh-Hans" | "zh-Hant" | "ja";
 
+export type MacSetupAction = "skip" | "open";
 export type MacPermissionId = "notifications" | "microphone" | "shareSelection" | "computerUse";
 export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown";
 export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
@@ -103,7 +104,7 @@ export interface RomeApi {
     get(): Promise<DesktopLocale>;
   };
   onboarding: {
-    completeMacSetup(): Promise<void>;
+    completeMacSetup(action: MacSetupAction): Promise<void>;
   };
   macPermissions?: {
     getAll(): Promise<MacPermissions>;
@@ -232,7 +233,8 @@ function createMockRomeApi(): RomeApi {
   return {
     locale: { get: async () => locale },
     onboarding: {
-      completeMacSetup: async () => {
+      completeMacSetup: async (action) => {
+        log("onboarding.completeMacSetup", action);
         window.location.href = window.location.pathname;
       },
     },
