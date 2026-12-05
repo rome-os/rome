@@ -6,6 +6,7 @@
 // again the watched task chats they name, so a chip moves as its task chat
 // runs. `TaskLinkReader` decides what is read when.
 
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -38,27 +39,45 @@ interface TaskLinksValue {
 const TaskLinksContext = createContext<TaskLinksValue | null>(null);
 
 /**
+ * Each chat's reader, kept for the dashboard's life beside its query cache,
+ * so a chat shown again draws its chips at once. One chat's links are not
+ * another's.
+ */
+const readers = new WeakMap<QueryClient, Map<string, TaskLinkReader>>();
+
+function readerOf(queryClient: QueryClient, chatId: string): TaskLinkReader {
+  let byChat = readers.get(queryClient);
+  if (!byChat) {
+    byChat = new Map();
+    readers.set(queryClient, byChat);
+  }
+  let reader = byChat.get(chatId);
+  if (!reader) {
+    reader = new TaskLinkReader(
+      async (ids) =>
+        (
+          await fetchJson<TaskLinksResponse>(
+            `/api/chats/${encodeURIComponent(chatId)}/task-links?ids=${encodeURIComponent(ids.join(","))}`,
+            { fallback: "Failed to read the task links" },
+          )
+        ).tasks,
+    );
+    byChat.set(chatId, reader);
+  }
+  return reader;
+}
+
+/**
  * Reads the status of the task links under it. Only a Concierge chat's
  * transcript sets it up: a task link anywhere else reads as its text.
  */
 export function TaskLinksProvider({ chatId, children }: { chatId: string; children: ReactNode }) {
-  // One reader per chat: what one chat's links read is not another's.
-  const value = useMemo(
-    () => ({
-      chatId,
-      reader: new TaskLinkReader(
-        async (ids) =>
-          (
-            await fetchJson<TaskLinksResponse>(
-              `/api/chats/${encodeURIComponent(chatId)}/task-links?ids=${encodeURIComponent(ids.join(","))}`,
-              { fallback: "Failed to read the task links" },
-            )
-          ).tasks,
-      ),
-    }),
-    [chatId],
-  );
-  const reader = value.reader;
+  const queryClient = useQueryClient();
+  const reader = readerOf(queryClient, chatId);
+  const value = useMemo(() => ({ chatId, reader }), [chatId, reader]);
+  // Shown again, the chips draw what was read before at once, and read it
+  // again, since changes went unheard while the chat was away.
+  useEffect(() => reader.reconnected(), [reader]);
   useLiveEvents(
     {
       topic: chatTasksTopicName(chatId),

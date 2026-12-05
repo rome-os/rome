@@ -56,7 +56,7 @@ function renderLinks(
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const live = fakeSocketLiveEventsClient();
-  const tree = (body: React.ReactNode) => (
+  const tree = (body: React.ReactNode, scope: string | null = chatId) => (
     <QueryClientProvider client={client}>
       <LiveEventsClientContext.Provider value={live}>
         <MemoryRouter initialEntries={["/chat/concierge"]}>
@@ -65,7 +65,7 @@ function renderLinks(
               <Route
                 path="/chat/concierge"
                 element={
-                  <TaskLinksScope chatId={chatId}>
+                  <TaskLinksScope chatId={scope}>
                     <p>{body}</p>
                   </TaskLinksScope>
                 }
@@ -78,7 +78,11 @@ function renderLinks(
     </QueryClientProvider>
   );
   const rendered = render(tree(children));
-  return { ...rendered, rerender: (body: React.ReactNode) => rendered.rerender(tree(body)) };
+  return {
+    ...rendered,
+    rerender: (body: React.ReactNode, scope?: string | null) =>
+      rendered.rerender(tree(body, scope === undefined ? chatId : scope)),
+  };
 }
 
 function paneHost(compact: boolean, openTask = rs.fn()): ToolTasksHost {
@@ -303,6 +307,19 @@ describe("a task link in a Concierge message", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(asked).toEqual(["a"]);
     rerender(link("a", "First"));
+    expect(await screen.findByRole("link", { name: "First, Needs you" })).toBeTruthy();
+    expect(asked).toEqual(["a", "a"]);
+  });
+  it("draws a chat's chips at once when it is shown again, and reads them again", async () => {
+    known = [{ id: "a", name: "First", status: "active", endReason: null }];
+    const { rerender } = renderLinks(link("a", "First"));
+    await screen.findByRole("link", { name: "First, Active" });
+    // Another chat is shown, then this one again.
+    rerender(link("a", "First"), null);
+    known = [{ ...known[0]!, status: "needs_you" }];
+    rerender(link("a", "First"), "concierge");
+    // Fails when the chips start over: the link reads as its text first.
+    expect(screen.getByRole("link", { name: "First, Active" })).toBeTruthy();
     expect(await screen.findByRole("link", { name: "First, Needs you" })).toBeTruthy();
     expect(asked).toEqual(["a", "a"]);
   });
