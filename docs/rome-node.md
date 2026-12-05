@@ -1208,7 +1208,9 @@ the source. Each session requires local approval, including for enrolled keys.
 Only `scopeId` is needed inside `scope` after creation. To reopen the approved
 permission guide and recheck permissions, send `computer.request_access` with
 `{scope, requestId, requestToken}` or `{scope, grantToken}`. The host returns
-the request ID and status without issuing either token.
+the request ID and status without issuing either token. A guide request returns
+a matching retained outcome or `busy` if its credentials match neither an
+active request nor a retained outcome.
 
 One peer can have one active request across all scopes. While a request is
 active, a new request or a guide request with mismatched credentials returns

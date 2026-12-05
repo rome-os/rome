@@ -2725,6 +2725,54 @@ it("reopens the scoped permission guide with either credential without issuing t
   expect(await f.json("computer.windows", grant)).toMatchObject(error("not_found"));
 });
 
+it.each([
+  ["cancel", "requestToken"],
+  ["cancel", "grantToken"],
+  ["menu stop", "requestToken"],
+  ["menu stop", "grantToken"],
+  ["lease expiry", "requestToken"],
+] as const)("returns the retained outcome after %s with a %s without opening the guide", async (end, credential) => {
+  rs.useFakeTimers();
+  cleanups.push(() => rs.useRealTimers());
+  const f = executor();
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  const poll = { scope: scopeA, requestId, requestToken };
+  allow();
+  await rs.advanceTimersByTimeAsync(0);
+  const { grantToken } = (await f.json("computer.status", poll))!.result;
+  expect(grantToken).toEqual(expect.any(String));
+  const grant = { scope: scopeA, grantToken };
+
+  if (end === "cancel") {
+    helper.cancel.mockResolvedValueOnce(confirmed);
+    expect(await f.json("computer.cancel", poll)).toMatchObject({ result: confirmed });
+  } else if (end === "menu stop") {
+    helper.close(new ComputerUseError("session_stopped"));
+  } else {
+    await rs.advanceTimersByTimeAsync(300_000);
+    expect(await f.json("computer.status", { ...grant, requestId })).toEqual(notFound);
+    expect(await f.json("computer.request_access", grant)).toEqual(busy);
+  }
+  expect(helper.closed).toBe(true);
+
+  const reopen = credential === "grantToken" ? grant : poll;
+  const status = await f.json("computer.status", { ...reopen, requestId });
+  expect(status).toMatchObject({ result: { status: "cancelled", requestId } });
+  expect(
+    await f.json("computer.request_access", { ...reopen, [credential]: "x".repeat(43) }),
+  ).toEqual(busy);
+  expect(await f.json("computer.request_access", { ...reopen, scope: scopeB })).toEqual(busy);
+  expect(await f.json("computer.request_access", reopen, other)).toEqual(busy);
+  const reply = await f.json("computer.request_access", reopen);
+  expect(reply).toEqual(status);
+  expect(reply!.result).not.toHaveProperty("requestToken");
+  expect(reply!.result).not.toHaveProperty("grantToken");
+  expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
 it("rejects malformed permission guide arguments before launching a helper", async () => {
   const f = executor();
   const requestId = randomUUID();
@@ -3184,7 +3232,6 @@ it.each([
   expect(await f.json("computer.cancel", poll)).toMatchObject({ result: confirmed });
   expect(await f.json("computer.cancel", poll)).toMatchObject({ result: confirmed });
   expect(first.helper.cancel).toHaveBeenCalledTimes(1);
-  expect(await f.json("computer.request_access", poll)).toEqual(busy);
   const second = scopedHelper();
   const next = (await f.json("computer.request_access", { scope: redeemed ? scopeB : scopeA }))!
     .result;
@@ -3193,7 +3240,10 @@ it.each([
   await settle();
   expect(next.requestId).not.toBe(poll.requestId);
   expect(next.requestToken).not.toBe(poll.requestToken);
-  expect(await f.json("computer.status", poll)).toMatchObject({ result: { status: "cancelled" } });
+  const terminal = await f.json("computer.status", poll);
+  expect(terminal).toMatchObject({ result: { status: "cancelled" } });
+  expect(await f.json("computer.request_access", poll)).toEqual(terminal);
+  expect(second.helper.openPermissionGuide).not.toHaveBeenCalled();
   expect(await f.json("computer.status", { ...poll, requestId: next.requestId })).toEqual(notFound);
   expect(await f.json("computer.cancel", poll)).toMatchObject(error("not_found"));
   expect(second.helper.cancel).not.toHaveBeenCalled();

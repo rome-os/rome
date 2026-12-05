@@ -713,8 +713,10 @@ export class ComputerUseHost {
         (requestId === undefined || requestId === session?.requestId) &&
         this.hasGrant(session, grantToken);
       if (refocusing) {
-        if (session?.stop || !(requestMatches || grantMatches))
-          return refusal(success({ status: "busy" }));
+        if (!session?.phase || session.stop || !(requestMatches || grantMatches)) {
+          const outcome = this.retainedOutcome(key, requestId, requestToken, grantToken);
+          return refusal(success(outcome ?? { status: "busy" }));
+        }
       } else {
         const permitted = access?.challengeId
           ? requestMatches
@@ -1010,7 +1012,8 @@ export class ComputerUseHost {
   ) {
     const missing = () => success({ status: "not_found" });
     if (typeof requestId !== "string") return missing();
-    const active = this.sessions.get(namespace(peer, scope));
+    const key = namespace(peer, scope);
+    const active = this.sessions.get(key);
     const scoped = active?.scoped;
     if (active?.phase && active.requestId === requestId && scoped) {
       const redeem = matchesToken(requestToken, scoped.requestDigest);
@@ -1033,14 +1036,29 @@ export class ComputerUseHost {
       }
       return success(snapshot);
     }
-    const record = this.history.get(namespace(peer, scope))?.get(requestId);
-    return record &&
-      (matchesToken(requestToken, record.requestDigest) ||
-        (record.grant &&
-          this.deps.now() < record.grant.deadline &&
-          matchesToken(grantToken, record.grant.digest)))
-      ? success(record.outcome)
-      : missing();
+    const outcome = this.retainedOutcome(key, requestId, requestToken, grantToken);
+    return outcome ? success(outcome) : missing();
+  }
+
+  private retainedOutcome(
+    key: string,
+    requestId: unknown,
+    requestToken: unknown,
+    grantToken: unknown,
+  ) {
+    const records = this.history.get(key);
+    if (!records) return;
+    const candidates = typeof requestId === "string" ? [records.get(requestId)] : records.values();
+    for (const record of candidates) {
+      if (
+        record &&
+        (matchesToken(requestToken, record.requestDigest) ||
+          (record.grant &&
+            this.deps.now() < record.grant.deadline &&
+            matchesToken(grantToken, record.grant.digest)))
+      )
+        return record.outcome;
+    }
   }
 
   private refusal(session?: Session): BinaryActionResult | undefined {
