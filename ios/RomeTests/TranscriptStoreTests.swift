@@ -434,7 +434,19 @@ final class FakeBackend: RomeBackend {
         sessionFetches += 1
         return sessionRows
     }
-    func approval(id: String) async throws -> ApprovalRecord { throw APIError.network }
+    /// What `GET /approvals/:id` answers, by id; an approval not here fails the read.
+    var approvalAnswers: [String: ApprovalRecord] = [:]
+    /// How long that read takes to answer.
+    var approvalDelay: Duration?
+    /// Every approval read, by id, in order.
+    var approvalReads: [String] = []
+    func approval(id: String) async throws -> ApprovalRecord {
+        approvalReads.append(id)
+        let answer = approvalAnswers[id]
+        if let approvalDelay { try? await Task.sleep(for: approvalDelay) }
+        guard let answer else { throw APIError.network }
+        return answer
+    }
     /// What a decision on an approval fails with; nil lets it through.
     var resolveError: APIError? = .network
     var resolved: [String] = []

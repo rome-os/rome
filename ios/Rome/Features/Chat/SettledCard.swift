@@ -175,7 +175,7 @@ struct TaskAskView: View {
                 .id(approval.id)
                 .bubbleWidth()
             case .settled, .expired, .closed, .open:
-                let line = approval.outcome.map(TaskAskCard.outcomeLine) ?? mode.foldLine
+                let line = approval.outcome.map { TaskAskCard.outcomeLine($0, execution: approval.execution) } ?? mode.foldLine
                 SettledCard(title: SettledOutcome.title(part), outcome: line) {
                     ApprovalCardView(part: part, status: .pending, submitting: nil, error: nil, resolvedAt: nil, canResolve: false, settled: true, settledLabel: line) { _ in }
                 }

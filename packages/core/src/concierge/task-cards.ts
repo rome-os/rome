@@ -115,7 +115,11 @@ function questionOutcome(question: AskedQuestion): TaskQuestionOutcome | undefin
 
 function approvalOutcome(approval: AskedApproval): TaskApprovalOutcome | undefined {
   if (approval.status === "approved" || approval.status === "auto_approved") {
-    return { kind: "approved" };
+    const state = approval.executionState;
+    if (state !== "queued" && state !== "running" && state !== "succeeded" && state !== "failed")
+      return { kind: "approved" };
+    const error = state === "failed" ? approval.executionError : null;
+    return { kind: "approved", execution: { state, ...(error ? { error } : {}) } };
   }
   if (approval.status !== "rejected") return undefined;
   if (approval.resolvedBy === RESOLVED_BY_EXPIRY)

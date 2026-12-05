@@ -239,6 +239,7 @@ function setup(
   /** The approvals made, as the repository would find them by id. */
   const approvalRows = new Map<string, Record<string, unknown> & { threadId: string | null }>();
   const resolvedListeners = new Set<(approval: unknown) => void>();
+  const changedListeners = new Set<(approval: unknown, change: string) => void>();
   const quietFlags: boolean[] = [];
   /** Every guardian setting written, in order. */
   const settingsWrites: [string, unknown][] = [];
@@ -496,6 +497,10 @@ function setup(
       onResolved: (listener: (approval: unknown) => void) => {
         resolvedListeners.add(listener);
         return () => resolvedListeners.delete(listener);
+      },
+      onChanged: (listener: (approval: unknown, change: string) => void) => {
+        changedListeners.add(listener);
+        return () => changedListeners.delete(listener);
       },
     },
     messages: {
@@ -771,6 +776,11 @@ function setup(
     resolveApproval: (approval: Record<string, unknown>) => {
       for (const listener of resolvedListeners)
         listener({ ...approval, threadId: threadIdOf(approval.payload) });
+    },
+    /** An approved approval's run moved on, as the repository tells it. */
+    runApproval: (approval: Record<string, unknown>) => {
+      for (const listener of changedListeners)
+        listener({ ...approval, threadId: threadIdOf(approval.payload) }, "execution");
     },
     chats,
     send,
@@ -4784,6 +4794,37 @@ describe("Concierge events", () => {
           kind: "approval",
           id: "approval-1",
           outcome: { kind: "rejected" },
+        }),
+      },
+    ]);
+  });
+
+  it("tells the chat showing a task's approval card how its run went", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    const asked = {
+      id: "approval-1",
+      status: "approved",
+      executionState: "failed",
+      executionError: "SMTP refused",
+      resolvedBy: "guardian",
+      description: "Send the invoice",
+      payload: { channelContext: { threadId: chatId } },
+      since: Date.now(),
+    };
+    (s.deps.webchatRepo as { taskCardsOf: unknown }).taskCardsOf = async () =>
+      new Map([[chatId, { questions: [], approvals: [asked] }]]);
+    const events: unknown[] = [];
+    s.service.onCardSettled((event) => events.push(event));
+    s.runApproval({ ...asked });
+    await s.settle();
+    expect(events).toEqual([
+      {
+        sessionId: CONCIERGE_CHAT,
+        card: expect.objectContaining({
+          kind: "approval",
+          id: "approval-1",
+          outcome: { kind: "approved", execution: { state: "failed", error: "SMTP refused" } },
         }),
       },
     ]);

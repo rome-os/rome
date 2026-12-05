@@ -171,7 +171,16 @@ enum MessagePart: Hashable, Sendable {
         let title: String?
         let summary: String?
         let fields: [Field]
+        /// The status the card's message says: always `pending` from an
+        /// instance before `UpdateGate.approvalCardsInstanceVersion`, which
+        /// writes the card once; later ones rewrite it as the approval changes.
         let storedStatus: String?
+        /// Why its run failed, while the message says `failed`.
+        var executionError: String? = nil
+        /// Who decided it, once the message says it was decided.
+        var resolvedBy: String? = nil
+        /// When it was decided, once the message says it was.
+        var resolvedAt: String? = nil
 
         /// A request for vault secrets: it is approved with the guardian's
         /// PIN, which only the dashboard takes, so the app cannot approve it.
@@ -457,7 +466,10 @@ enum MessagePart: Hashable, Sendable {
             title: title,
             summary: summary,
             fields: fields,
-            storedStatus: value["status"]?.string
+            storedStatus: value["status"]?.string,
+            executionError: value["executionError"]?.string,
+            resolvedBy: value["resolvedBy"]?.string,
+            resolvedAt: value["resolvedAt"]?.string
         )
     }
 

@@ -1011,6 +1011,14 @@ export function startConciergeEvents(
     }),
     approvals.onCreated((approval) => void guard("approval event", onApproval(approval))),
     approvals.onResolved(onApprovalResolved),
+    // A decided approval's run settles its card again, with how it went.
+    approvals.onChanged((approval, change) => {
+      if (change !== "execution" || !approval.threadId) return;
+      void guard(
+        "approval card execution",
+        service.cardSettled(approval.threadId, { kind: "approval", id: approval.id }),
+      );
+    }),
     // An answer or a dismissal of a card settles it.
     webchatRepo.onMessageInserted((message) => {
       for (const id of answeredCards(message.content)) {

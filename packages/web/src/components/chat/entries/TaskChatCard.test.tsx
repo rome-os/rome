@@ -1136,6 +1136,29 @@ describe("TaskChatCard drawn from the card Rome filled in", () => {
     expect(await screen.findByText("Rejected")).toBeTruthy();
   });
 
+  it("shows how an approved card's run went once a live event settles it again", async () => {
+    waiting = false;
+    const asked = {
+      kind: "approval" as const,
+      id: "approval-1",
+      title: "Send the draft",
+      actionName: "mail:send",
+      since: 1,
+      outcome: {
+        kind: "approved" as const,
+        execution: { state: "failed" as const, error: "SMTP refused" },
+      },
+    };
+    renderCard(asked);
+    expect(await screen.findByText("Execution failed")).toBeTruthy();
+    // Opened, the whole card says why, from the card alone.
+    (await screen.findByRole("button", { name: /Send the draft/ })).click();
+    expect(await screen.findByText("SMTP refused")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/approvals/"))).toBe(
+      false,
+    );
+  });
+
   it("asks for the PIN on a vault approval's forwarded card, and allows it through the vault, not the generic approve", async () => {
     waiting = false;
     renderCard({

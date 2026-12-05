@@ -1608,7 +1608,14 @@ export type MessagePart =
       approvalId: string;
       actionName: string;
       preview: PreviewPayload;
+      /** Written `pending`; Rome rewrites the card each time the approval changes. */
       status: ApprovalCardStatus;
+      /** Why its execution failed, while `status` is `failed`. */
+      executionError?: string;
+      /** Who decided it, as the approval records it, once decided. */
+      resolvedBy?: string;
+      /** When it was decided, ISO 8601, once decided. */
+      resolvedAt?: string;
     }
   | {
       /**

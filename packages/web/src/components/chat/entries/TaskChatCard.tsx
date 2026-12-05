@@ -98,8 +98,24 @@ function titleOf(card: AskedCard): string | null {
 }
 
 /** An approval's outcome as the status and resolver its folded copy reads. */
-function decided(outcome: TaskApprovalOutcome): { status: string; resolvedBy: string | null } {
-  if (outcome.kind === "approved") return { status: "approved", resolvedBy: null };
+function decided(outcome: TaskApprovalOutcome): {
+  status: ApprovalCardStatus;
+  resolvedBy: string | null;
+  executionError?: string;
+} {
+  if (outcome.kind === "approved") {
+    // An older Rome says only that it was approved, not how its run went.
+    const state = outcome.execution?.state;
+    const status =
+      state === "succeeded"
+        ? "executed"
+        : state === "failed"
+          ? "failed"
+          : state === "running"
+            ? "executing"
+            : "approved";
+    return { status, resolvedBy: null, executionError: outcome.execution?.error };
+  }
   if (outcome.kind === "rejected") return { status: "rejected", resolvedBy: null };
   return {
     status: "rejected",
@@ -207,7 +223,9 @@ function FoldedAskCard({ card }: { card: AskedCard }) {
             approvalId={card.id}
             actionName={card.actionName}
             preview={previewOf(card)}
-            status={(card.outcome ? decided(card.outcome).status : "pending") as ApprovalCardStatus}
+            status={card.outcome ? decided(card.outcome).status : "pending"}
+            executionError={card.outcome ? decided(card.outcome).executionError : undefined}
+            resolvedBy={(card.outcome && decided(card.outcome).resolvedBy) || undefined}
             onResolved={() => {}}
             settled="full"
           />

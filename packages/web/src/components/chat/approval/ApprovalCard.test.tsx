@@ -142,3 +142,65 @@ describe("ApprovalCard tab status", () => {
     }
   });
 });
+
+describe("ApprovalCard following its rewritten message", () => {
+  beforeEach(() => {
+    mockUseTabStatus.mockReset();
+    mockFetchApproval.mockReset();
+    mockResolveApproval.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    rs.useRealTimers();
+  });
+
+  const card = (
+    status: "pending" | "approved" | "executing" | "executed" | "failed",
+    extra = {},
+  ) => (
+    <ApprovalCard
+      approvalId="appr-1"
+      preview={{ kind: "generic", title: "Send email", summary: "To the team" }}
+      status={status}
+      onResolved={() => {}}
+      settled="full"
+      {...extra}
+    />
+  );
+
+  it("reads the approval once as it shows, then goes by the message and never polls", async () => {
+    rs.useFakeTimers();
+    mockFetchApproval.mockResolvedValue(record({ status: "pending" }));
+    const view = render(card("pending"));
+    await rs.advanceTimersByTimeAsync(0);
+    expect(mockFetchApproval).toHaveBeenCalledTimes(1);
+
+    view.rerender(card("executing"));
+    expect(screen.getByText("approvals.status.executing")).toBeTruthy();
+    view.rerender(card("failed", { executionError: "SMTP refused" }));
+    expect(screen.getByText("approvals.status.failed")).toBeTruthy();
+    expect(screen.getByText("SMTP refused")).toBeTruthy();
+
+    await rs.advanceTimersByTimeAsync(120_000);
+    expect(mockFetchApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing for a card whose message says it already ended", async () => {
+    render(card("executed"));
+    expect(screen.getByText("approvals.status.executed")).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mockFetchApproval).not.toHaveBeenCalled();
+  });
+
+  it("keeps the rewritten message over an older answer that comes after it", async () => {
+    let answer: (value: ApprovalRecord) => void = () => {};
+    mockFetchApproval.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const view = render(card("pending"));
+    view.rerender(card("executed"));
+    answer(record({ status: "pending" }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(screen.getByText("approvals.status.executed")).toBeTruthy();
+    expect(lastTabStatus()).toBe("idle");
+  });
+});

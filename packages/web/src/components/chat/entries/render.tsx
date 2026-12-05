@@ -338,6 +338,8 @@ export function renderSingleEntry(
           actionName={block.actionName}
           preview={block.preview}
           status={block.status}
+          executionError={block.executionError}
+          resolvedBy={block.resolvedBy}
           onResolved={onApprovalResolved ?? (() => {})}
         />
       );

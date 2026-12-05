@@ -114,3 +114,12 @@ final class InstanceRelease {
         defaults.removeKeys(prefix: prefix)
     }
 }
+
+extension InstanceRelease {
+    /// Whether the instance rewrites an approval card's message as the
+    /// approval changes (`UpdateGate.approvalCardsInstanceVersion`). An
+    /// unread release counts as not, so its cards are polled as before.
+    func rewritesApprovalCards() async -> Bool {
+        (try? await supports(UpdateGate.approvalCardsInstanceVersion)) ?? false
+    }
+}
