@@ -114,6 +114,8 @@ export type MicrosoftGrantProfile = z.infer<typeof microsoftGrantProfileSchema>;
 
 export const OAUTH_PROVIDER_PROFILE_SCHEMAS = {
   github: githubGrantProfileSchema,
+  // Rome's GitHub App acts for the same GitHub user, so its profile is the same.
+  github_app: githubGrantProfileSchema,
   google: googleGrantProfileSchema,
   shopify: shopifyGrantProfileSchema,
   microsoft: microsoftGrantProfileSchema,
@@ -139,6 +141,7 @@ export function parseOAuthProviderProfile(
 /** The single grant each Rome Cloud-OAuth provider's descriptor declares. */
 export const OAUTH_PROVIDER_GRANTS: Record<OAuthProvider, GrantName> = {
   github: "user",
+  github_app: "user",
   google: "user",
   shopify: "store",
   microsoft: "user",
@@ -194,6 +197,7 @@ export function toMicrosoftDisplay(profile: MicrosoftGrantProfile): ProfileDispl
  *  that no longer matches the schema throws instead of displaying sparsely. */
 const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => ProfileDisplay> = {
   github: (record) => toGithubDisplay(githubGrantProfileSchema.parse(record)),
+  github_app: (record) => toGithubDisplay(githubGrantProfileSchema.parse(record)),
   google: (record) => toGoogleDisplay(googleGrantProfileSchema.parse(record)),
   shopify: (record) => toShopifyDisplay(shopifyGrantProfileSchema.parse(record)),
   microsoft: (record) => toMicrosoftDisplay(microsoftGrantProfileSchema.parse(record)),
@@ -220,6 +224,13 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   };
 }
 
+/** Both GitHub connections write GitHub's one token file and `gh` login, so
+ *  each excludes the other. */
+const EXCLUDES: Partial<Record<OAuthProvider, readonly OAuthProvider[]>> = {
+  github: ["github_app"],
+  github_app: ["github"],
+};
+
 /** Providers whose grant only a Core-only mail Actor may use. */
 const MAIL_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Actor>> = {
   google: createGmailActor,
@@ -229,6 +240,7 @@ const MAIL_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Act
 /** Human-facing provider labels for the setup's success view. */
 const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
   github: "GitHub",
+  github_app: "GitHub",
   google: "Google",
   shopify: "Shopify",
   microsoft: "Microsoft",
@@ -254,6 +266,9 @@ export interface OAuthProviderSetupDeps {
    *  Cloud. Lets an expiring grant (Shopify's hourly token) renew without the
    *  guardian; it throws when Rome Cloud can't refresh it. */
   refresh?: (refreshToken: string) => Promise<Credential>;
+  /** Why this connection can't start now, or null when it can. Asked before
+   *  the guardian is sent anywhere. */
+  blockedBy?: () => string | null;
 }
 
 /** The form that asks which store to connect, for a guardian's own Shopify app. */
@@ -311,6 +326,8 @@ export function makeOAuthProviderSetup(
   deps: OAuthProviderSetupDeps,
 ): SetupFn {
   return async (interact, ctx) => {
+    const blocked = deps.blockedBy?.();
+    if (blocked) throw new Error(blocked);
     const shop = provider === "shopify" ? await promptShopifyStore(interact) : undefined;
     const url = await deps.beginRedirect(shop ? { shop } : undefined);
     const returned = await interact.redirect(url);
@@ -373,6 +390,7 @@ export function makeOAuthProviderDescriptor(
     // Shopify the store.
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
     custody: makeOAuthProviderCustody(provider),
+    ...(EXCLUDES[provider] ? { excludes: EXCLUDES[provider] } : {}),
     capabilities: MAIL_ACTORS[provider] ? { actor: { build: MAIL_ACTORS[provider] } } : {},
   };
 }

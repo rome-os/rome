@@ -66,6 +66,7 @@ const BULLET_KEYS: Record<string, string[]> = {
   "email.bot": ["reply", "start"],
   "agents.bot": ["reply", "start"],
   "github.user": ["work", "watch"],
+  "github_app.user": ["work", "watch", "install"],
   "google.user": ["work"],
   "microsoft.user": ["work"],
   "shopify.user": ["work"],
@@ -132,6 +133,7 @@ const SUBTITLE_SLOTS = new Set(["telegram.bot", "telegram.session"]);
 const PRIVACY_SLOTS = new Set([
   "telegram.session",
   "github.user",
+  "github_app.user",
   "google.user",
   "microsoft.user",
   "shopify.user",

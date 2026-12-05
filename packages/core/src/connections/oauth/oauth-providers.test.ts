@@ -4,6 +4,8 @@ import {
   getEnabledOAuthProviders,
   OAUTH_PROVIDERS,
   OAUTH_PROVIDER_DESCRIPTORS,
+  ROME_CLOUD_REFRESHABLE_PROVIDERS,
+  showGithubAppOAuth,
   showGoogleOAuth,
   showMicrosoftOAuth,
   isOAuthProvider,
@@ -14,6 +16,7 @@ describe("oauth-providers", () => {
   const original = {
     SHOW_GOOGLE_OAUTH: process.env.SHOW_GOOGLE_OAUTH,
     SHOW_MICROSOFT_OAUTH: process.env.SHOW_MICROSOFT_OAUTH,
+    SHOW_GITHUB_APP_OAUTH: process.env.SHOW_GITHUB_APP_OAUTH,
   };
 
   afterEach(() => {
@@ -41,6 +44,7 @@ describe("oauth-providers", () => {
   it("disables Google OAuth by default", () => {
     delete process.env.SHOW_GOOGLE_OAUTH;
     delete process.env.SHOW_MICROSOFT_OAUTH;
+    delete process.env.SHOW_GITHUB_APP_OAUTH;
 
     expect(showGoogleOAuth()).toBe(false);
     expect(getEnabledOAuthProviders()).toEqual(["github", "shopify"]);
@@ -51,6 +55,7 @@ describe("oauth-providers", () => {
   it("enables Google OAuth only when the flag is truthy", () => {
     process.env.SHOW_GOOGLE_OAUTH = "true";
     delete process.env.SHOW_MICROSOFT_OAUTH;
+    delete process.env.SHOW_GITHUB_APP_OAUTH;
 
     expect(showGoogleOAuth()).toBe(true);
     expect(getEnabledOAuthProviders()).toEqual(["google", "github", "shopify"]);
@@ -64,6 +69,19 @@ describe("oauth-providers", () => {
     expect(OAUTH_PROVIDERS).toContain("microsoft");
     process.env.SHOW_MICROSOFT_OAUTH = "1";
     expect(isEnabledOAuthProvider("microsoft")).toBe(true);
+  });
+
+  it("offers GitHub by repository only when its flag is truthy, and renews it through Rome Cloud", () => {
+    delete process.env.SHOW_GITHUB_APP_OAUTH;
+    expect(showGithubAppOAuth()).toBe(false);
+    expect(isEnabledOAuthProvider("github_app")).toBe(false);
+    expect(OAUTH_PROVIDERS).toContain("github_app");
+    process.env.SHOW_GITHUB_APP_OAUTH = "true";
+    expect(isEnabledOAuthProvider("github_app")).toBe(true);
+    expect(isEnabledOAuthProvider("github")).toBe(true);
+    // Its user access token lasts 8 hours; the OAuth app's never expires.
+    expect(ROME_CLOUD_REFRESHABLE_PROVIDERS.has("github_app")).toBe(true);
+    expect(ROME_CLOUD_REFRESHABLE_PROVIDERS.has("github")).toBe(false);
   });
 
   it("normalizes a Shopify store from a handle, its domain, or its admin URL", () => {

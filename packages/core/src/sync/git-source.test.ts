@@ -56,12 +56,13 @@ async function seedGithubGrant(
   db: ReturnType<typeof createTestDb>["db"],
   profile: GithubGrantProfile | undefined,
   id = "conn-github",
+  connectionKind: "github" | "github_app" = "github",
 ): Promise<void> {
   const ledger = new DrizzleConnectionsRepository(db);
   ledger.save(db, {
     id,
-    connectionKind: "github",
-    label: "github",
+    connectionKind,
+    label: connectionKind,
     createdAt: new Date(),
     grant: { state: "authorized", ...(profile ? { profile } : {}) },
   });
@@ -375,6 +376,20 @@ describe("githubCommitterIdentity", () => {
       await expect(githubCommitterIdentity(db)).resolves.toEqual({
         name: "octocat",
         email: "octo@example.com",
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it("attributes commits to the guardian connected by repository too", async () => {
+    const { db, close } = createTestDb();
+    try {
+      await seedGithubGrant(db, { login: "octocat" }, "conn-github-app", "github_app");
+
+      await expect(githubCommitterIdentity(db)).resolves.toEqual({
+        name: "octocat",
+        email: "octocat@users.noreply.github.com",
       });
     } finally {
       close();
