@@ -41,8 +41,14 @@ export function chatOutputsQuery(chatId: string) {
  */
 export function useChatOutputs(chatId: string | null) {
   const queryClient = useQueryClient();
+  // A read already under way may have started before the change: it is
+  // dropped for a fresh one, which a first read would otherwise be reused for.
   const refetch = () => {
-    if (chatId) void queryClient.invalidateQueries({ queryKey: chatOutputsKey(chatId) });
+    if (!chatId) return;
+    const queryKey = chatOutputsKey(chatId);
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
   };
   useLiveEvents(
     chatSessionTopic(chatId ?? ""),
@@ -91,8 +97,8 @@ const taskListChangedSchema = z.object({ chatId: z.string() });
 /**
  * Reads Concierge chat `chatId`'s outputs again whenever its task list
  * changes, as when a task chat's turn ends, so a file a task chat made shows
- * up without the Concierge chat's own turn. Only for a server that does not
- * say when outputs change: one that does tells the Concierge chat itself.
+ * up without the Concierge chat's own turn, and a task chat renamed or
+ * deleted shows so.
  */
 export function useTaskChatOutputs(chatId: string, enabled: boolean) {
   const queryClient = useQueryClient();

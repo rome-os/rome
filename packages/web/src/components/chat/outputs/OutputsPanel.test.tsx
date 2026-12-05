@@ -89,6 +89,8 @@ let outputs: ChatOutputDto[];
 let files: Record<string, string>;
 let indexing: boolean;
 let pushesChanges: boolean | undefined;
+/** Set, the next list read answers what the list was as it was asked, once this settles. */
+let holdNextList: Promise<void> | null;
 /** What `/api/projects/resolve` answers for a logical path; anything else is missing. */
 let resolved: Record<string, { editable?: boolean; size?: number; kind?: string }>;
 
@@ -119,6 +121,7 @@ beforeEach(() => {
   outputs = [];
   indexing = false;
   pushesChanges = undefined;
+  holdNextList = null;
   resolved = {};
   browser.canLeave = true;
   browser.mounts = 0;
@@ -128,7 +131,11 @@ beforeEach(() => {
     rs.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/chat/sessions/chat-1/outputs") {
-        return new Response(JSON.stringify({ outputs, indexing, pushesChanges }), {
+        const body = JSON.stringify({ outputs, indexing, pushesChanges });
+        const hold = holdNextList;
+        holdNextList = null;
+        if (hold) await hold;
+        return new Response(body, {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -524,6 +531,23 @@ describe("OutputsPanel", () => {
     indexing = false;
     outputs = [output("old", { name: "old.md" })];
     acceptLatestSocket();
+    expect(await screen.findByRole("button", { name: "Old.md" })).toBeTruthy();
+    expect(screen.queryByText("Still finding earlier files.")).toBeNull();
+  });
+
+  it("reads again after a first read still under way when its topic is subscribed", async () => {
+    pushesChanges = true;
+    indexing = true;
+    let answer!: () => void;
+    holdNextList = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    renderPanel();
+    // Reading back ends while the first read is out, before the server holds the topic.
+    indexing = false;
+    outputs = [output("old", { name: "old.md" })];
+    acceptLatestSocket();
+    answer();
     expect(await screen.findByRole("button", { name: "Old.md" })).toBeTruthy();
     expect(screen.queryByText("Still finding earlier files.")).toBeNull();
   });

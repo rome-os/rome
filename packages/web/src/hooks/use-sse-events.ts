@@ -9,6 +9,12 @@ export interface SseEventHandler<Schema extends z.ZodType = z.ZodType> {
 export interface UseSseEventsOptions {
   enabled?: boolean;
   onReconnect?: () => void | Promise<void>;
+  /**
+   * The stream first opened: read again what was read before it, since an
+   * event sent in between never arrived. Not called on reopens, which call
+   * `onReconnect`.
+   */
+  onSubscribed?: () => void;
   onError?: (context: SseErrorContext) => void | Promise<void>;
 }
 
@@ -163,6 +169,11 @@ export function useSseEvents<const Schemas extends Record<string, z.ZodType>>(
       if (state.closed) return;
       if (!hasOpened) {
         hasOpened = true;
+        invokeObservedCallback(
+          () => optionsRef.current?.onSubscribed?.(),
+          { rejected: "SSE subscribed handler rejected", failed: "SSE subscribed handler failed" },
+          { url },
+        );
         return;
       }
       invokeObservedCallback(

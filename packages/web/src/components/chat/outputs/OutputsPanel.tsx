@@ -269,8 +269,8 @@ export function OutputsPanel({
     }
     onNavigate?.();
   };
-  // A server that says when outputs change tells the Concierge chat itself.
-  useTaskChatOutputs(chatId, taskChats && outputs.data?.pushesChanges !== true);
+  // Also when a task chat is renamed or goes, which no outputs event says.
+  useTaskChatOutputs(chatId, taskChats);
   const [chosen, setChosen] = useState<string | null>(selectedId);
   const [filter, setFilter] = useState<Filter>("all");
   // Back from a file, the list comes back where it was scrolled to, with the
