@@ -135,6 +135,25 @@ import Testing
         #expect(backend.sessionFetches == lists + 2)
     }
 
+    /// A row asked before a reconnect's whole list lands after it: the
+    /// list's newer state stays.
+    @Test func aRowAskedBeforeAListDoesNotUndoIt() async {
+        let backend = FakeBackend()
+        let (tasks, _) = await started(backend)
+        final class Gate { var open: CheckedContinuation<Void, Never>? }
+        let gate = Gate()
+        backend.duringRowRead = { await withCheckedContinuation { gate.open = $0 } }
+        emit(backend, "task-1", running: false)
+        for _ in 0..<100 where gate.open == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        backend.duringRowRead = nil
+        backend.sessionRows[0].awaitingGuardian = false
+        await tasks.refresh()
+        #expect(tasks.cardState(forChat: "task-1").word == nil)
+        gate.open?.resume()
+        await settle()
+        #expect(tasks.cardState(forChat: "task-1").word == nil)
+    }
+
     /// A newer instance's Concierge list carries the times: the drawer reads
     /// no chat list of its own.
     @Test func theDrawerReadsOnlyTheConciergeListFromANewerInstance() async {

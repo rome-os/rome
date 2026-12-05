@@ -9,6 +9,11 @@ import Observation
 /// alone (`GET /chat/sessions/:id`), as the web does. Every other chat reads
 /// nothing: no list here shows the main chat or other chats, and the drawer
 /// reads a topic chat from the Concierge's list.
+///
+/// Reads land in any order, so every read and every live change is stamped
+/// from one count as it is asked or heard, and one rule decides: a chat's row
+/// is from the newest read asked for it, whole list or row alike, and a live
+/// change heard after that read was asked stays over what it says.
 @MainActor
 @Observable
 final class ChatListStore {
@@ -30,12 +35,13 @@ final class ChatListStore {
     /// Chats the list still did not hold after that read, such as another
     /// person's: never read for again, as on the web.
     @ObservationIgnored private var absent: Set<String> = []
-    /// The newest `session_running` per chat and when it arrived, so a read
-    /// asked before it does not undo it.
-    @ObservationIgnored private var heard: [String: (running: Bool, at: Date)] = [:]
-    /// When the newest row read of each chat that landed was asked, so a
-    /// whole-list read asked before it does not undo it.
-    @ObservationIgnored private var rowAsked: [String: Date] = [:]
+    /// The count reads and live changes are stamped from.
+    @ObservationIgnored private var clock = 0
+    /// For each chat, the read its row came from, kept when that read found
+    /// it gone, so an older read does not bring it back.
+    @ObservationIgnored private var rowRead: [String: Int] = [:]
+    /// The newest `session_running` per chat, and when it was heard.
+    @ObservationIgnored private var heard: [String: (running: Bool, at: Int)] = [:]
 
     init(backend: RomeBackend) {
         self.backend = backend
@@ -52,6 +58,11 @@ final class ChatListStore {
     func stop() {
         if let token { backend.events.unsubscribe(token) }
         token = nil
+    }
+
+    private func tick() -> Int {
+        clock += 1
+        return clock
     }
 
     /// What chat `id` is, or nil while the list does not hold it.
@@ -80,7 +91,7 @@ final class ChatListStore {
             await Task.yield()
             repeat {
                 reloadAgain = false
-                let asked = Date.now
+                let asked = tick()
                 // Off or unreachable: keep what is held.
                 if let list = try? await backend.sessions() { setChats(list, asked: asked) }
             } while reloadAgain
@@ -100,7 +111,7 @@ final class ChatListStore {
             await Task.yield()
             repeat {
                 rowAgain.remove(id)
-                let asked = Date.now
+                let asked = tick()
                 if let row = try? await backend.chatSession(id), row.id == id, row.awaitingGuardian != nil {
                     setRow(row, asked: asked)
                 } else {
@@ -113,20 +124,26 @@ final class ChatListStore {
 
     /// Written only when it changes: every task card in a chat reads the
     /// list, and a write that changes nothing would still draw them all.
-    private func setChats(_ list: [ChatSession], asked: Date) {
+    private func setChats(_ list: [ChatSession], asked: Int) {
         var byID: [String: ChatSession] = [:]
         for chat in list where byID[chat.id] == nil {
-            if let rowAt = rowAsked[chat.id], rowAt > asked, let held = chats[chat.id] {
-                byID[chat.id] = held
+            if let read = rowRead[chat.id], read > asked {
+                if let held = chats[chat.id] { byID[chat.id] = held }
             } else {
+                rowRead[chat.id] = asked
                 byID[chat.id] = kept(chat, asked: asked)
             }
+        }
+        // A chat this list does not hold stays when a newer read does.
+        for (id, held) in chats where byID[id] == nil {
+            if let read = rowRead[id], read > asked { byID[id] = held } else { rowRead[id] = asked }
         }
         if byID != chats { chats = byID }
     }
 
-    private func setRow(_ row: ChatSession, asked: Date) {
-        rowAsked[row.id] = asked
+    private func setRow(_ row: ChatSession, asked: Int) {
+        if let read = rowRead[row.id], read > asked { return }
+        rowRead[row.id] = asked
         // The list holds chats that are not archived.
         if row.archivedAt != nil {
             if chats[row.id] != nil { chats[row.id] = nil }
@@ -136,8 +153,8 @@ final class ChatListStore {
         if chats[row.id] != row { chats[row.id] = row }
     }
 
-    /// `chat` as read, with the running state of an event that came after the read was asked.
-    private func kept(_ chat: ChatSession, asked: Date) -> ChatSession {
+    /// `chat` as read, with the running state of an event heard after the read was asked.
+    private func kept(_ chat: ChatSession, asked: Int) -> ChatSession {
         guard let heard = heard[chat.id], heard.at > asked else { return chat }
         var chat = chat
         chat.running = heard.running
@@ -159,7 +176,7 @@ final class ChatListStore {
     private func handle(_ event: LiveEvent) {
         switch event {
         case .sessionRunning(let id, let running):
-            heard[id] = (running, .now)
+            heard[id] = (running, tick())
             guard var chat = chats[id] else {
                 if !isMain(id) { readForUnknown(id) }
                 return

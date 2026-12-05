@@ -277,6 +277,47 @@ describe("refreshChatSessionRow", () => {
     expect(listed("all", "all")?.[0]).toMatchObject({ awaitingGuardian: true });
   });
 
+  it("keeps the row when a list asked for before it lands after it", async () => {
+    const lands: Array<(rows: ChatSession[]) => void> = [];
+    rs.mocked(listSessions).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          lands.push(resolve);
+        }),
+    );
+    // A list read still in flight from before the turn ended.
+    void client.refetchQueries({ queryKey: ["chat-sessions", "active", "all"] });
+    await waitFor(() => expect(lands).toHaveLength(1));
+    rs.mocked(readSession).mockResolvedValue(row("a", { awaitingGuardian: true }));
+    await expect(refreshChatSessionRow(client, "a")).resolves.toBe(true);
+    lands[0]?.([row("a", { awaitingGuardian: false }), row("new")]);
+    await waitFor(() => expect(listed("active", "all")).toHaveLength(2));
+    // The list's other rows land; the chat read since keeps its row, and no list is read again.
+    expect(listed("active", "all")?.[0]).toMatchObject({ awaitingGuardian: true });
+    expect(lands).toHaveLength(1);
+  });
+
+  it("keeps a read mark made after a list was asked for", async () => {
+    const lands: Array<(rows: ChatSession[]) => void> = [];
+    rs.mocked(listSessions).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          lands.push(resolve);
+        }),
+    );
+    client.setQueryData(["chat-sessions", "active", "all"], [row("a", { unread: true })]);
+    void client.refetchQueries({ queryKey: ["chat-sessions", "active", "all"] });
+    await waitFor(() => expect(lands).toHaveLength(1));
+    await markChatSessionReadInCache(client, "a");
+    // The first answer, asked before the mark, says the chat is unread.
+    lands[0]?.([row("a", { unread: true, awaitingGuardian: true })]);
+    lands[1]?.([row("a", { unread: false, awaitingGuardian: true })]);
+    await waitFor(() =>
+      expect(listed("active", "all")?.[0]).toMatchObject({ awaitingGuardian: true }),
+    );
+    expect(listed("active", "all")?.[0]).toMatchObject({ unread: false });
+  });
+
   it.each([
     ["a chat no list holds", "c", row("c", { awaitingGuardian: false })],
     ["a chat that is gone", "a", null],

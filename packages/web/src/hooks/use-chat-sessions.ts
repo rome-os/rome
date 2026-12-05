@@ -77,7 +77,7 @@ export function useChatSessionMayExist(id: string | null): boolean {
  * changes, so no list is fetched again for it.
  */
 export function markChatSessionReadInCache(queryClient: QueryClient, id: string): Promise<void> {
-  readMarksOf(queryClient).set(id, ++rowReadCount);
+  ledgerOf(queryClient).edits.set(id, { state: { unread: false }, at: tick() });
   return patchQueries<ChatSession[]>(queryClient, CHAT_SESSIONS_QUERY_KEY, (list) =>
     list?.some((session) => session.id === id && session.unread)
       ? list.map((session) => (session.id === id ? { ...session, unread: false } : session))
@@ -117,37 +117,71 @@ const ROW_STATE_FIELDS = [
   "messageCount",
 ] as const satisfies readonly (keyof ChatSession)[];
 
-const pendingRowReads = new WeakMap<QueryClient, Map<string, Promise<boolean>>>();
-/** The newest read asked for each chat, so an older one that lands later is dropped. */
-const newestRowReads = new WeakMap<QueryClient, Map<string, number>>();
 /**
- * When the list each chat-list query holds was asked for, by its key: a row
- * asked before that is older than the list. A local edit to the list, such as
- * a read mark, keeps its time.
+ * Chat-list reads land in any order, so every read and every local edit is
+ * stamped from one count as it is asked or made, and one rule decides: in
+ * each cached list, a chat's row is from the newest read asked for it, the
+ * list's own read or that chat's row alike, and a local edit made after that
+ * read was asked stays over what it says.
  */
-const listsAskedAt = new WeakMap<QueryClient, Map<string, number>>();
-
-function listsAskedAtOf(queryClient: QueryClient): Map<string, number> {
-  let asked = listsAskedAt.get(queryClient);
-  if (!asked) {
-    asked = new Map();
-    listsAskedAt.set(queryClient, asked);
-  }
-  return asked;
+interface RowLedger {
+  /** For each list, by its query hash, and each chat in it: the read its row came from. */
+  reads: Map<string, Map<string, number>>;
+  /** The newest local edit of each chat, such as a read mark. */
+  edits: Map<string, { state: Partial<ChatSession>; at: number }>;
 }
 
-/** When this tab last marked each chat read, on the same count as the row reads. */
-const readMarks = new WeakMap<QueryClient, Map<string, number>>();
-let rowReadCount = 0;
+const ledgers = new WeakMap<QueryClient, RowLedger>();
+let clock = 0;
 
-function readMarksOf(queryClient: QueryClient): Map<string, number> {
-  let marks = readMarks.get(queryClient);
-  if (!marks) {
-    marks = new Map();
-    readMarks.set(queryClient, marks);
-  }
-  return marks;
+function tick(): number {
+  clock += 1;
+  return clock;
 }
+
+function ledgerOf(queryClient: QueryClient): RowLedger {
+  let ledger = ledgers.get(queryClient);
+  if (!ledger) {
+    ledger = { reads: new Map(), edits: new Map() };
+    ledgers.set(queryClient, ledger);
+  }
+  return ledger;
+}
+
+function readsOf(ledger: RowLedger, queryHash: string): Map<string, number> {
+  let reads = ledger.reads.get(queryHash);
+  if (!reads) {
+    reads = new Map();
+    ledger.reads.set(queryHash, reads);
+  }
+  return reads;
+}
+
+/** `row` as a read asked at `asked` says it, with a local edit made since. */
+function withNewerEdit(ledger: RowLedger, row: ChatSession, asked: number): ChatSession {
+  const edit = ledger.edits.get(row.id);
+  return edit && edit.at > asked ? { ...row, ...edit.state } : row;
+}
+
+/** A list read asked at `asked`, each chat's row kept where a newer read gave it. */
+function landListRead(
+  queryClient: QueryClient,
+  queryHash: string,
+  held: readonly ChatSession[] | undefined,
+  list: ChatSession[],
+  asked: number,
+): ChatSession[] {
+  const ledger = ledgerOf(queryClient);
+  const reads = readsOf(ledger, queryHash);
+  return list.map((row) => {
+    const kept = (reads.get(row.id) ?? 0) > asked && held?.find((each) => each.id === row.id);
+    if (kept) return kept;
+    reads.set(row.id, asked);
+    return withNewerEdit(ledger, row, asked);
+  });
+}
+
+const pendingRowReads = new WeakMap<QueryClient, Map<string, Promise<boolean>>>();
 
 /**
  * Reads chat `id` alone (`GET /chat/sessions/:id`) into every cached chat
@@ -177,18 +211,8 @@ export function refreshChatSessionRow(queryClient: QueryClient, id: string): Pro
 
 async function readRowIntoLists(queryClient: QueryClient, id: string): Promise<boolean> {
   const held = findCachedChatSession(queryClient, id);
-  let newest = newestRowReads.get(queryClient);
-  if (!newest) {
-    newest = new Map();
-    newestRowReads.set(queryClient, newest);
-  }
-  const read = ++rowReadCount;
-  const askedAt = Date.now();
-  newest.set(id, read);
+  const asked = tick();
   const row = held ? await readSession(id).catch(() => null) : null;
-  // A read asked later says more: it writes the row.
-  if (newest.get(id) !== read) return true;
-  newest.delete(id);
   if (
     !held ||
     !row ||
@@ -198,20 +222,18 @@ async function readRowIntoLists(queryClient: QueryClient, id: string): Promise<b
     await invalidateChatSessions(queryClient);
     return false;
   }
-  // A read mark made while the row was in flight is newer than what the row says of it.
-  const markedSince = (readMarksOf(queryClient).get(id) ?? 0) > read;
   const state: Partial<ChatSession> = {};
-  for (const field of ROW_STATE_FIELDS) {
-    if (markedSince && (field === "unread" || field === "lastSeenActivityAt")) continue;
-    Object.assign(state, { [field]: row[field] });
-  }
+  for (const field of ROW_STATE_FIELDS) Object.assign(state, { [field]: row[field] });
+  const ledger = ledgerOf(queryClient);
   for (const query of queryClient.getQueryCache().findAll({ queryKey: CHAT_SESSIONS_QUERY_KEY })) {
-    // A list asked for after this row says more of it.
-    if ((listsAskedAtOf(queryClient).get(query.queryHash) ?? 0) > askedAt) continue;
-    await patchQueries<ChatSession[]>(queryClient, query.queryKey, (list) =>
-      list?.some((session) => session.id === id)
-        ? list.map((session) => (session.id === id ? { ...session, ...state } : session))
-        : list,
+    const list = query.state.data as ChatSession[] | undefined;
+    const current = list?.find((session) => session.id === id);
+    const reads = readsOf(ledger, query.queryHash);
+    if (!current || (reads.get(id) ?? 0) > asked) continue;
+    reads.set(id, asked);
+    const next = withNewerEdit(ledger, { ...current, ...state }, asked);
+    queryClient.setQueryData<ChatSession[]>(query.queryKey, (data) =>
+      data?.map((session) => (session.id === id ? next : session)),
     );
   }
   return true;
@@ -292,10 +314,15 @@ export function useChatSessions(
   const query = useQuery({
     queryKey: chatSessionsQueryKey(status, scope),
     queryFn: async ({ signal, queryKey }) => {
-      const asked = Date.now();
+      const asked = tick();
       const list = await listSessions(status, scope, signal);
-      listsAskedAtOf(queryClient).set(hashKey(queryKey), asked);
-      return list;
+      return landListRead(
+        queryClient,
+        hashKey(queryKey),
+        queryClient.getQueryData<ChatSession[]>(queryKey),
+        list,
+        asked,
+      );
     },
     enabled,
     ...LIVE_QUERY_OPTIONS,

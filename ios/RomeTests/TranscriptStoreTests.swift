@@ -516,6 +516,8 @@ final class FakeBackend: RomeBackend {
     var answersRows = false
     /// How many times a chat's own row was read so.
     var rowReads = 0
+    /// Runs inside a chat's own row read, after the row it answers was read.
+    var duringRowRead: (() async -> Void)?
     func chatSession(_ id: String) async throws -> ChatSession {
         if answersRows {
             rowReads += 1
@@ -523,6 +525,7 @@ final class FakeBackend: RomeBackend {
             row.running = row.running ?? false
             row.lastTurnFailed = row.lastTurnFailed ?? false
             row.awaitingGuardian = row.awaitingGuardian ?? false
+            await duringRowRead?()
             return row
         }
         sessionReads += 1

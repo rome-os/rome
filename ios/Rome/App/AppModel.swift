@@ -491,6 +491,11 @@ final class Workspace {
             return .topic(session.id)
         }
         if topics.chat(session.id) != nil { return .topic(session.id) }
+        // A topic chat started while the drawer was closed is not listed yet.
+        if Self.chatLinkTarget(session) == .topic(session.id) {
+            topics.refresh()
+            return .topic(session.id)
+        }
         return .taskChat(session.id, title: session.name)
     }
 
