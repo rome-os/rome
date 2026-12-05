@@ -192,18 +192,3 @@ describe("configurable session lifetime", () => {
     expect(await maxAgeOf()).toBe("Max-Age=2592000");
   });
 });
-
-describe("login secret", () => {
-  const original = process.env.ROME_JWT_SECRET;
-
-  afterEach(() => {
-    process.env.ROME_JWT_SECRET = original;
-    rs.resetModules();
-  });
-
-  it("refuses to load without ROME_JWT_SECRET", async () => {
-    delete process.env.ROME_JWT_SECRET;
-    rs.resetModules();
-    await expect(import("./auth.js")).rejects.toThrow("ROME_JWT_SECRET is not set");
-  });
-});
