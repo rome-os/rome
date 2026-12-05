@@ -105,6 +105,7 @@ const QUIET_SWEEP: SweepReport = {
   vetoed: [],
   reviewFailed: false,
   cachesPruned: [],
+  missingWorktrees: [],
   disk: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
 };
 
