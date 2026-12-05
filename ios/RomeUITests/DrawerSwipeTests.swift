@@ -1,6 +1,6 @@
 import XCTest
 
-/// The drawer's topic chat rows: no swipe actions, press and hold for Rename,
+/// The drawer's topic chat rows: no swipe actions, press and hold for Settings,
 /// Pin, Archive and Delete, on the demo data. A sideways drag never opens a
 /// chat, and the drawer still closes with a drag to the left, on a row or on
 /// the page beside it. Each check keeps a screenshot.
@@ -135,12 +135,13 @@ final class DrawerSwipeTests: XCTestCase {
     }
 
     @MainActor
-    func testPressAndHoldOffersRenamePinArchiveAndDelete() {
+    func testPressAndHoldOffersSettingsPinArchiveAndDelete() {
         let app = launch()
         openDrawer(app)
         let row = row(app, topic)
         let pin = openMenu(app, row, showing: "Pin")
-        XCTAssertTrue(app.buttons["Rename"].exists)
+        XCTAssertTrue(app.buttons["Settings"].exists)
+        XCTAssertFalse(app.buttons["Rename"].exists)
         XCTAssertTrue(app.buttons["Archive"].exists)
         XCTAssertTrue(app.buttons["Delete"].exists)
         keep("press-and-hold-menu")
@@ -148,22 +149,22 @@ final class DrawerSwipeTests: XCTestCase {
         waitFor("label == %@ AND value CONTAINS %@", firstRow(app), topic, "Pinned")
     }
 
-    /// Rename asks for the name, with the current one filled in, and the
-    /// row shows the new one.
+    /// Settings opens the chat's settings, its name filled in, and the row
+    /// shows a new name once it is saved.
     @MainActor
-    func testRenameFromTheMenu() {
+    func testSettingsFromTheMenuRenamesTheChat() {
         let app = launch()
         openDrawer(app)
-        let rename = openMenu(app, row(app, topic), showing: "Rename")
-        rename.tap()
-        let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 15))
-        let field = alert.textFields.firstMatch
-        XCTAssertEqual(field.value as? String, topic)
+        let settings = openMenu(app, row(app, topic), showing: "Settings")
+        settings.tap()
+        let field = app.textFields["Name"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        waitFor("value == %@", field, topic)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Your instructions")).firstMatch.waitForExistence(timeout: 5))
+        keep("settings-sheet")
         field.tap()
         field.typeText(" 2")
-        keep("rename-asks")
-        alert.buttons["Rename"].tap()
+        app.buttons["Save"].tap()
         XCTAssertTrue(self.row(app, "\(topic) 2").waitForExistence(timeout: 15))
     }
 

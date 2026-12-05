@@ -29,7 +29,7 @@ struct TopicChatScreen: View {
     /// A voice conversation started on the blank page is making its chat.
     @State private var startingVoice = false
     /// Settings from the header, while its sheet is up.
-    @State private var settings: TopicSettingsRequest?
+    @State private var settings: ChatSettingsRequest?
     /// Archive or Delete from the header, while it is read and asked.
     @State private var retiring: TopicRetireRequest?
     /// Unarchive from the archived chat's banner, while it is read and asked.
@@ -71,7 +71,7 @@ struct TopicChatScreen: View {
                 onSettings: {
                     guard let chatId else { return }
                     composerFocused = false
-                    settings = TopicSettingsRequest(chatId: chatId)
+                    settings = ChatSettingsRequest(chatId: chatId)
                 },
                 onPin: { pinned in
                     guard let chatId else { return }
@@ -98,7 +98,7 @@ struct TopicChatScreen: View {
         // Reply brings the keyboard up.
         .onChange(of: store?.replies) { composerFocused = true }
         .sheet(item: $settings) { asked in
-            TopicSettingsSheet(workspace: workspace, chatId: asked.chatId)
+            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId)
         }
         .askRomeCard(store)
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
@@ -350,7 +350,7 @@ private struct TopicChatHeader: View {
     let onMenu: () -> Void
     /// The Agent page for this chat, on a tab or as it was last.
     let onAgent: (AgentTab?) -> Void
-    /// Settings: the chat's name and working folders.
+    /// Settings: the chat's name, working folders and instructions.
     let onSettings: () -> Void
     /// Pin (true) or unpin (false).
     let onPin: (Bool) -> Void
@@ -400,11 +400,12 @@ private struct TopicChatHeader: View {
     }
 }
 
-/// What a topic chat's header "…" offers for the chat itself, besides Share:
-/// a blank chat nothing yet; an archived one, as on the web,
-/// only Unarchive and Delete, since it is set up and pinned once it is back.
+/// What a topic chat's header "…" and its row's menu in the drawer offer for
+/// the chat itself, besides Share: a blank chat nothing yet; an archived one,
+/// as on the web, only Unarchive and Delete, since it is set up and pinned
+/// once it is back.
 struct TopicHeaderMenu: Equatable {
-    enum Item: Equatable, CaseIterable { case settings, pin, archive, unarchive, delete }
+    enum Item: Hashable, CaseIterable { case settings, pin, archive, unarchive, delete }
 
     let items: [Item]
 

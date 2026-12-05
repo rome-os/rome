@@ -121,6 +121,6 @@ final class DrawerOlderTests: XCTestCase {
         XCTAssertTrue(delete.exists, "the menu never showed Delete")
         XCTAssertTrue(app.buttons["Unarchive"].exists)
         XCTAssertFalse(app.buttons["Pin"].exists)
-        XCTAssertFalse(app.buttons["Rename"].exists)
+        XCTAssertFalse(app.buttons["Settings"].exists)
     }
 }

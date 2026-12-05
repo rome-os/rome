@@ -19,6 +19,8 @@ struct ChatScreen: View {
     @State private var transcriptScroll = TranscriptScroll()
     @State private var composerFocused = false
     @State private var attachments = ComposerAttachments()
+    /// Settings from the header's "…", while its sheet is up.
+    @State private var settings: ChatSettingsRequest?
 
     private var store: TranscriptStore { workspace.concierge }
 
@@ -37,7 +39,10 @@ struct ChatScreen: View {
                     // The keyboard would stay up over the drawer.
                     composerFocused = false
                     shell.toggleNavigation.run(())
-                }, onAgent: { [shell] tab in shell.openAgent.run(tab) })
+                }, onAgent: { [shell] tab in shell.openAgent.run(tab) }, onSettings: {
+                    composerFocused = false
+                    settings = ChatSettingsRequest(chatId: store.sessionId, main: true)
+                })
                 ChatBanners(workspace: workspace, store: store)
             }
             // Rows fade out under the status bar and the header. The list is
@@ -46,6 +51,9 @@ struct ChatScreen: View {
         }
         // Reply brings the keyboard up.
         .onChange(of: store.replies) { composerFocused = true }
+        .sheet(item: $settings) { asked in
+            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, main: asked.main)
+        }
         .askRomeCard(store)
         .pageBackground()
         // The task links in its messages draw the task chats' live status.
@@ -200,11 +208,14 @@ private struct ChatHeaderBar: View {
     let store: TranscriptStore
     let onMenu: () -> Void
     let onAgent: (AgentTab?) -> Void
+    /// The main Chat's Settings: its working folders and instructions.
+    let onSettings: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        // The main Chat is only shared: no Settings, Archive or Delete.
-        ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), tasks: workspace.taskList(forChat: conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() })
+        // The main Chat has Settings and Share: no Pin, Archive or Delete.
+        // Settings wait for the chat, as everything in it does.
+        ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), tasks: workspace.taskList(forChat: conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() }, onSettings: workspace.conciergeState == .ready ? onSettings : nil)
             .shareModeHeader(store.share)
     }
 }
@@ -443,8 +454,9 @@ struct ChatHeader: View {
     /// guardian; nil for a blank topic chat, which has none yet.
     var tasks: TaskListStore? = nil
     var onCloseThread: (() -> Void)? = nil
-    /// A topic chat's options in the "…" menu; the main Chat has none.
-    /// Settings: its name and working folders.
+    /// The chat's options in the "…" menu: Settings in the main Chat and a
+    /// topic chat, the rest in a topic chat only.
+    /// Settings: the chat's working folders and instructions, and a topic chat's name.
     var onSettings: (() -> Void)? = nil
     /// Whether the topic chat is pinned, for Pin or Unpin.
     var pinned = false
@@ -731,7 +743,7 @@ struct ChatHeaderButtons: View {
     let title: String
     let tasks: TaskListStore?
     let onAgent: (AgentTab?) -> Void
-    /// A topic chat's Settings: its name and working folders.
+    /// The chat's Settings: its working folders and instructions, and a topic chat's name.
     var onSettings: (() -> Void)? = nil
     var pinned = false
     var onPin: ((Bool) -> Void)? = nil

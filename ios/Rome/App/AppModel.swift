@@ -256,8 +256,8 @@ final class Workspace {
     /// Something a chat opened covers it: its share sheet or a linked file.
     /// Replies behind it are not read, and its pushes show.
     /// A topic chat's Settings sheet is up over it.
-    var topicSettingsShown = false
-    var sheetCoversChat: Bool { sharingCoversChat || linkedFileShown || topicSettingsShown }
+    var chatSettingsShown = false
+    var sheetCoversChat: Bool { sharingCoversChat || linkedFileShown || chatSettingsShown }
 
     func topicStore(_ chatId: String) -> TranscriptStore {
         Self.used(chatId, in: &recentTopics)
@@ -403,16 +403,17 @@ final class Workspace {
         return store
     }
 
-    /// A topic chat's settings, as the server has them.
-    func topicSettings(_ chatId: String) async throws -> TopicChatSettings {
-        try await backend.topicSettings(chatId: chatId)
+    /// A Concierge chat's settings, as the server has them.
+    func chatSettings(_ chatId: String) async throws -> ChatSettings {
+        try await backend.chatSettings(chatId: chatId)
     }
 
-    /// Saves a topic chat's changed settings; a nil field stays. Throws the
-    /// server's refusal: 409 when the folders changed meanwhile.
-    func saveTopicSettings(_ chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
-        let saved = try await backend.updateTopicSettings(chatId: chatId, name: name, workingFolders: workingFolders, expected: expected)
-        if name != nil {
+    /// Saves a Concierge chat's changed settings; a nil field stays. Throws
+    /// the server's refusal: 409 when the folders or the notes changed
+    /// meanwhile.
+    func saveChatSettings(_ chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
+        let saved = try await backend.updateChatSettings(chatId: chatId, update)
+        if update.name != nil {
             topics.rename(chatId, to: saved.name)
             archivedTopics.rename(chatId, to: saved.name)
         }
