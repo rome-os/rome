@@ -1136,18 +1136,18 @@ The host skips background permission checks before opt-in and still advertises
 `computer.request_access`. After an explicit opt-out, remote access requests
 return `consent_denied` until the Mac opts in locally. The `optedIn` field reports
 the Mac's choice. After opt-in, the host reports `on` when the latest definite
-check shows both grants. It also reports `on` when an approved session is live
+check shows both grants. It also reports `on` when an approved legacy session is live
 and the grants are unknown. It reports
-`needs_permission` while grants are missing or unknown without a live session.
+`needs_permission` when grants are missing, or when grants are unknown and the peer has no live legacy session.
 It reports `off` on other platforms, when the helper is unavailable, or after
-the peer stops its session. Request errors such
+the peer stops its legacy session. Request errors such
 as `computer_use_unsupported_platform`, `computer_use_helper_missing`,
 `invalid_helper_bundle`, and `session_stopped` give the reason.
 
 The flat `actions` list advertises the operations a peer can request.
 `system.info.usage` maps each advertised `computer.*` action to its argument
-summary. A stopped peer can still check `computer.cancel` until its session
-ends.
+summary. A peer can still check `computer.cancel` after it stops its legacy
+session. The table gives the legacy arguments.
 
 | Action | Arguments and result |
 | --- | --- |
@@ -1178,6 +1178,55 @@ return `consent_required`. The peer must call `computer.request_access`
 and get fresh local approval. While the host retains the stop, `computer.observe`,
 `computer.act`, and `computer.unbind` return `session_stopped`. A new access
 request also returns `session_stopped` if the stop is still unconfirmed.
+
+### Chat-scoped Computer Use
+
+A Mac host that offers Computer Use includes `computerUseScopeVersion: 1` in
+the top level of `system.info`. Reading the version needs no macOS permission
+probe. The host checks the helper's `scopedConsent` capability before starting
+scoped consent. The host returns `upgrade_required` if the helper lacks it.
+After a confirmed legacy stop, the public capability stays `off` and its action list stays
+limited until the stop expires or the peer restarts legacy access. Scoped requests
+leave that stop in place. During a scoped session, public permission checks keep
+the last definite result while a new check runs or if it times out.
+Use `computer.status` with the request's credentials to read the scoped session's status.
+
+Send `computer.request_access` with a `scope` object. It requires a nonblank
+`scopeId` and accepts `chatName`, `instanceId` and `instanceName`. Each field is
+a string of up to 256 UTF-8 bytes. Unknown scope fields or malformed values return
+`invalid_request`. The guardian sees the instance and chat as requester claims
+in both the local prompt and the menu bar. A verified origin applies only to
+the source. Each session requires local approval, including for enrolled keys.
+
+| Call | Scoped arguments and result |
+| --- | --- |
+| `computer.request_access` | Send `{scope}` to start a request and receive its status, `requestId` and `requestToken`. A signed controller can accompany the scope. Answer its challenge with `{scope, requestId, requestToken, challengeId, signature}`. |
+| `computer.status` | Send `{scope, requestId, requestToken}`. The first poll after authorization returns a `grantToken` and `expiresAt` in Unix milliseconds. Later polls return the status. A grant token also permits polling with the same scope and request ID. Missing or mismatched credentials return `{status: "not_found"}`. |
+| `computer.windows`, `bind`, `observe`, `act`, `unbind` | Add `scope` and `grantToken` to the action arguments. For screenshots these fields go in the binary request's `meta.args`. The request token cannot operate windows. Invalid credentials return a `not_found` error. |
+| `computer.cancel` | Before the host authorizes the request, send `{scope, requestId, requestToken}`. From the first authorization, cancellation requires `{scope, grantToken}`. Invalid credentials return a `not_found` error. |
+
+Only `scopeId` is needed inside `scope` after creation. One peer can have one
+active request across all scopes. Starting another, including repeating the
+same scope, returns `{status: "busy"}` with no request ID or tokens. The peer
+shares one budget of 64 launches per ten minutes. A grant expires five minutes
+after authorization, including time spent operating windows or recovering a
+system permission.
+
+If the Mac loses a system permission after authorization but before grant
+redemption, the host closes the helper and frees the peer's slot. Polling with
+the request token returns `cancelled` for ten minutes. Start a new request for
+a grant. After redemption, permission loss clears the bindings and changes the
+status to `needs_system_permission`. If permission returns before expiry, use
+the same grant token to bind a window again.
+
+The host seals the request as soon as it accepts a cancel. A late approval
+cannot revive the request. A confirmed stop can be retried only in its own
+namespace.
+
+Until Core sends scoped requests, its chats still share one legacy session per
+peer. Legacy operations can reach only that session. A scoped client must
+require the advertised version and keep both tokens private. Host isolation
+is tracked in [#2195](https://github.com/rome-os/rome/issues/2195).
 
 With remote execution on, `exec` can also run local system tools. For example,
 `{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}` saves a

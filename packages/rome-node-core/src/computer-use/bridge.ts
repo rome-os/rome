@@ -9,6 +9,7 @@ import {
   authorizationPayload,
   ComputerUseError,
   type ConsentMode,
+  type ConsentScope,
   type ControllerClaim,
   controllerFingerprint,
   createProof,
@@ -50,6 +51,8 @@ interface BridgeOptions extends LaunchOptions {
   requestTimeoutMs?: number;
   locale?: string;
   consentMode?: ConsentMode;
+  scope?: ConsentScope;
+  onScopedConsent?: () => void;
   controller?: ControllerClaim & {
     sign(
       payload: Buffer,
@@ -94,6 +97,7 @@ function closesConnection(error: ComputerUseError): boolean {
 export class ComputerUseBridge {
   #instanceId = "";
   #initialAccess?: HelperAccess;
+  #scopedConsent = false;
   #authorization?: "session" | "persistent";
   #verifiedOrigin?: VerifiedOrigin;
   #helperPid = 0;
@@ -177,11 +181,33 @@ export class ComputerUseBridge {
     const context = { secret, nonce, hostPid: process.pid };
     try {
       if (options.signal?.aborted) throw new ComputerUseError("request_aborted");
+      const proof = { nonce: nonce.toString("base64"), proof: createProof(context, "host") };
+      if (options.scope) {
+        const { result: info } = await bridge
+          .#request("scope_info", proof, { timeoutMs: handshakeTimeout })
+          .catch((error) => {
+            // Older helpers reject every initial method except hello before opening consent.
+            if (
+              error instanceof ComputerUseError &&
+              ["authentication_failed", "method_unavailable", "unsupported_version"].includes(
+                error.code,
+              )
+            )
+              throw new ComputerUseError("upgrade_required");
+            throw error;
+          });
+        if (!verifyProof(info.helperProof, context, "helper", info.helperPid, info.instance))
+          throw new ComputerUseError("authentication_failed");
+        if (info.scopedConsent !== true) throw new ComputerUseError("upgrade_required");
+        bridge.#scopedConsent = true;
+        bridge.#instanceId = info.instance;
+        options.onScopedConsent?.();
+      }
       const { result } = await bridge.#request(
         "hello",
         {
-          nonce: nonce.toString("base64"),
-          proof: createProof(context, "host"),
+          ...proof,
+          scope: options.scope,
           locale,
           consentMode,
           includeAccess: options.includeAccess,
@@ -193,7 +219,10 @@ export class ComputerUseBridge {
         },
         { timeoutMs: controller ? handshakeTimeout : consentTimeout },
         ({ instance, helperPid, helperProof }) => {
-          if (!verifyProof(helperProof, context, "helper", helperPid, instance)) {
+          if (
+            (options.scope && instance !== bridge.#instanceId) ||
+            !verifyProof(helperProof, context, "helper", helperPid, instance)
+          ) {
             throw new ComputerUseError("authentication_failed");
           }
         },
@@ -243,6 +272,7 @@ export class ComputerUseBridge {
             bridge.#authorization = grant.auth;
             bridge.#verifiedOrigin = grant.verifiedOrigin;
             if (
+              (options.scope !== undefined && grant.auth !== "session") ||
               grant.verifiedOrigin !== result.verifiedOrigin ||
               grant.fingerprint !== result.fingerprint ||
               grant.scope !== claim.scope ||
@@ -273,6 +303,10 @@ export class ComputerUseBridge {
       abort?.[Symbol.dispose]();
       secret.fill(0);
     }
+  }
+
+  get scopedConsent(): boolean {
+    return this.#scopedConsent;
   }
 
   get verifiedOrigin(): VerifiedOrigin | undefined {

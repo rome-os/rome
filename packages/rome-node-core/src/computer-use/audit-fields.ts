@@ -7,7 +7,14 @@ export function computerUseAuditFields(
   args: unknown,
 ): { actionId?: string; operation?: ActParams["action"] } {
   if (action !== "computer.act" || !isRecord(args)) return {};
-  const { actionId, ...input } = args;
+  const {
+    actionId,
+    scope: _scope,
+    requestToken: _request,
+    grantToken: _grant,
+    requestId: _id,
+    ...input
+  } = args;
   if (!isUuid(actionId)) return {};
   const id = actionId.toLowerCase();
   try {

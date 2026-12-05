@@ -462,7 +462,8 @@ export interface HelperPermissionCache {
     path: string,
     options?: { ttlMs?: number; force?: boolean; forceCooldownMs?: number },
   ): Promise<boolean | undefined>;
-  invalidate(path?: string): void;
+  /** With retainResult, peek(path) can read the last definite result while check(path) probes again. */
+  invalidate(path?: string, options?: { retainResult?: boolean }): void;
   onChange(listener: () => void): () => void;
 }
 
@@ -478,7 +479,12 @@ export function createHelperPermissionCache({
 } = {}): HelperPermissionCache {
   const entries = new Map<
     string,
-    { checked?: HelperPermissionCheck; pending?: Promise<boolean | undefined>; retryAfter?: number }
+    {
+      checked?: HelperPermissionCheck;
+      stale?: boolean;
+      pending?: Promise<boolean | undefined>;
+      retryAfter?: number;
+    }
   >();
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -491,7 +497,9 @@ export function createHelperPermissionCache({
       const checked = entry?.checked;
       const at = now();
       // A brief retry delay also spares callers another bundle discovery.
-      return checked && (at - checked.checkedAt < ttlMs || at < (entry.retryAfter ?? -Infinity))
+      return checked &&
+        (((!entry.stale || ttlMs === Infinity) && at - checked.checkedAt < ttlMs) ||
+          at < (entry.retryAfter ?? -Infinity))
         ? checked
         : undefined;
     },
@@ -503,7 +511,7 @@ export function createHelperPermissionCache({
       if (
         checked &&
         (at < (entry.retryAfter ?? -Infinity) ||
-          at - checked.checkedAt < (force ? forceCooldownMs : ttlMs))
+          (!entry.stale && at - checked.checkedAt < (force ? forceCooldownMs : ttlMs)))
       ) {
         return Promise.resolve(checked.result);
       }
@@ -522,6 +530,7 @@ export function createHelperPermissionCache({
               entry.retryAfter = completedAt + 2_000;
               entry.checked ??= { result: undefined, checkedAt: -Infinity };
             } else {
+              entry.stale = false;
               entry.retryAfter = undefined;
               entry.checked = { result, checkedAt: completedAt };
             }
@@ -533,9 +542,13 @@ export function createHelperPermissionCache({
         });
       return entry.pending;
     },
-    invalidate(path) {
+    invalidate(path, { retainResult = false } = {}) {
       if (path !== undefined) {
-        if (!entries.delete(path)) return;
+        const entry = entries.get(path);
+        if (!entry) return;
+        if (retainResult && entry.checked?.result !== undefined)
+          entries.set(path, { checked: entry.checked, stale: true });
+        else entries.delete(path);
       } else {
         if (!entries.size) return;
         entries.clear();
