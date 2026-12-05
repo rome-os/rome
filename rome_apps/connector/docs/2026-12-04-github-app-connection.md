@@ -35,9 +35,18 @@ uses an organization webhook.
 ([Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries),
 [Installations](https://docs.github.com/en/rest/apps/installations))
 
-The gateway keeps a follow for a day. Rome restores its follows every six
-hours, which renews it, so a person who loses access to a repository stops
-receiving its events within a day.
+The gateway keeps a follow for a day. Core keeps every repository it started
+through the app, whichever path asked (a follow, a subscription or a wait),
+and sends them again a minute after boot and every six hours, until an
+unsubscribe stops one. So, like a repository webhook, a subscription made once
+keeps working, and a person who loses access to a repository stops receiving
+its events within a day.
+
+Switching an instance from the OAuth app to the GitHub App leaves any
+repository webhook Rome registered before in place, and the GitHub App token
+cannot delete it. Its deliveries reach the same mailbox, so routines and waits
+on that repository see each event twice. Delete those webhooks in the
+repository's settings on GitHub after switching.
 
 Not in this version: the app acting as its own bot (installation tokens), and
 events for repositories through the OAuth app connection. The notifications

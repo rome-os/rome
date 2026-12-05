@@ -276,7 +276,12 @@ import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
 import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
 import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
-import { registerGithubAppActions } from "./connections/github-app/actions.js";
+import {
+  GITHUB_APP_WATCHES_KEY,
+  type GithubAppWatch,
+  registerGithubAppActions,
+  startGithubAppWatchRenewal,
+} from "./connections/github-app/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -1936,8 +1941,12 @@ async function main() {
     claimApprovedSend: (id, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
   });
-  registerGithubAppActions(actionRegistry, connectionRegistry, {
+  const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
+    watches: {
+      get: async () => (await settingsRepo.get<GithubAppWatch[]>(GITHUB_APP_WATCHES_KEY)) ?? [],
+      set: (watches) => settingsRepo.set(GITHUB_APP_WATCHES_KEY, watches),
+    },
   });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
@@ -2777,6 +2786,7 @@ async function main() {
   // Renew hourly OAuth tokens (Shopify) before they lapse: nothing reports a
   // token the connector reads from its custody file as rejected.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
+  const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
 
   try {
     await writeAppRuntimeStatus(refreshRuntimeAppStatus());
@@ -3412,6 +3422,7 @@ async function main() {
     }
 
     stopExpiringCredentialRenewal();
+    stopGithubAppWatchRenewal();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

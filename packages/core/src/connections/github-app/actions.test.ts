@@ -1,7 +1,11 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../../apps/actions/types.js";
 import type { ConnectionState } from "../types.js";
-import { GITHUB_APP_WATCH_ACTION, registerGithubAppActions } from "./actions.js";
+import {
+  GITHUB_APP_WATCH_ACTION,
+  type GithubAppWatch,
+  registerGithubAppActions,
+} from "./actions.js";
 
 const GATEWAY = "https://github.gateway.test";
 const MAILBOX = "https://relay.test/h/mailbox.signature";
@@ -12,9 +16,11 @@ function setup(
     state?: ConnectionState | null;
     token?: string | null;
     answer?: { status: number; body: unknown };
+    kept?: GithubAppWatch[];
   } = {},
 ) {
   let action: Action | undefined;
+  let kept: GithubAppWatch[] = options.kept ?? [];
   const fetchImpl = rs.fn(
     async (_url: URL, _init?: RequestInit) =>
       new Response(
@@ -25,7 +31,7 @@ function setup(
       ),
   );
   const state = options.state === undefined ? "working" : options.state;
-  registerGithubAppActions(
+  const { renew } = registerGithubAppActions(
     { register: (registered) => void (action = registered) },
     { find: (kind) => (kind === "github_app" ? [{ state: () => state }] : []) as never },
     {
@@ -33,6 +39,12 @@ function setup(
       fetchImpl: fetchImpl as unknown as typeof fetch,
       readToken: async () => (options.token === undefined ? "ghu_token" : options.token),
       bearer: async () => "instance-jwt",
+      watches: {
+        get: async () => kept,
+        set: async (watches) => {
+          kept = watches;
+        },
+      },
     },
   );
   const run = (args: Record<string, unknown>) =>
@@ -41,7 +53,7 @@ function setup(
       error?: string;
       data?: unknown;
     }>;
-  return { run, fetchImpl, name: action!.config.name };
+  return { run, fetchImpl, renew, kept: () => kept, name: action!.config.name };
 }
 
 const sent = (fetchImpl: ReturnType<typeof setup>["fetchImpl"]) => {
@@ -131,5 +143,42 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     const result = await run({ repo: "acme/widgets" });
     expect(result.status).toBe("error");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("keeps each watch it starts, in GitHub's spelling, and renews them until stopped", async () => {
+    const s = setup({
+      answer: { status: 200, body: { repo: "Acme/Widgets", repositoryId: 1, installationId: 2 } },
+    });
+    await s.run({ repo: "acme/widgets", depositUrl: MAILBOX, depositSecret: SECRET });
+    await s.run({ repo: "Acme/Widgets", depositUrl: MAILBOX, depositSecret: SECRET });
+    expect(s.kept()).toEqual([
+      { repo: "Acme/Widgets", depositUrl: MAILBOX, depositSecret: SECRET },
+    ]);
+    // A check records nothing.
+    await s.run({ repo: "acme/other", dryRun: true });
+    expect(s.kept()).toHaveLength(1);
+
+    s.fetchImpl.mockClear();
+    await s.renew();
+    expect(sent(s.fetchImpl)).toMatchObject({
+      method: "POST",
+      body: {
+        repo: "Acme/Widgets",
+        depositUrl: MAILBOX,
+        depositSecret: SECRET,
+        userToken: "ghu_token",
+      },
+    });
+
+    await s.run({ repo: "acme/widgets", stop: true });
+    expect(s.kept()).toEqual([]);
+  });
+
+  it("renews nothing, and keeps the watches, while GitHub is not connected by repository", async () => {
+    const kept = [{ repo: "acme/widgets", depositUrl: MAILBOX, depositSecret: SECRET }];
+    const s = setup({ state: null, kept });
+    await s.renew();
+    expect(s.fetchImpl).not.toHaveBeenCalled();
+    expect(s.kept()).toEqual(kept);
   });
 });

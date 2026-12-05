@@ -193,6 +193,10 @@ export class ConnectionRegistry {
    *  a second Connection never races another mint. It holds within one
    *  process, and one Rome process owns a system database. */
   private readonly connectionMutex = new KeyedMutex();
+  /** Serializes grants across kinds that exclude each other (`excludes`), so
+   *  two of them granted at once cannot both see the other unconnected. Taken
+   *  before `connectionMutex`, and only by `giveGrant`. */
+  private readonly exclusionMutex = new KeyedMutex();
   private readonly ingressHandlers = new Map<ConnectionId, (input: unknown) => Promise<unknown>>();
   private capabilityActivationPaused = false;
 
@@ -440,9 +444,14 @@ export class ConnectionRegistry {
     profile?: ProfileRecord,
     opts: GiveGrantOptions = {},
   ): Promise<Connection> {
-    return this.connectionMutex.runExclusive(connectionKind, () =>
-      this.giveGrantExclusive(connectionKind, connectionId, grant, credential, profile, opts),
-    );
+    const grantNow = () =>
+      this.connectionMutex.runExclusive(connectionKind, () =>
+        this.giveGrantExclusive(connectionKind, connectionId, grant, credential, profile, opts),
+      );
+    const excludes = this.descriptors.get(connectionKind)?.descriptor.excludes;
+    if (!excludes?.length) return grantNow();
+    const group = [connectionKind, ...excludes].sort().join("+");
+    return this.exclusionMutex.runExclusive(group, grantNow);
   }
 
   /** The Connection a placeholder grant fills: the connection kind's own, unless
@@ -462,6 +471,16 @@ export class ConnectionRegistry {
     opts: GiveGrantOptions,
   ): Promise<Connection> {
     const registered = this.descriptors.get(connectionKind);
+    const excluding = (registered?.descriptor.excludes ?? [])
+      .flatMap((kind) => this.find(kind))
+      .find((other) => other.state() !== null);
+    if (excluding) {
+      if (opts.signIn) return excluding;
+      const label = (kind: string) => this.descriptors.get(kind)?.descriptor.label ?? kind;
+      throw new Error(
+        `${label(excluding.connectionKind)} is connected, and only one of it and ${label(connectionKind)} can be. Disconnect it in Settings → Connections first.`,
+      );
+    }
     let conn: ConnectionImpl | undefined = connectionId
       ? this.connections.get(connectionId)
       : opts.another

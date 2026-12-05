@@ -224,6 +224,13 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   };
 }
 
+/** Both GitHub connections write GitHub's one token file and `gh` login, so
+ *  each excludes the other. */
+const EXCLUDES: Partial<Record<OAuthProvider, readonly OAuthProvider[]>> = {
+  github: ["github_app"],
+  github_app: ["github"],
+};
+
 /** Providers whose grant only a Core-only mail Actor may use. */
 const MAIL_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Actor>> = {
   google: createGmailActor,
@@ -383,6 +390,7 @@ export function makeOAuthProviderDescriptor(
     // Shopify the store.
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
     custody: makeOAuthProviderCustody(provider),
+    ...(EXCLUDES[provider] ? { excludes: EXCLUDES[provider] } : {}),
     capabilities: MAIL_ACTORS[provider] ? { actor: { build: MAIL_ACTORS[provider] } } : {},
   };
 }
