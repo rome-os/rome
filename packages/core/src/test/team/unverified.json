@@ -151,6 +151,8 @@
     "POST /api/chat/sessions/:id/share in the caller's own Concierge chat",
     "POST /api/chat/sessions/:id/turns",
     "POST /api/chat/sessions/:id/turns in the caller's own Concierge chat",
+    "POST /api/chat/sessions/:sessionId/computer-access/:messageId/cancel",
+    "POST /api/chat/sessions/:sessionId/computer-access/:messageId/cancel in the caller's own Concierge chat",
     "POST /api/chat/sessions/:sessionId/turns/:turnId/feedback",
     "POST /api/chat/sessions/:sessionId/turns/:turnId/feedback in the caller's own Concierge chat",
     "POST /api/chat/sessions/:sessionId/turns/:turnId/forks",

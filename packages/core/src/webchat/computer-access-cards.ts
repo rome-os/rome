@@ -65,6 +65,7 @@ export function createComputerAccessCards(
 ) {
   const queues = new Map<string, Promise<unknown>>();
   const latestWaits = new Map<string, string>();
+  const expiryTimers = new Map<string, NodeJS.Timeout>();
 
   // A request's lookup and write are serialized, including across a re-arm and a cancel.
   function serialize<T>(key: string, run: () => Promise<T>): Promise<T> {
@@ -149,6 +150,10 @@ export function createComputerAccessCards(
       const { deviceId, requestId } = watch;
       const request = { deviceId, requestId };
       const key = cardKey(chatId, request);
+      const superseded = () => {
+        const latestWait = latestWaits.get(key);
+        return latestWait !== undefined && latestWait !== waitId;
+      };
       if (!payload) {
         latestWaits.delete(key);
         latestWaits.set(key, waitId);
@@ -167,10 +172,35 @@ export function createComputerAccessCards(
       if (!part) return;
       await serialize(key, async () => {
         const row = await find(chatId, request);
-        const latestWait = latestWaits.get(key);
-        if (part.status === "deadline_passed" && latestWait !== undefined && latestWait !== waitId)
-          return;
+        if (part.status === "deadline_passed" && superseded()) return;
         if (payload || isActive()) await upsert(chatId, part, row);
+
+        const expiresInMs = payload?.expiresInMs;
+        if (
+          typeof expiresInMs !== "number" ||
+          !isComputerAccessPending(part.status) ||
+          superseded()
+        )
+          return;
+        clearTimeout(expiryTimers.get(key));
+        // A fired wait stops polling, so refresh once after the Mac's expiry.
+        const timer = setTimeout(() => {
+          expiryTimers.delete(key);
+          void serialize(key, async () => {
+            if (superseded()) return;
+            const status = await readStatus(request);
+            const current = await find(chatId, request);
+            if (current) await upsert(chatId, status, current);
+          }).catch((error: unknown) => {
+            log.warn("could not refresh computer access card after expiry", {
+              chatId,
+              deviceId,
+              requestId,
+              error: String(error),
+            });
+          });
+        }, expiresInMs + 1_000).unref();
+        expiryTimers.set(key, timer);
       });
     },
 

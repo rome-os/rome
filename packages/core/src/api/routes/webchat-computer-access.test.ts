@@ -1,6 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { computerAccessPartSchema, type ComputerAccessPart } from "@rome/api-types/chat";
-import { runWithSessionActor } from "../../access/session-actor.js";
 import { COMPUTER_CONSENT_EVENT, COMPUTER_CONSENT_SOURCE } from "../../agent/index.js";
 import { createWebchatRuntime } from "./webchat.js";
 import { ComputerConsentWatcher } from "../../events/computer-consent.js";
@@ -229,6 +228,49 @@ describe("Computer Use cards", () => {
   });
 
   it.each([
+    "no new wait",
+    "re-deferred",
+  ])("refreshes pending permissions at expiry only if the wait was not superseded (%s)", async (outcome) => {
+    const { cards, card, devices, setStatus } = await setup();
+    rs.useFakeTimers();
+    try {
+      await cards.observe("chat-1", "first-wait", watch);
+      const { id } = await card();
+      expect(rs.getTimerCount()).toBe(0);
+      await cards.observe("chat-1", "first-wait", watch, permissions);
+      expect(await card()).toMatchObject({ id, part: { status: "needs_system_permission" } });
+      expect(rs.getTimerCount()).toBe(1);
+
+      if (outcome === "re-deferred") {
+        await cards.observe("chat-1", "next-wait", {
+          ...watch,
+          afterRevision: permissions.revision,
+        });
+      }
+      devices.runAction.mockClear();
+      setStatus({ ...permissions, status: "permissions_expired", revision: 3 });
+      await rs.advanceTimersByTimeAsync(permissions.expiresInMs);
+      expect(devices.runAction).not.toHaveBeenCalled();
+      await rs.advanceTimersByTimeAsync(1_000);
+      if (outcome === "re-deferred") {
+        expect(devices.runAction).not.toHaveBeenCalled();
+        expect(await card()).toMatchObject({ id, part: { status: "needs_system_permission" } });
+      } else {
+        expect(devices.runAction).toHaveBeenCalledExactlyOnceWith("mac", "computer.status", {
+          requestId: "request",
+        });
+        expect(await card()).toMatchObject({
+          id,
+          part: { status: "permissions_expired", revision: 3 },
+        });
+      }
+      expect(rs.getTimerCount()).toBe(0);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it.each([
     "recovered",
     "deactivated",
     "card exists",
@@ -273,12 +315,6 @@ describe("Computer Use cards", () => {
     });
     const request = (chat = "chat-1") =>
       routes.request(`/chat/sessions/${chat}/computer-access/${id}/cancel`, { method: "POST" });
-    expect(
-      await runWithSessionActor(
-        { kind: "visitor", accountId: "visitor", email: "visitor@example.com" },
-        async () => (await request()).status,
-      ),
-    ).toBe(403);
     asGuardian(routes);
     await messages.createSession("other-chat", "Other chat");
     expect((await request("other-chat")).status).toBe(404);

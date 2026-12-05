@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
-import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { cancelComputerAccess } from "@/lib/chat-api";
 
 export function ComputerAccessCard({
@@ -17,7 +16,6 @@ export function ComputerAccessCard({
   messageId?: string;
 }) {
   const { t } = useTranslation("chat", { keyPrefix: "computerAccess" });
-  const { data: viewer } = useDashboardIdentity();
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const title = t("title");
@@ -88,7 +86,7 @@ export function ComputerAccessCard({
               </li>
             ))}
           </ol>
-          {viewer?.kind === "guardian" && sessionId && messageId && (
+          {sessionId && messageId && (
             <div className="flex items-center justify-end gap-2">
               {error && (
                 <p role="alert" className="mr-auto text-aux text-destructive-fg">

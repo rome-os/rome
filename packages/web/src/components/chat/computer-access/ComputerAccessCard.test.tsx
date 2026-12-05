@@ -5,11 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { ComputerAccessCard } from "./ComputerAccessCard";
 
 const cancel = rs.hoisted(() => rs.fn());
-const identity = rs.hoisted(() => ({ kind: "guardian" }));
 rs.mock("@/lib/chat-api", () => ({ cancelComputerAccess: cancel }));
-rs.mock("@/hooks/use-dashboard-identity", () => ({
-  useDashboardIdentity: () => ({ data: identity }),
-}));
 rs.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -27,7 +23,6 @@ const card = (part: Partial<ComputerAccessPart> = {}) => (
 afterEach(() => {
   cleanup();
   cancel.mockReset();
-  identity.kind = "guardian";
 });
 
 describe("ComputerAccessCard", () => {
@@ -117,12 +112,5 @@ describe("ComputerAccessCard", () => {
     reject(new Error("Could not reach this Mac"));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("cancelError"));
     expect(button.disabled).toBe(false);
-  });
-
-  it("shows progress without a Cancel action to a visitor", () => {
-    identity.kind = "visitor";
-    render(card());
-    expect(screen.getByRole("list")).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
   });
 });

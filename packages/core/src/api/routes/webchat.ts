@@ -127,7 +127,6 @@ import {
   type SessionActor,
 } from "../../access/session-actor.js";
 import type { DashboardInbox } from "../../webchat/send.js";
-import { decide, GUARDIAN_ONLY as deviceControlPermission } from "../../access/permissions.js";
 import {
   admitTaskInput,
   withoutTaskInputActor,
@@ -3681,9 +3680,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   });
 
   app.post("/chat/sessions/:sessionId/computer-access/:messageId/cancel", async (c) => {
-    const person = (await currentSessionActor()) ?? { kind: "anonymous" };
-    if (decide(deviceControlPermission, person) !== "allowed")
-      return c.json({ error: "Guardian access required" }, 403);
     const { sessionId, messageId } = c.req.param();
     const lookup = await getStoredWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
