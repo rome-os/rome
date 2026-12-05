@@ -5,9 +5,10 @@ import Observation
 /// reads it: the task cards (`TaskChatsStore`) and, from an instance whose
 /// Concierge list carries no activity times, the drawer (`TopicChatsStore`).
 /// It is read whole when it starts, after a reconnect, and once for a chat
-/// it does not hold. A turn that ends in a task or topic chat reads that
-/// chat's row alone (`GET /chat/sessions/:id`), as the web does; the main
-/// chat and other chats read nothing, since no list here shows them.
+/// it does not hold. A turn that ends in a task chat reads that chat's row
+/// alone (`GET /chat/sessions/:id`), as the web does. Every other chat reads
+/// nothing: no list here shows the main chat or other chats, and the drawer
+/// reads a topic chat from the Concierge's list.
 @MainActor
 @Observable
 final class ChatListStore {
@@ -32,6 +33,9 @@ final class ChatListStore {
     /// The newest `session_running` per chat and when it arrived, so a read
     /// asked before it does not undo it.
     @ObservationIgnored private var heard: [String: (running: Bool, at: Date)] = [:]
+    /// When the newest row read of each chat that landed was asked, so a
+    /// whole-list read asked before it does not undo it.
+    @ObservationIgnored private var rowAsked: [String: Date] = [:]
 
     init(backend: RomeBackend) {
         self.backend = backend
@@ -111,11 +115,18 @@ final class ChatListStore {
     /// list, and a write that changes nothing would still draw them all.
     private func setChats(_ list: [ChatSession], asked: Date) {
         var byID: [String: ChatSession] = [:]
-        for chat in list where byID[chat.id] == nil { byID[chat.id] = kept(chat, asked: asked) }
+        for chat in list where byID[chat.id] == nil {
+            if let rowAt = rowAsked[chat.id], rowAt > asked, let held = chats[chat.id] {
+                byID[chat.id] = held
+            } else {
+                byID[chat.id] = kept(chat, asked: asked)
+            }
+        }
         if byID != chats { chats = byID }
     }
 
     private func setRow(_ row: ChatSession, asked: Date) {
+        rowAsked[row.id] = asked
         // The list holds chats that are not archived.
         if row.archivedAt != nil {
             if chats[row.id] != nil { chats[row.id] = nil }
@@ -157,14 +168,11 @@ final class ChatListStore {
                 chat.running = running
                 chats[id] = chat
             }
-            // A turn starting changes nothing else. One that ends, or a task
-            // that ends with no turn, changes the chat's row: whether it
-            // waits on the guardian, its name, its time.
+            // A turn starting changes nothing else. One that ends in a task
+            // chat, or a task that ends with no turn, changes the chat's row:
+            // whether it waits on the guardian, its name.
             guard !running else { return }
-            switch kind(id) {
-            case .task, .topic: readRow(id)
-            default: break
-            }
+            if kind(id) == .task { readRow(id) }
         case .reconnected:
             // Events missed while away are gone: the list, and the snapshot
             // the server sends, start over.

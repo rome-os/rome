@@ -445,9 +445,13 @@ final class FakeBackend: RomeBackend {
     }
     /// The chats the list holds.
     var sessionRows: [ChatSession] = []
+    /// Runs inside the chat list's fetch, after the rows it answers were read.
+    var duringSessionsFetch: (() async -> Void)?
     func sessions() async throws -> [ChatSession] {
         sessionFetches += 1
-        return sessionRows
+        let rows = sessionRows
+        await duringSessionsFetch?()
+        return rows
     }
     /// What `GET /approvals/:id` answers, by id; an approval not here fails the read.
     var approvalAnswers: [String: ApprovalRecord] = [:]

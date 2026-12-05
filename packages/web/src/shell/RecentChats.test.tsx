@@ -2247,7 +2247,7 @@ describe("RecentChats", () => {
     expect(screen.queryByRole("button", { name: /Older/ })).toBeNull();
   });
 
-  it("reads the Concierge's list again only when a topic chat's turn ends", async () => {
+  it("reads the Concierge's list again only when a topic chat's or the main chat's turn ends", async () => {
     concierge.chatId = "concierge";
     concierge.fromServer = true;
     const chat = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -2311,13 +2311,16 @@ describe("RecentChats", () => {
     const before = calls("/api/concierge/chats");
     const lists = listCalls();
 
-    for (const id of ["concierge", "task-1", "chat-1"]) stop(id);
+    for (const id of ["task-1", "chat-1"]) stop(id);
     await waitFor(() => expect(calls("/api/chat/sessions/chat-1")).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls("/api/concierge/chats")).toBe(before);
 
-    stop("topic-1");
+    // In Concierge mode the main chat's turn may have started or renamed a topic chat.
+    stop("concierge");
     await waitFor(() => expect(calls("/api/concierge/chats")).toBe(before + 1));
+    stop("topic-1");
+    await waitFor(() => expect(calls("/api/concierge/chats")).toBe(before + 2));
     expect(calls("/api/chat/sessions/topic-1")).toBe(1);
     // Each chat's row was read alone: no list again.
     expect(listCalls()).toBe(lists);

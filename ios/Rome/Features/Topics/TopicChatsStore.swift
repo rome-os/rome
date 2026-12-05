@@ -407,7 +407,13 @@ final class TopicChatsStore {
     private func handle(_ event: LiveEvent) {
         switch event {
         case .sessionRunning(let id, let running):
-            guard shown, id != conciergeChatID, id != mainChatId else { return }
+            guard shown else { return }
+            if id == conciergeChatID || id == mainChatId {
+                // The main chat's turn may have started or renamed a topic
+                // chat, which tells no event, as on the web.
+                if !running { refresh() }
+                return
+            }
             if chat(id) != nil {
                 // A turn ending changes the chat's unread count, name and
                 // time. One starting changes nothing the list shows, as on the

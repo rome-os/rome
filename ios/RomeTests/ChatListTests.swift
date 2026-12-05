@@ -4,7 +4,7 @@ import Testing
 
 /// The chat list the task cards and the drawer share: read whole when it
 /// starts, after a reconnect and once for a chat it does not hold; a turn's
-/// end reads only that chat's row, and only for a task or topic chat.
+/// end reads only that chat's row, and only for a task chat.
 @MainActor
 @Suite struct ChatListTests {
     private func settle() async {
@@ -47,7 +47,8 @@ import Testing
         #expect(backend.conciergeChatsFetches == concierge)
     }
 
-    @Test func aTopicChatsEndReadsItsRowAndTheConciergeList() async {
+    /// The drawer reads a topic chat from the Concierge's list: no row of its own.
+    @Test func aTopicChatsEndReadsOnlyTheConciergeList() async {
         let backend = FakeBackend()
         let (_, topics) = await started(backend)
         let (lists, concierge) = (backend.sessionFetches, backend.conciergeChatsFetches)
@@ -55,23 +56,48 @@ import Testing
         emit(backend, "topic-1", running: false)
         await settle()
         #expect(topics.unreadCount == 2)
-        #expect(backend.rowReads == 1)
+        #expect(backend.rowReads == 0)
         #expect(backend.conciergeChatsFetches == concierge + 1)
         #expect(backend.sessionFetches == lists)
     }
 
-    @Test func theMainChatAndOtherChatsReadNothing() async {
+    /// The main chat's end reads only the Concierge's list, for a topic chat
+    /// it started or renamed; another chat's reads nothing.
+    @Test func theMainChatReadsTheConciergeListAndOtherChatsNothing() async {
         let backend = FakeBackend()
-        _ = await started(backend)
+        let stores = await started(backend)
         let (lists, concierge) = (backend.sessionFetches, backend.conciergeChatsFetches)
-        for id in [conciergeChatID, "chat-1"] {
-            emit(backend, id, running: true)
-            emit(backend, id, running: false)
-        }
+        emit(backend, "chat-1", running: true)
+        emit(backend, "chat-1", running: false)
+        emit(backend, conciergeChatID, running: true)
         await settle()
+        #expect(backend.conciergeChatsFetches == concierge)
+        emit(backend, conciergeChatID, running: false)
+        await settle()
+        #expect(backend.conciergeChatsFetches == concierge + 1)
         #expect(backend.rowReads == 0)
         #expect(backend.sessionFetches == lists)
-        #expect(backend.conciergeChatsFetches == concierge)
+        withExtendedLifetime(stores) {}
+    }
+
+    /// A whole-list read asked before a task chat's turn ended lands after
+    /// its row: the row's newer state stays.
+    @Test func aListAskedBeforeARowDoesNotUndoIt() async {
+        let backend = FakeBackend()
+        let (tasks, _) = await started(backend)
+        final class Gate { var open: CheckedContinuation<Void, Never>? }
+        let gate = Gate()
+        backend.duringSessionsFetch = { await withCheckedContinuation { gate.open = $0 } }
+        tasks.resync()
+        for _ in 0..<100 where gate.open == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        backend.duringSessionsFetch = nil
+        backend.sessionRows[0].awaitingGuardian = false
+        emit(backend, "task-1", running: false)
+        await settle()
+        #expect(tasks.cardState(forChat: "task-1").word == nil)
+        gate.open?.resume()
+        await settle()
+        #expect(tasks.cardState(forChat: "task-1").word == nil)
     }
 
     @Test func aStartChangesOnlyTheRunningState() async {

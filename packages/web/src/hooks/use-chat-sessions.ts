@@ -76,6 +76,7 @@ export function useChatSessionMayExist(id: string | null): boolean {
  * changes, so no list is fetched again for it.
  */
 export function markChatSessionReadInCache(queryClient: QueryClient, id: string): Promise<void> {
+  readMarksOf(queryClient).set(id, ++rowReadCount);
   return patchQueries<ChatSession[]>(queryClient, CHAT_SESSIONS_QUERY_KEY, (list) =>
     list?.some((session) => session.id === id && session.unread)
       ? list.map((session) => (session.id === id ? { ...session, unread: false } : session))
@@ -118,7 +119,18 @@ const ROW_STATE_FIELDS = [
 const pendingRowReads = new WeakMap<QueryClient, Map<string, Promise<boolean>>>();
 /** The newest read asked for each chat, so an older one that lands later is dropped. */
 const newestRowReads = new WeakMap<QueryClient, Map<string, number>>();
+/** When this tab last marked each chat read, on the same count as the row reads. */
+const readMarks = new WeakMap<QueryClient, Map<string, number>>();
 let rowReadCount = 0;
+
+function readMarksOf(queryClient: QueryClient): Map<string, number> {
+  let marks = readMarks.get(queryClient);
+  if (!marks) {
+    marks = new Map();
+    readMarks.set(queryClient, marks);
+  }
+  return marks;
+}
 
 /**
  * Reads chat `id` alone (`GET /chat/sessions/:id`) into every cached chat
@@ -168,8 +180,13 @@ async function readRowIntoLists(queryClient: QueryClient, id: string): Promise<b
     await invalidateChatSessions(queryClient);
     return false;
   }
+  // A read mark made while the row was in flight is newer than what the row says of it.
+  const markedSince = (readMarksOf(queryClient).get(id) ?? 0) > read;
   const state: Partial<ChatSession> = {};
-  for (const field of ROW_STATE_FIELDS) Object.assign(state, { [field]: row[field] });
+  for (const field of ROW_STATE_FIELDS) {
+    if (markedSince && (field === "unread" || field === "lastSeenActivityAt")) continue;
+    Object.assign(state, { [field]: row[field] });
+  }
   await patchQueries<ChatSession[]>(queryClient, CHAT_SESSIONS_QUERY_KEY, (list) =>
     list?.some((session) => session.id === id)
       ? list.map((session) => (session.id === id ? { ...session, ...state } : session))

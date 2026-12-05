@@ -239,6 +239,23 @@ describe("refreshChatSessionRow", () => {
     expect(listSessions).not.toHaveBeenCalled();
   });
 
+  it("keeps a read mark made while the row was in flight", async () => {
+    let answer!: (row: ChatSession) => void;
+    rs.mocked(readSession).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    client.setQueryData(["chat-sessions", "active", "all"], [row("a", { unread: true })]);
+    const read = refreshChatSessionRow(client, "a");
+    await waitFor(() => expect(readSession).toHaveBeenCalledTimes(1));
+    await markChatSessionReadInCache(client, "a");
+    answer(row("a", { unread: true, awaitingGuardian: true }));
+    await expect(read).resolves.toBe(true);
+    expect(listed("active", "all")?.[0]).toMatchObject({ unread: false, awaitingGuardian: true });
+  });
+
   it.each([
     ["a chat no list holds", "c", row("c", { awaitingGuardian: false })],
     ["a chat that is gone", "a", null],

@@ -570,17 +570,20 @@ export function RecentChats({
 
   // A turn's end changes its chat's row only: unread, lastTurnFailed and the
   // rest are read for that chat alone. A topic chat's end also recounts the
-  // Concierge's list, which holds its unread count and name. The main chat's
-  // count is its entry's own, and no other chat is in that list. A chat no list
-  // holds yet may be either, so it reads both lists, unless a refetch already
-  // showed this tab's lists do not hold it.
+  // Concierge's list, which holds its unread count and name. So does the main
+  // chat's in Concierge mode, where a topic chat it started or renamed shows
+  // only from that list; Chat mode recounts on its messages. No other chat is
+  // in that list. A chat no list holds yet may be a topic chat, so it reads
+  // both lists, unless a refetch already showed this tab's lists do not hold it.
   const settleChat = (sessionId: string) => {
     const held = findCachedChatSession(queryClient, sessionId);
     if (!held && absentAfterRefetch.current.has(sessionId)) return;
-    const topic = held
-      ? chatKind(held, conciergeChatId) === "topic"
-      : !conciergeChats.some((chat) => chat.id === sessionId && chat.main);
-    if (topic) recountConciergeChats();
+    const kind = held
+      ? chatKind(held, conciergeChatId)
+      : conciergeChats.some((chat) => chat.id === sessionId && chat.main)
+        ? "main"
+        : "topic";
+    if (kind === "topic" || (kind === "main" && mode === "concierge")) recountConciergeChats();
     void refreshChatSessionRow(queryClient, sessionId);
   };
 
