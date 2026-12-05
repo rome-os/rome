@@ -21,10 +21,10 @@ import { eq } from "drizzle-orm";
 import { buildApp } from "../index.js";
 import {
   COOKIE_NAME,
-  JWT_SECRET,
   VISITOR_COOKIE_NAME,
   createGuardianSession,
   createVisitorSession,
+  loginSecret,
 } from "../../access/auth.js";
 import type { ApiConfig, ApiDeps } from "../deps.js";
 import type { AppCatalog } from "../../apps/catalog.js";
@@ -137,7 +137,7 @@ function verifyRequest(
 }
 
 function validCookieHeader(): Record<string, string> {
-  const token = jwt.sign({ userId: "u1" }, JWT_SECRET, { expiresIn: "1h" });
+  const token = jwt.sign({ userId: "u1" }, loginSecret(), { expiresIn: "1h" });
   return { cookie: `${COOKIE_NAME}=${token}` };
 }
 

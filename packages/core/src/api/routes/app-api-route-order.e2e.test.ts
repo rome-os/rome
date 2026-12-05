@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import { buildApp } from "../index.js";
-import { COOKIE_NAME, JWT_SECRET } from "../../access/auth.js";
+import { COOKIE_NAME, loginSecret } from "../../access/auth.js";
 import type { ApiConfig, ApiDeps } from "../deps.js";
 import type { AppCatalog } from "../../apps/catalog.js";
 import type { AppView, ResolvedApp } from "../../apps/state.js";
@@ -90,7 +90,7 @@ function buildHost(deps: ApiDeps) {
 }
 
 function cookieHeader(): Record<string, string> {
-  const token = jwt.sign({ userId: "u1" }, JWT_SECRET, { expiresIn: "1h" });
+  const token = jwt.sign({ userId: "u1" }, loginSecret(), { expiresIn: "1h" });
   return { cookie: `${COOKIE_NAME}=${token}` };
 }
 

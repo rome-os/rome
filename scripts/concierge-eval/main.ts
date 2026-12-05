@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Api, DEV_JWT_SECRET } from "./api.js";
+import { Api } from "./api.js";
 import { drive } from "./drive.js";
 import {
   type MessageRow,
@@ -402,7 +402,7 @@ async function runRound(label: string, round: number): Promise<RoundResult> {
     console.log(await stack.restore(args.name));
   }
   await stack.waitHealthy();
-  const secret = stack.env("ROME_JWT_SECRET") ?? DEV_JWT_SECRET;
+  const secret = stack.loginSecret();
   const api = new Api(args["base-url"], args.user, secret);
   await api.checkGuardian();
   const waitExpiryRaw = stack.env("CONCIERGE_TASK_WAIT_EXPIRY_MINUTES");

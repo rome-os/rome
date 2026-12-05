@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { loadavg } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Api, type ChatMessage, DEV_JWT_SECRET } from "./api.js";
+import { Api, type ChatMessage } from "./api.js";
 import {
   type CodeResult,
   checkProject,
@@ -816,11 +816,7 @@ async function main(): Promise<void> {
       console.log(await stack.restore(args.name));
     }
     await stack.waitHealthy();
-    const api = new Api(
-      args["base-url"],
-      args.user,
-      stack.env("ROME_JWT_SECRET") ?? DEV_JWT_SECRET,
-    );
+    const api = new Api(args["base-url"], args.user, stack.loginSecret());
     await api.checkGuardian();
     const loadBefore = loadavg();
     const startedAt = new Date().toISOString();

@@ -24,6 +24,8 @@ test_env=(
   "TZ=UTC"
   "LANG=C"
   "LC_ALL=C"
+  # Tests provision Rome's required settings themselves, as a deployment does.
+  "ROME_JWT_SECRET=test-login-secret"
 )
 
 # Preserve runner context, not arbitrary application configuration. Test runners

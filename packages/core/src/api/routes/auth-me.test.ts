@@ -14,7 +14,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "@rstest/core";
 import jwt from "jsonwebtoken";
 import { buildApp } from "../index.js";
-import { COOKIE_NAME, JWT_SECRET, VISITOR_COOKIE_NAME } from "../../access/auth.js";
+import { COOKIE_NAME, loginSecret, VISITOR_COOKIE_NAME } from "../../access/auth.js";
 import type { ApiConfig } from "../deps.js";
 import { guardianAuth, settings } from "../../db/schema.js";
 import { buildTestDeps, createTestDb } from "../../test/helpers.js";
@@ -51,7 +51,7 @@ function insertGuardianName(name: string): void {
 }
 
 function guardianCookie(userId = "u1"): string {
-  const token = jwt.sign({ userId }, JWT_SECRET, { expiresIn: "1h" });
+  const token = jwt.sign({ userId }, loginSecret(), { expiresIn: "1h" });
   return `${COOKIE_NAME}=${token}`;
 }
 
@@ -60,7 +60,7 @@ function visitorCookie(
   email = "friend@example.com",
   avatarUrl: string | null = null,
 ): string {
-  const token = jwt.sign({ kind: "visitor", accountId, email, avatarUrl }, JWT_SECRET, {
+  const token = jwt.sign({ kind: "visitor", accountId, email, avatarUrl }, loginSecret(), {
     expiresIn: "1h",
   });
   return `${VISITOR_COOKIE_NAME}=${token}`;

@@ -35,6 +35,11 @@ beforeEach(() => {
 });
 
 describe("loadConfig()", () => {
+  it("refuses to start without ROME_JWT_SECRET", () => {
+    rs.stubEnv("ROME_JWT_SECRET", "");
+    expect(() => loadConfig()).toThrow("ROME_JWT_SECRET is required");
+  });
+
   it("disables CDP automation by default", () => {
     expect(loadConfig().cdpAutomationEnabled).toBe(false);
   });
