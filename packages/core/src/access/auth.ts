@@ -13,21 +13,19 @@ const DEFAULT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 const SESSION_MAX_AGE_SECONDS =
   Number(process.env.ROME_SESSION_MAX_AGE_SECONDS) || DEFAULT_SESSION_MAX_AGE_SECONDS;
 
-/**
- * Signs and verifies guardian and visitor sessions. Provisioning sets
- * ROME_JWT_SECRET before Rome starts (docs/architecture/process.md), so a
- * missing value fails the import, which happens at boot.
- */
-export const JWT_SECRET = requireLoginSecret(process.env.ROME_JWT_SECRET);
 export const COOKIE_NAME = "rome_session";
 export const VISITOR_COOKIE_NAME = "rome_visitor";
 const VISITOR_SESSION_KIND = "visitor";
 
-function requireLoginSecret(value: string | undefined): string {
-  if (!value) {
-    throw new Error("ROME_JWT_SECRET is not set. Provisioning must set it before Rome starts.");
-  }
-  return value;
+/**
+ * The secret that signs and verifies guardian and visitor sessions. Boot
+ * refuses to start without ROME_JWT_SECRET (config.ts), so this throws only
+ * in a process that skipped loadConfig.
+ */
+export function loginSecret(): string {
+  const secret = process.env.ROME_JWT_SECRET;
+  if (!secret) throw new Error("ROME_JWT_SECRET is not set");
+  return secret;
 }
 
 interface HeaderAccessor {
@@ -58,7 +56,7 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 }
 
 export function createSession(userId: string): string {
-  return jwt.sign({ userId }, JWT_SECRET, { expiresIn: SESSION_MAX_AGE_SECONDS });
+  return jwt.sign({ userId }, loginSecret(), { expiresIn: SESSION_MAX_AGE_SECONDS });
 }
 
 export interface SessionEnvelope {
@@ -103,7 +101,7 @@ export function createVisitorSession(
       favorViewerToken,
       avatarUrl,
     },
-    JWT_SECRET,
+    loginSecret(),
     { expiresIn: SESSION_MAX_AGE_SECONDS },
   );
 }
@@ -159,7 +157,7 @@ export function issueVisitorSession(
 
 export function verifySession(token: string): { userId: string } | null {
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as JwtPayload & {
+    const payload = jwt.verify(token, loginSecret()) as JwtPayload & {
       userId?: unknown;
       kind?: unknown;
     };
@@ -173,7 +171,7 @@ export function verifySession(token: string): { userId: string } | null {
 
 export function verifyVisitorSession(token: string): VisitorSession | null {
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as JwtPayload & {
+    const payload = jwt.verify(token, loginSecret()) as JwtPayload & {
       kind?: unknown;
       accountId?: unknown;
       email?: unknown;
