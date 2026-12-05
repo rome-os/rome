@@ -2,17 +2,26 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { chatTasksTopicName } from "@rome/api-types/live-events";
 import { TASK_LIST_CHANGED_EVENT } from "@rome/api-types/task-list";
 import { z } from "zod";
-import { useLiveEvents } from "@/hooks/use-live-events";
+import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { createContext, useContext } from "react";
-import type { ChatOutputDto, ChatOutputsResponse } from "@rome/api-types/chat-outputs";
+import {
+  CHAT_OUTPUTS_CHANGED_EVENT,
+  type ChatOutputDto,
+  type ChatOutputsResponse,
+} from "@rome/api-types/chat-outputs";
 import { fetchJson } from "@/lib/fetch-json";
 
 export const chatOutputsKey = (chatId: string) => ["chat-outputs", chatId] as const;
 
 const listUrl = (chatId: string) => `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs`;
 
-/** How often the tab reads again while earlier outputs are still being read back. */
+/**
+ * How often the tab reads again while earlier outputs are still being read
+ * back, on a server that does not say when they change (`pushesChanges`).
+ */
 const INDEXING_REFETCH_MS = 3000;
+
+const outputsChangedSchema = z.object({ chatId: z.string() });
 
 /** The query for chat `chatId`'s outputs, newest first. */
 export function chatOutputsQuery(chatId: string) {
@@ -25,15 +34,48 @@ export function chatOutputsQuery(chatId: string) {
 
 /**
  * Chat `chatId`'s outputs while something shows them; nothing while there is
- * no chat. Reads again every few seconds while earlier ones are still being
- * read back.
+ * no chat. Reads again whenever the server says they changed, once the topic
+ * is first subscribed (a change before then was never sent here), and once
+ * the live connection comes back. A server that does not say so is read
+ * again every few seconds while earlier outputs are still being read back.
  */
 export function useChatOutputs(chatId: string | null) {
+  const queryClient = useQueryClient();
+  // A read already under way may have started before the change: it is
+  // dropped for a fresh one, which a first read would otherwise be reused for.
+  const refetch = () => {
+    if (!chatId) return;
+    const queryKey = chatOutputsKey(chatId);
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  };
+  useLiveEvents(
+    chatSessionTopic(chatId ?? ""),
+    { [CHAT_OUTPUTS_CHANGED_EVENT]: { schema: outputsChangedSchema, fn: refetch } },
+    { enabled: Boolean(chatId), onReconnect: refetch, onSubscribed: refetch },
+  );
   return useQuery({
     ...chatOutputsQuery(chatId ?? ""),
     enabled: Boolean(chatId),
-    refetchInterval: (query) => (query.state.data?.indexing ? INDEXING_REFETCH_MS : false),
+    // A list kept from an earlier look may have missed a change no one was
+    // listening for, even when the chat's topic was held all along.
+    refetchOnMount: "always",
+    refetchInterval: (query) => indexingRefetchOf(query.state.data),
   });
+}
+
+/** How often a list is read again on a timer: only while indexing, on a server that does not push. */
+export function indexingRefetchOf(list: ChatOutputsResponse | undefined): number | false {
+  return list?.indexing && !list.pushesChanges ? INDEXING_REFETCH_MS : false;
+}
+
+/**
+ * A thumbnail URL asked at `width`: `w` added to whatever query it carries,
+ * since the server may put one in it.
+ */
+export function thumbnailAt(url: string, width: number): string {
+  return `${url}${url.includes("?") ? "&" : "?"}w=${width}`;
 }
 
 /**
@@ -58,7 +100,8 @@ const taskListChangedSchema = z.object({ chatId: z.string() });
 /**
  * Reads Concierge chat `chatId`'s outputs again whenever its task list
  * changes, as when a task chat's turn ends, so a file a task chat made shows
- * up without the Concierge chat's own turn.
+ * up without the Concierge chat's own turn, and a task chat renamed or
+ * deleted shows so.
  */
 export function useTaskChatOutputs(chatId: string, enabled: boolean) {
   const queryClient = useQueryClient();

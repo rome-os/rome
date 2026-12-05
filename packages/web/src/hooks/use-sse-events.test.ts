@@ -346,6 +346,25 @@ describe("useSseEvents", () => {
     expect(source.close).toHaveBeenCalledOnce();
   });
 
+  it("says the stream first opened once, and a reopen is a reconnect", () => {
+    const onSubscribed = rs.fn();
+    const onReconnect = rs.fn();
+    renderHook(() =>
+      useMessageEvent(
+        "/events",
+        { schema: z.string(), fn: rs.fn() },
+        { onSubscribed, onReconnect },
+      ),
+    );
+    const source = MockEventSource.instances[0];
+    act(() => source.emit("open"));
+    expect(onSubscribed).toHaveBeenCalledTimes(1);
+    expect(onReconnect).not.toHaveBeenCalled();
+    act(() => source.emit("open"));
+    expect(onSubscribed).toHaveBeenCalledTimes(1);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+
   it("closes the connection and stops callbacks when a listener cannot be removed", () => {
     const handler = rs.fn();
     const onReconnect = rs.fn();

@@ -272,7 +272,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
    * session's own: a batch whose answer could not be said leaves nothing
    * behind, so the recorder's place in the trace stays true.
    */
-  protected override writeTraceBatch(input: TraceBatch, now = new Date()): void {
+  protected override writeTraceBatch(input: TraceBatch, now = new Date()): number {
     const said = input.transcriptMessages ?? [];
     const inChat = said.flatMap((message) => {
       const standing = this.standingOf(message.sessionId);
@@ -295,10 +295,11 @@ export class ChatsWebChatRepository extends WebChatRepository {
         );
       }
     };
-    this.db.transaction(() => {
+    return this.db.transaction(() => {
       sayAll("user", now);
-      super.writeTraceBatch({ ...input, transcriptMessages: own }, now);
+      const recorded = super.writeTraceBatch({ ...input, transcriptMessages: own }, now);
       sayAll("assistant", new Date(now.getTime() + 2));
+      return recorded;
     });
   }
 

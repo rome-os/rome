@@ -60,6 +60,23 @@ describe("LiveEventsClient", () => {
     expect(first.onReconnect).not.toHaveBeenCalled();
   });
 
+  it("tells a listener its first subscription is confirmed, but not one that joins a held topic", () => {
+    const live = client();
+    const first = { ...listener(), onSubscribed: rs.fn() };
+    live.subscribe("chat.session:s1", first);
+    const socket = FakeWebSocket.latest();
+    socket.open();
+    expect(first.onSubscribed).not.toHaveBeenCalled();
+    socket.receive({ type: "subscribed", topic: "chat.session:s1" });
+    expect(first.onSubscribed).toHaveBeenCalledTimes(1);
+    expect(first.onReconnect).not.toHaveBeenCalled();
+    const late = { ...listener(), onSubscribed: rs.fn() };
+    live.subscribe("chat.session:s1", late);
+    socket.receive({ type: "subscribed", topic: "chat.session:s1" });
+    expect(late.onSubscribed).not.toHaveBeenCalled();
+    expect(first.onSubscribed).toHaveBeenCalledTimes(1);
+  });
+
   it("unsubscribes on the last release, and a new topic within the grace delay keeps the socket", () => {
     const live = client();
     const releaseFirst = live.subscribe("chat.session:s1", listener());

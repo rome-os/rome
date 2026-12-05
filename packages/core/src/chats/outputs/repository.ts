@@ -11,6 +11,7 @@ import {
   romeAgentTraceBlocks,
   romeSessions,
   settings,
+  taskChats,
 } from "../../db/schema.js";
 import {
   assetUrlsIn,
@@ -64,9 +65,11 @@ function localFiles(): OutputScope {
   };
 }
 
-function insertOutputs(db: Writer, place: OutputPlace, found: OutputFound[], at: Date): void {
-  if (found.length === 0) return;
-  db.insert(chatOutputs)
+/** Records `found`, and answers how many records are new. */
+function insertOutputs(db: Writer, place: OutputPlace, found: OutputFound[], at: Date): number {
+  if (found.length === 0) return 0;
+  return db
+    .insert(chatOutputs)
     .values(
       found.map((output) => ({
         id: randomUUID(),
@@ -83,7 +86,7 @@ function insertOutputs(db: Writer, place: OutputPlace, found: OutputFound[], at:
       })),
     )
     .onConflictDoNothing({ target: [chatOutputs.sessionId, chatOutputs.sourceKey] })
-    .run();
+    .run().changes;
 }
 
 /** Stores `now` as when recording began, unless a time is stored already. */
@@ -196,7 +199,7 @@ function storedTraceStart(db: Writer, messageId: string): Date | null {
  * Records the outputs a stretch of trace `messageId` made, in the transaction
  * that stores the stretch, so an output is recorded exactly when its trace is.
  * A result's call comes from the stretch itself or from `calls`, which earlier
- * stretches filled.
+ * stretches filled. Answers how many outputs it recorded.
  */
 export function recordTraceOutputs(
   tx: DrizzleTx,
@@ -204,7 +207,8 @@ export function recordTraceOutputs(
   place: OutputPlace & { messageId: string },
   blocks: readonly unknown[],
   at: Date,
-): void {
+): number {
+  let recorded = 0;
   // An output that cannot be recorded never costs the trace it came with.
   try {
     // The first stretch recorded marks when recording began, once and for good.
@@ -224,7 +228,7 @@ export function recordTraceOutputs(
         startedAt:
           calls.startOf(place.messageId) ?? storedTraceStart(tx, place.messageId) ?? undefined,
       });
-      insertOutputs(tx, place, found, at);
+      recorded = insertOutputs(tx, place, found, at);
     }
     calls.endIfDone(place.messageId, blocks);
   } catch (error) {
@@ -233,6 +237,7 @@ export function recordTraceOutputs(
       error: error instanceof Error ? error.message : String(error),
     });
   }
+  return recorded;
 }
 
 export class ChatOutputsRepository {
@@ -277,6 +282,43 @@ export class ChatOutputsRepository {
       }
     }
     return roots;
+  }
+
+  /**
+   * The chats whose outputs list holds what session `sessionId` makes: the
+   * session itself, each chat above it while it is a helper agent's
+   * (`subagentRoots` read upward), and the Concierge chat any of them reports
+   * to as a task chat, which `mainChatOf` names for a task chat that names
+   * none: its owner's main chat, by the task chat's owner key. A Concierge
+   * chat's list shows only the task chats its owner started, so this may name
+   * one more chat than lists it: told of a change, that chat only reads its
+   * list again.
+   */
+  listingChatsOf(sessionId: string, mainChatOf: (ownerKey: string | null) => string): string[] {
+    const chats = [sessionId];
+    let current = sessionId;
+    for (;;) {
+      const row = this.db
+        .select({ parent: romeSessions.parentSessionId, type: romeSessions.type })
+        .from(romeSessions)
+        .where(eq(romeSessions.id, current))
+        .get();
+      if (!row || row.type !== "subagent" || !row.parent || chats.includes(row.parent)) break;
+      chats.push(row.parent);
+      current = row.parent;
+    }
+    const reportsTo = this.db
+      .select({ chatId: taskChats.conciergeChatId, ownerKey: romeSessions.ownerKey })
+      .from(taskChats)
+      .innerJoin(romeSessions, eq(romeSessions.id, taskChats.sessionId))
+      .where(inArray(taskChats.sessionId, chats))
+      .all();
+    for (const row of reportsTo) {
+      // A task chat that names no Concierge chat reports to its owner's main chat.
+      const chatId = row.chatId ?? mainChatOf(row.ownerKey);
+      if (!chats.includes(chatId)) chats.push(chatId);
+    }
+    return chats;
   }
 
   async get(id: string): Promise<ChatOutputRow | null> {
@@ -396,6 +438,19 @@ export class ChatOutputsRepository {
       }
     }
     return outputsInTrace(blocks, { traceId: messageId, files: localFiles(), startedAt });
+  }
+
+  /**
+   * Marks chat `sessionId` as read back without reading it, as when reading
+   * it back keeps failing: what it holds from before recording began stays
+   * unlisted, and its list stops saying it is still finding earlier files.
+   */
+  markBackfilled(sessionId: string, now = new Date()): void {
+    this.db
+      .insert(chatOutputBackfills)
+      .values({ sessionId, backfilledAt: now })
+      .onConflictDoNothing()
+      .run();
   }
 
   /** Removes chats' outputs with the chats, in their delete's transaction. */

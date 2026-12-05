@@ -239,6 +239,11 @@ export function getReleaseNotesCacheDir(): string {
   return join(getProfileDir(), "cache", "release-notes");
 }
 
+/** Where pictures' thumbnails are kept once made (`assets/thumbnails.ts`). */
+export function getImageThumbnailCacheDir(): string {
+  return join(getProfileDir(), "cache", "image-thumbnails");
+}
+
 export function getDefaultSqlitePath(): string {
   return join(getProfileDir(), "rome.db");
 }
