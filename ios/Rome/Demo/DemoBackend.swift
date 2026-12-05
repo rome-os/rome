@@ -719,13 +719,13 @@ final class DemoBackend: RomeBackend {
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
         try await pause(0.2)
         if variant == .empty || variant == .conciergeOff { return ChatOutputsResponse(outputs: []) }
-        return ChatOutputsResponse(outputs: Self.outputs(chatId: chatId))
+        return ChatOutputsResponse(outputs: Self.outputs(chatId: chatId), pushesChanges: true)
     }
 
     /// An output's bytes, by its `contentUrl` after `/api`.
     private func chatOutputFile(path: String) async throws -> Data {
         try await pause(0.2)
-        guard let output = Self.outputs(chatId: conciergeChatID).first(where: { $0.contentUrl == "/api" + path }) else { throw APIError.notFound }
+        guard let output = Self.outputs(chatId: conciergeChatID).first(where: { $0.contentUrl == "/api" + path || $0.thumbnailUrl == "/api" + path }) else { throw APIError.notFound }
         if let link = output.link, let data = assets[String(link.dropFirst())] { return data }
         return Data("# \((output.name as NSString).deletingPathExtension)\n\n周六：伏见稻荷、清水寺；周日：岚山、金阁寺。\n".utf8)
     }
@@ -734,11 +734,13 @@ final class DemoBackend: RomeBackend {
     private static func outputs(chatId: String) -> [ChatOutput] {
         if chatId.hasPrefix("topic-") { return [] }
         func output(_ id: String, _ kind: String, _ name: String, link: String? = nil, mime: String?, minutesAgo: Double, missing: Bool = false, from: ChatOutput.Source? = nil) -> ChatOutput {
-            ChatOutput(
+            let base = "/api/chat/sessions/\(conciergeChatID)/outputs/\(id)"
+            return ChatOutput(
                 id: id, kind: kind, name: name, link: link, mimeType: mime,
                 at: RomeDate.string(.now.addingTimeInterval(-minutesAgo * 60)),
                 missing: missing, from: from,
-                contentUrl: missing ? nil : "/api/chat/sessions/\(conciergeChatID)/outputs/\(id)/content"
+                contentUrl: missing ? nil : "\(base)/content",
+                thumbnailUrl: missing || mime?.hasPrefix("image/") != true ? nil : "\(base)/thumbnail"
             )
         }
         let price = ChatOutput.Source(chatId: "chat-price", name: "价格追踪：发提醒邮件")
