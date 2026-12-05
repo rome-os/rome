@@ -243,6 +243,14 @@ async function authorizeHost(host: ComputerUseHost, from: string = peer) {
     .toMatchObject({ result: { status: "authorized" } });
 }
 
+function pendingAccess() {
+  let resolve!: (access: Results["access_status"]) => void;
+  const promise = new Promise<Results["access_status"]>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function input(binding: string) {
   return { binding, actionId, action: "type_text", text };
 }
@@ -1016,6 +1024,41 @@ it("confirms cancel without waiting for discovery", async () => {
   expect(mock.launch).not.toHaveBeenCalled();
 });
 
+it("waits for the helper to confirm cancel after a permission downgrade", async () => {
+  const helper = fakeHelper();
+  const revoke = pendingAccess();
+  helper.accessStatus.mockReturnValueOnce(revoke.promise);
+  let confirm!: (status: Results["status"]) => void;
+  helper.status.mockReturnValueOnce(
+    new Promise((resolve) => {
+      confirm = resolve;
+    }),
+  );
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  await f.bind();
+  revoke.resolve({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await expect
+    .poll(() => f.json("computer.status"))
+    .toMatchObject({
+      result: { status: "needs_system_permission" },
+    });
+
+  expect(await f.json("computer.cancel")).toMatchObject({ result: canceled });
+  expect(helper.cancel).toHaveBeenCalledTimes(1);
+  await expect.poll(() => helper.status.mock.calls.length).toBe(1);
+  expect(await f.json("computer.cancel")).toMatchObject({ result: canceled });
+  expect(helper.closed).toBe(false);
+  confirm({ instance: helper.instanceId, ...confirmed });
+  await expect.poll(() => f.json("computer.cancel")).toMatchObject({ result: confirmed });
+  expect(helper.closed).toBe(true);
+});
+
 it("aborts consent before confirming that no input was admitted", async () => {
   let started!: (signal: AbortSignal) => void;
   const launching = new Promise<AbortSignal>((resolve) => {
@@ -1210,6 +1253,190 @@ it.each([
     result: { status: "cancelled", revision: revision + 1 },
   });
   expect(helper.closed).toBe(true);
+});
+
+it("shares a live permission recheck and returns the downgrade on the same request", async () => {
+  const helper = fakeHelper();
+  const guide = pendingAccess();
+  helper.openPermissionGuide.mockReturnValueOnce(guide.promise);
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const binding = await f.bind();
+  const { requestId, revision } = (await f.json("computer.status"))!.result;
+  const requests = Promise.all([
+    f.json("computer.request_access"),
+    f.json("computer.request_access"),
+  ]);
+  await expect.poll(() => helper.openPermissionGuide.mock.calls.length).toBe(1);
+  const missing: Results["access_status"] = {
+    status: "needs_system_permission",
+    missing: ["accessibility"],
+    guideOpened: true,
+    revision: 2,
+  };
+  guide.resolve(missing);
+  for (const result of await requests)
+    expect(result).toMatchObject({
+      ok: true,
+      result: { ...missing, requestId, revision: revision + 1 },
+    });
+  expect(await f.json("computer.act", input(binding))).toMatchObject(
+    error("accessibility_permission_required"),
+  );
+  expect(helper.act).not.toHaveBeenCalled();
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
+it("reports lost Accessibility before and after the watch wakes, then requires a new binding", async () => {
+  const helper = fakeHelper();
+  const revoke = pendingAccess();
+  const recover = pendingAccess();
+  const staleGuide = pendingAccess();
+  helper.accessStatus.mockReturnValueOnce(revoke.promise).mockReturnValueOnce(recover.promise);
+  helper.openPermissionGuide.mockReturnValueOnce(staleGuide.promise);
+  mock.launch.mockResolvedValueOnce(helper).mockResolvedValueOnce(fakeHelper());
+  const f = executor();
+  const binding = await f.bind();
+  const { requestId, revision } = (await f.json("computer.status"))!.result;
+  helper.act.mockRejectedValueOnce(new ComputerUseError("accessibility_permission_required"));
+  expect(await f.json("computer.act", input(binding))).toMatchObject(
+    error("accessibility_permission_required"),
+  );
+
+  const rechecking = f.json("computer.request_access");
+  await expect.poll(() => helper.openPermissionGuide.mock.calls.length).toBe(1);
+  revoke.resolve({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await expect
+    .poll(() => f.json("computer.status"))
+    .toMatchObject({
+      result: { status: "needs_system_permission", revision: revision + 1, requestId },
+    });
+  staleGuide.resolve({ status: "authorized", revision: 1 });
+  expect(await rechecking).toMatchObject({
+    result: { status: "needs_system_permission", revision: revision + 1 },
+  });
+  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toMatchObject(
+    error("accessibility_permission_required"),
+  );
+  expect(await f.json("computer.act", input(randomUUID()))).toMatchObject(
+    error("binding_not_found"),
+  );
+  expect(helper.act).toHaveBeenCalledTimes(1);
+  const otherBinding = await f.bind(other);
+  expect(otherBinding).toBeDefined();
+  helper.openPermissionGuide.mockResolvedValueOnce({
+    status: "needs_system_permission",
+    revision: 3,
+    missing: ["accessibility"],
+    guideOpened: true,
+  });
+  expect(await f.json("computer.request_access")).toMatchObject({
+    result: {
+      status: "needs_system_permission",
+      revision: revision + 2,
+      requestId,
+      guideOpened: true,
+    },
+  });
+  recover.resolve({ status: "authorized", revision: 4 });
+  await expect
+    .poll(() => f.json("computer.status"))
+    .toMatchObject({
+      result: { status: "authorized", revision: revision + 3, requestId },
+    });
+  expect(await f.json("computer.act", input(binding))).toMatchObject(error("binding_not_found"));
+  expect(await f.json("computer.bind", { window: 1 })).toMatchObject(error("window_already_bound"));
+  await f.json("computer.unbind", { binding: otherBinding }, other);
+  const rebound = (await f.json("computer.bind", { window: 1 }))!.result.binding;
+  expect(rebound).not.toBe(binding);
+  expect(await f.json("computer.act", input(rebound))).toMatchObject({ ok: true });
+});
+
+it("replays a successful action only while its binding is live and checks a new action on revocation", async () => {
+  const helper = fakeHelper();
+  const revoke = pendingAccess();
+  helper.accessStatus.mockReturnValueOnce(revoke.promise);
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const binding = await f.bind();
+  const first = input(binding);
+  const next = { ...first, actionId: randomUUID() };
+  const success = { result: { binding, actionId: first.actionId, dispatched: true } };
+  const denied = error("accessibility_permission_required");
+
+  expect(await f.json("computer.act", first)).toMatchObject(success);
+  helper.act.mockRejectedValue(new ComputerUseError("accessibility_permission_required"));
+  expect(await f.json("computer.act", first)).toMatchObject(success);
+  expect(helper.act).toHaveBeenCalledTimes(1);
+  expect(await f.json("computer.act", next)).toMatchObject(denied);
+  expect(helper.act).toHaveBeenCalledTimes(2);
+
+  revoke.resolve({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await expect
+    .poll(() => f.json("computer.status"))
+    .toMatchObject({
+      result: { status: "needs_system_permission" },
+    });
+  expect(await f.json("computer.act", first)).toMatchObject(denied);
+  expect(await f.json("computer.act", next)).toMatchObject(denied);
+  expect(helper.act).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["cancel", "session_stopped"],
+  ["permission expiry", "binding_not_found"],
+] as const)("checks a revoked binding after %s before reporting missing permissions", async (end, code) => {
+  const helper = fakeHelper();
+  const revoke = pendingAccess();
+  helper.accessStatus.mockReturnValueOnce(revoke.promise);
+  mock.launch.mockResolvedValue(helper);
+  let now = 0;
+  const permissionTtlMs = 300_000;
+  const host = new ComputerUseHost({ now: () => now, permissionTtlMs });
+  cleanups.push(() => host.disconnect());
+  await authorizeHost(host);
+  const bound = await runHost(host, "computer.bind", { window: 1 });
+  if (!bound.ok) throw new Error("Expected a binding");
+  const { binding } = bound.result as { binding: string };
+  revoke.resolve({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await expect
+    .poll(() => runHost(host, "computer.status"))
+    .toMatchObject({
+      result: { status: "needs_system_permission" },
+    });
+
+  // Exercise the action's guard independently of the session check in prepare().
+  const session = host["sessions"].get(peer)!;
+  const act = () => host["operations"]["computer.act"].run(session, input(binding));
+  await expect(act()).rejects.toMatchObject({ code: "accessibility_permission_required" });
+  if (end === "cancel") {
+    await runHost(host, "computer.cancel");
+  } else {
+    now += permissionTtlMs;
+  }
+  await expect(act()).rejects.toMatchObject({ code });
+  if (end === "cancel") {
+    expect(session.revokedBindings?.has(binding)).toBe(false);
+  } else {
+    expect(helper.closed).toBe(true);
+  }
+  expect(await runHost(host, "computer.act", input(binding))).toMatchObject(error(code));
+  expect(helper.act).not.toHaveBeenCalled();
 });
 
 it("keeps authorization when an earlier guide refocus times out", async () => {
@@ -1501,7 +1728,10 @@ it.each([
   if (!request.ok) throw new Error("Expected a request ID");
   const { requestId } = request.result as { requestId: string };
   await expect.poll(() => grant, { interval: 1 }).toBeTypeOf("function");
-  if (stop === "cancel") await runHost(host, "computer.cancel");
+  if (stop === "cancel") {
+    expect(await runHost(host, "computer.cancel")).toMatchObject({ result: confirmed });
+    expect(helper.cancel).not.toHaveBeenCalled();
+  }
   if (stop === "disconnect") host.disconnect();
   if (stop === "helper_exit") helper.close();
   if (stop === "local_stop") helper.close(new ComputerUseError("session_stopped"));

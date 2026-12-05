@@ -348,9 +348,9 @@ struct WindowInput {
         }
     }
 
-    static func releaseDrag(_ event: CGEvent, identity: ProcessIdentity, post: (CGEvent) -> Void) throws {
+    static func releaseDrag(_ event: CGEvent, identity: ProcessIdentity, post: (CGEvent) throws -> Void) throws {
         try identity.verify()
-        post(event)
+        try post(event)
     }
 
     static func unicodePayloads(_ character: Character) -> [[UniChar]] {

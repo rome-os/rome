@@ -393,6 +393,8 @@ private final class PermissionFlow: NSObject {
             if !AXIsProcessTrusted() {
                 let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
                 _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+            } else if !CGPreflightPostEventAccess() {
+                _ = CGRequestPostEventAccess()
             }
         case .screenRecording:
             if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
@@ -422,7 +424,7 @@ private final class PermissionFlow: NSObject {
 
     private static func grants(probedScreenGrant: Bool?) -> Set<PermissionStep> {
         var grants: Set<PermissionStep> = []
-        if AXIsProcessTrusted() { grants.insert(.accessibility) }
+        if PermissionChecks.accessibilityGranted() { grants.insert(.accessibility) }
         if probedScreenGrant ?? CGPreflightScreenCaptureAccess() { grants.insert(.screenRecording) }
         return grants
     }

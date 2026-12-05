@@ -143,7 +143,7 @@ do {
     }
     if arguments == ["--check-permissions"] {
         let output = try JSONSerialization.data(withJSONObject: [
-            "accessibility": AXIsProcessTrusted(),
+            "accessibility": PermissionChecks.accessibilityGranted(),
             "screenRecording": CGPreflightScreenCaptureAccess(),
         ])
         try FileHandle.standardOutput.write(contentsOf: output)
