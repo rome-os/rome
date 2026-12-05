@@ -37,8 +37,6 @@ Environment overrides:
   ROME_QUICKSTART_IMAGE
   ROME_QUICKSTART_ENV_FILE
   ROME_QUICKSTART_WAIT_SECONDS  Startup wait before giving up (default: 600)
-  ROME_QUICKSTART_STATE_DIR     Where the generated web-login secret persists
-                                (default: ~/.rome/quickstart)
 
 Optional Rome settings, forwarded into the container when set in your shell:
   ANTHROPIC_API_KEY            Anthropic API key; without it, onboarding offers
@@ -72,7 +70,6 @@ bind_address="${ROME_QUICKSTART_BIND_ADDRESS:-127.0.0.1}"
 image="${ROME_QUICKSTART_IMAGE:-yunfanye/rome:latest}"
 env_file="${ROME_QUICKSTART_ENV_FILE:-}"
 wait_seconds="${ROME_QUICKSTART_WAIT_SECONDS:-600}"
-state_dir="${ROME_QUICKSTART_STATE_DIR:-$HOME/.rome/quickstart}"
 pull_image="true"
 
 while [[ $# -gt 0 ]]; do
@@ -137,26 +134,6 @@ if ! docker info >/dev/null 2>&1; then
   fail "Docker is installed but the daemon is not reachable — start Docker Desktop/OrbStack (or \`systemctl start docker\` on Linux) and re-run."
 fi
 
-# ─── Web-login secret ───────────────────────────────────────────────────────
-# The backend falls back to a hardcoded JWT secret when ROME_JWT_SECRET is
-# unset, which would let anyone who can reach the port forge a guardian
-# session. Generate one per machine and persist it so guardian logins survive
-# container replacement.
-secret_file="$state_dir/jwt-secret"
-if [[ ! -s "$secret_file" ]]; then
-  mkdir -p "$state_dir"
-  (
-    umask 077
-    if command -v openssl >/dev/null 2>&1; then
-      openssl rand -hex 32 >"$secret_file"
-    else
-      od -An -tx1 -N32 /dev/urandom | tr -d ' \n' >"$secret_file"
-    fi
-  )
-fi
-jwt_secret="$(<"$secret_file")"
-[[ -n "$jwt_secret" ]] || fail "failed to generate a web-login secret at $secret_file"
-
 # ─── Pull and (re)start the container ───────────────────────────────────────
 if [[ "$pull_image" == "true" ]]; then
   echo "quickstart-docker: pulling ${image} ..."
@@ -184,7 +161,6 @@ docker_run_args=(
   -e NODE_ENV=production
   -e WEB_HOST=0.0.0.0
   -e TS_HOSTNAME="$container_name"
-  -e ROME_JWT_SECRET="$jwt_secret"
   -v "${container_name}-app:/app"
   -v "${container_name}-user-home:/home/user"
   -v "${container_name}-rome-home:/home/rome"
