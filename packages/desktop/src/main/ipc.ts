@@ -18,6 +18,7 @@ import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import type { QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
+import { notificationsEnabled } from "./notifications";
 import type { RuntimeController } from "./runtime/controller";
 import { pickFolder } from "./pick-folder";
 import { legacyRuntimeDir } from "./runtime/legacy";
@@ -99,16 +100,9 @@ export function writeDeviceEnabled(enabled: boolean): void {
   writeSetting(DEVICE_ENABLED_KEY, enabled ? "true" : "false");
 }
 
-/**
- * The settings key for the user's choice to show Rome Cloud's notifications. The app's own
- * Settings page changes it through `settings:set`, which only `file:` pages may call. The
- * Rome's dashboard has no way to read or change it.
- */
-const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
-
 /** On unless the user turned it off. */
 export function readNotificationsEnabled(): boolean {
-  return readSetting(NOTIFICATIONS_ENABLED_KEY) !== "false";
+  return notificationsEnabled(desktopSettings);
 }
 
 export function writeRuntimeTarget(target: RuntimeTarget): void {

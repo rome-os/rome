@@ -1,7 +1,14 @@
 import type { GatewayNotification } from "@rome-os/node-core/host";
+import type { SettingsAccess } from "./app-shims/store";
 import { createLogger } from "./logger";
 
 const log = createLogger("notifications");
+
+export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
+
+export function notificationsEnabled(settings: Pick<SettingsAccess, "read">): boolean {
+  return settings.read(NOTIFICATIONS_ENABLED_KEY) !== "false";
+}
 
 /** The part of a BrowserWindow this module uses. */
 export interface NotifiableWindow {

@@ -61,6 +61,7 @@ import { openAudit, registerAuditHandlers } from "./audit";
 import { createAuditWindow } from "./window";
 import { createDesktopLocale, registerLocaleHandler } from "./locale";
 import { dashboardOrigin, installMicrophonePermission } from "./microphone-permission";
+import { registerMacPermissionHandlers } from "./mac-permissions";
 import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
@@ -281,6 +282,7 @@ async function bootstrap() {
         : null;
     // Declared before the main window functions it opens, which come later.
     let quickStart: QuickStart | null = null;
+    if (computerUseSettings) registerMacPermissionHandlers(desktopSettings, computerUseSettings);
     registerIpcHandlers(controller, {
       openSettingsWindow: () => createSettingsWindow(),
       openAuditWindow,

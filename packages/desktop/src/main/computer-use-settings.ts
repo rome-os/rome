@@ -44,7 +44,7 @@ export function createComputerUseSettings(
   const {
     probePermissions = probeHelperPermissions,
     permissionCacheTtlMs = 15_000,
-    forceCooldownMs,
+    forceCooldownMs = 2_000,
     now = Date.now,
     isOptedIn = isComputerUseOptedIn,
     permissionCache = createHelperPermissionCache({ probe: probePermissions, now }),
@@ -59,6 +59,16 @@ export function createComputerUseSettings(
     } catch {
       // Discovery can fail when an explicit development override is missing.
     }
+  }
+  function cachedPermissions() {
+    if (!enabled() || !isOptedIn()) return;
+    const path = presentPath();
+    return path ? permissionCache.peek(path)?.result : undefined;
+  }
+  function forceRefreshDelay() {
+    const path = presentPath();
+    const checked = path ? permissionCache.peek(path) : undefined;
+    return checked ? Math.max(0, forceCooldownMs - (now() - checked.checkedAt)) : 0;
   }
   const status = () => {
     const active = enabled();
@@ -206,6 +216,8 @@ export function createComputerUseSettings(
     },
     setOptedIn,
     status,
+    cachedPermissions,
+    forceRefreshDelay,
     setup,
     open,
     revealHelper,

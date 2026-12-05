@@ -87,7 +87,18 @@ export type InstanceEnrollResult =
   | { ok: true; instanceId: string; account: { id: string; email: string } | null }
   | { ok: false; error: string };
 
+export type MacPermissionId = "notifications" | "microphone" | "shareSelection" | "computerUse";
+export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown";
+export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
+  notificationsPreference: boolean;
+};
+
 export interface RomeApi {
+  macPermissions?: {
+    getAll(): Promise<MacPermissions>;
+    request(id: MacPermissionId): Promise<void>;
+    openSystemSettings(id: MacPermissionId): Promise<void>;
+  };
   settings: {
     get(key: string): Promise<string | null>;
     set(key: string, value: string): Promise<void>;
@@ -128,6 +139,10 @@ export interface RomeApi {
     dragEnd(): void;
     contextMenu(): void;
   };
+  on(
+    channel: "macPermissions:changed",
+    callback: (permissions: MacPermissions) => void,
+  ): () => void;
   on(channel: "runtime:status", callback: (status: RuntimeStatus) => void): () => void;
   on(channel: "updater:status", callback: (status: UpdateStatus) => void): () => void;
   on(channel: "device:status", callback: (status: DeviceStatus) => void): () => void;

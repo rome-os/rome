@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { MAC_PERMISSION_PAGE_ARGUMENT } from "../mac-permissions-bridge";
 
 const exposed = rs.hoisted(() => ({ value: undefined as Record<string, unknown> | undefined }));
 const ipcRenderer = rs.hoisted(() => ({
@@ -17,12 +18,21 @@ rs.mock("electron", () => ({
 }));
 
 const realPlatform = process.platform;
+const realArgv = process.argv;
+const onboardingUrl = "file:///Applications/Rome.app/src/renderer/onboarding.html";
 
-async function load(protocol: string, platform: NodeJS.Platform = "linux") {
+async function load(
+  protocol: string,
+  platform: NodeJS.Platform = "linux",
+  href = onboardingUrl,
+  isMainFrame = true,
+) {
   rs.resetModules();
   Object.defineProperty(process, "platform", { value: platform });
+  Object.defineProperty(process, "isMainFrame", { value: isMainFrame, configurable: true });
+  process.argv = [...realArgv, MAC_PERMISSION_PAGE_ARGUMENT + onboardingUrl];
   Object.assign(globalThis, {
-    location: { protocol },
+    location: { protocol, href },
     document: { readyState: "complete", documentElement: { classList: { add: () => {} } } },
   });
   await import("./index");
@@ -32,6 +42,8 @@ async function load(protocol: string, platform: NodeJS.Platform = "linux") {
 afterEach(() => {
   rs.clearAllMocks();
   Object.defineProperty(process, "platform", { value: realPlatform });
+  Reflect.deleteProperty(process, "isMainFrame");
+  process.argv = realArgv;
   Reflect.deleteProperty(globalThis, "location");
   Reflect.deleteProperty(globalThis, "document");
 });
@@ -130,4 +142,46 @@ describe("preload bridge", () => {
     off();
     expect(ipcRenderer.removeListener).toHaveBeenCalledExactlyOnceWith(channel, listener);
   });
+});
+
+it("exposes permission requests only to the allowlisted macOS main frame", async () => {
+  const remote = await load("https:", "darwin");
+  expect(remote.macPermissions).toBeUndefined();
+  expect((await load("file:", "linux")).macPermissions).toBeUndefined();
+  for (const [url, mainFrame] of [
+    [onboardingUrl.replace("onboarding.html", "settings.html"), true],
+    ["file:///tmp/onboarding.html", true],
+    [onboardingUrl, false],
+  ] as const) {
+    const disallowed = await load("file:", "darwin", url, mainFrame);
+    expect(disallowed.macPermissions).toBeUndefined();
+    const on = disallowed.on as (channel: string, callback: () => void) => () => void;
+    on("macPermissions:changed", rs.fn());
+  }
+  expect(ipcRenderer.on).not.toHaveBeenCalled();
+
+  const local = await load("file:", "darwin");
+  const permissions = local.macPermissions as {
+    getAll(): Promise<unknown>;
+    request(id: string): Promise<void>;
+    openSystemSettings(id: string): Promise<void>;
+  };
+  await permissions.getAll();
+  await permissions.request("microphone");
+  await permissions.openSystemSettings("computerUse");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([
+    ["macPermissions:getAll"],
+    ["macPermissions:request", "microphone"],
+    ["macPermissions:openSystemSettings", "computerUse"],
+  ]);
+
+  const callback = rs.fn();
+  const on = local.on as (channel: string, callback: (payload: unknown) => void) => () => void;
+  const off = on("macPermissions:changed", callback);
+  const [channel, listener] = ipcRenderer.on.mock.calls.at(-1)!;
+  expect(channel).toBe("macPermissions:changed");
+  listener({}, { microphone: "on" });
+  expect(callback).toHaveBeenCalledExactlyOnceWith({ microphone: "on" });
+  off();
+  expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, listener);
 });

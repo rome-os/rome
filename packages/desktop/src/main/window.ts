@@ -1,10 +1,14 @@
 import { BrowserWindow, session, shell } from "electron";
 import path from "path";
-import { pathToFileURL } from "url";
 import type { DesktopLocaleSource } from "./locale";
 import { trayMessages } from "./tray-i18n";
 import { isQuitting } from "./lifecycle";
-import { isInstanceSender } from "./ipc-trust";
+import {
+  isInstanceSender,
+  macPermissionPreloadArguments,
+  ONBOARDING_HTML,
+  ONBOARDING_URL,
+} from "./ipc-trust";
 import type { Runtime } from "./runtime/runtime";
 import {
   chooseStartupSurface,
@@ -15,8 +19,6 @@ import {
 const PRELOAD_PATH = path.join(__dirname, "..", "preload", "index.js");
 const SETTINGS_HTML = path.join(__dirname, "..", "..", "src", "renderer", "settings.html");
 const AUDIT_HTML = path.join(__dirname, "..", "..", "src", "renderer", "audit.html");
-const ONBOARDING_HTML = path.join(__dirname, "..", "..", "src", "renderer", "onboarding.html");
-const ONBOARDING_URL = pathToFileURL(ONBOARDING_HTML).toString();
 
 /**
  * Whether a response carries a document this app serves, and so should be given
@@ -122,6 +124,7 @@ export async function createMainWindow(
     trafficLightPosition: { x: 16, y: 18 },
     webPreferences: {
       preload: PRELOAD_PATH,
+      additionalArguments: macPermissionPreloadArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -198,6 +201,7 @@ export function createSettingsWindow(): BrowserWindow {
     title: "Rome Settings",
     webPreferences: {
       preload: PRELOAD_PATH,
+      additionalArguments: macPermissionPreloadArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
