@@ -33,6 +33,9 @@ export interface TeamAccountLink {
 }
 
 export interface TeamAccounts {
+  /** The ids of the person's accounts on the platform that `among` takes,
+   *  newest first. */
+  idsOf(personId: string, among?: (accountId: string) => boolean): Promise<string[]>;
   /** The person's account on the platform, the newest of those `among`
    *  takes when they have several, or null. */
   of(personId: string, among?: (accountId: string) => boolean): Promise<TeamAccount | null>;
@@ -82,6 +85,11 @@ export function teamAccounts(
 
   return {
     of,
+    async idsOf(personId, among = () => true) {
+      return (await identity.accountsOfNewestFirst(personId))
+        .filter((account) => account.platform === platform && among(account.accountId))
+        .map((account) => account.accountId);
+    },
     async byEmail(emails, among) {
       const found: Record<string, TeamAccount> = {};
       for (const email of emails) {

@@ -41,10 +41,12 @@ export interface SlackAccounts {
    *  `emails` who connected one, by email. */
   byEmail(emails: readonly string[], teamId: string): Promise<Record<string, SlackAccount>>;
   /** Records the account as the person's and answers what to tell the
-   *  account, or null for nothing. An account that belongs to someone else
-   *  stays theirs. */
+   *  account, or null for nothing. It replaces the person's earlier account
+   *  in the same workspace, which then belongs to nobody. An account that
+   *  belongs to someone else stays theirs, and the person keeps the one they
+   *  had. */
   linked(link: SlackAccountLink): Promise<string | null>;
-  /** Makes the person's account in workspace `teamId` belong to nobody.
+  /** Makes the person's accounts in workspace `teamId` belong to nobody.
    *  Answers whether they had one. */
   unlinked(personId: string, teamId: string): Promise<boolean>;
 }
@@ -73,19 +75,28 @@ export function slackAccounts(
         Object.entries(found).map(([email, account]) => [email, seen(account)]),
       );
     },
-    linked: ({ personId, teamId, userId, name, avatarUrl }) =>
-      accounts.linked({
+    async linked({ personId, teamId, userId, name, avatarUrl }) {
+      const accountId = `${teamId}/${userId}`;
+      const answer = await accounts.linked({
         personId,
-        accountId: `${teamId}/${userId}`,
+        accountId,
         displayName: name,
         handle: null,
         avatarUrl,
-      }),
+      });
+      // A person has one account in a workspace: the one they connected
+      // last. Only once it is theirs does the earlier one go.
+      if (answer === SLACK_LINK_ANSWERS.added) {
+        for (const earlier of await accounts.idsOf(personId, inWorkspace(teamId))) {
+          if (earlier !== accountId) await accounts.unlinked(personId, earlier);
+        }
+      }
+      return answer;
+    },
     async unlinked(personId, teamId) {
-      const account = await accounts.of(personId, inWorkspace(teamId));
-      if (!account) return false;
-      await accounts.unlinked(personId, account.accountId);
-      return true;
+      const held = await accounts.idsOf(personId, inWorkspace(teamId));
+      for (const accountId of held) await accounts.unlinked(personId, accountId);
+      return held.length > 0;
     },
   };
 }

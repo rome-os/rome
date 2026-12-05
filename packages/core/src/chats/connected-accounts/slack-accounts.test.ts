@@ -55,6 +55,25 @@ describe("the Slack accounts people connect in Settings → Team", () => {
     expect((await accounts.of(mei.id, "T2"))?.userId).toBe("U9");
   });
 
+  it("keeps one account a workspace: the one connected last, and Disconnect leaves none", async () => {
+    const { identity, accounts, mei } = await setup();
+    await accounts.linked(link(mei.id, "T1", "U1"));
+    await accounts.linked(link(mei.id, "T1", "U2"));
+    expect((await accounts.of(mei.id, "T1"))?.userId).toBe("U2");
+    expect(await identity.personOf({ platform: "slack", accountId: "T1/U1" })).toBeNull();
+    expect(await accounts.unlinked(mei.id, "T1")).toBe(true);
+    expect(await accounts.of(mei.id, "T1")).toBeNull();
+    expect(await identity.personOf({ platform: "slack", accountId: "T1/U2" })).toBeNull();
+  });
+
+  it("keeps the person's account when the new one belongs to someone else", async () => {
+    const { accounts, mei, lin } = await setup();
+    await accounts.linked(link(lin.id, "T1", "U2"));
+    await accounts.linked(link(mei.id, "T1", "U1"));
+    expect(await accounts.linked(link(mei.id, "T1", "U2"))).toBe(SLACK_LINK_ANSWERS.taken);
+    expect((await accounts.of(mei.id, "T1"))?.userId).toBe("U1");
+  });
+
   it("leaves an account that belongs to someone else theirs", async () => {
     const { identity, accounts, mei, lin } = await setup();
     await accounts.linked(link(mei.id));

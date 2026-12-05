@@ -64,7 +64,7 @@ export interface UnknownSenderAnswerDeps {
   /** The app's name, such as "Discord", when an account on a connection of
    *  this kind is connected on Settings → Team, with no code, as on Rome's
    *  own Discord bot and Slack app; null otherwise. Every other kind, a
-   *  guardian's own Discord bot or Slack app included, keeps the code.
+   *  guardian's own Discord bot included, keeps the code.
    *  Defaults to none. */
   connectsOnTeam?(connectionKind: string): string | null;
 }
