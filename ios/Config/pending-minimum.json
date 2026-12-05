@@ -11,6 +11,12 @@
       "reason": "Settings read and change a chat's instructions, and the main Chat's settings, through /concierge/chats/:chatId/settings, which answers the main chat and the instructions' fields only from this release.",
       "pr": 3068,
       "server": "#3065"
+    },
+    {
+      "tier": "background",
+      "reason": "The Outputs tab loads the instance's small picture thumbnails (thumbnailUrl) and reads its list on outputs_changed instead of a timer; an older instance gets the 600 px copies and the capped poll.",
+      "pr": 3077,
+      "server": "#3076"
     }
   ]
 }
