@@ -171,11 +171,11 @@ describe("a pictures block in chat", () => {
     const maui = new URL(sources[1]!, "http://localhost");
     expect(maui.pathname).toBe("/api/projects/asset/maui.png");
     expect(maui.searchParams.get("path")).toBe("projects/demo/maui.png");
-    expect(maui.searchParams.getAll("w")).toEqual(["600"]);
+    expect(maui.searchParams.getAll("w")).toEqual(["900"]);
     const hawaii = new URL(sources[3]!, "http://localhost");
     expect([hawaii.pathname, hawaii.searchParams.get("w")]).toEqual([
       "/api/memory/asset/hawaii.png",
-      "600",
+      "900",
     ]);
   });
 
@@ -183,7 +183,7 @@ describe("a pictures block in chat", () => {
     // The thumbnail decodes at once. The original never finishes, so the viewer
     // still shows the thumbnail when Download is tapped.
     HTMLImageElement.prototype.decode = function decode(this: HTMLImageElement) {
-      return this.src.includes("w=600") ? Promise.resolve() : new Promise<void>(() => {});
+      return this.src.includes("w=900") ? Promise.resolve() : new Promise<void>(() => {});
     };
     const click = rs.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     render(<Message text={GRID} />);
@@ -193,7 +193,7 @@ describe("a pictures block in chat", () => {
     });
     const modal = () =>
       document.querySelector<HTMLImageElement>("dialog[open] [data-rmiz-modal-img]")!;
-    expect(new URL(modal().src).searchParams.get("w")).toBe("600");
+    expect(new URL(modal().src).searchParams.get("w")).toBe("900");
 
     fireEvent.click(screen.getByRole("button", { name: "Download" }, { hidden: true }));
     const saved = new URL((click.mock.contexts[0] as HTMLAnchorElement).href);
@@ -210,7 +210,7 @@ describe("a pictures block in chat", () => {
     });
     const modal = () =>
       document.querySelector<HTMLImageElement>("dialog[open] [data-rmiz-modal-img]")!;
-    expect(new URL(modal().src).searchParams.get("w")).toBe("600");
+    expect(new URL(modal().src).searchParams.get("w")).toBe("900");
     await act(async () => {
       fireEvent.transitionEnd(modal(), { propertyName: "transform" });
     });

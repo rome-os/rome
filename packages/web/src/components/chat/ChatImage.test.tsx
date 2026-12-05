@@ -8,6 +8,7 @@ import Markdown from "@/components/markdown";
 import { ThemeProvider } from "@/hooks/use-theme";
 import en from "@/i18n/locales/en/chat.json";
 import zh from "@/i18n/locales/zh-CN/chat.json";
+import { resetViewerSources } from "@/lib/viewer-sources";
 import ChatMarkdown from "./ChatMarkdown";
 
 const i18n = createInstance();
@@ -42,6 +43,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  rs.unstubAllGlobals();
+  resetViewerSources();
   for (const name of [...imageProps, "currentSrc"]) {
     delete (HTMLImageElement.prototype as unknown as Record<string, unknown>)[name];
   }
@@ -210,8 +213,32 @@ describe("ChatImage", () => {
   });
 
   it.each([
+    [
+      "a shared page's picture",
+      "/api/share/token/projects/asset/a.png?path=projects%2Fa.png",
+      "/api/share/token/projects/asset/a.png?path=projects%2Fa.png&w=900",
+    ],
+    [
+      "a stored picture written with this instance's origin",
+      `${window.location.origin}/api/assets/0123456789abcdef0123456789abcdef.png`,
+      `${window.location.origin}/api/assets/0123456789abcdef0123456789abcdef.png?w=900`,
+    ],
+  ])("asks the server for a thumbnail of %s", (_name, src, thumbnail) => {
+    render(<Message text={`![A](${src})`} />);
+    expect(screen.getByRole("img", { name: "A" }).getAttribute("src")).toBe(thumbnail);
+  });
+
+  it("loads a picture lazily, off the main thread", () => {
+    render(<Message text="![Sky](https://example.com/sky.jpg)" />);
+    const image = screen.getByRole("img", { name: "Sky" });
+    expect([image.getAttribute("loading"), image.getAttribute("decoding")]).toEqual([
+      "lazy",
+      "async",
+    ]);
+  });
+
+  it.each([
     "https://example.com/sky.jpg?w=1",
-    "/api/share/token/projects/asset/a.png?path=projects%2Fa.png",
     "/api/projects/assets/a.png?path=projects%2Fa.png",
   ])("leaves %s as it is", (src) => {
     render(<Message text={`![A](${src})`} />);
@@ -238,6 +265,36 @@ describe("ChatImage", () => {
     expect(saved.pathname).toBe("/api/projects/asset/chart.png");
     expect(saved.searchParams.get("path")).toBe("projects/demo/chart.png");
     expect(saved.searchParams.has("w")).toBe(false);
+  });
+
+  it("shows a large picture at 2048, and its original when asked", async () => {
+    const src = "/api/assets/0123456789abcdef0123456789abcdef.jpg";
+    const fetchMock = rs.fn(
+      async () => new Response(null, { headers: { "Content-Length": String(12 * 1024 * 1024) } }),
+    );
+    rs.stubGlobal("fetch", fetchMock);
+    render(<Message text={`![Photo](${src})`} />);
+    const open = await screen.findByRole("button", { name: "Preview: Photo" });
+    await act(async () => {
+      fireEvent.click(open);
+    });
+    expect(fetchMock).toHaveBeenCalledWith(src, { method: "HEAD", credentials: "same-origin" });
+    const modal = () => document.querySelector<HTMLImageElement>("[data-rmiz-modal-img]")!;
+    await act(async () => {
+      fireEvent.transitionEnd(modal(), { propertyName: "transform" });
+    });
+    expect(new URL(modal().src).searchParams.get("w")).toBe("2048");
+
+    const original = screen.getByRole(
+      "button",
+      { name: "View original (12.0 MB)" },
+      { hidden: true },
+    );
+    await act(async () => {
+      fireEvent.click(original);
+    });
+    expect(new URL(modal().src).searchParams.has("w")).toBe(false);
+    expect(screen.queryByRole("button", { name: /View original/ }, { hidden: true })).toBeNull();
   });
 
   it("swaps the viewer to the original once it has loaded", async () => {

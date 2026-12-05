@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
+import sharp from "sharp";
 import { AssetTooLargeError } from "../assets/store.js";
-import { appendUploadPathsToPrompt, saveWebchatUploads } from "./uploads.js";
+import { appendUploadPathsToPrompt, saveWebchatUploads, UploadsTooLargeError } from "./uploads.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
 
@@ -53,6 +55,31 @@ describe("webchat upload helpers", () => {
     await expect(
       saveWebchatUploads([{ name: "big.bin", data: Buffer.alloc(11) }], { maxBytes: 10 }),
     ).rejects.toBeInstanceOf(AssetTooLargeError);
+  });
+
+  it("refuses files that add up to more than one message carries, storing none", async () => {
+    const half = Buffer.alloc(MAX_MESSAGE_UPLOAD_BYTES / 2 + 1);
+    await expect(
+      saveWebchatUploads([
+        { name: "a.bin", data: half },
+        { name: "b.bin", data: half },
+      ]),
+    ).rejects.toBeInstanceOf(UploadsTooLargeError);
+    expect(() => statSync(join(home, ".rome", "upload-test", "assets"))).toThrow();
+  });
+
+  it("stores a picture without its GPS position", async () => {
+    const photo = await sharp({
+      create: { width: 16, height: 16, channels: 3, background: "#123456" },
+    })
+      .withExif({ IFD0: { Make: "RomeCam" }, IFD3: { GPSLatitudeRef: "N" } })
+      .jpeg()
+      .toBuffer();
+    const [saved] = await saveWebchatUploads([{ name: "photo.jpg", data: photo }]);
+    const stored = readFileSync(saved.path);
+    expect(stored).not.toEqual(photo);
+    expect(stored.includes("RomeCam")).toBe(true);
+    expect((await sharp(stored).metadata()).width).toBe(16);
   });
 
   it("puts the URL in the persisted text and the local path only in the model's", () => {

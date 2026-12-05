@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import sharp from "sharp";
+import { ImageThumbnails, resizeAssetImage } from "../assets/thumbnails.js";
 import {
   createAssetHandler,
   createFileGetHandler,
@@ -435,13 +436,16 @@ describe("confineToRealRoot", () => {
 
 describe("file browser asset width", () => {
   let rootDir: string;
+  let cacheDir: string;
   let app: Hono;
   let png: Buffer;
+  let resize: ReturnType<typeof rs.fn<typeof resizeAssetImage>>;
   const url = (name: string, query = "") =>
     `/api/projects/asset/${name}?path=projects/${name}${query}`;
 
   beforeEach(async () => {
     rootDir = mkdtempSync(join(tmpdir(), "rome-asset-width-"));
+    cacheDir = mkdtempSync(join(tmpdir(), "rome-asset-thumbs-"));
     // Noise does not compress, so the PNG is large and its WebP is much smaller.
     png = await sharp({
       create: {
@@ -455,19 +459,20 @@ describe("file browser asset width", () => {
       .png()
       .toBuffer();
     writeFileSync(join(rootDir, "photo.png"), png);
+    resize = rs.fn(resizeAssetImage);
     app = new Hono();
     app.get(
       "/api/projects/asset/:fileName",
-      createAssetHandler({
-        assetBasePath: "/api/projects/asset",
-        logicalRoot: "projects",
-        rootDir,
-      }),
+      createAssetHandler(
+        { assetBasePath: "/api/projects/asset", logicalRoot: "projects", rootDir },
+        { thumbnails: new ImageThumbnails({ dir: cacheDir, resize }) },
+      ),
     );
   });
 
   afterEach(() => {
     rmSync(rootDir, { recursive: true, force: true });
+    rmSync(cacheDir, { recursive: true, force: true });
   });
 
   async function bytes(response: Response): Promise<Buffer> {
@@ -475,8 +480,11 @@ describe("file browser asset width", () => {
   }
 
   it.each([
-    [600, 600, 400],
-    [900, 900, 600],
+    ["160", 160, 107],
+    ["320", 320, 213],
+    ["900", 900, 600],
+    // Older apps still ask for 600, and get the 900 one.
+    ["600", 900, 600],
   ])("serves a WebP no longer than w=%s on its long edge", async (w, width, height) => {
     const response = await app.request(url("photo.png", `&w=${w}`));
     const body = await bytes(response);
@@ -484,17 +492,24 @@ describe("file browser asset width", () => {
     expect(response.headers.get("Content-Type")).toBe("image/webp");
     expect(response.headers.get("Content-Length")).toBe(String(body.length));
     expect(response.headers.get("Cache-Control")).toBe("private, no-cache");
-    const { mtimeMs, size } = statSync(join(rootDir, "photo.png"));
-    expect(response.headers.get("ETag")).toBe(`W/"${Math.trunc(mtimeMs)}-${size}-w${w}"`);
-    expect(body.length).toBeLessThan(size);
+    expect(response.headers.get("ETag")).toMatch(/^"[0-9a-f]{40}"$/);
+    expect(body.length).toBeLessThan(png.length);
     const meta = await sharp(body).metadata();
     expect([meta.format, meta.width, meta.height]).toEqual(["webp", width, height]);
+  });
+
+  it("makes a thumbnail once and serves it from the cache after", async () => {
+    const first = await app.request(url("photo.png", "&w=900"));
+    const again = await app.request(url("photo.png", "&w=600"));
+    expect(await bytes(again)).toEqual(await bytes(first));
+    expect(again.headers.get("ETag")).toBe(first.headers.get("ETag"));
+    expect(resize).toHaveBeenCalledTimes(1);
   });
 
   it("does not enlarge a picture narrower than the width", async () => {
     const small = await sharp(png).resize(300).png().toBuffer();
     writeFileSync(join(rootDir, "small.png"), small);
-    const response = await app.request(url("small.png", "&w=900"));
+    const response = await app.request(url("small.png", "&w=2048"));
     const meta = await sharp(await bytes(response)).metadata();
     expect([response.headers.get("Content-Type"), meta.width]).toEqual(["image/webp", 300]);
   });
@@ -503,10 +518,41 @@ describe("file browser asset width", () => {
     writeFileSync(join(rootDir, "photo.jpg"), await sharp(png).jpeg({ quality: 95 }).toBuffer());
     writeFileSync(join(rootDir, "photo.webp"), await sharp(png).webp({ quality: 100 }).toBuffer());
     for (const name of ["photo.jpg", "photo.webp"]) {
-      const response = await app.request(url(name, "&w=600"));
+      const response = await app.request(url(name, "&w=320"));
       const meta = await sharp(await bytes(response)).metadata();
-      expect([name, meta.format, meta.width]).toEqual([name, "webp", 600]);
+      expect([name, meta.format, meta.width]).toEqual([name, "webp", 320]);
     }
+  });
+
+  it("serves the first frame of a GIF and of an animated WebP as a still", async () => {
+    const frame = await sharp(png).resize(400, 400).png().toBuffer();
+    const inverse = await sharp(png).resize(400, 400).negate().png().toBuffer();
+    const gif = await sharp([frame, inverse], { join: { animated: true } })
+      .gif({ loop: 0, delay: [100, 100] })
+      .toBuffer();
+    const webp = await sharp([frame, inverse], { join: { animated: true } })
+      .webp({ loop: 0, delay: [100, 100] })
+      .toBuffer();
+    writeFileSync(join(rootDir, "moving.gif"), gif);
+    writeFileSync(join(rootDir, "moving.webp"), webp);
+    for (const name of ["moving.gif", "moving.webp"]) {
+      const response = await app.request(url(name, "&w=320"));
+      const meta = await sharp(await bytes(response)).metadata();
+      expect([name, response.headers.get("Content-Type"), meta.pages ?? 1, meta.width]).toEqual([
+        name,
+        "image/webp",
+        1,
+        320,
+      ]);
+    }
+  });
+
+  it("serves an SVG as it is, whatever the width", async () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    writeFileSync(join(rootDir, "vector.svg"), svg);
+    const response = await app.request(url("vector.svg", "&w=320"));
+    expect(response.headers.get("Content-Type")).toBe("image/svg+xml");
+    expect(await bytes(response)).toEqual(svg);
   });
 
   it("returns 304 for the width ETag without decoding the picture", async () => {
@@ -517,6 +563,7 @@ describe("file browser asset width", () => {
     const first = await app.request(url("photo.png", "&w=900"));
     const etag = first.headers.get("ETag")!;
     await first.arrayBuffer();
+    rmSync(cacheDir, { recursive: true, force: true });
     // The same size and mtime, but bytes that no decoder reads: only a 304
     // that skips the decoder can answer without falling back to the original.
     writeFileSync(filePath, Buffer.alloc(png.length, 1));
@@ -530,11 +577,11 @@ describe("file browser asset width", () => {
     expect(response.body).toBeNull();
   });
 
-  it("does not let an original's ETag validate a width, or the reverse", async () => {
+  it("does not let an original's ETag validate a width, or one width another", async () => {
     const original = await app.request(url("photo.png"));
     const resized = await app.request(url("photo.png", "&w=900"));
     expect(original.headers.get("ETag")).not.toBe(resized.headers.get("ETag"));
-    const other = await app.request(url("photo.png", "&w=600"), {
+    const other = await app.request(url("photo.png", "&w=320"), {
       headers: { "If-None-Match": resized.headers.get("ETag")! },
     });
     expect(other.status).toBe(200);
@@ -588,39 +635,18 @@ describe("file browser asset width", () => {
     expect(await bytes(response)).toEqual(png);
   });
 
-  it("serves the original for a GIF, an SVG and an animated WebP", async () => {
-    const frame = await sharp(png).resize(40, 40).png().toBuffer();
-    const inverse = await sharp(png).resize(40, 40).negate().png().toBuffer();
-    const animated = await sharp([frame, inverse], { join: { animated: true } })
-      .webp({ loop: 0, delay: [100, 100] })
-      .toBuffer();
-    expect((await sharp(animated).metadata()).pages).toBe(2);
-    const files: Array<[string, Buffer, string]> = [
-      ["still.gif", Buffer.from("GIF89a-not-decoded"), "image/gif"],
-      ["vector.svg", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), "image/svg+xml"],
-      ["moving.webp", animated, "image/webp"],
-    ];
-    for (const [name, content, type] of files) {
-      writeFileSync(join(rootDir, name), content);
-      const response = await app.request(url(name, "&w=600"));
-      expect([name, response.status, response.headers.get("Content-Type")]).toEqual([
-        name,
-        200,
-        type,
-      ]);
-      expect([name, await bytes(response)]).toEqual([name, content]);
-    }
-  });
-
-  it("serves the original with its plain ETag when the picture cannot be decoded", async () => {
+  it("serves the original at 900, and nothing at a newer width, when the picture cannot be decoded", async () => {
     const corrupt = Buffer.from("this is not a png at all");
     writeFileSync(join(rootDir, "broken.png"), corrupt);
-    const response = await app.request(url("broken.png", "&w=900"));
-    const { mtimeMs, size } = statSync(join(rootDir, "broken.png"));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("image/png");
-    expect(response.headers.get("ETag")).toBe(`W/"${Math.trunc(mtimeMs)}-${size}"`);
-    expect(await bytes(response)).toEqual(corrupt);
+    const old = await app.request(url("broken.png", "&w=900"));
+    expect(old.status).toBe(200);
+    expect(old.headers.get("Content-Type")).toBe("image/png");
+    expect(old.headers.get("ETag")).toMatch(/^"[0-9a-f]{40}"$/);
+    expect(await bytes(old)).toEqual(corrupt);
+    for (const w of ["160", "320", "2048"]) {
+      const response = await app.request(url("broken.png", `&w=${w}`));
+      expect([w, response.status]).toEqual([w, 404]);
+    }
   });
 
   it("serves the original under the width ETag when the WebP is not smaller", async () => {
@@ -632,10 +658,9 @@ describe("file browser asset width", () => {
       .png({ palette: true, colours: 2 })
       .toBuffer();
     writeFileSync(join(rootDir, "tiny.png"), tiny);
-    const response = await app.request(url("tiny.png", "&w=600"));
-    const { mtimeMs, size } = statSync(join(rootDir, "tiny.png"));
+    const response = await app.request(url("tiny.png", "&w=320"));
     expect(response.headers.get("Content-Type")).toBe("image/png");
-    expect(response.headers.get("ETag")).toBe(`W/"${Math.trunc(mtimeMs)}-${size}-w600"`);
+    expect(response.headers.get("ETag")).toMatch(/^"[0-9a-f]{40}"$/);
     expect(await bytes(response)).toEqual(tiny);
   });
 
@@ -651,5 +676,13 @@ describe("file browser asset width", () => {
       etag: `W/"${Math.trunc(mtimeMs)}-${size}"`,
     });
     expect(await bytes(response)).toEqual(png);
+    expect(resize).not.toHaveBeenCalled();
+  });
+
+  it("answers HEAD with the original's length and no body", async () => {
+    const response = await app.request(url("photo.png"), { method: "HEAD" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Length")).toBe(String(png.length));
+    expect((await response.arrayBuffer()).byteLength).toBe(0);
   });
 });

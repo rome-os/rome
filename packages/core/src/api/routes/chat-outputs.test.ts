@@ -7,8 +7,7 @@ import type { ChatOutputsResponse } from "@rome/api-types/chat-outputs";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { ChatsWebChatRepository } from "../../webchat/chats-webchat-repository.js";
 import { ChatOutputChanges } from "../../chats/outputs/changes.js";
-import { ImageThumbnails } from "../../assets/thumbnails.js";
-import { resizeAssetImage } from "../../lib/file-browser-server.js";
+import { ImageThumbnails, resizeAssetImage } from "../../assets/thumbnails.js";
 import { chatOutputsRoutes, rangeOf } from "./chat-outputs.js";
 
 describe("chat outputs content route", () => {

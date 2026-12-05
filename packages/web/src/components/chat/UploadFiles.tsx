@@ -18,6 +18,7 @@ export function UploadFiles({ uploads }: { uploads: UploadLink[] }) {
             alt={upload.label}
             wrapperClassName="my-0"
             className="max-h-40 max-w-48"
+            thumbnailWidth={320}
           />
         ) : (
           <FileChip key={upload.url} href={upload.url} label={upload.label} />

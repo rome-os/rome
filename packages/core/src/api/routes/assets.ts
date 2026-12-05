@@ -1,13 +1,12 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { thumbnailResponse, thumbnailWidthFor } from "../../assets/thumbnail-response.js";
+import { type ImageThumbnails, imageThumbnails } from "../../assets/thumbnails.js";
 import {
-  ASSET_IMAGE_WIDTHS,
-  RESIZABLE_IMAGE_TYPES,
   createStreamResponse,
   describeFile,
   parseRangeHeader,
-  resizeAssetImage,
 } from "../../lib/file-browser-server.js";
 import { getAssetsDir } from "../../paths.js";
 
@@ -25,8 +24,9 @@ const CSP = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'un
  * It sits under `/api`, so the forward-auth cookie gate applies. Each file is
  * immutable, so responses are cached for a year.
  */
-export function assetsRoutes(): Hono {
+export function assetsRoutes(options: { thumbnails?: ImageThumbnails } = {}): Hono {
   const app = new Hono();
+  const thumbnails = options.thumbnails ?? imageThumbnails;
 
   app.get("/assets/:name", async (c) => {
     const notFound = () => c.json({ error: "Not found" }, 404);
@@ -47,26 +47,13 @@ export function assetsRoutes(): Hono {
 
     const file = describeFile(name);
     const inline = INLINE_KINDS.has(file.kind);
-    const requestedWidth = c.req.query("w");
-    const width =
-      requestedWidth !== undefined &&
-      ASSET_IMAGE_WIDTHS.has(requestedWidth) &&
-      RESIZABLE_IMAGE_TYPES.has(file.mimeType)
-        ? Number(requestedWidth)
-        : undefined;
-    const etag = `"${width ? `${id}-w${width}` : id}"`;
+    const width = thumbnailWidthFor(c.req.query("w"), file.mimeType);
     const headers: Record<string, string> = {
       "Cache-Control": "private, max-age=31536000, immutable",
       "Content-Security-Policy": extension === "pdf" ? CSP : `${CSP}; sandbox`,
-      ETag: etag,
+      ETag: `"${id}"`,
       "X-Content-Type-Options": "nosniff",
     };
-
-    const validators = (c.req.header("If-None-Match") ?? "").split(",").map((tag) => tag.trim());
-    if (validators.some((tag) => tag === "*" || tag.replace(/^W\//, "") === etag)) {
-      return new Response(null, { headers, status: 304 });
-    }
-
     // The header carries no filename, inline or not: a header filename would
     // override the chip's `download` attribute, which names the saved file.
     const disposition = inline ? "inline" : "attachment";
@@ -78,18 +65,25 @@ export function assetsRoutes(): Hono {
       "Content-Type": file.mimeType,
     };
 
-    if (width) {
-      const resized = await resizeAssetImage(path, width);
-      if (resized && resized.length < size) {
-        return new Response(new Uint8Array(resized), {
-          headers: {
-            ...baseHeaders,
-            "Content-Length": String(resized.length),
-            "Content-Type": "image/webp",
-          },
-          status: 200,
-        });
-      }
+    if (width !== null) {
+      return thumbnailResponse({
+        thumbnails,
+        source: {
+          identity: `asset\0${id}`,
+          size,
+          mimeType: file.mimeType,
+          read: () => readFile(path),
+        },
+        width,
+        ifNoneMatch: c.req.header("If-None-Match"),
+        headers: { ...headers, "Content-Disposition": disposition },
+        original: (etag) => createStreamResponse(path, 200, { ...baseHeaders, ETag: etag }),
+      });
+    }
+
+    const validators = (c.req.header("If-None-Match") ?? "").split(",").map((tag) => tag.trim());
+    if (validators.some((tag) => tag === "*" || tag.replace(/^W\//, "") === headers.ETag)) {
+      return new Response(null, { headers, status: 304 });
     }
 
     const rangeHeader = c.req.header("range");
