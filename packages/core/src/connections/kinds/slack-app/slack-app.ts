@@ -89,6 +89,55 @@ export interface MailboxFrame {
   body: Uint8Array | null;
 }
 
+/** A Slack account a person of this Rome connected through Rome Cloud, as the
+ *  Worker deposits it: the person, as this Rome named them when it asked for
+ *  the link, and the account Slack named. */
+export interface SlackAppAccountLink {
+  personId: string;
+  teamId: string;
+  userId: string;
+  name: string | null;
+  avatarUrl: string | null;
+}
+
+/** The `type` of the frame the Worker deposits for an account link. Slack's
+ *  own events are all `event_callback`. Contract: rome-cloud
+ *  docs/slack-gateway.md. */
+const ACCOUNT_LINK_TYPE = "rome_account_link";
+const SLACK_ID = /^[A-Z0-9]{1,32}$/;
+
+/** The account link in a frame's payload: null when the payload is none,
+ *  "invalid" when it is one this Rome cannot read. */
+function accountLinkOf(value: unknown): SlackAppAccountLink | null | "invalid" {
+  const raw = value as {
+    type?: unknown;
+    team_id?: unknown;
+    personId?: unknown;
+    account?: { id?: unknown; name?: unknown; picture?: unknown };
+  } | null;
+  if (raw?.type !== ACCOUNT_LINK_TYPE) return null;
+  if (
+    typeof raw.team_id !== "string" ||
+    typeof raw.personId !== "string" ||
+    !raw.personId ||
+    typeof raw.account?.id !== "string" ||
+    !SLACK_ID.test(raw.account.id)
+  )
+    return "invalid";
+  const picture = raw.account.picture;
+  return {
+    personId: raw.personId,
+    teamId: raw.team_id,
+    userId: raw.account.id,
+    name: typeof raw.account.name === "string" && raw.account.name ? raw.account.name : null,
+    // Only a picture Slack hosts, so nothing else is ever loaded from it.
+    avatarUrl:
+      typeof picture === "string" && /^https:\/\/[a-z0-9.-]+\.slack-edge\.com\//.test(picture)
+        ? picture
+        : null,
+  };
+}
+
 export interface SlackAppAdapterConfig {
   /** The connection kind the channel records carry. */
   channel: string;
@@ -104,6 +153,10 @@ export interface SlackAppAdapterConfig {
    *  it. */
   deliveryAttempts: number;
   onFault?: (fault: { kind: "credential" | "transport"; cause: unknown }) => void;
+  /** Hands on an account link the Worker deposited, and answers the words to
+   *  send that account in a direct message, or null for none. The adapter
+   *  never decides whose the account is. */
+  accountLinked?: (link: SlackAppAccountLink) => Promise<string | null>;
   /** How reads of Slack's history take turns. Defaults to Slack's allowance. */
   readGate?: SlackReadGate;
   /** How reads of a thread take turns. Slack allows conversations.replies
@@ -239,7 +292,7 @@ export class SlackAppAdapter {
 
   /**
    * One drained frame. 200 once Chats has the message on record, now or
-   * already, or for an event Rome does not take; 401 for a frame the Worker
+   * already, for an event Rome does not take, or for an account link; 401 for a frame the Worker
    * did not sign for this instance and 400 for one that is no event of this
    * workspace, both dropped for good; 500 when the message was not recorded,
    * so the mailbox delivers it again.
@@ -257,11 +310,46 @@ export class SlackAppAdapter {
     } catch {
       return { status: 400 };
     }
+    const link = accountLinkOf(payload);
+    if (link) {
+      if (link === "invalid" || link.teamId !== this.config.teamId) return { status: 400 };
+      await this.accountLinked(link);
+      return { status: 200 };
+    }
     if (payload?.type !== "event_callback" || payload.team_id !== this.config.teamId) {
       return { status: 400 };
     }
     if (typeof payload.event_id !== "string") return { status: 200 };
     return this.handleEvent(payload, payload.event_id);
+  }
+
+  /**
+   * Hands an account link on and sends the account the answer in a direct
+   * message. Never throws: the link is answered 200 either way, and a direct
+   * message Slack refuses is only logged.
+   */
+  private async accountLinked(link: SlackAppAccountLink): Promise<void> {
+    const handle = this.config.accountLinked;
+    if (!handle) {
+      log.warn("slack account link dropped: nothing takes it");
+      return;
+    }
+    try {
+      const answer = await handle(link);
+      if (!answer) return;
+      const channel = await this.config.api.openDirectMessage(
+        this.config.teamId,
+        link.userId,
+        this.abort.signal,
+      );
+      await this.config.api.postMessage(
+        this.config.teamId,
+        { channel, markdown: answer },
+        this.abort.signal,
+      );
+    } catch (error) {
+      log.warn("slack account link: could not finish", { error: describe(error) });
+    }
   }
 
   private async handleEvent(

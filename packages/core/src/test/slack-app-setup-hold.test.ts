@@ -62,6 +62,7 @@ const neverApproved: SlackAppCloud = {
   disconnect: async () => {},
   workspaces: async () => [],
   installUrl: async () => "https://slack.com/oauth/v2/authorize?client_id=1",
+  accountLinkUrl: async () => "https://slack.com/openid/connect/authorize",
 };
 
 const ctx = {

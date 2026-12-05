@@ -142,6 +142,7 @@ function adapter(
     chats?: ReturnType<typeof fakeChats>;
     readGate?: SlackReadGate;
     bound?: () => Promise<boolean>;
+    accountLinked?: ConstructorParameters<typeof SlackAppAdapter>[0]["accountLinked"];
   } = {},
 ) {
   const chats = options.chats ?? fakeChats();
@@ -156,6 +157,7 @@ function adapter(
     deliveryAttempts: 4,
     onFault: ({ kind }) => faults.push(kind),
     ...(options.readGate ? { readGate: options.readGate } : {}),
+    ...(options.accountLinked ? { accountLinked: options.accountLinked } : {}),
   });
   a.onInbound(chats.accept);
   // The instance's drain hands frames to the connection while it runs.
@@ -173,6 +175,85 @@ function adapter(
   };
   return { adapter: a, delivered: chats.delivered, faults, api, chats };
 }
+
+describe("Slack app account links", () => {
+  const link = (overrides: Record<string, unknown> = {}) => ({
+    type: "rome_account_link",
+    team_id: TEAM,
+    personId: "person-1",
+    account: {
+      id: "U1MEI",
+      name: "Mei Lin",
+      picture: "https://avatars.slack-edge.com/2026/mei_512.png",
+    },
+    ...overrides,
+  });
+
+  it("hands on the account Slack named and tells that account in a direct message", async () => {
+    const mailbox = fakeMailbox();
+    const linked = rs.fn(async () => "Connected.");
+    const { adapter: a, api, delivered } = adapter(mailbox, fakeApi(), { accountLinked: linked });
+    await a.start();
+    await mailbox.deposit(frame(link()));
+    expect(mailbox.statuses).toEqual([200]);
+    expect(linked).toHaveBeenCalledWith({
+      personId: "person-1",
+      teamId: TEAM,
+      userId: "U1MEI",
+      name: "Mei Lin",
+      avatarUrl: "https://avatars.slack-edge.com/2026/mei_512.png",
+    });
+    expect(api.openDirectMessage).toHaveBeenCalledWith(TEAM, "U1MEI", expect.anything());
+    expect(api.postMessage).toHaveBeenCalledWith(
+      TEAM,
+      { channel: "D_NEW", markdown: "Connected." },
+      expect.anything(),
+    );
+    expect(delivered).toHaveLength(0);
+  });
+
+  it("keeps no picture that Slack does not host, and sends nothing when there is no answer", async () => {
+    const mailbox = fakeMailbox();
+    const linked = rs.fn(async () => null);
+    const { adapter: a, api } = adapter(mailbox, fakeApi(), { accountLinked: linked });
+    await a.start();
+    await mailbox.deposit(
+      frame(link({ account: { id: "U1MEI", picture: "https://evil.test/x" } })),
+    );
+    expect(linked).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "U1MEI", name: null, avatarUrl: null }),
+    );
+    expect(api.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("refuses a link of another workspace, one it cannot read, and one not signed for this Rome", async () => {
+    const mailbox = fakeMailbox();
+    const linked = rs.fn(async () => "Connected.");
+    const { adapter: a } = adapter(mailbox, fakeApi(), { accountLinked: linked });
+    await a.start();
+    await mailbox.deposit(
+      frame(link({ team_id: "T_OTHER" })),
+      frame(link({ personId: "" })),
+      frame(link({ account: { id: "not an id" } })),
+      frame(link(), "another-key"),
+    );
+    expect(mailbox.statuses).toEqual([400, 400, 400, 401]);
+    expect(linked).not.toHaveBeenCalled();
+  });
+
+  it("answers 200 when the direct message fails, so the link is not delivered again", async () => {
+    const mailbox = fakeMailbox();
+    const api = fakeApi({
+      openDirectMessage: rs.fn(async () => {
+        throw new Error("slack down");
+      }),
+    });
+    const { adapter: a } = adapter(mailbox, api, { accountLinked: async () => "Connected." });
+    await a.start();
+    await mailbox.deposit(frame(link()));
+    expect(mailbox.statuses).toEqual([200]);
+  });
+});
 
 describe("Slack app direct messages (R4)", () => {
   it("delivers 20 of 20 direct messages once each, in the direct message they came from", async () => {

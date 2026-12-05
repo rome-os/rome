@@ -90,6 +90,27 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
     expect(unnamed.calls[0]?.body).toBeUndefined();
   });
 
+  it("asks Rome Cloud for the link that connects one person's account in one workspace", async () => {
+    const page = "https://slack.com/openid/connect/authorize?x=1";
+    const { cloud, calls } = answering(200, { url: page });
+    expect(
+      await cloud.accountLinkUrl({ personId: "person-1", teamId: "T1", byAccountId: "acct-mei" }),
+    ).toBe(page);
+    expect(calls).toMatchObject([
+      {
+        url: "https://cloud.test/api/instance/slack/link-url",
+        method: "POST",
+        body: { personId: "person-1", teamId: "T1", byAccountId: "acct-mei" },
+      },
+    ]);
+    await expect(
+      answering(200, { url: "https://evil.test/openid" }).cloud.accountLinkUrl({
+        personId: "person-1",
+        teamId: "T1",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
   it("words each refusal for the guardian, and tells a refused token apart", async () => {
     const refused = await answering(401, { error: "unauthorized" })
       .cloud.connect("https://ingest.test/h/a.b")
