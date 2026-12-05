@@ -559,6 +559,18 @@ describe("/chats/:chatId/tasks", () => {
     // A task that moves out of the chat changes it too.
     await tasks.write(mine.id, { chatId: "calendar" });
     expect(await next()).toEqual({ chatId: "concierge", taskIds: [mine.id] });
+    // A task from a chat on a connection shows in the main chat's list: each
+    // of its changes changes that list.
+    const { id: discordChat } = await chats.ensureChannelChat({
+      channel: "discord_app",
+      threadId: "901",
+      threadType: "private",
+      agentName: "core:concierge",
+    });
+    const fromDiscord = await task({ title: "From Discord", chatId: discordChat });
+    await next();
+    await tasks.write(fromDiscord.id, { note: "one" });
+    expect(await next()).toEqual({ chatId: "concierge", taskIds: [fromDiscord.id] });
     // A routine changes the list and no task.
     await task({ id: "rome-releases", title: "Rome releases" });
     await next();

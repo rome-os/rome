@@ -509,7 +509,7 @@ private let listJSON = #"""
     }
 
     @MainActor
-    @Test func aChangeReadsOnlyTheDrawnLinksItNamesThatHaveNotEnded() async {
+    @Test func aChangeReadsOnlyTheDrawnLinksItNames() async {
         let backend = FakeBackend()
         backend.linkedTasks = [
             TaskLinkInfo(id: "a", name: "First", status: "active", endReason: nil),
@@ -527,13 +527,18 @@ private let listJSON = #"""
         #expect(backend.taskLinkReads.last == ["d"])
         // Fails with every link read on every change.
         backend.linkedTasks[0] = TaskLinkInfo(id: "a", name: "First", status: "ended", endReason: "done")
-        backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge", taskIds: ["a", "c", "elsewhere"], list: false))
+        backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge", taskIds: ["a", "elsewhere"], list: false))
         await until { links.info["a"]?.status == "ended" }
         #expect(backend.taskLinkReads.last == ["a"])
-        // An older instance names none: every drawn one that has not ended.
+        // An ended task its chat takes up again moves again.
+        backend.linkedTasks[2] = TaskLinkInfo(id: "c", name: "Third", status: "active", endReason: nil)
+        backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge", taskIds: ["c"]))
+        await until { links.info["c"]?.status == "active" }
+        #expect(backend.taskLinkReads.last == ["c"])
+        // An older instance names none: every drawn one.
         backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge"))
-        await until { backend.taskLinkReads.count == 4 }
-        #expect(backend.taskLinkReads.last == ["b", "d"])
+        await until { backend.taskLinkReads.count == 5 }
+        #expect(backend.taskLinkReads.last == ["a", "b", "c", "d"])
         links.release()
     }
 

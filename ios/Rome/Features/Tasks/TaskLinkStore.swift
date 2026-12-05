@@ -11,8 +11,8 @@ private let taskLinkLog = Logger(subsystem: "cc.romeos.mobile", category: "TaskL
 /// read answers for many. A task may come from any of the owner's Concierge
 /// chats. While the chat is on screen, its `tasks_changed` events, which fire
 /// on any of its owner's tasks, read again the drawn task chats they name, so
-/// a chip moves as its task chat runs. An ended task is never read again: it
-/// does not change.
+/// a chip moves as its task chat runs, an ended one its chat takes up again
+/// included.
 @MainActor
 @Observable
 final class TaskLinkStore {
@@ -35,6 +35,9 @@ final class TaskLinkStore {
     @ObservationIgnored private var stale: Set<String> = []
     /// Ids to read once the read on its way ends.
     @ObservationIgnored private var due: Set<String> = []
+    /// The ids of the read on its way, and those of them a change named meanwhile.
+    @ObservationIgnored private var inFlight: Set<String> = []
+    @ObservationIgnored private var changedInFlight: Set<String> = []
     @ObservationIgnored private var tokens: [UUID] = []
     @ObservationIgnored private var reading = false
     /// How many views show the chat; it is listened to while one does.
@@ -104,18 +107,19 @@ final class TaskLinkStore {
         ask(Set(watched.keys).filter { named?.contains($0) ?? true })
     }
 
-    /// Marks read ids that have not ended as maybe changed: those of `ids`,
-    /// or all of them when nil.
+    /// Marks ids read before as maybe changed: those of `ids`, or all of
+    /// them when nil.
     private func markStale(_ ids: Set<String>?) {
-        for id in ids ?? asked where asked.contains(id) && info[id]?.status != "ended" {
+        for id in ids ?? asked.union(inFlight) where asked.contains(id) || inFlight.contains(id) {
             stale.insert(id)
+            // What the read on its way answers may be older than this change.
+            if inFlight.contains(id) { changedInFlight.insert(id) }
         }
     }
 
     private func ask(_ ids: Set<String>) {
-        let wanted = ids.filter { info[$0]?.status != "ended" }
-        guard !wanted.isEmpty else { return }
-        due.formUnion(wanted)
+        guard !ids.isEmpty else { return }
+        due.formUnion(ids)
         read()
     }
 
@@ -130,15 +134,20 @@ final class TaskLinkStore {
                 due = []
                 for start in stride(from: 0, to: ids.count, by: Self.page) {
                     let page = Array(ids[start..<min(start + Self.page, ids.count)])
+                    inFlight.formUnion(page)
                     do {
                         let response = try await backend.taskLinks(chatId: chatId, ids: page)
                         for id in page { info[id] = nil }
                         for found in response.tasks { info[found.id] = found }
                         asked.formUnion(page)
-                        stale.subtract(page)
+                        stale.subtract(Set(page).subtracting(changedInFlight))
                     } catch {
                         taskLinkLog.error("task links of \(self.chatId, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                        // Each is read again once drawn again.
+                        stale.formUnion(page)
                     }
+                    inFlight.subtract(page)
+                    changedInFlight.subtract(page)
                 }
             }
             reading = false

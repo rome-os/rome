@@ -2,7 +2,7 @@
 // read them again (docs/domains/chats.md#task-link). A chip watches its id
 // while it is drawn. A new id is read alone; a change reads only the watched
 // ids it names, and one read before that is not drawn now once it is drawn
-// again. An ended task is never read again, since it does not change.
+// again.
 
 import { TASK_LINKS_PAGE, type TaskLinkDto } from "@rome/api-types/task-list";
 
@@ -19,6 +19,9 @@ export class TaskLinkReader {
   private readonly watched = new Map<string, number>();
   /** Ids read before that may have changed while not drawn: read again once drawn. */
   private readonly stale = new Set<string>();
+  /** The ids of the read on its way, and those of them a change named meanwhile. */
+  private readonly inFlight = new Set<string>();
+  private readonly changedInFlight = new Set<string>();
   /** Ids to read once the read on its way ends. */
   private readonly due = new Set<string>();
   private reading = false;
@@ -58,7 +61,9 @@ export class TaskLinkReader {
   changed(taskIds?: readonly string[]): void {
     const named = taskIds ? new Set(taskIds) : null;
     for (const id of named ?? this.known.keys()) {
-      if (this.known.has(id) && this.known.get(id)?.status !== "ended") this.stale.add(id);
+      if (this.known.has(id) || this.inFlight.has(id)) this.stale.add(id);
+      // What the read on its way answers may be older than this change.
+      if (this.inFlight.has(id)) this.changedInFlight.add(id);
     }
     this.ask([...this.watched.keys()].filter((id) => !named || named.has(id)));
   }
@@ -69,10 +74,7 @@ export class TaskLinkReader {
   }
 
   private ask(ids: readonly string[]): void {
-    for (const id of ids) {
-      if (this.known.get(id)?.status === "ended") continue;
-      this.due.add(id);
-    }
+    for (const id of ids) this.due.add(id);
     if (this.due.size === 0 || this.flushQueued) return;
     // The chips of one render watch together, so their ids go in one read.
     this.flushQueued = true;
@@ -92,15 +94,22 @@ export class TaskLinkReader {
         this.due.clear();
         for (let start = 0; start < ids.length; start += TASK_LINKS_PAGE) {
           const page = ids.slice(start, start + TASK_LINKS_PAGE);
+          for (const id of page) this.inFlight.add(id);
           try {
             const found = new Map((await this.read(page)).map((task) => [task.id, task]));
             for (const id of page) {
               this.known.set(id, found.get(id) ?? null);
-              this.stale.delete(id);
+              if (!this.changedInFlight.has(id)) this.stale.delete(id);
             }
             this.tell();
           } catch {
-            // What the chips show stays; the next change reads them again.
+            // What the chips show stays, and each is read again once drawn again.
+            for (const id of page) this.stale.add(id);
+          } finally {
+            for (const id of page) {
+              this.inFlight.delete(id);
+              this.changedInFlight.delete(id);
+            }
           }
         }
       }

@@ -32,6 +32,7 @@ import {
 } from "./following.js";
 import type { TaskChecks } from "./task-checks.js";
 import { CONCIERGE_TASK_RUN_ACTION, scheduleOfRoutine } from "./task-schedule.js";
+import { inChatPanel } from "./tasks.js";
 import type { ConciergeOwner } from "../webchat/owner.js";
 
 const log = createLogger("concierge-task-list");
@@ -56,7 +57,7 @@ export interface ChatTaskListDeps {
         listener: (task: {
           row: { id: string };
           owner: string;
-          conciergeChat: { id: string };
+          conciergeChat: { id: string; onConnection?: true };
         }) => void,
       ): () => void;
       /** Which of `chatIds` are the chat's task chats, each with its task, ended or not. */
@@ -246,10 +247,10 @@ export class ChatTaskList {
     let follows = false;
     let list = false;
     const taskIds = new Set<string>();
-    // The Concierge chat each task was in when it last changed. A task seen
-    // for the first time may have just left this chat, so it counts as this
-    // chat's change until its chat is known.
-    const chatOf = new Map<string, string>();
+    // Whether each task was in this chat's list when it last changed. A task
+    // seen for the first time may have just left the list, so it counts as
+    // the list's change until that is known.
+    const shown = new Map<string, boolean>();
     const tell = (what: { list: boolean; taskId?: string; follows?: boolean }) => {
       if (what.list) list = true;
       if (what.taskId) taskIds.add(what.taskId);
@@ -268,13 +269,10 @@ export class ChatTaskList {
     const stops = [
       this.deps.tasks.repo.onChange((task) => {
         if (task.owner !== owner) return;
-        const before = chatOf.get(task.row.id);
-        const now = task.conciergeChat.id;
-        chatOf.set(task.row.id, now);
-        tell({
-          taskId: task.row.id,
-          list: now === chatId || before === undefined || before === chatId,
-        });
+        const before = shown.get(task.row.id);
+        const now = inChatPanel(task.conciergeChat, chatId, owner);
+        shown.set(task.row.id, now);
+        tell({ taskId: task.row.id, list: now || before !== false });
       }),
       this.deps.routineEngine.onChange((routineId) => {
         void this.deps.routines

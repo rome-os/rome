@@ -219,7 +219,7 @@ describe("a task link in a Concierge message", () => {
     });
     expect(await screen.findByRole("link", { name: "Agenda, Done" })).toBeTruthy();
   });
-  it("reads again only the drawn task chats a change names, and never an ended one", async () => {
+  it("reads again only the drawn task chats a change names, an ended one too", async () => {
     known = [
       { id: "a", name: "First", status: "active", endReason: null },
       { id: "b", name: "Second", status: "active", endReason: null },
@@ -232,9 +232,10 @@ describe("a task link in a Concierge message", () => {
     );
     await screen.findByRole("link", { name: "Third, Done" });
     expect(asked).toEqual(["a,b,c"]);
+    const socket = acceptLatestSocket();
     const change = (data: Record<string, unknown>) =>
       act(() => {
-        acceptLatestSocket().receive({
+        socket.receive({
           type: "event",
           topic: chatTasksTopicName("concierge"),
           event: "tasks_changed",
@@ -248,9 +249,13 @@ describe("a task link in a Concierge message", () => {
     expect(asked).toEqual(["a,b,c", "a"]);
     // A change that names none of them reads nothing.
     change({ taskIds: ["elsewhere"], list: false });
-    // An older server names none: every drawn one that has not ended is read.
+    // An ended task its chat takes up again moves again.
+    known = [known[0]!, known[1]!, { ...known[2]!, status: "active", endReason: null }];
+    change({ taskIds: ["c"] });
+    expect(await screen.findByRole("link", { name: "Third, Active" })).toBeTruthy();
+    // An older server names none: every drawn one is read.
     change({});
-    await waitFor(() => expect(asked).toEqual(["a,b,c", "a", "b"]));
+    await waitFor(() => expect(asked).toEqual(["a,b,c", "a", "c", "a,b,c"]));
   });
 
   it("reads a chip drawn later alone, and many in pages the server takes", async () => {
