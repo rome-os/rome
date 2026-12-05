@@ -1,4 +1,28 @@
 {
+  "computerAccess": {
+    "title": "Rome 需要操作这台 Mac",
+    "consent": "在弹窗里允许本次会话",
+    "prompt": "弹窗来自 Rome Computer Use，会显示请求来源。",
+    "permissions": {
+      "both": "在系统设置里打开「辅助功能」和「录屏」",
+      "accessibility": "在系统设置里打开「辅助功能」",
+      "screen_recording": "在系统设置里打开「录屏」"
+    },
+    "guide": "引导会跟着系统设置窗口，只有第一次需要。",
+    "guideFallback": "Rome Computer Use 引导未打开。请在那台 Mac 上运行 rome-node computer-use setup。",
+    "continue": "继续任务",
+    "cancel": "取消",
+    "cancelError": "无法取消 Computer Use 请求",
+    "outcomes": {
+      "authorized": "已可以操作这台 Mac，本次会话有效",
+      "consent_denied": "操作这台 Mac 的请求已被拒绝",
+      "consent_expired": "弹窗已超时，未收到回应",
+      "permissions_expired": "系统设置权限未在时限内打开",
+      "cancelled": "请求已取消",
+      "not_found": "此请求已失效",
+      "deadline_passed": "请求已超时"
+    }
+  },
   "senderOnBehalf": "由{{name}}代发",
   "senderAutomated": "自动发送",
   "senderAutomation": "自动化",

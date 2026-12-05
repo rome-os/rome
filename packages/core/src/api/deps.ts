@@ -149,6 +149,10 @@ export interface ApiDeps {
    *  other Romes. */
   assistants: ExternalAgents;
   webchatRepo: WebChatRepository;
+  computerAccessCards?: Pick<
+    ReturnType<typeof import("../webchat/computer-access-cards.js").createComputerAccessCards>,
+    "cancel"
+  >;
   /** Voids every account code in a person's text before a dashboard chat
    *  records it or hands it to an agent. No database read for a text with
    *  none. */

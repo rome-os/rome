@@ -774,6 +774,28 @@ export class ChatsWebChatRepository extends WebChatRepository {
     return this.selectLines([sessionId]);
   }
 
+  async findComputerAccessCard(
+    chatId: string,
+    deviceId: string,
+    requestId: string,
+  ): Promise<{ id: string; content: string } | null> {
+    return (
+      this.db.get<{ id: string; content: string }>(sql`
+        SELECT m.key AS id, m.parts AS content
+        FROM ${CHAT_MESSAGES} m
+        JOIN ${CHATS} c ON c.id = m.chat_id AND c.platform = ${WEBCHAT_PLATFORM}
+        WHERE m.chat_id = (SELECT chat_id FROM ${romeSessions} WHERE id = ${chatId})
+          AND m.sender_agent IS NOT NULL
+          AND json_array_length(m.parts) = 1
+          AND json_extract(m.parts, '$[0].type') = 'computer_access'
+          AND json_extract(m.parts, '$[0].deviceId') = ${deviceId}
+          AND json_extract(m.parts, '$[0].requestId') = ${requestId}
+        ORDER BY m.said_at DESC, m.seq DESC
+        LIMIT 1
+      `) ?? null
+    );
+  }
+
   /** A dashboard line that holds a widget, by its key, read from one row:
    *  the session whose turn said it, else the one standing in its chat. A key
    *  is unique only in its chat, so a key that two dashboard lines share

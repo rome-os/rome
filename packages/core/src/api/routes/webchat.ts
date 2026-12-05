@@ -127,6 +127,7 @@ import {
   type SessionActor,
 } from "../../access/session-actor.js";
 import type { DashboardInbox } from "../../webchat/send.js";
+import { decide, GUARDIAN_ONLY as deviceControlPermission } from "../../access/permissions.js";
 import {
   admitTaskInput,
   withoutTaskInputActor,
@@ -3677,6 +3678,26 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       sse.onAbort(finish);
       await closed;
     });
+  });
+
+  app.post("/chat/sessions/:sessionId/computer-access/:messageId/cancel", async (c) => {
+    const person = (await currentSessionActor()) ?? { kind: "anonymous" };
+    if (decide(deviceControlPermission, person) !== "allowed")
+      return c.json({ error: "Guardian access required" }, 403);
+    const { sessionId, messageId } = c.req.param();
+    const lookup = await getStoredWebchatSession(c, sessionId);
+    if ("response" in lookup) return lookup.response;
+    const status = await deps.computerAccessCards?.cancel(sessionId, messageId);
+    switch (status) {
+      case 204:
+        return c.body(null, 204);
+      case 409:
+        return c.json({ error: "This request is no longer pending" }, 409);
+      case 502:
+        return c.json({ error: "Could not cancel the request on this Mac" }, 502);
+      default:
+        return c.json({ error: "Computer Use request not found" }, 404);
+    }
   });
 
   app.get("/chat/messages/:id/content", async (c) => {
