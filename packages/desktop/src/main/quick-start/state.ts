@@ -66,12 +66,11 @@ function isFunctionKey(key: string): boolean {
 }
 
 /**
- * Whether these modifiers may hold a key for every app. ⌃ or ⌥ may. ⌘ alone
- * may not: each app has its own ⌘ keys, such as ⌘C, so ⌘ needs ⇧ with it.
- * ⇧ alone types capitals.
+ * Whether these modifiers may hold a key for every app: ⌘, ⌃ or ⌥, with ⇧ or
+ * without. ⇧ alone may not, since it types capitals.
  */
-function modifiersFit(mods: { meta: boolean; ctrl: boolean; alt: boolean; shift: boolean }) {
-  return mods.ctrl || mods.alt || (mods.meta && mods.shift);
+function modifiersFit(mods: { meta: boolean; ctrl: boolean; alt: boolean }) {
+  return mods.meta || mods.ctrl || mods.alt;
 }
 
 /**

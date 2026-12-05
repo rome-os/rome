@@ -90,7 +90,7 @@ describe("ShortcutsGroup", () => {
     expect(screen.queryByRole("button", { name: "Turn off the shortcut" })).toBeNull();
 
     await app.push({ ...RECORDING, problem: { reason: "invalid" } });
-    expect(screen.getByRole("alert").textContent).toBe("Use ⌃ or ⌥ with a key.");
+    expect(screen.getByRole("alert").textContent).toBe("Use ⌘, ⌃ or ⌥ with a key.");
 
     await app.push({ ...ALT_SPACE, accelerator: "Shift+Command+K", label: "⇧⌘K" });
     expect(keyButton().textContent).toBe("⇧⌘K");

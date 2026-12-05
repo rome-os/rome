@@ -253,7 +253,7 @@ describe("recording a new key", () => {
 
     for (const [key, code, mods] of [
       ["a", "KeyA", {}],
-      ["c", "KeyC", { meta: true }],
+      ["A", "KeyA", { shift: true }],
       ["§", "IntlBackslash", { alt: true }],
     ] as const) {
       page.press(key, code, mods);

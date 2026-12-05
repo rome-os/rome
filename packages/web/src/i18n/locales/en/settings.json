@@ -43,7 +43,7 @@
       "off": "Off",
       "taken": "{{key}} does not work right now. Another app or macOS may be using it. Choose another shortcut.",
       "reserved": "{{key}} is Rome's share shortcut. Choose another shortcut.",
-      "invalid": "Use ⌃ or ⌥ with a key."
+      "invalid": "Use ⌘, ⌃ or ⌥ with a key."
     }
   },
   "common": {
