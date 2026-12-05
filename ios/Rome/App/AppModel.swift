@@ -612,11 +612,15 @@ final class Workspace {
     /// setting) and its release now and after each reconnect: an instance
     /// that restarted, an updated one too, is back. A newer instance also
     /// announces a rename.
+    /// Whether the instance makes thumbnails at 160, 320 and 2048
+    /// (`UpdateGate.imageWidthsInstanceVersion`), from its release read on
+    /// this connection; false until then.
+    private(set) var makesNewerWidths = false
+
     /// Reads the instance's release, and what it says of the thumbnail
     /// widths the app may ask for.
     private func readRelease() async {
-        ImageWidths.newer = false
-        ImageWidths.newer = (try? await release.supports(UpdateGate.imageWidthsInstanceVersion)) ?? false
+        makesNewerWidths = (try? await release.supports(UpdateGate.imageWidthsInstanceVersion)) ?? makesNewerWidths
     }
 
     private func watchInstance() {
@@ -876,6 +880,7 @@ final class AppModel {
             guard workspace !== oldValue else { return }
             // Pictures on disk stay only for the instance now open.
             images.reset(instance: workspace == nil ? nil : currentInstanceID)
+            ViewerFiles.shared.reset(instance: workspace == nil ? nil : currentInstanceID)
             workspace?.instanceID = currentInstanceID
             // Only this workspace writes the widget's copy from now on.
             WidgetShelf.shared.hand(to: workspace, instanceId: currentInstanceID)

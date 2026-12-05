@@ -592,10 +592,13 @@ final class TranscriptStore {
         let raw = message.parts.compactMap(\.textContent).first ?? ""
         let uploads = UploadLines.split(raw).uploads.filter(\.isImage)
         guard uploads.count == photos.count else { return }
-        let width = uploads.count == 1 ? ImageWidths.chat : ImageWidths.smallTile
+        // Several photos show at 320 or 600, by the instance's release.
+        let widths = uploads.count == 1 ? [ImageThumbnailWidths.chat] : [320, 600]
         for (photo, upload) in zip(photos, uploads) {
             if let thumbnail = photo.thumbnail {
-                StoredImageCache.shared.seed(UserImageTile.cacheName(upload, width: width), image: thumbnail, data: nil)
+                for width in widths {
+                    StoredImageCache.shared.seed(UserImageTile.cacheName(upload, width: width), image: thumbnail)
+                }
             }
             ViewerFiles.shared.seed(upload.source, data: photo.data)
         }

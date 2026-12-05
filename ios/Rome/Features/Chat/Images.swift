@@ -125,6 +125,17 @@ enum ImageThumbnailWidths {
     static let all = [160, 320, 900, 2048]
     /// A small tile, such as an output's row.
     static let row = 160
+    /// A picture in a reply, a picture set's tile, and one photo of the guardian's own.
+    static let chat = 900
+    /// What the viewer shows for a large still picture until its original is asked for.
+    static let viewer = 2048
+    /// A copy of `VIEWER_ORIGINAL_MAX_BYTES`: the viewer shows an original
+    /// at most this large at once, and a larger still one at `viewer` first.
+    static let viewerOriginalMaxBytes = 5 * 1024 * 1024
+
+    /// One of several photos of the guardian's own, about 110 pt wide: 320
+    /// from an instance that makes it (`InstancePictures.makesNewerWidths`).
+    static func smallTile(newer: Bool) -> Int { newer ? 320 : 600 }
 }
 
 /// Bytes of an image, from the instance or the open web.
@@ -356,7 +367,7 @@ struct PhotoViewerStart: Identifiable, Equatable {
 
 /// The images of one message, full screen on black: pinch or double-tap to
 /// zoom, swipe sideways between them, swipe down to close, share at the top.
-/// A large still picture of the instance's shows at `ImageWidths.viewer`
+/// A large still picture of the instance's shows at `ImageThumbnailWidths.viewer`
 /// first, with a button that loads its original; sharing always takes the
 /// original.
 struct PhotoViewer: View {
@@ -467,6 +478,9 @@ struct PhotoViewer: View {
         switch state {
         case .large(let size):
             large.updateValue(size, forKey: id)
+        case .failed:
+            if sharesWhenReady == id { sharesWhenReady = nil }
+            wantsOriginal.remove(id)
         case .original(let original):
             large[id] = nil
             originals[id] = original
@@ -568,7 +582,7 @@ struct SharedFile: Identifiable {
 /// up to three times the screen. The thumbnail the chat already holds shows
 /// while it loads. A picture of the instance's loads as a file
 /// (`ViewerFiles`): its original, or for a large still one its
-/// `ImageWidths.viewer` copy until `wantsOriginal`.
+/// `ImageThumbnailWidths.viewer` copy until `wantsOriginal`.
 private struct ViewerPage: View {
     let image: ViewerImage
     /// The page on screen: only it reports zoom, and the others zoom back out.
@@ -582,14 +596,20 @@ private struct ViewerPage: View {
     @Environment(\.instancePictures) private var pictures
     @Environment(\.displayScale) private var displayScale
     @SwiftUI.State private var full: UIImage?
-    @SwiftUI.State private var loaded = false
+    /// The `wantsOriginal` the page last finished loading for: a page that
+    /// comes back into view keeps what it has.
+    @SwiftUI.State private var loadedFor: Bool?
     @SwiftUI.State private var failed = false
 
     enum State {
         /// A copy shows; the original is this many bytes, when known.
         case large(Int?)
         case original(ViewerOriginal)
+        /// The picture, or its original asked for, did not load.
+        case failed
     }
+
+    private var loaded: Bool { loadedFor != nil }
 
     var body: some View {
         GeometryReader { geometry in
@@ -614,7 +634,7 @@ private struct ViewerPage: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .task(id: "\(image.id)|\(wantsOriginal)|\(failed)") {
-                guard !failed else { return }
+                guard !failed, loadedFor != wantsOriginal else { return }
                 await load(longEdge: max(geometry.size.width, geometry.size.height) * min(3, displayScale))
             }
         }
@@ -622,7 +642,7 @@ private struct ViewerPage: View {
 
     private func load(longEdge: CGFloat) async {
         if full == nil, let thumbnail = image.cachedThumbnail { full = UIImage(cgImage: thumbnail) }
-        loaded = false
+        loadedFor = nil
         let maxPixel = max(600, longEdge)
         do {
             if let source = image.instanceSource, let sent = ViewerFiles.shared.sentOriginal(source) {
@@ -635,12 +655,12 @@ private struct ViewerPage: View {
             } else if let source = image.instanceSource, let pictures {
                 // An older instance holds a file open for each HEAD, so it is
                 // asked only of one that makes the viewer's width.
-                let head = ImageWidths.newer ? await ViewerFiles.shared.head(source, pictures: pictures) : nil
+                let head = pictures.makesNewerWidths ? await ViewerFiles.shared.head(source, pictures: pictures) : nil
                 let moves = head?.type == "image/gif" || head?.type == "image/webp"
-                let isLarge = !wantsOriginal && ImageWidths.newer && !moves
-                    && (head?.size ?? 0) > ImageWidths.viewerOriginalMaxBytes
+                let isLarge = !wantsOriginal && pictures.makesNewerWidths && !moves
+                    && (head?.size ?? 0) > ImageThumbnailWidths.viewerOriginalMaxBytes
                 let file = try await ViewerFiles.shared.file(
-                    source, width: isLarge ? ImageWidths.viewer : nil, etag: head?.etag, pictures: pictures
+                    source, width: isLarge ? ImageThumbnailWidths.viewer : nil, etag: head?.etag, pictures: pictures
                 )
                 let decoded = await Task.detached(priority: .userInitiated) {
                     ViewerDecoder.image(at: file, maxPixel: maxPixel)
@@ -657,11 +677,14 @@ private struct ViewerPage: View {
                 full = decoded
                 onState(.original(.data(data)))
             }
-            loaded = true
+            loadedFor = wantsOriginal
         } catch is CancellationError {
         } catch {
             if !Task.isCancelled {
-                if full == nil { failed = true } else { loaded = true }
+                // A copy or thumbnail on screen stays; the viewer is told, so
+                // a share waiting on the original stops and can be tried again.
+                onState(.failed)
+                if full == nil { failed = true } else { loadedFor = wantsOriginal }
             }
         }
     }
@@ -686,7 +709,7 @@ extension ViewerImage {
         switch self {
         case .local(let photo): return photo.thumbnail
         case .stored(let upload):
-            return [ImageWidths.chat, ImageWidths.smallTile, 600].lazy
+            return [ImageThumbnailWidths.chat, 320, 600].lazy
                 .compactMap { cache.image(cache.key(UserImageTile.cacheName(upload, width: $0))) }.first
         case .markdown(let source, _, _, _):
             return ["md|\(source)", "pic|\(source)"].lazy.compactMap { cache.image(cache.key($0)) }.first

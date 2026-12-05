@@ -13,9 +13,9 @@ enum ImageCompressor {
     /// back to send again, and one past `maxUploadBytes`.
     static let longEdge: CGFloat = 4096
     /// The most one photo of a message may be: four of them stay within
-    /// `MAX_MESSAGE_UPLOAD_BYTES` (90 MB, packages/api-types/src/uploads.ts).
-    static let maxUploadBytes = 22 * 1024 * 1024
-    static let maxBytes = maxUploadBytes
+    /// `MAX_MESSAGE_UPLOAD_BYTES` (90 MB, packages/api-types/src/uploads.ts),
+    /// and a resend can read it back within `APIClient.imageLimit`.
+    static let maxUploadBytes = APIClient.imageLimit
     /// The JPEG quality a picture that is not sent as it is gets.
     static let quality: CGFloat = 0.9
     /// The types that go as they are, which the instance and the dashboard show.
@@ -84,7 +84,7 @@ enum ImageCompressor {
     }
 
     /// Any image file's bytes (HEIC, PNG, JPEG…), turned upright and scaled.
-    nonisolated static func jpeg(from data: Data, longEdge: CGFloat = longEdge, maxBytes: Int = maxBytes) -> Data? {
+    nonisolated static func jpeg(from data: Data, longEdge: CGFloat = longEdge, maxBytes: Int = maxUploadBytes) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -96,7 +96,7 @@ enum ImageCompressor {
     }
 
     /// A camera image: drawn once, upright, straight at the target size.
-    nonisolated static func jpeg(from image: UIImage, longEdge: CGFloat = longEdge, maxBytes: Int = maxBytes) -> Data? {
+    nonisolated static func jpeg(from image: UIImage, longEdge: CGFloat = longEdge, maxBytes: Int = maxUploadBytes) -> Data? {
         let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         guard pixels.width > 0, pixels.height > 0 else { return nil }
         let factor = min(1, longEdge / max(pixels.width, pixels.height))

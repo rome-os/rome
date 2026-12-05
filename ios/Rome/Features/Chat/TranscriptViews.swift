@@ -269,6 +269,7 @@ extension UserImage {
 /// One photo large, or two to a row.
 private struct UserImageGrid: View {
     let images: [UserImage]
+    @Environment(\.instancePictures) private var pictures
     @State private var viewer: PhotoViewerStart?
 
     private var gallery: [ViewerImage] { ViewerImage.gallery(images) }
@@ -282,7 +283,7 @@ private struct UserImageGrid: View {
         let width = CGFloat(count) * side + CGFloat(count - 1) * 6
         LazyVGrid(columns: columns, alignment: .trailing, spacing: 6) {
             ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                UserImageTile(image: image, width: images.count == 1 ? ImageWidths.chat : ImageWidths.smallTile)
+                UserImageTile(image: image, width: images.count == 1 ? ImageThumbnailWidths.chat : ImageThumbnailWidths.smallTile(newer: pictures?.makesNewerWidths ?? false))
                     .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .contentShape(Rectangle())

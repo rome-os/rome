@@ -88,9 +88,9 @@ struct PictureTile: View {
     @State private var image: CGImage?
     @State private var failed = false
 
-    /// A width the server offers (`ImageWidths.chat`), so keep the two in
-    /// step: half a bubble at 3x. The viewer fetches the original.
-    nonisolated static let pixels = CGFloat(ImageWidths.chat)
+    /// A width the server offers (`ImageThumbnailWidths.chat`), so keep the
+    /// two in step: half a bubble at 3x. The viewer fetches the original.
+    nonisolated static let pixels = CGFloat(ImageThumbnailWidths.chat)
 
     init(source: ImageSource, alt: String, aspect: CGFloat, onOpen: @escaping () -> Void) {
         self.source = source

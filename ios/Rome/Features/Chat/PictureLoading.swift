@@ -2,32 +2,6 @@ import CryptoKit
 import Foundation
 import SwiftUI
 
-/// The thumbnail widths this app asks the instance for, a copy of
-/// `IMAGE_THUMBNAIL_WIDTHS` in packages/api-types/src/image-thumbnails.ts.
-/// An instance before `UpdateGate.imageWidthsInstanceVersion` makes only 600
-/// and 900 and sends the original for any other width, so the newer widths
-/// are asked of it only once its release says it makes them.
-@MainActor
-enum ImageWidths {
-    /// Every width the instance makes.
-    nonisolated static let all = [160, 320, 900, 2048]
-    /// A picture in a reply, a picture set's tile, and one photo of the guardian's own.
-    nonisolated static let chat = 900
-    /// What the viewer shows for a large still picture until its original is asked for.
-    nonisolated static let viewer = 2048
-
-    /// Whether the open instance makes 160, 320 and 2048. Set from its
-    /// release, read on the current connection; false until then.
-    static var newer = false
-
-    /// One of several photos of the guardian's own, about 110 pt wide.
-    static var smallTile: Int { newer ? 320 : 600 }
-
-    /// A copy of `VIEWER_ORIGINAL_MAX_BYTES`: the viewer shows an original
-    /// at most this large at once, and a larger still one at `viewer` first.
-    nonisolated static let viewerOriginalMaxBytes = 5 * 1024 * 1024
-}
-
 /// The instance's pictures beyond the bytes `apiFileLoader` reads: their
 /// ETags, their sizes, and their files downloaded. The shell puts the open
 /// workspace's in the environment; a preview or a picture already in hand
@@ -35,12 +9,17 @@ enum ImageWidths {
 struct InstancePictures: Sendable {
     /// Names the instance in the viewer's file cache.
     let instance: String
+    /// Whether the instance makes thumbnails at 160, 320 and 2048: an older
+    /// one makes only 600 and 900, sends the original for any other width,
+    /// and holds a file open for each HEAD, so it is asked neither.
+    var makesNewerWidths: Bool
     let picture: @Sendable (String, String?, String?) async throws -> PictureResponse
     let head: @Sendable (String, String?) async throws -> FileHead
     let download: @Sendable (String, String?, Int) async throws -> URL
 
-    init(instance: String, backend: any RomeBackend) {
+    init(instance: String, backend: any RomeBackend, makesNewerWidths: Bool) {
         self.instance = instance
+        self.makesNewerWidths = makesNewerWidths
         picture = { path, query, etag in try await backend.picture(path: path, query: query, etag: etag) }
         head = { path, query in try await backend.fileHead(path: path, query: query) }
         download = { path, query, limit in try await backend.downloadFile(path: path, query: query, limit: limit) }
@@ -92,9 +71,12 @@ extension ImageFetch {
 }
 
 /// The files the viewer shows, downloaded rather than held in memory: an
-/// original, or for a large still picture its `ImageWidths.viewer` copy.
-/// Files are kept under Caches by instance, file and ETag, so a picture
-/// opened again shows from disk, and the folder is trimmed to `limit`.
+/// original, or for a large still picture its `ImageThumbnailWidths.viewer`
+/// copy, and the originals of photos this phone sent. They are kept under
+/// Caches by instance, file and ETag, readable only while the phone is
+/// unlocked, so a picture opened again shows from disk. The folder is
+/// trimmed to `limit`, holds only the open instance's files, and is emptied
+/// on sign-out; a download that ends after that keeps nothing.
 @MainActor
 final class ViewerFiles {
     static let shared = ViewerFiles(root: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -106,31 +88,48 @@ final class ViewerFiles {
     nonisolated static let limit = 200 * 1024 * 1024
 
     private let root: URL
+    /// What an asset file says of itself; a file that can change is asked again each time.
     private var heads: [String: FileHead] = [:]
     private var running: [String: Task<URL, Error>] = [:]
-    /// Originals this phone sent, by their path: already here, never downloaded.
+    /// Originals this phone sent, by their path: never downloaded.
     private var sent: [String: URL] = [:]
+    /// Goes up when the files are emptied, so a write begun before is dropped.
+    private var generation = 0
+    /// The open instance, whose folder is read and written.
+    private var instance: String?
 
     init(root: URL) {
         self.root = root
     }
 
-    /// What the instance says of `source`'s original, asked once per launch.
+    /// What the instance says of `source`'s original.
     func head(_ source: ImageSource, pictures: InstancePictures) async -> FileHead? {
         guard let (path, query) = ImageFetch.request(source, width: nil) else { return nil }
         let key = "\(pictures.instance)|\(path)?\(query ?? "")"
         if let head = heads[key] { return head }
         guard let head = try? await pictures.head(path, query) else { return nil }
-        heads[key] = head
+        // An asset file never changes at its name; a project file can.
+        if source.isStoredAsset { heads[key] = head }
         return head
     }
 
-    /// Keeps the original of a photo this phone sent as `source`.
+    /// Keeps the original of a photo this phone sent as `source`, written off the main actor.
     func seed(_ source: ImageSource, data: Data) {
-        guard let (path, query) = ImageFetch.request(source, width: nil) else { return }
-        let file = FileManager.default.temporaryDirectory.appending(path: "sent-\(UUID().uuidString)")
-        guard (try? data.write(to: file, options: [.atomic, .completeFileProtection])) != nil else { return }
-        sent["\(path)?\(query ?? "")"] = file
+        guard let instance, let (path, query) = ImageFetch.request(source, width: nil) else { return }
+        let file = folder(instance).appending(path: "sent-\(Self.hash("\(path)?\(query ?? "")"))")
+        let generation = generation
+        Task {
+            let written = await Task.detached(priority: .utility) { () -> Bool in
+                Self.prepare(file.deletingLastPathComponent())
+                return (try? data.write(to: file, options: [.atomic, .completeFileProtection])) != nil
+            }.value
+            guard written else { return }
+            guard generation == self.generation else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            sent["\(path)?\(query ?? "")"] = file
+        }
     }
 
     /// The original of a photo this phone sent as `source`, while it is here.
@@ -147,8 +146,7 @@ final class ViewerFiles {
         guard let (path, query) = ImageFetch.request(source, width: width) else { throw APIError.notFound }
         if width == nil, let file = sentOriginal(source) { return file }
         let name = Self.hash("\(path)?\(query ?? "")|\(etag ?? "")")
-        let folder = root.appending(path: DraftStore.safe(pictures.instance), directoryHint: .isDirectory)
-        let file = folder.appending(path: name)
+        let file = folder(instance ?? pictures.instance).appending(path: name)
         // A file that can change at its path is reused only under its ETag.
         let reusable = source.isStoredAsset || etag != nil
         if reusable, FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
@@ -156,14 +154,17 @@ final class ViewerFiles {
             return file
         }
         if let task = running[name] { return try await task.value }
-        let root = root
+        let (root, generation) = (root, generation)
         let task = Task<URL, Error> {
             let downloaded = try await pictures.download(path, query, Self.maxBytes)
+            guard generation == self.generation else {
+                try? FileManager.default.removeItem(at: downloaded)
+                throw CancellationError()
+            }
             try await Task.detached(priority: .utility) {
-                let manager = FileManager.default
-                try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
-                try? manager.removeItem(at: file)
-                try manager.moveItem(at: downloaded, to: file)
+                Self.prepare(file.deletingLastPathComponent())
+                try? FileManager.default.removeItem(at: file)
+                try FileManager.default.moveItem(at: downloaded, to: file)
                 Self.trim(root, limit: Self.limit)
             }.value
             return file
@@ -173,9 +174,43 @@ final class ViewerFiles {
         return try await task.value
     }
 
-    /// Sign-out, or another account: every instance's files.
-    nonisolated func removeAll() {
+    /// A workspace opened: only its instance's files stay on disk. Closed,
+    /// with nil, as a session renewal does before reopening it: they stay.
+    func reset(instance: String?) {
+        forget()
+        self.instance = instance
+        guard let instance else { return }
+        let (root, kept) = (root, DraftStore.safe(instance))
+        Task.detached(priority: .utility) {
+            let manager = FileManager.default
+            guard let folders = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+            for folder in folders where folder.lastPathComponent != kept {
+                try? manager.removeItem(at: folder)
+            }
+        }
+    }
+
+    /// Sign-out, or another account: every instance's files, and what is
+    /// remembered of them.
+    func removeAll() {
+        forget()
+        instance = nil
         try? FileManager.default.removeItem(at: root)
+    }
+
+    private func forget() {
+        generation += 1
+        heads = [:]
+        running = [:]
+        sent = [:]
+    }
+
+    private func folder(_ instance: String) -> URL {
+        root.appending(path: DraftStore.safe(instance), directoryHint: .isDirectory)
+    }
+
+    nonisolated private static func prepare(_ folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
     }
 
     nonisolated private static func hash(_ text: String) -> String {

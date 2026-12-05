@@ -158,11 +158,9 @@ final class StoredImageCache {
     }
 
     /// Puts a picture this app already has, such as a photo it just sent,
-    /// where `name` will look for it: in memory, and on disk as `data`.
-    func seed(_ name: String, image: CGImage, data: Data?) {
+    /// in memory where `name` will look for it.
+    func seed(_ name: String, image: CGImage) {
         store(image, for: key(name))
-        guard let disk, let instance, let data, data.count <= Self.diskLimit else { return }
-        Task.detached(priority: .utility) { disk.store(data, etag: nil, instance: instance, key: name) }
     }
 
     /// Decoded small and off the main actor: a picture from the web may be huge.
