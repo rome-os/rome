@@ -5,7 +5,8 @@
 // stack. docs/concierge-eval.md#compare
 
 import type { CodeResult } from "./compare-code.js";
-import { JUDGE_PROMPT_VERSION } from "./compare-judge.js";
+import { FIDELITY_PROMPT_VERSION, JUDGE_PROMPT_VERSION } from "./compare-judge.js";
+import type { RelayCounts } from "./compare-relay.js";
 import type { Verdict } from "./judge.js";
 import { secs } from "./timing.js";
 
@@ -42,6 +43,8 @@ export interface CompareJudged {
   final: Verdict;
   /** The first task chat's full answer, when the Concierge started a task. */
   task: Verdict | null;
+  /** The claims of what the owner saw that the task's full answer contradicts or does not support, when there was a task. */
+  fidelity?: { version: string; mismatches: string[] } | null;
 }
 
 /** One message the owner saw, and when, from the last message's send. */
@@ -98,6 +101,8 @@ export interface CompareRun {
   /** A coding prompt's project, and what its tests found. */
   project?: { name: string; path: string };
   code?: CodeResult;
+  /** What the whole chat cost the owner; absent for runs saved before it was counted. */
+  relay?: RelayCounts;
 }
 
 /** A message's time, epoch ms; the API answers ISO or SQLite's UTC form. */
@@ -170,8 +175,21 @@ function scoresOf(runs: CompareRun[]) {
 }
 
 const PROMPT_HEAD =
-  "| Config | Runs | Judge: owner saw | Judge: plain beside it | Judge: task chat full | Route | Task model / effort | Brief kept | Facts: task → owner | Models (chat; tasks) | Hidden tests | Own tests | First sign p50 s | First reply p50 s | Turn end p50 s | Final p50 s | Owner saw, chars |";
-const PROMPT_RULE = `|${"---|".repeat(17)}`;
+  "| Config | Runs | Judge: owner saw | Judge: plain beside it | Judge: task chat full | Route | Task model / effort | Brief kept | Facts: task → owner | Models (chat; tasks) | Hidden tests | Own tests | First sign p50 s | First reply p50 s | Turn end p50 s | Final p50 s | Owner saw, chars | Read, chars (all steps) | Asked | 3rd person | Internal | Mismatches |";
+const PROMPT_RULE = `|${"---|".repeat(22)}`;
+
+/** The mean count of claims the owner saw that the task's full answer does not support, over the runs checked. */
+function mismatchMean(runs: CompareRun[]): string {
+  const current = runs
+    .map((r) => r.judged?.fidelity)
+    .filter((f) => f?.version === FIDELITY_PROMPT_VERSION);
+  return fmt(mean(present(current.map((f) => f?.mismatches.length))), 1);
+}
+
+/** The mean of one relay count over the runs that have it. */
+function relayMean(runs: CompareRun[], key: keyof RelayCounts, digits = 1): string {
+  return fmt(mean(present(runs.map((r) => r.relay?.[key]))), digits);
+}
 
 /** The distinct models of the runs' chats and of their tasks. */
 function modelsOf(runs: CompareRun[]): string {
@@ -216,6 +234,11 @@ function promptRow(config: string, runs: CompareRun[]): string {
     p50s(runs.map((r) => r.latency.turnEndMs)),
     p50s(runs.map((r) => r.latency.finalMs)),
     String(Math.round(mean(runs.map((r) => r.final.length)) ?? 0)),
+    relayMean(runs, "readChars", 0),
+    relayMean(runs, "asked"),
+    relayMean(runs, "thirdPerson"),
+    relayMean(runs, "internal"),
+    plain ? "–" : mismatchMean(runs),
   ].join(" | ");
 }
 
@@ -287,6 +310,25 @@ export function compareMarkdown(all: CompareRun[]): string {
     lines.push(
       `| ${config} | ${of.length} | ${fmt(s.final)} | ${fmt(s.plain)} | ${gap === null ? "–" : `${gap >= 0 ? "+" : ""}${gap.toFixed(1)}`} | ${fmt(s.task)} | ${fmt(relay)} | ${routeOf(of).replace(" inline / ", " / ").replace(" task", "")} | ${factSum(of.map((r) => r.briefFacts))} | ${p50s(of.map((r) => r.latency.finalMs))} |`,
     );
+  }
+  const counted = runs.filter((r) => r.relay);
+  if (counted.length) {
+    lines.push(
+      "",
+      "## What the owner read and was asked",
+      "",
+      "Means per prompt run, over every step of the chat: characters of every message the owner read, cards that asked them something, places a message spoke of them in the third person (by name or as the guardian), places it named the Concierge or a task chat, and claims in what the owner saw that the task's full answer contradicts or does not support.",
+      "",
+      "| Config | Prompt runs | Read, chars | Asked | 3rd person | Internal | Mismatches |",
+      `|${"---|".repeat(7)}`,
+    );
+    for (const config of configs) {
+      const of = counted.filter((r) => r.config === config);
+      if (!of.length) continue;
+      lines.push(
+        `| ${config} | ${of.length} | ${relayMean(of, "readChars", 0)} | ${relayMean(of, "asked")} | ${relayMean(of, "thirdPerson")} | ${relayMean(of, "internal")} | ${of[0]?.chat === "plain" ? "–" : mismatchMean(of)} |`,
+      );
+    }
   }
   for (const id of ids) {
     const first = runs.find((r) => r.id === id) as CompareRun;

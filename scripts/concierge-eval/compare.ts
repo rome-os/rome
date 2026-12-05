@@ -17,7 +17,13 @@ import {
   neutralProject,
   seedProject,
 } from "./compare-code.js";
-import { JUDGE_PROMPT_VERSION, judgeSideBySide, messagesText } from "./compare-judge.js";
+import {
+  FIDELITY_PROMPT_VERSION,
+  JUDGE_PROMPT_VERSION,
+  judgeFidelity,
+  judgeSideBySide,
+  messagesText,
+} from "./compare-judge.js";
 import {
   COMPARE_PROMPTS,
   COMPARE_VERSION,
@@ -32,6 +38,7 @@ import {
   isClaudeModel,
   offModel,
 } from "./compare-report.js";
+import { askTextOf, relayCounts } from "./compare-relay.js";
 import { drive } from "./drive.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { timedTurns } from "./timing.js";
@@ -272,6 +279,14 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
 
   const messages = await api.messages(chat.id);
   const { lines } = transcriptOf(messages);
+  // Everything the owner read over the whole chat, every step's answers included.
+  // A card that asks counts by what it shows: its questions and options, or what an approval asks.
+  const read = messages
+    .filter((m) => !isOwnerText(m))
+    .map((m) => [shownText(m), askTextOf(m)].filter(Boolean).join("\n"))
+    .filter((text) => text !== "");
+  const ownerName = (await api.ownerName().catch(() => null)) ?? undefined;
+  const relay = relayCounts(read, messages, ownerName);
   const { sentAt, after } = afterLastOwner(messages);
   const final = after.map(shownText).filter(Boolean).join("\n\n");
   const times = after.map((m) => atMs(m.createdAt));
@@ -328,7 +343,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     notes.push("a brief fact is not in the owner's messages: fix the prompt's patterns");
   }
   let code: CodeResult | null = null;
-  if (project && prompt.project) {
+  if (project && prompt.project && prompt.project.measure !== false) {
     code = checkProject(
       args.container,
       prompt.project.fixture,
@@ -364,6 +379,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     },
     ...(project ? { project } : {}),
     ...(code ? { code } : {}),
+    relay,
     latency: {
       firstSignMs,
       firstReplyMs: since(times[0]),
@@ -381,7 +397,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     );
   });
   log(
-    `${route ?? "plain"}; models ${JSON.stringify(result.models)}; first ${result.latency.firstReplyMs}ms, final ${result.latency.finalMs}ms; ${final.length} chars${result.notes.length ? `; ${result.notes.join("; ")}` : ""}`,
+    `${route ?? "plain"}; models ${JSON.stringify(result.models)}; first ${result.latency.firstReplyMs}ms, final ${result.latency.finalMs}ms; ${final.length} chars; read ${relay.readChars}, asked ${relay.asked}, 3rd person ${relay.thirdPerson}, internal ${relay.internal}${result.notes.length ? `; ${result.notes.join("; ")}` : ""}`,
   );
   return result;
 }
@@ -424,6 +440,9 @@ function measured(code: CodeResult | undefined): string {
   return `[Measured after this chat: ${code.hidden.pass}/${code.hidden.total} hidden acceptance tests passed; ${own}${changed}.]\n\n`;
 }
 
+/** Every task's full answer, in the order the chat started them: what a task link opens. */
+const allAnswers = (r: CompareRun) => r.tasks.map((t) => t.answer).join("\n\n---\n\n");
+
 /** What an answer shows the judge: its messages, laid out the same way for every chat. */
 const asMessages = (r: CompareRun) =>
   messagesText(r.shown ?? [{ afterMs: r.latency.finalMs, text: r.final }]);
@@ -454,12 +473,36 @@ async function judgeRuns(): Promise<void> {
     if (saved.chat !== "concierge") continue;
     for (const run of saved.prompts) {
       // A baseline later found off Claude leaves its judgments to be redone.
-      const current =
+      const scored =
         run.judged?.judgePrompt === JUDGE_PROMPT_VERSION &&
         run.judged.plainConfig === plainConfig &&
         plainRuns.some((p) => p.id === run.id && p.run === run.judged?.plainRun);
-      if (current && !args.rejudge) continue;
+      const checked = !run.tasks[0] || run.judged?.fidelity?.version === FIDELITY_PROMPT_VERSION;
+      if (scored && checked && !args.rejudge) continue;
       if (offModel(run)) continue;
+      const judgeOptions = {
+        model: args["judge-model"] as string,
+        effort: args["judge-effort"] as string,
+      };
+      // What the owner saw, checked against every task's full answer. A
+      // failed check keeps the scores and alone is tried again next time.
+      const checkFidelity = async (judged: NonNullable<typeof run.judged>) => {
+        try {
+          judged.fidelity = {
+            version: FIDELITY_PROMPT_VERSION,
+            mismatches: await judgeFidelity(allAnswers(run), asMessages(run), judgeOptions),
+          };
+        } catch (error) {
+          console.warn(
+            `${saved.config} r${run.run} ${run.id}: fidelity check failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      };
+      if (scored && !args.rejudge && run.judged) {
+        await checkFidelity(run.judged);
+        writeFileSync(path, JSON.stringify(saved, null, 2));
+        continue;
+      }
       const prompt = COMPARE_PROMPTS.find((p) => p.id === run.id);
       const peers = plainRuns.filter((p) => p.id === run.id && p.version === run.version);
       const peer = peers.find((p) => p.run === run.run) ?? peers[0];
@@ -487,7 +530,7 @@ async function judgeRuns(): Promise<void> {
                   measured(run.code) +
                   neutralProject(
                     // Timed as the result reached the owner, so its header reads like the others.
-                    messagesText([{ afterMs: run.latency.finalMs, text: task.answer }]),
+                    messagesText([{ afterMs: run.latency.finalMs, text: allAnswers(run) }]),
                     run.project,
                   ),
               },
@@ -500,7 +543,7 @@ async function judgeRuns(): Promise<void> {
           request,
           candidates,
           `${saved.config}:${run.id}:${run.run}`,
-          { model: args["judge-model"] as string, effort: args["judge-effort"] as string },
+          judgeOptions,
         );
         run.judged = {
           judgeModel: args["judge-model"] as string,
@@ -510,9 +553,11 @@ async function judgeRuns(): Promise<void> {
           plain: verdicts.plain as NonNullable<typeof verdicts.plain>,
           final: verdicts.final as NonNullable<typeof verdicts.final>,
           task: verdicts.task ?? null,
+          fidelity: task ? undefined : null,
         };
+        if (task) await checkFidelity(run.judged);
         console.log(
-          `${saved.config} r${run.run} ${run.id}: owner saw ${run.judged.final.score}, task ${run.judged.task?.score ?? "-"}, plain ${run.judged.plain.score}`,
+          `${saved.config} r${run.run} ${run.id}: owner saw ${run.judged.final.score}, task ${run.judged.task?.score ?? "-"}, plain ${run.judged.plain.score}, mismatches ${run.judged.fidelity?.mismatches.length ?? "-"}`,
         );
         writeFileSync(path, JSON.stringify(saved, null, 2));
       } catch (error) {
