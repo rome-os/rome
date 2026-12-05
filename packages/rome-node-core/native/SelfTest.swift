@@ -3671,6 +3671,28 @@ final class SelfTest {
                        "the consent provider receives the original chat scope")
         }
 
+        try withControllerSocket(path, store: store, consent: { _, _ in .deny }) { fd, _, key in
+            _ = try result(hello(fd, key, [:], method: "scope_info"))
+            try failed(hello(fd, key, [:], method: "scope_info"), "authentication_failed")
+        }
+        let scope = ["scopeId": "chat-a"]
+        for options: [String: Any] in [
+            [:],
+            ["scope": scope, "consentMode": "persistent_only"],
+            ["scope": scope, "consentMode": "session_or_persistent"],
+            ["scope": ["scopeId": 1]],
+            ["scope": ["scopeId": "chat-a", "chatName": true] as [String: Any]],
+            ["scope": ["scopeId": "chat-a", "unknown": "value"]],
+            ["scope": ["scopeId": ""]],
+            ["scope": ["scopeId": " \t\n"]],
+        ] {
+            try withControllerSocket(path, store: store, consent: { _, _ in .deny }) { fd, _, key in
+                _ = try result(hello(fd, key, [:], method: "scope_info"))
+                let params: [String: Any] = ["controller": controller, "consentMode": "session_only"]
+                try failed(hello(fd, key, params.merging(options) { _, supplied in supplied }), "invalid_request")
+            }
+        }
+
         let silent = ConsentProbe()
         let opensBeforeReuse = grants.lock.withLock { grants.opens }
         try withControllerSocket(path, store: store, consent: silent.provider(.deny), permissions: permissions) { fd, admission, key in
