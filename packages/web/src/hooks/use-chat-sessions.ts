@@ -1,4 +1,5 @@
 import {
+  hashKey,
   keepPreviousData,
   useQuery,
   useQueryClient,
@@ -119,6 +120,22 @@ const ROW_STATE_FIELDS = [
 const pendingRowReads = new WeakMap<QueryClient, Map<string, Promise<boolean>>>();
 /** The newest read asked for each chat, so an older one that lands later is dropped. */
 const newestRowReads = new WeakMap<QueryClient, Map<string, number>>();
+/**
+ * When the list each chat-list query holds was asked for, by its key: a row
+ * asked before that is older than the list. A local edit to the list, such as
+ * a read mark, keeps its time.
+ */
+const listsAskedAt = new WeakMap<QueryClient, Map<string, number>>();
+
+function listsAskedAtOf(queryClient: QueryClient): Map<string, number> {
+  let asked = listsAskedAt.get(queryClient);
+  if (!asked) {
+    asked = new Map();
+    listsAskedAt.set(queryClient, asked);
+  }
+  return asked;
+}
+
 /** When this tab last marked each chat read, on the same count as the row reads. */
 const readMarks = new WeakMap<QueryClient, Map<string, number>>();
 let rowReadCount = 0;
@@ -166,6 +183,7 @@ async function readRowIntoLists(queryClient: QueryClient, id: string): Promise<b
     newestRowReads.set(queryClient, newest);
   }
   const read = ++rowReadCount;
+  const askedAt = Date.now();
   newest.set(id, read);
   const row = held ? await readSession(id).catch(() => null) : null;
   // A read asked later says more: it writes the row.
@@ -187,11 +205,15 @@ async function readRowIntoLists(queryClient: QueryClient, id: string): Promise<b
     if (markedSince && (field === "unread" || field === "lastSeenActivityAt")) continue;
     Object.assign(state, { [field]: row[field] });
   }
-  await patchQueries<ChatSession[]>(queryClient, CHAT_SESSIONS_QUERY_KEY, (list) =>
-    list?.some((session) => session.id === id)
-      ? list.map((session) => (session.id === id ? { ...session, ...state } : session))
-      : list,
-  );
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: CHAT_SESSIONS_QUERY_KEY })) {
+    // A list asked for after this row says more of it.
+    if ((listsAskedAtOf(queryClient).get(query.queryHash) ?? 0) > askedAt) continue;
+    await patchQueries<ChatSession[]>(queryClient, query.queryKey, (list) =>
+      list?.some((session) => session.id === id)
+        ? list.map((session) => (session.id === id ? { ...session, ...state } : session))
+        : list,
+    );
+  }
   return true;
 }
 
@@ -269,7 +291,12 @@ export function useChatSessions(
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: chatSessionsQueryKey(status, scope),
-    queryFn: ({ signal }) => listSessions(status, scope, signal),
+    queryFn: async ({ signal, queryKey }) => {
+      const asked = Date.now();
+      const list = await listSessions(status, scope, signal);
+      listsAskedAtOf(queryClient).set(hashKey(queryKey), asked);
+      return list;
+    },
     enabled,
     ...LIVE_QUERY_OPTIONS,
     ...(refetchOnShow ? { staleTime: 0 } : {}),

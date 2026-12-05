@@ -256,6 +256,27 @@ describe("refreshChatSessionRow", () => {
     expect(listed("active", "all")?.[0]).toMatchObject({ unread: false, awaitingGuardian: true });
   });
 
+  it("leaves a list asked for after the row was", async () => {
+    let answer!: (row: ChatSession) => void;
+    rs.mocked(readSession).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const read = refreshChatSessionRow(client, "a");
+    await waitFor(() => expect(readSession).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // A reconnect's refetch lands first, with the task's end in it.
+    rs.mocked(listSessions).mockResolvedValue([row("a", { awaitingGuardian: false })]);
+    await client.refetchQueries({ queryKey: ["chat-sessions", "active", "all"] });
+    answer(row("a", { awaitingGuardian: true }));
+    await expect(read).resolves.toBe(true);
+    expect(listed("active", "all")?.[0]).toMatchObject({ awaitingGuardian: false });
+    // The list asked for before the row takes it.
+    expect(listed("all", "all")?.[0]).toMatchObject({ awaitingGuardian: true });
+  });
+
   it.each([
     ["a chat no list holds", "c", row("c", { awaitingGuardian: false })],
     ["a chat that is gone", "a", null],
