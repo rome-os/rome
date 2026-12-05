@@ -124,15 +124,13 @@ struct ConsentScope: Decodable, Sendable {
     }
 
     func claimedRows(_ locale: HelperLocale) -> [String] {
-        func row(_ title: HelperLocale.Text, _ name: String?, _ id: String?) -> String {
+        func row(_ title: HelperLocale.Text, _ name: String?, _ id: String?) -> String? {
             var parts: [String] = []
             if let name = name.flatMap(sanitizeClaim) { parts.append(locale.sourceLabel(name)) }
             if let id, !id.isEmpty { parts.append("#" + shortID(id)) }
-            return String(format: locale[title], parts.joined(separator: " · "))
+            return parts.isEmpty ? nil : String(format: locale[title], parts.joined(separator: " · "))
         }
-        var rows = [row(.claimedChat, chatName, scopeId)]
-        if instanceId != nil || instanceName != nil { rows.append(row(.claimedInstance, instanceName, instanceId)) }
-        return rows
+        return [row(.claimedChat, chatName, scopeId), row(.claimedInstance, instanceName, instanceId)].compactMap { $0 }
     }
 }
 

@@ -2461,6 +2461,11 @@ final class SelfTest {
                     let rows = scoped.scope!.claimedRows(locale)
                     try expect(rows != chatScope("other-sharedid").claimedRows(locale),
                                "same-name chats with the same ID suffix have distinct claimed rows")
+                    for instance in [["instanceName": " rome cloud "], ["instanceName": "\u{202E}"], ["instanceId": ""]] {
+                        let data = try JSONSerialization.data(withJSONObject: ["scopeId": "chat-a"].merging(instance) { $1 })
+                        try expect(JSONDecoder().decode(ConsentScope.self, from: data).claimedRows(locale).count == 1,
+                                   "an instance claim with nothing left to show omits its row")
+                    }
                     let chat = locale.sourceLabel("Design " + String(repeating: "x", count: 57))
                     try expect(rows.count == 2 && rows[0] == String(format: locale[.claimedChat], chat + " · #19e1c3d8") &&
                                rows[1] == String(format: locale[.claimedInstance], "#69856ec0"),
