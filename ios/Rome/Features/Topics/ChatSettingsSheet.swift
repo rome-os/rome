@@ -138,14 +138,14 @@ struct ChatSettingsSheet: View {
         } header: {
             // The Instructions group, as on the web: the guardian's own notes
             // here, and what the chat saved in the section below.
-            VStack(alignment: .leading, spacing: 14) {
+            // Instructions takes the same header as Name and Working
+            // folders; its two parts sit under it a size smaller.
+            VStack(alignment: .leading, spacing: 10) {
                 Text("Instructions")
-                    .romeFont(20, .semibold)
-                    .foregroundStyle(Palette.fg)
                     .accessibilityAddTraits(.isHeader)
                 Text("Your instructions")
+                    .modifier(InstructionsPartHeader())
             }
-            .padding(.top, 10)
         } footer: {
             if !canChange {
                 Text("Only the chat's owner changes these.")
@@ -191,6 +191,7 @@ struct ChatSettingsSheet: View {
             .onDelete(perform: canChange ? { offsets in removed += offsets.map { shown[$0].id } } : nil)
         } header: {
             Text("Saved from this chat")
+                .modifier(InstructionsPartHeader())
         } footer: {
             // With none, the section is only its header and this footer: no
             // empty card that reads as a decision.
@@ -275,6 +276,14 @@ struct ChatSettingsSheet: View {
                 notice = String(localized: "Couldn't save. Try again")
             }
         }
+    }
+}
+
+/// The header of a part of Instructions: a size smaller than a section's
+/// header, so it reads as under Instructions.
+private struct InstructionsPartHeader: ViewModifier {
+    func body(content: Content) -> some View {
+        content.romeFont(13, .medium)
     }
 }
 
