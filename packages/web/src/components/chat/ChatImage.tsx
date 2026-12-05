@@ -43,6 +43,9 @@ export const InsideLinkContext = createContext(false);
 // The viewer shows the original, or a large picture at 2048 until asked for
 // the original (`viewer-sources`); Download saves the original.
 const THUMBNAIL_WIDTH = 900;
+// The narrowest width at which the instance sends the original of a picture it
+// cannot shrink (thumbnail-response.ts); below it, it answers 404.
+const ORIGINAL_FALLBACK_WIDTH = 900;
 // How long a tap waits to learn the original's size before the viewer opens.
 const OPEN_WAIT_MS = 400;
 
@@ -234,9 +237,14 @@ export function ChatImage({
       data-streamdown="image-wrapper"
       className={cn("my-4 block w-fit max-w-full", wrapperClassName)}
     >
-      {failedSrc === src && thumbnail !== src && !insideLink ? (
-        // The instance had no thumbnail of it, such as a picture too large to
-        // shrink: the original stays one tap away, as a file.
+      {failedSrc === src &&
+      thumbnail !== src &&
+      thumbnailWidth < ORIGINAL_FALLBACK_WIDTH &&
+      !insideLink ? (
+        // A small tile's width answers 404 when the instance cannot shrink
+        // the picture, such as one too large: the original stays one tap
+        // away, as a file. At 900 the server sends the original itself, so a
+        // failure there means the file is missing, and the text says so.
         <FileChip href={src} label={alt || fileNameOf(src)} />
       ) : failedSrc === src ? (
         <span

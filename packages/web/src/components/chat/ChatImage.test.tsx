@@ -281,6 +281,13 @@ describe("ChatImage", () => {
     expect(screen.queryByText("Image not available")).toBeNull();
   });
 
+  it("says a missing reply picture on the asset routes is not available, with no file chip", () => {
+    render(<Message text="![Gone](/projects/demo/moved.png)" />);
+    fireEvent.error(screen.getByRole("img", { name: "Gone" }));
+    expect(screen.getByText("Image not available")).toBeTruthy();
+    expect(screen.queryByText("Gone")?.closest("a") ?? null).toBeNull();
+  });
+
   it("shows a large picture at 2048, and its original when asked", async () => {
     const src = "/api/assets/0123456789abcdef0123456789abcdef.jpg";
     const fetchMock = rs.fn(
