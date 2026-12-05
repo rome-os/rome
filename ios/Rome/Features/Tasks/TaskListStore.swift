@@ -7,7 +7,7 @@ let taskListLog = Logger(subsystem: "cc.romeos.mobile", category: "TaskList")
 
 /// One Concierge chat's task list, the Agent page's Tasks tab: what runs for
 /// the chat, in the one panel's groups the server makes, and its rows' actions. It reads again whenever the live socket
-/// says something in it changed, and after a reconnect
+/// says something in it changed, and after a reconnect, one read at a time
 /// (docs/domains/chats.md#task-list).
 @MainActor
 @Observable
@@ -196,7 +196,32 @@ final class TaskListStore {
         connectorsGeneration += 1
     }
 
+    /// The read on its way, with any that was asked for while it ran.
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var readAgain = false
+
+    /// Reads the list: one read at a time, and the changes that come while
+    /// it runs share one read after it. Returns once the list read covers
+    /// what had changed when it was called.
     func load() async {
+        if let loading {
+            readAgain = true
+            await loading.value
+            return
+        }
+        let reading = Task {
+            repeat {
+                readAgain = false
+                await read()
+            } while readAgain
+            // In the same step as the last check: a load from now on starts anew.
+            loading = nil
+        }
+        loading = reading
+        await reading.value
+    }
+
+    private func read() async {
         reads += 1
         let mine = reads
         taskListLog.notice("read \(mine) of \(self.chatId, privacy: .public)")
@@ -231,7 +256,7 @@ final class TaskListStore {
             taskListLog.error("read \(mine) of \(self.chatId, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             // What is shown stays. Only with no list at all, and no other read
             // on its way that could still bring one, does the tab say it failed.
-            guard groups.isEmpty, applied == 0, mine == reads else { return }
+            guard groups.isEmpty, applied == 0, mine == reads, !readAgain else { return }
             loadFailed = true
             loaded = true
         }
@@ -239,9 +264,11 @@ final class TaskListStore {
 
     private func handle(_ event: LiveEvent) {
         switch event {
-        case .taskListChanged(let id, let follows) where id == chatId:
+        case .taskListChanged(let id, let follows, _, let list) where id == chatId:
             // A follow changed: its source is read again with the list.
             if follows { connectorsChanged() }
+            // Only a task of another chat changed, which the list does not show.
+            guard list else { return }
             Task { await load() }
         case .reconnected:
             connectorsChanged()

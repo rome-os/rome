@@ -105,6 +105,7 @@ struct TopicChatScreen: View {
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()
         .environment(\.taskLinks, chatId.flatMap { workspace.taskLinks(forChat: $0) })
+        .holdsTaskLinks(chatId.flatMap { workspace.taskLinks(forChat: $0) })
         .providerFailurePrompts(store, workspace: workspace)
         // Whether the chat follows the default, read each time it opens.
         // Read again each time it comes back into view, as after Settings

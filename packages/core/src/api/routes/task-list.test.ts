@@ -507,6 +507,67 @@ describe("/chats/:chatId/tasks", () => {
     await reader.cancel();
   });
 
+  it("reads every task link asked for in one request, past the old cap of 100", async () => {
+    const made = [];
+    for (let i = 0; i < 120; i++) made.push(await task({ title: `Task ${i}` }));
+    const ids = made.map((found) => found.id);
+    const read = (await (
+      await app().request(`/chats/concierge/task-links?ids=${ids.join(",")}`, guardian)
+    ).json()) as TaskLinksResponse;
+    // Fails with the old cap: the last 20 read as no task chat.
+    expect(read.tasks.map((found) => found.id).sort()).toEqual([...ids].sort());
+  });
+
+  it("names the tasks that changed, and says when only another chat's did", async () => {
+    await chats.createSession(
+      "calendar",
+      "Calendar",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "core:concierge",
+      "webchat",
+      null,
+    );
+    const mine = await task({ title: "Flights" });
+    const elsewhere = await task({ title: "Agenda", chatId: "calendar" });
+    const stream = await app().request("/chats/concierge/tasks/events", guardian);
+    const reader = stream.body!.getReader();
+    let buffered = "";
+    /** The next `tasks_changed` event's data. */
+    const next = async () => {
+      const end = () => {
+        const at = buffered.indexOf("tasks_changed");
+        return at < 0 ? -1 : buffered.indexOf("\n\n", at);
+      };
+      while (end() < 0) buffered += new TextDecoder().decode((await reader.read()).value);
+      const frame = buffered.slice(buffered.indexOf("tasks_changed"), end());
+      buffered = buffered.slice(end() + 2);
+      return JSON.parse(frame.split("data: ")[1] ?? "{}") as Record<string, unknown>;
+    };
+
+    // The first change of another chat's task may be one leaving this chat.
+    await tasks.write(elsewhere.id, { note: "one" });
+    expect(await next()).toEqual({ chatId: "concierge", taskIds: [elsewhere.id] });
+    // Known to be elsewhere, it no longer changes this chat's list.
+    await tasks.write(elsewhere.id, { note: "two" });
+    expect(await next()).toEqual({ chatId: "concierge", taskIds: [elsewhere.id], list: false });
+    // A task of the chat changes its list.
+    await tasks.write(mine.id, { note: "three" });
+    expect(await next()).toEqual({ chatId: "concierge", taskIds: [mine.id] });
+    // A task that moves out of the chat changes it too.
+    await tasks.write(mine.id, { chatId: "calendar" });
+    expect(await next()).toEqual({ chatId: "concierge", taskIds: [mine.id] });
+    // A routine changes the list and no task.
+    await task({ id: "rome-releases", title: "Rome releases" });
+    await next();
+    const made = await summary("rome-releases", "Summarize Rome releases");
+    for (const listener of routineChanges) listener(made);
+    expect(await next()).toEqual({ chatId: "concierge", taskIds: [] });
+    await reader.cancel();
+  });
+
   it("opens the change stream for every member", async () => {
     expect((await app().request("/chats/gone/tasks/events", ann)).status).toBe(404);
     for (const member of [guardian, ann]) {

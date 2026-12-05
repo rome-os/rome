@@ -95,7 +95,7 @@ export function outputOfLink(
   );
 }
 
-const taskListChangedSchema = z.object({ chatId: z.string() });
+const taskListChangedSchema = z.object({ chatId: z.string(), list: z.literal(false).optional() });
 
 /**
  * Reads Concierge chat `chatId`'s outputs again whenever its task list
@@ -113,7 +113,11 @@ export function useTaskChatOutputs(chatId: string, enabled: boolean) {
     {
       [TASK_LIST_CHANGED_EVENT]: {
         schema: taskListChangedSchema,
-        fn: () => void queryClient.invalidateQueries({ queryKey: chatOutputsKey(chatId) }),
+        // Only another chat's task changed: none of this chat's task chats made anything.
+        fn: ({ list }) => {
+          if (list !== false)
+            void queryClient.invalidateQueries({ queryKey: chatOutputsKey(chatId) });
+        },
       },
     },
     { enabled },

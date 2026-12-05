@@ -132,13 +132,15 @@ private let listJSON = #"""
     }
 
     @Test func theLiveEventIsRead() {
-        guard case .taskListChanged(let chat, let follows) = LiveEventsSocket.decode(name: "tasks_changed", data: .object(["chatId": .string("c")])) else {
+        guard case .taskListChanged(let chat, let follows, let taskIds, let list) = LiveEventsSocket.decode(name: "tasks_changed", data: .object(["chatId": .string("c")])) else {
             Issue.record("not read"); return
         }
-        #expect(chat == "c" && !follows && LiveTopic.chatTasks("c") == "chat.tasks:c")
-        guard case .taskListChanged(_, true) = LiveEventsSocket.decode(name: "tasks_changed", data: .object(["chatId": .string("c"), "follows": .bool(true)])) else {
+        // An older instance's event: any task may have changed, and the list.
+        #expect(chat == "c" && !follows && taskIds == nil && list && LiveTopic.chatTasks("c") == "chat.tasks:c")
+        guard case .taskListChanged(_, true, let named, let shown) = LiveEventsSocket.decode(name: "tasks_changed", data: .object(["chatId": .string("c"), "follows": .bool(true), "taskIds": .array([.string("t1")]), "list": .bool(false)])) else {
             Issue.record("follows not read"); return
         }
+        #expect(named == ["t1"] && !shown)
     }
 
     /// The list says on or off; the connector list only adds unavailable,
@@ -208,6 +210,29 @@ private let listJSON = #"""
         for _ in 0..<50 where store.connectors?.first?.watch?.state != "unlocked" { try? await Task.sleep(for: .milliseconds(10)) }
         guard case .follow(let listed)? = store.groups.first(where: { $0.key == .scheduled })?.items.first else { Issue.record("no follow"); return }
         #expect(store.shown(listed).state == "active")
+        store.stop()
+    }
+
+    /// Changes that come while a read runs share one read after it, and a
+    /// change only of another chat's task reads nothing.
+    @Test func changesDuringAReadShareOneReadAfterIt() async throws {
+        let backend = FakeBackend()
+        backend.taskLists["concierge"] = try decoded()
+        let store = TaskListStore(chatId: "concierge", backend: backend)
+        store.start()
+        var burst = true
+        backend.duringTaskListRead = {
+            guard burst else { return }
+            burst = false
+            for _ in 0..<5 { backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge")) }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        await store.load()
+        // Fails with one read per change: six.
+        #expect(backend.taskListReads == 2)
+        backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge", taskIds: ["elsewhere"], list: false))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(backend.taskListReads == 2)
         store.stop()
     }
 
@@ -471,10 +496,84 @@ private let listJSON = #"""
         let backend = FakeBackend()
         let workspace = Workspace(backend: backend, instanceName: "T", host: "t", accountLabel: "t", drafts: DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-task-links-stop-\(UUID().uuidString)/Drafts"), instance: "t"))
         let links = workspace.taskLinks(forChat: "topic-1")
-        links?.register(["c1"])
+        links?.hold()
         #expect(backend.bus.isListening(to: LiveTopic.chatTasks("topic-1")))
         workspace.stop()
         #expect(!backend.bus.isListening(to: LiveTopic.chatTasks("topic-1")))
+    }
+
+    /// Waits until `done` holds, up to half a second.
+    @MainActor
+    private func until(_ done: () -> Bool) async {
+        for _ in 0..<50 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @MainActor
+    @Test func aChangeReadsOnlyTheDrawnLinksItNamesThatHaveNotEnded() async {
+        let backend = FakeBackend()
+        backend.linkedTasks = [
+            TaskLinkInfo(id: "a", name: "First", status: "active", endReason: nil),
+            TaskLinkInfo(id: "b", name: "Second", status: "active", endReason: nil),
+            TaskLinkInfo(id: "c", name: "Third", status: "ended", endReason: "done"),
+        ]
+        let links = TaskLinkStore(chatId: "concierge", backend: backend)
+        links.hold()
+        links.watch(["a", "b", "c"])
+        await until { links.asked.count == 3 }
+        #expect(backend.taskLinkReads == [["a", "b", "c"]])
+        // A text drawn later reads only what is new to it.
+        links.watch(["a", "d"])
+        await until { backend.taskLinkReads.count == 2 }
+        #expect(backend.taskLinkReads.last == ["d"])
+        // Fails with every link read on every change.
+        backend.linkedTasks[0] = TaskLinkInfo(id: "a", name: "First", status: "ended", endReason: "done")
+        backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge", taskIds: ["a", "c", "elsewhere"], list: false))
+        await until { links.info["a"]?.status == "ended" }
+        #expect(backend.taskLinkReads.last == ["a"])
+        // An older instance names none: every drawn one that has not ended.
+        backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge"))
+        await until { backend.taskLinkReads.count == 4 }
+        #expect(backend.taskLinkReads.last == ["b", "d"])
+        links.release()
+    }
+
+    @MainActor
+    @Test func aLinkThatChangedWhileNotDrawnOrHeardIsReadOnceDrawn() async {
+        let backend = FakeBackend()
+        backend.linkedTasks = [TaskLinkInfo(id: "a", name: "First", status: "active", endReason: nil)]
+        let links = TaskLinkStore(chatId: "concierge", backend: backend)
+        links.hold()
+        links.watch(["a"])
+        await until { links.asked.contains("a") }
+        // Scrolled away, it changes: nothing is read until it is drawn again.
+        links.unwatch(["a"])
+        backend.bus.emit(LiveTopic.chatTasks("concierge"), .taskListChanged(chatId: "concierge", taskIds: ["a"]))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(backend.taskLinkReads.count == 1)
+        links.watch(["a"])
+        await until { backend.taskLinkReads.count == 2 }
+        #expect(backend.taskLinkReads.count == 2)
+        // Off screen it does not listen, and reads what it drew on return.
+        links.release()
+        #expect(!backend.bus.isListening(to: LiveTopic.chatTasks("concierge")))
+        backend.linkedTasks[0] = TaskLinkInfo(id: "a", name: "First", status: "needs_you", endReason: nil)
+        links.hold()
+        await until { links.info["a"]?.status == "needs_you" }
+        #expect(backend.taskLinkReads.count == 3)
+        links.release()
+    }
+
+    @MainActor
+    @Test func readsManyLinksInPagesTheServerTakes() async {
+        let backend = FakeBackend()
+        let ids = (0..<150).map { String(format: "t%03d", $0) }
+        backend.linkedTasks = ids.map { TaskLinkInfo(id: $0, name: $0, status: "active", endReason: nil) }
+        let links = TaskLinkStore(chatId: "concierge", backend: backend)
+        links.watch(Set(ids))
+        await until { links.asked.count == 150 }
+        // Fails with one read of every id: the server reads only the first ones.
+        #expect(backend.taskLinkReads.map(\.count) == [100, 50])
+        #expect(links.info.count == 150)
     }
 
     @Test func readsTheLinksResponseLeniently() throws {

@@ -341,11 +341,21 @@ final class FakeBackend: RomeBackend {
     var stoppedFromList: [String] = []
     /// Set, every task list read throws it (a cancellation, say).
     var taskListError: Error?
+    /// Runs inside each task list read, before it answers.
+    var duringTaskListRead: (() async -> Void)?
     func taskList(chatId: String) async throws -> TaskListResponse {
         taskListReads += 1
+        await duringTaskListRead?()
         if let taskListError { throw taskListError }
         guard let list = taskLists[chatId] else { throw APIError.notFound }
         return list
+    }
+    /// The task chats task link reads find, and the ids each read asked for.
+    var linkedTasks: [TaskLinkInfo] = []
+    var taskLinkReads: [[String]] = []
+    func taskLinks(chatId: String, ids: [String]) async throws -> TaskLinksResponse {
+        taskLinkReads.append(ids)
+        return TaskLinksResponse(tasks: linkedTasks.filter { ids.contains($0.id) })
     }
     /// The Ended pages after the first, by cursor; a missing one fails.
     var endedPages: [String: TaskListResponse] = [:]
