@@ -6493,6 +6493,21 @@ describe("Concierge chats", () => {
     ]);
   });
 
+  it("lists each Concierge chat with when it last moved and when it was pinned", async () => {
+    const s = setup({ startEvents: false });
+    const pinned = new Date("2029-01-02T00:00:00.000Z");
+    s.sessions.set(CONCIERGE_CHAT, { ...s.sessions.get(CONCIERGE_CHAT), activityAt: 1861920000 });
+    s.sessions.set(TOPIC_CHAT, {
+      ...s.sessions.get(TOPIC_CHAT),
+      activityAt: 1861920001,
+      pinnedAt: pinned,
+    });
+    expect(await s.service.listChatRows()).toEqual([
+      { id: CONCIERGE_CHAT, name: "Concierge", main: true, activityAt: 1861920000, pinnedAt: null },
+      { id: TOPIC_CHAT, name: "Calendar", main: false, activityAt: 1861920001, pinnedAt: pinned },
+    ]);
+  });
+
   it("delivers to a live Concierge chat, and to the main chat for one archived, gone, or not a Concierge chat", async () => {
     const s = setup({ startEvents: false });
     expect(await s.service.deliveryChat(TOPIC_CHAT, "guardian")).toBe(TOPIC_CHAT);

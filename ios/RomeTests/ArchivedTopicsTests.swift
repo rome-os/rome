@@ -179,6 +179,8 @@ import Testing
         #expect(workspace.openSearchHit(ChatSession(id: "topic-2", name: "Trip", agentName: ChatSession.conciergeAgent)) == .topic("topic-2"))
         #expect(!workspace.isArchivedTopic("topic-2"))
         #expect(workspace.openSearchHit(ChatSession(id: "chat-9", name: "Hotel", triggerKind: ChatSession.taskChatTrigger)) == .taskChat("chat-9", title: "Hotel"))
+        // A topic chat the drawer has not read yet, started while it was closed, opens as one.
+        #expect(workspace.openSearchHit(ChatSession(id: "topic-5", name: "New", agentName: ChatSession.conciergeAgent)) == .topic("topic-5"))
     }
 
     /// The open chat archived or deleted from the drawer, Archived included, leaves the screen for the main Chat; another stays.

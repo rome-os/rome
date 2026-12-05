@@ -95,6 +95,13 @@ export interface ConciergeChatDto extends ConciergeChatRef {
    * says it, so a fresh load starts right. Absent from servers before it.
    */
   activity?: ConciergeActivity;
+  /**
+   * When the chat last moved, ISO, as its row in `GET /chat/sessions` says.
+   * Absent from servers before it.
+   */
+  activityAt?: string;
+  /** When its owner pinned it, ISO, or null. Absent from servers before it. */
+  pinnedAt?: string | null;
 }
 
 /** `GET /api/concierge/chats`: the main chat first, then the topic chats, oldest first. */

@@ -28,16 +28,16 @@ import Testing
         #expect(["r", "w", "f", "d", "a", "none"].map { store.cardState(forChat: $0).word } == ["Working", "Needs you", nil, nil, nil, nil])
     }
 
-    /// A task that ends sends `session_running` false for its chat: the list
+    /// A task that ends sends `session_running` false for its chat: its row
     /// is read again, and Needs you leaves the card.
     @Test func needsYouLeavesWhenTheTaskEnds() async {
         let backend = FakeBackend()
-        backend.sessionRows = [ChatSession(id: "w", name: "w", running: false, awaitingGuardian: true)]
+        backend.sessionRows = [ChatSession(id: "w", name: "w", triggerKind: ChatSession.taskChatTrigger, running: false, awaitingGuardian: true)]
         let store = TaskChatsStore(backend: backend)
         store.start()
         for _ in 0..<50 where store.chats.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(store.cardState(forChat: "w").word == "Needs you")
-        backend.sessionRows = [ChatSession(id: "w", name: "w", running: false, awaitingGuardian: false)]
+        backend.sessionRows = [ChatSession(id: "w", name: "w", triggerKind: ChatSession.taskChatTrigger, running: false, awaitingGuardian: false)]
         backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "w", running: false))
         for _ in 0..<50 where store.cardState(forChat: "w").word != nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(store.cardState(forChat: "w").word == nil)

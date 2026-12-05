@@ -9341,8 +9341,21 @@ describe("Webchat API", () => {
           id: string;
           running: boolean;
           lastTurnFailed: boolean;
+          awaitingGuardian: boolean;
         }>;
-        return rows.find((row) => row.id === sessionId);
+        const row = rows.find((each) => each.id === sessionId);
+        // One chat's own read says the same as its row in the list.
+        const own = (await (await app.request(`/chat/sessions/${sessionId}`)).json()) as {
+          running: boolean;
+          lastTurnFailed: boolean;
+          awaitingGuardian: boolean;
+        };
+        expect(row).toMatchObject({
+          running: own.running,
+          lastTurnFailed: own.lastTurnFailed,
+          awaitingGuardian: own.awaitingGuardian,
+        });
+        return row;
       };
 
       let release!: () => void;

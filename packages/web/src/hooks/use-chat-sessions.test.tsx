@@ -3,12 +3,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { listSessions } from "@/lib/chat-api";
+import { listSessions, readSession } from "@/lib/chat-api";
+import type { ChatSession } from "@/lib/chat-types";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { markConciergeChatReadInCache } from "./use-concierge";
-import { markChatSessionReadInCache, useChatSession, useChatSessions } from "./use-chat-sessions";
+import {
+  markChatSessionReadInCache,
+  refreshChatSessionRow,
+  useChatSession,
+  useChatSessions,
+} from "./use-chat-sessions";
 
-rs.mock("@/lib/chat-api", () => ({ listSessions: rs.fn() }));
+rs.mock("@/lib/chat-api", () => ({ listSessions: rs.fn(), readSession: rs.fn() }));
 
 function wrapperFor(client: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -185,5 +191,141 @@ describe("useChatSessions", () => {
     await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(1));
 
     expect(rs.mocked(listSessions).mock.calls[0]?.[2]).toBeInstanceOf(AbortSignal);
+  });
+});
+
+describe("refreshChatSessionRow", () => {
+  let client: QueryClient;
+  const row = (id: string, state: Partial<ChatSession> = {}) =>
+    ({ id, name: id, unread: false, ...state }) as ChatSession;
+  const listed = (status: string, scope: string) =>
+    client.getQueryData<ChatSession[]>(["chat-sessions", status, scope]);
+
+  beforeEach(async () => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    rs.mocked(listSessions).mockReset();
+    rs.mocked(readSession).mockReset();
+    rs.mocked(listSessions).mockImplementation(async (status) =>
+      status === "active" ? [row("a")] : [row("a"), row("b")],
+    );
+    const wrapper = wrapperFor(client);
+    renderHook(() => useChatSessions("active", "all"), { wrapper });
+    renderHook(() => useChatSessions("all", "all"), { wrapper });
+    await waitFor(() => expect(listed("all", "all")).toHaveLength(2));
+    await waitFor(() => expect(listed("active", "all")).toHaveLength(1));
+    rs.mocked(listSessions).mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    client.clear();
+  });
+
+  it("reads a chat's row alone into every list that holds it, once for calls that come together", async () => {
+    rs.mocked(readSession).mockResolvedValue({
+      ...row("a", { unread: true, awaitingGuardian: true, lastTurnFailed: false, running: false }),
+      taskOf: { conciergeChatId: "concierge", conciergeChatName: "Chat", main: true },
+    });
+    await expect(
+      Promise.all([refreshChatSessionRow(client, "a"), refreshChatSessionRow(client, "a")]),
+    ).resolves.toEqual([true, true]);
+    expect(readSession).toHaveBeenCalledTimes(1);
+    for (const list of [listed("active", "all"), listed("all", "all")]) {
+      expect(list?.find((chat) => chat.id === "a")).toEqual(
+        row("a", { unread: true, awaitingGuardian: true, lastTurnFailed: false, running: false }),
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listSessions).not.toHaveBeenCalled();
+  });
+
+  it("keeps a read mark made while the row was in flight", async () => {
+    let answer!: (row: ChatSession) => void;
+    rs.mocked(readSession).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    client.setQueryData(["chat-sessions", "active", "all"], [row("a", { unread: true })]);
+    const read = refreshChatSessionRow(client, "a");
+    await waitFor(() => expect(readSession).toHaveBeenCalledTimes(1));
+    await markChatSessionReadInCache(client, "a");
+    answer(row("a", { unread: true, awaitingGuardian: true }));
+    await expect(read).resolves.toBe(true);
+    expect(listed("active", "all")?.[0]).toMatchObject({ unread: false, awaitingGuardian: true });
+  });
+
+  it("leaves a list asked for after the row was", async () => {
+    let answer!: (row: ChatSession) => void;
+    rs.mocked(readSession).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const read = refreshChatSessionRow(client, "a");
+    await waitFor(() => expect(readSession).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // A reconnect's refetch lands first, with the task's end in it.
+    rs.mocked(listSessions).mockResolvedValue([row("a", { awaitingGuardian: false })]);
+    await client.refetchQueries({ queryKey: ["chat-sessions", "active", "all"] });
+    answer(row("a", { awaitingGuardian: true }));
+    await expect(read).resolves.toBe(true);
+    expect(listed("active", "all")?.[0]).toMatchObject({ awaitingGuardian: false });
+    // The list asked for before the row takes it.
+    expect(listed("all", "all")?.[0]).toMatchObject({ awaitingGuardian: true });
+  });
+
+  it("keeps the row when a list asked for before it lands after it", async () => {
+    const lands: Array<(rows: ChatSession[]) => void> = [];
+    rs.mocked(listSessions).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          lands.push(resolve);
+        }),
+    );
+    // A list read still in flight from before the turn ended.
+    void client.refetchQueries({ queryKey: ["chat-sessions", "active", "all"] });
+    await waitFor(() => expect(lands).toHaveLength(1));
+    rs.mocked(readSession).mockResolvedValue(row("a", { awaitingGuardian: true }));
+    await expect(refreshChatSessionRow(client, "a")).resolves.toBe(true);
+    lands[0]?.([row("a", { awaitingGuardian: false }), row("new")]);
+    await waitFor(() => expect(listed("active", "all")).toHaveLength(2));
+    // The list's other rows land; the chat read since keeps its row, and no list is read again.
+    expect(listed("active", "all")?.[0]).toMatchObject({ awaitingGuardian: true });
+    expect(lands).toHaveLength(1);
+  });
+
+  it("keeps a read mark made after a list was asked for", async () => {
+    const lands: Array<(rows: ChatSession[]) => void> = [];
+    rs.mocked(listSessions).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          lands.push(resolve);
+        }),
+    );
+    client.setQueryData(["chat-sessions", "active", "all"], [row("a", { unread: true })]);
+    void client.refetchQueries({ queryKey: ["chat-sessions", "active", "all"] });
+    await waitFor(() => expect(lands).toHaveLength(1));
+    await markChatSessionReadInCache(client, "a");
+    // The first answer, asked before the mark, says the chat is unread.
+    lands[0]?.([row("a", { unread: true, awaitingGuardian: true })]);
+    lands[1]?.([row("a", { unread: false, awaitingGuardian: true })]);
+    await waitFor(() =>
+      expect(listed("active", "all")?.[0]).toMatchObject({ awaitingGuardian: true }),
+    );
+    expect(listed("active", "all")?.[0]).toMatchObject({ unread: false });
+  });
+
+  it.each([
+    ["a chat no list holds", "c", row("c", { awaitingGuardian: false })],
+    ["a chat that is gone", "a", null],
+    ["a server older than the row's list state", "a", row("a", { unread: true })],
+    ["a chat archived meanwhile", "a", row("a", { awaitingGuardian: false, archivedAt: "x" })],
+  ])("reads the lists again for %s", async (_, id, answer) => {
+    rs.mocked(readSession).mockResolvedValue(answer);
+    await expect(refreshChatSessionRow(client, id)).resolves.toBe(false);
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(2));
   });
 });

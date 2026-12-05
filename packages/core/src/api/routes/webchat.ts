@@ -1304,6 +1304,23 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const isSessionRunning = (sessionId: string): boolean =>
     (activeStreams.get(sessionId)?.some((stream) => !stream.finished) ?? false) ||
     deps.agentTurnStreamRegistry.listBySession(sessionId).length > 0;
+  // What a chat's row in a list says beside its stored fields, the list's
+  // rows and one chat's own read alike.
+  const listedState = (
+    sessionId: string,
+    stored: { lastTurnFailed: boolean; awaitingGuardian: boolean },
+  ) => {
+    const running = isSessionRunning(sessionId);
+    return {
+      running,
+      // A new turn's trace is written a moment after it starts, so until
+      // then the newest trace is the previous turn's. Running wins.
+      // A provider card in the chat says why and what to do: no red mark beside it.
+      lastTurnFailed:
+        stored.lastTurnFailed && !running && !deps.providerFailures?.carded(sessionId),
+      awaitingGuardian: stored.awaitingGuardian && !running,
+    };
+  };
   // Sessions running right now, so a status stream can open with a snapshot.
   const runningSessions = new Set<string>();
   /** Listeners told when a session's running turn changes in any way, tools included. */
@@ -2887,19 +2904,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       await currentChatOwner(),
     );
     return c.json(
-      sessions.map((session) => {
-        const running = isSessionRunning(session.id);
-        return {
-          ...sessionResponse(session, session.messageCount),
-          running,
-          // A new turn's trace is written a moment after it starts, so until
-          // then the newest trace is the previous turn's. Running wins.
-          // A provider card in the chat says why and what to do: no red mark beside it.
-          lastTurnFailed:
-            session.lastTurnFailed && !running && !deps.providerFailures?.carded(session.id),
-          awaitingGuardian: session.awaitingGuardian && !running,
-        };
-      }),
+      sessions.map((session) => ({
+        ...sessionResponse(session, session.messageCount),
+        ...listedState(session.id, session),
+      })),
     );
   });
 
@@ -3240,7 +3248,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const lookup = await getContinuableSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const { session } = lookup;
-    const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
+    const [messageCount, stored] = await Promise.all([
+      deps.webchatRepo.getMessageCount(sessionId),
+      deps.webchatRepo.listedStateOf(sessionId),
+    ]);
     const runtimeSession = await deps.sessionRepository.current(
       webchatSessionKey(sessionId),
       session.agentName ?? MAIN_AGENT,
@@ -3252,6 +3263,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : null;
     return c.json({
       ...sessionResponse(session, messageCount),
+      // The same state as the chat's row in a list, so a client can update
+      // that row from this read alone.
+      ...(stored ? listedState(sessionId, stored) : {}),
       model: runtimeSession?.model ?? null,
       reasoningEffort: runtimeSession?.reasoningEffort ?? null,
       ...(task

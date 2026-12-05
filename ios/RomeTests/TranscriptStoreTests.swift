@@ -135,8 +135,21 @@ final class FakeBackend: RomeBackend {
     /// Runs inside the chat-list fetch, before it answers.
     var duringChatsFetch: (() async -> Void)?
 
+    /// How many times the Concierge's list was fetched.
+    var conciergeChatsFetches = 0
+    /// Set, the Concierge's list carries each chat's times, as a newer instance's does.
+    var conciergeTimes = false
+
     func conciergeChats() async throws -> [ConciergeChat] {
-        let answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: 0)] + topicChats
+        conciergeChatsFetches += 1
+        var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: 0)] + topicChats
+        if conciergeTimes {
+            for index in answer.indices {
+                let row = sessionRows.first { $0.id == answer[index].id }
+                answer[index].activityAt = row?.activityAt ?? "2026-01-01T00:00:00.000Z"
+                answer[index].pinnedAt = row?.pinnedAt
+            }
+        }
         await duringChatsFetch?()
         return answer
     }
@@ -442,9 +455,13 @@ final class FakeBackend: RomeBackend {
     }
     /// The chats the list holds.
     var sessionRows: [ChatSession] = []
+    /// Runs inside the chat list's fetch, after the rows it answers were read.
+    var duringSessionsFetch: (() async -> Void)?
     func sessions() async throws -> [ChatSession] {
         sessionFetches += 1
-        return sessionRows
+        let rows = sessionRows
+        await duringSessionsFetch?()
+        return rows
     }
     /// What `GET /approvals/:id` answers, by id; an approval not here fails the read.
     var approvalAnswers: [String: ApprovalRecord] = [:]
@@ -504,7 +521,23 @@ final class FakeBackend: RomeBackend {
     var followDefaultCalls: [String] = []
     /// Set, the chat read waits here until the test lets it go.
     var sessionReadGate: (() async -> Void)?
+    /// Set, a chat's own read answers its row in `sessionRows` with the
+    /// list's state, as a newer instance does.
+    var answersRows = false
+    /// How many times a chat's own row was read so.
+    var rowReads = 0
+    /// Runs inside a chat's own row read, after the row it answers was read.
+    var duringRowRead: (() async -> Void)?
     func chatSession(_ id: String) async throws -> ChatSession {
+        if answersRows {
+            rowReads += 1
+            guard var row = sessionRows.first(where: { $0.id == id }) else { throw APIError.notFound }
+            row.running = row.running ?? false
+            row.lastTurnFailed = row.lastTurnFailed ?? false
+            row.awaitingGuardian = row.awaitingGuardian ?? false
+            await duringRowRead?()
+            return row
+        }
         sessionReads += 1
         await sessionReadGate?()
         guard let chatSessionRead else { throw APIError.notFound }

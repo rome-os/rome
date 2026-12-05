@@ -1399,6 +1399,25 @@ export class WebChatRepository {
   }
 
   /**
+   * The state a listed chat carries beside its stored row, for chat `id`
+   * alone: whether its latest turn failed and whether it waits on the
+   * guardian, read as {@link listSessions} reads them. Null when no chat has
+   * that id.
+   */
+  async listedStateOf(
+    id: string,
+  ): Promise<{ lastTurnFailed: boolean; awaitingGuardian: boolean } | null> {
+    const [row] = await this.db
+      .select({
+        lastTurnFailed: sessionLastTurnFailed,
+        awaitingGuardian: this.awaitingGuardianColumn,
+      })
+      .from(romeSessions)
+      .where(eq(romeSessions.id, id));
+    return row ?? null;
+  }
+
+  /**
    * Which of `sessionIds` wait on the guardian, by the same rule as the
    * `awaitingGuardian` of a listed chat: a card after the last prompt, or a
    * pending approval in the chat, unless its task ended. Ids that name no

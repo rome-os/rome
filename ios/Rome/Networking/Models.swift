@@ -350,15 +350,22 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// What the Concierge is doing in this chat now. Absent on older
     /// instances, and for a state this build does not know: no status line.
     var activity: ConciergeActivity? = nil
+    /// When it last moved, as its row in `GET /chat/sessions` says. Absent on
+    /// older instances, which only that list tells.
+    var activityAt: String? = nil
+    /// When its owner pinned it; nil when not pinned, and on older instances.
+    var pinnedAt: String? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity }
+    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt }
 
-    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil) {
+    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil) {
         self.id = id
         self.name = name
         self.main = main
         self.unread = unread
         self.activity = activity
+        self.activityAt = activityAt
+        self.pinnedAt = pinnedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -368,6 +375,8 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         main = try container.decode(Bool.self, forKey: .main)
         unread = try container.decodeIfPresent(Int.self, forKey: .unread)
         activity = (try? container.decodeIfPresent(JSONValue.self, forKey: .activity)).flatMap { $0 }.flatMap(ConciergeActivity.init(json:))
+        activityAt = try? container.decodeIfPresent(String.self, forKey: .activityAt)
+        pinnedAt = try? container.decodeIfPresent(String.self, forKey: .pinnedAt)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -377,6 +386,8 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         try container.encode(main, forKey: .main)
         try container.encodeIfPresent(unread, forKey: .unread)
         try container.encodeIfPresent(activity?.json, forKey: .activity)
+        try container.encodeIfPresent(activityAt, forKey: .activityAt)
+        try container.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
     }
 }
 

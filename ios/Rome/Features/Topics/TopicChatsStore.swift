@@ -3,15 +3,19 @@ import Observation
 
 /// The guardian's Concierge topic chats, for the drawer: the pinned ones
 /// first, the latest pinned on top, then the rest, latest activity first.
-/// It refetches when the drawer opens, after a chat is started here,
-/// when events may have been missed, and when a turn starts or ends in a
-/// topic chat. Names come from those reads. Only the open chat's name also
-/// follows its `session_name` events, so a chat started here shows its name
-/// once the server picks one, as on the web.
+/// It refetches when the list shows, after a chat is started here, and
+/// while it shows, when events may have been missed, when a turn ends in a
+/// topic chat and once for a chat it does not hold, as the web's list does.
+/// Names come from those reads. Only the open chat's name also follows its
+/// `session_name` events, so a chat started here shows its name once the
+/// server picks one, as on the web.
 @MainActor
 @Observable
 final class TopicChatsStore {
     private let backend: RomeBackend
+    /// The chat list, shared with the task cards: activity times and pins
+    /// from an instance whose Concierge list has none, and what a chat is.
+    private let list: ChatListStore
     private(set) var chats: [ConciergeChat] = []
     private(set) var loaded = false
     private var statusToken: UUID?
@@ -29,7 +33,8 @@ final class TopicChatsStore {
     /// its own on the server.
     @ObservationIgnored private var openNameToken: UUID?
     @ObservationIgnored private var openNameFor: String?
-    /// Each chat's last activity, from the chat list (`GET /chat/sessions`).
+    /// Each chat's last activity, from the Concierge's list, or the chat list
+    /// (`GET /chat/sessions`) on an older instance.
     /// Only the server's time moves a chat, so a replayed status never does.
     /// A chat missing here counts as newest.
     private(set) var lastActive: [String: Date] = [:]
@@ -42,6 +47,13 @@ final class TopicChatsStore {
     @ObservationIgnored private var movingWork: Task<Void, Never>?
     private var refreshWork: Task<Void, Never>?
     private var refreshAgain = false
+    /// Whether the drawer or the iPad sidebar shows the list. Only a list on
+    /// screen follows turns; it is read again each time it shows.
+    @ObservationIgnored private(set) var shown = true
+    /// Chats read for once while the list did not hold them.
+    @ObservationIgnored private var askedFor: Set<String> = []
+    /// Chats still not a topic chat after that read: never read for again.
+    @ObservationIgnored private var absent: Set<String> = []
     /// Whether the drawer folds the list away, kept on this phone per instance.
     private(set) var folded: Bool
     private(set) var olderExpanded: Bool
@@ -56,8 +68,10 @@ final class TopicChatsStore {
     @ObservationIgnored private let fold: TopicChatsFold?
 
     /// Without a `fold`, the folded state lasts only as long as the store.
-    init(backend: RomeBackend, fold: TopicChatsFold? = nil) {
+    /// Without a `list`, it reads one of its own when it needs one.
+    init(backend: RomeBackend, fold: TopicChatsFold? = nil, list: ChatListStore? = nil) {
         self.backend = backend
+        self.list = list ?? ChatListStore(backend: backend)
         self.fold = fold
         folded = fold?.load() ?? false
         olderExpanded = fold?.loadOlderExpanded() ?? false
@@ -143,6 +157,13 @@ final class TopicChatsStore {
         followOpenName()
     }
 
+    /// The list shows, or stops showing. Showing reads it again.
+    func setShown(_ shown: Bool) {
+        guard shown != self.shown else { return }
+        self.shown = shown
+        if shown { refresh() }
+    }
+
     /// Refetches the list. Requests that come while one runs share one more.
     func refresh() {
         guard refreshWork == nil else {
@@ -154,21 +175,16 @@ final class TopicChatsStore {
             repeat {
                 refreshAgain = false
                 let asked = Date.now
-                async let listed = try? backend.sessions()
                 // Off or unreachable: keep what is held.
                 let all = try? await backend.conciergeChats()
-                if let sessions = await listed {
-                    var pins: [String: Date] = [:]
-                    for session in sessions {
-                        if let at = RomeDate.parse(session.activityAt), lastActive[session.id] != at { lastActive[session.id] = at }
-                        if let at = session.pinnedAt.flatMap(RomeDate.parse) { pins[session.id] = at }
-                    }
-                    // Written only when it changed: every drawer row reads it,
-                    // and a write redraws them all, which can cut short a press
-                    // on a row (an unchanged list each time the drawer opens).
-                    if pins != pinnedAt { pinnedAt = pins }
-                }
                 if let all {
+                    if all.allSatisfy({ $0.activityAt != nil }) {
+                        setTimes(all.map { (id: $0.id, activityAt: $0.activityAt, pinnedAt: $0.pinnedAt) })
+                    } else {
+                        // An older instance tells the times only in the chat list.
+                        await list.reload()
+                        setTimes(list.chats.values.map { (id: $0.id, activityAt: $0.activityAt, pinnedAt: $0.pinnedAt) })
+                    }
                     let main = all.first { $0.main }?.id
                     if main != mainChatId { mainChatId = main }
                     // A chat whose event came after the list was asked for keeps the event.
@@ -179,6 +195,33 @@ final class TopicChatsStore {
                 }
             } while refreshAgain
             refreshWork = nil
+        }
+    }
+
+    private func setTimes(_ times: [(id: String, activityAt: String?, pinnedAt: String?)]) {
+        var pins: [String: Date] = [:]
+        for time in times {
+            if let at = RomeDate.parse(time.activityAt), lastActive[time.id] != at { lastActive[time.id] = at }
+            if let at = time.pinnedAt.flatMap(RomeDate.parse) { pins[time.id] = at }
+        }
+        // Written only when it changed: every drawer row reads it, and a
+        // write redraws them all, which can cut short a press on a row (an
+        // unchanged list each time the drawer opens).
+        if pins != pinnedAt { pinnedAt = pins }
+    }
+
+    /// Reads the list once for a chat it does not hold, which may be a topic
+    /// chat started elsewhere; one that is still not there after that is
+    /// never read for again.
+    private func readForUnknown(_ id: String) {
+        guard !absent.contains(id), !askedFor.contains(id) else { return }
+        askedFor.insert(id)
+        refresh()
+        let work = refreshWork
+        Task {
+            await work?.value
+            askedFor.remove(id)
+            if chat(id) == nil { absent.insert(id) }
         }
     }
 
@@ -364,15 +407,25 @@ final class TopicChatsStore {
     private func handle(_ event: LiveEvent) {
         switch event {
         case .sessionRunning(let id, let running):
-            // A turn starting may be in a new topic chat, or moves one up; a
-            // turn ending changes its unread count. The refetch brings the
-            // server's activity time, so a status replayed on a reconnect or
-            // a resync, with nothing new, leaves the order as it is.
-            let held = chat(id) != nil
-            let main = id == conciergeChatID || id == mainChatId
-            if (running && !main) || (!running && held) { refresh() }
+            guard shown else { return }
+            if id == conciergeChatID || id == mainChatId {
+                // The main chat's turn may have started or renamed a topic
+                // chat, which tells no event, as on the web.
+                if !running { refresh() }
+                return
+            }
+            if chat(id) != nil {
+                // A turn ending changes the chat's unread count, name and
+                // time. One starting changes nothing the list shows, as on the
+                // web, so a status replayed on a reconnect moves nothing.
+                if !running { refresh() }
+                return
+            }
+            // A chat the chat list knows to be another kind is none of this list's.
+            if let kind = list.kind(id), kind != .topic { return }
+            readForUnknown(id)
         case .reconnected:
-            refresh()
+            if shown { refresh() }
         default:
             break
         }
