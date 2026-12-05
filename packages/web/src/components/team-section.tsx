@@ -32,6 +32,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { DiscordPanel, useTeamDiscord } from "@/components/team-discord";
+import { SlackPanels, useTeamSlack } from "@/components/team-slack";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { cn } from "@/lib/utils";
@@ -85,6 +86,7 @@ export function TeamSection() {
   const queryClient = useQueryClient();
   const team = useTeam();
   const discord = useTeamDiscord();
+  const slack = useTeamSlack();
   const identity = useDashboardIdentity();
   const expiresIn = useExpiresIn();
   const { copy } = useCopyFeedback();
@@ -172,6 +174,8 @@ export function TeamSection() {
   const { cloudEmailAccess: emails, joined, invites, guardian, avatars = {} } = team.data;
   const joinedSet = new Set(joined);
   const discordNames = discord.data?.members ?? {};
+  // Slack's panels show only while a workspace is connected to this Rome.
+  const slackOn = (slack.data?.workspaces?.length ?? 0) > 0;
   const me = identity.data;
   const myEmail = me?.kind === "visitor" ? me.email.toLowerCase() : null;
   const guardianName = guardian?.name ?? guardian?.email ?? t("team.discord.guardian");
@@ -185,6 +189,15 @@ export function TeamSection() {
           discord={discord.data}
           mine={me?.kind === "guardian"}
           account={discord.data?.guardian ?? undefined}
+          beside={
+            slackOn && (
+              <SlackPanels
+                slack={slack.data}
+                mine={me?.kind === "guardian"}
+                accountIn={(workspace) => workspace.guardian ?? undefined}
+              />
+            )
+          }
         />
       }
       end={
@@ -220,6 +233,15 @@ export function TeamSection() {
                       discord={discord.data}
                       mine={email.toLowerCase() === myEmail}
                       account={discordNames[email]}
+                      beside={
+                        slackOn && (
+                          <SlackPanels
+                            slack={slack.data}
+                            mine={email.toLowerCase() === myEmail}
+                            accountIn={(workspace) => workspace.members[email]}
+                          />
+                        )
+                      }
                     />
                   }
                   end={
