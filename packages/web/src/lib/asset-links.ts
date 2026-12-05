@@ -66,10 +66,19 @@ export function splitUploadLines(text: string): { text: string; uploads: UploadL
 }
 
 const ASSET_SRC = /^\/api\/(?:(?:projects|memory)\/asset(?:[/?]|$)|assets\/)/;
+// A shared page's files resize too, but are not this instance's own pictures.
+const SHARED_ASSET_SRC = /^\/api\/share\/[^/?#]+\/projects\/asset(?:[/?]|$)/;
+
+/** `src` as a path on this instance, when it is one: relative, or absolute on this origin. */
+function instancePath(src: string): string | null {
+  if (!isInternalHref(src)) return null;
+  return getInternalRawPath(src);
+}
 
 /** Whether `src` is on this instance's asset routes, where the server can resize a picture. */
 export function isAssetSrc(src: string): boolean {
-  return ASSET_SRC.test(src);
+  const path = instancePath(src);
+  return path !== null && ASSET_SRC.test(path);
 }
 
 /**
@@ -77,7 +86,9 @@ export function isAssetSrc(src: string): boolean {
  * when it is not an asset route or already names a width.
  */
 export function thumbnailSrc(src: string, width: number): string {
-  if (!ASSET_SRC.test(src) || /[?&]w=/.test(src)) return src;
+  const route = instancePath(src);
+  const resizes = route !== null && (ASSET_SRC.test(route) || SHARED_ASSET_SRC.test(route));
+  if (!resizes || /[?&]w=/.test(src)) return src;
   const hashAt = src.indexOf("#");
   const path = hashAt < 0 ? src : src.slice(0, hashAt);
   const hash = hashAt < 0 ? "" : src.slice(hashAt);

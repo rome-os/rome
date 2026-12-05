@@ -13,6 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -21,6 +22,8 @@ import { createGzip } from "node:zlib";
 import { watch, type FSWatcher } from "chokidar";
 import type { Context } from "hono";
 import { type FileDescriptor, describeFile } from "@rome/api-types/file-kinds";
+import { thumbnailResponse, thumbnailWidthFor } from "../assets/thumbnail-response.js";
+import { fileIdentity, type ImageThumbnails, imageThumbnails } from "../assets/thumbnails.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("file-browser");
@@ -1765,47 +1768,16 @@ export function createSearchHandler(scope: FileBrowserScope): Handler {
   };
 }
 
-// The widths a client may ask for with `?w=`: a reply picture and an upload
-// thumbnail. Any other value serves the original.
-export const ASSET_IMAGE_WIDTHS = new Set(["600", "900"]);
-export const RESIZABLE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const MAX_RESIZE_INPUT_PIXELS = 64_000_000;
-
 /**
- * The picture at `input`, a path or its bytes, as a WebP no wider or taller
- * than `width`, or null when it cannot be decoded, or is animated and
- * `firstFrame` is not set: with it, an animation gives its first frame.
- * `sharp` loads on first use, so a missing native binary only turns resizing off.
+ * `GET` a file under `scope` by `?path=`. `?w=` asks for a picture's
+ * thumbnail (`thumbnailResponse`). Files change in place, so every answer
+ * is revalidated by its ETag.
  */
-export async function resizeAssetImage(
-  input: string | Buffer,
-  width: number,
-  { firstFrame = false }: { firstFrame?: boolean } = {},
-): Promise<Buffer | null> {
-  try {
-    const { default: sharp } = await import("sharp");
-    const image = sharp(input, {
-      limitInputPixels: MAX_RESIZE_INPUT_PIXELS,
-      ...(firstFrame ? { pages: 1 } : {}),
-    });
-    if (!firstFrame) {
-      const { pages } = await image.metadata();
-      if ((pages ?? 1) > 1) return null;
-    }
-    return await image
-      .rotate()
-      .resize({ width, height: width, fit: "inside", withoutEnlargement: true })
-      .webp({ quality: 80 })
-      .toBuffer();
-  } catch (error) {
-    log.warn("failed to resize asset image", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
-}
-
-export function createAssetHandler(scope: FileBrowserScope): Handler {
+export function createAssetHandler(
+  scope: FileBrowserScope,
+  options: { thumbnails?: ImageThumbnails } = {},
+): Handler {
+  const thumbnails = options.thumbnails ?? imageThumbnails;
   return async (c) => {
     const logicalPath = c.req.query("path");
     if (!logicalPath) {
@@ -1825,34 +1797,7 @@ export function createAssetHandler(scope: FileBrowserScope): Handler {
       const file = describeFile(logicalPath);
       const { mtimeMs, size } = statSync(resolvedPath);
       const etag = `W/"${Math.trunc(mtimeMs)}-${size}"`;
-      const requestedWidth = c.req.query("w");
-      const width =
-        requestedWidth !== undefined &&
-        ASSET_IMAGE_WIDTHS.has(requestedWidth) &&
-        RESIZABLE_IMAGE_TYPES.has(file.mimeType)
-          ? Number(requestedWidth)
-          : undefined;
-      // The ETag of a resized picture names its width, so a cached original and
-      // a cached thumbnail never validate each other.
-      const widthEtag = width ? `W/"${Math.trunc(mtimeMs)}-${size}-w${width}"` : undefined;
-      // Validators are compared before any decoding, so a 304 costs one stat.
-      // A picture served as the original keeps the plain ETag, so a request
-      // with a width accepts either.
-      const validators = (c.req.header("If-None-Match") ?? "").split(",").map((tag) => tag.trim());
-      const matchingEtag = [widthEtag, etag].find(
-        (candidate) =>
-          candidate !== undefined &&
-          validators.some(
-            (tag) => tag === "*" || tag.replace(/^W\//, "") === candidate.replace(/^W\//, ""),
-          ),
-      );
-      if (matchingEtag) {
-        return new Response(null, {
-          headers: { "Cache-Control": "private, no-cache", ETag: matchingEtag },
-          status: 304,
-        });
-      }
-
+      const width = thumbnailWidthFor(c.req.query("w"), file.mimeType);
       const fileName = basename(resolvedPath);
       const baseHeaders: Record<string, string> = {
         "Accept-Ranges": "bytes",
@@ -1863,26 +1808,51 @@ export function createAssetHandler(scope: FileBrowserScope): Handler {
         ETag: etag,
       };
 
-      if (width && widthEtag) {
-        const resized = await resizeAssetImage(resolvedPath, width);
-        if (resized && resized.length < size) {
-          return new Response(new Uint8Array(resized), {
-            headers: {
-              ...baseHeaders,
-              "Content-Disposition": encodeContentDispositionFileName(
-                `${fileName.replace(/\.[^.]*$/, "")}.webp`,
-                "inline",
-              ),
-              "Content-Length": String(resized.length),
-              "Content-Type": "image/webp",
-              ETag: widthEtag,
-            },
-            status: 200,
-          });
-        }
-        // A picture that does not shrink keeps its bytes, and the width ETag
-        // stays deterministic for that file and width.
-        if (resized) baseHeaders.ETag = widthEtag;
+      // A HEAD opens no stream: Hono answers it from this handler's response
+      // without reading the body, which would hold the file open.
+      const stream = (
+        status: number,
+        headers: Record<string, string>,
+        start?: number,
+        end?: number,
+      ) =>
+        c.req.method === "HEAD"
+          ? new Response(null, { status, headers })
+          : createStreamResponse(resolvedPath, status, headers, start, end);
+
+      if (width !== null) {
+        return await thumbnailResponse({
+          thumbnails,
+          source: {
+            identity: fileIdentity({ path: resolvedPath, mtimeMs, size }),
+            size,
+            mimeType: file.mimeType,
+            read: () => readFile(resolvedPath),
+          },
+          width,
+          ifNoneMatch: c.req.header("If-None-Match"),
+          headers: {
+            "Cache-Control": "private, no-cache",
+            "Content-Disposition": encodeContentDispositionFileName(
+              `${fileName.replace(/\.[^.]*$/, "")}.webp`,
+              "inline",
+            ),
+          },
+          original: (widthEtag) => stream(200, { ...baseHeaders, ETag: widthEtag }),
+        });
+      }
+
+      // Validators are compared before any read, so a 304 costs one stat.
+      const validators = (c.req.header("If-None-Match") ?? "").split(",").map((tag) => tag.trim());
+      if (
+        validators.some(
+          (tag) => tag === "*" || tag.replace(/^W\//, "") === etag.replace(/^W\//, ""),
+        )
+      ) {
+        return new Response(null, {
+          headers: { "Cache-Control": "private, no-cache", ETag: etag },
+          status: 304,
+        });
       }
 
       if (
@@ -1905,8 +1875,7 @@ export function createAssetHandler(scope: FileBrowserScope): Handler {
             });
           }
 
-          return createStreamResponse(
-            resolvedPath,
+          return stream(
             206,
             {
               ...baseHeaders,
@@ -1919,7 +1888,7 @@ export function createAssetHandler(scope: FileBrowserScope): Handler {
         }
       }
 
-      return createStreamResponse(resolvedPath, 200, baseHeaders);
+      return stream(200, baseHeaders);
     } catch (error) {
       log.error("failed to read asset", {
         logicalRoot: scope.logicalRoot,

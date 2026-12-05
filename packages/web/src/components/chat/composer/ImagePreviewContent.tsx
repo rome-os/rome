@@ -11,6 +11,7 @@ import { ChevronLeft, ChevronRight, Download, RotateCcw, X, ZoomIn, ZoomOut } fr
 import { useTranslation } from "react-i18next";
 import type { ControlledProps } from "react-medium-image-zoom";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { useDesktop } from "@/hooks/use-desktop";
 import {
@@ -19,6 +20,12 @@ import {
   samePictures,
   VIEWER_PICTURE_ATTR,
 } from "@/lib/reply-pictures";
+import {
+  resolveViewerSource,
+  showViewerOriginal,
+  useViewerSource,
+  viewerSourceOf,
+} from "@/lib/viewer-sources";
 
 export type PreviewContentProps = Parameters<NonNullable<ControlledProps["ZoomContent"]>>[0];
 type ModalImage = ReactElement<ImgHTMLAttributes<HTMLImageElement>>;
@@ -104,8 +111,11 @@ export function ImagePreviewContent({
   const index = paging ? placeOf(group, view.src, view.hint) : 0;
   const current = paging ? group[index] : undefined;
   // Only the picture the viewer grew from shows through the library's own
-  // image. Every other page is drawn here from its original.
+  // image. Every other page is drawn here, from what `viewer-sources` picks.
   const paged = paging && current?.src !== downloadSrc;
+  const currentOriginal = inReply ? (paged ? current?.src : downloadSrc) : undefined;
+  const pageSource = useViewerSource(currentOriginal ?? "");
+  const [loadingOriginal, setLoadingOriginal] = useState(false);
   const [scale, setScale] = useState(MIN_SCALE);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const viewport = useRef<HTMLDivElement>(null);
@@ -157,12 +167,19 @@ export function ImagePreviewContent({
     return () => observer.disconnect();
   }, [viewerOpen]);
 
-  // The neighbours load before they are asked for.
+  useEffect(() => {
+    if (currentOriginal) void resolveViewerSource(currentOriginal);
+  }, [currentOriginal]);
+
+  // The neighbours load before they are asked for, as the viewer would show them.
   useEffect(() => {
     if (!paging) return;
     for (const neighbour of [index - 1, index + 1]) {
       const src = group[neighbour]?.src;
-      if (src) new Image().src = src;
+      if (!src) continue;
+      void resolveViewerSource(src).then(() => {
+        new Image().src = viewerSourceOf(src).shown;
+      });
     }
   }, [paging, index, group]);
 
@@ -350,7 +367,7 @@ export function ImagePreviewContent({
             <img
               key={`${index}:${current.src}`}
               data-preview-current=""
-              src={current.src}
+              src={pageSource.shown}
               alt={current.alt}
               draggable={false}
               className={cn(
@@ -412,6 +429,21 @@ export function ImagePreviewContent({
           />
         </>
       )}
+      {currentOriginal && pageSource.large && (
+        <Button
+          data-preview-controls
+          variant="outline"
+          size="sm"
+          disabled={!active || loadingOriginal}
+          onClick={() => {
+            setLoadingOriginal(true);
+            void showViewerOriginal(currentOriginal).finally(() => setLoadingOriginal(false));
+          }}
+          className="absolute bottom-20 left-1/2 -translate-x-1/2 rounded-full bg-surface shadow-sm"
+        >
+          {t("composer.viewOriginal", { size: megabytes(pageSource.size ?? 0) })}
+        </Button>
+      )}
       <div
         data-preview-controls
         className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface p-2 text-foreground shadow-sm"
@@ -443,6 +475,11 @@ export function ImagePreviewContent({
       </div>
     </div>
   );
+}
+
+/** `bytes` in MB, to one decimal place. */
+function megabytes(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1);
 }
 
 export function modalImage(img: PreviewContentProps["img"]): ModalImage | null {

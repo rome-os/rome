@@ -517,6 +517,8 @@
     "imageCounter": "{{current}} / {{total}}",
     "filePill": "#File {{index}}",
     "uploadProgressFor": "Upload progress for {{name}}",
+    "viewOriginal": "View original ({{size}} MB)",
+    "uploadsTooLarge": "These files add up to more than {{limit}} MB, the most one message carries. Remove some to send.",
     "cancelUpload": "Cancel",
     "send": "Send",
     "sendTitle": "Send",

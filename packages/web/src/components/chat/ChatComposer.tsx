@@ -43,7 +43,7 @@ import { useChatDraft, useSaveDraftField } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
 import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
 import { PendingUploadsList } from "./composer/PendingUploadsList";
-import { usePendingAttachments } from "./composer/use-pending-attachments";
+import { uploadsTooLarge, usePendingAttachments } from "./composer/use-pending-attachments";
 import { ReasoningEffortMenu } from "./composer/ReasoningEffortMenu";
 import { SkillCommandChip, type SkillSelection } from "./composer/SkillCommandChip";
 import { SlashSkillMenu } from "./composer/SlashSkillMenu";
@@ -684,6 +684,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const comments = replyDraft?.comments ?? [];
     if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill && comments.length === 0)
       return;
+    if (uploadsTooLarge(pendingUploads)) return;
 
     const text = inputText.trim();
     // An edited comment is a new message, so it takes a new input id.
@@ -1229,7 +1230,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   textareaFocusedAtPressRef.current = false;
                   tapSlot("send", () => void runSend());
                 }}
-                disabled={uploadInFlight || voice.active}
+                disabled={uploadInFlight || voice.active || uploadsTooLarge(pendingUploads)}
                 title={sendActionLabel}
                 aria-label={sendActionLabel}
                 className="touch-target"

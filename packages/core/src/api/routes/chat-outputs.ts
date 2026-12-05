@@ -5,7 +5,12 @@ import { Hono } from "hono";
 import type { ChatOutputChanges } from "../../chats/outputs/changes.js";
 import { ChatOutputs } from "../../chats/outputs/chat-outputs.js";
 import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
-import { fileIdentity, ImageThumbnails, THUMBNAIL_IMAGE_TYPES } from "../../assets/thumbnails.js";
+import {
+  fileIdentity,
+  type ImageThumbnails,
+  imageThumbnails,
+  THUMBNAIL_IMAGE_TYPES,
+} from "../../assets/thumbnails.js";
 import { describeFile, parseRangeHeader } from "../../lib/file-browser-server.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
 import { ownerOf } from "../../webchat/owner.js";
@@ -66,7 +71,7 @@ export function chatOutputsRoutes(
   options: ChatOutputsRouteOptions = {},
 ): Hono {
   const app = new Hono();
-  const thumbnails = options.thumbnails ?? new ImageThumbnails();
+  const thumbnails = options.thumbnails ?? imageThumbnails;
   const outputs = new ChatOutputs({
     repo: new ChatOutputsRepository(deps.db),
     chat: async (id) => {

@@ -26,3 +26,10 @@ export function imageThumbnailWidthOf(value: string | undefined): ImageThumbnail
     null
   );
 }
+
+/**
+ * A picture's viewer shows its original when the original is at most this
+ * many bytes. A larger one shows at 2048 first, with a button that loads the
+ * original, which sharing and downloading always use.
+ */
+export const VIEWER_ORIGINAL_MAX_BYTES = 5 * 1024 * 1024;

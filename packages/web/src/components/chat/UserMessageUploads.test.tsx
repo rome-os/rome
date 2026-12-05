@@ -52,8 +52,8 @@ describe("a guardian message with uploads", () => {
     expect(screen.getByText("Two pictures and a file")).toBeTruthy();
     const images = screen.getAllByRole("img", { name: "image.png" });
     expect(images.map((image) => image.getAttribute("src"))).toEqual([
-      `/api/assets/${ID}.png?w=900`,
-      `/api/assets/${OTHER}.png?w=900`,
+      `/api/assets/${ID}.png?w=320`,
+      `/api/assets/${OTHER}.png?w=320`,
     ]);
     const chip = screen.getByText("budget.xlsx").closest("a") as HTMLAnchorElement;
     expect(chip.getAttribute("href")).toBe(`/api/assets/${ID}.xlsx`);

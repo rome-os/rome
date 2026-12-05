@@ -17,9 +17,11 @@ import Zoom from "react-medium-image-zoom";
 import "react-medium-image-zoom/dist/styles.css";
 import "./pending-image-preview.css";
 import { useTranslation } from "react-i18next";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
 import type { PendingUpload } from "@/lib/chat-types";
 import { cn } from "@/lib/utils";
 import { UploadRing } from "./ComposerChip";
+import { uploadsTooLarge } from "./use-pending-attachments";
 import { ImagePreviewContent, type PreviewContentProps } from "./ImagePreviewContent";
 import { VideoPreviewContent } from "./VideoPreviewContent";
 import { captureVideoPoster } from "./video-poster";
@@ -446,24 +448,33 @@ export function PendingUploadsList({
     uploading && uploadProgress !== null ? splitProgressByFile(uploads, uploadProgress) : null;
 
   return (
-    <div className="mb-3 min-w-0 max-w-full overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
-      <ul className="flex w-max min-w-full items-start gap-2 p-1">
-        {uploads.map((upload, index) => {
-          const props: CardProps = {
-            file: upload.file,
-            label: t("composer.filePill", { index: index + 1 }),
-            index: index + 1,
-            onRemove: disabled || uploading ? undefined : () => onRemove(upload.id),
-            progress: uploading ? (perFile ? perFile[index] : null) : undefined,
-          };
-          if (upload.file.type.startsWith("image/")) {
-            return <PendingImagePreview key={upload.id} {...props} />;
-          }
-          if (fileKind(upload.file) === "video")
-            return <PendingVideoPreview key={upload.id} {...props} />;
-          return <PendingDocumentPreview key={upload.id} {...props} />;
-        })}
-      </ul>
-    </div>
+    <>
+      {uploadsTooLarge(uploads) && (
+        <p role="alert" className="mb-1 px-1 text-ui text-destructive">
+          {t("composer.uploadsTooLarge", {
+            limit: Math.round(MAX_MESSAGE_UPLOAD_BYTES / (1024 * 1024)),
+          })}
+        </p>
+      )}
+      <div className="mb-3 min-w-0 max-w-full overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+        <ul className="flex w-max min-w-full items-start gap-2 p-1">
+          {uploads.map((upload, index) => {
+            const props: CardProps = {
+              file: upload.file,
+              label: t("composer.filePill", { index: index + 1 }),
+              index: index + 1,
+              onRemove: disabled || uploading ? undefined : () => onRemove(upload.id),
+              progress: uploading ? (perFile ? perFile[index] : null) : undefined,
+            };
+            if (upload.file.type.startsWith("image/")) {
+              return <PendingImagePreview key={upload.id} {...props} />;
+            }
+            if (fileKind(upload.file) === "video")
+              return <PendingVideoPreview key={upload.id} {...props} />;
+            return <PendingDocumentPreview key={upload.id} {...props} />;
+          })}
+        </ul>
+      </div>
+    </>
   );
 }
