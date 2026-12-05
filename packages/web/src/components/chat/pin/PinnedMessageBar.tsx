@@ -32,20 +32,26 @@ export function PinnedMessageBar({
   const [index, setIndex] = useState(() => Math.max(pins.length - 1, 0));
   const [expanded, setExpanded] = useState(false);
 
-  // A new pin shows at once; an unpin keeps the place, or the last one.
-  const countRef = useRef(pins.length);
+  // A new pin shows at once, also when it pushes out the oldest at the limit;
+  // an unpin keeps the place, or the last one.
+  const newest = pins.at(-1)?.pinnedAt ?? "";
+  const newestRef = useRef(newest);
   useEffect(() => {
-    const before = countRef.current;
-    countRef.current = pins.length;
-    if (pins.length > before) setIndex(pins.length - 1);
+    const before = newestRef.current;
+    newestRef.current = newest;
+    if (newest > before) setIndex(pins.length - 1);
     else setIndex((current) => Math.min(current, Math.max(pins.length - 1, 0)));
     if (pins.length === 0) setExpanded(false);
-  }, [pins.length]);
+  }, [newest, pins.length]);
 
   useEffect(() => {
     if (!expanded) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setExpanded(false);
+      // Escape that already closed something else, or ended an IME
+      // composition, leaves the pin open.
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+        setExpanded(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -102,7 +108,7 @@ export function PinnedMessageBar({
           size="sm"
           label={t("pin.remove")}
           icon={<X />}
-          onClick={() => pinned.unpin(pin.messageId)}
+          onClick={() => pinned.unpin(pin)}
           className="text-muted-foreground hover:text-foreground"
         />
       </div>

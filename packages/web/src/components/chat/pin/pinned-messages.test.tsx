@@ -40,11 +40,13 @@ describe("pinned messages", () => {
   it("pins and unpins a message, keeping a copy of its text in this browser", () => {
     const { result } = renderHook(() => usePinnedMessagesState("chat-1"));
     act(() => result.current?.toggle(source("m-1", "1. Open Settings\n2. Turn on voice")));
-    expect(result.current?.isPinned("m-1")).toBe(true);
+    expect(result.current?.isPinned(source("m-1", "1. Open Settings\n2. Turn on voice"))).toBe(
+      true,
+    );
     expect(readPinnedMessages("chat-1")).toMatchObject([
       { messageId: "m-1", text: "1. Open Settings\n2. Turn on voice", author: "agent" },
     ]);
-    act(() => result.current?.toggle(source("m-1", "1. Open Settings")));
+    act(() => result.current?.toggle(source("m-1", "1. Open Settings\n2. Turn on voice")));
     expect(result.current?.pins).toEqual([]);
     expect(window.localStorage.getItem(pinnedMessagesKey("chat-1"))).toBeNull();
   });
@@ -56,7 +58,7 @@ describe("pinned messages", () => {
         result.current?.toggle(source(`m-${n}`, `Step ${n}`));
     });
     expect(result.current?.pins).toHaveLength(MAX_PINNED_MESSAGES);
-    expect(result.current?.isPinned("m-0")).toBe(false);
+    expect(result.current?.isPinned(source("m-0", "Step 0"))).toBe(false);
     expect(readPinnedMessages("chat-2")).toEqual([]);
   });
 
@@ -149,6 +151,33 @@ describe("Pin on a message", () => {
     expect(onAct).toHaveBeenCalledOnce();
   });
 
+  it("pins one bubble of a Concierge message, not its siblings", () => {
+    render(
+      <Harness>
+        {() => (
+          <>
+            <ConciergeMessageMeta
+              copyText="Sunny"
+              createdAt=""
+              feedbackTurn={null}
+              reply={{ ...source("m-1", "Sunny"), ownBubble: true }}
+            />
+            <ConciergeMessageMeta
+              copyText="Steps"
+              createdAt=""
+              feedbackTurn={null}
+              reply={{ ...source("m-1", "1. Open Settings"), ownBubble: true }}
+            />
+          </>
+        )}
+      </Harness>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Pin to top" })[1] as HTMLElement);
+    expect(screen.getAllByRole("button", { name: "Unpin" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Pin to top" })).toHaveLength(1);
+    expect(readPinnedMessages("chat-1").map((pin) => pin.text)).toEqual(["1. Open Settings"]);
+  });
+
   it("offers nothing where the chat takes no pins", () => {
     render(
       <TurnActions
@@ -201,6 +230,33 @@ describe("the pinned bar", () => {
     expect(readPinnedMessages("chat-1").map((pin) => pin.messageId)).toEqual(["m-2"]);
     expect(bar.textContent).not.toContain("2/2");
     expect(bar.textContent).toContain("Run the build");
+  });
+
+  it("shows a new pin at once, also when it pushes out the oldest at the limit", () => {
+    const full = Array.from({ length: MAX_PINNED_MESSAGES }, (_, n) => ({
+      messageId: `m-${n}`,
+      text: `Step ${n}`,
+      author: "agent",
+      pinnedAt: `2026-12-01T00:00:0${n}.000Z`,
+    }));
+    window.localStorage.setItem(pinnedMessagesKey("chat-1"), JSON.stringify(full));
+    let pins: PinnedMessages | null = null;
+    render(
+      <ThemeProvider>
+        <Harness>
+          {(state) => {
+            pins = state;
+            return <PinnedMessageBar pinned={state} onJump={rs.fn()} />;
+          }}
+        </Harness>
+      </ThemeProvider>,
+    );
+    const bar = screen.getByRole("region", { name: "Pinned messages" });
+    fireEvent.click(screen.getByRole("button", { name: "Next pinned message" }));
+    expect(bar.textContent).toContain("Step 0");
+    act(() => (pins as PinnedMessages | null)?.toggle(source("m-new", "Step new")));
+    expect(bar.textContent).toContain(`${MAX_PINNED_MESSAGES}/${MAX_PINNED_MESSAGES}`);
+    expect(bar.textContent).toContain("Step new");
   });
 
   it("opens the whole message in place, and goes to it from there", () => {

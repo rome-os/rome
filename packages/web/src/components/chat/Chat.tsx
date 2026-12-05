@@ -1094,23 +1094,10 @@ export function Chat({
     (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
     [closeChain, showQuotedMessage],
   );
-  // Messages pinned to the top of the chat. Go to message in the pinned bar
-  // leaves a reply chain in focus, then reads history down to the message.
-  const pinned = usePinnedMessagesState(mainSessionId ?? null);
-  const showPinnedMessage = useCallback(
-    (messageId: string) =>
-      closeChain().then(() => {
-        const scroller = scrollerEl;
-        if (!scroller) return false;
-        return revealWhenLoaded(
-          () => findMessageAnchor(scroller, messageId),
-          () => jumpToMessage(messageId),
-          t("pin.missing"),
-          { through: messageId },
-        );
-      }),
-    [closeChain, scrollerEl, revealWhenLoaded, jumpToMessage, t],
-  );
+  // Messages pinned to the top of the chat. The bar hides while a reply chain
+  // is in focus, so Go to message reads history down to the message as
+  // Respond in the Tasks panel does.
+  const pinnedMessages = usePinnedMessagesState(mainSessionId ?? null);
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
     sessionId: mainSessionId ?? null,
@@ -2520,7 +2507,9 @@ export function Chat({
   // once, as before, rather than once its message is back.
   const blankPage = !mainSessionId || (conciergeEmpty && blankGreeting != null && !startSession);
   // The pinned bar shows over a transcript, out of a reply chain in focus.
-  const showPinnedBar = Boolean(pinned && pinned.pins.length > 0 && !chain.focus && !blankPage);
+  const showPinnedBar = Boolean(
+    pinnedMessages && pinnedMessages.pins.length > 0 && !chain.focus && !blankPage,
+  );
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
     mainSessionId && pinnedModel && !isArchived ? (
@@ -3390,8 +3379,8 @@ export function Chat({
                   transcript, and the unread pill on its top-right corner,
                   below the bar when both show. */}
               <div className="pointer-events-none absolute inset-x-3 top-[calc(var(--rome-concierge-header-offset)+0.5rem)] z-10 flex flex-col items-end gap-2 md:inset-x-6">
-                {showPinnedBar && pinned ? (
-                  <PinnedMessageBar pinned={pinned} onJump={showPinnedMessage} />
+                {showPinnedBar && pinnedMessages ? (
+                  <PinnedMessageBar pinned={pinnedMessages} onJump={showSourceMessage} />
                 ) : null}
                 {concierge && unread && mainSessionId && !chain.focus ? (
                   <ConciergeUnreadPill
@@ -3494,7 +3483,7 @@ export function Chat({
           <LiveMessageStatusesProvider value={liveStatuses}>
             <LiveTaskCardsProvider value={liveCards}>
               <OutputLinksContext.Provider value={outputLinks}>
-                <PinnedMessagesProvider value={pinned}>
+                <PinnedMessagesProvider value={pinnedMessages}>
                   {page}
                   {outputsPane.sheet}
                 </PinnedMessagesProvider>

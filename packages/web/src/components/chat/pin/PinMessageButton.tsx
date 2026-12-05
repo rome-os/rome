@@ -25,7 +25,7 @@ export function PinMessageButton({
   const { t } = useTranslation("chat");
   const pins = usePinnedMessages();
   if (!pins || pins.chatId !== source.sessionId || !source.text.trim()) return null;
-  const pinned = pins.isPinned(source.messageId);
+  const pinned = pins.isPinned(source);
   return (
     <IconButton
       size={size}

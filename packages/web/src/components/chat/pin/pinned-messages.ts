@@ -11,10 +11,18 @@ export interface PinnedMessages {
   chatId: string;
   /** Oldest first. */
   pins: PinnedMessage[];
-  isPinned: (messageId: string) => boolean;
+  isPinned: (source: ReplySource) => boolean;
   /** Pins `source`, or unpins it when it is pinned. */
   toggle: (source: ReplySource) => void;
-  unpin: (messageId: string) => void;
+  unpin: (pin: PinnedMessage) => void;
+}
+
+/**
+ * Whether `pin` holds `source`. The bubbles of one Concierge message share
+ * its id, and each quotes its own text, so a pin is its id and its text.
+ */
+function holds(pin: PinnedMessage, source: Pick<PinnedMessage, "messageId" | "text">): boolean {
+  return pin.messageId === source.messageId && pin.text === source.text;
 }
 
 /**
@@ -44,8 +52,8 @@ export function usePinnedMessagesState(chatId: string | null): PinnedMessages | 
   const toggle = useCallback(
     (source: ReplySource) =>
       save((current) =>
-        current.some((pin) => pin.messageId === source.messageId)
-          ? current.filter((pin) => pin.messageId !== source.messageId)
+        current.some((pin) => holds(pin, source))
+          ? current.filter((pin) => !holds(pin, source))
           : [
               ...current,
               {
@@ -60,12 +68,12 @@ export function usePinnedMessagesState(chatId: string | null): PinnedMessages | 
   );
 
   const unpin = useCallback(
-    (messageId: string) => save((current) => current.filter((pin) => pin.messageId !== messageId)),
+    (unpinned: PinnedMessage) => save((current) => current.filter((pin) => !holds(pin, unpinned))),
     [save],
   );
 
   const isPinned = useCallback(
-    (messageId: string) => pins.some((pin) => pin.messageId === messageId),
+    (source: ReplySource) => pins.some((pin) => holds(pin, source)),
     [pins],
   );
 
