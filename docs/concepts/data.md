@@ -49,7 +49,7 @@ A file shown in a dashboard chat is a copy in the profile's `assets` folder unde
 - A chat's [outputs](../domains/chats.md#outputs) read a file the agent wrote where it lies, not from a copy. They serve it only from the projects, memory or assets folder, with the same refusals as `core:show_file`, so an output can list a file it cannot open.
 - In chat, pictures show as thumbnails that zoom, video and audio play in place (a file the browser cannot play becomes a chip), and other files appear as a chip that saves the file under its own name. The server sends no file name, so the name the chat asks for is the one used.
 - A thumbnail is a still WebP the instance makes once per picture and width and keeps, so an animated GIF or WebP shows its first frame in the chat and plays only in the viewer. The viewer shows the original, unless the original is a still picture over 5 MB: then it shows a copy 2048 pixels wide, with a View original button that loads the original. Download always saves the original. A picture the instance cannot shrink, one over 64 MB or 64 megapixels or one it cannot decode, shows as its original in a reply and in the viewer, and as a file chip among the guardian's own uploads.
-- A picture the guardian attaches is stored without its GPS position. Rome takes it out of the picture's EXIF and XMP and keeps the pixels, the capture time, the orientation and the camera. The files of one message add up to at most 90 MB.
+- A JPEG, PNG or WebP the guardian attaches is stored without its GPS position. Rome takes it out of the picture's EXIF and XMP and keeps the pixels, the capture time, the orientation and the camera. The files of one message add up to at most 90 MB.
 
 ## Routines
 

@@ -66,6 +66,17 @@ describe("withoutLocation", () => {
     expect((await sharp(cleaned).metadata()).width).toBe(64);
   });
 
+  it("removes XMP that spells the fields Gps, as drones do", async () => {
+    const drone = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:drone-dji="http://www.dji.com/drone-dji/1.0/" drone-dji:GpsLatitude="37.775"/></rdf:RDF></x:xmpmeta>`;
+    const original = await sharp({
+      create: { width: 16, height: 16, channels: 3, background: "#123456" },
+    })
+      .withXmp(drone)
+      .jpeg()
+      .toBuffer();
+    expect(withoutLocation(original).includes("GpsLatitude")).toBe(false);
+  });
+
   it("drops a compressed XMP packet too large to read, unread", async () => {
     const { crc32, deflateSync } = await import("node:zlib");
     const plain = await sharp({

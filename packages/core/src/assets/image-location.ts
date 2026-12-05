@@ -52,8 +52,9 @@ export function withoutLocation(bytes: Buffer): Buffer {
   return bytes;
 }
 
+// Case-blind: some cameras spell the fields `Gps…`, as DJI's `drone-dji:GpsLatitude`.
 function namesGps(xmp: Buffer): boolean {
-  return xmp.includes("GPS", 0, "latin1");
+  return /gps/i.test(xmp.toString("latin1"));
 }
 
 function jpegWithoutLocation(bytes: Buffer): Buffer {
