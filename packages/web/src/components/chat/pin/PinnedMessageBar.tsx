@@ -1,0 +1,137 @@
+import { ChevronDown, ChevronRight, CornerUpLeft, Pin, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import ChatMarkdown from "@/components/chat/ChatMarkdown";
+import { quoteLine } from "@/components/chat/reply/reply-source";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { cn } from "@/lib/utils";
+import type { PinnedMessages } from "./pinned-messages";
+
+const SURFACE =
+  "rounded-16 border border-border bg-surface/95 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80";
+
+/**
+ * The bar at the top of a chat that holds its pinned messages. It shows one
+ * pin's first line; with several, it says which one, and Next goes round them.
+ * Pressing the line opens the whole message under it, so the steps stay in
+ * view while the chat stays where it is; from there Go to message scrolls the
+ * chat to it. × unpins the one shown. It renders nothing without pins.
+ */
+export function PinnedMessageBar({
+  pinned,
+  onJump,
+}: {
+  pinned: PinnedMessages;
+  /** Scrolls the chat to the message, loading older pages when needed. */
+  onJump: (messageId: string) => void | Promise<unknown>;
+}) {
+  const { t } = useTranslation("chat");
+  const panelId = useId();
+  const { pins } = pinned;
+  const [index, setIndex] = useState(() => Math.max(pins.length - 1, 0));
+  const [expanded, setExpanded] = useState(false);
+
+  // A new pin shows at once; an unpin keeps the place, or the last one.
+  const countRef = useRef(pins.length);
+  useEffect(() => {
+    const before = countRef.current;
+    countRef.current = pins.length;
+    if (pins.length > before) setIndex(pins.length - 1);
+    else setIndex((current) => Math.min(current, Math.max(pins.length - 1, 0)));
+    if (pins.length === 0) setExpanded(false);
+  }, [pins.length]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
+
+  const pin = pins[index];
+  if (!pin) return null;
+  const several = pins.length > 1;
+
+  return (
+    <section
+      aria-label={t("pin.bar")}
+      data-chat-pinned-bar
+      className={cn(
+        "pointer-events-auto mx-auto w-full max-w-5xl overflow-hidden",
+        SURFACE,
+        // Open, it is read: the bubbles behind must not tint the text.
+        expanded && "bg-surface supports-[backdrop-filter]:bg-surface",
+      )}
+    >
+      <div className="flex h-11 items-center gap-1 pr-1">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={() => setExpanded((current) => !current)}
+          className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left text-ui outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        >
+          <Pin aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          {several ? (
+            <span className="shrink-0 text-aux text-muted-foreground tabular-nums">
+              {t("pin.position", { index: index + 1, count: pins.length })}
+            </span>
+          ) : null}
+          <span className="min-w-0 flex-1 truncate text-foreground">{quoteLine(pin.text)}</span>
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+              expanded && "rotate-180",
+            )}
+          />
+        </button>
+        {several ? (
+          <IconButton
+            size="sm"
+            label={t("pin.next")}
+            icon={<ChevronRight />}
+            onClick={() => setIndex((current) => (current + 1) % pins.length)}
+            className="text-muted-foreground hover:text-foreground"
+          />
+        ) : null}
+        <IconButton
+          size="sm"
+          label={t("pin.remove")}
+          icon={<X />}
+          onClick={() => pinned.unpin(pin.messageId)}
+          className="text-muted-foreground hover:text-foreground"
+        />
+      </div>
+      {expanded ? (
+        <div id={panelId} className="border-t border-border">
+          <div className="max-h-[50dvh] overflow-y-auto overscroll-contain px-4 py-3">
+            <ChatMarkdown className="min-w-0 text-foreground" compact={false}>
+              {pin.text}
+            </ChatMarkdown>
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-border p-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setExpanded(false)}>
+              {t("pin.collapse")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setExpanded(false);
+                void onJump(pin.messageId);
+              }}
+            >
+              <CornerUpLeft data-icon="inline-start" />
+              {t("pin.jump")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

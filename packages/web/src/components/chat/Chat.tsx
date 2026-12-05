@@ -112,6 +112,11 @@ import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
+import { PinnedMessageBar } from "@/components/chat/pin/PinnedMessageBar";
+import {
+  PinnedMessagesProvider,
+  usePinnedMessagesState,
+} from "@/components/chat/pin/pinned-messages";
 import { LANDING_MS, playLanding } from "@/components/chat/reply/thread-anchor";
 import { buildTimelineQuestions } from "@/components/chat/chat-timeline";
 import { runningTurnIdOf, useStreamingSessions } from "@/hooks/use-streaming-sessions";
@@ -234,6 +239,14 @@ const TIMELINE_JUMP_OFFSET_PX = 24;
 const MAX_JUMP_PAGES = 20;
 /** How many older pages a click on a quote loads before it gives up. */
 const QUOTE_JUMP_PAGES = 10;
+/**
+ * Keeps the first message, and a jump to one, below the pinned bar: the
+ * header's clearance, then 0.5rem, the bar's 2.75rem and 0.5rem more.
+ */
+const PINNED_BAR_CLEAR = {
+  paddingTop: "calc(var(--rome-concierge-header-offset) + 3.75rem)",
+  scrollPaddingTop: "calc(var(--rome-concierge-header-offset) + 3.75rem)",
+} as const;
 
 // Chat Component
 
@@ -1080,6 +1093,23 @@ export function Chat({
   const showInChat = useCallback(
     (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
     [closeChain, showQuotedMessage],
+  );
+  // Messages pinned to the top of the chat. Go to message in the pinned bar
+  // leaves a reply chain in focus, then reads history down to the message.
+  const pinned = usePinnedMessagesState(mainSessionId ?? null);
+  const showPinnedMessage = useCallback(
+    (messageId: string) =>
+      closeChain().then(() => {
+        const scroller = scrollerEl;
+        if (!scroller) return false;
+        return revealWhenLoaded(
+          () => findMessageAnchor(scroller, messageId),
+          () => jumpToMessage(messageId),
+          t("pin.missing"),
+          { through: messageId },
+        );
+      }),
+    [closeChain, scrollerEl, revealWhenLoaded, jumpToMessage, t],
   );
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
@@ -2489,6 +2519,8 @@ export function Chat({
   // and a new topic chat open alike. A draft's first send leaves the page at
   // once, as before, rather than once its message is back.
   const blankPage = !mainSessionId || (conciergeEmpty && blankGreeting != null && !startSession);
+  // The pinned bar shows over a transcript, out of a reply chain in focus.
+  const showPinnedBar = Boolean(pinned && pinned.pins.length > 0 && !chain.focus && !blankPage);
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
     mainSessionId && pinnedModel && !isArchived ? (
@@ -3086,6 +3118,9 @@ export function Chat({
                     <div
                       ref={attachScroller}
                       data-chat-scroller
+                      // The pinned bar floats under the header, so the first
+                      // message and a jump to one stop below it too.
+                      style={showPinnedBar ? PINNED_BAR_CLEAR : undefined}
                       className={cn(
                         "scrollbar-hover-shown relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
                         // Concierge has no timeline rail, so no lane for it. Its
@@ -3351,9 +3386,14 @@ export function Chat({
               {centerDraftComposer && blankPage ? (
                 <div aria-hidden data-draft-center-spacer className="hidden flex-auto md:block" />
               ) : null}
-              {concierge && unread && mainSessionId && !chain.focus ? (
-                // Under the floating header, on the transcript's top-right corner.
-                <div className="pointer-events-none absolute top-[calc(var(--rome-concierge-header-offset)+0.5rem)] right-3 z-10 md:right-6">
+              {/* Under the floating header: the pinned bar across the
+                  transcript, and the unread pill on its top-right corner,
+                  below the bar when both show. */}
+              <div className="pointer-events-none absolute inset-x-3 top-[calc(var(--rome-concierge-header-offset)+0.5rem)] z-10 flex flex-col items-end gap-2 md:inset-x-6">
+                {showPinnedBar && pinned ? (
+                  <PinnedMessageBar pinned={pinned} onJump={showPinnedMessage} />
+                ) : null}
+                {concierge && unread && mainSessionId && !chain.focus ? (
                   <ConciergeUnreadPill
                     scroller={scrollerEl}
                     content={contentEl}
@@ -3362,8 +3402,8 @@ export function Chat({
                     anchored={unread.firstId !== null}
                     onJump={showUnreadDivider}
                   />
-                </div>
-              ) : null}
+                ) : null}
+              </div>
               {concierge ? null : (
                 <ChatTimelineRail
                   scroller={scrollerEl}
@@ -3454,8 +3494,10 @@ export function Chat({
           <LiveMessageStatusesProvider value={liveStatuses}>
             <LiveTaskCardsProvider value={liveCards}>
               <OutputLinksContext.Provider value={outputLinks}>
-                {page}
-                {outputsPane.sheet}
+                <PinnedMessagesProvider value={pinned}>
+                  {page}
+                  {outputsPane.sheet}
+                </PinnedMessagesProvider>
               </OutputLinksContext.Provider>
             </LiveTaskCardsProvider>
           </LiveMessageStatusesProvider>

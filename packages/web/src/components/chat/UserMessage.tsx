@@ -9,8 +9,9 @@ import { formatMessageTimestamp } from "@/lib/message-timestamp";
 import { cn } from "@/lib/utils";
 import { useMessageActions } from "@/components/chat/message-actions";
 import { MessageRow } from "@/components/chat/MessageRow";
+import { PinMessageButton } from "@/components/chat/pin/PinMessageButton";
 import { ReplyButton } from "@/components/chat/reply/ReplyButton";
-import { isSettledUserMessage } from "@/components/chat/reply/reply-source";
+import { isSettledUserMessage, type ReplySource } from "@/components/chat/reply/reply-source";
 import { useQuoteScope } from "@/components/chat/reply/quote-scope";
 import { SenderAvatar, sentByViewer } from "@/components/chat/SenderAvatar";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
@@ -78,6 +79,19 @@ export const UserMessage = memo(
         className={cn(own && sourceBadge ? "max-w-[70cqw]" : "max-w-[70%]", !own && "self-start")}
       />
     );
+    // What Reply quotes and Pin keeps.
+    const replySource: ReplySource | null =
+      text && isSettledUserMessage(msg)
+        ? {
+            messageId: msg.id,
+            sessionId: msg.sessionId,
+            author: msg.sender?.kind === "automated" ? "automated" : "guardian",
+            name:
+              msg.sender?.name ??
+              (msg.sender?.kind === "automated" ? t("senderAutomation") : undefined),
+            text,
+          }
+        : null;
     // Timestamp + copy under the bubble. Hover-revealed on pointer devices,
     // always visible on touch. Precision tracks recency: time of day today,
     // month + day this year, full date for older years.
@@ -99,20 +113,9 @@ export const UserMessage = memo(
         ) : null}
         {/* A message of comments alone has no text to copy or to quote. */}
         {text ? <CopyMessageButton text={text} /> : null}
-        {text && isSettledUserMessage(msg) ? (
-          <ReplyButton
-            source={{
-              messageId: msg.id,
-              sessionId: msg.sessionId,
-              author: msg.sender?.kind === "automated" ? "automated" : "guardian",
-              name:
-                msg.sender?.name ??
-                (msg.sender?.kind === "automated" ? t("senderAutomation") : undefined),
-              text,
-            }}
-          />
-        ) : null}
+        {replySource ? <ReplyButton source={replySource} /> : null}
         {isSettledUserMessage(msg) ? <ShareMessageButton messageId={msg.id} turn={msg} /> : null}
+        {replySource ? <PinMessageButton source={replySource} /> : null}
       </div>
     ) : null;
     const footer = (

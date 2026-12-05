@@ -347,6 +347,16 @@ What the dashboard's message box holds for one chat before Send: the text, the a
 - The browser keeps up to 20 attachments, 50 MB in all, across every draft. A draft edited more recently keeps its files first. A file past either limit stays in the draft until the page reloads.
 - Drafts live in the browser's IndexedDB. A browser without it keeps drafts only until the page reloads.
 
+## Pinned message
+
+A message its owner keeps at the top of a dashboard chat, such as steps they are following, so they can read it while they ask about it below.
+
+- Pin sits with Copy, Reply and Share under a message that Reply can quote: an agent's answer, a Concierge bubble, or a person's own message. It pins what Reply would quote. Pressing it again unpins. A share page offers no Pin.
+- A chat with pins shows a bar under its header: a pin, the first line of one pinned message, and × to unpin it. With several pins it says which one it shows, such as "2/3", and Next goes round them. Pinning shows the new pin. The first message, and a jump to any message, stop below the bar. A [reply chain](#chat-thread) in focus hides it.
+- Pressing the line opens the whole message under the bar, in the chat's Markdown, scrolling when it is long, while the chat stays where it is. From there, Go to message scrolls the chat to the message and marks it, paging in older history as a quote's jump does; Collapse or Escape closes it.
+- A chat keeps up to 10 pins. Pinning one more drops the oldest.
+- Like a [draft](#draft), pins stay in the browser: Rome's server never sees them, and other devices and browsers do not share them. Each pin keeps a copy of the message's text, so it still reads when the message is not loaded. Deleting the chat removes its pins, and logging out removes every chat's.
+
 ## Share link
 
 A read-only copy of chosen turns of a dashboard chat, which anyone with its link can open at `/share/<token>` without signing in.

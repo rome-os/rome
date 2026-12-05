@@ -1,4 +1,5 @@
 import { clearAllChatDrafts } from "./lib/chat-draft-storage";
+import { clearAllPinnedMessages } from "./lib/pinned-message-storage";
 import { hasSession, useAuthStateSnapshot } from "./lib/auth-state";
 import { invalidateNewChatDrafts } from "./lib/new-chat-draft-storage";
 import { Suspense, useEffect } from "react";
@@ -60,6 +61,7 @@ export default function App() {
     if (auth.ready && auth.backendReachable && auth.bootstrap && !hasSession(auth.bootstrap)) {
       invalidateNewChatDrafts();
       clearAllChatDrafts();
+      clearAllPinnedMessages();
     }
   }, [auth]);
   // One root-level bridge turns SDK `navigateRome`/`startChat` events into

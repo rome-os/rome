@@ -1,4 +1,5 @@
 import { clearChatDraft } from "./chat-draft-storage";
+import { clearPinnedMessages } from "./pinned-message-storage";
 import type {
   DeviceFilesResponse,
   DeviceFolderCreate,
@@ -565,6 +566,7 @@ export async function deleteSession(
   // A chat that was already gone is gone too, for every list that still shows it.
   if (res.ok || res.status === 404) {
     clearChatDraft(sessionId);
+    clearPinnedMessages(sessionId);
     window.dispatchEvent(new CustomEvent(CHAT_SESSION_DELETED_EVENT, { detail: sessionId }));
   }
 }
