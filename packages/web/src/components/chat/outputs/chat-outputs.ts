@@ -58,6 +58,9 @@ export function useChatOutputs(chatId: string | null) {
   return useQuery({
     ...chatOutputsQuery(chatId ?? ""),
     enabled: Boolean(chatId),
+    // A list kept from an earlier look may have missed a change no one was
+    // listening for, even when the chat's topic was held all along.
+    refetchOnMount: "always",
     refetchInterval: (query) => indexingRefetchOf(query.state.data),
   });
 }

@@ -181,8 +181,8 @@ function renderPanel(
     onOpenTaskChat?: (id: string) => void;
     onNavigate?: () => void;
   } = {},
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
       <LiveEventsClientContext.Provider value={fakeSocketLiveEventsClient()}>
@@ -550,6 +550,22 @@ describe("OutputsPanel", () => {
     answer();
     expect(await screen.findByRole("button", { name: "Old.md" })).toBeTruthy();
     expect(screen.queryByText("Still finding earlier files.")).toBeNull();
+  });
+
+  it("reads again when opened anew on a list it kept, which a change may have passed by", async () => {
+    pushesChanges = true;
+    indexing = true;
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 10_000 } },
+    });
+    const first = renderPanel({}, client);
+    expect(await screen.findByText("Still finding earlier files.")).toBeTruthy();
+    first.unmount();
+    // Reading back ends while nothing shows the list.
+    indexing = false;
+    outputs = [output("old", { name: "old.md" })];
+    renderPanel({}, client);
+    expect(await screen.findByRole("button", { name: "Old.md" })).toBeTruthy();
   });
 
   it("shows a picture's thumbnail at its row's width, and its icon when the thumbnail fails", async () => {

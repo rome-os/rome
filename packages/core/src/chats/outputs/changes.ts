@@ -32,6 +32,8 @@ export class ChatOutputChanges {
 
   /** Session `sessionId` recorded outputs, or finished reading back earlier ones. */
   notify(sessionId: string): void {
+    // Nobody shows any chat's outputs: nothing to look up.
+    if (this.listeners.size === 0) return;
     let chats: readonly string[];
     try {
       chats = this.deps.listingChatsOf(sessionId);

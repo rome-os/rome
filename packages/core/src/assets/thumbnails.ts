@@ -14,7 +14,7 @@ const log = createLogger("image-thumbnails");
  */
 export const IMAGE_THUMBNAIL_VERSION = 2;
 
-/** The pictures a thumbnail is made of; a GIF gives its first frame. */
+/** The pictures a thumbnail is made of; an animation gives its first frame. */
 export const THUMBNAIL_IMAGE_TYPES: ReadonlySet<string> = new Set([
   "image/jpeg",
   "image/png",
@@ -137,9 +137,8 @@ export class ImageThumbnails {
   ): Promise<Buffer | null> {
     await this.slot();
     try {
-      const resized = await this.resize(await source.read(), width, {
-        firstFrame: source.mimeType === "image/gif",
-      });
+      // A thumbnail is a still: an animation, GIF or WebP, gives its first frame.
+      const resized = await this.resize(await source.read(), width, { firstFrame: true });
       if (!resized) {
         this.fail(key);
         return null;
