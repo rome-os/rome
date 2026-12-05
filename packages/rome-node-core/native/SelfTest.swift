@@ -2462,16 +2462,19 @@ final class SelfTest {
                     try expect(rows != chatScope("other-sharedid").claimedRows(locale),
                                "same-name chats with the same ID suffix have distinct claimed rows")
                     let chat = locale.sourceLabel("Design " + String(repeating: "x", count: 57))
-                    try expect(rows.count == 2 && rows[0] == locale[.claimedChat] + " " + chat + " · #19e1c3d8" &&
-                               rows[1] == locale[.claimedInstance] + " · #69856ec0",
+                    try expect(rows.count == 2 && rows[0] == String(format: locale[.claimedChat], chat + " · #19e1c3d8") &&
+                               rows[1] == String(format: locale[.claimedInstance], "#69856ec0"),
                                "claimed names are localized, bounded and stripped of controls, direction overrides and the reserved source")
                     let menu = DesktopSession(admission: Admission(), store: MemoryKeychainItems().store)
                         .makeStatusMenu(SessionAuthorization(prompt: scoped))
                     let views = descendants(ConsentAccessory(prompt: scoped).view)
-                    for row in rows {
+                    for row in rows + [locale[.claimedNote]] {
                         try expect(views.contains { ($0 as? NSTextField)?.stringValue == row } &&
-                                   menu.items.contains { $0.title == row }, "consent and the menu show the same claimed identity")
+                                   menu.items.contains { $0.title == row }, "consent and the menu show the same claimed identity and note")
                     }
+                    try expect(!descendants(ConsentAccessory(prompt: prompt).view).contains {
+                        ($0 as? NSTextField)?.stringValue == locale[.claimedNote]
+                    }, "legacy consent omits the requester note")
                     let text = views.compactMap { ($0 as? NSTextField)?.stringValue }
                     let icons = views.compactMap { ($0 as? NSImageView)?.image }
                     try expect(text.contains(prompt.fingerprintLines!), "both dialogs render the key fingerprint")
