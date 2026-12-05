@@ -230,7 +230,7 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("A follow-up on an existing task chat");
     // Producing something new is a task's work, not an answer to think through.
     expect(line("- Think a question through in this turn")).toContain(
-      "Producing something new, such as a plan, an itinerary or a comparison that needs current facts, is work for a task",
+      "Producing something that needs current facts or research, whatever its form, is work for a task",
     );
   });
 
