@@ -448,9 +448,12 @@ describe("Concierge layout", () => {
         userRow(guardian("u2", 1_000, "Lost", { inputState: "failed" })),
       ]);
 
-      expect(bubbleOf("Pending").getAttribute("aria-busy")).toBe("true");
-      expect(bubbleOf("Pending").className).toContain("rome-bubble-pending");
-      expect(bubbleOf("Lost").getAttribute("title")).toBe("Not delivered");
+      // The state is the whole message's, its files and its bubble.
+      const messageOf = (content: string) =>
+        bubbleOf(content).closest<HTMLElement>("[data-user-message]");
+      expect(messageOf("Pending")?.getAttribute("aria-busy")).toBe("true");
+      expect(messageOf("Pending")?.className).toContain("rome-bubble-pending");
+      expect(messageOf("Lost")?.getAttribute("title")).toBe("Not delivered");
       expect(bubbleOf("Lost").className).toContain("border-destructive/50");
       expect(screen.getAllByRole("status").map((el) => el.textContent)).toContain(
         "Waiting to be included",

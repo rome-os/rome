@@ -1,29 +1,63 @@
 import { ChatImage } from "@/components/chat/ChatImage";
 import { FileChip } from "@/components/chat/FileChip";
 import type { UploadLink } from "@/lib/asset-links";
+import { cn } from "@/lib/utils";
+
+// One picture keeps its shape, at most 320 by 240, so it asks for the 900
+// thumbnail to stay sharp on a dense screen. Several are 132 px squares, for
+// which the 320 one is enough.
+const SINGLE_PICTURE = "max-h-60 max-w-[min(100%,20rem)] rounded-16 ring-1 ring-border";
+const PICTURE_TILE = "size-33 max-h-none max-w-none rounded-12 object-cover ring-1 ring-border";
 
 /**
- * The files of a message the guardian sent: pictures as zoomable thumbnails,
- * every other file as a chip. The pictures page together in the viewer, apart
- * from any picture in the message's text.
+ * The files of a message the guardian sent, outside its text bubble: a row of
+ * pictures as zoomable thumbnails, then a row of chips for every other file.
+ * They line up on the message's side, `end` for the guardian's own. The
+ * pictures page together in the viewer, apart from any picture in the
+ * message's text.
  */
-export function UploadFiles({ uploads }: { uploads: UploadLink[] }) {
+export function UploadFiles({
+  uploads,
+  align = "end",
+}: {
+  uploads: UploadLink[];
+  align?: "start" | "end";
+}) {
+  const pictures = uploads.filter((upload) => upload.kind === "image");
+  const files = uploads.filter((upload) => upload.kind !== "image");
+  const row = cn(
+    "flex max-w-full flex-wrap gap-2",
+    align === "end" ? "justify-end" : "justify-start",
+  );
   return (
-    <div className="flex flex-wrap items-start gap-2" data-uploaded-pictures="">
-      {uploads.map((upload) =>
-        upload.kind === "image" ? (
-          <ChatImage
-            key={upload.url}
-            src={upload.url}
-            alt={upload.label}
-            wrapperClassName="my-0"
-            className="max-h-40 max-w-48"
-            thumbnailWidth={320}
-          />
-        ) : (
-          <FileChip key={upload.url} href={upload.url} label={upload.label} />
-        ),
+    <div
+      className={cn(
+        "flex max-w-full flex-col gap-2",
+        align === "end" ? "items-end" : "items-start",
       )}
+      data-uploaded-pictures=""
+    >
+      {pictures.length > 0 ? (
+        <div className={row}>
+          {pictures.map((upload) => (
+            <ChatImage
+              key={upload.url}
+              src={upload.url}
+              alt={upload.label}
+              wrapperClassName="my-0"
+              className={pictures.length === 1 ? SINGLE_PICTURE : PICTURE_TILE}
+              thumbnailWidth={pictures.length === 1 ? 900 : 320}
+            />
+          ))}
+        </div>
+      ) : null}
+      {files.length > 0 ? (
+        <div className={row}>
+          {files.map((upload) => (
+            <FileChip key={upload.url} href={upload.url} label={upload.label} />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
