@@ -193,8 +193,7 @@ import Testing
         #expect(merged.notes == "Tell me less.")
         // The next Save sends no name: the field still holds the name first read.
         let next = ChatSettingsChanges.update(loaded: merged.loaded, main: false, name: "Trip", folders: merged.folders, notes: merged.notes, removed: [])
-        #expect(next.name == nil)
-        #expect(next.expectedNotes == "Tell me less.")
+        #expect(next == ChatSettingsUpdate(workingFolders: [], expectedWorkingFolders: [.project("website")]))
         // Nothing changed elsewhere: the refusal is something else, such as an archive.
         #expect(ChatSettingsChanges.afterConflict(loaded: loaded, fresh: loaded, folders: [], notes: "Mine.") == nil)
     }
