@@ -231,9 +231,9 @@ The verified-source row still requires a valid
 controller certificate chain and proof of possession.
 
 The Mac host advertises `computerUseScopeVersion: 1` in `system.info`.
-The host issues a `requestToken` for status, cancellation before the first
-authorization, and one-time grant redemption. From authorization onward, window
-operations and cancellation require the `grantToken`. Neither token crosses the helper
+The host issues a `requestToken` for status and one-time grant redemption.
+Window operations require the `grantToken`. Either token can cancel the session
+or reopen its guide without starting a new request. Neither token crosses the helper
 socket. If the helper reports permission loss after authorization and before
 redemption, the host closes the helper. The caller can still poll for the
 `cancelled` outcome with the request token. After redemption, if permission

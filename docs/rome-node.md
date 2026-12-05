@@ -1203,14 +1203,18 @@ the source. Each session requires local approval, including for enrolled keys.
 | `computer.request_access` | Send `{scope}` to start a request and receive its status, `requestId` and `requestToken`. A signed controller can accompany the scope. Answer its challenge with `{scope, requestId, requestToken, challengeId, signature}`. |
 | `computer.status` | Send `{scope, requestId, requestToken}`. The first poll after authorization returns a `grantToken` and `expiresAt` in Unix milliseconds. Later polls return the status. A grant token also permits polling with the same scope and request ID. Missing or mismatched credentials return `{status: "not_found"}`. |
 | `computer.windows`, `bind`, `observe`, `act`, `unbind` | Add `scope` and `grantToken` to the action arguments. For screenshots these fields go in the binary request's `meta.args`. The request token cannot operate windows. Invalid credentials return a `not_found` error. |
-| `computer.cancel` | Before the host authorizes the request, send `{scope, requestId, requestToken}`. From the first authorization, cancellation requires `{scope, grantToken}`. Invalid credentials return a `not_found` error. |
+| `computer.cancel` | Send `{scope, requestId, requestToken}` at any phase, even if the caller never receives the grant. After redemption, `{scope, grantToken}` also works. Invalid credentials return a `not_found` error. |
 
-Only `scopeId` is needed inside `scope` after creation. One peer can have one
-active request across all scopes. Starting another, including repeating the
-same scope, returns `{status: "busy"}` with no request ID or tokens. The peer
-shares one budget of 64 launches per ten minutes. A grant expires five minutes
-after authorization, including time spent operating windows or recovering a
-system permission.
+Only `scopeId` is needed inside `scope` after creation. To reopen the approved
+permission guide and recheck permissions, send `computer.request_access` with
+`{scope, requestId, requestToken}` or `{scope, grantToken}`. The host returns
+the request ID and status without issuing either token.
+
+One peer can have one active request across all scopes. While a request is
+active, a new request or a guide request with mismatched credentials returns
+`{status: "busy"}` with no request ID or tokens. The peer shares one budget of
+64 launches per ten minutes. A grant expires five minutes after authorization,
+including time spent operating windows or recovering a system permission.
 
 If the Mac loses a system permission after authorization but before grant
 redemption, the host closes the helper and frees the peer's slot. Polling with

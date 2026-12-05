@@ -540,7 +540,7 @@ export class ComputerUseHost {
     },
     "computer.cancel": {
       usage:
-        "No arguments for legacy access. For scoped access send scope with requestId and requestToken before authorization. From the first authorization onward, send scope with grantToken. Stop input and return the stop status.",
+        "No arguments for legacy access. For scoped access send {scope, requestId, requestToken} or {scope, grantToken}. Stop input and return the stop status.",
       urgent: true,
       run: async (session) => success(await this.cancel(session)),
     },
@@ -673,13 +673,20 @@ export class ComputerUseHost {
     const business = scope ? scopedParams : args;
     const access = requesting ? accessRequest(business, peer, this.deps.deviceId) : undefined;
     if (requesting && !access) return refusal(failure("invalid_request"));
-    const starting = access !== undefined && access.challengeId === undefined;
-    if (
+    const refocusing =
       scope &&
-      starting &&
-      ("requestToken" in envelope || "grantToken" in envelope || "requestId" in envelope)
-    )
-      return refusal(failure("invalid_request"));
+      access &&
+      access.challengeId === undefined &&
+      ("requestToken" in envelope || "grantToken" in envelope || "requestId" in envelope);
+    if (refocusing) {
+      const valid =
+        "grantToken" in envelope
+          ? typeof grantToken === "string" &&
+            !("requestId" in envelope || "requestToken" in envelope)
+          : isUuid(requestId) && typeof requestToken === "string";
+      if (!valid || access.controller) return refusal(failure("invalid_request"));
+    }
+    const starting = access !== undefined && access.challengeId === undefined && !refocusing;
 
     // The slot enforces one active request. All operations look up the session in their namespace.
     let occupant = this.peerSlots.get(peer);
@@ -705,11 +712,15 @@ export class ComputerUseHost {
       const grantMatches =
         (requestId === undefined || requestId === session?.requestId) &&
         this.hasGrant(session, grantToken);
-      // The first authorization sets expiresAt, which survives permission loss and stop.
-      const canCancelRequest =
-        operation.urgent && requestMatches && credentials?.expiresAt === undefined;
-      const permitted = access?.challengeId ? requestMatches : grantMatches || canCancelRequest;
-      if (!permitted) return refusal(failure("not_found"));
+      if (refocusing) {
+        if (session?.stop || !(requestMatches || grantMatches))
+          return refusal(success({ status: "busy" }));
+      } else {
+        const permitted = access?.challengeId
+          ? requestMatches
+          : grantMatches || (operation.urgent && requestMatches);
+        if (!permitted) return refusal(failure("not_found"));
+      }
     }
 
     if (
@@ -784,6 +795,10 @@ export class ComputerUseHost {
           return failure("output_too_large");
         return result;
       } catch (cause) {
+        if (refocusing && session && !session.phase) {
+          const record = this.history.get(key)?.get(session.requestId);
+          if (record) return success(record.outcome);
+        }
         const code = errorCode(cause);
         if (
           session &&
