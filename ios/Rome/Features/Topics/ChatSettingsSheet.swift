@@ -258,15 +258,12 @@ struct ChatSettingsSheet: View {
                 // The folders or the notes changed elsewhere, as the Concierge
                 // may change them, or the chat cannot change now (archived):
                 // read them again to tell which.
-                let fresh = try? await workspace.chatSettings(chatId)
-                let foldersChanged = fresh.map { $0.workingFolders.map(\.id) != loaded.workingFolders.map(\.id) } ?? false
-                let notesChanged = fresh.map { ($0.notes ?? "") != (loaded.notes ?? "") } ?? false
-                if let fresh, foldersChanged || notesChanged {
+                if let fresh = try? await workspace.chatSettings(chatId),
+                   let merged = ChatSettingsChanges.afterConflict(loaded: loaded, fresh: fresh, folders: folders, notes: notes) {
                     notice = String(localized: "These settings changed meanwhile. Check them and save again.")
-                    // Only what changed elsewhere is read again; the rest keeps the guardian's edits.
-                    self.loaded = fresh
-                    if foldersChanged { folders = fresh.workingFolders }
-                    if notesChanged { notes = fresh.notes ?? "" }
+                    self.loaded = merged.loaded
+                    folders = merged.folders
+                    notes = merged.notes
                 } else {
                     notice = message.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Couldn't save. Try again")
                 }
@@ -311,15 +308,26 @@ enum ChatSettingsChanges {
         decisions.filter { !removed.contains($0.id) }.sorted { $0.at > $1.at }
     }
 
-    /// When a decision was recorded: "Dec 3" this year, "Dec 3, 2025" before.
+    /// When a decision was recorded: "Dec 3" this year, "Dec 3, 2025" before,
+    /// in the app's language as the transcript's days are.
     static func date(_ at: String, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = parser.date(from: at) ?? ISO8601DateFormatter().date(from: at) else { return "" }
+        guard let date = RomeDate.parse(at) else { return "" }
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-        return sameYear
-            ? date.formatted(.dateTime.month(.abbreviated).day())
-            : date.formatted(.dateTime.month(.abbreviated).day().year())
+        return TranscriptBuilder.day(date, withYear: !sameYear, calendar: calendar)
+    }
+
+    /// After a 409: the settings to show, when the folders or the notes
+    /// changed elsewhere, or nil when they did not (the chat cannot change
+    /// now, such as archived). Only what changed elsewhere is read again; the
+    /// guardian's other edits stay. The name keeps the baseline it was read
+    /// with, so a rename made elsewhere is never undone by the next Save.
+    static func afterConflict(loaded: ChatSettings, fresh: ChatSettings, folders: [WorkingFolder], notes: String) -> (loaded: ChatSettings, folders: [WorkingFolder], notes: String)? {
+        let foldersChanged = fresh.workingFolders.map(\.id) != loaded.workingFolders.map(\.id)
+        let notesChanged = (fresh.notes ?? "") != (loaded.notes ?? "")
+        guard foldersChanged || notesChanged else { return nil }
+        var next = fresh
+        next.name = loaded.name
+        return (next, foldersChanged ? fresh.workingFolders : folders, notesChanged ? fresh.notes ?? "" : notes)
     }
 
     /// Only the fields that changed: a topic chat's name, the folders with

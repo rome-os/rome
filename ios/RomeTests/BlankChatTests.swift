@@ -184,6 +184,21 @@ import Testing
         #expect(ChatSettingsChanges.date("2025-11-28T09:00:00.000Z", now: now, calendar: calendar) == "Nov 28, 2025")
     }
 
+    @Test func aConflictReadsAgainOnlyWhatChangedAndNeverUndoesARename() throws {
+        let loaded = ChatSettings(name: "Trip", workingFolders: [.project("website")], notes: "Discuss first.", decisions: [], canChangeInstructions: true)
+        // Elsewhere: renamed, and the notes changed. Here: a folder removed, the notes edited.
+        let fresh = ChatSettings(name: "Kyoto trip", workingFolders: [.project("website")], notes: "Tell me less.", decisions: [], canChangeInstructions: true)
+        let merged = try #require(ChatSettingsChanges.afterConflict(loaded: loaded, fresh: fresh, folders: [], notes: "Mine."))
+        #expect(merged.folders.isEmpty)
+        #expect(merged.notes == "Tell me less.")
+        // The next Save sends no name: the field still holds the name first read.
+        let next = ChatSettingsChanges.update(loaded: merged.loaded, main: false, name: "Trip", folders: merged.folders, notes: merged.notes, removed: [])
+        #expect(next.name == nil)
+        #expect(next.expectedNotes == "Tell me less.")
+        // Nothing changed elsewhere: the refusal is something else, such as an archive.
+        #expect(ChatSettingsChanges.afterConflict(loaded: loaded, fresh: loaded, folders: [], notes: "Mine.") == nil)
+    }
+
     @Test func notesCountAsTheServerCountsThem() {
         #expect(ChatSettingsChanges.length("  👍🏽 ok \n") == 5)
         #expect(ChatSettingsChanges.count(1850) == "1,850 / 2,000")
