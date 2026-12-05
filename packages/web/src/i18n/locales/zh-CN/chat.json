@@ -201,7 +201,7 @@
   "pin": {
     "action": "置顶",
     "remove": "取消置顶",
-    "bar": "置顶消息",
+    "label": "置顶消息",
     "position": "{{index}}/{{count}}",
     "next": "下一条置顶",
     "collapse": "收起",

@@ -6,7 +6,7 @@ import "@/i18n";
 import { ConciergeMessageMeta } from "@/components/chat/ConciergeMessageMeta";
 import { TurnActions } from "@/components/chat/TurnActions";
 import { ThemeProvider } from "@/hooks/use-theme";
-import { PinnedMessageBar } from "./PinnedMessageBar";
+import { PinnedMessageTab } from "./PinnedMessageTab";
 import {
   clearAllPinnedMessages,
   clearPinnedMessages,
@@ -191,11 +191,11 @@ describe("Pin on a message", () => {
   });
 });
 
-describe("the pinned bar", () => {
+describe("the pinned tab", () => {
   const renderBar = (onJump = rs.fn()) => {
     const view = render(
       <ThemeProvider>
-        <Harness>{(pins) => <PinnedMessageBar pinned={pins} onJump={onJump} />}</Harness>
+        <Harness>{(pins) => <PinnedMessageTab pinned={pins} onJump={onJump} />}</Harness>
       </ThemeProvider>,
     );
     return { ...view, onJump };
@@ -246,7 +246,7 @@ describe("the pinned bar", () => {
         <Harness>
           {(state) => {
             pins = state;
-            return <PinnedMessageBar pinned={state} onJump={rs.fn()} />;
+            return <PinnedMessageTab pinned={state} onJump={rs.fn()} />;
           }}
         </Harness>
       </ThemeProvider>,

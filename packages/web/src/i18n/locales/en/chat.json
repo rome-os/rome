@@ -201,7 +201,7 @@
   "pin": {
     "action": "Pin to top",
     "remove": "Unpin",
-    "bar": "Pinned messages",
+    "label": "Pinned messages",
     "position": "{{index}}/{{count}}",
     "next": "Next pinned message",
     "collapse": "Collapse",
