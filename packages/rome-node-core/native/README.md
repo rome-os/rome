@@ -218,8 +218,8 @@ Before sending a scoped `hello`, the host sends `scope_info` with the same
 nonce and host proof used for `hello`. The helper answers with its instance
 UUID, PID, helper proof and `scopedConsent: true` before displaying consent.
 The host verifies the proof and requires the same instance in the subsequent
-`hello` reply. A host can refuse scoped requests to a helper that lacks this
-capability. Legacy hosts can still start with `hello`.
+`hello` reply. A helper that lacks this capability produces
+`upgrade_required` on the host. Legacy hosts can still start with `hello`.
 
 A scoped `hello` carries `params.scope` with a required `scopeId` and optional
 `chatName`, `instanceId` and `instanceName`. It requires `session_only`.
@@ -230,6 +230,21 @@ short ID to distinguish names. For each chat or instance ID, the helper displays
 the first eight hexadecimal digits of its SHA-256 digest over the full UTF-8 ID.
 The verified-source row still requires a valid
 controller certificate chain and proof of possession.
+
+The Mac host advertises `computerUseScopeVersion: 1` in `system.info`.
+The host issues a `requestToken` for status and one-time grant redemption.
+Window operations require the `grantToken`. Either token can cancel the session
+or reopen its guide without starting a new request. Neither token crosses the helper
+socket. If the helper reports permission loss after authorization and before
+redemption, the host closes the helper. The caller can still poll for the
+`cancelled` outcome with the request token. After redemption, if permission
+returns before the original deadline, the caller can bind windows again with
+the same grant.
+
+Repeated scoped requests and requests from a competing scope on the
+same peer return `busy`. Legacy clients still share one peer-level session until
+Core adopts scopes. See the [host protocol](../../../docs/rome-node.md#chat-scoped-computer-use)
+and the [host isolation issue](https://github.com/rome-os/rome/issues/2195).
 
 ### Rome Cloud certificates
 
@@ -707,6 +722,7 @@ background, retains the last definite grant across probe timeouts, and keeps
 the cache across host disconnects. Session starts, stops, and permission errors
 invalidate the result. The host reports `on` when both are granted and
 `needs_permission` when either grant is missing. If the probe is unavailable,
-the host uses session-based status for compatibility with older helpers. An
-explicit cancel or confirmed local menu stop keeps the peer `off` until its
-session ends.
+the host can report `on` from a live, authorized legacy session. An explicit
+cancel or confirmed local menu stop in the legacy session keeps the peer `off`
+until that session ends. Scoped sessions do not change the public capability or
+advertised actions.

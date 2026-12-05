@@ -106,7 +106,8 @@ export function createComputerUseSettings(
     publishIfChanged();
     if (invalidatingLocally || !isOptedIn()) return;
     const path = enabled() ? presentPath() : undefined;
-    if (path && !permissionCache.peek(path)) {
+    // A finite TTL also treats an entry kept stale through a scoped session's permission loss as missing.
+    if (path && !permissionCache.peek(path, permissionCacheTtlMs)) {
       void refreshPermissions();
     }
   });

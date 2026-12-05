@@ -192,7 +192,15 @@ function executor(
     await exec.receive({ id, from, payload: { type: "request", action, args } });
     return replies.get(id)?.payload as
       | {
-          result: { binding: string; status: string; requestId: string; revision: number };
+          result: {
+            binding: string;
+            status: string;
+            requestId: string;
+            revision: number;
+            requestToken: string;
+            grantToken?: string;
+            expiresAt?: number;
+          };
           ok: boolean;
         }
       | undefined;
@@ -243,13 +251,15 @@ async function authorizeHost(host: ComputerUseHost, from: string = peer) {
     .toMatchObject({ result: { status: "authorized" } });
 }
 
-function pendingAccess() {
-  let resolve!: (access: Results["access_status"]) => void;
-  const promise = new Promise<Results["access_status"]>((done) => {
+function pendingReply<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
     resolve = done;
   });
   return { promise, resolve };
 }
+
+const pendingAccess = pendingReply<Results["access_status"]>;
 
 function input(binding: string) {
   return { binding, actionId, action: "type_text", text };
@@ -1421,7 +1431,7 @@ it.each([
     });
 
   // Exercise the action's guard independently of the session check in prepare().
-  const session = host["sessions"].get(peer)!;
+  const session = host["peerSlots"].get(peer)!;
   const act = () => host["operations"]["computer.act"].run(session, input(binding));
   await expect(act()).rejects.toMatchObject({ code: "accessibility_permission_required" });
   if (end === "cancel") {
@@ -2473,3 +2483,768 @@ it.skipIf(process.platform !== "darwin")(
     expect(optIn.readComputerUseOptIn({ path: mock.path })).toMatchObject({ source: "manual" });
   },
 );
+
+const scopeA = { scopeId: "__legacy__", chatName: "Planning", instanceName: "Home" };
+const scopeB = { scopeId: "chat-b", chatName: "Planning", instanceName: "Home" };
+const busy = { type: "response", ok: true, result: { status: "busy" } };
+const notFound = { type: "response", ok: true, result: { status: "not_found" } };
+
+function scopedHelper() {
+  const helper = Object.assign(fakeHelper(), { scopedConsent: true });
+  let allow!: (approved: typeof helper) => void;
+  mock.launch.mockImplementationOnce((options: Parameters<typeof ComputerUseBridge.launch>[0]) => {
+    options.onScopedConsent?.();
+    return new Promise<typeof helper>((resolve) => {
+      allow = resolve;
+    });
+  });
+  return { helper, allow: () => allow(helper) };
+}
+
+it("rejects malformed scopes before reserving or launching a helper", async () => {
+  const f = executor();
+  for (const scope of [
+    null,
+    [],
+    {},
+    { scopeId: "  " },
+    { scopeId: "x".repeat(257) },
+    { scopeId: "a", instanceId: 1 },
+    { scopeId: "a", chatName: "語".repeat(86) },
+    { scopeId: "a", instanceName: null },
+    { scopeId: "a", extra: true },
+  ]) {
+    expect(await f.json("computer.request_access", { scope })).toMatchObject(
+      error("invalid_request"),
+    );
+  }
+  expect(mock.discover).not.toHaveBeenCalled();
+  expect(mock.launch).not.toHaveBeenCalled();
+});
+
+it("isolates pending requests, one-time redemption, window operations and PNG frames by peer and scope", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rome-scoped-audit-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const audit = await AuditStore.open({ path: join(root, "audit.db"), entry: "cli", hint: "" });
+  cleanups.push(() => audit.close());
+  const { helper, allow } = scopedHelper();
+  const f = executor(audit);
+  const opening = f.json("computer.request_access", { scope: scopeA });
+  expect(await f.json("computer.request_access", { scope: scopeA })).toEqual(busy);
+  const { requestId, requestToken, status } = (await opening)!.result;
+  expect(status).toBe("pending_consent");
+  expect(requestToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(mock.launch).toHaveBeenCalledWith(
+    expect.objectContaining({ scope: scopeA, consentMode: "session_only" }),
+  );
+  const poll = { scope: scopeA, requestId, requestToken };
+  expect(await f.json("computer.status", poll)).toMatchObject({
+    result: { status: "pending_consent" },
+  });
+  for (const args of [
+    { scope: scopeA },
+    { scope: scopeA, requestToken },
+    { scope: scopeA, requestId },
+    { ...poll, requestId: randomUUID() },
+    { ...poll, requestToken: "x".repeat(43) },
+    { ...poll, scope: scopeB },
+  ]) {
+    expect(await f.json("computer.status", args)).toEqual(notFound);
+  }
+  expect(await f.json("computer.status", poll, other)).toEqual(notFound);
+  expect(await f.json("computer.status")).toMatchObject({ result: { status: "idle" } });
+  expect(await f.json("computer.status", { requestId })).toMatchObject({
+    result: { status: "not_found" },
+  });
+  expect(await f.json("computer.cancel")).toMatchObject({ result: confirmed });
+  expect(await f.json("computer.cancel", { ...poll, scope: scopeB })).toMatchObject(
+    error("not_found"),
+  );
+  for (const args of [{ scope: scopeA }, { scope: scopeB }, {}])
+    expect(await f.json("computer.request_access", args)).toEqual(busy);
+  allow();
+  await settle();
+  const replies = await Promise.all([
+    f.json("computer.status", poll),
+    f.json("computer.status", poll),
+  ]);
+  const grants = replies.flatMap((reply) => reply!.result.grantToken ?? []);
+  expect(grants).toHaveLength(1);
+  const [grantToken] = grants;
+  expect(grantToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(grantToken).not.toBe(requestToken);
+  const grant = { scope: scopeA, grantToken };
+  expect(await f.json("computer.status", { ...grant, requestId })).toMatchObject({
+    result: { status: "authorized", expiresAt: expect.any(Number) },
+  });
+  expect((await f.json("computer.status", poll))!.result).not.toHaveProperty("grantToken");
+  expect((await f.json("computer.status", { ...grant, requestId }))!.result).not.toHaveProperty(
+    "grantToken",
+  );
+  for (const args of [{ scope: scopeA }, { scope: scopeB }, {}])
+    expect(await f.json("computer.request_access", args)).toEqual(busy);
+  expect(await f.json("computer.windows", grant)).toMatchObject({ result: { windows: [window] } });
+  const binding = (await f.json("computer.bind", { ...grant, window: 1 }))!.result.binding;
+  const operations = [
+    ["windows", {}],
+    ["bind", { window: 2 }],
+    ["observe", { binding }],
+    ["act", input(binding)],
+    ["unbind", { binding }],
+  ] as const;
+  for (const [name, params] of operations) {
+    for (const invalid of [
+      poll,
+      { ...grant, scope: scopeB },
+      { scope: scopeA },
+      { ...grant, grantToken: requestToken },
+    ]) {
+      expect(await f.json("computer." + name, { ...params, ...invalid })).toMatchObject(
+        error("not_found"),
+      );
+    }
+    expect(await f.json("computer." + name, { ...params, ...grant }, other)).toMatchObject(
+      error("not_found"),
+    );
+    expect((await f.json("computer." + name, params))!.ok).toBe(false);
+  }
+  for (const invalid of [poll, { ...grant, scope: scopeB }, {}]) {
+    const shot = await f.binary("computer.observe", { ...invalid, binding, screenshot: true });
+    expect(shot.response).toMatchObject({ ok: false });
+    expect(shot.body.byteLength).toBe(0);
+  }
+  expect(helper.observe).not.toHaveBeenCalled();
+  expect(await f.binary("computer.observe", { ...grant, binding, screenshot: true })).toMatchObject(
+    { body: png, response: { result: { binding } } },
+  );
+  expect(await f.json("computer.observe", { ...grant, binding })).toMatchObject({
+    result: { tree },
+  });
+  expect(await f.json("computer.act", { ...grant, ...input(binding) })).toMatchObject({
+    result: { dispatched: true },
+  });
+  expect(await f.json("computer.unbind", { ...grant, binding })).toMatchObject({
+    result: { released: true },
+  });
+  for (const creds of [
+    { ...grant, scope: scopeB },
+    { ...grant, grantToken: "bad" },
+  ]) {
+    expect(await f.json("computer.cancel", creds)).toMatchObject(error("not_found"));
+  }
+  expect(helper.cancel).not.toHaveBeenCalled();
+  helper.cancel.mockResolvedValueOnce(confirmed);
+  expect(await f.json("computer.cancel", grant)).toMatchObject({ result: confirmed });
+  expect(await f.json("computer.status", poll)).toMatchObject({ result: { status: "cancelled" } });
+  expect(await f.json("computer.status", { ...poll, scope: scopeB })).toEqual(notFound);
+  const log = JSON.stringify(audit.list({ limit: 100 }));
+  for (const secret of [requestToken, grantToken!, scopeA.chatName])
+    expect(log).not.toContain(secret);
+  expect(log).toContain('"operation":"type_text"');
+});
+
+it("discards late Allow after scoped cancellation and keeps replaced requests private", async () => {
+  const { helper, allow } = scopedHelper();
+  const f = executor();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  const credentials = { scope: scopeA, requestToken, requestId };
+  expect(await f.json("computer.cancel", credentials)).toMatchObject({ result: confirmed });
+  const next = scopedHelper();
+  const later = (await f.json("computer.request_access", { scope: scopeB }))!.result;
+  allow();
+  next.allow();
+  await settle();
+  expect(helper.close).toHaveBeenCalled();
+  expect(await f.json("computer.status", credentials)).toMatchObject({
+    result: { status: "cancelled" },
+  });
+  expect((await f.json("computer.status", credentials))!.result).not.toHaveProperty("grantToken");
+  expect(await f.json("computer.status", { ...credentials, scope: scopeB })).toEqual(notFound);
+  expect(await f.json("computer.cancel", credentials)).toMatchObject(error("not_found"));
+  expect(
+    await f.json("computer.status", {
+      scope: scopeB,
+      requestId: later.requestId,
+      requestToken: later.requestToken,
+    }),
+  ).toMatchObject({ result: { status: "authorized", grantToken: expect.any(String) } });
+});
+
+it("reopens the scoped permission guide with either credential without issuing tokens", async () => {
+  const f = executor();
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  const poll = { scope: scopeA, requestId, requestToken };
+  allow();
+  await settle();
+  const reopened = (await f.json("computer.request_access", poll))!.result;
+  expect(reopened).toMatchObject({ requestId, status: "authorized" });
+  expect(reopened).not.toHaveProperty("requestToken");
+  expect(reopened).not.toHaveProperty("grantToken");
+  expect(helper.openPermissionGuide).toHaveBeenCalledTimes(1);
+
+  const { grantToken } = (await f.json("computer.status", poll))!.result;
+  expect(grantToken).toEqual(expect.any(String));
+  const grant = { scope: scopeA, grantToken };
+  for (const invalid of [
+    { ...poll, scope: scopeB },
+    { ...grant, scope: scopeB },
+    { ...poll, requestId: randomUUID() },
+    { ...poll, requestToken: "x".repeat(43) },
+    { ...grant, grantToken: "x".repeat(43) },
+  ])
+    expect(await f.json("computer.request_access", invalid)).toEqual(busy);
+  expect(await f.json("computer.request_access", poll, other)).toEqual(busy);
+  expect(helper.openPermissionGuide).toHaveBeenCalledTimes(1);
+
+  const missing = {
+    status: "needs_system_permission",
+    missing: ["accessibility"],
+    revision: 2,
+    guideOpened: true,
+  } satisfies Results["access_status"];
+  helper.openPermissionGuide.mockResolvedValueOnce(missing);
+  const downgraded = (await f.json("computer.request_access", grant))!.result;
+  expect(downgraded).toMatchObject({ requestId, status: missing.status, missing: missing.missing });
+  expect(downgraded).not.toHaveProperty("requestToken");
+  expect(downgraded).not.toHaveProperty("grantToken");
+  helper.openPermissionGuide.mockResolvedValueOnce(missing);
+  expect(await f.json("computer.request_access", poll)).toMatchObject({
+    result: { requestId, status: missing.status },
+  });
+  expect(helper.openPermissionGuide).toHaveBeenCalledTimes(3);
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+  helper.cancel.mockResolvedValueOnce(confirmed);
+  expect(await f.json("computer.cancel", poll)).toMatchObject({ result: confirmed });
+  scopedHelper();
+  expect(await f.json("computer.request_access", { scope: scopeA })).toMatchObject({
+    result: { status: "pending_consent" },
+  });
+  expect(await f.json("computer.windows", grant)).toMatchObject(error("not_found"));
+});
+
+it.each([
+  ["cancel", "requestToken"],
+  ["cancel", "grantToken"],
+  ["menu stop", "requestToken"],
+  ["menu stop", "grantToken"],
+  ["lease expiry", "requestToken"],
+] as const)("returns the retained outcome after %s with a %s without opening the guide", async (end, credential) => {
+  rs.useFakeTimers();
+  cleanups.push(() => rs.useRealTimers());
+  const f = executor();
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  const poll = { scope: scopeA, requestId, requestToken };
+  allow();
+  await rs.advanceTimersByTimeAsync(0);
+  const { grantToken } = (await f.json("computer.status", poll))!.result;
+  expect(grantToken).toEqual(expect.any(String));
+  const grant = { scope: scopeA, grantToken };
+
+  if (end === "cancel") {
+    helper.cancel.mockResolvedValueOnce(confirmed);
+    expect(await f.json("computer.cancel", poll)).toMatchObject({ result: confirmed });
+  } else if (end === "menu stop") {
+    helper.close(new ComputerUseError("session_stopped"));
+  } else {
+    await rs.advanceTimersByTimeAsync(300_000);
+    expect(await f.json("computer.status", { ...grant, requestId })).toEqual(notFound);
+    expect(await f.json("computer.request_access", grant)).toEqual(busy);
+  }
+  expect(helper.closed).toBe(true);
+
+  const reopen = credential === "grantToken" ? grant : poll;
+  const status = await f.json("computer.status", { ...reopen, requestId });
+  expect(status).toMatchObject({ result: { status: "cancelled", requestId } });
+  expect(
+    await f.json("computer.request_access", { ...reopen, [credential]: "x".repeat(43) }),
+  ).toEqual(busy);
+  expect(await f.json("computer.request_access", { ...reopen, scope: scopeB })).toEqual(busy);
+  expect(await f.json("computer.request_access", reopen, other)).toEqual(busy);
+  const reply = await f.json("computer.request_access", reopen);
+  expect(reply).toEqual(status);
+  expect(reply!.result).not.toHaveProperty("requestToken");
+  expect(reply!.result).not.toHaveProperty("grantToken");
+  expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
+it("rejects malformed permission guide arguments before launching a helper", async () => {
+  const f = executor();
+  const requestId = randomUUID();
+  const token = "x".repeat(43);
+  for (const args of [
+    { requestId },
+    { requestToken: token },
+    { requestId: 1, requestToken: token },
+    { requestId, requestToken: null },
+    { grantToken: 7 },
+    { grantToken: token, requestId },
+    { grantToken: token, requestId, requestToken: token },
+    { grantToken: token, extra: true },
+    {
+      grantToken: token,
+      controller: { publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=" },
+    },
+  ])
+    expect(await f.json("computer.request_access", { scope: scopeA, ...args })).toMatchObject(
+      error("invalid_request"),
+    );
+  expect(mock.launch).not.toHaveBeenCalled();
+});
+
+it("returns cancelled when reopening the guide discovers permission loss before redemption", async () => {
+  const f = executor();
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  const poll = { scope: scopeA, requestId, requestToken };
+  allow();
+  await settle();
+  helper.openPermissionGuide.mockResolvedValueOnce({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: true,
+  });
+  const reply = await f.json("computer.request_access", poll);
+  expect(reply).toMatchObject({ result: { requestId, status: "cancelled" } });
+  expect(reply!.result).not.toHaveProperty("grantToken");
+  expect(reply!.result).not.toHaveProperty("requestToken");
+  expect(await f.json("computer.status", poll)).toEqual(reply);
+  expect(helper.closed).toBe(true);
+});
+
+it.each([
+  undefined,
+  scopeA,
+])("cancels a launch in the target namespace during audit after a scoped stop (%j)", async (scope) => {
+  const audit = { ...noAudit, start: rs.fn(noAudit.start) };
+  const f = executor(audit);
+  scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  const credentials = { scope: scopeA, requestId, requestToken };
+  expect(await f.json("computer.cancel", credentials)).toMatchObject({ result: confirmed });
+
+  const auditWrite = pendingReply<number>();
+  audit.start.mockReturnValueOnce(auditWrite.promise);
+  mock.launch.mockResolvedValueOnce(fakeHelper());
+  const opening = f.json("computer.request_access", scope && { scope });
+  expect(await f.json("computer.cancel", scope && credentials)).toMatchObject({
+    result: confirmed,
+  });
+  auditWrite.resolve(2);
+  const reply = await opening;
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+  expect(reply).toMatchObject(error("session_stopped"));
+  expect(await f.json("computer.status")).toMatchObject({ result: { status: "idle" } });
+});
+
+it("reserves a scoped restart while its audit write is pending", async () => {
+  rs.useFakeTimers();
+  cleanups.push(() => rs.useRealTimers());
+  const audit = { ...noAudit, start: rs.fn(noAudit.start) };
+  const f = executor(audit);
+  expect(await f.json("computer.cancel")).toMatchObject({ result: confirmed });
+  const auditWrite = pendingReply<number>();
+  audit.start.mockReturnValueOnce(auditWrite.promise);
+  scopedHelper();
+  const opening = f.json("computer.request_access", { scope: scopeA });
+  try {
+    await rs.advanceTimersByTimeAsync(300_000);
+    for (const args of [{ scope: scopeA }, { scope: scopeB }, {}])
+      expect(await f.json("computer.request_access", args)).toEqual(busy);
+    expect(await f.json("computer.cancel", { scope: scopeA })).toMatchObject(error("not_found"));
+    expect(mock.launch).not.toHaveBeenCalled();
+  } finally {
+    auditWrite.resolve(1);
+  }
+  expect(await opening).toMatchObject({ result: { status: "pending_consent" } });
+});
+
+it.each([
+  [scopeA, scopeB],
+  [undefined, scopeB],
+  [scopeA, undefined],
+] as const)("ignores a stopped session's cancel retry during another namespace's audit (%j → %j)", async (from, to) => {
+  const f = executor();
+  const first = scopedHelper();
+  const { requestId, requestToken } = (await f.json(
+    "computer.request_access",
+    from && { scope: from },
+  ))!.result;
+  first.allow();
+  await settle();
+  const grantToken =
+    from &&
+    (await f.json("computer.status", { scope: from, requestId, requestToken }))!.result.grantToken;
+  const stop = from && { scope: from, grantToken };
+  first.helper.cancel.mockResolvedValue(confirmed);
+  expect(await f.json("computer.cancel", stop)).toMatchObject({ result: confirmed });
+
+  const next = scopedHelper();
+  const opening = f.json("computer.request_access", to && { scope: to });
+  const retry = f.json("computer.cancel", from && { scope: from, requestId, requestToken });
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+  expect(await retry).toMatchObject({ result: confirmed });
+  const reply = await opening;
+  expect(reply).toMatchObject({ result: { status: "pending_consent" } });
+  next.allow();
+  await settle();
+  const credentials = to && {
+    scope: to,
+    requestId: reply!.result.requestId,
+    requestToken: reply!.result.requestToken,
+  };
+  expect(await f.json("computer.status", credentials)).toMatchObject({
+    result: { status: "authorized" },
+  });
+});
+
+it.each([
+  "pending_consent",
+  "needs_system_permission",
+] as const)("seals a request token cancel received in %s before the host processes approval", async (phase) => {
+  const f = executor();
+  const { helper, allow } = scopedHelper();
+  const permission = pendingAccess();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  const poll = { scope: scopeA, requestId, requestToken };
+  if (phase === "needs_system_permission") {
+    helper.initialAccess = {
+      status: phase,
+      revision: 1,
+      missing: ["accessibility"],
+      guideOpened: true,
+    };
+    helper.accessStatus.mockReturnValueOnce(permission.promise);
+    allow();
+    await settle();
+  }
+  expect(await f.json("computer.status", poll)).toMatchObject({ result: { status: phase } });
+  if (phase === "pending_consent") allow();
+  else permission.resolve({ status: "authorized", revision: 2 });
+  expect(await f.json("computer.cancel", poll)).toMatchObject({ result: confirmed });
+  await settle();
+  expect(helper.closed).toBe(true);
+  const terminal = (await f.json("computer.status", poll))!.result;
+  expect(terminal.status).toBe("cancelled");
+  expect(terminal).not.toHaveProperty("grantToken");
+});
+
+it("keeps a legacy session private from scoped operations and scoped cancellation", async () => {
+  mock.launch.mockResolvedValue(fakeHelper());
+  const f = executor();
+  const binding = await f.bind();
+  const { requestId } = (await f.json("computer.status"))!.result;
+  const scoped = { scope: scopeA, requestId, grantToken: "x".repeat(43) };
+  expect(await f.json("computer.request_access", { scope: scopeA })).toEqual(busy);
+  expect(await f.json("computer.status", scoped)).toEqual(notFound);
+  for (const name of ["windows", "bind", "observe", "act", "unbind", "cancel"]) {
+    expect(await f.json("computer." + name, { ...input(binding), ...scoped })).toMatchObject(
+      error("not_found"),
+    );
+  }
+  expect(await f.json("computer.windows")).toMatchObject({ ok: true });
+});
+
+it("requires a scoped helper and advertises the host protocol without probing TCC before opt-in", async () => {
+  const f = executor();
+  expect(await f.json("system.info")).toMatchObject({ result: { computerUseScopeVersion: 1 } });
+  expect(mock.discover).not.toHaveBeenCalled();
+  optIn.setComputerUseOptIn(false, { path: mock.path });
+  expect((await f.json("system.info"))!.result).not.toHaveProperty("computerUseScopeVersion");
+  expect(await f.json("computer.request_access", { scope: scopeA })).toMatchObject(
+    error("consent_denied"),
+  );
+  expect(mock.discover).not.toHaveBeenCalled();
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  mock.installed.mockReturnValue(undefined);
+  expect((await f.json("system.info"))!.result).not.toHaveProperty("computerUseScopeVersion");
+  mock.launch.mockResolvedValue(fakeHelper());
+  expect(await f.json("computer.request_access", { scope: scopeA })).toMatchObject(
+    error("upgrade_required"),
+  );
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+  expect(await f.json("computer.status", { scope: scopeA })).toEqual(notFound);
+});
+
+it.each([
+  true,
+  undefined,
+])("keeps system.info independent of live and stopped scoped sessions (permissions %s)", async (permissions) => {
+  const probe = rs.fn(async () => permissions);
+  const f = executor(noAudit, undefined, {
+    permissionCache: createHelperPermissionCache({ probe }),
+  });
+  expect(await f.json("system.info")).toMatchObject({
+    result: { capabilities: [{ state: "not_set_up" }] },
+  });
+  expect(probe).not.toHaveBeenCalled();
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  const baseline = await f.json("system.info");
+  expect(baseline).toMatchObject({
+    result: {
+      capabilities: [{ state: permissions ? "on" : "needs_permission" }],
+      actions: expect.arrayContaining(["computer.windows"]),
+    },
+  });
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  allow();
+  await settle();
+  expect(await f.json("system.info")).toEqual(baseline);
+  const poll = { scope: scopeA, requestId, requestToken };
+  const { grantToken } = (await f.json("computer.status", poll))!.result;
+  helper.cancel.mockResolvedValue(confirmed);
+  expect(await f.json("computer.cancel", { scope: scopeA, grantToken })).toMatchObject({
+    result: confirmed,
+  });
+  expect(await f.json("system.info")).toEqual(baseline);
+  expect(probe).toHaveBeenCalledTimes(3);
+  expect(await f.json("computer.status", { scope: scopeB })).toEqual(notFound);
+  expect(await f.json("computer.status", poll)).toMatchObject({ result: { status: "cancelled" } });
+  scopedHelper();
+  expect(await f.json("computer.request_access", { scope: scopeB })).toMatchObject({
+    result: { status: "pending_consent" },
+  });
+});
+
+it("preserves the stopped legacy system.info until its original expiry across scoped activity", async () => {
+  rs.useFakeTimers();
+  cleanups.push(() => rs.useRealTimers());
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  const f = executor(noAudit, undefined, {
+    permissionCache: createHelperPermissionCache({ probe: async () => true }),
+  });
+  const idle = await f.json("system.info");
+  expect(await f.json("computer.cancel")).toMatchObject({ result: confirmed });
+  const stopped = await f.json("system.info");
+  expect(stopped).toMatchObject({ result: { capabilities: [{ state: "off" }] } });
+  expect(stopped).not.toEqual(idle);
+  await rs.advanceTimersByTimeAsync(60_000);
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  expect(await f.json("system.info")).toEqual(stopped);
+  allow();
+  await rs.advanceTimersByTimeAsync(0);
+  const poll = { scope: scopeA, requestId, requestToken };
+  const { grantToken } = (await f.json("computer.status", poll))!.result;
+  expect(await f.json("system.info")).toEqual(stopped);
+  helper.cancel.mockResolvedValue(confirmed);
+  expect(await f.json("computer.cancel", { scope: scopeA, grantToken })).toMatchObject({
+    result: confirmed,
+  });
+  expect(await f.json("system.info")).toEqual(stopped);
+  await rs.advanceTimersByTimeAsync(120_000);
+  scopedHelper();
+  expect(await f.json("computer.request_access", { scope: scopeB })).toMatchObject({
+    result: { status: "pending_consent" },
+  });
+  await rs.advanceTimersByTimeAsync(120_000);
+  expect(await f.json("system.info")).toEqual(idle);
+  expect(await f.json("computer.request_access")).toEqual(busy);
+});
+
+it("preserves the public system.info when scoped lifecycle permission probes time out", async () => {
+  optIn.setComputerUseOptIn(true, { path: mock.path });
+  const probe = rs.fn(async () => true);
+  const f = executor(noAudit, undefined, {
+    permissionCache: createHelperPermissionCache({ probe }),
+  });
+  const baseline = await f.json("system.info");
+  expect(baseline).toMatchObject({ result: { capabilities: [{ state: "on" }] } });
+  probe.mockRejectedValue(new ComputerUseError("request_timeout"));
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  expect(await f.json("system.info")).toEqual(baseline);
+  allow();
+  await settle();
+  const { grantToken } = (await f.json("computer.status", {
+    scope: scopeA,
+    requestId,
+    requestToken,
+  }))!.result;
+  expect(await f.json("system.info")).toEqual(baseline);
+  helper.cancel.mockResolvedValue(confirmed);
+  expect(await f.json("computer.cancel", { scope: scopeA, grantToken })).toMatchObject({
+    result: confirmed,
+  });
+  expect(await f.json("system.info")).toEqual(baseline);
+  await settle();
+  expect(probe.mock.calls.length).toBeGreaterThan(1);
+  expect(await f.json("system.info")).toEqual(baseline);
+});
+
+it("counts launches across scoped and legacy namespaces even when scope IDs rotate", async () => {
+  const f = executor();
+  for (let n = 0; n < 64; n++) {
+    const scope = { scopeId: String(n) };
+    scopedHelper();
+    const { requestId, requestToken } = (await f.json("computer.request_access", { scope }))!
+      .result;
+    expect(await f.json("computer.cancel", { scope, requestId, requestToken })).toMatchObject({
+      result: confirmed,
+    });
+  }
+  for (const args of [{ scope: scopeA }, {}])
+    expect(await f.json("computer.request_access", args)).toMatchObject(error("busy"));
+  expect(mock.launch).toHaveBeenCalledTimes(64);
+});
+
+it.each([
+  "needs_system_permission",
+  "authorized",
+] as const)("ends an unredeemed scoped request when the permission watch reports a later %s revision", async (status) => {
+  const f = executor();
+  const { helper, allow } = scopedHelper();
+  const revoked = pendingAccess();
+  const restored = pendingAccess();
+  helper.accessStatus.mockReturnValueOnce(revoked.promise).mockReturnValueOnce(restored.promise);
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  const poll = { scope: scopeA, requestId, requestToken };
+  allow();
+  await settle();
+  expect(helper.accessStatus).toHaveBeenCalledWith(1, expect.any(Object));
+  revoked.resolve(
+    status === "authorized"
+      ? { status, revision: 3 }
+      : {
+          status,
+          revision: 2,
+          missing: ["accessibility"],
+          guideOpened: false,
+        },
+  );
+  await settle();
+  const terminal = await f.json("computer.status", poll);
+  expect(terminal).toMatchObject({ result: { status: "cancelled", requestId } });
+  expect(terminal!.result).not.toHaveProperty("grantToken");
+  expect(helper.closed).toBe(true);
+  scopedHelper();
+  expect(await f.json("computer.request_access", { scope: scopeB })).toMatchObject({
+    result: { status: "pending_consent" },
+  });
+  restored.resolve({ status: "authorized", revision: 3 });
+  await settle();
+  expect(await f.json("computer.status", poll)).toEqual(terminal);
+  expect(await f.json("computer.status", { scope: scopeA, requestId })).toEqual(notFound);
+});
+
+it("keeps the scoped grant deadline through operations and permission revisions", async () => {
+  let now = 100;
+  const host = new ComputerUseHost({ now: () => now });
+  cleanups.push(() => host.disconnect());
+  const { helper, allow } = scopedHelper();
+  helper.initialAccess = {
+    status: "needs_system_permission",
+    revision: 1,
+    missing: ["accessibility"],
+    guideOpened: true,
+  };
+  const permitted = pendingAccess();
+  const revoked = pendingAccess();
+  const recovered = pendingAccess();
+  helper.accessStatus
+    .mockReturnValueOnce(permitted.promise)
+    .mockReturnValueOnce(revoked.promise)
+    .mockReturnValueOnce(recovered.promise);
+  const created = await runHost(host, "computer.request_access", { scope: scopeA });
+  if (!created.ok) throw new Error("Expected scoped request");
+  const { requestId, requestToken } = created.result as { requestId: string; requestToken: string };
+  const poll = { scope: scopeA, requestId, requestToken };
+  allow();
+  await settle();
+  const waiting = await runHost(host, "computer.status", poll);
+  expect(waiting).toMatchObject({ result: { status: "needs_system_permission" } });
+  if (waiting.ok) expect(waiting.result).not.toHaveProperty("grantToken");
+  now += 150_000;
+  permitted.resolve({ status: "authorized", revision: 2 });
+  await settle();
+  const approved = await runHost(host, "computer.status", poll);
+  if (!approved.ok) throw new Error("Expected scoped grant");
+  const { grantToken, expiresAt } = approved.result as { grantToken: string; expiresAt: number };
+  const grant = { scope: scopeA, grantToken };
+  now += 250_000;
+  expect(await runHost(host, "computer.windows", grant)).toMatchObject({ ok: true });
+  revoked.resolve({
+    status: "needs_system_permission",
+    revision: 3,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await settle();
+  expect(await runHost(host, "computer.request_access", { scope: scopeB })).toEqual(busy);
+  expect(await runHost(host, "computer.request_access", { scope: scopeA })).toEqual(busy);
+  expect(await runHost(host, "computer.windows", grant)).toMatchObject(
+    error("needs_system_permission"),
+  );
+  recovered.resolve({ status: "authorized", revision: 4 });
+  await settle();
+  expect(await runHost(host, "computer.status", poll)).toMatchObject({
+    result: { status: "authorized", expiresAt, expiresInMs: 50_000 },
+  });
+  const originalInstance = helper.instanceId;
+  expect(await runHost(host, "computer.windows", grant)).toMatchObject({ ok: true });
+  helper.instanceId = randomUUID();
+  expect(await runHost(host, "computer.windows", grant)).toMatchObject(error("not_found"));
+  expect(await runHost(host, "computer.status", { ...grant, requestId })).toEqual(notFound);
+  helper.instanceId = originalInstance;
+  now += 50_000;
+  expect(await runHost(host, "computer.windows", grant)).toMatchObject(error("not_found"));
+  expect(await runHost(host, "computer.cancel", grant)).toMatchObject(error("not_found"));
+  expect(await runHost(host, "computer.status", { ...grant, requestId })).toEqual(notFound);
+});
+
+it.each([
+  false,
+  true,
+])("accepts request token cancellation after authorization even if the grant reply is lost (redeemed: %s)", async (redeemed) => {
+  const first = scopedHelper();
+  first.helper.cancel.mockResolvedValue(confirmed);
+  const f = executor();
+  const request = (await f.json("computer.request_access", { scope: scopeA }))!.result;
+  const poll = { scope: scopeA, requestId: request.requestId, requestToken: request.requestToken };
+  first.allow();
+  await settle();
+  if (redeemed)
+    expect(await f.json("computer.status", poll)).toMatchObject({
+      result: { grantToken: expect.any(String) },
+    });
+  expect(await f.json("computer.request_access", { scope: scopeB })).toEqual(busy);
+  for (const invalid of [
+    { ...poll, scope: scopeB },
+    { ...poll, requestId: randomUUID() },
+    { ...poll, requestToken: "x".repeat(43) },
+  ])
+    expect(await f.json("computer.cancel", invalid)).toMatchObject(error("not_found"));
+  expect(first.helper.cancel).not.toHaveBeenCalled();
+  expect(await f.json("computer.cancel", poll)).toMatchObject({ result: confirmed });
+  expect(await f.json("computer.cancel", poll)).toMatchObject({ result: confirmed });
+  expect(first.helper.cancel).toHaveBeenCalledTimes(1);
+  const second = scopedHelper();
+  const next = (await f.json("computer.request_access", { scope: redeemed ? scopeB : scopeA }))!
+    .result;
+  expect(next.status).toBe("pending_consent");
+  second.allow();
+  await settle();
+  expect(next.requestId).not.toBe(poll.requestId);
+  expect(next.requestToken).not.toBe(poll.requestToken);
+  const terminal = await f.json("computer.status", poll);
+  expect(terminal).toMatchObject({ result: { status: "cancelled" } });
+  expect(await f.json("computer.request_access", poll)).toEqual(terminal);
+  expect(second.helper.openPermissionGuide).not.toHaveBeenCalled();
+  expect(await f.json("computer.status", { ...poll, requestId: next.requestId })).toEqual(notFound);
+  expect(await f.json("computer.cancel", poll)).toMatchObject(error("not_found"));
+  expect(second.helper.cancel).not.toHaveBeenCalled();
+});

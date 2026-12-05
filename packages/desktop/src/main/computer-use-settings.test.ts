@@ -365,6 +365,30 @@ it("re-checks permissions when another consumer invalidates the shared cache", a
   expect(settings.status().state).toBe("needs_permission");
 });
 
+it("re-checks permissions when a scoped session keeps the last result while invalidating", async () => {
+  rs.mocked(existsSync).mockReturnValue(true);
+  const recheck = deferred<boolean>();
+  const probe = rs
+    .fn<() => Promise<boolean | undefined>>(async () => undefined)
+    .mockResolvedValueOnce(true)
+    .mockReturnValueOnce(recheck.promise);
+  const permissionCache = hostApi.createHelperPermissionCache({ probe });
+  const settings = createComputerUseSettings(helperPath, () => true, { permissionCache });
+
+  await settings.refreshPermissions();
+  expect(settings.status().state).toBe("on");
+
+  permissionCache.invalidate(helperPath, { retainResult: true });
+  expect(settings.status().state).toBe("on");
+  await Promise.resolve();
+  expect(probe).toHaveBeenCalledTimes(2);
+
+  recheck.resolve(false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(settings.status().state).toBe("needs_permission");
+  expect(probe).toHaveBeenCalledTimes(2);
+});
+
 it("drops cached grants when the helper disappears", async () => {
   const probePermissions = rs.fn(async () => true);
   const settings = createComputerUseSettings(helperPath, () => true, { probePermissions });

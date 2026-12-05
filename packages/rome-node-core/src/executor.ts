@@ -209,7 +209,7 @@ export function createExecutor(
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });
   let generation = 0;
   const info = async (peer: string): Promise<ActionResponse> => {
-    const { capability, actions, usage } = await computer.info(peer);
+    const { capability, actions, usage, computerUseScopeVersion } = await computer.info(peer);
     return {
       type: "response",
       ok: true,
@@ -220,6 +220,7 @@ export function createExecutor(
         // transfer.open belongs to the transfer protocol, advertised by transferVersion.
         actions: [...Object.keys(handlers), ...actions],
         ...(actions.length ? { usage } : {}),
+        ...(computerUseScopeVersion && { computerUseScopeVersion }),
         frameVersion: 1,
         transferVersion: TRANSFER_VERSION,
         capabilities: [capability],

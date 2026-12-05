@@ -47,6 +47,7 @@ const tree = {
 };
 
 const params: RequestParams = {
+  scope_info: { nonce: mac, proof: mac },
   hello: {
     nonce: mac,
     proof: mac,
@@ -68,6 +69,7 @@ const params: RequestParams = {
 };
 
 const results = {
+  scope_info: { instance, helperPid: 123, helperProof: mac, scopedConsent: true },
   hello: { instance, helperPid: 123, helperProof: mac, auth: "session", locale: "ja" },
   authorize: {
     auth: "persistent",
@@ -100,6 +102,7 @@ const results = {
 };
 
 const invalidParams = {
+  scope_info: [undefined, { nonce: mac }, { proof: mac }],
   hello: [
     { nonce: mac.replace("/", "_"), proof: mac },
     { nonce: mac.slice(0, -1), proof: mac },
@@ -138,6 +141,10 @@ const invalidParams = {
 } satisfies Record<Method, unknown[]>;
 
 const invalidResults = {
+  scope_info: [
+    { ...results.scope_info, helperProof: "invalid" },
+    { ...results.scope_info, scopedConsent: "yes" },
+  ],
   hello: [
     { ...results.hello, helperPid: -1 },
     { ...results.hello, access: { status: "authorized" } },
