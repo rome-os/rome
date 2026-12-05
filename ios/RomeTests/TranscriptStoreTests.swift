@@ -346,6 +346,16 @@ final class FakeBackend: RomeBackend {
     }
     var origin: URL? = nil
 
+    /// What `GET /chat/sessions/:id/outputs` answers, in turn; the last stays.
+    var outputReplies: [ChatOutputsResponse] = []
+    /// How many times a chat's outputs were read.
+    var outputReads = 0
+    func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
+        outputReads += 1
+        if outputReplies.count > 1 { return outputReplies.removeFirst() }
+        return outputReplies.first ?? ChatOutputsResponse(outputs: [])
+    }
+
     /// The task list each read answers, by chat; a missing one fails.
     var taskLists: [String: TaskListResponse] = [:]
     var taskListReads = 0

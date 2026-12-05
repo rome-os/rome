@@ -68,6 +68,23 @@ import Testing
         LiveEventsSocket(client: APIClient(origin: URL(string: "http://127.0.0.1:9")!, token: { nil }))
     }
 
+    /// Only a listener that asked for a topic no one held hears it is held:
+    /// it may have read before the server would send it anything.
+    @Test func aTopicsFirstListenersHearTheServerHoldsIt() {
+        let events = socket()
+        var heard: [String] = []
+        _ = events.subscribe(LiveTopic.chat("c")) { event in
+            if case .subscribed = event { heard.append("first") }
+        }
+        events.handle(.subscribed(topic: LiveTopic.chat("c")))
+        _ = events.subscribe(LiveTopic.chat("c")) { event in
+            if case .subscribed = event { heard.append("late") }
+        }
+        events.handle(.subscribed(topic: LiveTopic.chat("c")))
+        #expect(heard == ["first"])
+        events.pause()
+    }
+
     @Test func resumeAsksTheChatOnScreenToRefetchWithoutAnyFrame() {
         let events = socket()
         var refetches = 0

@@ -3,7 +3,8 @@ import SwiftUI
 import UIKit
 
 /// One chat's outputs as the Agent page lists them: what was read last shows
-/// at once, and each opening of the tab reads them again.
+/// at once, each opening of the tab reads them again, and while the tab is
+/// open the list is read again whenever the instance says it changed.
 /// docs/domains/chats.md#outputs
 @MainActor
 @Observable
@@ -17,23 +18,51 @@ final class ChatOutputsStore {
     private(set) var loaded = false
     /// The last read failed.
     private(set) var loadFailed = false
+    /// The instance says when the list changes (`outputs_changed`).
+    private(set) var pushesChanges = false
 
     @ObservationIgnored private let backend: RomeBackend
 
-    /// How often the tab reads again while earlier outputs are still being read back.
+    /// How often the tab reads again while earlier outputs are still being
+    /// read back, on an older instance that does not say when they change.
     static let indexingRefetch: Duration = .seconds(3)
+    /// How long it reads again on that timer at most.
+    static let indexingRefetchLimit: Duration = .seconds(120)
 
     init(chatId: String, backend: RomeBackend) {
         self.chatId = chatId
         self.backend = backend
     }
 
-    /// Reads the list, and again every few seconds while the server is still
-    /// reading back earlier ones. Runs until the tab goes.
-    func open() async {
+    /// Reads the list, then again each time the instance says it changed, once
+    /// the server first holds the chat's topic, and once the live socket is back. An older instance says nothing: the list
+    /// is read every few seconds while it is still reading back earlier
+    /// outputs, for two minutes at most. Runs until the tab goes.
+    func open(refetchEvery: Duration = indexingRefetch, refetchFor: Duration = indexingRefetchLimit) async {
+        // Changes that come while a read runs make one more read after it.
+        let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let chatId = chatId
+        let token = backend.events.subscribe(LiveTopic.chat(chatId)) { event in
+            switch event {
+            case .outputsChanged(let id) where id == chatId: changed.yield()
+            // A change before the server held the topic never came.
+            case .reconnected, .subscribed: changed.yield()
+            default: break
+            }
+        }
+        defer {
+            backend.events.unsubscribe(token)
+            changed.finish()
+        }
         await load()
-        while indexing, !Task.isCancelled {
-            try? await Task.sleep(for: Self.indexingRefetch)
+        var waited = Duration.zero
+        while indexing, !pushesChanges, waited < refetchFor, !Task.isCancelled {
+            try? await Task.sleep(for: refetchEvery)
+            waited += refetchEvery
+            if Task.isCancelled { return }
+            await load()
+        }
+        for await _ in changes {
             if Task.isCancelled { return }
             await load()
         }
@@ -44,8 +73,11 @@ final class ChatOutputsStore {
             let response = try await backend.chatOutputs(chatId: chatId)
             outputs = response.outputs
             indexing = response.indexing
+            pushesChanges = response.pushesChanges
             loaded = true
             loadFailed = false
+        } catch is CancellationError {
+            // A read given up on says nothing about the list.
         } catch {
             // A list read once stays up; the failure shows only without one.
             loadFailed = true
@@ -194,13 +226,18 @@ struct AgentOutputsView: View {
     @State private var opening: LinkedFileRequest?
     @State private var notice: String?
     @State private var filter: OutputsFilter = .all
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TimelineView(.everyMinute) { context in
             content(now: context.date)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: store?.chatId) { await store?.open() }
+        // In the background it neither listens nor reads; back, it reads again.
+        .task(id: OpenKey(chatId: store?.chatId, active: scenePhase != .background)) {
+            guard scenePhase != .background else { return }
+            await store?.open()
+        }
         .onChange(of: store?.chatId) { filter = .all }
         .overlay(alignment: .top) {
             if let notice {
@@ -279,31 +316,93 @@ struct AgentOutputsView: View {
         .padding(.horizontal, 52)
     }
 
+    /// One line of the list: rows are made only as they come near the screen,
+    /// so a picture's thumbnail loads only then.
+    enum Line: Identifiable {
+        case filters, indexing, filterEmpty
+        case heading(LocalizedStringKey, id: String)
+        case row(ChatOutput, place: GroupPlace)
+
+        var id: String {
+            switch self {
+            case .filters: "filters"
+            case .indexing: "indexing"
+            case .filterEmpty: "filter-empty"
+            case .heading(_, let id): "heading-\(id)"
+            case .row(let output, _): output.id
+            }
+        }
+    }
+
+    /// The list's lines in order: the filters, the indexing note, then Today
+    /// and Earlier, each a heading and its rows.
+    static func lines(_ shown: [ChatOutput], filtered: Bool, indexing: Bool, now: Date) -> [Line] {
+        var lines: [Line] = []
+        if filtered { lines.append(.filters) }
+        if indexing { lines.append(.indexing) }
+        // Only a filter can leave nothing: All shows the whole list.
+        if shown.isEmpty { lines.append(.filterEmpty) }
+        let today = shown.filter { isToday($0, now: now) }
+        let earlier = shown.filter { !isToday($0, now: now) }
+        for (title, id, items) in [("Today" as LocalizedStringKey, "today", today), ("Earlier", "earlier", earlier)] where !items.isEmpty {
+            lines.append(.heading(title, id: id))
+            for (index, output) in items.enumerated() {
+                lines.append(.row(output, place: GroupPlace(index: index, count: items.count)))
+            }
+        }
+        return lines
+    }
+
     private func list(_ store: ChatOutputsStore, now: Date) -> some View {
         let filtered = store.outputs.count > OutputsFilter.shownFrom
         let active = filtered ? filter : .all
-        let shown = active.apply(to: store.outputs)
-        let today = shown.filter { Self.isToday($0, now: now) }
-        let earlier = shown.filter { !Self.isToday($0, now: now) }
+        let lines = Self.lines(active.apply(to: store.outputs), filtered: filtered, indexing: store.indexing, now: now)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if filtered { filters(active) }
-                if store.indexing { indexingNote }
-                if shown.isEmpty {
-                    // Only a filter can leave nothing: All shows the whole list.
-                    Text(verbatim: active.emptyText)
-                        .romeFont(15)
-                        .foregroundStyle(Palette.sub)
-                        .padding(.horizontal, 6)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                    self.line(line, active: active, now: now)
+                        // 18 between blocks, 8 under a heading, none between rows.
+                        .padding(.top, index == 0 || !line.startsBlock ? 0 : 18)
                 }
-                if !today.isEmpty { section("Today", today, now: now) }
-                if !earlier.isEmpty { section("Earlier", earlier, now: now) }
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+    }
+
+    @ViewBuilder
+    private func line(_ line: Line, active: OutputsFilter, now: Date) -> some View {
+        switch line {
+        case .filters:
+            filters(active)
+        case .indexing:
+            indexingNote
+        case .filterEmpty:
+            Text(verbatim: active.emptyText)
+                .romeFont(15)
+                .foregroundStyle(Palette.sub)
+                .padding(.horizontal, 6)
+        case .heading(let title, _):
+            Text(title)
+                .romeFont(13, .semibold)
+                .foregroundStyle(Palette.sub)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+        case .row(let output, let place):
+            OutputRow(
+                output: output,
+                backend: backend,
+                now: now,
+                last: place.last,
+                onOpen: { open(output) },
+                onOpenChat: output.from.map { from in { onOpenChat(.init(id: from.chatId, name: from.name)) } }
+            )
+            .groupedRow(place)
+        }
     }
 
     /// All, Files and Media as chips; the picked one is filled.
@@ -334,32 +433,6 @@ struct AgentOutputsView: View {
     static func isToday(_ output: ChatOutput, now: Date, calendar: Calendar = .current) -> Bool {
         guard let date = output.date else { return false }
         return calendar.isDate(date, inSameDayAs: now)
-    }
-
-    private func section(_ title: LocalizedStringKey, _ items: [ChatOutput], now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .romeFont(13, .semibold)
-                .foregroundStyle(Palette.sub)
-                .padding(.horizontal, 6)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, output in
-                    OutputRow(
-                        output: output,
-                        backend: backend,
-                        now: now,
-                        last: index == items.count - 1,
-                        onOpen: { open(output) },
-                        onOpenChat: output.from.map { from in { onOpenChat(.init(id: from.chatId, name: from.name)) } }
-                    )
-                }
-            }
-            .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous))
-            .hairline(radius: Metrics.groupRadius)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func open(_ output: ChatOutput) {
@@ -449,20 +522,120 @@ private struct OutputRow: View {
     }
 }
 
-/// A picture's own thumbnail, the instance's 600-wide one; any other file
-/// gets its kind's icon.
+/// Which run a task's `open` belongs to: the chat, and whether the app is
+/// out of the background.
+private struct OpenKey: Hashable {
+    let chatId: String?
+    let active: Bool
+}
+
+extension AgentOutputsView.Line {
+    /// Whether the line begins a block, which keeps its distance from the one above.
+    var startsBlock: Bool {
+        if case .row = self { return false }
+        return true
+    }
+}
+
+/// Where a row sits in its group: the first rounds the group's top corners,
+/// the last its bottom ones.
+struct GroupPlace: Equatable {
+    let first: Bool
+    let last: Bool
+
+    init(index: Int, count: Int) {
+        first = index == 0
+        last = index == count - 1
+    }
+}
+
+extension View {
+    /// Draws the row as its part of a rounded group card: the card's fill and
+    /// outline, with the corners of the group's ends. Each row draws its own,
+    /// so a lazy list makes the rows on screen only.
+    func groupedRow(_ place: GroupPlace) -> some View {
+        let radius = Metrics.groupRadius
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: place.first ? radius : 0,
+            bottomLeadingRadius: place.last ? radius : 0,
+            bottomTrailingRadius: place.last ? radius : 0,
+            topTrailingRadius: place.first ? radius : 0,
+            style: .continuous
+        )
+        return background(Palette.elevated, in: shape)
+            .clipShape(shape)
+            .overlay {
+                // The outline runs past an inner edge and is cut there, so
+                // only the group's outer edges show.
+                shape.strokeBorder(Palette.hair, lineWidth: 0.5)
+                    .padding(.top, place.first ? 0 : -1)
+                    .padding(.bottom, place.last ? 0 : -1)
+            }
+            .clipped()
+    }
+}
+
+/// How an output's thumbnail is loaded: the cache key, where from, and
+/// whether it may be kept on disk.
+struct OutputThumbnailRequest: Equatable {
+    let key: String
+    let source: ImageSource
+    let onDisk: Bool
+}
+
+extension ChatOutput {
+    /// The width a row's thumbnail is asked for: its 36 pt tile at 3x and a bit.
+    static let rowThumbnailWidth = ImageThumbnailWidths.row
+
+    /// Where the row's picture comes from: the instance's own thumbnail of the
+    /// output, kept on disk under the output and when it was made; on an older
+    /// instance, its 600-wide copy by the output's link, as any picture of
+    /// the chat. Nil for anything else, which shows its kind's icon.
+    func thumbnailRequest(origin: URL?) -> OutputThumbnailRequest? {
+        guard isPicture, !missing else { return nil }
+        if let thumbnailUrl {
+            // `w` goes into whatever query the URL carries.
+            let separator = thumbnailUrl.contains("?") ? "&" : "?"
+            let source = ImageSource(src: "\(thumbnailUrl)\(separator)w=\(Self.rowThumbnailWidth)", origin: origin)
+            guard case .instance = source else { return nil }
+            return OutputThumbnailRequest(key: "out|\(id)|\(at)|\(Self.rowThumbnailWidth)", source: source, onDisk: true)
+        }
+        guard let link else { return nil }
+        let source = ImageSource(src: link, origin: origin)
+        switch source {
+        case .asset, .instance:
+            return OutputThumbnailRequest(key: "out|\(source)|600", source: source, onDisk: source.isStoredAsset)
+        case .external, .rejected:
+            return nil
+        }
+    }
+}
+
+/// A picture's own thumbnail, from memory or disk when it was loaded before;
+/// any other file gets its kind's icon.
 private struct OutputThumbnail: View {
     let output: ChatOutput
     let backend: RomeBackend
 
     static let size: CGFloat = 36
-    @State private var image: UIImage?
+    @Environment(\.displayScale) private var displayScale
+    @State private var image: CGImage?
+    private let request: OutputThumbnailRequest?
+
+    init(output: ChatOutput, backend: RomeBackend) {
+        self.output = output
+        self.backend = backend
+        let request = output.thumbnailRequest(origin: backend.origin)
+        self.request = request
+        // Already in memory, it shows in the first frame.
+        _image = State(initialValue: request.flatMap { StoredImageCache.shared.image(StoredImageCache.shared.key($0.key)) })
+    }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.fillStrong)
             if let image {
-                Image(uiImage: image)
+                Image(decorative: image, scale: 1)
                     .resizable()
                     .scaledToFill()
             } else {
@@ -474,28 +647,26 @@ private struct OutputThumbnail: View {
         .frame(width: Self.size, height: Self.size)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityHidden(true)
-        .task(id: output.id) { await load() }
-    }
-
-    private var source: ImageSource? {
-        guard output.isPicture, !output.missing, let link = output.link else { return nil }
-        let source = ImageSource(src: link, origin: backend.origin)
-        if case .external = source { return nil }
-        if case .rejected = source { return nil }
-        return source
+        .task(id: request?.key) { await load() }
     }
 
     private func load() async {
-        guard let source, image == nil else { return }
+        guard let request, image == nil else { return }
         let backend = backend
-        guard let data = try? await ImageFetch.data(
-            source,
-            assetLoader: { path, width in try await backend.asset(path: path, width: width) },
-            apiLoader: { path, query in try await backend.apiFile(path: path, query: query) },
-            width: 600
-        ) else { return }
-        let maxPixel = Self.size * max(UITraitCollection.current.displayScale, 2)
-        let thumbnail = await Task.detached { ImageCompressor.thumbnail(from: data, maxPixel: maxPixel) }.value
-        if let thumbnail { image = UIImage(cgImage: thumbnail) }
+        let source = request.source
+        // An older instance's copy is 600 wide; the instance's thumbnail names its width.
+        let width: Int? = output.thumbnailUrl == nil ? 600 : nil
+        image = try? await StoredImageCache.shared.load(
+            request.key,
+            maxPixel: Self.size * max(displayScale, 2),
+            onDisk: request.onDisk
+        ) {
+            try await ImageFetch.data(
+                source,
+                assetLoader: { path, width in try await backend.asset(path: path, width: width) },
+                apiLoader: { path, query in try await backend.apiFile(path: path, query: query) },
+                width: width
+            )
+        }
     }
 }

@@ -125,6 +125,123 @@ private let outputsJSON = #"""
         #expect(store.outputs.contains { $0.from != nil })
     }
 
+    @Test func theNewFieldsDecodeAndAnOlderInstanceLacksThem() throws {
+        let json = #"{"outputs":[{"id":"o1","kind":"shown","name":"a.png","link":"/api/assets/a.png","mimeType":"image/png","at":"2026-12-05T09:00:00.000Z","missing":false,"from":null,"contentUrl":"/api/chat/sessions/c1/outputs/o1/content","thumbnailUrl":"/api/chat/sessions/c1/outputs/o1/thumbnail"}],"pushesChanges":true}"#
+        let response = try JSONDecoder().decode(ChatOutputsResponse.self, from: Data(json.utf8))
+        #expect(response.pushesChanges)
+        #expect(response.outputs[0].thumbnailUrl == "/api/chat/sessions/c1/outputs/o1/thumbnail")
+        let older = try decoded()
+        #expect(!older.pushesChanges)
+        #expect(older.outputs.allSatisfy { $0.thumbnailUrl == nil })
+    }
+
+    @Test func outputsChangedIsALiveEvent() {
+        guard case .outputsChanged(let chat) = LiveEventsSocket.decode(name: "outputs_changed", data: .object(["chatId": .string("c1")])) else {
+            Issue.record("not decoded")
+            return
+        }
+        #expect(chat == "c1")
+    }
+
+    /// The thumbnail widths are the instance's, as the server lists them.
+    @Test func theThumbnailWidthsMatchTheServers() throws {
+        let source = URL(filePath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "packages/api-types/src/image-thumbnails.ts")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let match = try #require(text.firstMatch(of: /IMAGE_THUMBNAIL_WIDTHS = \[([0-9, ]+)\]/))
+        let theirs = match.1.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        #expect(ImageThumbnailWidths.all == theirs)
+        #expect(theirs.contains(ImageThumbnailWidths.row))
+    }
+
+    /// A picture loads the instance's small thumbnail, kept on disk under the
+    /// output; an older instance's picture its 600-wide copy; anything else nothing.
+    @Test func aRowAsksForTheSmallThumbnail() throws {
+        var output = try decoded().outputs[1]
+        #expect(output.thumbnailRequest(origin: nil)?.source == ImageSource(src: "/api/assets/abc.jpg"))
+        #expect(output.thumbnailRequest(origin: nil)?.onDisk == true)
+        output.thumbnailUrl = "/api/chat/sessions/c1/outputs/o2/thumbnail"
+        let request = try #require(output.thumbnailRequest(origin: nil))
+        #expect(request.source == .instance(path: "/chat/sessions/c1/outputs/o2/thumbnail", query: "w=160"))
+        #expect(request.onDisk)
+        #expect(request.key.contains(output.id) && request.key.contains(output.at))
+        var project = output
+        project.thumbnailUrl = nil
+        project.link = "/projects/demo/hotel.jpg"
+        #expect(project.thumbnailRequest(origin: nil)?.onDisk == false)
+        var gone = output
+        gone.missing = true
+        #expect(gone.thumbnailRequest(origin: nil) == nil)
+        #expect(try decoded().outputs[0].thumbnailRequest(origin: nil) == nil)
+    }
+
+    /// Rows come one per line, so a lazy list makes only those on screen;
+    /// each knows its place in its group's card.
+    @Test func theListIsOneLinePerRow() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let outputs = try decoded().outputs
+        let now = try #require(outputs[0].date)
+        let lines = AgentOutputsView.lines(outputs, filtered: false, indexing: true, now: now)
+        let ids = lines.map(\.id)
+        #expect(ids == ["indexing", "heading-today", "o1", "heading-earlier", "o2", "o3"])
+        let places = lines.compactMap { line -> GroupPlace? in
+            if case .row(_, let place) = line { return place }
+            return nil
+        }
+        #expect(places == [GroupPlace(index: 0, count: 1), GroupPlace(index: 0, count: 2), GroupPlace(index: 1, count: 2)])
+        #expect(places[0].first && places[0].last)
+        #expect(AgentOutputsView.lines([], filtered: true, indexing: false, now: now).map(\.id) == ["filters", "filter-empty"])
+    }
+
+    /// An instance that says when outputs change is never read on a timer:
+    /// only on its word, and for this chat only.
+    @Test func theStoreReadsAgainWhenTheInstanceSaysSo() async throws {
+        let backend = FakeBackend()
+        backend.outputReplies = [ChatOutputsResponse(outputs: [], indexing: true, pushesChanges: true)]
+        let store = ChatOutputsStore(chatId: "c1", backend: backend)
+        let open = Task { await store.open(refetchEvery: .milliseconds(10), refetchFor: .seconds(5)) }
+        try await waitFor { backend.outputReads == 1 }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(backend.outputReads == 1)
+        backend.bus.emit(LiveTopic.chat("c1"), .outputsChanged(chatId: "c1"))
+        try await waitFor { backend.outputReads == 2 }
+        backend.bus.emit(LiveTopic.chat("c2"), .outputsChanged(chatId: "c2"))
+        backend.bus.emit(LiveTopic.chat("c1"), .reconnected)
+        try await waitFor { backend.outputReads == 3 }
+        // The server first holding the topic: a change before it never came.
+        backend.bus.emit(LiveTopic.chat("c1"), .subscribed)
+        try await waitFor { backend.outputReads == 4 }
+        open.cancel()
+        await open.value
+        backend.bus.emit(LiveTopic.chat("c1"), .outputsChanged(chatId: "c1"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(backend.outputReads == 4)
+    }
+
+    /// An older instance says nothing: the list is read on a timer while it
+    /// is still finding earlier files, and only for so long.
+    @Test func anOlderInstanceIsReadOnATimerForAWhile() async throws {
+        let backend = FakeBackend()
+        backend.outputReplies = [ChatOutputsResponse(outputs: [], indexing: true)]
+        let store = ChatOutputsStore(chatId: "c1", backend: backend)
+        let open = Task { await store.open(refetchEvery: .milliseconds(20), refetchFor: .milliseconds(100)) }
+        try await waitFor { backend.outputReads >= 6 }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(backend.outputReads == 6)
+        open.cancel()
+        await open.value
+    }
+
+    private func waitFor(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("timed out")
+    }
+
     @Test func aBlankTopicChatHasNoOutputsList() {
         let drafts = DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-outputs-\(UUID().uuidString)/Drafts"), instance: "t")
         let workspace = Workspace(backend: FakeBackend(), instanceName: "T", host: "t", accountLabel: "t", drafts: drafts)
