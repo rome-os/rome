@@ -1918,39 +1918,60 @@ export class WebChatRepository {
     return rows.length > 0;
   }
 
-  /**
-   * Replaces a Concierge chat's instructions; null, or none with no notes and
-   * no decisions, stores none. With `ifCurrent`, only while the stored value
-   * is still that one, as it was read, so a change made in between is never
-   * overwritten. Answers whether it wrote.
-   */
-  async setChatInstructions(
-    id: string,
-    instructions: ChatInstructions | null,
-    ifCurrent?: ChatInstructions | null,
-  ): Promise<boolean> {
-    const empty = (value: ChatInstructions | null | undefined) =>
-      !value || (!value.notes && value.decisions.length === 0);
-    const current =
-      ifCurrent === undefined
-        ? undefined
-        : empty(ifCurrent)
-          ? isNull(romeSessions.chatInstructions)
-          : sql`${romeSessions.chatInstructions} = ${JSON.stringify(ifCurrent)}`;
-    const rows = await this.db
-      .update(romeSessions)
-      .set({ chatInstructions: empty(instructions) ? null : instructions })
-      .where(and(eq(romeSessions.id, id), current))
-      .returning({ id: romeSessions.id });
-    return rows.length > 0;
-  }
-
   /** Keeps the device a task chat's live reads ask; null asks none in particular. */
   async setAskingDevice(id: string, deviceId: string | null): Promise<void> {
     await this.db
       .update(romeSessions)
       .set({ askingDeviceId: deviceId })
       .where(eq(romeSessions.id, id));
+  }
+
+  /**
+   * Writes a chat's working folders and instructions together, in one
+   * conditional update: only while each field given in `ifCurrent` is still
+   * stored as it says, so a save that would overwrite a change made meanwhile
+   * writes neither. Answers whether it wrote.
+   */
+  async setChatSettings(
+    id: string,
+    next: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
+    ifCurrent: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
+  ): Promise<boolean> {
+    const emptyInstructions = (value: ChatInstructions) =>
+      !value.notes && value.decisions.length === 0;
+    const set: {
+      workingFolders?: WorkingFolder[] | null;
+      chatInstructions?: ChatInstructions | null;
+    } = {};
+    if (next.workingFolders !== undefined) {
+      set.workingFolders = next.workingFolders.length > 0 ? [...next.workingFolders] : null;
+    }
+    if (next.instructions !== undefined) {
+      set.chatInstructions = emptyInstructions(next.instructions) ? null : next.instructions;
+    }
+    if (Object.keys(set).length === 0) return true;
+    const folders = ifCurrent.workingFolders;
+    const instructions = ifCurrent.instructions;
+    const rows = await this.db
+      .update(romeSessions)
+      .set(set)
+      .where(
+        and(
+          eq(romeSessions.id, id),
+          folders === undefined
+            ? undefined
+            : folders.length === 0
+              ? isNull(romeSessions.workingFolders)
+              : sql`${romeSessions.workingFolders} = ${JSON.stringify(folders)}`,
+          instructions === undefined
+            ? undefined
+            : emptyInstructions(instructions)
+              ? isNull(romeSessions.chatInstructions)
+              : sql`${romeSessions.chatInstructions} = ${JSON.stringify(instructions)}`,
+        ),
+      )
+      .returning({ id: romeSessions.id });
+    return rows.length > 0;
   }
 
   async updateSessionName(id: string, name: string) {

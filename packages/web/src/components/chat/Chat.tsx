@@ -170,7 +170,7 @@ import {
 } from "./outputs/chat-outputs";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
-import { TopicChatSettingsDialog } from "@/components/concierge/TopicChatSettingsDialog";
+import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
 import { type TurnPollOutcome, useTurnPoll } from "@/components/chat/use-turn-poll";
@@ -593,7 +593,7 @@ export function Chat({
   // The header's Rename asks for the new name in a dialog.
   const [renameOpen, setRenameOpen] = useState(false);
   // A topic chat's Settings edit its name and working folders.
-  const [topicSettingsOpen, setTopicSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Reactions live events changed since the messages loaded. A
   // reconnect reloads the messages, which then say how each stands.
   const [liveReactions, setLiveReactions] = useState<LiveReactions>(new Map());
@@ -2750,7 +2750,8 @@ export function Chat({
   };
   // The header's ⋯ menu, in three parts: what opens in the side pane (Outputs,
   // the chosen project), what is done to the
-  // chat (the main chat is only shared), and the model that answered last.
+  // chat (the main chat only has its settings and is shared), and the model
+  // that answered last.
   // Its Tasks have a button of their own beside it.
   const opens: HeaderMenuItem[] = [
     {
@@ -2773,17 +2774,17 @@ export function Chat({
       : []),
   ];
   const actions: HeaderMenuItem[] = [
-    // A topic chat's name is one of its settings, which change once an
-    // archived one is unarchived.
-    ...(isMainChat || (isTopicChat && isArchived)
+    // A Concierge chat's settings, the main chat's or a topic chat's, hold a
+    // topic chat's name, and change once an archived one is unarchived.
+    ...(isTopicChat && isArchived
       ? []
-      : isTopicChat
+      : isMainChat || isTopicChat
         ? [
             {
               key: "settings",
               icon: <Settings2 />,
               label: t("recentChats.topicSettings", { ns: "common" }),
-              run: () => setTopicSettingsOpen(true),
+              run: () => setSettingsOpen(true),
             },
           ]
         : [
@@ -3413,11 +3414,12 @@ export function Chat({
               }}
             />
           ) : null}
-          {isTopicChat && mainSessionId ? (
-            <TopicChatSettingsDialog
-              open={topicSettingsOpen}
+          {(isMainChat || isTopicChat) && mainSessionId ? (
+            <ChatSettingsDialog
+              open={settingsOpen}
+              main={isMainChat}
               chatId={mainSessionId}
-              onClose={() => setTopicSettingsOpen(false)}
+              onClose={() => setSettingsOpen(false)}
             />
           ) : null}
           {/* A topic chat asks, as the sidebar does, what becomes of its

@@ -78,10 +78,10 @@ export function DraftWorkingFolders({
             className="max-w-full text-muted-foreground transition-colors hover:text-foreground"
             icon={<Folder className="size-3.5 shrink-0" aria-hidden />}
             title={folder.path}
-            removeLabel={t("topicSettings.remove", {
+            removeLabel={t("chatSettings.remove", {
               folder:
                 folder.kind === "device"
-                  ? t("topicSettings.onDevice", { folder: name, device: folder.deviceName })
+                  ? t("chatSettings.onDevice", { folder: name, device: folder.deviceName })
                   : name,
             })}
             removeOnHover

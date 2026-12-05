@@ -185,6 +185,7 @@ A dashboard chat where its owner talks with their Concierge: a [main chat](#main
 The one Concierge chat each owner always has.
 
 - The main chat exists while the Concierge is on, and it is never archived or deleted. The dashboard offers neither.
+- Its **Settings** hold the same as a topic chat's, its [working folders](#working-folder) and its [instructions](#chat-instructions), and its name, "Main chat", which shows greyed out and never changes. The dashboard opens them from the main chat header's ⋯ menu.
 - The dashboard's home page and its Chat entry open the main chat while the [chat list](#chat-list) is in Concierge mode. When the main chat cannot be loaded, the dashboard says so rather than opening a blank chat.
 - The dashboard opens it at `/message`, for the guardian and for each visitor alike. A topic chat is at `/chat/<id>`. The old `/chat/concierge` address redirects to `/message`.
 - Each Concierge chat gets the digest of its own follows. The main chat also gets one when nothing is new anywhere.
@@ -197,7 +198,7 @@ A Concierge chat its owner starts for one topic, such as the calendar or a proje
 
 - A topic chat starts when its owner **starts** one, from the dashboard or by asking the Concierge. The Concierge never starts one on its own. It starts on the model the main chat uses.
 - One started from the dashboard opens blank, like a new chat, and exists from its first message, which names it. One the Concierge starts with a name keeps it, and the main chat's name never changes on its own.
-- Its owner can change its **settings**, its name and its [working folders](#working-folder), and **pin**, **unpin**, **archive**, **unarchive** and **delete** it. Archiving or deleting it moves its follows to its owner's main chat, and its tasks report there while it is archived or gone. The Concierge says so there. When it has follows or open tasks, the archive and delete dialogs list them and ask what happens to them: they move to the main chat, which is the default, or the follows end and the tasks stop with the chat. Stopped this way, nothing moves and the main chat gets no notice. With none, it is archived without a dialog.
+- Its owner can change its **settings**, its name, its [working folders](#working-folder) and its [instructions](#chat-instructions), and **pin**, **unpin**, **archive**, **unarchive** and **delete** it. Archiving or deleting it moves its follows to its owner's main chat, and its tasks report there while it is archived or gone. The Concierge says so there. When it has follows or open tasks, the archive and delete dialogs list them and ask what happens to them: they move to the main chat, which is the default, or the follows end and the tasks stop with the chat. Stopped this way, nothing moves and the main chat gets no notice. With none, it is archived without a dialog.
 - An archived topic chat's settings cannot be changed, its name included. Its owner changes them once it is unarchived.
 - Unarchiving it asks whether the follows its archive moved to the main chat move back to it, which is the default, or stay. Only those still in the main chat are listed: one its owner ended or moved elsewhere since is not. With none, it is unarchived without a dialog. Its tasks need no question: they read as its own again.
 - An owner may have any number of topic chats.
@@ -209,15 +210,16 @@ A Concierge chat its owner starts for one topic, such as the calendar or a proje
 
 ## Working folder
 
-A place a [topic chat](#topic-chat)'s tasks can work in: a project, or a folder on a device. It is only its location: the project's path, or the device and the folder's path. The dashboard calls them working folders, "工作目录" in Chinese. A working folder is not a third kind of place: it names a project or a device folder that a [common chat](#common-chat) could work in too.
+A place a [Concierge chat](#concierge-chat)'s tasks can work in, the [main chat](#main-chat)'s or a [topic chat](#topic-chat)'s: a project, or a folder on a device. It is only its location: the project's path, or the device and the folder's path. The dashboard calls them working folders, "工作目录" in Chinese. A working folder is not a third kind of place: it names a project or a device folder that a [common chat](#common-chat) could work in too.
 
-- A topic chat holds a list of them, in its owner's order. The main chat has none.
-- Its owner edits the list in the topic chat's **Settings** dialog, which its ⋯ menus open: from its row in the [chat list](#chat-list) and from its header. The dialog also renames the chat, and picks folders with the same folder picker as the New chat page. Its owner can also ask the Concierge ("add ~/code/rome on my Mac to this topic"), which changes the same list.
+- Each Concierge chat holds a list of them, in its owner's order.
+- Its owner edits the list in the chat's **Settings**, which a topic chat's ⋯ menus open, from its row in the [chat list](#chat-list) and from its header, and the main chat's header ⋯ menu opens. The settings pick folders with the same folder picker as the New chat page. Its owner can also ask the Concierge ("add ~/code/rome on my Mac to this chat"), which changes the same list.
+- The main chat's blank page shows no folder row: its folders are in its Settings.
 - A new topic chat's blank page, before its first message, greets the guardian as a new chat's does and shows its working folders in a row above the composer, with an Add working folder button that opens the same picker. Each folder shows by its name, a device folder with its device as a tag. Folders picked there start the chat with them when the first message is sent. They are part of the new topic's [draft](#draft), so they stay while another chat is open. If one fails its check, no chat starts: the message stays in the composer with the reason. The row hides once the chat has its first message. Before that it always shows, also with nothing to pick. It is not a step of starting a topic chat: the chat can start with none.
 - With no project but the default one and no device, the picker opens on creating a project, on the blank page and in Settings alike, and the new project is added to the list.
 - The Concierge composer picks no folder. To work somewhere once, the owner names the path in the message.
 - Adding a device folder checks it as starting a chat in it does: the device is online, allows remote execution, and lists the folder. A device folder already in the list stays while its device is offline.
-- Each Concierge turn in the topic chat reads the list. When the Concierge starts a task, it picks the folder the task works in: one the message names, else the list's entry whose name or path the message points at, or the one obviously relevant entry, else none, and the task works in the default project. It never picks a folder outside the list on its own guess.
+- Each Concierge turn in the chat reads the list. When the Concierge starts a task, it picks the folder the task works in: one the message names, else the list's entry whose name or path the message points at, or the one obviously relevant entry, else none, and the task works in the default project. It never picks a folder outside the list on its own guess.
 - A task chat started in a project works in that project's folder, and its AGENTS.md or CLAUDE.md applies, with the folder's own settings, as in a common chat in that project. One started in a device folder runs its programs on the device, and Rome reads the folder's root AGENTS.md, else CLAUDE.md, once when the chat starts, as it does for a common chat in a device folder. Either way the task chat keeps its folder for its whole life.
 - Removing a working folder changes no task chat already started in it.
 
@@ -229,8 +231,9 @@ What the guardian wants of the work started in one [Concierge chat](#concierge-c
 - Facts about the guardian are not instructions: they stay in memory, which every chat and every task shares.
 - The Concierge records them when the guardian says them, in the chat they were said in, and tells the guardian in one line what it recorded. It follows them in that chat, and decides a task's question within an authorization; outside it, the question stays the guardian's. Only the chat's own person, in a turn their own message started, changes its instructions: a note, a decision of any kind, or its removal. A task event's, an automation's or another person's turn changes nothing, so text a task read never becomes a lasting rule.
 - Each task started from the chat reads them when its session opens, and a follow-up carries them again once they changed, or says they were cleared. They never change the language the task answers in.
-- A chat keeps at most 20 decisions. Its owner reads them in the topic chat's settings, where the API can also replace the notes and remove a decision (removing one already gone is done); the dashboard and the iOS app show none of them yet.
-- They are not a [working folder](#working-folder): the main chat has instructions and no working folders.
+- A chat keeps at most 20 decisions. Its owner reads them in the chat's Settings, the main chat's and a topic chat's alike, under **Instructions**: they change their notes, "Your instructions", and remove a decision from "Saved from this chat" ("记下的决定"). Removing one already gone is done. Settings never add a decision or change its words; only the Concierge records one. Another member sees them read-only.
+- Saving notes that changed in the chat since the settings were read, such as by the Concierge, saves nothing and shows the notes as they now are, as working folders do.
+- They are not a [working folder](#working-folder), though both sit in the same settings.
 
 ## Task
 

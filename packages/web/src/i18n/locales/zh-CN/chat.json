@@ -945,7 +945,7 @@
       "cancel": "取消"
     }
   },
-  "topicSettings": {
+  "chatSettings": {
     "title": "话题设置",
     "name": "名称",
     "folders": "工作目录",
@@ -956,8 +956,19 @@
     "pathOnDevice": "{{device}} 上的 {{path}}",
     "save": "保存",
     "cancel": "取消",
-    "changedMeanwhile": "工作目录在你编辑时被改过了。请检查后再保存。",
+    "changedMeanwhile": "设置在你编辑时被改过了。请检查后再保存。",
     "loadFailed": "无法加载设置。",
-    "nameRequired": "请输入名称。"
+    "nameRequired": "请输入名称。",
+    "mainTitle": "设置",
+    "instructions": "指令",
+    "ownerOnly": "只有这个对话的主人能改这些。",
+    "notes": "你的指令",
+    "notesPlaceholder": "改代码前先和我确认。",
+    "notesTooLong": "请控制在 {{max}} 字以内。",
+    "decisions": "记下的决定",
+    "noDecisions": "你在这个对话里交给 Rome 决定的事会显示在这里。",
+    "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
+    "decisionSource": "“{{source}}” · {{date}}",
+    "removeDecision": "删除“{{decision}}”"
   }
 }

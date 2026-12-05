@@ -562,7 +562,7 @@ describe("RecentChats", () => {
       await user.click(screen.getByRole("button", { name: "Save" }));
       expect(
         await screen.findByText(
-          "The working folders changed while this was open. Check them and save again.",
+          "These settings changed while this was open. Check them and save again.",
         ),
       ).toBeTruthy();
       // The dialog stays open on the list as it is now.

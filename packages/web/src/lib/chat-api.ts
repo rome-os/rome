@@ -4,7 +4,7 @@ import type {
   DeviceFolderCreate,
   DeviceFolderCreated,
 } from "@rome/api-types/devices";
-import type { TopicChatSettings, TopicChatSettingsUpdate } from "@rome/api-types/concierge";
+import type { ConciergeChatSettings, ConciergeChatSettingsUpdate } from "@rome/api-types/concierge";
 import type {
   AgentCatalogGroup,
   ApprovalRecord,
@@ -179,30 +179,30 @@ export async function renameSession(sessionId: string, name: string): Promise<Ch
   return jsonOrThrow<ChatSession>(res);
 }
 
-/** A topic chat's settings: its name and working folders. */
-export async function getTopicChatSettings(chatId: string): Promise<TopicChatSettings> {
+/** A Concierge chat's settings, the main chat's or a topic chat's: its name, working folders and instructions. */
+export async function getChatSettings(chatId: string): Promise<ConciergeChatSettings> {
   const res = await fetch(`/api/concierge/chats/${encodeURIComponent(chatId)}/settings`, {
     credentials: "include",
   });
-  return jsonOrThrow<TopicChatSettings>(res);
+  return jsonOrThrow<ConciergeChatSettings>(res);
 }
 
 /**
- * Changes a topic chat's settings. Fields left out stay; `workingFolders`
+ * Changes a Concierge chat's settings. Fields left out stay; `workingFolders`
  * replaces the whole list. Rejects with the server's reason for a value that
  * fails its check, such as a device that is offline.
  */
-export async function updateTopicChatSettings(
+export async function updateChatSettings(
   chatId: string,
-  update: TopicChatSettingsUpdate,
-): Promise<TopicChatSettings> {
+  update: ConciergeChatSettingsUpdate,
+): Promise<ConciergeChatSettings> {
   const res = await fetch(`/api/concierge/chats/${encodeURIComponent(chatId)}/settings`, {
     method: "PATCH",
     credentials: "include",
     headers: JSON_HEADERS,
     body: JSON.stringify(update),
   });
-  return jsonOrThrow<TopicChatSettings>(res);
+  return jsonOrThrow<ConciergeChatSettings>(res);
 }
 
 /** Store the model an open chat runs on from its next turn. "auto" clears it. */
