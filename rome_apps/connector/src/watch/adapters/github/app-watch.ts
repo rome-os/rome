@@ -48,9 +48,11 @@ export async function ensureGithubAppWatch(
   if (result.status !== "ok") {
     return { ok: false, error: `${GITHUB_APP_WATCH_ACTION} did not finish (${result.status}).` };
   }
-  // A routine filter compares exactly, and events carry GitHub's spelling.
+  // A routine filter compares exactly, and events carry GitHub's spelling. Only a
+  // check refuses another spelling: a real call has already started the watch,
+  // under GitHub's spelling, so refusing then would hide a live watch.
   const canonical = (result.data as { repo?: unknown } | undefined)?.repo;
-  if (typeof canonical === "string" && canonical !== repo) {
+  if (dryRun && typeof canonical === "string" && canonical !== repo) {
     return {
       ok: false,
       error: `GitHub spells ${repo} as ${canonical}. Filter repository.full_name on "${canonical}"; events carry that exact value.`,

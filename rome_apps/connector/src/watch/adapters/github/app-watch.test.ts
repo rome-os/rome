@@ -78,6 +78,14 @@ describe("ensureGithubAppWatch", () => {
     expect(outcome && !outcome.ok && outcome.error).toContain('"Acme/Widgets"');
   });
 
+  it("succeeds on a real call in another spelling, since the watch is already started", async () => {
+    runAction.mockResolvedValue({ status: "ok", data: { repo: "Acme/Widgets" } });
+    expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toEqual({
+      ok: true,
+      subscription: "created",
+    });
+  });
+
   it("says the mailbox is missing when the app path applies but there is none", async () => {
     relay = null;
     runAction.mockResolvedValue({ status: "ok", data: { repo: "acme/widgets" } });
