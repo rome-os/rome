@@ -31,7 +31,6 @@ export function RemoteWelcome({ status }: { status: RuntimeStatus }) {
     setBusy("sign-in");
     try {
       await romeApi.cloud.signIn();
-      await romeApi.runtime.ensureReady();
     } catch (err) {
       const message = errorMessage(err);
       if (!/cancelled/i.test(message)) setError(message);

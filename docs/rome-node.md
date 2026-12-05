@@ -608,6 +608,12 @@ Cloud keeps that sign-in and the device as one record. Revoking the device signs
 the app out, and signing out of the app disconnects the device. The app never
 starts a second authorization: a rejected credential signs it out instead.
 
+After the first successful sign-in from the welcome window, **Set up this Mac**
+offers notifications, the microphone, and Accessibility for sending selected text
+to Rome. **Enable now** for Computer Use opens the helper's own permission guide.
+It asks for Accessibility and Screen Recording, and each session still asks for
+approval. **Skip** and **Open Rome** both continue to Rome.
+
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,
 the app adopts the PATH of the user's login shell, because an app opened from

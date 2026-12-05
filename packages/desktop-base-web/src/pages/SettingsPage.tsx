@@ -10,15 +10,13 @@ import { Switch } from "@/components/ui/switch";
 import { RuntimeTargetCard } from "@/pages/RuntimeTargetCard";
 import {
   errorMessage,
+  NOTIFICATIONS_ENABLED_KEY,
   romeApi,
   type RuntimePhase,
   type RuntimeStatus,
   type UpdaterState,
   type UpdateStatus,
 } from "@/lib/rome-api";
-
-/** The app's setting for showing Rome Cloud's notifications. On unless it is "false". */
-const NOTIFICATIONS_KEY = "notifications.enabled";
 
 const BUSY_PHASES: RuntimePhase[] = ["starting_rome", "waiting_for_health"];
 
@@ -84,7 +82,7 @@ export function SettingsPage() {
   useEffect(() => {
     let cancelled = false;
     romeApi.settings
-      .get(NOTIFICATIONS_KEY)
+      .get(NOTIFICATIONS_ENABLED_KEY)
       .then((value) => {
         if (!cancelled) setNotifications(value !== "false");
       })
@@ -98,7 +96,7 @@ export function SettingsPage() {
     setNotificationsError(null);
     setNotifications(enabled);
     try {
-      await romeApi.settings.set(NOTIFICATIONS_KEY, enabled ? "true" : "false");
+      await romeApi.settings.set(NOTIFICATIONS_ENABLED_KEY, enabled ? "true" : "false");
     } catch (err) {
       setNotifications(!enabled);
       setNotificationsError(errorMessage(err));
