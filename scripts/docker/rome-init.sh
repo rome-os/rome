@@ -29,6 +29,27 @@ chmod 750 /home/rome /home/rome/.rome
 mkdir -p /home/user/.rome
 safe_chown user:user /home/user/.rome
 
+# ─── Web-login secret ───────────────────────────────────────────────────────
+# Rome signs guardian and visitor sessions with ROME_JWT_SECRET, so the value
+# must be private to this install. When the deployment gives none, keep a
+# random one on the rome-home volume, which outlives container replacement,
+# and hand it to the services through the s6 container environment.
+if [ -z "${ROME_JWT_SECRET:-}" ]; then
+  login_secret_file=/home/rome/.rome/jwt-secret
+  if [ ! -s "$login_secret_file" ]; then
+    echo "Generating the web-login secret ..."
+    (
+      umask 077
+      od -An -tx1 -N32 /dev/urandom | tr -d ' \n' >"$login_secret_file"
+    )
+    safe_chown rome:rome "$login_secret_file"
+  fi
+  (
+    umask 077
+    cat "$login_secret_file" >/run/s6/container_environment/ROME_JWT_SECRET
+  )
+fi
+
 # Prepare shared sshfs mount roots before creating user dirs.
 mkdir -p /var/lib/rome-hostfs/targets/home/user
 safe_chown -R rome:user /var/lib/rome-hostfs
