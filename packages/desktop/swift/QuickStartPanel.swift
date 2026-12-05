@@ -16,7 +16,7 @@ struct Chat {
   let main: Bool
 }
 
-/// Rome's brand orange, the Ember theme's primary (#D86F4C).
+/// Rome's brand orange, the Ember theme's primary (#D86F4C), kept for the send button.
 let romeOrange = NSColor(srgbRed: 0xD8 / 255, green: 0x6F / 255, blue: 0x4C / 255, alpha: 1)
 
 struct Strings {
@@ -68,11 +68,108 @@ final class MessageView: NSTextView {
   }
 }
 
-/// A chat row's selection in Rome's orange rather than the system accent.
+/// A chat row's selection: a neutral fill, as Spotlight and menus draw it.
 final class ChatRowView: NSTableRowView {
   override func drawSelection(in dirtyRect: NSRect) {
-    romeOrange.withAlphaComponent(0.28).setFill()
-    NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 6, yRadius: 6).fill()
+    NSColor.labelColor.withAlphaComponent(0.09).setFill()
+    NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 7, yRadius: 7).fill()
+  }
+}
+
+/// The round send button, the one place the box uses Rome's orange.
+final class SendButton: NSButton {
+  static let diameter: CGFloat = 30
+  private let arrow = NSImageView()
+
+  init() {
+    super.init(frame: .zero)
+    isBordered = false
+    title = ""
+    wantsLayer = true
+    layer?.cornerRadius = SendButton.diameter / 2
+    arrow.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 14, weight: .bold))
+    arrow.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(arrow)
+    NSLayoutConstraint.activate([
+      widthAnchor.constraint(equalToConstant: SendButton.diameter),
+      heightAnchor.constraint(equalToConstant: SendButton.diameter),
+      arrow.centerXAnchor.constraint(equalTo: centerXAnchor),
+      arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
+    ])
+    refresh()
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isEnabled: Bool { didSet { refresh() } }
+
+  private func refresh() {
+    // Resolved in this view's appearance, so it follows light and dark.
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = (isEnabled ? romeOrange : NSColor.quaternaryLabelColor).cgColor
+    }
+    arrow.contentTintColor = isEnabled ? .white : .tertiaryLabelColor
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refresh()
+  }
+}
+
+/// The chip under the text naming the chat the message goes to; neutral, and a
+/// click opens the list.
+final class ChatChip: NSControl {
+  let icon = NSImageView()
+  let name = NSTextField(labelWithString: "")
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 11
+    icon.contentTintColor = .secondaryLabelColor
+    name.font = .systemFont(ofSize: 12.5, weight: .medium)
+    name.textColor = .secondaryLabelColor
+    name.lineBreakMode = .byTruncatingTail
+    let chevron = NSImageView(
+      image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)!
+        .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))!)
+    chevron.contentTintColor = .tertiaryLabelColor
+    let row = NSStackView(views: [icon, name, chevron])
+    row.spacing = 5
+    row.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(row)
+    NSLayoutConstraint.activate([
+      row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+      row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
+      row.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+      row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+      name.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+    ])
+    setAccessibilityRole(.button)
+    viewDidChangeEffectiveAppearance()
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  func show(name text: String, main: Bool) {
+    name.stringValue = text
+    setAccessibilityLabel(text)
+    icon.image = NSImage(
+      systemSymbolName: main ? "bubble.left" : "number", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+    }
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    sendAction(action, to: target)
   }
 }
 
@@ -83,13 +180,15 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
   static let rowHeight: CGFloat = 30
   static let visibleRows = 7
   static let maxTextHeight: CGFloat = 150
+  /// Clear space around the glass inside the window, for its shadow.
+  static let margin: CGFloat = 24
 
   let panel: Panel
   let message = MessageView()
   let logo = NSImageView()
   let messageScroll = NSScrollView()
-  let target = NSButton()
-  let sendButton = NSButton()
+  let target = ChatChip()
+  let sendButton = SendButton()
   let errorLabel = NSTextField(labelWithString: "")
   let picker = NSStackView()
   let filter = NSTextField()
@@ -118,24 +217,37 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     panel.isMovableByWindowBackground = true
     panel.backgroundColor = .clear
     panel.isOpaque = false
-    panel.hasShadow = true
     panel.delegate = self
     build()
   }
 
   // MARK: Layout
 
-  /// Liquid Glass on macOS 26 and later, tinted with Rome's orange; the
-  /// translucent material before it. Returns the view and where content goes.
+  /// Plain Liquid Glass on macOS 26 and later, as Spotlight uses, so the box
+  /// reads as the system's own black or white; the translucent material
+  /// before it. Returns the view and where content goes.
   func makeBackground() -> (root: NSView, content: NSView) {
     #if compiler(>=6.2)
       if #available(macOS 26.0, *) {
         let glass = NSGlassEffectView()
-        glass.cornerRadius = 22
-        glass.tintColor = romeOrange.withAlphaComponent(0.12)
+        glass.cornerRadius = 26
         let content = NSView()
         glass.contentView = content
-        return (glass, content)
+        // Glass draws its own edge and depth. A window shadow around it
+        // follows the window's rectangle, a grey frame around the box, and
+        // a window the glass's size clips its soft shadow square. So the
+        // window has no shadow and a clear margin the glass shadow fits in.
+        panel.hasShadow = false
+        let margin = NSView()
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        margin.addSubview(glass)
+        NSLayoutConstraint.activate([
+          glass.leadingAnchor.constraint(equalTo: margin.leadingAnchor, constant: QuickStart.margin),
+          glass.trailingAnchor.constraint(equalTo: margin.trailingAnchor, constant: -QuickStart.margin),
+          glass.topAnchor.constraint(equalTo: margin.topAnchor, constant: QuickStart.margin),
+          glass.bottomAnchor.constraint(equalTo: margin.bottomAnchor, constant: -QuickStart.margin),
+        ])
+        return (margin, content)
       }
     #endif
     let blur = NSVisualEffectView()
@@ -143,8 +255,9 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     blur.blendingMode = .behindWindow
     blur.state = .active
     blur.wantsLayer = true
-    blur.layer?.cornerRadius = 16
+    blur.layer?.cornerRadius = 18
     blur.layer?.masksToBounds = true
+    panel.hasShadow = true
     return (blur, blur)
   }
 
@@ -153,13 +266,12 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     panel.contentView = root
 
     logo.imageScaling = .scaleProportionallyUpOrDown
-    logo.contentTintColor = romeOrange
+    logo.contentTintColor = .secondaryLabelColor
     logo.translatesAutoresizingMaskIntoConstraints = false
 
     message.delegate = self
-    message.font = .systemFont(ofSize: 20)
+    message.font = .systemFont(ofSize: 24)
     message.textColor = .labelColor
-    message.insertionPointColor = romeOrange
     message.drawsBackground = false
     message.isRichText = false
     message.allowsUndo = true
@@ -173,19 +285,9 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     messageScroll.autohidesScrollers = true
     messageScroll.borderType = .noBorder
 
-    target.bezelStyle = .recessed
-    target.isBordered = false
-    target.imagePosition = .imageTrailing
-    target.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
-    target.contentTintColor = romeOrange
     target.target = self
     target.action = #selector(togglePicker)
 
-    sendButton.isBordered = false
-    sendButton.image = NSImage(
-      systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: strings.send)?
-      .withSymbolConfiguration(.init(pointSize: 22, weight: .regular))
-    sendButton.contentTintColor = romeOrange
     sendButton.target = self
     sendButton.action = #selector(send)
 
@@ -193,14 +295,11 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     errorLabel.font = .systemFont(ofSize: 12)
     errorLabel.isHidden = true
 
-    let controls = NSStackView(views: [target, NSView(), sendButton])
-    controls.orientation = .horizontal
-    controls.distribution = .fill
 
     filter.isBordered = false
     filter.drawsBackground = false
     filter.focusRingType = .none
-    filter.font = .systemFont(ofSize: 14)
+    filter.font = .systemFont(ofSize: 13)
     filter.delegate = self
 
     let column = NSTableColumn(identifier: .init("chat"))
@@ -229,22 +328,24 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     picker.addArrangedSubview(tableScroll)
     picker.isHidden = true
 
-    let input = NSStackView(views: [logo, messageScroll])
+    // The mark, the text and the send button on one line, as Spotlight lays out
+    // its field; the chat's chip under it.
+    let input = NSStackView(views: [logo, messageScroll, sendButton])
     input.orientation = .horizontal
     input.alignment = .top
-    input.spacing = 10
+    input.spacing = 14
 
-    let stack = NSStackView(views: [input, controls, errorLabel, picker])
+    let stack = NSStackView(views: [input, target, errorLabel, picker])
     stack.orientation = .vertical
     stack.alignment = .leading
-    stack.spacing = 8
-    stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
+    stack.spacing = 12
+    stack.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 16, right: 18)
     stack.translatesAutoresizingMaskIntoConstraints = false
     glass.addSubview(stack)
 
-    textHeight = messageScroll.heightAnchor.constraint(equalToConstant: 30)
+    textHeight = messageScroll.heightAnchor.constraint(equalToConstant: 34)
     tableHeight = tableScroll.heightAnchor.constraint(equalToConstant: QuickStart.rowHeight)
-    for view in [input, messageScroll, controls, picker, line, filter, tableScroll] as [NSView] {
+    for view in [input, messageScroll, sendButton, target, picker, line, filter, tableScroll] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
     }
     NSLayoutConstraint.activate([
@@ -252,11 +353,11 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
       stack.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
       stack.topAnchor.constraint(equalTo: glass.topAnchor),
       stack.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
-      root.widthAnchor.constraint(equalToConstant: QuickStart.width),
-      input.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
-      logo.widthAnchor.constraint(equalToConstant: 26),
-      logo.heightAnchor.constraint(equalToConstant: 26),
-      controls.widthAnchor.constraint(equalTo: input.widthAnchor),
+      glass.widthAnchor.constraint(equalToConstant: QuickStart.width),
+      input.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+      // Centred on the first line of text, which is 34 points tall.
+      logo.widthAnchor.constraint(equalToConstant: 24),
+      logo.heightAnchor.constraint(equalToConstant: 34),
       picker.widthAnchor.constraint(equalTo: input.widthAnchor),
       line.widthAnchor.constraint(equalTo: picker.widthAnchor),
       filter.widthAnchor.constraint(equalTo: picker.widthAnchor),
@@ -270,7 +371,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     if let layout = message.layoutManager, let container = message.textContainer {
       layout.ensureLayout(for: container)
       let used = layout.usedRect(for: container).height + message.textContainerInset.height * 2
-      textHeight.constant = min(max(used, 32), QuickStart.maxTextHeight)
+      textHeight.constant = min(max(used, 34), QuickStart.maxTextHeight)
     }
     tableHeight.constant =
       CGFloat(max(1, min(shown.count, QuickStart.visibleRows))) * (QuickStart.rowHeight + 2)
@@ -278,15 +379,15 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     let size = panel.contentView?.fittingSize ?? panel.frame.size
     var frame = panel.frame
     let top = frame.maxY
-    frame.size = NSSize(width: QuickStart.width, height: size.height)
+    frame.size = size
     frame.origin.y = top - size.height
     panel.setFrame(frame, display: true)
+    if panel.hasShadow { panel.invalidateShadow() }
   }
 
   func refreshLabels() {
     let name = chosen?.name ?? strings.mainChat
-    target.title = name
-    target.setAccessibilityLabel(name)
+    target.show(name: name, main: chosen == nil)
     message.placeholder =
       chosen == nil
       ? strings.placeholder : strings.placeholderIn.replacingOccurrences(of: "{name}", with: name)
@@ -294,7 +395,6 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     sendButton.toolTip = strings.send
     sendButton.isEnabled =
       !sending && !message.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    sendButton.contentTintColor = sendButton.isEnabled ? romeOrange : .tertiaryLabelColor
   }
 
   // MARK: Showing
@@ -307,13 +407,12 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     refreshLabels()
     let mouse = NSEvent.mouseLocation
     let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    fit()
     if let area = screen?.visibleFrame {
       let top = area.maxY - area.height / 5
-      panel.setFrame(
-        NSRect(x: area.midX - QuickStart.width / 2, y: top - 100, width: QuickStart.width, height: 100),
-        display: false)
+      let size = panel.frame.size
+      panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: top - size.height))
     }
-    fit()
     panel.makeKeyAndOrderFront(nil)
     panel.makeFirstResponder(message)
     emit(["type": "visible", "visible": true, "key": panel.isKeyWindow])
@@ -412,7 +511,6 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     picker.isHidden = false
     refilter()
     panel.makeFirstResponder(filter)
-    (filter.currentEditor() as? NSTextView)?.insertionPointColor = romeOrange
   }
 
   func closePicker(focus: Bool) {
