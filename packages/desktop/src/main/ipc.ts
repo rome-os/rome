@@ -6,10 +6,16 @@ import type { CloudAccount } from "./cloud/account";
 import type { DeviceStatus } from "./cloud/device-host";
 import { getDb } from "./db/database";
 import { settings } from "./db/schema";
-import { handleFromAppOrInstance, handleTrusted, isInstanceSender } from "./ipc-trust";
+import {
+  handleFromAppOrInstance,
+  handleFromInstance,
+  handleTrusted,
+  isInstanceSender,
+} from "./ipc-trust";
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
+import type { QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import type { RuntimeController } from "./runtime/controller";
@@ -37,6 +43,8 @@ interface IpcHandlerOptions {
   apps?: AppShims;
   /** The key that sends the selection to an app; absent off macOS. */
   shareShortcut?: ShareShortcut;
+  /** The quick start box, once it is set up; null off macOS. */
+  quickStart?: () => QuickStart | null;
 }
 
 interface CloudState {
@@ -185,6 +193,33 @@ export function registerIpcHandlers(
       return null;
     }
   };
+
+  // ── Quick start ──
+  // The open Rome's Settings shows and changes the key, under General. Main
+  // records the new key itself, from the keys Settings' page gets, and tells
+  // the page what came of it on quickStart:changed.
+
+  const quickStart = (): QuickStart => {
+    const box = options.quickStart?.();
+    if (!box) throw new Error("Quick start is not available on this computer.");
+    return box;
+  };
+
+  handleFromInstance(
+    "quickStart:get",
+    dashboardOrigin,
+    () => options.quickStart?.()?.shortcut() ?? null,
+  );
+
+  handleFromInstance("quickStart:record", dashboardOrigin, (event, value) => {
+    const box = quickStart();
+    if (z.boolean().parse(value)) box.record(event.sender);
+    else box.stopRecording();
+    return box.shortcut();
+  });
+
+  handleFromInstance("quickStart:turnOff", dashboardOrigin, () => quickStart().setShortcut(null));
+
   const { apps } = options;
   if (apps) {
     ipcMain.handle("apps:addToDesktop", (event, appId) => {

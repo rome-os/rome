@@ -2,6 +2,8 @@ import { existsSync } from "fs";
 import { join } from "path";
 import { app, BrowserWindow, Menu, Tray, nativeImage } from "electron";
 import type { FloatingPill } from "./floating-pill";
+import type { QuickStart } from "./quick-start";
+import { acceleratorLabel, QUICK_START_DEFAULT } from "./quick-start/state";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import { createLogger } from "./logger";
@@ -110,6 +112,47 @@ export function shareShortcutItems(
   ];
 }
 
+/**
+ * The tray's lines for the quick start box: open it, and turn its key off or
+ * back on. Settings → General changes the key; this is the way to turn it off
+ * from a Rome whose Settings has no such row yet.
+ */
+export function quickStartItems(
+  quickStart: Pick<QuickStart, "shortcut" | "setShortcut" | "toggle"> | null,
+  locale: DesktopLocale = "en",
+): Electron.MenuItemConstructorOptions[] {
+  if (!quickStart) return [];
+  const m = trayMessages[locale];
+  const { accelerator, label, registered } = quickStart.shortcut();
+  const setKey = (next: string | null) => {
+    try {
+      quickStart.setShortcut(next);
+    } catch (error) {
+      log.warn(`Could not change the quick start key (${String(error)})`);
+    }
+  };
+  return [
+    {
+      label: m.quickStart,
+      submenu: [
+        {
+          label: m.quickStartOpen,
+          // Shown, not registered: the key is global already, and works only
+          // when this app holds it.
+          ...(accelerator && registered ? { accelerator, registerAccelerator: false } : {}),
+          click: () => quickStart.toggle(),
+        },
+        accelerator
+          ? { label: m.clear(label ?? ""), click: () => setKey(null) }
+          : {
+              label: m.quickStartTurnOn(acceleratorLabel(QUICK_START_DEFAULT)),
+              click: () => setKey(QUICK_START_DEFAULT),
+            },
+      ],
+    },
+  ];
+}
+
 export interface SetupTrayOptions {
   getMainWindow: () => BrowserWindow | null;
   ensureMainWindow: () => Promise<BrowserWindow> | BrowserWindow;
@@ -121,6 +164,8 @@ export interface SetupTrayOptions {
   floatingPill: FloatingPill | null;
   /** The key that sends the selection to an app. Omitted or null off macOS. */
   shareShortcut?: ShareShortcut | null;
+  /** The quick start box. Omitted or null off macOS. */
+  quickStart?: QuickStart | null;
   /** This computer as a device. Without it the menu has no line for it. */
   device?: { status(): DeviceStatus; onChange(listener: () => void): void };
   locale?: DesktopLocaleSource;
@@ -136,6 +181,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
     runtime,
     floatingPill,
     shareShortcut,
+    quickStart,
     device,
     computerUseSettings,
   } = options;
@@ -188,6 +234,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
           void showWindow();
         },
       },
+      ...quickStartItems(quickStart ?? null, locale),
       { type: "separator" },
       {
         label: quitting ? m.quitting : statusLabel(status, locale),
@@ -285,6 +332,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
   const offLocale = options.locale?.onChange(() => refreshMenu(runtime.getStatus()));
   runtime.on("status", refreshMenu);
   shareShortcut?.onChange(() => refreshMenu(runtime.getStatus()));
+  quickStart?.onChange(() => refreshMenu(runtime.getStatus()));
   // Hiding the pill from its own menu has to untick the box here.
   floatingPill?.onEnabledChange(() => refreshMenu(runtime.getStatus()));
 

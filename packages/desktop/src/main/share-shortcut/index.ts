@@ -29,6 +29,8 @@ export interface ShareShortcut {
   clear(): void;
   /** One consumer (the tray); a second call replaces the first. */
   onChange(callback: () => void): void;
+  /** Lets the key through while Settings records another, and holds it again after. */
+  setPaused(paused: boolean): void;
 }
 
 /**
@@ -266,6 +268,18 @@ export function setupShareShortcut(
 
   return {
     current,
+    setPaused: (paused) => {
+      if (paused) {
+        unregister();
+        return;
+      }
+      if (!current()) return;
+      try {
+        register();
+      } catch (err) {
+        log.warn(String(err));
+      }
+    },
     use: async (origin, appId) => {
       const identity = await fetchAppIdentity((url) => net.fetch(url), origin, appId);
       const record = toRecord(appId, identity);

@@ -40,7 +40,7 @@ import { isQuitting, requestStopAndQuit, setupLifecycle } from "./lifecycle";
 import { setupUpdater, updateManager } from "./updater";
 import { RESTART_BUTTON, updateDialogFor } from "./update-dialog";
 import { setupTray } from "./tray";
-import { showDesktopNotification } from "./notifications";
+import { openPath, showDesktopNotification } from "./notifications";
 import { setupFloatingPill } from "./floating-pill";
 import { supportsFloatingPill } from "./floating-pill-state";
 import { setupApplicationMenu } from "./menu";
@@ -64,6 +64,8 @@ import { dashboardOrigin, installMicrophonePermission } from "./microphone-permi
 import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
+import { type QuickStart, setupQuickStart } from "./quick-start";
+import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
 
 const log = createLogger("main");
 
@@ -277,6 +279,8 @@ async function bootstrap() {
       process.platform === "darwin"
         ? setupShareShortcut(desktopSettings, () => runtimeReady)
         : null;
+    // Declared before the main window functions it opens, which come later.
+    let quickStart: QuickStart | null = null;
     registerIpcHandlers(controller, {
       openSettingsWindow: () => createSettingsWindow(),
       openAuditWindow,
@@ -289,6 +293,7 @@ async function bootstrap() {
       device,
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,
+      quickStart: () => quickStart,
     });
 
     installMicrophonePermission(session.defaultSession, instanceOrigin);
@@ -398,6 +403,39 @@ async function bootstrap() {
       mainWindow = await createMainWindow(runtime);
     };
 
+    // The panel window type is AppKit's, as for the share shortcut.
+    quickStart =
+      process.platform === "darwin"
+        ? setupQuickStart(desktopSettings, {
+            origin: instanceOrigin,
+            isReady: () => runtime.isReady(),
+            showMainWindow,
+            openChat: async (path) => {
+              await showMainWindow();
+              const origin = instanceOrigin();
+              if (!origin || !mainWindow || mainWindow.isDestroyed()) return;
+              await openPath(mainWindow, origin, path);
+            },
+            // The main window's session, so the box speaks to the Rome as the
+            // signed-in person.
+            fetch: (url, init) => session.defaultSession.fetch(url, init),
+            locale: locale.resolve,
+            helperPath: quickStartHelperPath(app.isPackaged),
+            logoPath: quickStartLogoPath(app.isPackaged),
+            pauseOtherKeys: (paused) => shareShortcut?.setPaused(paused),
+          })
+        : null;
+    // The open Rome's Settings shows the key as it changes, there or from the tray.
+    quickStart?.onChange(() => {
+      const origin = instanceOrigin();
+      const shortcut = quickStart?.shortcut();
+      if (!origin || !shortcut) return;
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed() || !window.webContents.getURL().startsWith(`${origin}/`)) continue;
+        window.webContents.send("quickStart:changed", shortcut);
+      }
+    });
+
     // macOS only, and not yet macOS 27: the panel window type is what makes the
     // pill unobtrusive, and it is AppKit's.
     const pillSupported = supportsFloatingPill(process.platform, release());
@@ -427,6 +465,7 @@ async function bootstrap() {
       runtime,
       floatingPill,
       shareShortcut,
+      quickStart,
       computerUseSettings,
       locale,
       device: {

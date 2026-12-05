@@ -56,7 +56,12 @@ export function chatPathFor(chatId: string | undefined): string | null {
   return CHAT_ID.test(chatId) ? `/chat/${chatId}` : null;
 }
 
-async function openPath(window: NotifiableWindow, origin: string, path: string): Promise<void> {
+/** Opens `path` of `origin` in `window`: in place when it already shows that Rome, else by loading it. */
+export async function openPath(
+  window: NotifiableWindow,
+  origin: string,
+  path: string,
+): Promise<void> {
   const url = `${origin}${path}`;
   if (window.webContents.getURL().startsWith(`${origin}/`)) {
     try {

@@ -24,7 +24,7 @@ import { collectButtonViolations, collectRowHeightViolations } from "./layout-in
 //     itself the bug, so it stays out until that is diagnosed rather than
 //     being allowed to flake here.
 const ROUTES = [
-  "/settings/appearance",
+  "/settings/general",
   "/settings/connections",
   "/settings/ai-tools",
   "/settings/favors",
@@ -65,7 +65,7 @@ for (const route of ROUTES) {
   test(`controls on ${route} satisfy layout invariants`, async ({ page }) => {
     await page.goto(route);
     // Wait for real content rather than skeletons. The signal is any control
-    // this sweep measures, not a Button specifically — /settings/appearance
+    // this sweep measures, not a Button specifically — /settings/general
     // renders none, and waiting on one there times out
     // against a page that is in fact fully rendered.
     //

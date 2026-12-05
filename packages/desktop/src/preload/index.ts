@@ -34,6 +34,27 @@ const apps = {
 };
 
 /**
+ * The quick start key, for the open Rome's Settings. Main answers only that
+ * Rome's top frame. `get` is null where the app has no quick start.
+ */
+const quickStartShortcut = {
+  get: (): Promise<QuickStartShortcut | null> => ipcRenderer.invoke("quickStart:get"),
+  /**
+   * Starts or ends recording. While it records, main takes the keys pressed in
+   * this page as the new key, and the page gets none of them.
+   */
+  record: (recording: boolean): Promise<QuickStartShortcut> =>
+    ipcRenderer.invoke("quickStart:record", recording),
+  turnOff: (): Promise<QuickStartShortcut> => ipcRenderer.invoke("quickStart:turnOff"),
+  onChange: (callback: (shortcut: QuickStartShortcut) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, shortcut: QuickStartShortcut) =>
+      callback(shortcut);
+    ipcRenderer.on("quickStart:changed", listener);
+    return () => ipcRenderer.removeListener("quickStart:changed", listener);
+  },
+};
+
+/**
  * This computer's local audit log, for the app's own audit window. Never part of what
  * other pages get below: main also refuses these channels to any page that is not `file:`.
  */
@@ -129,7 +150,8 @@ const api = {
 // only for the Rome this launch opened. Main refuses everything else.
 // `microphone` tells the dashboard this app gives it the microphone for voice
 // input; an older app does not, and the dashboard then hides the control.
-// `apps` is macOS only, where an app can sit on the Desktop as its own app.
+// `apps` is macOS only, where an app can sit on the Desktop as its own app,
+// and so is `quickStartShortcut`, which Settings uses to change the quick start key.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -139,7 +161,7 @@ contextBridge.exposeInMainWorld(
         microphone: true,
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
-        ...(process.platform === "darwin" ? { apps } : {}),
+        ...(process.platform === "darwin" ? { apps, quickStartShortcut } : {}),
       },
 );
 
@@ -157,6 +179,18 @@ if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", applyShellHints, { once: true });
 } else {
   applyShellHints();
+}
+
+interface QuickStartShortcut {
+  accelerator: string | null;
+  label: string | null;
+  registered: boolean;
+  recording: boolean;
+  problem:
+    | null
+    | { reason: "invalid" }
+    | { reason: "reserved"; label: string }
+    | { reason: "taken"; label: string };
 }
 
 interface RuntimeStatus {

@@ -189,6 +189,27 @@ describe("setupShareShortcut", () => {
   });
 });
 
+describe("pausing the key", () => {
+  it("lets ⌥D through while Settings records another key, and holds it again after", () => {
+    const share = setupShareShortcut(settings, () => new Promise<void>(() => {}));
+    expect(electron.shortcuts.has(SHARE_SHORTCUT_ACCELERATOR)).toBe(true);
+    share.setPaused(true);
+    expect(electron.shortcuts.has(SHARE_SHORTCUT_ACCELERATOR)).toBe(false);
+    share.setPaused(false);
+    expect(electron.shortcuts.has(SHARE_SHORTCUT_ACCELERATOR)).toBe(true);
+  });
+
+  it("stays off after a pause when no app is chosen", () => {
+    const share = setupShareShortcut(
+      { read: () => null, write: () => {} },
+      () => new Promise<void>(() => {}),
+    );
+    share.setPaused(true);
+    share.setPaused(false);
+    expect(electron.shortcuts.has(SHARE_SHORTCUT_ACCELERATOR)).toBe(false);
+  });
+});
+
 describe("refreshing the saved app", () => {
   function store() {
     let value: string | null = JSON.stringify(TARGET);
