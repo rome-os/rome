@@ -31,6 +31,7 @@ import { type ChatRef, chatKey, type Place, placeIn } from "../chats/storage/pla
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
 import type { SessionRecords } from "../sessions/session-records.js";
 import {
+  approvalCardNeedle,
   type EnsureRomeSessionInput,
   type InterruptedTurn,
   type MessagePageCursor,
@@ -749,6 +750,24 @@ export class ChatsWebChatRepository extends WebChatRepository {
       });
     }
     return true;
+  }
+
+  /** The newest line of session `sessionId`'s chat that holds approval
+   *  `approvalId`'s card, whichever session of the chat said it. */
+  override async findApprovalCard(
+    sessionId: string,
+    approvalId: string,
+  ): Promise<{ id: string; content: string } | null> {
+    const row = this.db.get<{ id: string; content: string }>(sql`
+      SELECT m.key AS id, m.parts AS content
+      FROM ${CHAT_MESSAGES} m
+      JOIN ${CHATS} c ON c.id = m.chat_id AND c.platform = ${WEBCHAT_PLATFORM}
+      WHERE m.chat_id = (SELECT chat_id FROM ${romeSessions} WHERE id = ${sessionId})
+        AND instr(m.parts, ${approvalCardNeedle(approvalId)}) > 0
+      ORDER BY m.said_at DESC, m.seq DESC
+      LIMIT 1
+    `);
+    return row ?? super.findApprovalCard(sessionId, approvalId);
   }
 
   override async getMessages(sessionId: string) {

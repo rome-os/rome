@@ -289,7 +289,7 @@ export interface ConciergeDeps {
   checks?: TaskChecks;
   /** Each task's repeating schedule. Absent, no task has one. */
   schedules?: TaskSchedules;
-  approvals: Pick<ApprovalsRepository, "onCreated" | "onResolved" | "findById">;
+  approvals: Pick<ApprovalsRepository, "onCreated" | "onResolved" | "onChanged" | "findById">;
   messages: TaskChatMessages;
   sessionRepository: Pick<SessionRepository, "current">;
   /** The agent that answers on a channel: the agent of the account the

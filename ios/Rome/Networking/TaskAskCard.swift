@@ -48,6 +48,14 @@ struct TaskAskCard: Hashable, Sendable {
         let outcome: ApprovalOutcome?
         /// Its task ended while it had no outcome (`closed`; missing reads as false).
         var closed = false
+        /// How the approved action's run went (`outcome.execution`); nil
+        /// before it was queued, and from an instance that does not say.
+        var execution: Execution? = nil
+    }
+
+    /// How an approved action's run went.
+    enum Execution: Hashable, Sendable {
+        case queued, running, succeeded, failed
     }
 
     enum ApprovalOutcome: Hashable, Sendable {
@@ -92,6 +100,14 @@ struct TaskAskCard: Hashable, Sendable {
             case "turned_down": outcome = .turnedDown(json["outcome"]?["reason"]?.string.flatMap(ApprovalOutcome.NoResponse.init) ?? .noResponse)
             default: break
             }
+            var execution: Execution?
+            switch json["outcome"]?["execution"]?["state"]?.string {
+            case "queued": execution = .queued
+            case "running": execution = .running
+            case "succeeded": execution = .succeeded
+            case "failed": execution = .failed
+            default: break
+            }
             self.kind = .approval(Approval(
                 id: id,
                 title: json["title"]?.string ?? "",
@@ -99,7 +115,8 @@ struct TaskAskCard: Hashable, Sendable {
                 preview: json["preview"],
                 since: json["since"]?.number ?? 0,
                 outcome: outcome,
-                closed: json["closed"]?.bool ?? false
+                closed: json["closed"]?.bool ?? false,
+                execution: outcome == .approved ? execution : nil
             ))
         case "unavailable":
             self.kind = .unavailable
@@ -174,10 +191,12 @@ struct TaskAskCard: Hashable, Sendable {
         return part
     }
 
-    /// The words an ended approval folds to.
-    static func outcomeLine(_ outcome: ApprovalOutcome) -> String {
+    /// The words an ended approval folds to, with how its run went once that failed.
+    static func outcomeLine(_ outcome: ApprovalOutcome, execution: Execution? = nil) -> String {
         switch outcome {
-        case .approved: return String(localized: "Approved")
+        case .approved:
+            if execution == .failed { return String(localized: "Approved, but didn't finish") }
+            return String(localized: "Approved")
         case .rejected: return String(localized: "Rejected")
         case .turnedDown(.noResponse): return String(localized: "Turned down: no answer within a day")
         case .turnedDown(.taskStopped): return String(localized: "Turned down: task stopped")

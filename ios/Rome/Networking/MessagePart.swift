@@ -171,7 +171,19 @@ enum MessagePart: Hashable, Sendable {
         let title: String?
         let summary: String?
         let fields: [Field]
+        /// The status the card's message says: always `pending` from an
+        /// instance that writes the card once; a `live` card is rewritten as
+        /// the approval changes.
         let storedStatus: String?
+        /// Written by an instance that rewrites the card's message as the
+        /// approval changes (`live`), so the card goes by its message.
+        var live = false
+        /// Rome's own turn-down (`rome:task-ended`, `rome:task-stopped`),
+        /// once the message says it was decided so. Why a run failed, and who
+        /// else decided, stay on the approval: a visitor reads the message.
+        var resolvedBy: String? = nil
+        /// When it was decided, once the message says it was.
+        var resolvedAt: String? = nil
 
         /// A request for vault secrets: it is approved with the guardian's
         /// PIN, which only the dashboard takes, so the app cannot approve it.
@@ -457,7 +469,10 @@ enum MessagePart: Hashable, Sendable {
             title: title,
             summary: summary,
             fields: fields,
-            storedStatus: value["status"]?.string
+            storedStatus: value["status"]?.string,
+            live: value["live"]?.bool ?? false,
+            resolvedBy: value["resolvedBy"]?.string,
+            resolvedAt: value["resolvedAt"]?.string
         )
     }
 

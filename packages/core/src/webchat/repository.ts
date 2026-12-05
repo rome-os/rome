@@ -1486,6 +1486,7 @@ export class WebChatRepository {
         chatId: threadId,
         id: approvals.id,
         status: approvals.status,
+        executionState: approvals.executionState,
         resolvedBy: approvals.resolvedBy,
         description: approvals.description,
         payload: approvals.payload,
@@ -1498,6 +1499,7 @@ export class WebChatRepository {
       out.get(row.chatId)?.approvals.push({
         id: row.id,
         status: row.status,
+        executionState: row.executionState,
         resolvedBy: row.resolvedBy,
         description: row.description,
         payload: row.payload,
@@ -2684,6 +2686,28 @@ export class WebChatRepository {
     });
   }
 
+  /**
+   * The newest message of session `sessionId` that holds approval
+   * `approvalId`'s card, with its content, or null.
+   */
+  async findApprovalCard(
+    sessionId: string,
+    approvalId: string,
+  ): Promise<{ id: string; content: string } | null> {
+    const [row] = await this.db
+      .select({ id: romeAgentMessages.id, content: romeAgentMessages.content })
+      .from(romeAgentMessages)
+      .where(
+        and(
+          eq(romeAgentMessages.sessionId, sessionId),
+          sql`instr(${romeAgentMessages.content}, ${approvalCardNeedle(approvalId)}) > 0`,
+        ),
+      )
+      .orderBy(desc(romeAgentMessages.createdAt))
+      .limit(1);
+    return row ?? null;
+  }
+
   /** Rewrites a message's content. False when no message has the id: nothing was written. */
   async updateMessageContent(id: string, content: string): Promise<boolean> {
     assertWidgetAloneInContent(content);
@@ -3691,6 +3715,7 @@ export interface AskedQuestion {
 export interface AskedApproval {
   id: string;
   status: string;
+  executionState?: string | null;
   resolvedBy: string | null;
   description: string;
   payload: unknown;
@@ -3755,4 +3780,9 @@ export function cardRender(
     typeof (render as { componentId?: unknown }).componentId === "string"
     ? (render as { builtin?: boolean; componentId: string; props?: Record<string, unknown> })
     : null;
+}
+
+/** The text a message's stored parts hold when one is approval `approvalId`'s card. */
+export function approvalCardNeedle(approvalId: string): string {
+  return JSON.stringify({ approvalId }).slice(1, -1);
 }

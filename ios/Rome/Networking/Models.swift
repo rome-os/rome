@@ -626,6 +626,23 @@ struct ApprovalRecord: Codable, Hashable, Sendable {
     var resolvedBy: String?
 }
 
+extension ApprovalRecord {
+    /// The record a card's message shows, as the instance rewrites it each
+    /// time the approval changes; nil for a card that says pending, which a
+    /// card written before the instance rewrote them always does.
+    init?(shown part: MessagePart.ApprovalPart) {
+        guard let status = part.storedStatus.flatMap(ApprovalStatus.init(rawValue:)), status != .pending else { return nil }
+        let execution: [ApprovalStatus: String] = [.executing: "running", .executed: "succeeded", .failed: "failed"]
+        self.init(
+            id: part.approvalId,
+            status: status == .rejected ? "rejected" : "approved",
+            executionState: execution[status],
+            resolvedAt: part.resolvedAt,
+            resolvedBy: part.resolvedBy
+        )
+    }
+}
+
 // MARK: - Routines
 
 /// One routine of `GET /routines`, with only what a routine card reads. A
@@ -701,6 +718,9 @@ enum ApprovalStatus: String, Sendable {
     case pending, approved, executing, executed, rejected, failed
 
     var isResolved: Bool { self != .pending }
+
+    /// Nothing about it changes any more: rejected, or its run ended.
+    var ended: Bool { self == .executed || self == .rejected || self == .failed }
 
     static func derive(stored: String?, record: ApprovalRecord?) -> ApprovalStatus {
         guard let record else { return ApprovalStatus(rawValue: stored ?? "") ?? .pending }

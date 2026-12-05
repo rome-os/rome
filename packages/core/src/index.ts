@@ -189,6 +189,7 @@ import {
 } from "./access/application/members.js";
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
+import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
 import { createAgentNames } from "./chats/accounts/agent-names.js";
 import { SentinelLogRepository } from "./db/repositories/sentinel-log.js";
@@ -843,6 +844,7 @@ async function main() {
     accounts,
   });
   const approvalCardChannels = recordedCardChannels(channelsService, () => recordedChannels);
+  keepApprovalCardsCurrent({ approvals: approvalsRepo, messages: webchatRepo });
   // The agents this Rome can message, one read for their accounts and for
   // sending by name.
   const listedAgents = externalAgents({
