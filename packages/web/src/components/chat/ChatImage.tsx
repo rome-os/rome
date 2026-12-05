@@ -28,6 +28,11 @@ import {
 
 const NoGlyph = () => null;
 
+/** The file name at the end of `src`, without its query. */
+function fileNameOf(src: string): string {
+  return decodeURIComponent(src.split(/[?#]/)[0]?.split("/").at(-1) ?? "") || src;
+}
+
 /**
  * True inside a Markdown link. A tap on a linked picture belongs to the link,
  * so the picture does not open the viewer there.
@@ -151,7 +156,7 @@ export function ChatMedia({
   label?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const name = label || src.split(/[?#]/)[0]?.split("/").at(-1) || src;
+  const name = label || fileNameOf(src);
   return (
     <div data-streamdown="media-wrapper" className="my-4 inline-block max-w-full">
       {failed ? (
@@ -229,7 +234,11 @@ export function ChatImage({
       data-streamdown="image-wrapper"
       className={cn("my-4 block w-fit max-w-full", wrapperClassName)}
     >
-      {failedSrc === src ? (
+      {failedSrc === src && thumbnail !== src && !insideLink ? (
+        // The instance had no thumbnail of it, such as a picture too large to
+        // shrink: the original stays one tap away, as a file.
+        <FileChip href={src} label={alt || fileNameOf(src)} />
+      ) : failedSrc === src ? (
         <span
           data-streamdown="image-fallback"
           title={alt}

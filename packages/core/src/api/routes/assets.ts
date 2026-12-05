@@ -65,6 +65,18 @@ export function assetsRoutes(options: { thumbnails?: ImageThumbnails } = {}): Ho
       "Content-Type": file.mimeType,
     };
 
+    // A HEAD opens no stream: Hono answers it from this handler's response
+    // without reading the body, which would hold the file open.
+    const stream = (
+      status: number,
+      streamHeaders: Record<string, string>,
+      start?: number,
+      end?: number,
+    ) =>
+      c.req.method === "HEAD"
+        ? new Response(null, { status, headers: streamHeaders })
+        : createStreamResponse(path, status, streamHeaders, start, end);
+
     if (width !== null) {
       return thumbnailResponse({
         thumbnails,
@@ -77,7 +89,7 @@ export function assetsRoutes(options: { thumbnails?: ImageThumbnails } = {}): Ho
         width,
         ifNoneMatch: c.req.header("If-None-Match"),
         headers: { ...headers, "Content-Disposition": disposition },
-        original: (etag) => createStreamResponse(path, 200, { ...baseHeaders, ETag: etag }),
+        original: (etag) => stream(200, { ...baseHeaders, ETag: etag }),
       });
     }
 
@@ -99,8 +111,7 @@ export function assetsRoutes(options: { thumbnails?: ImageThumbnails } = {}): Ho
           status: 416,
         });
       }
-      return createStreamResponse(
-        path,
+      return stream(
         206,
         {
           ...baseHeaders,
@@ -112,7 +123,7 @@ export function assetsRoutes(options: { thumbnails?: ImageThumbnails } = {}): Ho
       );
     }
 
-    return createStreamResponse(path, 200, baseHeaders);
+    return stream(200, baseHeaders);
   });
 
   return app;

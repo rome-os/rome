@@ -9,6 +9,7 @@ import { ThemeProvider } from "@/hooks/use-theme";
 import en from "@/i18n/locales/en/chat.json";
 import zh from "@/i18n/locales/zh-CN/chat.json";
 import { resetViewerSources } from "@/lib/viewer-sources";
+import { ChatImage } from "./ChatImage";
 import ChatMarkdown from "./ChatMarkdown";
 
 const i18n = createInstance();
@@ -265,6 +266,19 @@ describe("ChatImage", () => {
     expect(saved.pathname).toBe("/api/projects/asset/chart.png");
     expect(saved.searchParams.get("path")).toBe("projects/demo/chart.png");
     expect(saved.searchParams.has("w")).toBe(false);
+  });
+
+  it("offers the original as a file when the instance has no thumbnail of it", async () => {
+    const src = "/api/assets/0123456789abcdef0123456789abcdef.png";
+    render(
+      <I18nextProvider i18n={i18n}>
+        <ChatImage src={src} alt="Huge scan" thumbnailWidth={320} />
+      </I18nextProvider>,
+    );
+    fireEvent.error(screen.getByRole("img", { name: "Huge scan" }));
+    const chip = screen.getByText("Huge scan").closest("a") as HTMLAnchorElement;
+    expect(chip.getAttribute("href")).toBe(src);
+    expect(screen.queryByText("Image not available")).toBeNull();
   });
 
   it("shows a large picture at 2048, and its original when asked", async () => {

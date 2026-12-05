@@ -42,6 +42,21 @@ describe("viewer sources", () => {
     expect(viewerSourceOf(LARGE)).toMatchObject({ shown: LARGE, large: false });
   });
 
+  it("shows a GIF or WebP as it is however large, so it still moves", async () => {
+    const gif = "/api/assets/0123456789abcdef0123456789abcdef.gif";
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(null, {
+          headers: {
+            "Content-Length": String(VIEWER_ORIGINAL_MAX_BYTES * 2),
+            "Content-Type": "image/gif",
+          },
+        }),
+    );
+    await resolveViewerSource(gif);
+    expect(viewerSourceOf(gif)).toMatchObject({ shown: gif, large: false, known: true });
+  });
+
   it("asks once per picture", async () => {
     await Promise.all([resolveViewerSource(SMALL), resolveViewerSource(SMALL)]);
     await resolveViewerSource(SMALL);

@@ -1808,6 +1808,18 @@ export function createAssetHandler(
         ETag: etag,
       };
 
+      // A HEAD opens no stream: Hono answers it from this handler's response
+      // without reading the body, which would hold the file open.
+      const stream = (
+        status: number,
+        headers: Record<string, string>,
+        start?: number,
+        end?: number,
+      ) =>
+        c.req.method === "HEAD"
+          ? new Response(null, { status, headers })
+          : createStreamResponse(resolvedPath, status, headers, start, end);
+
       if (width !== null) {
         return await thumbnailResponse({
           thumbnails,
@@ -1826,8 +1838,7 @@ export function createAssetHandler(
               "inline",
             ),
           },
-          original: (widthEtag) =>
-            createStreamResponse(resolvedPath, 200, { ...baseHeaders, ETag: widthEtag }),
+          original: (widthEtag) => stream(200, { ...baseHeaders, ETag: widthEtag }),
         });
       }
 
@@ -1864,8 +1875,7 @@ export function createAssetHandler(
             });
           }
 
-          return createStreamResponse(
-            resolvedPath,
+          return stream(
             206,
             {
               ...baseHeaders,
@@ -1878,7 +1888,7 @@ export function createAssetHandler(
         }
       }
 
-      return createStreamResponse(resolvedPath, 200, baseHeaders);
+      return stream(200, baseHeaders);
     } catch (error) {
       log.error("failed to read asset", {
         logicalRoot: scope.logicalRoot,

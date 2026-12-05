@@ -547,6 +547,20 @@ describe("file browser asset width", () => {
     }
   });
 
+  it("serves a GIF as it is at the viewer's width, so it still moves", async () => {
+    const frame = await sharp(png).resize(400, 400).png().toBuffer();
+    const gif = await sharp([frame, await sharp(frame).negate().toBuffer()], {
+      join: { animated: true },
+    })
+      .gif({ loop: 0, delay: [100, 100] })
+      .toBuffer();
+    writeFileSync(join(rootDir, "moving.gif"), gif);
+    const response = await app.request(url("moving.gif", "&w=2048"));
+    expect(response.headers.get("Content-Type")).toBe("image/gif");
+    expect(await bytes(response)).toEqual(gif);
+    expect(resize).not.toHaveBeenCalled();
+  });
+
   it("serves an SVG as it is, whatever the width", async () => {
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
     writeFileSync(join(rootDir, "vector.svg"), svg);
@@ -635,15 +649,20 @@ describe("file browser asset width", () => {
     expect(await bytes(response)).toEqual(png);
   });
 
-  it("serves the original at 900, and nothing at a newer width, when the picture cannot be decoded", async () => {
+  it("serves the original at 900 and 2048, and nothing at a tile's width, when the picture cannot be decoded", async () => {
     const corrupt = Buffer.from("this is not a png at all");
     writeFileSync(join(rootDir, "broken.png"), corrupt);
-    const old = await app.request(url("broken.png", "&w=900"));
-    expect(old.status).toBe(200);
-    expect(old.headers.get("Content-Type")).toBe("image/png");
-    expect(old.headers.get("ETag")).toMatch(/^"[0-9a-f]{40}"$/);
-    expect(await bytes(old)).toEqual(corrupt);
-    for (const w of ["160", "320", "2048"]) {
+    for (const w of ["900", "2048"]) {
+      const response = await app.request(url("broken.png", `&w=${w}`));
+      expect([w, response.status, response.headers.get("Content-Type")]).toEqual([
+        w,
+        200,
+        "image/png",
+      ]);
+      expect(response.headers.get("ETag")).toMatch(/^"[0-9a-f]{40}"$/);
+      expect(await bytes(response)).toEqual(corrupt);
+    }
+    for (const w of ["160", "320"]) {
       const response = await app.request(url("broken.png", `&w=${w}`));
       expect([w, response.status]).toEqual([w, 404]);
     }
@@ -679,10 +698,26 @@ describe("file browser asset width", () => {
     expect(resize).not.toHaveBeenCalled();
   });
 
-  it("answers HEAD with the original's length and no body", async () => {
-    const response = await app.request(url("photo.png"), { method: "HEAD" });
+  it("answers HEAD with the original's length, and opens no stream for it", async () => {
+    // Hono answers HEAD from the GET handler's response without reading its
+    // body, so a stream there would hold the file open.
+    let handled: Response | undefined;
+    const probe = new Hono();
+    probe.use(async (c, next) => {
+      await next();
+      handled = c.res;
+    });
+    probe.get(
+      "/api/projects/asset/:fileName",
+      createAssetHandler({
+        assetBasePath: "/api/projects/asset",
+        logicalRoot: "projects",
+        rootDir,
+      }),
+    );
+    const response = await probe.request(url("photo.png"), { method: "HEAD" });
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Length")).toBe(String(png.length));
-    expect((await response.arrayBuffer()).byteLength).toBe(0);
+    expect(handled?.body).toBeNull();
   });
 });

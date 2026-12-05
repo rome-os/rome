@@ -1,8 +1,15 @@
 import { imageThumbnailWidthOf, type ImageThumbnailWidth } from "@rome/api-types/image-thumbnails";
 import { type ImageThumbnails, THUMBNAIL_IMAGE_TYPES, type ThumbnailSource } from "./thumbnails.js";
 
-/** The width older apps fall back to the original at: they show whatever comes back. */
-const ORIGINAL_FALLBACK_WIDTH: ImageThumbnailWidth = 900;
+/**
+ * The widths that get the original when no smaller still stands in for it:
+ * 900, which older apps show whatever comes back at, and 2048, which the
+ * viewer shows in place of a large original.
+ */
+const ORIGINAL_FALLBACK_WIDTHS: ReadonlySet<ImageThumbnailWidth> = new Set([900, 2048]);
+/** The width the viewer asks for, where an animation must still play. */
+const VIEWER_WIDTH: ImageThumbnailWidth = 2048;
+const ANIMATED_TYPES: ReadonlySet<string> = new Set(["image/gif", "image/webp"]);
 
 /**
  * The thumbnail width `query` asks of a picture of `mimeType`, or null when
@@ -25,20 +32,18 @@ export interface ThumbnailResponseInput {
   ifNoneMatch: string | undefined;
   /** The route's caching and security headers, sent on every answer. */
   headers: Record<string, string>;
-  /**
-   * The original, for a picture whose thumbnail is no smaller, or one asked
-   * at the width older apps show anything at. Called with the thumbnail's ETag.
-   */
+  /** The original, where it stands in for the thumbnail. Called with the thumbnail's ETag. */
   original: (etag: string) => Response | Promise<Response>;
 }
 
 /**
  * The answer to a picture asked at `width`: 304 when `If-None-Match` names
  * this thumbnail, which costs no decode; else the WebP thumbnail. A still
- * picture whose thumbnail is no smaller gets its original instead. A picture
- * that cannot be shrunk gets its original at 900, the width older apps ask
- * for, and 404 at any other width, so a client shows its own placeholder
- * instead of downloading a large original as a thumbnail.
+ * picture whose thumbnail is no smaller gets its original instead. At 2048,
+ * the viewer's width, a GIF or WebP gets its original, so an animation
+ * plays. A picture that cannot be shrunk gets its original at 900 and 2048,
+ * and 404 at 160 and 320, so a small tile shows its own placeholder instead
+ * of downloading a large original.
  */
 export async function thumbnailResponse(input: ThumbnailResponseInput): Promise<Response> {
   const { thumbnails, source, width } = input;
@@ -48,6 +53,7 @@ export async function thumbnailResponse(input: ThumbnailResponseInput): Promise<
   if (validators.some((tag) => tag === "*" || tag.replace(/^W\//, "") === etag)) {
     return new Response(null, { status: 304, headers });
   }
+  if (width === VIEWER_WIDTH && ANIMATED_TYPES.has(source.mimeType)) return input.original(etag);
   const bytes = await thumbnails.bytes(source, width);
   // An animation's thumbnail is its first frame, even when the animation is smaller.
   if (bytes && (bytes.length < source.size || source.mimeType === "image/gif")) {
@@ -60,7 +66,7 @@ export async function thumbnailResponse(input: ThumbnailResponseInput): Promise<
       },
     });
   }
-  if (bytes || width === ORIGINAL_FALLBACK_WIDTH) return input.original(etag);
+  if (bytes || ORIGINAL_FALLBACK_WIDTHS.has(width)) return input.original(etag);
   return new Response(JSON.stringify({ error: "No thumbnail for this picture" }), {
     status: 404,
     headers: { "Cache-Control": "no-store", "Content-Type": "application/json" },

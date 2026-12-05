@@ -10,6 +10,8 @@ const WAITING_WIDTH = 900;
 interface Entry {
   /** The original's size in bytes; null when the server did not say. */
   size?: number | null;
+  /** A GIF or WebP, which may move: the viewer always shows its original. */
+  animated?: boolean;
   /** The size being asked for. */
   pending?: Promise<void>;
   /** The guardian asked for the original, and it has loaded. */
@@ -37,14 +39,20 @@ function notify() {
   for (const listener of listeners) listener();
 }
 
-async function originalSize(src: string): Promise<number | null> {
+const ANIMATED_TYPES = new Set(["image/gif", "image/webp"]);
+
+async function originalInfo(src: string): Promise<{ size: number | null; animated: boolean }> {
   try {
     const response = await fetch(src, { method: "HEAD", credentials: "same-origin" });
-    if (!response.ok) return null;
+    if (!response.ok) return { size: null, animated: false };
     const length = Number(response.headers.get("Content-Length"));
-    return Number.isFinite(length) && length > 0 ? length : null;
+    const type = (response.headers.get("Content-Type") ?? "").split(";")[0]?.trim() ?? "";
+    return {
+      size: Number.isFinite(length) && length > 0 ? length : null,
+      animated: ANIMATED_TYPES.has(type),
+    };
   } catch {
-    return null;
+    return { size: null, animated: false };
   }
 }
 
@@ -63,8 +71,9 @@ export function resolveViewerSource(src: string, waitMs?: number): Promise<void>
   }
   if (entry.size !== undefined) return Promise.resolve();
   const current = entry;
-  current.pending ??= originalSize(src).then((size) => {
+  current.pending ??= originalInfo(src).then(({ size, animated }) => {
     current.size = size;
+    current.animated = animated;
     current.pending = undefined;
     notify();
   });
@@ -74,8 +83,9 @@ export function resolveViewerSource(src: string, waitMs?: number): Promise<void>
 
 /**
  * What the viewer shows for `src` now: its original, unless the original is
- * larger than `VIEWER_ORIGINAL_MAX_BYTES` and the guardian has not asked for
- * it. While the size is being asked, the chat's thumbnail stands in.
+ * a still larger than `VIEWER_ORIGINAL_MAX_BYTES` and the guardian has not
+ * asked for it. A GIF or WebP always shows its original, so it can move.
+ * While the size is being asked, the chat's thumbnail stands in.
  */
 export function viewerSourceOf(src: string): ViewerSource {
   const kept = snapshots.get(src);
@@ -87,7 +97,7 @@ export function viewerSourceOf(src: string): ViewerSource {
   } else if (entry === undefined || entry.size === undefined) {
     source = { shown: thumbnailSrc(src, WAITING_WIDTH), large: false, size: null, known: false };
   } else {
-    const large = (entry.size ?? 0) > VIEWER_ORIGINAL_MAX_BYTES;
+    const large = !entry.animated && (entry.size ?? 0) > VIEWER_ORIGINAL_MAX_BYTES;
     source = {
       shown: large ? thumbnailSrc(src, VIEWER_LARGE_WIDTH) : src,
       large,

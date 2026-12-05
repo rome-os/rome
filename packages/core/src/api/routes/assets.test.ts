@@ -286,13 +286,28 @@ describe("GET /api/assets/:name", () => {
       expect(other.status).toBe(200);
     });
 
-    it("answers 404 at a newer width for a picture that cannot be shrunk", async () => {
+    it("answers 404 at a tile's width for a picture that cannot be shrunk", async () => {
       const stored = await store("not a picture", "broken.png");
       const url = `/api/assets/${stored.fileName}`;
-      expect((await app.request(`${url}?w=2048`)).status).toBe(404);
+      expect((await app.request(`${url}?w=320`)).status).toBe(404);
       const old = await app.request(`${url}?w=600`);
       expect(old.status).toBe(200);
       expect(await old.text()).toBe("not a picture");
+    });
+
+    it("opens no stream for a HEAD", async () => {
+      const stored = await store(await noisePng(400), "shot.png");
+      let handled: Response | undefined;
+      const probe = new Hono();
+      probe.use(async (c, next) => {
+        await next();
+        handled = c.res;
+      });
+      probe.route("/api", assetsRoutes());
+      const response = await probe.request(`/api/assets/${stored.fileName}`, { method: "HEAD" });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Length")).toBe(String(stored.size));
+      expect(handled?.body).toBeNull();
     });
 
     it("ignores an unsupported width and a type that is not resized", async () => {
