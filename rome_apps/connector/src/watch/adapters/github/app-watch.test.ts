@@ -78,9 +78,10 @@ describe("ensureGithubAppWatch", () => {
     expect(outcome && !outcome.ok && outcome.error).toContain('"Acme/Widgets"');
   });
 
-  it("succeeds on a real call in another spelling, since the watch is already started", async () => {
+  it("refuses another spelling on a real call too, unless the caller has no filter to match", async () => {
     runAction.mockResolvedValue({ status: "ok", data: { repo: "Acme/Widgets" } });
-    expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toEqual({
+    expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toMatchObject({ ok: false });
+    expect(await ensureGithubAppWatch(deps, "acme/widgets", false, false)).toEqual({
       ok: true,
       subscription: "created",
     });

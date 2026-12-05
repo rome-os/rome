@@ -46,7 +46,10 @@ Switching an instance from the OAuth app to the GitHub App leaves any
 repository webhook Rome registered before in place, and the GitHub App token
 cannot delete it. Its deliveries reach the same mailbox, so routines and waits
 on that repository see each event twice. Delete those webhooks in the
-repository's settings on GitHub after switching.
+repository's settings on GitHub after switching. Switching back to the OAuth
+app ends the app's watches within a day: follows come back as webhooks on
+their own, but a subscription or a wait made through the app has to be made
+again.
 
 Not in this version: the app acting as its own bot (installation tokens), and
 events for repositories through the OAuth app connection. The notifications

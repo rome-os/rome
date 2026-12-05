@@ -98,6 +98,17 @@ function refusal(repo: string, status: number, body: Record<string, unknown> | n
   }
 }
 
+const WATCH_CONFIG = {
+  name: GITHUB_APP_WATCH_ACTION,
+  type: "system",
+  description:
+    "Receive, or stop receiving, a GitHub repository's events through Rome's GitHub App, without a repository webhook. Only when GitHub is connected by repository; github_app_not_connected means it is not, and repository webhooks apply. github_app_not_installed means the app is not installed on that repository: ask the guardian to install it there. The connector calls this when it follows a repository; agents normally use the connector's follow instead.",
+  complexity: "simple",
+  speed: "moderate",
+  reliability: "high",
+  sideEffects: "write",
+} as const;
+
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
@@ -184,16 +195,7 @@ export function registerGithubAppActions(
     watches.filter((w) => !sameRepo(w.repo, repo));
 
   actions.register({
-    config: {
-      name: GITHUB_APP_WATCH_ACTION,
-      type: "system",
-      description:
-        "Receive, or stop receiving, a GitHub repository's events through Rome's GitHub App, without a repository webhook. Only when GitHub is connected by repository; github_app_not_connected means it is not, and repository webhooks apply. github_app_not_installed means the app is not installed on that repository: ask the guardian to install it there. The connector calls this when it follows a repository; agents normally use the connector's follow instead.",
-      complexity: "simple",
-      speed: "moderate",
-      reliability: "high",
-      sideEffects: "write",
-    },
+    config: WATCH_CONFIG,
     inputSchema: z.toJSONSchema(watchSchema),
     async execute(args) {
       const parsed = watchSchema.safeParse(args);
@@ -262,4 +264,20 @@ export function startGithubAppWatchRenewal(renew: () => Promise<void>): () => vo
     clearTimeout(first);
     clearInterval(every);
   };
+}
+
+/**
+ * The same action in an action worker: the connector's actions run there, and
+ * only main holds the GitHub connection and the kept watches, so each call is
+ * handed to main (app-host/github-app-calls.ts).
+ */
+export function registerGithubAppActionProxy(
+  actions: Pick<ActionRegistry, "register">,
+  forward: (args: Record<string, unknown>) => Promise<ActionResult>,
+): void {
+  actions.register({
+    config: WATCH_CONFIG,
+    inputSchema: z.toJSONSchema(watchSchema),
+    execute: (args) => forward(args as Record<string, unknown>),
+  });
 }

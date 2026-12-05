@@ -208,7 +208,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       // Connected by repository: Rome's GitHub App already sends every event of
       // the repository, so it only has to be followed there.
       if (repo) {
-        const viaApp = await ensureGithubAppWatch(deps, repo, false);
+        const viaApp = await ensureGithubAppWatch(deps, repo, false, false);
         if (viaApp && !viaApp.ok) return { status: "error", error: viaApp.error };
         if (viaApp) {
           const topics = events.includes("*")
