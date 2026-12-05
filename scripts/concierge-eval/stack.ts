@@ -164,6 +164,13 @@ export class Stack {
     }
   }
 
+  /** The web-login secret the container's Rome signs sessions with. Throws when it has none. */
+  loginSecret(): string {
+    const secret = this.env("ROME_JWT_SECRET");
+    if (!secret) throw new Error(`${this.options.container} has no ROME_JWT_SECRET`);
+    return secret;
+  }
+
   private inspect(format: string): string {
     return run("docker", ["inspect", this.options.container, "--format", format]).trim();
   }

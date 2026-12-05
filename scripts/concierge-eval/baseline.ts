@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { loadavg } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Api, DEV_JWT_SECRET, type TaskDto } from "./api.js";
+import { Api, type TaskDto } from "./api.js";
 import { standingRules } from "./baseline-checks.js";
 import { conclusionIn } from "./baseline-rules.js";
 import {
@@ -376,7 +376,7 @@ async function main(): Promise<void> {
       console.log(await stack.restore(args.name));
     }
     await stack.waitHealthy();
-    const secret = stack.env("ROME_JWT_SECRET") ?? DEV_JWT_SECRET;
+    const secret = stack.loginSecret();
     const api = new Api(args["base-url"], args.user, secret);
     await api.checkGuardian();
     const loadBefore = loadavg();

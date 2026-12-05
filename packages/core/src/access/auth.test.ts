@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach, rs } from "@rstest/core";
+import { describe, it, expect, afterEach, rs } from "@rstest/core";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
 import {
@@ -63,10 +63,6 @@ describe("password hashing", () => {
 });
 
 describe("session tokens", () => {
-  beforeEach(() => {
-    process.env.ROME_JWT_SECRET = "test-secret";
-  });
-
   it("createSession round-trips via verifySession", () => {
     const token = createSession("u1");
     expect(verifySession(token)).toEqual({ userId: "u1" });
@@ -80,10 +76,6 @@ describe("session tokens", () => {
 describe("issueGuardianSession", () => {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalSecure = process.env.ROME_COOKIE_SECURE;
-
-  beforeEach(() => {
-    process.env.ROME_JWT_SECRET = "test-secret";
-  });
 
   afterEach(() => {
     process.env.NODE_ENV = originalNodeEnv;
@@ -198,5 +190,20 @@ describe("configurable session lifetime", () => {
     delete process.env.ROME_SESSION_MAX_AGE_SECONDS;
     rs.resetModules();
     expect(await maxAgeOf()).toBe("Max-Age=2592000");
+  });
+});
+
+describe("login secret", () => {
+  const original = process.env.ROME_JWT_SECRET;
+
+  afterEach(() => {
+    process.env.ROME_JWT_SECRET = original;
+    rs.resetModules();
+  });
+
+  it("refuses to load without ROME_JWT_SECRET", async () => {
+    delete process.env.ROME_JWT_SECRET;
+    rs.resetModules();
+    await expect(import("./auth.js")).rejects.toThrow("ROME_JWT_SECRET is not set");
   });
 });

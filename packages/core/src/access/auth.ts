@@ -13,10 +13,22 @@ const DEFAULT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 const SESSION_MAX_AGE_SECONDS =
   Number(process.env.ROME_SESSION_MAX_AGE_SECONDS) || DEFAULT_SESSION_MAX_AGE_SECONDS;
 
-export const JWT_SECRET = process.env.ROME_JWT_SECRET || "rome-dev-secret-change-me";
+/**
+ * Signs and verifies guardian and visitor sessions. Provisioning sets
+ * ROME_JWT_SECRET before Rome starts (docs/architecture/process.md), so a
+ * missing value fails the import, which happens at boot.
+ */
+export const JWT_SECRET = requireLoginSecret(process.env.ROME_JWT_SECRET);
 export const COOKIE_NAME = "rome_session";
 export const VISITOR_COOKIE_NAME = "rome_visitor";
 const VISITOR_SESSION_KIND = "visitor";
+
+function requireLoginSecret(value: string | undefined): string {
+  if (!value) {
+    throw new Error("ROME_JWT_SECRET is not set. Provisioning must set it before Rome starts.");
+  }
+  return value;
+}
 
 interface HeaderAccessor {
   get(name: string): string | null | undefined;
