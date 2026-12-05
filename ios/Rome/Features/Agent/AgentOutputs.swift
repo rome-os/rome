@@ -615,7 +615,9 @@ extension ChatOutput {
         let source = ImageSource(src: link, origin: origin)
         switch source {
         case .asset, .instance:
-            return OutputThumbnailRequest(key: "out|\(source)|600", source: source, onDisk: unchanging)
+            // Keyed by the output and its time too: a file written again at
+            // the same link is a new record, so its new picture loads.
+            return OutputThumbnailRequest(key: "out|\(id)|\(at)|\(source)|600", source: source, onDisk: unchanging)
         case .external, .rejected:
             return nil
         }

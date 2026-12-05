@@ -172,7 +172,12 @@ private let outputsJSON = #"""
         written.link = "/projects/demo/hotel.jpg"
         #expect(written.thumbnailRequest(origin: nil, makesThumbnails: true)?.onDisk == false)
         written.thumbnailUrl = nil
-        #expect(written.thumbnailRequest(origin: nil, makesThumbnails: false)?.onDisk == false)
+        let older = try #require(written.thumbnailRequest(origin: nil, makesThumbnails: false))
+        #expect(!older.onDisk)
+        // Written again at the same link: a new record, a new key.
+        var again = written
+        again.at = "2026-11-18T09:00:00.000Z"
+        #expect(again.thumbnailRequest(origin: nil, makesThumbnails: false)?.key != older.key)
         // An instance that makes thumbnails gave none: it cannot shrink the
         // picture, so the row shows the icon, never the whole file.
         #expect(written.thumbnailRequest(origin: nil, makesThumbnails: true) == nil)
