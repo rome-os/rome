@@ -79,7 +79,7 @@
     "warningBody": "只从你自己的账号发送，不要分享给任何人。谁发送了它，谁就得到你在 Rome 的权限。",
     "errorTitle": "无法获取代码",
     "noPerson": "这个登录不属于这个 Rome 上的任何人。请向守护者要一个邀请链接。",
-    "discordNote": "Rome 官方 Discord bot 的账号不用代码：在 设置 → 团队 里你的名字下面选择“连接 Discord”。"
+    "discordNote": "Rome 官方 Discord bot 和 Slack app 的账号不用代码：在 设置 → 团队 里你的名字下面选择“连接 Discord”或“连接 Slack”。"
   },
   "connections": {
     "loading": "正在加载连接",
@@ -765,6 +765,15 @@
       "guardian": "守护者",
       "morePlatforms": "连接更多平台",
       "comingSoonAll": "更多平台敬请期待。"
+    },
+    "slack": {
+      "connect": "连接 Slack",
+      "connectIn": "在 {{workspace}} 连接 Slack",
+      "disconnect": "断开你的账号",
+      "connectFailed": "无法打开 Slack，请重试。",
+      "disconnectFailed": "无法断开 Slack，请重试。",
+      "notConnected": "未连接",
+      "notConnectedIn": "未连接 · {{workspace}}"
     }
   },
   "aiTools": {
