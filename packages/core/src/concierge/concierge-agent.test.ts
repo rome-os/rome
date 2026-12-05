@@ -30,9 +30,6 @@ const section = (heading: string) => {
   return next < 0 ? rest : rest.slice(0, next);
 };
 const line = (start: string) => prompt.split("\n").find((l) => l.startsWith(start)) ?? "";
-/** The prompt line that starts with `start` once its indent is gone, for a nested bullet. */
-const nested = (start: string) =>
-  prompt.split("\n").find((l) => l.trimStart().startsWith(start)) ?? "";
 
 describe("the Concierge agent", () => {
   it("opens with its role: talk with the guardian, hand work to task chats, deliver the result", () => {
@@ -439,7 +436,7 @@ describe("the Concierge agent", () => {
     );
     // The list is a named carve-out from plain sentences.
     expect(section("## Principles")).toContain(
-      "Only a progress overview and an event message use a list",
+      "Only a progress overview, an event message and a task's result use a list",
     );
     // A topic chat asks before taking up another topic.
     expect(prompt).toContain("whether it goes to the main chat or a new topic chat");

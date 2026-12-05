@@ -40,7 +40,13 @@ import { createTestDb, type TestDb } from "../test/db.js";
 import { readWebchatMessages } from "../webchat/adapter.js";
 import type { AgentTurnFailedBeforeStart, TurnLifecycleListener } from "../agent/index.js";
 import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
-import { ANSWER_MAX_CHARS, startConciergeEvents, TASK_EVENTS_EFFORT } from "./events.js";
+import {
+  ANSWER_MAX_CHARS,
+  answerLines,
+  BATCH_ANSWER_MAX_CHARS,
+  startConciergeEvents,
+  TASK_EVENTS_EFFORT,
+} from "./events.js";
 import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
 import { mainChatIdOf } from "./main-chat.js";
@@ -2080,6 +2086,27 @@ describe("Concierge tools", () => {
     });
   });
 
+  it("chat_read gives a long message a part at a time, from where `from` says", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Report", brief: "Write it" });
+    const long = `${"a".repeat(ANSWER_MAX_CHARS)}${"b".repeat(10)}`;
+    s.messages
+      .get("task-1")
+      ?.push({ role: "assistant", content: JSON.stringify([{ type: "text", content: long }]) });
+    const read = async (args: Record<string, unknown>) =>
+      JSON.parse(
+        (await s.tool("chat_read", { chatId: "task-1", last: 1, ...args })).content[0].text,
+      ).messages[0];
+    expect(await read({})).toMatchObject({
+      text: "a".repeat(ANSWER_MAX_CHARS),
+      chars: ANSWER_MAX_CHARS + 10,
+    });
+    expect(await read({ from: ANSWER_MAX_CHARS })).toMatchObject({
+      text: "b".repeat(10),
+      chars: ANSWER_MAX_CHARS + 10,
+    });
+  });
+
   it("chat_read shows a running task chat's plan, the step in progress in view and each step on one short line", async () => {
     const s = setup();
     await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
@@ -2144,6 +2171,21 @@ describe("Concierge tools", () => {
       });
       expect(String((await row()).result)).toMatch(/^Day 2 moved/);
     }
+    // A card's line after it is no result either.
+    s.messages.get("task-1")?.push({
+      role: "assistant",
+      turnId: "task-turn-3",
+      content: JSON.stringify([
+        {
+          type: "widget",
+          toolUseId: "c9",
+          appId: "core",
+          text: "Pick a day",
+          ui: { components: [] },
+        },
+      ]),
+    });
+    expect(String((await row()).result)).toMatch(/^Day 2 moved/);
     // A running turn's plan, as one line.
     s.chats.isRunning = () => true;
     s.chats.turnPlan = () => ({
@@ -4125,14 +4167,32 @@ describe("Concierge events", () => {
     const head = "我".repeat(ANSWER_MAX_CHARS);
     const prompt = await eventFor(`${head}tail`);
     expect(prompt).toContain(
-      `\nanswer (only its first ${ANSWER_MAX_CHARS} of ${ANSWER_MAX_CHARS + 4} characters: chat_read the rest before you act on it):\n${head}\n</task>`,
+      `\nanswer (only its first ${ANSWER_MAX_CHARS} of ${ANSWER_MAX_CHARS + 4} characters: chat_read with from=${ANSWER_MAX_CHARS} for the rest before you act on it):\n${head}\n</task>`,
     );
     expect(prompt).not.toContain("tail");
   });
 
+  it("shares one budget among a batch's answers, each past it still showing its start", () => {
+    const answer = "x".repeat(ANSWER_MAX_CHARS);
+    const first = answerLines(answer);
+    expect(first).toMatchObject({ lines: ["answer:", answer], shown: ANSWER_MAX_CHARS });
+    const cut = answerLines(answer, BATCH_ANSWER_MAX_CHARS - 2 * ANSWER_MAX_CHARS + 2_000);
+    expect(cut.shown).toBe(2_000);
+    expect(cut.lines[0]).toContain(
+      `only its first 2000 of ${ANSWER_MAX_CHARS} characters: chat_read with from=2000`,
+    );
+    expect(cut.lines[1]).toHaveLength(2_000);
+  });
+
   /** The prompt of the task event an answer `text` brings, with a card for each of `lines` after it. */
-  const cardEventFor = async (text: string, lines: string[], answerTurn = "task-turn-1") => {
+  const cardEventFor = async (
+    text: string,
+    lines: string[],
+    answerTurn = "task-turn-1",
+    trace?: unknown[],
+  ) => {
     const s = setup();
+    if (trace) s.traces.set(`task-1:${answerTurn}`, trace);
     const { chatId } = await startTask(s, text);
     const rows = s.messages.get(chatId) ?? [];
     const answer = rows.at(-1);
@@ -4166,6 +4226,24 @@ describe("Concierge events", () => {
     ]);
     expect(prompt).toContain("\ncard id=card-1: Sleep 6.1 h (usual 7–9)\n");
     expect(prompt).toContain("\nanswer:\nYour daily health summary.\n");
+  });
+
+  it("gives the answer the task wrote before it showed a card, from the turn's trace", async () => {
+    // The stored messages hold that body as narration; only the text after the card is the reply.
+    const prompt = await cardEventFor("Pick one.", ["Option A"], "task-turn-1", [
+      { type: "tool_use", tool: "WebSearch", input: {} },
+      { type: "tool_result", tool: "WebSearch", output: "…" },
+      {
+        type: "text",
+        content: "| Day | Plan |\n|---|---|\n| Sat | Lake |",
+        turnPhase: "commentary",
+      },
+      { type: "tool_use", tool: "mcp__rome__show_card", input: {} },
+      { type: "tool_result", tool: "mcp__rome__show_card", output: "shown" },
+      { type: "text", content: "Pick one.", turnPhase: "final" },
+    ]);
+    expect(prompt).toContain("\nanswer:\n| Day | Plan |\n|---|---|\n| Sat | Lake |");
+    expect(prompt).toContain("Pick one.");
   });
 
   it("lists every card the answer's turn showed, one line each, in order", async () => {

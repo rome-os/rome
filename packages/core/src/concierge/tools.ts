@@ -51,7 +51,16 @@ import {
 } from "./service.js";
 import { answerBody } from "./conclusion.js";
 import { checkCopy } from "./copy-drift.js";
-import { finalAnswer, hasText, latestSaid, MAX_READ_LIMIT, taskChatPlace } from "./task-chat.js";
+import {
+  ANSWER_MAX_CHARS,
+  answerPart,
+  finalAnswer,
+  finalAnswerText,
+  hasText,
+  latestSaid,
+  MAX_READ_LIMIT,
+  taskChatPlace,
+} from "./task-chat.js";
 import { openQuestion } from "./transcript.js";
 import { automatedSource } from "../webchat/automated-source.js";
 import { replyQuoteOf } from "../webchat/reply-quote.js";
@@ -760,14 +769,18 @@ export async function buildConciergeTools(
     });
   };
 
-  // What task chat `taskChatId` delivered last: its newest answer that tells
-  // something. An answer with nothing to report leaves the earlier result showing.
+  // What task chat `taskChatId` delivered last: its newest text answer. A
+  // card's line or an approval's preview is no result, so it never hides one.
   const lastDelivered = async (taskChatId: string) => {
     const answers = await latestSaid(
       messages,
       taskChatPlace(taskChatId),
       LIST_DELIVERED_ANSWERS,
-      (message) => message.direction === "fromRome" && hasText(message),
+      (message) =>
+        message.direction === "fromRome" &&
+        hasText(message) &&
+        !message.card &&
+        !message.widgetLinesOnly,
     );
     for (const answer of answers.reverse()) {
       const delivered = deliveredOf(answer.body.text);
@@ -1003,7 +1016,8 @@ export async function buildConciergeTools(
     }
     said(chatId, turnId, text, isPrivate);
     await settleAnswered(target?.id, taskId);
-    await logCopy(chatId, text, taskId ?? context.getTurnReportedTask());
+    // Observation only: the message has gone, so the check never holds up the turn.
+    void logCopy(chatId, text, taskId ?? context.getTurnReportedTask());
     return { id };
   };
 
@@ -1016,7 +1030,7 @@ export async function buildConciergeTools(
       const task = await tasks.repo.get(taskId);
       if (!task?.sessionId) return;
       const final = await finalAnswer(messages, taskChatPlace(task.sessionId));
-      const source = final?.answer?.body.text;
+      const source = await finalAnswerText(webchatRepo, task.sessionId, final);
       if (!source) return;
       const check = checkCopy(text, source);
       if (check.blocks === 0) return;
@@ -1220,8 +1234,6 @@ export async function buildConciergeTools(
     return id;
   };
 
-  // The answer turn `turnId` of task chat `taskChatId` wrote, read from its
-  // trace, or null when the trace is gone or holds none.
   const tools: RomeTool[] = [
     {
       name: "say",
@@ -1676,6 +1688,11 @@ export async function buildConciergeTools(
             maximum: MAX_READ_LIMIT,
             description: `How many latest messages to return. Defaults to ${DEFAULT_READ_LIMIT}.`,
           },
+          from: {
+            type: "integer",
+            minimum: 0,
+            description: `Where in each message's text to start, in characters, to read the rest of a long answer. Each message returns at most ${ANSWER_MAX_CHARS} characters from there, and \`chars\` gives its whole length when it is longer.`,
+          },
         },
       },
       handler: (input) =>
@@ -1686,6 +1703,7 @@ export async function buildConciergeTools(
             typeof args.last === "number"
               ? Math.min(MAX_READ_LIMIT, Math.max(1, Math.floor(args.last)))
               : DEFAULT_READ_LIMIT;
+          const from = typeof args.from === "number" ? Math.max(0, Math.floor(args.from)) : 0;
           const said = await latestSaid(messages, taskChatPlace(chatId), limit, hasText);
           const row =
             chat.triggerKind === TASK_CHAT_TRIGGER_KIND ? await tasks.repo.get(chatId) : null;
@@ -1717,18 +1735,23 @@ export async function buildConciergeTools(
                   ...(taskStatus.endReason ? { endReason: taskStatus.endReason } : {}),
                 }
               : {}),
-            messages: said.map((message) => ({
-              id: message.id,
-              role: message.direction === "fromRome" ? "assistant" : "user",
-              from: writerOf(message),
-              text: message.body.text,
-              // A task chat's card is its message, and its id is the one
-              // `card_forward` takes.
-              ...(message.card && chat.triggerKind === TASK_CHAT_TRIGGER_KIND
-                ? { cardId: message.id }
-                : {}),
-              at: message.at.toISOString(),
-            })),
+            messages: said.map((message) => {
+              // A long message comes a part at a time, so one read never floods the context.
+              const part = answerPart(message.body.text, from);
+              return {
+                id: message.id,
+                role: message.direction === "fromRome" ? "assistant" : "user",
+                from: writerOf(message),
+                text: part.text,
+                ...(part.total > ANSWER_MAX_CHARS || from > 0 ? { chars: part.total } : {}),
+                // A task chat's card is its message, and its id is the one
+                // `card_forward` takes.
+                ...(message.card && chat.triggerKind === TASK_CHAT_TRIGGER_KIND
+                  ? { cardId: message.id }
+                  : {}),
+                at: message.at.toISOString(),
+              };
+            }),
           };
         }),
     },

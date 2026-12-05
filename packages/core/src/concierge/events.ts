@@ -15,7 +15,15 @@ import {
   isConciergeAgent,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
-import { finalAnswer, taskChatPlace } from "./task-chat.js";
+import {
+  ANSWER_MAX_CHARS,
+  answerPart,
+  finalAnswer,
+  finalAnswerText,
+  taskChatPlace,
+} from "./task-chat.js";
+
+export { ANSWER_MAX_CHARS };
 import { approvalLine } from "./task-cards.js";
 import { type DirtyTask, TaskEventCoalescer, type TaskEventDelivery } from "./task-events.js";
 import { ConciergeActivityTracker } from "./activity.js";
@@ -56,12 +64,6 @@ const REPLY_HEAD_CHARS = 400;
 const REPLY_TAIL_CHARS = 300;
 /** How far a cut moves to land on a space or line break. */
 const CUT_SLACK_CHARS = 30;
-/**
- * A task event carries an answer whole up to this many characters, so a
- * runaway answer cannot flood the Concierge's context. A longer one carries
- * its start, and says the rest is for `chat_read`.
- */
-export const ANSWER_MAX_CHARS = 30_000;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** A long card line keeps its start and its end, where a closing question sits.
@@ -83,18 +85,30 @@ function replyExcerpt(text: string): string {
   return `${chars.slice(0, end).join("")}\n${note}\n${chars.slice(start).join("")}`;
 }
 
+/** All the answers one task event batch carries, together, at most. */
+export const BATCH_ANSWER_MAX_CHARS = 60_000;
+/** An answer past the batch's budget still shows this much of its start. */
+const ANSWER_MIN_CHARS = 2_000;
+
 /**
  * An answer's lines in a task event: the answer as the guardian would read
- * it, whole, under an `answer:` line, or, past {@link ANSWER_MAX_CHARS}, its
- * start under a line that says how much the Concierge has not seen.
+ * it, whole, under an `answer:` line, or, past `cap` characters, its start
+ * under a line that says how much the Concierge has not seen and where
+ * `chat_read` goes on. Returns the characters it shows too.
  */
-export function answerLines(answer: string): string[] {
-  const chars = Array.from(graphemes.segment(answer), (part) => part.segment);
-  if (chars.length <= ANSWER_MAX_CHARS) return ["answer:", answer];
-  return [
-    `answer (only its first ${ANSWER_MAX_CHARS} of ${chars.length} characters: chat_read the rest before you act on it):`,
-    chars.slice(0, ANSWER_MAX_CHARS).join(""),
-  ];
+export function answerLines(
+  answer: string,
+  cap: number = ANSWER_MAX_CHARS,
+): { lines: string[]; shown: number } {
+  const part = answerPart(answer, 0, cap);
+  if (part.total <= cap) return { lines: ["answer:", answer], shown: part.total };
+  return {
+    lines: [
+      `answer (only its first ${cap} of ${part.total} characters: chat_read with from=${cap} for the rest before you act on it):`,
+      part.text,
+    ],
+    shown: cap,
+  };
 }
 
 /** The text of a stored user message, for the guardian's words in a task event. */
@@ -197,10 +211,16 @@ export async function renderTaskEvents(
   service: ConciergeService,
   tasks: DirtyTask[],
 ): Promise<TaskEventDelivery[]> {
-  const { tasks: store, messages } = service.deps;
+  const { tasks: store, messages, webchatRepo } = service.deps;
   const byChat = new Map<
     string,
-    { taskIds: string[]; resultTaskIds: string[]; blocks: string[]; owner: string }
+    {
+      taskIds: string[];
+      resultTaskIds: string[];
+      blocks: string[];
+      owner: string;
+      answerChars: number;
+    }
   >();
   for (const task of tasks) {
     const found = await store.repo.getWithChat(task.taskId);
@@ -215,6 +235,7 @@ export async function renderTaskEvents(
       resultTaskIds: [],
       blocks: [],
       owner: found.owner,
+      answerChars: 0,
     };
     byChat.set(key, group);
     group.taskIds.push(task.taskId);
@@ -234,19 +255,29 @@ export async function renderTaskEvents(
     const answer: string[] = [];
     if (row.sessionId && wantsReply) {
       const final = await finalAnswer(messages, taskChatPlace(row.sessionId));
-      const latest = final?.answer;
       // Every card the answer's turn showed is what `card_forward` sends by
       // id, as it is.
       for (const { id, card } of final?.cards ?? []) {
         lines.push(`card id=${id}: ${replyExcerpt(card.text.replace(/\s+/g, " "))}`);
       }
-      if (latest) {
-        // The whole answer, so the Concierge checks it, forwards it and
-        // answers questions about it from what it holds.
-        const recurring = recurringOf(latest.body.text);
+      // The whole answer, so the Concierge checks it, tells it and answers
+      // questions about it from what it holds.
+      const text = await finalAnswerText(webchatRepo, row.sessionId, final);
+      if (text) {
+        const recurring = recurringOf(text);
         if (recurring) lines.push(`recurring: ${recurring}`);
-        const body = answerBody(latest.body.text);
-        if (body) answer.push(...answerLines(body));
+        const body = answerBody(text);
+        if (body) {
+          // Several long answers in one batch share one budget, so the batch
+          // never floods the Concierge's context either.
+          const left = BATCH_ANSWER_MAX_CHARS - group.answerChars;
+          const told = answerLines(
+            body,
+            Math.max(ANSWER_MIN_CHARS, Math.min(ANSWER_MAX_CHARS, left)),
+          );
+          group.answerChars += told.shown;
+          answer.push(...told.lines);
+        }
       }
     }
     // A scheduled task's owner may want only news or a problem: the Concierge

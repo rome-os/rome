@@ -48,10 +48,19 @@ export function copyBlocks(text: string): string[] {
   return blocks.filter((block) => block.length > 0);
 }
 
+/** A table row without its padding, so a table re-padded to other column widths stays the same. */
+const tableRow = (line: string) =>
+  line.trimStart().startsWith("|")
+    ? line
+        .trim()
+        .replace(/\s*\|\s*/g, "|")
+        .replace(/:?-{3,}:?/g, (rule) => rule.replace(/-+/, "---"))
+    : line;
+
 const normalize = (text: string) =>
   text
     .split("\n")
-    .map((line) => line.trimEnd())
+    .map((line) => tableRow(line.trimEnd()))
     .join("\n")
     .trim();
 

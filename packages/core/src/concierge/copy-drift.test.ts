@@ -43,6 +43,15 @@ describe("checkCopy", () => {
     expect(check.drifted[0]).toBeGreaterThan(0.9);
   });
 
+  it("counts a table re-padded to other column widths as exact", () => {
+    expect(checkCopy("| Day | Plan |\n|---|---|\n| Sat | Lake |", answer).exact).toBe(1);
+    expect(checkCopy("| Day   | Plan |\n|-------|------|\n| Sat   | Lake |", answer)).toEqual({
+      blocks: 1,
+      exact: 1,
+      drifted: [],
+    });
+  });
+
   it("ignores a block of the Concierge's own that matches nothing", () => {
     expect(checkCopy("> Something else entirely, my own words.", answer)).toEqual({
       blocks: 1,
