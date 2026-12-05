@@ -18,6 +18,7 @@ const en = {
   computerUse: {
     off: "Computer Use (Off)",
     helper_missing: "Computer Use (Helper Missing)",
+    not_set_up: "Computer Use (Not Set Up)",
     needs_permission: "Computer Use (Needs Permission)",
     on: "Computer Use (On)",
   },
@@ -59,6 +60,7 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
     computerUse: {
       off: "Computer Use（已关闭）",
       helper_missing: "Computer Use（缺少辅助程序）",
+      not_set_up: "Computer Use（未设置）",
       needs_permission: "Computer Use（未授权）",
       on: "Computer Use（已开启）",
     },
@@ -97,6 +99,7 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
     computerUse: {
       off: "Computer Use（已關閉）",
       helper_missing: "Computer Use（缺少輔助程式）",
+      not_set_up: "Computer Use（未設定）",
       needs_permission: "Computer Use（未授權）",
       on: "Computer Use（已開啟）",
     },
@@ -135,6 +138,7 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
     computerUse: {
       off: "Computer Use（オフ）",
       helper_missing: "Computer Use（ヘルパー未インストール）",
+      not_set_up: "Computer Use（未設定）",
       needs_permission: "Computer Use（権限が必要）",
       on: "Computer Use（オン）",
     },

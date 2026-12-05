@@ -33,6 +33,20 @@ export ROME_HOST_UID ROME_HOST_GID
 ROME_WORKTREE_HOME="${HOME}/.rome-worktrees/${SLUG}"
 mkdir -p "$ROME_WORKTREE_HOME"
 
+# Rome requires a web-login secret. Keep one per worktree, so dev logins
+# survive a restart, unless the shell already gives one.
+if [ -z "${ROME_JWT_SECRET:-}" ]; then
+  login_secret_file="$ROME_WORKTREE_HOME/jwt-secret"
+  if [ ! -s "$login_secret_file" ]; then
+    (
+      umask 077
+      od -An -tx1 -N32 /dev/urandom | tr -d ' \n' >"$login_secret_file"
+    )
+  fi
+  ROME_JWT_SECRET="$(cat "$login_secret_file")"
+fi
+export ROME_JWT_SECRET
+
 # `pnpm store path` returns the versioned path (e.g. .../store/v10); strip
 # the suffix so the in-container pnpm picks its own v<N> underneath.
 HOST_PNPM_STORE_VERSIONED="$(pnpm store path 2>/dev/null || true)"

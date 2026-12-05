@@ -367,6 +367,8 @@ describe("NodeDevices", () => {
     );
     await waitFor(() => expect(FakeSocket.instances[0]?.sent.length).toBeGreaterThan(1));
     expect(screen.queryByText("No devices yet")).toBeNull();
+    // Placeholder cards hold the page while the devices load.
+    expect(screen.getByRole("status", { name: "Loading devices…" })).toBeTruthy();
     rerender(
       <NodeDevices
         url="ws://rome.test/ws/node"
@@ -376,6 +378,7 @@ describe("NodeDevices", () => {
       />,
     );
     expect(await screen.findByText("Workstation")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading devices…" })).toBeNull();
   });
 
   it("uses the host's setup slot for empty state and the link action", () => {

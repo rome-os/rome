@@ -17,6 +17,7 @@ export interface HostOptions extends HostConnectionOptions {
   computerUseHelperPath?: string;
   computerUseLocale?: () => string | undefined;
   ensureComputerUseHelper?: EnsureComputerUseHelper;
+  computerUseHelperAvailable?: () => boolean;
   strictBundledAppPath?: boolean;
   permissionCache?: HelperPermissionCache;
 }
@@ -34,6 +35,7 @@ export function connectHost(options: HostOptions): Promise<void> {
       {
         deviceId: () => session.deviceId,
         ensureHelper: options.ensureComputerUseHelper,
+        helperAvailable: options.computerUseHelperAvailable,
         computerUseLocale: options.computerUseLocale,
         strictBundledAppPath: options.strictBundledAppPath,
         permissionCache: options.permissionCache,

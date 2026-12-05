@@ -308,6 +308,7 @@ export class AgentRunner {
       {
         prompt: params.prompt,
         images: params.images,
+        ...(params.reasoningEffort ? { reasoningEffort: params.reasoningEffort } : {}),
       },
       {
         priority: "after",

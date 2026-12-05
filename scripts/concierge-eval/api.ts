@@ -3,9 +3,6 @@
 
 import { createHmac, randomUUID } from "node:crypto";
 
-/** The dev stack's default JWT secret (packages/core/src/access/auth.ts). */
-export const DEV_JWT_SECRET = "rome-dev-secret-change-me";
-
 const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64url");
 
 /** A `rome_session` cookie for `userId`, signed as the backend signs one. */
@@ -111,6 +108,12 @@ export class Api {
     return (text ? JSON.parse(text) : null) as T;
   }
 
+  /** The guardian's name, as onboarding saved it, or null when they gave none. */
+  async ownerName(): Promise<string | null> {
+    const me = await this.call<{ displayName?: string | null }>("GET", "/api/auth/me");
+    return me?.displayName?.trim() || null;
+  }
+
   /** Who the cookie signs in as: the guardian, or the call fails. */
   async checkGuardian(): Promise<void> {
     await this.call("GET", "/api/concierge/session");
@@ -118,6 +121,17 @@ export class Api {
 
   createTopicChat(name: string): Promise<{ id: string; name: string }> {
     return this.call("POST", "/api/concierge/chats", { name });
+  }
+
+  /** The signed-in person's main Concierge chat. */
+  async mainChat(): Promise<{ id: string; name: string }> {
+    const { chats } = await this.call<{ chats: { id: string; name: string; main?: boolean }[] }>(
+      "GET",
+      "/api/concierge/chats",
+    );
+    const main = chats.find((chat) => chat.main);
+    if (!main) throw new Error("No main Concierge chat");
+    return main;
   }
 
   /** Starts a plain dashboard chat on the main agent, as the dashboard's New chat does. */

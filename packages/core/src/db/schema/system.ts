@@ -11,7 +11,7 @@ import {
 import { sql } from "drizzle-orm";
 import type { AgentInputState, StoredChatSettings } from "@rome-os/app-runtime";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
-import type { WorkingFolder } from "@rome/api-types/concierge";
+import type { ChatInstructions, WorkingFolder } from "@rome/api-types/concierge";
 import type { SessionActor } from "../../access/session-actor.js";
 import type { UsageEvent } from "../../usage/events.js";
 import { TURN_FEEDBACK_RATINGS } from "@rome/api-types/trace-segments";
@@ -610,6 +610,10 @@ export const romeSessions = sqliteTable(
     // its Settings and the Concierge's topic_update set them. NULL for every
     // other chat, and for a topic chat with none.
     workingFolders: text("working_folders", { mode: "json" }).$type<WorkingFolder[]>(),
+    // A Concierge chat's instructions, the main chat's or a topic chat's: the
+    // guardian's notes and the decisions its work follows. NULL for every
+    // other chat, and for a Concierge chat with none.
+    chatInstructions: text("chat_instructions", { mode: "json" }).$type<ChatInstructions>(),
     // The rome-node device the guardian asked from when the Concierge last
     // handed this task chat work, so the task's live reads ask that device.
     // NULL for every other chat, and for a task started with no device.

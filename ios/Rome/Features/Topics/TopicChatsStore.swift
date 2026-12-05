@@ -5,9 +5,9 @@ import Observation
 /// first, the latest pinned on top, then the rest, latest activity first.
 /// It refetches when the drawer opens, after a chat is started here,
 /// when events may have been missed, and when a turn starts or ends in a
-/// topic chat. Names follow each chat's
-/// `session_name` events, so an untitled chat shows its name once the server
-/// picks one.
+/// topic chat. Names come from those reads. Only the open chat's name also
+/// follows its `session_name` events, so a chat started here shows its name
+/// once the server picks one, as on the web.
 @MainActor
 @Observable
 final class TopicChatsStore {
@@ -24,7 +24,11 @@ final class TopicChatsStore {
     /// not undo it.
     private var activityAt: [String: Double] = [:]
     private var activityHeard: [String: Date] = [:]
-    private var chatTokens: [String: UUID] = [:]
+    /// The open chat's topic, for its renames, and the chat it is for. The
+    /// chat on screen holds the same topic, so it takes no subscription of
+    /// its own on the server.
+    @ObservationIgnored private var openNameToken: UUID?
+    @ObservationIgnored private var openNameFor: String?
     /// Each chat's last activity, from the chat list (`GET /chat/sessions`).
     /// Only the server's time moves a chat, so a replayed status never does.
     /// A chat missing here counts as newest.
@@ -82,7 +86,22 @@ final class TopicChatsStore {
     /// guardian's finger. An older chat stays in Older.
     func noteOpen(_ id: String?, now: Date = .now) {
         openId = id
+        followOpenName()
         decideOpen(now: now)
+    }
+
+    /// Follows the open chat's renames while the store runs, and no other
+    /// chat's: the rest pick up a new name when the list is read again.
+    private func followOpenName() {
+        let id = statusToken == nil ? nil : openId
+        guard id != openNameFor else { return }
+        if let openNameToken { backend.events.unsubscribe(openNameToken) }
+        openNameToken = nil
+        openNameFor = id
+        guard let id else { return }
+        openNameToken = backend.events.subscribe(LiveTopic.chat(id)) { [weak self] event in
+            if case .sessionName(let chatId, let name) = event { self?.rename(chatId, to: name) }
+        }
     }
 
     private func decideOpen(now: Date = .now) {
@@ -112,6 +131,7 @@ final class TopicChatsStore {
         activityToken = backend.events.subscribe(LiveTopic.conciergeActivity) { [weak self] event in
             if case .conciergeActivity(let chatId, let activity, let at) = event { self?.heardActivity(activity, for: chatId, at: at) }
         }
+        followOpenName()
         refresh()
     }
 
@@ -120,8 +140,7 @@ final class TopicChatsStore {
         statusToken = nil
         if let activityToken { backend.events.unsubscribe(activityToken) }
         activityToken = nil
-        for token in chatTokens.values { backend.events.unsubscribe(token) }
-        chatTokens = [:]
+        followOpenName()
     }
 
     /// Refetches the list. Requests that come while one runs share one more.
@@ -219,7 +238,8 @@ final class TopicChatsStore {
         }
     }
 
-    /// A rename this app made: shown now, ahead of its `session_name` event.
+    /// A rename this app made, shown ahead of its `session_name` event, or
+    /// the open chat's event.
     func rename(_ id: String, to name: String) {
         if let index = chats.firstIndex(where: { $0.id == id }) { chats[index].name = name }
     }
@@ -332,18 +352,6 @@ final class TopicChatsStore {
     /// This person's main chat on the server: a visitor's is not `concierge`.
     private var mainChatId: String?
 
-    /// The server holds 32 subscriptions per socket. The drawer hears renames
-    /// live only for the newest chats, the ones still getting their names,
-    /// which leaves room for the chat status, the task list, the main chat
-    /// and the chat on screen; older ones pick up a new name when the list is
-    /// read again.
-    nonisolated static let liveNameLimit = 20
-
-    /// The chats whose renames the drawer hears live: the first ones of the list.
-    nonisolated static func liveIDs(_ list: [ConciergeChat]) -> Set<String> {
-        Set(list.prefix(liveNameLimit).map(\.id))
-    }
-
     /// Takes a list in the drawer's order, or close to it.
     private func apply(_ list: [ConciergeChat]) {
         let list = Self.resorted(list, lastActive: lastActive, pinnedAt: pinnedAt)
@@ -351,22 +359,10 @@ final class TopicChatsStore {
         if !loaded { loaded = true }
         // An open chat the list did not hold yet is decided before it is read.
         decideOpen()
-        let ids = Self.liveIDs(list)
-        for (id, token) in chatTokens where !ids.contains(id) {
-            backend.events.unsubscribe(token)
-            chatTokens[id] = nil
-        }
-        for id in ids where chatTokens[id] == nil {
-            chatTokens[id] = backend.events.subscribe(LiveTopic.chat(id)) { [weak self] event in
-                self?.handle(event)
-            }
-        }
     }
 
     private func handle(_ event: LiveEvent) {
         switch event {
-        case .sessionName(let id, let name):
-            if let index = chats.firstIndex(where: { $0.id == id }) { chats[index].name = name }
         case .sessionRunning(let id, let running):
             // A turn starting may be in a new topic chat, or moves one up; a
             // turn ending changes its unread count. The refetch brings the

@@ -2,10 +2,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   createHelperPermissionCache,
+  type ComputerUseOptInSource,
   type EnsureComputerUseHelper,
   type HelperPermissionCache,
+  isComputerUseOptedIn,
   launchPermissionSetup,
   probeHelperPermissions,
+  setComputerUseOptIn,
 } from "@rome-os/node-core/host";
 import { shell } from "electron";
 
@@ -34,6 +37,8 @@ export function createComputerUseSettings(
     permissionCacheTtlMs?: number;
     forceCooldownMs?: number;
     now?: () => number;
+    isOptedIn?: () => boolean;
+    setOptedIn?: (optedIn: boolean, source?: ComputerUseOptInSource) => void;
   } = {},
 ) {
   const {
@@ -41,6 +46,7 @@ export function createComputerUseSettings(
     permissionCacheTtlMs = 15_000,
     forceCooldownMs,
     now = Date.now,
+    isOptedIn = isComputerUseOptedIn,
     permissionCache = createHelperPermissionCache({ probe: probePermissions, now }),
   } = options;
   const listeners = new Set<() => void>();
@@ -56,24 +62,31 @@ export function createComputerUseSettings(
   }
   const status = () => {
     const active = enabled();
+    const optedIn = isOptedIn();
     const path = presentPath();
     const helperPresent = Boolean(path || options.helperAvailable?.());
     const permissionsGranted = Boolean(
-      active && path && permissionCache.peek(path)?.result === true,
+      active && optedIn && path && permissionCache.peek(path)?.result === true,
     );
     const state = !active
       ? "off"
       : !helperPresent
         ? "helper_missing"
-        : permissionsGranted
-          ? "on"
-          : "needs_permission";
-    return { enabled: active, helperPresent, permissionsGranted, state } as const;
+        : !optedIn
+          ? "not_set_up"
+          : permissionsGranted
+            ? "on"
+            : "needs_permission";
+    return { enabled: active, helperPresent, optedIn, permissionsGranted, state } as const;
   };
   let published: ReturnType<typeof status> | undefined;
   function publishIfChanged() {
     const current = status();
-    if (published?.state === current.state && published.helperPresent === current.helperPresent)
+    if (
+      published?.state === current.state &&
+      published.helperPresent === current.helperPresent &&
+      published.optedIn === current.optedIn
+    )
       return;
     published = current;
     for (const listener of listeners) listener();
@@ -81,7 +94,7 @@ export function createComputerUseSettings(
   let invalidatingLocally = false;
   permissionCache.onChange(() => {
     publishIfChanged();
-    if (invalidatingLocally) return;
+    if (invalidatingLocally || !isOptedIn()) return;
     const path = enabled() ? presentPath() : undefined;
     if (path && !permissionCache.peek(path)) {
       void refreshPermissions();
@@ -104,13 +117,40 @@ export function createComputerUseSettings(
     publishIfChanged();
   }
   async function refreshPermissions({ force = false } = {}): Promise<void> {
+    if (!isOptedIn()) {
+      publishIfChanged();
+      return;
+    }
     const path = enabled() ? presentPath() : undefined;
     if (!path) {
       invalidatePermissions();
       return;
     }
     publishIfChanged();
-    await permissionCache.check(path, { ttlMs: permissionCacheTtlMs, force, forceCooldownMs });
+    await permissionCache.check(path, {
+      ttlMs: permissionCacheTtlMs,
+      force,
+      forceCooldownMs,
+    });
+  }
+  function refreshForLifecycle({ activate = false } = {}): void {
+    if (!enabled() || !isOptedIn()) return;
+    void Promise.resolve().then(async () => {
+      if (!enabled() || !isOptedIn()) return;
+      if (!presentPath() && options.helperAvailable?.() && options.ensureHelper) {
+        await ensureReady();
+      }
+      await refreshPermissions({ force: activate && status().state === "needs_permission" });
+    });
+  }
+  function recordOptIn(optedIn: boolean, source?: ComputerUseOptInSource) {
+    if (options.setOptedIn) options.setOptedIn(optedIn, source);
+    else setComputerUseOptIn(optedIn, { source });
+  }
+  function setOptedIn(optedIn: boolean, source: ComputerUseOptInSource = "manual") {
+    recordOptIn(optedIn, source);
+    if (!optedIn) invalidatePermissions();
+    else publishIfChanged();
   }
   function refreshAfterSetup() {
     invalidatePermissions();
@@ -125,6 +165,11 @@ export function createComputerUseSettings(
     return ready;
   }
   const openGuided = async (pane?: ComputerUsePane) => {
+    try {
+      setOptedIn(true, "tray");
+    } catch {
+      // Allow opening the permission guide even if the preference file cannot be written.
+    }
     invalidatePermissions();
     for (const force of [false, true]) {
       if (force && !options.ensureHelper) break;
@@ -155,5 +200,18 @@ export function createComputerUseSettings(
     if (path) shell.showItemInFolder(path);
   };
 
-  return { status, setup, open, revealHelper, refreshPermissions, invalidatePermissions, onChange };
+  return {
+    get optedIn() {
+      return isOptedIn();
+    },
+    setOptedIn,
+    status,
+    setup,
+    open,
+    revealHelper,
+    refreshPermissions,
+    refreshForLifecycle,
+    invalidatePermissions,
+    onChange,
+  };
 }

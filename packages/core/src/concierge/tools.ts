@@ -4,15 +4,15 @@
 // changes its settings, `react` puts an emoji on a guardian message,
 // `connect_card` shows a card that connects a service,
 // `show_card` shows a card the Concierge composes itself, and `card_forward`
-// and `answer_forward` pass on a task chat's card and answer as they are.
+// passes on a task chat's card as it is.
 
 import { randomUUID } from "node:crypto";
 import { pushBody } from "./push.js";
-import { turnPrompts as turnPromptsOf } from "./reply-target.js";
+import { ownPrompts, turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
 import type { ForwardedFrom, TaskChatWaitedOn } from "@rome/api-types/chat";
 import type { AgentPlan } from "@rome/api-types/trace-segments";
-import { CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
+import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
 import { finiteOrNull, type TaskStatusView } from "./tasks.js";
@@ -32,6 +32,7 @@ import {
   conversationTitleLength,
 } from "../core/conversation-title.js";
 import { REPLY_TO_PARAMETER, romeToolRunner, type RomeTool } from "../agent/index.js";
+import { webchatSessionKey } from "../core/agent-session-key.js";
 import type { TaskInputSender, SessionToolContext } from "../core/session-tools.js";
 import { createLogger } from "../logger.js";
 import { getWebchatProjectsRoot, resolveAgentProjectPath } from "../webchat/projects.js";
@@ -42,12 +43,18 @@ import {
   isConciergeAgent,
   isConciergeChat,
   isMainConciergeChat,
+  MILESTONE_KINDS,
+  SEND_BACK_MAX,
+  STARTS_PER_TURN_MAX,
+  type MilestoneKind,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
-import { answerBody, conclusionOf, NOTHING_TO_REPORT } from "./conclusion.js";
+import { answerBody } from "./conclusion.js";
 import {
-  answerTextIn,
+  ANSWER_MAX_CHARS,
+  answerPart,
   finalAnswer,
+  finalAnswerText,
   hasText,
   latestSaid,
   MAX_READ_LIMIT,
@@ -105,6 +112,41 @@ function planForRead({ steps }: AgentPlan) {
       status: step.status,
     };
   });
+}
+
+/**
+ * A running turn's plan in one line, as chat_list gives it: the step in
+ * progress, counted from one, out of all steps, such as `3/7: writing tests`.
+ * Null for a plan with no steps.
+ */
+export function planLine({ steps }: AgentPlan): string | null {
+  if (steps.length === 0) return null;
+  const next = steps.findIndex((step) => step.status !== "completed");
+  if (next === -1) return `${steps.length}/${steps.length}: done`;
+  const text = steps[next].text.replace(/\s+/g, " ").trim();
+  const cut = text.length > PLAN_STEP_CHARS ? `${text.slice(0, PLAN_STEP_CHARS - 1)}…` : text;
+  return `${next + 1}/${steps.length}: ${cut}`;
+}
+
+/** At most this many tasks in one chat_list read what they delivered. */
+const LIST_DELIVERED_MAX = 20;
+/** How many of a task's latest messages chat_list looks through for its result. */
+const LIST_DELIVERED_ANSWERS = 6;
+
+/** About this many characters of the opening of a task's latest answer show in chat_list. */
+export const LIST_RESULT_CHARS = 200;
+
+/** What a task delivered last, as chat_list gives it: the opening of its answer. */
+export function deliveredOf(answer: string): { result: string } | null {
+  const text = answerBody(answer).replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  const chars = Array.from(text);
+  return {
+    result:
+      chars.length > LIST_RESULT_CHARS
+        ? `${chars.slice(0, LIST_RESULT_CHARS - 1).join("")}…`
+        : text,
+  };
 }
 
 function requireString(args: Record<string, unknown>, field: string): string {
@@ -171,6 +213,11 @@ function compactTask(
   status: TaskStatusView | undefined,
   details: boolean,
   schedule?: TaskScheduleView | null,
+  extra: {
+    delivered?: ReturnType<typeof deliveredOf>;
+    plan?: string | null;
+    milestone?: string | null;
+  } = {},
 ) {
   return {
     chatId: chat.id,
@@ -185,6 +232,11 @@ function compactTask(
       ? { laterAt: new Date(status?.laterAt as number).toISOString() }
       : {}),
     ...(sourceMessageId ? { startMessageId: sourceMessageId } : {}),
+    // What it delivered last and where its running turn stands, so a renewed
+    // session knows each task without chat_read.
+    ...(extra.plan ? { plan: extra.plan } : {}),
+    ...(extra.milestone ? { milestone: extra.milestone } : {}),
+    ...(extra.delivered ?? {}),
     ...(schedule
       ? {
           schedule: {
@@ -285,11 +337,81 @@ function toolUseOf(content: string): string | undefined {
  * Concierge's. Each handler acts on the session's running turn and fails
  * when none runs.
  */
+/** The longest milestone report, in characters. */
+export const MILESTONE_MAX_CHARS = 300;
+
+/** How much of an answer the Concierge gave for the guardian its task's note keeps. */
+const DECIDED_NOTE_CHARS = 300;
+/** How many answers the Concierge gave for the guardian a task's note keeps, newest last. */
+const DECIDED_NOTES_KEPT = 3;
+const DECIDED_PREFIX = "Decided for the guardian (";
+
+/** `note` with `decided` added and only the newest {@link DECIDED_NOTES_KEPT} decided lines left. */
+function withDecided(note: string | null, decided: string): string {
+  const lines = [...(note ?? "").split("\n").filter(Boolean), decided];
+  const decidedLines = lines.filter((line) => line.startsWith(DECIDED_PREFIX));
+  const dropped = new Set(decidedLines.slice(0, -DECIDED_NOTES_KEPT));
+  return lines.filter((line) => !dropped.has(line)).join("\n");
+}
+
+/**
+ * The tool a task chat's session reports a milestone to its Concierge with,
+ * and only a task chat's: no other chat has a Concierge listening.
+ */
+function progressReportTool(service: ConciergeService, context: SessionToolContext): RomeTool {
+  return {
+    name: "progress_report",
+    description:
+      "Record a milestone of long work for the guardian's progress view, before your final answer: plan_set when you have settled the plan, phase_done when a large part is finished. Never on a timer and never for the result itself, which your final answer carries. It reaches the guardian only when they ask for progress: ask a question with a question card, and tell a failure in your answer.",
+    inputSchema: {
+      type: "object",
+      required: ["kind", "text"],
+      properties: {
+        kind: { type: "string", enum: [...MILESTONE_KINDS] },
+        text: {
+          type: "string",
+          description: `What happened, plainly, for the Concierge, at most ${MILESTONE_MAX_CHARS} characters, with any number, id or link exact.`,
+        },
+      },
+    },
+    handler: (input) =>
+      runTool("progress_report", input, async (args) => {
+        const kind = MILESTONE_KINDS.find((known) => known === args.kind) as
+          | MilestoneKind
+          | undefined;
+        if (!kind) throw new Error(`kind must be one of ${MILESTONE_KINDS.join(", ")}.`);
+        const text = requireString(args, "text").trim();
+        if (Array.from(text).length > MILESTONE_MAX_CHARS) {
+          throw new Error(
+            `Not sent: the report is over ${MILESTONE_MAX_CHARS} characters. Say it shorter.`,
+          );
+        }
+        const thread = context.getThreadContext();
+        const chatId = thread?.channel === "webchat" ? thread.threadId : undefined;
+        if (!chatId || !(await service.reportMilestone(chatId, kind, text))) {
+          throw new Error("This chat is no task chat: there is no Concierge to report to.");
+        }
+        return { reported: kind };
+      }),
+  };
+}
+
 export async function buildConciergeTools(
   service: ConciergeService,
   context: SessionToolContext,
 ): Promise<RomeTool[]> {
-  if (!isConciergeAgent(context.agentName) || context.isSubagent) return [];
+  if (context.isSubagent) return [];
+  if (!isConciergeAgent(context.agentName)) {
+    // A task chat's own session reports milestones to its Concierge: not a
+    // fork or side chat of it, which is a chat of its own on another key.
+    const thread = context.getThreadContext();
+    if (thread?.channel !== "webchat" || !thread.threadId) return [];
+    if (context.channelThreadKey !== webchatSessionKey(thread.threadId)) return [];
+    const chat = await service.deps.webchatRepo.getSession(thread.threadId).catch(() => null);
+    return chat?.triggerKind === TASK_CHAT_TRIGGER_KIND && !chat.parentSessionId
+      ? [progressReportTool(service, context)]
+      : [];
+  }
   const { webchatRepo, messages, tasks } = service.deps;
   // On a connection the Concierge keeps every tool: only where a message goes
   // differs. `say` sends to the platform, a task started there reports to that
@@ -635,28 +757,51 @@ export async function buildConciergeTools(
   // card asks, or a forwarded card's preview; one marked private pushes a fixed
   // line.
   // A chat on a connection rings no phone: the platform tells its readers.
-  const said = (
-    chatId: string,
-    turnId: string,
-    ownWords: string | null,
-    isPrivate = false,
-    resultOf?: string,
-  ) => {
+  const said = (chatId: string, turnId: string, ownWords: string | null, isPrivate = false) => {
     if (onConnection) return;
     service.said({
       turnId,
       chatId,
       ownWords,
       ...(isPrivate ? { private: true } : {}),
-      ...(resultOf !== undefined ? { resultOf } : {}),
       level: context.getTurnPushLevel(),
     });
+  };
+
+  // What task chat `taskChatId` delivered last: its newest text answer. A
+  // card's line or an approval's preview is no result, so it never hides one.
+  const lastDelivered = async (taskChatId: string) => {
+    const answers = await latestSaid(
+      messages,
+      taskChatPlace(taskChatId),
+      LIST_DELIVERED_ANSWERS,
+      (message) =>
+        message.direction === "fromRome" &&
+        hasText(message) &&
+        !message.card &&
+        !message.widgetLinesOnly,
+    );
+    for (const answer of answers.reverse()) {
+      const delivered = deliveredOf(answer.body.text);
+      if (delivered) return delivered;
+    }
+    return null;
   };
 
   // The messages this turn answers (reply-target.ts).
   const turnPrompts = () => {
     const { chatId, turnId } = currentTurn();
     return turnPromptsOf(service, chatId, turnId);
+  };
+
+  // Whether a person sent a message this turn took: an automation's or an
+  // agent's input does not count, nor a message an earlier, cut-short turn
+  // handed on, so a turn that only reports on tasks never counts.
+  const personWroteThisTurn = async () => {
+    const { chatId, turnId } = currentTurn();
+    return (await ownPrompts(service, chatId, turnId)).some(
+      (row) => automatedSource(row.senderId) === null,
+    );
   };
 
   // The guardian messages turn `turnId` took, as its prompts.
@@ -1063,101 +1208,6 @@ export async function buildConciergeTools(
     return id;
   };
 
-  // The answer turn `turnId` of task chat `taskChatId` wrote, read from its
-  // trace, or null when the trace is gone or holds none.
-  const traceAnswerText = async (taskChatId: string, answerTurn: string | undefined) => {
-    if (!answerTurn) return null;
-    try {
-      const trace = await webchatRepo.getTraceContentByTurn(taskChatId, answerTurn);
-      if (!trace?.content) return null;
-      const events: unknown = JSON.parse(trace.content);
-      return Array.isArray(events) ? answerTextIn(events) : null;
-    } catch {
-      return null;
-    }
-  };
-
-  // Forwards the final answer of task chat `taskChatId` as it is: its body,
-  // which the guardian reads whole, as one long message replying to
-  // `replyTo`, else to the task's start message, then each card that answer
-  // showed, replying to the same message. Everything that can refuse comes
-  // before anything is said. Forwarding the same answer twice in one turn
-  // to the same message is one message.
-  const forwardAnswer = async (
-    taskChatId: string,
-    title: string,
-    isPrivate: boolean,
-    replyTo: string | undefined,
-  ) => {
-    const { chatId, turnId } = currentTurn();
-    if (onConnection && isPrivate) {
-      throw new Error(
-        "This chat has no private messages. Nothing was sent: tell the result from the conclusion with say, without the secret.",
-      );
-    }
-    // A turn still running, or a question or approval waiting, means the
-    // latest answer is not the one this result is about.
-    if (service.dashboard.chats.activeTurns(taskChatId).length > 0) {
-      throw new Error(
-        `Task chat ${taskChatId} is still working. Nothing was sent: forward its answer once its turn ends.`,
-      );
-    }
-    if ((await webchatRepo.awaitingGuardianSince([taskChatId])).has(taskChatId)) {
-      throw new Error(
-        `Task chat ${taskChatId} waits on the guardian's answer to its question or approval. Nothing was sent: forward that card with card_forward.`,
-      );
-    }
-    const final = await finalAnswer(messages, taskChatPlace(taskChatId), { ownText: true });
-    const answer = final?.answer;
-    if (!answer) {
-      throw new Error(
-        `Task chat ${taskChatId} has no answer with text yet. Nothing was sent. For a card it showed, use card_forward.`,
-      );
-    }
-    const text = (await traceAnswerText(taskChatId, answer.turnId)) ?? answer.body.text;
-    const conclusion = conclusionOf(text);
-    if (conclusion.kind === "found" && conclusion.text === NOTHING_TO_REPORT) {
-      throw new Error(
-        "Its conclusion has nothing to report. Nothing was sent, and nothing needs to be.",
-      );
-    }
-    const body = answerBody(text);
-    if (!body) {
-      throw new Error(
-        "Its answer holds nothing beyond its conclusion. Nothing was sent: tell the result from the conclusion with say.",
-      );
-    }
-    const named = await replyTargetOf(replyTo);
-    const key = sayKey(`answer:${answer.id}`, named?.id);
-    const task = await tasks.repo.findBySession(taskChatId);
-    const target = named ?? (await startMessageOf(task?.id));
-    let messageId = service.saidInTurn(turnId, key);
-    if (!messageId) {
-      messageId = await addMessage([{ type: "text", content: body, format: "long" }], target);
-      service.keepSaid(turnId, key, messageId);
-      if (task) {
-        service.noteSaid(task.id);
-        await writeStatus("settle", () => tasks.resultSaid(task.id));
-      }
-      await settleAnswered(named?.id, task?.id);
-      // The push names the task only: the body may hold a secret no one marked.
-      said(chatId, turnId, null, isPrivate, title);
-    }
-    // The answer is said by now, so a card that cannot go is reported, not
-    // thrown: a refusal would read as nothing sent.
-    const cards: string[] = [];
-    const cardsNotSent: Array<{ cardId: string; reason: string }> = [];
-    for (const card of final.cards) {
-      try {
-        cards.push(await forwardCard(card.card, card.id, { chatId: taskChatId, title }, named));
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        cardsNotSent.push({ cardId: card.id, reason });
-      }
-    }
-    return { messageId, cards, cardsNotSent };
-  };
-
   const tools: RomeTool[] = [
     {
       name: "say",
@@ -1281,7 +1331,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The request for the other agent, which does not see this conversation: the guardian's request in their own words and language first, then only what the agent cannot know (resolved dates, facts from memory or this chat, attached file paths, the folder). Ask for the output the guardian asked for, as they asked it, and add no delivery form they did not ask for: no file to save, no closing conclusion or summary, no version for someone else, no card.",
+              "The request for the other agent, which does not see this conversation, written the way the guardian would ask it, in their voice and language, so it stands on its own: their numbers and must or never words as they said them, what they point to resolved, and only what this conversation settled added. The agent reads memory and the chat's instructions itself.",
           },
           skill: {
             type: "string",
@@ -1335,152 +1385,172 @@ export async function buildConciergeTools(
           // Read before any await: a message merged into the turn may change
           // who it acts for.
           const actor = context.getTurnActor?.();
-          currentTurn();
-          // Checked before anything starts, so a refusal leaves nothing behind.
-          const title = requireChatName(args, "title");
-          const brief = requireString(args, "brief");
-          const requestedSkill = optionalString(args, "skill");
-          const skill = requestedSkill ? service.deps.skillCatalog.find(requestedSkill) : undefined;
-          // Like the other optional fields, null or empty means no skill.
-          if (requestedSkill && !skill) {
+          const turn = currentTurn();
+          // One request splits into one task per independent part, but a
+          // turn that starts many is merging or over-splitting.
+          // The slot is taken now, so starts called side by side count each
+          // other, and given back if this one does not start.
+          if (!service.reserveStart(turn)) {
             throw new Error(
-              `Unknown skill: ${requestedSkill}. Pass the exact name from the slash command.`,
+              `Not started: this turn already started ${STARTS_PER_TURN_MAX} tasks. Keep dependent steps in one task, and send more work into a task you started with chat_send.`,
             );
           }
-          const messageId = optionalString(args, "messageId");
-          // A scheduled task runs first at its time, not now.
-          const schedule =
-            args.schedule === undefined || args.schedule === null
-              ? null
-              : parseTaskSchedule(args.schedule, brief);
-          // Each run sends the brief with the skill the first send would have.
-          if (schedule && skill) schedule.skill = skill.name;
-          if (schedule && !service.deps.schedules)
-            throw new Error("Rome cannot schedule tasks here");
-          // Settled before the chat starts, so a refusal leaves nothing running.
-          // A chat on a connection keeps no dashboard message for the task to
-          // point to.
-          const sourceMessageId = onConnection
-            ? undefined
-            : await sourceMessageForTask(messageId, optionalString(args, "answers"));
-          // The guardian message the task is for, if one can tell. Checked
-          // before anything starts.
-          const prompt = onConnection
-            ? undefined
-            : await promptFor(optionalString(args, "answers"), sourceMessageId);
-          const { chatId: conciergeChatId, turnId } = currentTurn();
-          // A retry may rename the task: a start counts as failed before by
-          // its title or its brief.
-          const startKeys = [title, `brief:${brief}`];
-          const failedBefore = startKeys
-            .map((key) => service.failedStart(conciergeChatId, turnId, key))
-            .find((id) => id !== null);
-          if (failedBefore) {
-            throw new Error(
-              `Task chat ${failedBefore} already failed to start this turn and ended failed. Do not start it again; tell the guardian.`,
-            );
-          }
-          // The task chat is the owner's, private to them as their Concierge is.
-          const strength = optionalEnum(args, "model", ["fast", "strong"] as const);
-          const effort = optionalEnum(args, "effort", ["low", "high"] as const);
-          // Left out, the task runs as a task chat always has: on its agent's
-          // tier, at the dashboard's effort.
-          const model = strength
-            ? ((await service.taskModel(conciergeChatId, strength)) ?? undefined)
-            : undefined;
-          // The chat exists before its first turn runs, so a start that fails
-          // is a task chat whose first turn failed: its owner opens it to read
-          // what went wrong, and writes in it to try again.
-          const deviceFolder = taskDeviceFolder(args.deviceFolder);
-          const projectPath = await taskProjectPath(optionalString(args, "project"));
-          // "default" is no folder of its own, so it goes with a device folder.
-          const ownProject = projectPath === DEFAULT_WEBCHAT_PROJECT_NAME ? undefined : projectPath;
-          if (ownProject && deviceFolder) {
-            throw new Error("Pass project or deviceFolder, not both: a task works in one folder.");
-          }
-          const chatId = await service.dashboard.chats.startChat(
-            {
-              agentName: optionalString(args, "agent"),
-              projectPath: deviceFolder ? undefined : projectPath,
-              ...(deviceFolder ? { deviceFolder } : {}),
-              ...(model ? { model } : {}),
-              ...(effort ? { reasoningEffort: effort } : {}),
-            },
-            await starterHere(actor),
-          );
-          // The first message would rename the chat, so it is named again once
-          // that is sent. The task already runs, so a failure here must not read
-          // as a failed start that the agent retries.
-          const nameChat = async () => {
-            await webchatRepo.updateSessionName(chatId, title).catch((error: unknown) =>
-              log.warn("failed to name a task chat", {
-                chatId,
-                error: error instanceof Error ? error.message : String(error),
-              }),
-            );
-          };
-          let made = false;
+          let started = false;
           try {
-            // Marked before the first turn, so that turn's event already sees it.
-            await webchatRepo.setSessionTrigger(chatId, {
-              triggerKind: TASK_CHAT_TRIGGER_KIND,
-              triggerName: title,
-            });
-            // Named before the first turn: the chat is the task, and its name
-            // is the task's.
-            await nameChat();
-            // Its row exists before the first turn, so that turn's events find it.
-            await tasks.repo.create(chatId, { chatId: conciergeChatId, sourceMessageId });
-            made = true;
-            if (schedule) {
-              await service.deps.schedules?.set(
-                { id: chatId, title, owner: await starterHere(actor) },
-                schedule,
-              );
-            } else {
-              await sendLinked(
-                chatId,
-                prompt,
-                () => sendInput(sender, chatId, brief, skill?.name),
-                { keepOnFailure: true },
+            // Checked before anything starts, so a refusal leaves nothing behind.
+            const title = requireChatName(args, "title");
+            const brief = requireString(args, "brief");
+            const requestedSkill = optionalString(args, "skill");
+            const skill = requestedSkill
+              ? service.deps.skillCatalog.find(requestedSkill)
+              : undefined;
+            // Like the other optional fields, null or empty means no skill.
+            if (requestedSkill && !skill) {
+              throw new Error(
+                `Unknown skill: ${requestedSkill}. Pass the exact name from the slash command.`,
               );
             }
-          } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-            if (!made) {
-              // No task was made: no chat is left behind.
-              await webchatRepo.deleteSession(chatId).catch((cleanup: unknown) =>
-                log.warn("failed to remove a chat that did not become a task", {
+            const messageId = optionalString(args, "messageId");
+            // A scheduled task runs first at its time, not now.
+            const schedule =
+              args.schedule === undefined || args.schedule === null
+                ? null
+                : parseTaskSchedule(args.schedule, brief);
+            // Each run sends the brief with the skill the first send would have.
+            if (schedule && skill) schedule.skill = skill.name;
+            if (schedule && !service.deps.schedules)
+              throw new Error("Rome cannot schedule tasks here");
+            // Settled before the chat starts, so a refusal leaves nothing running.
+            // A chat on a connection keeps no dashboard message for the task to
+            // point to.
+            const sourceMessageId = onConnection
+              ? undefined
+              : await sourceMessageForTask(messageId, optionalString(args, "answers"));
+            // The guardian message the task is for, if one can tell. Checked
+            // before anything starts.
+            const prompt = onConnection
+              ? undefined
+              : await promptFor(optionalString(args, "answers"), sourceMessageId);
+            const { chatId: conciergeChatId, turnId } = currentTurn();
+            // A retry may rename the task: a start counts as failed before by
+            // its title or its brief.
+            const startKeys = [title, `brief:${brief}`];
+            const failedBefore = startKeys
+              .map((key) => service.failedStart(conciergeChatId, turnId, key))
+              .find((id) => id !== null);
+            if (failedBefore) {
+              throw new Error(
+                `Task chat ${failedBefore} already failed to start this turn and ended failed. Do not start it again; tell the guardian.`,
+              );
+            }
+            // The task chat is the owner's, private to them as their Concierge is.
+            const strength = optionalEnum(args, "model", ["fast", "strong"] as const);
+            const effort = optionalEnum(args, "effort", ["low", "high"] as const);
+            // Left out, the task runs as a task chat always has: on its agent's
+            // tier, at the dashboard's effort.
+            const model = strength
+              ? ((await service.taskModel(conciergeChatId, strength)) ?? undefined)
+              : undefined;
+            // The chat exists before its first turn runs, so a start that fails
+            // is a task chat whose first turn failed: its owner opens it to read
+            // what went wrong, and writes in it to try again.
+            const deviceFolder = taskDeviceFolder(args.deviceFolder);
+            const projectPath = await taskProjectPath(optionalString(args, "project"));
+            // "default" is no folder of its own, so it goes with a device folder.
+            const ownProject =
+              projectPath === DEFAULT_WEBCHAT_PROJECT_NAME ? undefined : projectPath;
+            if (ownProject && deviceFolder) {
+              throw new Error(
+                "Pass project or deviceFolder, not both: a task works in one folder.",
+              );
+            }
+            const chatId = await service.dashboard.chats.startChat(
+              {
+                agentName: optionalString(args, "agent"),
+                projectPath: deviceFolder ? undefined : projectPath,
+                ...(deviceFolder ? { deviceFolder } : {}),
+                ...(model ? { model } : {}),
+                ...(effort ? { reasoningEffort: effort } : {}),
+              },
+              await starterHere(actor),
+            );
+            // The first message would rename the chat, so it is named again once
+            // that is sent. The task already runs, so a failure here must not read
+            // as a failed start that the agent retries.
+            const nameChat = async () => {
+              await webchatRepo.updateSessionName(chatId, title).catch((error: unknown) =>
+                log.warn("failed to name a task chat", {
                   chatId,
-                  error: cleanup instanceof Error ? cleanup.message : String(cleanup),
+                  error: error instanceof Error ? error.message : String(error),
                 }),
               );
-              throw error;
-            }
-            // A task chat whose first turn failed: it ended failed, and its
-            // chat stays for its owner to read.
-            await nameChat();
-            await tasks.repo.markStartFailed(chatId);
-            for (const key of startKeys) {
-              service.noteFailedStart(conciergeChatId, turnId, key, chatId);
-            }
-            throw new Error(
-              `${reason} Task chat ${chatId} did not start and ended failed; its owner can read the error there. Do not start it again; tell the guardian.`,
-            );
-          }
-          await nameChat();
-          const link = taskLink(title, chatId);
-          if (schedule) {
-            const view = await service.deps.schedules?.of(chatId);
-            return {
-              chatId,
-              link,
-              scheduled: view?.nextRunAt
-                ? `First run ${new Date(view.nextRunAt).toISOString()}. Nothing runs before then.`
-                : "Scheduled.",
             };
+            let made = false;
+            try {
+              // Marked before the first turn, so that turn's event already sees it.
+              await webchatRepo.setSessionTrigger(chatId, {
+                triggerKind: TASK_CHAT_TRIGGER_KIND,
+                triggerName: title,
+              });
+              // Named before the first turn: the chat is the task, and its name
+              // is the task's.
+              await nameChat();
+              // Its row exists before the first turn, so that turn's events find it.
+              await tasks.repo.create(chatId, { chatId: conciergeChatId, sourceMessageId });
+              made = true;
+              if (schedule) {
+                await service.deps.schedules?.set(
+                  { id: chatId, title, owner: await starterHere(actor) },
+                  schedule,
+                );
+              } else {
+                await sendLinked(
+                  chatId,
+                  prompt,
+                  () => sendInput(sender, chatId, brief, skill?.name),
+                  { keepOnFailure: true },
+                );
+              }
+            } catch (error) {
+              const reason = error instanceof Error ? error.message : String(error);
+              if (!made) {
+                // No task was made: no chat is left behind.
+                await webchatRepo.deleteSession(chatId).catch((cleanup: unknown) =>
+                  log.warn("failed to remove a chat that did not become a task", {
+                    chatId,
+                    error: cleanup instanceof Error ? cleanup.message : String(cleanup),
+                  }),
+                );
+                throw error;
+              }
+              // A task chat whose first turn failed: it ended failed, and its
+              // chat stays for its owner to read.
+              await nameChat();
+              await tasks.repo.markStartFailed(chatId);
+              for (const key of startKeys) {
+                service.noteFailedStart(conciergeChatId, turnId, key, chatId);
+              }
+              throw new Error(
+                `${reason} Task chat ${chatId} did not start and ended failed; its owner can read the error there. Do not start it again; tell the guardian.`,
+              );
+            }
+            await nameChat();
+            started = true;
+            const link = taskLink(title, chatId);
+            if (schedule) {
+              const view = await service.deps.schedules?.of(chatId);
+              return {
+                chatId,
+                link,
+                scheduled: view?.nextRunAt
+                  ? `First run ${new Date(view.nextRunAt).toISOString()}. Nothing runs before then.`
+                  : "Scheduled.",
+              };
+            }
+            return { chatId, link };
+          } finally {
+            if (!started) service.releaseStart(turn);
           }
-          return { chatId, link };
         }),
     },
     {
@@ -1493,7 +1563,11 @@ export async function buildConciergeTools(
         required: ["chatId", "text"],
         properties: {
           chatId: { type: "string" },
-          text: { type: "string", description: "The message for the other agent." },
+          text: {
+            type: "string",
+            description:
+              "The message for the other agent, written as the guardian's own by the rule for a brief: their words, what they point to resolved, and only facts settled in this conversation; no fact from memory.",
+          },
           answers: {
             type: "string",
             description:
@@ -1517,14 +1591,58 @@ export async function buildConciergeTools(
           const relayed = onConnection
             ? undefined
             : await relayedMessage(optionalString(args, "answers"));
+          // A send no person's message carries is the Concierge's own. To a
+          // task waiting on the guardian's answer, it answers for them, and
+          // the task's note records it once sent; an approval is the
+          // guardian's to give, so its note records none. In a turn that
+          // checks the task's result, it sends the result back for what is
+          // missing, at most SEND_BACK_MAX times per request. Any other send,
+          // such as a routine's or a deferred reminder's, counts as neither.
+          // New work from a person starts the count again.
+          const own = task && !relayed && !(await personWroteThisTurn());
+          let decided: string | null = null;
+          let sendBack: { taskId: string; request: string | null } | null = null;
+          if (task && !own) service.resetSendBacks(task.id);
+          if (task && own) {
+            const status = (await tasks.statusOf([task])).get(task.id);
+            if (status?.status === "needs_you") {
+              if (status.openWait?.kind !== "approval") {
+                decided = `${DECIDED_PREFIX}${new Date().toISOString().slice(0, 10)}): ${Array.from(text.replace(/\s+/g, " ").trim()).slice(0, DECIDED_NOTE_CHARS).join("")}`;
+              }
+            } else if (service.checksResult(currentTurn().chatId, task.id)) {
+              sendBack = { taskId: task.id, request: task.sourceMessageId?.toString() ?? null };
+              if (!service.countSendBack(sendBack.taskId, sendBack.request)) {
+                throw new Error(
+                  `Not sent: this request already went back to the task ${SEND_BACK_MAX} times. Tell the guardian the result there is, and in one clause what is still missing.`,
+                );
+              }
+            }
+          }
           // New work for a task the guardian or you stopped takes it up again.
           if (task) await tasks.repo.resume(task.id);
           // A scheduled task's runs are no work for one message: it links and moves none.
           const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
-          if (task && !scheduled) {
-            await sendLinked(task.id, relayed, () => sendInput(sender, chatId, text));
-            if (relayed) await pointTaskTo(chatId, relayed);
-          } else await sendInput(sender, chatId, text);
+          // Instructions of its chat that changed since the task read them
+          // ride this follow-up: its session read them when it opened.
+          const changed = await service.changedTaskInstructions(chatId);
+          const sent = changed ? `${text}\n\n${changed.section}` : text;
+          try {
+            if (task && !scheduled) {
+              await sendLinked(task.id, relayed, () => sendInput(sender, chatId, sent));
+              if (relayed) await pointTaskTo(chatId, relayed);
+            } else await sendInput(sender, chatId, sent);
+          } catch (error) {
+            // Nothing reached the task: it went back no time.
+            if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
+            throw error;
+          }
+          // The task read the instructions it was sent.
+          changed?.given();
+          if (task && decided) {
+            const now = (await tasks.repo.get(task.id)) ?? task;
+            await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
+            log.info("concierge.decided", { chatId: currentTurn().chatId, taskChatId: chatId });
+          }
           return "Sent; the task chat takes it as input.";
         }),
     },
@@ -1544,6 +1662,11 @@ export async function buildConciergeTools(
             maximum: MAX_READ_LIMIT,
             description: `How many latest messages to return. Defaults to ${DEFAULT_READ_LIMIT}.`,
           },
+          from: {
+            type: "integer",
+            minimum: 0,
+            description: `Where in each message's text to start, in characters, to read the rest of a long answer, as a task event's \`answer\` line counts them. Each message returns at most ${ANSWER_MAX_CHARS} characters from there, and \`chars\` gives its whole length when it is longer. A task chat's final answer reads as its task event gave it: on its message, or as \`answer\` when it sits before a card.`,
+          },
         },
       },
       handler: (input) =>
@@ -1554,9 +1677,23 @@ export async function buildConciergeTools(
             typeof args.last === "number"
               ? Math.min(MAX_READ_LIMIT, Math.max(1, Math.floor(args.last)))
               : DEFAULT_READ_LIMIT;
+          const from = typeof args.from === "number" ? Math.max(0, Math.floor(args.from)) : 0;
           const said = await latestSaid(messages, taskChatPlace(chatId), limit, hasText);
           const row =
             chat.triggerKind === TASK_CHAT_TRIGGER_KIND ? await tasks.repo.get(chatId) : null;
+          // A task chat's final answer as its task event gave it, which a
+          // body written before a card is part of. Shown on its own message,
+          // or as `answer` when no message holds it, such as before a card.
+          const final =
+            chat.triggerKind === TASK_CHAT_TRIGGER_KIND
+              ? await finalAnswer(messages, taskChatPlace(chatId))
+              : null;
+          const traced = await finalAnswerText(webchatRepo, chatId, final);
+          const finalText = traced ? answerBody(traced) || null : null;
+          const finalPart = finalText ? answerPart(finalText, from) : null;
+          const finalId = final?.answer?.id;
+          const finalShown =
+            finalId !== undefined && said.some((message) => message.id === finalId);
           const taskStatus = row ? (await tasks.statusOf([row])).get(chatId) : undefined;
           const running = service.dashboard.chats.isRunning(chatId);
           const plan = running ? service.dashboard.chats.turnPlan(chatId) : null;
@@ -1585,18 +1722,30 @@ export async function buildConciergeTools(
                   ...(taskStatus.endReason ? { endReason: taskStatus.endReason } : {}),
                 }
               : {}),
-            messages: said.map((message) => ({
-              id: message.id,
-              role: message.direction === "fromRome" ? "assistant" : "user",
-              from: writerOf(message),
-              text: message.body.text,
-              // A task chat's card is its message, and its id is the one
-              // `card_forward` takes.
-              ...(message.card && chat.triggerKind === TASK_CHAT_TRIGGER_KIND
-                ? { cardId: message.id }
-                : {}),
-              at: message.at.toISOString(),
-            })),
+            ...(finalText && !finalShown
+              ? { answer: { text: finalPart?.text ?? "", chars: finalPart?.total ?? 0 } }
+              : {}),
+            messages: said.map((message) => {
+              // A long message comes a part at a time, so one read never
+              // floods the context. The task's final answer is the text its
+              // task event gave, read from the trace, so `from` counts the
+              // same characters the event did.
+              const isFinal = finalText !== null && message.id === finalId;
+              const part = isFinal && finalPart ? finalPart : answerPart(message.body.text, from);
+              return {
+                id: message.id,
+                role: message.direction === "fromRome" ? "assistant" : "user",
+                from: writerOf(message),
+                text: part.text,
+                ...(part.total > ANSWER_MAX_CHARS || from > 0 ? { chars: part.total } : {}),
+                // A task chat's card is its message, and its id is the one
+                // `card_forward` takes.
+                ...(message.card && chat.triggerKind === TASK_CHAT_TRIGGER_KIND
+                  ? { cardId: message.id }
+                  : {}),
+                at: message.at.toISOString(),
+              };
+            }),
           };
         }),
     },
@@ -1620,7 +1769,7 @@ export async function buildConciergeTools(
     {
       name: "chat_update",
       description:
-        "Change a task chat you started. name renames the chat, which is the task's name. note is what you keep for your later self about it: links, ids, what to check next (null clears it); the guardian never sees it. archived archives the chat, which stops its work if it is still open, or brings it back. schedule adds, changes or removes (null) its repeating schedule. Fields you leave out stay. To stop a task, use chat_stop.",
+        "Change a task chat you started. name renames the chat, which is the task's name. note is what you keep for your later self about it: links, ids, what to check next (null clears it); the guardian never sees it. archived archives the chat, which stops its work if it is still open, or brings it back. schedule adds, changes or removes (null) its repeating schedule. putOff: true when the guardian put off the question it waits on: no follow-up names it until it asks something new. Fields you leave out stay. To stop a task, use chat_stop.",
       inputSchema: {
         type: "object",
         required: ["chatId"],
@@ -1636,6 +1785,11 @@ export async function buildConciergeTools(
               "What you keep for your later self about the task. The guardian never sees it.",
           },
           archived: { type: "boolean", description: "Archive the task chat, or bring it back." },
+          putOff: {
+            type: "boolean",
+            description:
+              'True when the guardian put off the question the task waits on ("later", "先放着"): <follow_up_due> leaves it out until the task asks something new.',
+          },
           schedule: {
             ...SCHEDULE_PARAMETER,
             description:
@@ -1657,6 +1811,9 @@ export async function buildConciergeTools(
           }
           if (args.archived !== undefined && typeof args.archived !== "boolean") {
             throw new Error("archived must be a boolean");
+          }
+          if (args.putOff !== undefined && args.putOff !== true) {
+            throw new Error("putOff must be true");
           }
           const row = await tasks.repo.findBySession(chatId);
           if (!row)
@@ -1703,6 +1860,12 @@ export async function buildConciergeTools(
           }
           const now = (await tasks.repo.getWithChat(chatId)) ?? null;
           const status = now ? (await tasks.statusOf([now.row])).get(chatId) : undefined;
+          if (args.putOff === true) {
+            if (status?.status !== "needs_you") {
+              throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
+            }
+            service.putOff(chatId, status.waitingSince ?? null);
+          }
           return {
             chatId,
             title: now?.chat.name ?? name ?? row.title,
@@ -1715,7 +1878,7 @@ export async function buildConciergeTools(
     {
       name: "chat_list",
       description:
-        "List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them." +
+        'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives the opening of its latest answer as result, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them.' +
         (onConnection
           ? " Here it lists every member's chats: each person's main and topic chats with whose they are (owner), the other dashboard chats (kind dashboard chat), and every task chat."
           : ""),
@@ -1770,10 +1933,39 @@ export async function buildConciergeTools(
           const schedules = await Promise.all(
             listed.map((task) => service.deps.schedules?.of(task.row.id) ?? null),
           );
+          // What a task delivered costs a read of its chat: only for tasks
+          // that have not ended or ended recently, the newest first, capped.
+          const recentSince = Date.now() - RECENTLY_ENDED_HOURS * 60 * 60 * 1000;
+          const readable = new Set(
+            listed
+              .filter(
+                (task) =>
+                  task.status?.status !== "ended" ||
+                  (task.row.endedAt ?? task.row.updatedAt).getTime() >= recentSince,
+              )
+              .sort((a, b) => b.row.updatedAt.getTime() - a.row.updatedAt.getTime())
+              .slice(0, LIST_DELIVERED_MAX)
+              .map((task) => task.row.id),
+          );
+          const delivered = await Promise.all(
+            listed.map(async (task) =>
+              task.row.sessionId && readable.has(task.row.id)
+                ? lastDelivered(task.row.sessionId)
+                : null,
+            ),
+          );
           const taskChats = listed
-            .map((task, index) =>
-              compactTask(task, task.status, args.details === true, schedules[index]),
-            )
+            .map((task, index) => {
+              const chatId = task.row.sessionId;
+              const running = chatId ? service.dashboard.chats.isRunning(chatId) : false;
+              const plan = running ? service.dashboard.chats.turnPlan(chatId) : null;
+              const milestone = service.milestoneOf(task.row.id);
+              return compactTask(task, task.status, args.details === true, schedules[index], {
+                delivered: delivered[index],
+                plan: plan ? planLine(plan) : null,
+                milestone: milestone ? `${milestone.kind}: ${milestone.text}` : null,
+              });
+            })
             .sort((a, b) => a.chatId.localeCompare(b.chatId));
           const conciergeChats =
             wanted || onlyHere
@@ -1815,15 +2007,17 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a topic chat's settings, the same ones its Settings dialog shows: name renames it; addWorkingFolders and removeWorkingFolders change its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices. " +
-        "Only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the topic's <working_folders> header lists it. " +
+        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat or a topic chat. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
+        "Its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices: addWorkingFolders and removeWorkingFolders change them, only when the guardian asks, such as 'add ~/code/rome on my Mac to this chat'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the chat's <working_folders> header lists it. " +
+        "In a topic chat only: name renames it. The main chat keeps its name. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
         type: "object",
         properties: {
           chatId: {
             type: "string",
-            description: "The topic chat. Defaults to the chat you are in.",
+            description:
+              "The Concierge chat, the main chat or a topic chat. Defaults to the chat you are in.",
           },
           name: { type: "string", description: "A short name for the chat, shown in the sidebar." },
           addWorkingFolders: {
@@ -1837,31 +2031,88 @@ export async function buildConciergeTools(
               "Folders to take out of the list, by kind, path and, for a device folder, deviceId.",
             items: WORKING_FOLDER_PARAMETER,
           },
+          notes: {
+            type: "string",
+            description:
+              "The guardian's notes for this chat's work, in their own words, such as 'discuss with me before changing code' or 'tell me less'. Replaces the notes: keep what still holds.",
+          },
+          addDecisions: {
+            type: "array",
+            description: `Decisions to record, at most ${CHAT_DECISIONS_MAX} in all: an authorization ("you can merge my PRs when CI is green") or a lasting correction ("always metric").`,
+            items: {
+              type: "object",
+              required: ["text", "source"],
+              properties: {
+                text: { type: "string", description: "What was decided, in one line." },
+                source: {
+                  type: "string",
+                  description: "The guardian's words it rests on, briefly quoted.",
+                },
+                scope: {
+                  type: "string",
+                  description:
+                    'What kind of decision: "authorization" for something they let you or the tasks decide; leave out for a correction.',
+                },
+                taskId: { type: "string", description: "The task it came up in, if any." },
+              },
+            },
+          },
+          removeDecisions: {
+            type: "array",
+            description:
+              "Ids of decisions to take out, as the <chat_instructions> header lists them.",
+            items: { type: "string" },
+          },
         },
       },
       handler: (input) =>
         runTool("topic_update", input, async (args) => {
+          // Read before any await: a message merged into the turn may change
+          // who it acts for.
+          const actor = context.getTurnActor?.();
           const { chatId: here } = currentTurn();
           const chatId = optionalString(args, "chatId") ?? here;
           const owner = await ownerHere();
-          if (!(await service.topicChatSettings(chatId, owner))) {
+          // A chat's instructions are its own person's words: only a turn
+          // their own message started changes them, whatever a decision's
+          // scope. A task event's, an automation's or another person's turn
+          // never does, so text a task read can never become a lasting rule.
+          if (
+            (args.notes !== undefined ||
+              args.addDecisions !== undefined ||
+              args.removeDecisions !== undefined) &&
+            !(isPerson(actor) && sessionOwnerKey(actor) === owner)
+          ) {
             throw new Error(
-              `No topic chat ${chatId} of yours. The main chat has no settings here; chat_list lists your topic chats.`,
+              "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
             );
           }
           if (
+            args.notes === undefined &&
+            args.addDecisions === undefined &&
+            args.removeDecisions === undefined &&
             args.name === undefined &&
             args.addWorkingFolders === undefined &&
             args.removeWorkingFolders === undefined
           ) {
-            throw new Error("Pass name, addWorkingFolders or removeWorkingFolders.");
+            throw new Error(
+              "Pass notes, addDecisions, removeDecisions, addWorkingFolders or removeWorkingFolders, or for a topic chat name.",
+            );
           }
-          const settings = await service.updateTopicChatSettings(chatId, owner, {
+          if (!(await service.chatSettings(chatId, owner))) {
+            throw new Error(
+              `No Concierge chat ${chatId} of yours. chat_list lists your main chat and topic chats.`,
+            );
+          }
+          const updated = await service.updateChatSettings(chatId, owner, {
             name: args.name,
             addWorkingFolders: args.addWorkingFolders,
             removeWorkingFolders: args.removeWorkingFolders,
+            notes: args.notes,
+            addDecisions: args.addDecisions,
+            removeDecisions: args.removeDecisions,
           });
-          return { chatId, ...settings };
+          return { chatId, ...updated };
         }),
     },
     {
@@ -1944,45 +2195,6 @@ export async function buildConciergeTools(
             replyTo,
           );
           return { forwarded: context.widgets === "card" ? "card" : "card_text", messageId };
-        }),
-    },
-    {
-      name: "answer_forward",
-      description:
-        "Send the guardian a task chat's latest final answer as it is, by the task's chatId: Rome copies the answer, so you pass no content and retype nothing. Rome leaves out the conclusion section and the recurring line, which are for you, and sends the rest as one long message replying to the task's start message, or to the message replyTo names, then every card that answer showed, each a message of its own replying to the same message. " +
-        "An answer with no text, one whose conclusion has nothing to report, or one that holds nothing beyond its conclusion is refused and nothing is sent, and so is a task chat that is still working or waits on the guardian's question or approval. " +
-        "Send nothing that repeats it.",
-      inputSchema: {
-        type: "object",
-        required: ["chatId"],
-        properties: {
-          chatId: { type: "string", description: "The task chat's id." },
-          private: {
-            type: "boolean",
-            description: onConnection
-              ? "Refused here: this chat has no private messages."
-              : "Set when the answer holds a code, password, token or other secret, as its conclusion says. The phone never shows a forwarded answer, only the task's name.",
-          },
-          replyTo: REPLY_TO_PARAMETER,
-        },
-      },
-      handler: (input) =>
-        runTool("answer_forward", input, async (args) => {
-          const taskChatId = requireString(args, "chatId");
-          currentTurn();
-          const chat = await requireOwnTaskChat(taskChatId);
-          const { messageId, cards, cardsNotSent } = await forwardAnswer(
-            taskChatId,
-            chat.name,
-            args.private === true,
-            optionalString(args, "replyTo"),
-          );
-          return {
-            forwarded: "answer",
-            messageId,
-            ...(cards.length > 0 ? { cards } : {}),
-            ...(cardsNotSent.length > 0 ? { cardsNotSent } : {}),
-          };
         }),
     },
     {

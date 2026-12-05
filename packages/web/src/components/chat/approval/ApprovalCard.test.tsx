@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ApprovalRecord } from "@/lib/chat-types";
-import { CHAT_SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
+import { CHAT_RECONNECTED_EVENT, CHAT_SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
 import { ApprovalCard } from "./ApprovalCard";
 
 const mockUseTabStatus = rs.hoisted(() => rs.fn());
@@ -140,5 +140,105 @@ describe("ApprovalCard tab status", () => {
     } finally {
       window.removeEventListener(CHAT_SESSIONS_CHANGED_EVENT, changed);
     }
+  });
+});
+
+describe("ApprovalCard following its rewritten message", () => {
+  beforeEach(() => {
+    mockUseTabStatus.mockReset();
+    mockFetchApproval.mockReset();
+    mockResolveApproval.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    rs.useRealTimers();
+  });
+
+  const card = (
+    status: "pending" | "approved" | "executing" | "executed" | "failed",
+    extra = {},
+  ) => (
+    <ApprovalCard
+      approvalId="appr-1"
+      preview={{ kind: "generic", title: "Send email", summary: "To the team" }}
+      status={status}
+      onResolved={() => {}}
+      settled="full"
+      {...extra}
+    />
+  );
+
+  it("reads the approval once as it shows, then goes by the message and never polls", async () => {
+    rs.useFakeTimers();
+    mockFetchApproval.mockResolvedValue(record({ status: "pending" }));
+    const view = render(card("pending"));
+    await rs.advanceTimersByTimeAsync(0);
+    expect(mockFetchApproval).toHaveBeenCalledTimes(1);
+
+    view.rerender(card("executing"));
+    expect(screen.getByText("approvals.status.executing")).toBeTruthy();
+    view.rerender(card("failed", { executionError: "SMTP refused" }));
+    expect(screen.getByText("approvals.status.failed")).toBeTruthy();
+    expect(screen.getByText("SMTP refused")).toBeTruthy();
+
+    await rs.advanceTimersByTimeAsync(120_000);
+    expect(mockFetchApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing for a card whose message says it already ended", async () => {
+    render(card("executed"));
+    expect(screen.getByText("approvals.status.executed")).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mockFetchApproval).not.toHaveBeenCalled();
+  });
+
+  it("keeps the rewritten message over an older answer that comes after it", async () => {
+    let answer: (value: ApprovalRecord) => void = () => {};
+    mockFetchApproval.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const view = render(card("pending"));
+    view.rerender(card("executed"));
+    answer(record({ status: "pending" }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(screen.getByText("approvals.status.executed")).toBeTruthy();
+    expect(lastTabStatus()).toBe("idle");
+  });
+
+  it("reads why a failed card failed, which its message never says", async () => {
+    mockFetchApproval.mockResolvedValue(
+      record({ status: "approved", executionState: "failed", executionError: "SMTP refused" }),
+    );
+    render(card("failed"));
+    expect(await screen.findByText("SMTP refused")).toBeTruthy();
+    expect(mockFetchApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries a failed read again, then stops once one answers", async () => {
+    rs.useFakeTimers();
+    mockFetchApproval
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(record({ status: "rejected" }));
+    render(card("pending"));
+    await rs.advanceTimersByTimeAsync(0);
+    expect(mockFetchApproval).toHaveBeenCalledTimes(1);
+    await rs.advanceTimersByTimeAsync(3_000);
+    await rs.advanceTimersByTimeAsync(0);
+    expect(mockFetchApproval).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("approvals.status.rejected")).toBeTruthy();
+    await rs.advanceTimersByTimeAsync(120_000);
+    expect(mockFetchApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads again when the chat's live events come back, as it may sit on an older page", async () => {
+    mockFetchApproval.mockResolvedValueOnce(record({ status: "pending" }));
+    render(card("pending"));
+    await waitFor(() => expect(mockFetchApproval).toHaveBeenCalledTimes(1));
+    mockFetchApproval.mockResolvedValueOnce(record({ status: "rejected" }));
+    window.dispatchEvent(new CustomEvent(CHAT_RECONNECTED_EVENT));
+    expect(await screen.findByText("approvals.status.rejected")).toBeTruthy();
+    // Ended now: a later return asks nothing.
+    window.dispatchEvent(new CustomEvent(CHAT_RECONNECTED_EVENT));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mockFetchApproval).toHaveBeenCalledTimes(2);
   });
 });

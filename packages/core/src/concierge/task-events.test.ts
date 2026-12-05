@@ -86,6 +86,33 @@ describe("TaskEventCoalescer", () => {
     rs.useRealTimers();
   });
 
+  it("lets a riding milestone wait for a flush something else arms, then go with it", async () => {
+    const s = setup();
+    const ride = (taskId: string) => ({
+      taskId,
+      kind: "milestone:plan_set",
+      urgent: false,
+      rides: true,
+    });
+    s.coalescer.mark(ride("t1"));
+    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS * 10);
+    expect(s.flushes).toEqual([]);
+    // Another row's turn end arms the flush; the milestone rides along.
+    s.coalescer.mark(urgent("t2"));
+    await rs.advanceTimersByTimeAsync(URGENT_DELAY_MS);
+    expect(s.flushes.map((flush) => flush.ids.sort())).toEqual([["t1", "t2"]]);
+    // The same row's own turn end counts from when it came, not from the milestone.
+    await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS);
+    s.coalescer.mark(ride("t3"));
+    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS);
+    s.coalescer.mark(quiet("t3"));
+    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS - 1);
+    expect(s.flushes).toHaveLength(1);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(s.flushes.at(-1)?.ids).toEqual(["t3"]);
+    expect(s.rendered.at(-1)).toEqual(["milestone:plan_set", "guardian_message"]);
+  });
+
   it("drops a silenced row's held and new changes until the silence ends", async () => {
     const s = setup();
     s.coalescer.mark(quiet("t1"));

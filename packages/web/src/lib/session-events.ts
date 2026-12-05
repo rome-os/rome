@@ -12,6 +12,18 @@ import { type ArchiveSessionOptions, archiveSession } from "@/lib/chat-api";
  */
 export const CHAT_SESSIONS_CHANGED_EVENT = "rome:chat-sessions-changed";
 
+/**
+ * Fired when a chat's live events came back after a drop. The chat reloads its
+ * newest messages; a card on an older page it holds reads its own state again.
+ */
+export const CHAT_RECONNECTED_EVENT = "rome:chat-reconnected";
+
+/** Broadcast that a chat's live events came back. */
+export function emitChatReconnected(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(CHAT_RECONNECTED_EVENT));
+}
+
 /** Broadcast that the webchat session set changed. */
 export function emitSessionsChanged(): void {
   if (typeof window === "undefined") return;

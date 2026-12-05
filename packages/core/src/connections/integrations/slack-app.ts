@@ -25,7 +25,11 @@ import {
   type SlackAppWorkspace,
 } from "../kinds/slack-app/rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "../kinds/slack-app/legacy-token.js";
-import { type MailboxFrame, SlackAppAdapter } from "../kinds/slack-app/slack-app.js";
+import {
+  type MailboxFrame,
+  SlackAppAdapter,
+  type SlackAppAdapterConfig,
+} from "../kinds/slack-app/slack-app.js";
 import { romeCloudUnavailable, type SlackAppWebApi } from "../kinds/slack-app/web-api.js";
 import type { SetupFn } from "../setup/types.js";
 import { directoryPage } from "./talk-features.js";
@@ -276,6 +280,10 @@ export interface SlackAppDescriptorDeps {
   /** Has the mailbox hold Slack frames while a setup waits for approval. */
   holdSlackFrames?: () => () => void;
   approval?: { pollMs: number; limitMs: number };
+  /** Takes a Slack account a person connected through Rome Cloud, and
+   *  answers the words to send that account, or null for none. Whose an
+   *  account is lives outside Connections. */
+  accountLinked?: SlackAppAdapterConfig["accountLinked"];
   /** Revokes a token a grant from before the Worker holds (tests). */
   revokeLegacyToken?: (token: string, signal: AbortSignal) => Promise<string | null>;
 }
@@ -367,6 +375,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             api: deps.api,
             bound: async () => holds(await deps.cloud.workspaces()),
             deliveryAttempts: deps.deliveryAttempts,
+            ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
             onFault: ({ kind, cause }) => routeFault(cause, kind),
           });
           let unregister: (() => void) | null = null;

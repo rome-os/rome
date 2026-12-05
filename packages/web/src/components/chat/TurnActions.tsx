@@ -3,6 +3,7 @@ import { ShareMessageButton } from "@/components/chat/ShareMessageButton";
 import { TurnBranchButton } from "@/components/chat/TurnBranchButton";
 import { TurnFeedbackButtons } from "@/components/chat/TurnFeedbackButtons";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
+import { PinMessageButton } from "@/components/chat/pin/PinMessageButton";
 import { ReplyButton } from "@/components/chat/reply/ReplyButton";
 import type { ReplySource } from "@/components/chat/reply/reply-source";
 import type { ChatMessage } from "@/lib/chat-types";
@@ -26,7 +27,7 @@ export function turnCopyText(messages: ChatMessage[]): string {
 
 /**
  * The action row under a settled agent turn: copy, Reply, Share (the chat's
- * share mode with this turn selected), feedback, branch, and the time.
+ * share mode with this turn selected), Pin, feedback, branch, and the time.
  * Renders nothing when the turn has none of them, or where the transcript
  * shows no actions. The row's parent sets
  * `group`, which reveals it on hover on pointer devices.
@@ -60,6 +61,7 @@ export function TurnActions({
       {copyText ? <CopyMessageButton text={copyText} /> : null}
       {reply ? <ReplyButton source={reply} /> : null}
       {reply ? <ShareMessageButton messageId={reply.messageId} turn={reply} /> : null}
+      {reply ? <PinMessageButton source={reply} /> : null}
       {feedbackTurn ? (
         <TurnFeedbackButtons
           key={`${feedbackTurn.sessionId}:${feedbackTurn.turnId}`}

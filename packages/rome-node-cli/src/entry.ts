@@ -139,10 +139,18 @@ async function main(): Promise<void> {
     if ((values.locale?.length ?? 0) > 1 || locale === "" || locale?.startsWith("-")) {
       throw new Error("--locale accepts one language tag.");
     }
-    const { discoverHelper, launchPermissionSetup } = await import("@rome-os/node-core/host");
+    const { discoverHelper, launchPermissionSetup, setComputerUseOptIn } = await import(
+      "@rome-os/node-core/host"
+    );
     await withShutdown(async (signal) => {
       try {
-        await launchPermissionSetup({ appPath: await discoverHelper(), pane, locale, signal });
+        const appPath = await discoverHelper();
+        try {
+          setComputerUseOptIn(true, { source: "setup" });
+        } catch {
+          // Allow opening the permission guide even if the preference file cannot be written.
+        }
+        await launchPermissionSetup({ appPath, pane, locale, signal });
       } catch (error) {
         const code = error instanceof Error && "code" in error ? error.code : undefined;
         switch (code) {

@@ -55,7 +55,6 @@ describe("quickstart-docker.sh container env", () => {
         ...base,
         PATH: `${workDir}:${process.env.PATH}`,
         DOCKER_STUB_ARGS_FILE: argsFile,
-        ROME_QUICKSTART_STATE_DIR: join(workDir, "state"),
         ...env,
       },
     });

@@ -33,11 +33,11 @@ protocol RomeBackend: AnyObject, Sendable {
     /// Starts a topic chat with the working folders its blank page picked.
     /// A folder that fails its check starts no chat (400, with the reason).
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat
-    /// A topic chat's name and working folders.
-    func topicSettings(chatId: String) async throws -> TopicChatSettings
-    /// Changes a topic chat's settings: a nil field stays. `expected` is the
-    /// list as last read; when the stored one differs the server answers 409.
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings
+    /// A Concierge chat's settings: its name, working folders and instructions.
+    func chatSettings(chatId: String) async throws -> ChatSettings
+    /// Changes a Concierge chat's settings: a nil field stays. When what was
+    /// read changed meanwhile the server answers 409.
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings
     /// The projects and computers a working folder can be picked from.
     func chatLocations() async throws -> ChatLocations
     /// One folder on a computer; nil `path` is the device's own start.
@@ -278,17 +278,13 @@ final class LiveBackend: RomeBackend {
         return try await client.post("/concierge/chats", json: .object(["workingFolders": .array(workingFolders.map(\.input))]), as: ConciergeChat.self)
     }
 
-    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+    func chatSettings(chatId: String) async throws -> ChatSettings {
         try await client.get("/concierge/chats/\(escape(chatId))/settings")
     }
 
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
-        var body: [String: JSONValue] = [:]
-        if let name { body["name"] = .string(name) }
-        if let workingFolders { body["workingFolders"] = .array(workingFolders.map(\.input)) }
-        if let expected { body["expectedWorkingFolders"] = .array(expected.map(\.input)) }
-        let data = try await client.patch("/concierge/chats/\(escape(chatId))/settings", json: .object(body))
-        do { return try JSONDecoder().decode(TopicChatSettings.self, from: data) } catch { throw APIError.decoding }
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
+        let data = try await client.patch("/concierge/chats/\(escape(chatId))/settings", json: update.body)
+        do { return try JSONDecoder().decode(ChatSettings.self, from: data) } catch { throw APIError.decoding }
     }
 
     func chatLocations() async throws -> ChatLocations {
@@ -850,8 +846,8 @@ extension RomeBackend {
     func instanceSettings() async -> InstanceSettings? { InstanceSettings() }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }
-    func topicSettings(chatId: String) async throws -> TopicChatSettings { throw APIError.notFound }
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings { throw APIError.notFound }
+    func chatSettings(chatId: String) async throws -> ChatSettings { throw APIError.notFound }
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings { throw APIError.notFound }
     func chatLocations() async throws -> ChatLocations { throw APIError.notFound }
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing { throw APIError.notFound }
     func createProject(name: String) async throws -> ChatLocations.Project { throw APIError.notFound }

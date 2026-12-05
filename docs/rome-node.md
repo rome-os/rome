@@ -1128,10 +1128,19 @@ drag it from the guide into System Settings.
 
 `system.info.capabilities` reports Window Control with `id: "computer_use"`,
 `prefix: "computer"`, and `personal: true`.
-The capability reports `needs_permission` when a helper bundle is present and
-the peer has yet to establish an approved session. It reports `on` while that
-peer has a live approved helper bridge. It reports `off` on other platforms,
-when discovery fails, or after the peer stops its session. Request errors such
+With a helper installed, the capability reports `not_set_up` until the Mac
+opts in through local setup or approval of a `computer.request_access` prompt.
+When the Mac has no saved choice, a successful window-control action in the
+audit log can restore opt-in.
+The host skips background permission checks before opt-in and still advertises
+`computer.request_access`. After an explicit opt-out, remote access requests
+return `consent_denied` until the Mac opts in locally. The `optedIn` field reports
+the Mac's choice. After opt-in, the host reports `on` when the latest definite
+check shows both grants. It also reports `on` when an approved session is live
+and the grants are unknown. It reports
+`needs_permission` while grants are missing or unknown without a live session.
+It reports `off` on other platforms, when the helper is unavailable, or after
+the peer stops its session. Request errors such
 as `computer_use_unsupported_platform`, `computer_use_helper_missing`,
 `invalid_helper_bundle`, and `session_stopped` give the reason.
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -54,6 +54,32 @@ async function request(audit: AuditStore, n: number) {
 }
 
 describe("opening the audit log", () => {
+  it("uses a covering partial index to check for Computer Use grants in an existing log", async () => {
+    const first = await store();
+    first.close();
+    const db = raw(first.path);
+    db.exec("DROP INDEX IF EXISTS idx_events_cu_grant");
+    await store({ path: first.path, readOnly: true });
+    expect(
+      db.prepare("SELECT name FROM sqlite_schema WHERE name = 'idx_events_cu_grant'").get(),
+    ).toBeUndefined();
+    const audit = await store({ path: first.path });
+    const prepare = rs.spyOn(DatabaseSync.prototype, "prepare");
+    let sql: string;
+    try {
+      expect(audit.hasComputerUseGrant()).toBe(false);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      sql = prepare.mock.calls[0][0];
+    } finally {
+      prepare.mockRestore();
+    }
+    const plan = raw(first.path)
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all()
+      .map((row) => row.detail);
+    expect(plan).toEqual([expect.stringContaining("USING COVERING INDEX idx_events_cu_grant")]);
+  });
+
   it("creates a private folder and file, and refuses a newer schema without changing it", async () => {
     const dir = await folder();
     const first = await store({}, dir);

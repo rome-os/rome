@@ -75,10 +75,14 @@ export function threadIdOf(payload: unknown): string | null {
 
 export type ApprovalCreatedListener = (approval: CreatedApproval) => void;
 export type ApprovalResolvedListener = (approval: ApprovalRow) => void;
+/** What changed: the decision, or the execution that follows an approval. */
+export type ApprovalChange = "resolved" | "execution";
+export type ApprovalChangedListener = (approval: ApprovalRow, change: ApprovalChange) => void;
 
 export class ApprovalsRepository {
   private createdListeners = new Set<ApprovalCreatedListener>();
   private resolvedListeners = new Set<ApprovalResolvedListener>();
+  private changedListeners = new Set<ApprovalChangedListener>();
 
   constructor(private db: DrizzleDb) {}
 
@@ -172,6 +176,25 @@ export class ApprovalsRepository {
   }
 
   /**
+   * Tells `listener` about every change of an approval's status or execution
+   * state from now on, with the row as written: a decision, an execution
+   * that starts, ends or is queued again. Returns the unsubscribe.
+   */
+  onChanged(listener: ApprovalChangedListener): () => void {
+    this.changedListeners.add(listener);
+    return () => {
+      this.changedListeners.delete(listener);
+    };
+  }
+
+  private changed(rows: StoredApproval[], change: ApprovalChange): void {
+    for (const row of rows) {
+      const approval = read(row);
+      for (const listener of this.changedListeners) listener(approval, change);
+    }
+  }
+
+  /**
    * Whether an approval waits to resume runtime session `sessionId` in the
    * middle of a turn, as of `now`: one still pending that was asked for
    * within {@link APPROVAL_HOLDS_SESSION_MS}, or one approved within it and
@@ -250,6 +273,7 @@ export class ApprovalsRepository {
 
     const resolved = read(updated[0]);
     for (const listener of this.resolvedListeners) listener(resolved);
+    this.changed(updated, "resolved");
     return { outcome: "resolved", approval: resolved };
   }
 
@@ -291,7 +315,8 @@ export class ApprovalsRepository {
           eq(approvals.executionState, "queued"),
         ),
       )
-      .returning({ id: approvals.id });
+      .returning();
+    this.changed(rows, "execution");
     return rows.length > 0;
   }
 
@@ -333,24 +358,28 @@ export class ApprovalsRepository {
   }
 
   async markExecuted(id: string) {
-    await this.db
+    const rows = await this.db
       .update(approvals)
       .set({
         executedAt: new Date(),
         executionState: "succeeded",
         executionError: null,
       })
-      .where(eq(approvals.id, id));
+      .where(eq(approvals.id, id))
+      .returning();
+    this.changed(rows, "execution");
   }
 
   async markExecutionFailed(id: string, error: string) {
-    await this.db
+    const rows = await this.db
       .update(approvals)
       .set({
         executionState: "failed",
         executionError: error,
       })
-      .where(eq(approvals.id, id));
+      .where(eq(approvals.id, id))
+      .returning();
+    this.changed(rows, "execution");
   }
 
   /** Returns rootExecutionIds from action_execution approvals that are not yet in a terminal state. */
@@ -421,6 +450,7 @@ export class ApprovalsRepository {
       };
     }
 
+    this.changed(rows, "execution");
     return { outcome: "queued", approval: read(rows[0]) };
   }
 }

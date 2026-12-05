@@ -426,3 +426,43 @@ describe("approvalLine", () => {
     for (const payload of without) expect(approvalLine(payload, description)).toBe(description);
   });
 });
+
+describe("an approved card's run", () => {
+  const withRun = (executionState: string): TaskChatCards => ({
+    questions: [],
+    approvals: [
+      {
+        id: "a1",
+        status: "approved",
+        executionState,
+        resolvedBy: "guardian",
+        description: "Send",
+        payload: {},
+        since: T,
+      },
+    ],
+  });
+  const outcomeOf = async (cards: TaskChatCards) => {
+    const { read } = sources(new Map([["task-1", cards]]));
+    return (await settledCard(read, "task-1", { kind: "approval", id: "a1" }))?.outcome;
+  };
+
+  it("says how the run went once it was queued", async () => {
+    expect(await outcomeOf(withRun("running"))).toEqual({
+      kind: "approved",
+      execution: { state: "running" },
+    });
+    expect(await outcomeOf(withRun("succeeded"))).toEqual({
+      kind: "approved",
+      execution: { state: "succeeded" },
+    });
+    expect(await outcomeOf(withRun("failed"))).toEqual({
+      kind: "approved",
+      execution: { state: "failed" },
+    });
+  });
+
+  it("says only approved for an approval that runs nothing", async () => {
+    expect(await outcomeOf(withRun("idle"))).toEqual({ kind: "approved" });
+  });
+});

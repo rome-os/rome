@@ -50,6 +50,7 @@ export interface DeviceHostOptions {
   computerUseHelperPath?: HostOptions["computerUseHelperPath"];
   computerUseLocale?: HostOptions["computerUseLocale"];
   ensureComputerUseHelper?: HostOptions["ensureComputerUseHelper"];
+  computerUseHelperAvailable?: HostOptions["computerUseHelperAvailable"];
   strictBundledAppPath?: boolean;
   permissionCache?: HostOptions["permissionCache"];
   connect?: (options: HostOptions) => Promise<void>;
@@ -206,6 +207,7 @@ export class DeviceHost {
           computerUseHelperPath: this.options.computerUseHelperPath,
           computerUseLocale: this.options.computerUseLocale,
           ensureComputerUseHelper: this.options.ensureComputerUseHelper,
+          computerUseHelperAvailable: this.options.computerUseHelperAvailable,
           strictBundledAppPath: this.options.strictBundledAppPath,
           permissionCache: this.options.permissionCache,
         });

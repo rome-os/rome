@@ -86,6 +86,7 @@ describe("DeviceHost", () => {
     const permissionCache = createHelperPermissionCache({ probe });
     const settings = createComputerUseSettings(computerUseHelperPath, () => true, {
       permissionCache,
+      isOptedIn: () => true,
     });
     const { subject, gateway, limited, options } = host({
       computerUseHelperPath,

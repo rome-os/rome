@@ -84,6 +84,45 @@ describe("WebChatRepository", () => {
     expect((await repo.getSession("topic"))?.workingFolders).toBeNull();
   });
 
+  it("writes a chat's folders and instructions together, only while they are still the ones read", async () => {
+    await repo.createSession("main", "Main");
+    const none = { notes: "", decisions: [] };
+    const first = { notes: "Discuss first.", decisions: [] };
+    const site = { kind: "project" as const, path: "site" };
+    expect(
+      await repo.setChatSettings(
+        "main",
+        { workingFolders: [site], instructions: first },
+        { workingFolders: [], instructions: none },
+      ),
+    ).toBe(true);
+    expect(await repo.getSession("main")).toMatchObject({
+      workingFolders: [site],
+      chatInstructions: first,
+    });
+    // Notes changed meanwhile: the folders are not written either.
+    expect(
+      await repo.setChatSettings(
+        "main",
+        { workingFolders: [], instructions: none },
+        { workingFolders: [site], instructions: none },
+      ),
+    ).toBe(false);
+    expect((await repo.getSession("main"))?.workingFolders).toEqual([site]);
+    // Against what is stored now, it goes through, and none is stored as null.
+    expect(
+      await repo.setChatSettings(
+        "main",
+        { workingFolders: [], instructions: none },
+        { workingFolders: [site], instructions: first },
+      ),
+    ).toBe(true);
+    expect(await repo.getSession("main")).toMatchObject({
+      workingFolders: null,
+      chatInstructions: null,
+    });
+  });
+
   it("lists a turn's messages in the order they were stored, even inside one second", async () => {
     await repo.createSession("chat-1", "Chat");
     // Ids that sort against the insertion order, so only the order of storing can win.

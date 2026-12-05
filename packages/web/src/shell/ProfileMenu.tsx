@@ -1,5 +1,6 @@
 import type { NodeThisDeviceState } from "@rome-os/node-ui";
 import { clearAllChatDrafts } from "@/lib/chat-draft-storage";
+import { clearAllPinnedMessages } from "@/lib/pinned-message-storage";
 import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -103,6 +104,7 @@ export function ProfileMenu({
     void syncDesktopLocale(null);
     invalidateNewChatDrafts();
     clearAllChatDrafts();
+    clearAllPinnedMessages();
     window.location.assign("/login");
   }
 

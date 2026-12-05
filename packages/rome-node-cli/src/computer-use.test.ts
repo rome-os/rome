@@ -1,21 +1,41 @@
 import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "@rstest/core";
 
 function run(args: string[], discoveryError?: string) {
+  const home = mkdtempSync(join(tmpdir(), "rome-cli-cu-"));
+  const path = join(home, ".rome-computer-use", "opt-in.json");
   const hooks = `
     import { registerHooks } from "node:module";
+    import { pathToFileURL } from "node:url";
     const source = \`
+      import { readFileSync } from "node:fs";
+      import { setComputerUseOptIn as persist } from "rome-node-test:host";
+      const statePath = ${JSON.stringify(path)};
+      export function setComputerUseOptIn(value, options) {
+        return persist(value, { ...options, path: statePath });
+      }
       export async function discoverHelper() {
         const code = ${JSON.stringify(discoveryError)};
         if (code) throw Object.assign(new Error(code), { code });
         return "/Applications/Rome Computer Use.app";
       }
       export async function launchPermissionSetup({ signal, ...options }) {
+        const { optedIn, source } = JSON.parse(readFileSync(statePath, "utf8"));
+        if (!optedIn || source !== "setup") throw new Error("opt-in must precede launch");
         console.log(JSON.stringify(options));
       }
     \`;
     registerHooks({
       resolve(specifier, context, nextResolve) {
+        if (specifier === "rome-node-test:host") {
+          return nextResolve("@rome-os/node-core/host", {
+            ...context,
+            parentURL: pathToFileURL(process.cwd() + "/bin/rome-node.js").href,
+          });
+        }
         if (specifier === "@rome-os/node-core/host") {
           return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
         }
@@ -23,16 +43,30 @@ function run(args: string[], discoveryError?: string) {
       },
     });
   `;
-  return spawnSync(
-    process.execPath,
-    ["--import", `data:text/javascript,${encodeURIComponent(hooks)}`, "bin/rome-node.js", ...args],
-    { encoding: "utf8", timeout: 5000 },
-  );
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        `data:text/javascript,${encodeURIComponent(hooks)}`,
+        "bin/rome-node.js",
+        ...args,
+      ],
+      { encoding: "utf8", timeout: 5000 },
+    );
+    return {
+      ...result,
+      optIn: existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined,
+    };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 
 it("launches the local guide with the selected pane and locale", () => {
   const result = run(["computer-use", "setup", "--pane", "screen-recording", "--locale", "ja-JP"]);
   expect(result.status).toBe(0);
+  expect(result.optIn).toMatchObject({ version: 1, optedIn: true, source: "setup" });
   const [options, guidance] = result.stdout.trim().split("\n");
   expect(JSON.parse(options)).toEqual({
     appPath: "/Applications/Rome Computer Use.app",
@@ -52,6 +86,7 @@ it("shows help and rejects invalid or duplicate options before launching", () =>
     const result = run(["computer-use", "setup", ...args]);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
+    expect(result.optIn).toBeUndefined();
     expect(result.stderr).toContain(args[0]);
   }
 });
@@ -67,4 +102,5 @@ it.each([
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain(message);
+  expect(result.optIn).toBeUndefined();
 });

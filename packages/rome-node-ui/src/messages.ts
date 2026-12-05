@@ -9,6 +9,8 @@ export interface NodeUiMessages {
   /** The Gateway connections that need attention. A healthy one shows no text. */
   gateway: Record<Extract<NodeConnectionStatus, "retrying" | "revoked" | "superseded">, string>;
   title: string;
+  /** Names the placeholder cards while the device list loads. */
+  loading: string;
   status: Record<NodeDeviceStatus, string>;
   statsUnavailable: string;
   card: {
@@ -112,6 +114,7 @@ const en: NodeUiMessages = {
     superseded: "Gateway connection replaced",
   },
   title: "Devices",
+  loading: "Loading devices…",
   status: {
     connected: "Connected",
     not_connected: "Not connected",
@@ -231,6 +234,7 @@ const zhCN: NodeUiMessages = {
     superseded: "Gateway 连接已被替换",
   },
   title: "设备",
+  loading: "正在加载设备…",
   status: {
     connected: "已连接",
     not_connected: "未连接",
@@ -346,6 +350,7 @@ const zhHant: NodeUiMessages = {
     superseded: "Gateway 連線已被取代",
   },
   title: "裝置",
+  loading: "正在載入裝置…",
   status: { connected: "已連線", not_connected: "未連線", unknown: "未知" },
   statsUnavailable: "重新啟動裝置服務後即可顯示指令統計。",
   card: {
@@ -454,6 +459,7 @@ const ja: NodeUiMessages = {
     superseded: "Gateway 接続が置き換えられました",
   },
   title: "デバイス",
+  loading: "デバイスを読み込み中…",
   status: { connected: "接続済み", not_connected: "未接続", unknown: "不明" },
   statsUnavailable: "デバイスサービスを再起動するとコマンド数が表示されます。",
   card: {

@@ -26,8 +26,9 @@ import {
   type ConciergeChatsResponse,
   type ConciergeChatStartRequest,
   type ConciergeChatWorkResponse,
-  type TopicChatSettings,
-  type TopicChatSettingsUpdate,
+  type ChatInstructions,
+  type ConciergeChatSettings,
+  type ConciergeChatSettingsUpdate,
   type WorkingFolder,
   type WorkingFolderInput,
 } from "@rome/api-types/concierge";
@@ -1349,6 +1350,40 @@ const topicWorkingFolders: Record<string, WorkingFolder[]> = {
   "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
 };
 
+/** Each Concierge chat's instructions, kept in memory: the travel topic has two decisions. */
+const chatInstructions: Record<string, ChatInstructions> = {
+  "mock-topic-travel": {
+    notes: "Check with me before booking anything.",
+    decisions: [
+      {
+        id: "d-metric",
+        text: "Use metric units",
+        source: "以后都用公制",
+        at: "2025-11-28T09:00:00.000Z",
+      },
+      {
+        id: "d-hotels",
+        text: "May book hotels under $200 a night",
+        source: "200 以下的酒店直接订",
+        scope: "authorization",
+        at: "2026-12-03T09:00:00.000Z",
+      },
+    ],
+  },
+};
+
+/** A Concierge chat's settings as the server answers them; the main chat is always "Main chat". */
+function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSettings {
+  const instructions = chatInstructions[chat.id] ?? { notes: "", decisions: [] };
+  return {
+    name: chat.id === CONCIERGE_CHAT_ID ? "Main chat" : chat.name,
+    workingFolders: topicWorkingFolders[chat.id] ?? [],
+    notes: instructions.notes,
+    decisions: instructions.decisions,
+    canChangeInstructions: true,
+  };
+}
+
 /** Working folders as a client sends them, stored with their device's name. */
 function storedFolders(folders: WorkingFolderInput[]): WorkingFolder[] {
   return folders.map((folder) =>
@@ -1797,27 +1832,41 @@ export const handlers = [
   http.get("/api/concierge/chats/:chatId/follows-and-tasks", () =>
     HttpResponse.json({ follows: [], openTasks: [] } satisfies ConciergeChatWorkResponse),
   ),
-  // A topic chat's Settings: its name and working folders, kept in memory.
+  // A Concierge chat's Settings, the main chat's or a topic chat's: its name,
+  // working folders and instructions, kept in memory.
   http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {
     const chat = chatSessions.find((s) => s.id === params.chatId);
-    if (!chat || chat.id === CONCIERGE_CHAT_ID) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json({
-      name: chat.name,
-      workingFolders: topicWorkingFolders[chat.id] ?? [],
-    } satisfies TopicChatSettings);
+    if (!chat) return new HttpResponse(null, { status: 404 });
+    return HttpResponse.json(mockChatSettings(chat));
   }),
   http.patch("/api/concierge/chats/:chatId/settings", async ({ params, request }) => {
     const chat = chatSessions.find((s) => s.id === params.chatId);
-    if (!chat || chat.id === CONCIERGE_CHAT_ID) return new HttpResponse(null, { status: 404 });
-    const body = (await request.json()) as TopicChatSettingsUpdate;
+    if (!chat) return new HttpResponse(null, { status: 404 });
+    const body = (await request.json()) as ConciergeChatSettingsUpdate;
+    if (body.name !== undefined && chat.id === CONCIERGE_CHAT_ID) {
+      return HttpResponse.json(
+        { error: "The main chat keeps its name", code: "invalid" },
+        { status: 400 },
+      );
+    }
+    const instructions = (chatInstructions[chat.id] ??= { notes: "", decisions: [] });
+    if (body.expectedNotes !== undefined && body.expectedNotes !== instructions.notes) {
+      return HttpResponse.json(
+        { error: "The instructions changed since they were read.", code: "conflict" },
+        { status: 409 },
+      );
+    }
     if (body.name) chat.name = body.name;
     if (body.workingFolders) {
       topicWorkingFolders[chat.id] = storedFolders(body.workingFolders);
     }
-    return HttpResponse.json({
-      name: chat.name,
-      workingFolders: topicWorkingFolders[chat.id] ?? [],
-    } satisfies TopicChatSettings);
+    if (body.notes !== undefined) instructions.notes = body.notes.trim();
+    if (body.removeDecisions) {
+      instructions.decisions = instructions.decisions.filter(
+        (decision) => !body.removeDecisions?.includes(decision.id),
+      );
+    }
+    return HttpResponse.json(mockChatSettings(chat));
   }),
   // Held open without events: mock mode runs no turns, so no chat's activity changes.
   http.get("/api/concierge/activity/events", () => {

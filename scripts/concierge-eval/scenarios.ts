@@ -11,6 +11,11 @@ export interface Step {
   replyToResult?: boolean;
   /** Quiet seconds that end this step, instead of the run's `--settle`. */
   settleS?: number;
+  /**
+   * Seconds to wait before the next step, which then goes while the chat and
+   * its tasks still work, instead of waiting until they are quiet.
+   */
+  waitS?: number;
 }
 
 export interface Scenario {

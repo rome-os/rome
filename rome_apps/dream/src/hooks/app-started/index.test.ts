@@ -22,6 +22,8 @@ function deps(routineNames: string[]) {
           name,
           actionName: "dream:dream",
           enabled: true,
+          managedBy: "dream",
+          trigger: { type: "schedule", localTime: "04:00", rrule: "FREQ=DAILY;INTERVAL=2" },
         })),
       ),
       runAction,
@@ -58,6 +60,6 @@ describe("dream app-started hook", () => {
     await createHook(hookDeps).onAppStarted(event);
 
     expect(runAction).toHaveBeenCalledWith("system:delete_routine", { routineId: "daily-dream" });
-    expect(info).toHaveBeenCalledWith("replaced the daily dream routine");
+    expect(info).toHaveBeenCalledWith("replaced the dream routine");
   });
 });

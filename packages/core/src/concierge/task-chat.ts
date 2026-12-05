@@ -21,6 +21,28 @@ const DASHBOARD = { channel: WEBCHAT_CHANNEL };
 
 export const MAX_READ_LIMIT = 30;
 
+/**
+ * A task event carries an answer whole up to this many characters, so a
+ * runaway answer cannot flood the Concierge's context. A longer one carries
+ * its start, and says the rest is for `chat_read`.
+ */
+export const ANSWER_MAX_CHARS = 30_000;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * At most `max` characters of `text` (by default {@link ANSWER_MAX_CHARS})
+ * from character `from` on, with its whole length, so a long answer is read a part at a
+ * time. Characters are graphemes, as a task event counts them.
+ */
+export function answerPart(
+  text: string,
+  from: number,
+  max: number = ANSWER_MAX_CHARS,
+): { text: string; total: number } {
+  const chars = Array.from(graphemes.segment(text), (part) => part.segment);
+  return { text: chars.slice(from, from + max).join(""), total: chars.length };
+}
+
 export function taskChatPlace(chatId: string): Place {
   return placeIn(chatKey(DASHBOARD_PLATFORM, chatId as ChatId));
 }
@@ -61,6 +83,8 @@ export interface CardMessage {
 export interface FinalAnswer {
   readonly answer?: SaidMessage;
   readonly cards: readonly CardMessage[];
+  /** The turn that said it, when a turn is linked. */
+  readonly turnId?: string;
 }
 
 /** The final answer of a task chat, or null for none yet. Turns are told
@@ -80,7 +104,11 @@ export async function finalAnswer(
   const cards: CardMessage[] = [];
   const found = (): FinalAnswer | null =>
     answer || cards.length > 0
-      ? { ...(answer ? { answer } : {}), cards: [...cards].reverse() }
+      ? {
+          ...(answer ? { answer } : {}),
+          cards: [...cards].reverse(),
+          ...(turn ? { turnId: turn } : {}),
+        }
       : null;
   let page = await messages.recent(place, MAX_READ_LIMIT, DASHBOARD);
   for (;;) {
@@ -275,4 +303,35 @@ function agentCardOf(parts: string): AgentCardPart | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The whole text of a task chat's final answer: read from its turn's trace,
+ * where a body the task wrote before it showed a card is still the answer
+ * (see {@link answerTextIn}), else the stored message's text. Null when it
+ * has none.
+ */
+export async function finalAnswerText(
+  traces: {
+    getTraceContentByTurn(
+      sessionId: string,
+      turnId: string,
+    ): Promise<{ content: string } | null | undefined>;
+  },
+  taskChatId: string,
+  final: FinalAnswer | null,
+): Promise<string | null> {
+  if (!final) return null;
+  if (final.turnId) {
+    try {
+      const trace = await traces.getTraceContentByTurn(taskChatId, final.turnId);
+      const events: unknown = trace?.content ? JSON.parse(trace.content) : null;
+      const text = Array.isArray(events) ? answerTextIn(events) : null;
+      if (text?.trim()) return text;
+    } catch {
+      // A trace that is gone or unreadable leaves the stored text.
+    }
+  }
+  const stored = final.answer?.body.text;
+  return stored?.trim() ? stored : null;
 }

@@ -29,6 +29,13 @@ chmod 750 /home/rome /home/rome/.rome
 mkdir -p /home/user/.rome
 safe_chown user:user /home/user/.rome
 
+# ─── Web-login secret ───────────────────────────────────────────────────────
+# A secret the deployment gives wins. Otherwise keep one on the rome-home
+# volume, which outlives container replacement.
+if [ -z "${ROME_JWT_SECRET:-}" ]; then
+  provision_login_secret /home/rome/.rome/jwt-secret /run/s6/container_environment
+fi
+
 # Prepare shared sshfs mount roots before creating user dirs.
 mkdir -p /var/lib/rome-hostfs/targets/home/user
 safe_chown -R rome:user /var/lib/rome-hostfs

@@ -200,7 +200,10 @@ async function fixture(computerUse = false) {
       join(directory, "files"),
       undefined,
       testHelper?.preload,
-      { ROME_NODE_COMPUTER_USE_HELPER: testHelper?.appPath ?? join(root, "missing.app") },
+      {
+        HOME: directory,
+        ROME_NODE_COMPUTER_USE_HELPER: testHelper?.appPath ?? join(root, "missing.app"),
+      },
     );
     if (letter === "a") firstHost = host;
     cleanup.push(async () => {
@@ -269,9 +272,12 @@ registerHooks({ load(url, context, next) {
   if (url !== discovery) return next(url, context);
   return { format: "module", shortCircuit: true, source: \`
     export * from \${JSON.stringify(discovery + "?headless")};
-    import { discoverHelper as discover } from \${JSON.stringify(discovery + "?headless")};
+    import { discoverHelper as discover, findInstalledHelper as findInstalled } from \${JSON.stringify(discovery + "?headless")};
     export function discoverHelper() {
       return discover({ platform: "darwin", stagedAppPath: null });
+    }
+    export function findInstalledHelper() {
+      return findInstalled({ platform: "darwin", stagedAppPath: null });
     }
   \` };
 }});
@@ -334,6 +340,7 @@ it.skipIf(process.platform === "win32")(
   "serves Computer Use by default and transfers PNG over Gateway frames without desktop access",
   async () => {
     const f = await fixture(true);
+    const optInPath = join(f.root, "host-a", ".rome-computer-use", "opt-in.json");
     const describe = await f.cli(["device", "describe", f.deviceA]);
     expect(describe.stderr).toBe("");
     expect(JSON.parse(describe.stdout.toString())).toMatchObject({
@@ -343,7 +350,8 @@ it.skipIf(process.platform === "win32")(
           {
             id: "computer_use",
             prefix: "computer",
-            state: "needs_permission",
+            state: "not_set_up",
+            optedIn: false,
             personal: true,
             actions: expect.arrayContaining(["computer.observe"]),
           },
@@ -364,6 +372,7 @@ it.skipIf(process.platform === "win32")(
         ]),
       },
     });
+    await expect(access(optInPath)).rejects.toMatchObject({ code: "ENOENT" });
     const run = async (action: string, args: unknown = {}, flags: string[] = [], code = 0) => {
       const reply = await f.cli([
         "device",
@@ -404,13 +413,18 @@ it.skipIf(process.platform === "win32")(
       }
     }
     await authorize();
+    expect(JSON.parse(await readFile(optInPath, "utf8"))).toMatchObject({
+      version: 1,
+      optedIn: true,
+      source: "request_access",
+    });
     expect(await run("windows")).toMatchObject({ result: { windows: [{ window: 9 }] } });
     const {
       result: { binding },
     } = await run("bind", { window: 9 });
     const approved = await f.cli(["device", "describe", f.deviceA]);
     expect(JSON.parse(approved.stdout.toString())).toMatchObject({
-      result: { capabilities: [{ id: "computer_use", state: "on" }] },
+      result: { capabilities: [{ id: "computer_use", state: "on", optedIn: true }] },
     });
     expect(await run("observe", { binding })).toMatchObject({
       result: { binding, tree: { title: "private-ax-text" } },

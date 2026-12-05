@@ -50,7 +50,7 @@ struct InteractionRow: View {
                 ApprovalCardView(part: part, status: .pending, submitting: nil, error: nil, resolvedAt: nil, canResolve: false, settled: true, settledLabel: outcome) { _ in }
             }
             // Decided is not done: an approved one may still fail and unfold, so its record stays watched.
-            .onAppear { if !isVisitor { store.watchApproval(part.approvalId) } }
+            .modifier(WatchesApproval(part: part, store: store))
         case .approval(_, let part, _):
             ApprovalCardView(
                 part: part,
@@ -63,8 +63,7 @@ struct InteractionRow: View {
             ) { approve in
                 store.resolve(part.approvalId, approve: approve)
             }
-            // The record is the guardian's to read: a visitor would only get 403s.
-            .onAppear { if !isVisitor { store.watchApproval(part.approvalId) } }
+            .modifier(WatchesApproval(part: part, store: store))
             .bubbleWidth()
         case .question(_, let part, _, let answered?):
             SettledCard(title: SettledOutcome.title(part), outcome: SettledOutcome.answer(answered)) {
@@ -195,5 +194,25 @@ struct AIToolsCard: View {
         var output: [String: JSONValue] = ["connected": .bool(true)]
         if credits { output["credits"] = .bool(true) }
         return .object(output)
+    }
+}
+
+/// Watches an approval card's approval while the card is on screen: until
+/// its row leaves the screen, or a page covers its chat, as the main Chat
+/// stays mounted under the others.
+private struct WatchesApproval: ViewModifier {
+    let part: MessagePart.ApprovalPart
+    let store: TranscriptStore
+    @Environment(\.isVisitor) private var isVisitor
+    @Environment(\.offScreen) private var offScreen
+
+    func body(content: Content) -> some View {
+        content.task(id: offScreen) {
+            // The record is the guardian's to read: a visitor would only get 403s.
+            guard !isVisitor, !offScreen else { return }
+            store.watchApproval(part.approvalId, live: part.live)
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            store.unwatchApproval(part.approvalId)
+        }
     }
 }

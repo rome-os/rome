@@ -10,8 +10,10 @@ import Testing
         for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// Its picked folders in defaults of its own: another suite's sign-out,
+    /// running at the same time, wipes the app's defaults.
     private func workspace(_ backend: FakeBackend, host: String = "test-\(UUID().uuidString)") -> Workspace {
-        Workspace(backend: backend, instanceName: "Test", host: host, accountLabel: "Ada Lovelace", drafts: DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-tests-\(UUID().uuidString)/Drafts"), instance: "test"))
+        Workspace(backend: backend, instanceName: "Test", host: host, accountLabel: "Ada Lovelace", drafts: DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-tests-\(UUID().uuidString)/Drafts"), instance: "test"), defaults: UserDefaults(suiteName: "blank-chat-\(UUID().uuidString)")!)
     }
 
     @Test func theMainChatAndATopicChatHaveTheirOwnHeadline() {
@@ -66,6 +68,15 @@ import Testing
         _ = await space.startTopicChat(firstMessage: "Fix the build")
         await settle()
         #expect(backend.calls == ["start", "send topic-1 Fix the build"])
+        #expect(space.newTopicFolders == [.project("website")])
+    }
+
+    /// A sign-out elsewhere in the test run wipes the app's defaults; a
+    /// test's workspace keeps its folders in its own.
+    @Test func aTestsFoldersOutliveAnotherTestsSignOut() {
+        let space = workspace(FakeBackend())
+        space.newTopicFolders = [.project("website")]
+        NewTopicFolders.removeAll()
         #expect(space.newTopicFolders == [.project("website")])
     }
 
@@ -137,25 +148,77 @@ import Testing
     }
 
     @Test func settingsSaveOnlyWhatChanged() {
-        let loaded = TopicChatSettings(name: "Trip", workingFolders: [.project("website")])
-        #expect(TopicSettingsChanges(loaded: loaded, name: "Trip", folders: [.project("website")]) == TopicSettingsChanges(loaded: loaded, name: "Trip", folders: loaded.workingFolders))
-        let renamed = TopicSettingsChanges(loaded: loaded, name: "Kyoto trip", folders: [.project("website")])
-        #expect(renamed.name == "Kyoto trip" && renamed.folders == nil)
-        let refoldered = TopicSettingsChanges(loaded: loaded, name: "Trip", folders: [])
-        #expect(refoldered.name == nil && refoldered.folders == [])
+        let loaded = ChatSettings(name: "Trip", workingFolders: [.project("website")], notes: "Discuss first.", decisions: [], canChangeInstructions: true)
+        let update = { (name: String, folders: [WorkingFolder], notes: String, removed: [String]) in
+            ChatSettingsChanges.update(loaded: loaded, main: false, name: name, folders: folders, notes: notes, removed: removed)
+        }
+        #expect(update("Trip", [.project("website")], "Discuss first.  ", []).isEmpty)
+        #expect(update("Kyoto trip", [.project("website")], "Discuss first.", []) == ChatSettingsUpdate(name: "Kyoto trip"))
+        #expect(update("Trip", [], "Discuss first.", []) == ChatSettingsUpdate(workingFolders: [], expectedWorkingFolders: [.project("website")]))
+        // Notes go with the notes as read, so a change made meanwhile is refused.
+        #expect(update("Trip", [.project("website")], " Tell me less. ", ["d1"]) == ChatSettingsUpdate(notes: "Tell me less.", expectedNotes: "Discuss first.", removeDecisions: ["d1"]))
+    }
+
+    @Test func theMainChatSendsNoNameAndAnotherMemberNoInstructions() {
+        let main = ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)
+        #expect(ChatSettingsChanges.update(loaded: main, main: true, name: "", folders: [], notes: "Be brief.", removed: []) == ChatSettingsUpdate(notes: "Be brief.", expectedNotes: ""))
+        var other = main
+        other.canChangeInstructions = false
+        #expect(ChatSettingsChanges.update(loaded: other, main: true, name: "", folders: [.project("site")], notes: "Be brief.", removed: ["d1"]) == ChatSettingsUpdate(workingFolders: [.project("site")], expectedWorkingFolders: []))
+        // An instance before instructions sends none.
+        let old = ChatSettings(name: "Trip", workingFolders: [])
+        #expect(ChatSettingsChanges.update(loaded: old, main: false, name: "Trip", folders: [], notes: "Be brief.", removed: []).isEmpty)
+    }
+
+    @Test func decisionsShowNewestFirstWithTheirDay() throws {
+        let decisions = [
+            ChatDecision(id: "old", text: "Metric", source: "公制", at: "2025-11-28T09:00:00.000Z"),
+            ChatDecision(id: "new", text: "Merge", source: "CI 绿了就合", at: "2026-12-03T09:00:00.000Z"),
+        ]
+        #expect(ChatSettingsChanges.shown(decisions, removed: []).map(\.id) == ["new", "old"])
+        #expect(ChatSettingsChanges.shown(decisions, removed: ["new"]).map(\.id) == ["old"])
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+        #expect(ChatSettingsChanges.date("2026-12-03T09:00:00.000Z", now: now, calendar: calendar) == "Dec 3")
+        #expect(ChatSettingsChanges.date("2025-11-28T09:00:00.000Z", now: now, calendar: calendar) == "Nov 28, 2025")
+    }
+
+    @Test func aConflictReadsAgainOnlyWhatChangedAndNeverUndoesARename() throws {
+        let loaded = ChatSettings(name: "Trip", workingFolders: [.project("website")], notes: "Discuss first.", decisions: [], canChangeInstructions: true)
+        // Elsewhere: renamed, and the notes changed. Here: a folder removed, the notes edited.
+        let fresh = ChatSettings(name: "Kyoto trip", workingFolders: [.project("website")], notes: "Tell me less.", decisions: [], canChangeInstructions: true)
+        let merged = try #require(ChatSettingsChanges.afterConflict(loaded: loaded, fresh: fresh, folders: [], notes: "Mine."))
+        #expect(merged.folders.isEmpty)
+        #expect(merged.notes == "Tell me less.")
+        // The next Save sends no name: the field still holds the name first read.
+        let next = ChatSettingsChanges.update(loaded: merged.loaded, main: false, name: "Trip", folders: merged.folders, notes: merged.notes, removed: [])
+        #expect(next == ChatSettingsUpdate(workingFolders: [], expectedWorkingFolders: [.project("website")]))
+        // Nothing changed elsewhere: the refusal is something else, such as an archive.
+        #expect(ChatSettingsChanges.afterConflict(loaded: loaded, fresh: loaded, folders: [], notes: "Mine.") == nil)
+    }
+
+    @Test func notesCountAsTheServerCountsThem() {
+        #expect(ChatSettingsChanges.length("  👍🏽 ok \n") == 5)
+        #expect(ChatSettingsChanges.count(1850) == "1,850 / 2,000")
     }
 
     @Test func savingSettingsSendsTheListAsReadAndRenamesTheRow() async throws {
         let backend = FakeBackend()
         backend.topicChats = [ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 0)]
-        backend.topicSettingsById["topic-1"] = TopicChatSettings(name: "Trip", workingFolders: [.project("website")])
+        backend.chatSettingsById["topic-1"] = ChatSettings(name: "Trip", workingFolders: [.project("website")])
         let space = workspace(backend)
         space.topics.refresh()
         await settle()
-        let loaded = try await space.topicSettings("topic-1")
-        _ = try await space.saveTopicSettings("topic-1", name: "Kyoto trip", workingFolders: [], expected: loaded.workingFolders)
-        #expect(backend.calls.last == "save topic-1 name=Kyoto trip folders= expected=p:website")
+        let loaded = try await space.chatSettings("topic-1")
+        _ = try await space.saveChatSettings("topic-1", ChatSettingsUpdate(name: "Kyoto trip", workingFolders: [], expectedWorkingFolders: loaded.workingFolders))
+        #expect(backend.calls.last == "save topic-1 name=Kyoto trip folders= expected=p:website notes=- expectedNotes=- remove=-")
         #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
+    }
+
+    @Test func aSaveSendsOnlyTheFieldsItHolds() {
+        let body = ChatSettingsUpdate(notes: "Be brief.", expectedNotes: "", removeDecisions: ["d1"]).body
+        #expect(body == .object(["notes": .string("Be brief."), "expectedNotes": .string(""), "removeDecisions": .array([.string("d1")])]))
     }
 
     @Test func aFolderNamesItselfByItsLastPart() {
@@ -172,9 +235,17 @@ import Testing
 
     @Test func aStoredFolderListDecodes() throws {
         let json = #"{"name":"Trip","workingFolders":[{"kind":"project","path":"website"},{"kind":"device","deviceId":"m","deviceName":"Mac","platform":null,"path":"/a"}]}"#
-        let settings = try JSONDecoder().decode(TopicChatSettings.self, from: Data(json.utf8))
+        let settings = try JSONDecoder().decode(ChatSettings.self, from: Data(json.utf8))
         #expect(settings.workingFolders.map(\.id) == ["p:website", "d:m:/a"])
         #expect(settings.workingFolders[1].deviceName == "Mac")
+    }
+
+    @Test func aChatsInstructionsDecode() throws {
+        let json = #"{"name":"Main chat","workingFolders":[],"notes":"Be brief.","decisions":[{"id":"d1","text":"Metric","source":"公制","scope":"authorization","at":"2026-12-03T09:00:00.000Z"}],"canChangeInstructions":false}"#
+        let settings = try JSONDecoder().decode(ChatSettings.self, from: Data(json.utf8))
+        #expect(settings.notes == "Be brief.")
+        #expect(settings.decisions?.first?.scope == "authorization")
+        #expect(settings.canChangeInstructions == false)
     }
 
     @Test func theDefaultProjectIsNoFolderToPick() throws {

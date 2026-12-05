@@ -626,6 +626,23 @@ struct ApprovalRecord: Codable, Hashable, Sendable {
     var resolvedBy: String?
 }
 
+extension ApprovalRecord {
+    /// The record a card's message shows, as the instance rewrites it each
+    /// time the approval changes; nil for a card that says pending, which a
+    /// card written before the instance rewrote them always does.
+    init?(shown part: MessagePart.ApprovalPart) {
+        guard let status = part.storedStatus.flatMap(ApprovalStatus.init(rawValue:)), status != .pending else { return nil }
+        let execution: [ApprovalStatus: String] = [.executing: "running", .executed: "succeeded", .failed: "failed"]
+        self.init(
+            id: part.approvalId,
+            status: status == .rejected ? "rejected" : "approved",
+            executionState: execution[status],
+            resolvedAt: part.resolvedAt,
+            resolvedBy: part.resolvedBy
+        )
+    }
+}
+
 // MARK: - Routines
 
 /// One routine of `GET /routines`, with only what a routine card reads. A
@@ -701,6 +718,9 @@ enum ApprovalStatus: String, Sendable {
     case pending, approved, executing, executed, rejected, failed
 
     var isResolved: Bool { self != .pending }
+
+    /// Nothing about it changes any more: rejected, or its run ended.
+    var ended: Bool { self == .executed || self == .rejected || self == .failed }
 
     static func derive(stored: String?, record: ApprovalRecord?) -> ApprovalStatus {
         guard let record else { return ApprovalStatus(rawValue: stored ?? "") ?? .pending }
@@ -1151,11 +1171,60 @@ struct WorkingFolder: Codable, Hashable, Identifiable, Sendable {
     func same(_ other: WorkingFolder) -> Bool { id == other.id }
 }
 
-/// `GET` and `PATCH /concierge/chats/:chatId/settings`: a topic chat's
-/// name and working folders.
-struct TopicChatSettings: Codable, Equatable, Sendable {
+/// `GET` and `PATCH /concierge/chats/:chatId/settings`: a Concierge chat's
+/// settings, the main chat's or a topic chat's. The main chat's name is
+/// always "Main chat". The instructions' fields are absent from an instance
+/// before them.
+struct ChatSettings: Codable, Equatable, Sendable {
     var name: String
     var workingFolders: [WorkingFolder]
+    /// The guardian's own notes for the chat's work; empty for none.
+    var notes: String? = nil
+    /// What the Concierge recorded in the chat, oldest first.
+    var decisions: [ChatDecision]? = nil
+    /// The caller is the chat's own person, the only one who changes its
+    /// instructions.
+    var canChangeInstructions: Bool? = nil
+}
+
+/// A decision the Concierge recorded in a chat: an authorization or a
+/// lasting correction, with the guardian's words it rests on.
+struct ChatDecision: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    /// What was decided, in one line.
+    var text: String
+    /// The guardian's words it rests on.
+    var source: String
+    var scope: String? = nil
+    var taskId: String? = nil
+    /// When it was recorded, as an ISO 8601 time.
+    var at: String
+}
+
+/// What a settings save sends: a nil field stays as it is.
+struct ChatSettingsUpdate: Equatable, Sendable {
+    /// A topic chat's new name; the main chat keeps its own.
+    var name: String? = nil
+    var workingFolders: [WorkingFolder]? = nil
+    /// The folders as last read: the server answers 409 when they changed.
+    var expectedWorkingFolders: [WorkingFolder]? = nil
+    var notes: String? = nil
+    /// The notes as last read: the server answers 409 when they changed.
+    var expectedNotes: String? = nil
+    var removeDecisions: [String]? = nil
+
+    var isEmpty: Bool { self == ChatSettingsUpdate() }
+
+    var body: JSONValue {
+        var body: [String: JSONValue] = [:]
+        if let name { body["name"] = .string(name) }
+        if let workingFolders { body["workingFolders"] = .array(workingFolders.map(\.input)) }
+        if let expectedWorkingFolders { body["expectedWorkingFolders"] = .array(expectedWorkingFolders.map(\.input)) }
+        if let notes { body["notes"] = .string(notes) }
+        if let expectedNotes { body["expectedNotes"] = .string(expectedNotes) }
+        if let removeDecisions { body["removeDecisions"] = .array(removeDecisions.map(JSONValue.string)) }
+        return .object(body)
+    }
 }
 
 /// `GET /chat/locations`: the places a working folder can be picked from.

@@ -292,23 +292,37 @@ final class DemoBackend: RomeBackend {
         return parent.hasSuffix("/") ? parent + name : parent + "/" + name
     }
 
-    /// Each topic chat's settings, as Settings changed them.
-    private var demoTopicSettings: [String: TopicChatSettings] = [:]
+    /// Each Concierge chat's settings, as Settings changed them.
+    private var demoChatSettings: [String: ChatSettings] = [:]
 
-    func topicSettings(chatId: String) async throws -> TopicChatSettings {
-        if let settings = demoTopicSettings[chatId] { return settings }
+    func chatSettings(chatId: String) async throws -> ChatSettings {
+        if let settings = demoChatSettings[chatId] { return settings }
+        if chatId == conciergeChatID {
+            return ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)
+        }
         let name = topicChats.first { $0.id == chatId }?.name ?? ""
-        return TopicChatSettings(name: name, workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")])
+        return ChatSettings(
+            name: name,
+            workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")],
+            notes: "Check with me before booking anything.",
+            decisions: [
+                ChatDecision(id: "d-metric", text: "Use metric units", source: "以后都用公制", at: "2025-11-28T09:00:00.000Z"),
+                ChatDecision(id: "d-hotels", text: "May book hotels under $200 a night", source: "200 以下的酒店直接订", scope: "authorization", at: "2026-12-03T09:00:00.000Z"),
+            ],
+            canChangeInstructions: true
+        )
     }
 
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
-        var settings = try await topicSettings(chatId: chatId)
-        if let name {
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
+        var settings = try await chatSettings(chatId: chatId)
+        if let name = update.name {
             settings.name = name
             if let index = topicChats.firstIndex(where: { $0.id == chatId }) { topicChats[index].name = name }
         }
-        if let workingFolders { settings.workingFolders = workingFolders }
-        demoTopicSettings[chatId] = settings
+        if let folders = update.workingFolders { settings.workingFolders = folders }
+        if let notes = update.notes { settings.notes = notes }
+        if let removed = update.removeDecisions { settings.decisions = settings.decisions?.filter { !removed.contains($0.id) } }
+        demoChatSettings[chatId] = settings
         return settings
     }
 

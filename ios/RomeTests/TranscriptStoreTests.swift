@@ -159,23 +159,25 @@ final class FakeBackend: RomeBackend {
     }
 
     /// Each topic chat's settings, as the server has them.
-    var topicSettingsById: [String: TopicChatSettings] = [:]
+    var chatSettingsById: [String: ChatSettings] = [:]
     /// The next settings save answers this, as a refusal.
     var settingsError: APIError?
 
-    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+    func chatSettings(chatId: String) async throws -> ChatSettings {
         calls.append("settings \(chatId)")
-        guard let settings = topicSettingsById[chatId] else { throw APIError.notFound }
+        guard let settings = chatSettingsById[chatId] else { throw APIError.notFound }
         return settings
     }
 
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
-        calls.append("save \(chatId) name=\(name ?? "-") folders=\(workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(expected.map { $0.map(\.id).joined(separator: ",") } ?? "-")")
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
+        calls.append("save \(chatId) name=\(update.name ?? "-") folders=\(update.workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(update.expectedWorkingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") notes=\(update.notes ?? "-") expectedNotes=\(update.expectedNotes ?? "-") remove=\(update.removeDecisions?.joined(separator: ",") ?? "-")")
         if let settingsError { self.settingsError = nil; throw settingsError }
-        var settings = topicSettingsById[chatId] ?? TopicChatSettings(name: "", workingFolders: [])
-        if let name { settings.name = name }
-        if let workingFolders { settings.workingFolders = workingFolders }
-        topicSettingsById[chatId] = settings
+        var settings = chatSettingsById[chatId] ?? ChatSettings(name: "", workingFolders: [])
+        if let name = update.name { settings.name = name }
+        if let folders = update.workingFolders { settings.workingFolders = folders }
+        if let notes = update.notes { settings.notes = notes }
+        if let removed = update.removeDecisions { settings.decisions = settings.decisions?.filter { !removed.contains($0.id) } }
+        chatSettingsById[chatId] = settings
         return settings
     }
 
@@ -434,7 +436,19 @@ final class FakeBackend: RomeBackend {
         sessionFetches += 1
         return sessionRows
     }
-    func approval(id: String) async throws -> ApprovalRecord { throw APIError.network }
+    /// What `GET /approvals/:id` answers, by id; an approval not here fails the read.
+    var approvalAnswers: [String: ApprovalRecord] = [:]
+    /// How long that read takes to answer.
+    var approvalDelay: Duration?
+    /// Every approval read, by id, in order.
+    var approvalReads: [String] = []
+    func approval(id: String) async throws -> ApprovalRecord {
+        approvalReads.append(id)
+        let answer = approvalAnswers[id]
+        if let approvalDelay { try? await Task.sleep(for: approvalDelay) }
+        guard let answer else { throw APIError.network }
+        return answer
+    }
     /// What a decision on an approval fails with; nil lets it through.
     var resolveError: APIError? = .network
     var resolved: [String] = []

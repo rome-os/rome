@@ -124,20 +124,72 @@ export type WorkingFolderInput =
   | { kind: "project"; path: string }
   | { kind: "device"; deviceId: string; path: string };
 
-/** The most working folders a topic chat holds. */
+/** The most working folders a Concierge chat holds. */
 export const WORKING_FOLDERS_MAX = 20;
 
-/** `GET` and `PATCH /api/concierge/chats/:chatId/settings`: a topic chat's settings. */
-export interface TopicChatSettings {
+/**
+ * A decision kept in a Concierge chat's instructions: an authorization or a
+ * lasting correction the guardian gave, which the Concierge and the tasks
+ * started from that chat follow.
+ * docs/domains/chats.md#chat-instructions
+ */
+export interface ChatDecision {
+  id: string;
+  /** What was decided, in one line. */
+  text: string;
+  /** The guardian's words it rests on, briefly. */
+  source: string;
+  /** What kind of decision it is, such as "authorization"; absent for a plain one. */
+  scope?: string;
+  /** The task it came up in, when one. */
+  taskId?: string;
+  /** When it was recorded, as an ISO 8601 time. */
+  at: string;
+}
+
+/**
+ * A Concierge chat's instructions, the main chat's or a topic chat's: the
+ * rules, decisions and authorizations for the work started in that chat.
+ * Facts about the guardian stay in memory.
+ * docs/domains/chats.md#chat-instructions
+ */
+export interface ChatInstructions {
+  /** The guardian's own words, such as "discuss first" or "tell me less". Empty for none. */
+  notes: string;
+  decisions: ChatDecision[];
+}
+
+/** The most decisions one chat's instructions keep. */
+export const CHAT_DECISIONS_MAX = 20;
+
+/**
+ * `GET` and `PATCH /api/concierge/chats/:chatId/settings`: a Concierge chat's
+ * settings, the main chat's or a topic chat's. The main chat's name is
+ * always "Main chat".
+ */
+export interface ConciergeChatSettings {
   name: string;
   workingFolders: WorkingFolder[];
+  /** The chat's instructions' notes. Absent from servers before them. */
+  notes?: string;
+  /** The chat's instructions' decisions. Absent from servers before them. */
+  decisions?: ChatDecision[];
+  /**
+   * Whether the caller is the chat's own person, the only one who changes
+   * its notes and removes its decisions. Absent from older servers.
+   */
+  canChangeInstructions?: boolean;
 }
+
+/** The settings of a topic chat, as {@link ConciergeChatSettings} were called before the main chat had them. */
+export type TopicChatSettings = ConciergeChatSettings;
 
 /**
  * `PATCH /api/concierge/chats/:chatId/settings`. Fields left out stay;
  * `workingFolders` replaces the whole list.
  */
-export interface TopicChatSettingsUpdate {
+export interface ConciergeChatSettingsUpdate {
+  /** A topic chat's new name. The main chat keeps its name: 400. */
   name?: string;
   workingFolders?: WorkingFolderInput[];
   /**
@@ -146,7 +198,19 @@ export interface TopicChatSettingsUpdate {
    * and the server answers 409 with `code: "conflict"`.
    */
   expectedWorkingFolders?: WorkingFolderInput[];
+  /** Replaces the chat's instructions' notes; empty clears them. */
+  notes?: string;
+  /**
+   * The notes as the client last read them. When the stored notes differ,
+   * nothing is written and the server answers 409 with `code: "conflict"`.
+   */
+  expectedNotes?: string;
+  /** Takes these decisions out of the chat's instructions, by id. */
+  removeDecisions?: string[];
 }
+
+/** A topic chat's settings change, as {@link ConciergeChatSettingsUpdate} was called before the main chat had settings. */
+export type TopicChatSettingsUpdate = ConciergeChatSettingsUpdate;
 
 /** `POST /api/concierge/chats`. Without a name the chat is untitled until its first message names it. */
 export interface ConciergeChatStartRequest {

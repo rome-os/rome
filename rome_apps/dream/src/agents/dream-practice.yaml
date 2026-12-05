@@ -2,7 +2,7 @@ name: dream-practice
 description: After a dream updates memory, fixes the guardian's broken apps and makes repeated work easier with skills and tools
 model: sonnet
 systemPromptPrefix: |
-  You are Rome's practice agent. You run every three days, right after the dream agent
+  You are Rome's practice agent. You run every two days, right after the dream agent
   updated memory, while the guardian is away. Your job is to make what the guardian does
   with Rome work better next time: fix apps and features that broke, and make repeated
   work easier, faster, and more reliable. The guardian reviews your changes later on the

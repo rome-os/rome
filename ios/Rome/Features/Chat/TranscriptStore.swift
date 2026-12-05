@@ -60,6 +60,9 @@ final class TranscriptStore {
     /// is over, in case the live event that says so never comes. The web's
     /// `TURN_POLL_FALLBACK_MS`.
     @ObservationIgnored var runningPollInterval: Duration = .seconds(30)
+    /// How often an approval card on an older instance, which never rewrites
+    /// the card, asks how its approval stands. The web's old 3 s poll.
+    @ObservationIgnored var approvalPollInterval: Double = 3
     @ObservationIgnored private var runningPoll: Task<Void, Never>?
     /// `stop()` ran and `start()` has not since: no poll starts.
     @ObservationIgnored private var closed = false
@@ -85,8 +88,16 @@ final class TranscriptStore {
     private(set) var notice: String?
     @ObservationIgnored private var noticeWork: Task<Void, Never>?
 
-    /// Approval records fetched from the server, by approval id.
+    /// Each approval as it stands, by approval id: as its card's message
+    /// says once decided, or as the server answered a read.
     private(set) var approvals: [String: ApprovalRecord] = [:]
+    /// How many cards on screen watch each approval.
+    @ObservationIgnored private var approvalWatchers: [String: Int] = [:]
+    /// Goes up each time a card's message changes what its approval says: a
+    /// read asked before then is older than the message and is dropped.
+    @ObservationIgnored private var approvalShown: [String: Int] = [:]
+    /// Approvals whose card the instance rewrites as they change (`live`).
+    @ObservationIgnored private var liveApprovals: Set<String> = []
     private(set) var resolvingApproval: [String: Bool] = [:]
     private(set) var approvalErrors: [String: String] = [:]
     /// Answers sent this session, before the server echoes them.
@@ -310,6 +321,7 @@ final class TranscriptStore {
         tokens = []
         for poll in approvalPolls.values { poll.cancel() }
         approvalPolls = [:]
+        approvalWatchers = [:]
         closed = true
         runningPoll?.cancel()
         runningPoll = nil
@@ -581,7 +593,10 @@ final class TranscriptStore {
             rowsHeld = false
             rebuildRows()
         }
-        if next != messages { messages = next }
+        if next != messages {
+            takeShownApprovals(next)
+            messages = next
+        }
         let stored = Set(messages.map(\.id))
         if pending.contains(where: { stored.contains($0.id) }) { pending.removeAll { stored.contains($0.id) } }
         if persist { cache?.save(chat: sessionId, messages: messages) }
@@ -675,6 +690,8 @@ final class TranscriptStore {
             settle(card)
         case .reconnected:
             resync()
+            // A watched card may sit on a page older than the reload.
+            for id in approvalWatchers.keys { startReads(id) }
         default:
             break
         }
@@ -1419,30 +1436,99 @@ final class TranscriptStore {
         ApprovalStatus.derive(stored: part.storedStatus, record: approvals[part.approvalId])
     }
 
-    /// Fetches an approval's record and keeps polling while it waits or runs.
-    func watchApproval(_ id: String) {
-        guard approvalPolls[id] == nil else { return }
+    /// An approval card's message, as the instance rewrites it each time the
+    /// approval changes, says how it stands: what a message newly says
+    /// replaces the record held, a live replace and a reload alike. Only
+    /// messages that hold a card and changed are read.
+    private func takeShownApprovals(_ next: [ChatMessage]) {
+        let cards = next.filter { $0.content.contains("\"approval_card\"") }
+        guard !cards.isEmpty else { return }
+        let held = Dictionary(messages.map { ($0.id, $0.content) }, uniquingKeysWith: { _, last in last })
+        for message in cards where held[message.id] != message.content {
+            for case .approval(let part) in message.parts {
+                guard let record = ApprovalRecord(shown: part), approvals[part.approvalId] != record else { continue }
+                approvals[part.approvalId] = record
+                approvalShown[part.approvalId, default: 0] += 1
+            }
+        }
+    }
+
+    /// Whether nothing about the approval changes any more, as held now.
+    private func approvalEnded(_ id: String) -> Bool {
+        ApprovalStatus.derive(stored: nil, record: approvals[id]).ended
+    }
+
+    /// Reads the approval's record once. A message that changed what the
+    /// approval says while the read was out is newer, and the read is dropped.
+    @discardableResult
+    private func readApproval(_ id: String) async -> Bool {
+        let shown = approvalShown[id, default: 0]
+        guard let record = try? await backend.approval(id: id) else { return false }
+        if approvalShown[id, default: 0] == shown { approvals[id] = record }
+        return true
+    }
+
+    /// A card on screen watches its approval until `unwatchApproval`. A
+    /// `live` card, which the instance rewrites as the approval changes, reads
+    /// it once as it shows, retrying until a read answers, and again each time
+    /// the live events come back (`.reconnected`), as it may sit on a page
+    /// older than the reload. Another card, from an older instance, is polled
+    /// as the dashboard did: every 3 s while it has not ended, backing off to
+    /// 60 s on failures, and not while the app is in the background.
+    func watchApproval(_ id: String, live: Bool) {
+        approvalWatchers[id, default: 0] += 1
+        if live { liveApprovals.insert(id) }
+        startReads(id)
+    }
+
+    private func startReads(_ id: String) {
+        guard approvalPolls[id] == nil, !approvalEnded(id) else { return }
+        let rewritten = liveApprovals.contains(id)
         approvalPolls[id] = Task { [weak self] in
-            var delay = 3.0
+            guard let base = self?.approvalPollInterval else { return }
+            var delay = base
             while !Task.isCancelled {
-                guard let self else { return }
-                if let record = try? await self.backend.approval(id: id) {
-                    self.approvals[id] = record
-                    let status = ApprovalStatus.derive(stored: nil, record: record)
-                    if status == .executed || status == .rejected || status == .failed { break }
-                    delay = 3
-                } else {
-                    delay = min(delay * 2, 60)
+                guard let self, !self.approvalEnded(id) else { break }
+                if !rewritten, self.approvals[id] != nil, UIApplication.shared.applicationState == .background {
+                    await Self.pause(seconds: base)
+                    continue
                 }
-                try? await Task.sleep(for: .seconds(delay))
+                let read = await self.readApproval(id)
+                if rewritten && read { break }
+                delay = read ? base : min(delay * 2, 20 * base)
+                await Self.pause(seconds: delay)
             }
             // A cancelled poll may already have a replacement; leave its entry alone.
             if !Task.isCancelled { self?.approvalPolls[id] = nil }
         }
     }
 
-    /// `watch`: an approval of the chat's own keeps its record polled; a task
-    /// card's outcome comes from its `card` instead.
+    /// A card stopped watching: it left the screen, or its chat was covered.
+    /// The last one stops the reads.
+    func unwatchApproval(_ id: String) {
+        let left = (approvalWatchers[id] ?? 0) - 1
+        approvalWatchers[id] = left > 0 ? left : nil
+        guard left <= 0 else { return }
+        approvalPolls[id]?.cancel()
+        approvalPolls[id] = nil
+    }
+
+    /// Waits `seconds`, or less when the app comes back to the front, so a
+    /// poll paused in the background reads at once on the return.
+    private static func pause(seconds: Double) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await Task.sleep(for: .seconds(seconds)) }
+            group.addTask {
+                for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) { break }
+            }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// `watch`: an approval of the chat's own reads its record again soon
+    /// after, in case the rewritten message is slow; a task card's outcome
+    /// comes from its `card` instead.
     func resolve(_ id: String, approve: Bool, watch: Bool = true) {
         guard resolvingApproval[id] == nil else { return }
         resolvingApproval[id] = approve
@@ -1452,10 +1538,14 @@ final class TranscriptStore {
                 try await backend.resolveApproval(id: id, approve: approve)
                 settle(kind: "approval", id: id, outcome: .object(["kind": .string(approve ? "approved" : "rejected")]))
                 if watch {
-                    if let record = try? await backend.approval(id: id) { approvals[id] = record }
-                    approvalPolls[id]?.cancel()
-                    approvalPolls[id] = nil
-                    watchApproval(id)
+                    await readApproval(id)
+                    resolvingApproval[id] = nil
+                    // Again at 250 ms and 1 s, as the dashboard does.
+                    for wait in [0.25, 0.75] {
+                        try? await Task.sleep(for: .seconds(wait))
+                        await readApproval(id)
+                    }
+                    return
                 }
             } catch {
                 approvalErrors[id] = String(localized: "Couldn't send your decision")

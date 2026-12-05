@@ -198,6 +198,15 @@
     "retry": "Retry",
     "chipPrefix": "Reply:"
   },
+  "pin": {
+    "action": "Pin to top",
+    "remove": "Unpin",
+    "label": "Pinned messages",
+    "position": "{{index}}/{{count}}",
+    "next": "Next pinned message",
+    "collapse": "Collapse",
+    "jump": "Go to message"
+  },
   "comment": {
     "askRome": "Ask Rome",
     "placeholder": "Ask Rome about this…",
@@ -945,7 +954,7 @@
       "cancel": "Cancel"
     }
   },
-  "topicSettings": {
+  "chatSettings": {
     "title": "Topic settings",
     "name": "Name",
     "folders": "Working folders",
@@ -956,8 +965,19 @@
     "pathOnDevice": "{{path}} on {{device}}",
     "save": "Save",
     "cancel": "Cancel",
-    "changedMeanwhile": "The working folders changed while this was open. Check them and save again.",
+    "changedMeanwhile": "These settings changed while this was open. Check them and save again.",
     "loadFailed": "Couldn't load the settings.",
-    "nameRequired": "Enter a name."
+    "nameRequired": "Enter a name.",
+    "mainTitle": "Settings",
+    "instructions": "Instructions",
+    "ownerOnly": "Only the chat's owner changes these.",
+    "notes": "Your instructions",
+    "notesPlaceholder": "Check with me before changing code.",
+    "notesTooLong": "Keep it under {{max}} characters.",
+    "decisions": "Saved from this chat",
+    "noDecisions": "Decisions you hand over in this chat show up here.",
+    "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
+    "decisionSource": "“{{source}}” · {{date}}",
+    "removeDecision": "Remove “{{decision}}”"
   }
 }

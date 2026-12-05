@@ -35,7 +35,9 @@ export function ApprovalCard({
   approvalId,
   actionName,
   preview,
-  status: initialStatus,
+  status: shownStatus,
+  executionError,
+  resolvedBy,
   onResolved,
   header,
   settled = "fold",
@@ -43,7 +45,10 @@ export function ApprovalCard({
   approvalId: string;
   actionName?: string;
   preview: PreviewPayload;
+  /** The approval as the card's message shows it, which Rome rewrites as it changes. */
   status: ApprovalCardStatus;
+  executionError?: string;
+  resolvedBy?: string;
   onResolved: () => void;
   /** Shown at the top inside the card, such as the task it is for. */
   header?: ReactNode;
@@ -56,11 +61,12 @@ export function ApprovalCard({
   const { t } = useTranslation("chat");
   const { status, isTerminal, record, submitting, submitError, submit } = useApprovalCard({
     approvalId,
-    initialStatus,
+    shown: { status: shownStatus, executionError, resolvedBy },
     onResolved,
   });
-  // The transcript stores every card as pending, so only the server's answer
-  // counts: an approval resolved long ago must not flash Needs you on load.
+  // A card written before Rome rewrote cards still says pending, so pending
+  // counts only once known: an approval resolved long ago must not flash
+  // Needs you on load.
   useTabStatus(record && status === "pending" ? "needs-you" : "idle");
   const resolvedActionName = actionName
     ? artifactLocalName(actionName)
@@ -103,6 +109,8 @@ export function ApprovalCard({
             actionName={actionName}
             preview={preview}
             status={status}
+            executionError={record?.executionError ?? undefined}
+            resolvedBy={record?.resolvedBy ?? undefined}
             onResolved={onResolved}
             settled="full"
           />

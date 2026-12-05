@@ -44,6 +44,7 @@ function cloud(
     disconnect: rs.fn(async () => {}),
     workspaces: rs.fn(async () => held[Math.min(listed++, held.length - 1)] ?? []),
     installUrl: rs.fn(async () => INSTALL_URL),
+    accountLinkUrl: rs.fn(async () => "https://slack.com/openid/connect/authorize"),
     ...overrides,
   };
 }

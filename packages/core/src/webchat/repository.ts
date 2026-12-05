@@ -2,7 +2,11 @@ import { canonicalModelSelection } from "@rome/api-types/models";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
 import type { TranscriptPart } from "@rome/api-types/chat";
-import type { MessageReactionEvent, WorkingFolder } from "@rome/api-types/concierge";
+import type {
+  ChatInstructions,
+  MessageReactionEvent,
+  WorkingFolder,
+} from "@rome/api-types/concierge";
 import { PRIVATE_CHILD_TRIGGER_KIND, privateChildren, shownSql } from "./privacy.js";
 import {
   ChatOutputsRepository,
@@ -427,6 +431,8 @@ const sessionSelectFields = {
   deviceFolder: romeSessions.deviceFolder,
   // A topic chat's working folders, which its Concierge turns list.
   workingFolders: romeSessions.workingFolders,
+  // A Concierge chat's instructions, which its turns and its tasks read.
+  chatInstructions: romeSessions.chatInstructions,
   agentName: romeSessions.agentName,
   // Read to keep a Concierge or task chat from everyone but its owner.
   ownerKey: romeSessions.ownerKey,
@@ -1480,6 +1486,7 @@ export class WebChatRepository {
         chatId: threadId,
         id: approvals.id,
         status: approvals.status,
+        executionState: approvals.executionState,
         resolvedBy: approvals.resolvedBy,
         description: approvals.description,
         payload: approvals.payload,
@@ -1492,6 +1499,7 @@ export class WebChatRepository {
       out.get(row.chatId)?.approvals.push({
         id: row.id,
         status: row.status,
+        executionState: row.executionState,
         resolvedBy: row.resolvedBy,
         description: row.description,
         payload: row.payload,
@@ -1918,6 +1926,54 @@ export class WebChatRepository {
       .update(romeSessions)
       .set({ askingDeviceId: deviceId })
       .where(eq(romeSessions.id, id));
+  }
+
+  /**
+   * Writes a chat's working folders and instructions together, in one
+   * conditional update: only while each field given in `ifCurrent` is still
+   * stored as it says, so a save that would overwrite a change made meanwhile
+   * writes neither. Answers whether it wrote.
+   */
+  async setChatSettings(
+    id: string,
+    next: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
+    ifCurrent: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
+  ): Promise<boolean> {
+    const emptyInstructions = (value: ChatInstructions) =>
+      !value.notes && value.decisions.length === 0;
+    const set: {
+      workingFolders?: WorkingFolder[] | null;
+      chatInstructions?: ChatInstructions | null;
+    } = {};
+    if (next.workingFolders !== undefined) {
+      set.workingFolders = next.workingFolders.length > 0 ? [...next.workingFolders] : null;
+    }
+    if (next.instructions !== undefined) {
+      set.chatInstructions = emptyInstructions(next.instructions) ? null : next.instructions;
+    }
+    if (Object.keys(set).length === 0) return true;
+    const folders = ifCurrent.workingFolders;
+    const instructions = ifCurrent.instructions;
+    const rows = await this.db
+      .update(romeSessions)
+      .set(set)
+      .where(
+        and(
+          eq(romeSessions.id, id),
+          folders === undefined
+            ? undefined
+            : folders.length === 0
+              ? isNull(romeSessions.workingFolders)
+              : sql`${romeSessions.workingFolders} = ${JSON.stringify(folders)}`,
+          instructions === undefined
+            ? undefined
+            : emptyInstructions(instructions)
+              ? isNull(romeSessions.chatInstructions)
+              : sql`${romeSessions.chatInstructions} = ${JSON.stringify(instructions)}`,
+        ),
+      )
+      .returning({ id: romeSessions.id });
+    return rows.length > 0;
   }
 
   async updateSessionName(id: string, name: string) {
@@ -2628,6 +2684,28 @@ export class WebChatRepository {
         now,
       );
     });
+  }
+
+  /**
+   * The newest message of session `sessionId` that holds approval
+   * `approvalId`'s card, with its content, or null.
+   */
+  async findApprovalCard(
+    sessionId: string,
+    approvalId: string,
+  ): Promise<{ id: string; content: string } | null> {
+    const [row] = await this.db
+      .select({ id: romeAgentMessages.id, content: romeAgentMessages.content })
+      .from(romeAgentMessages)
+      .where(
+        and(
+          eq(romeAgentMessages.sessionId, sessionId),
+          sql`instr(${romeAgentMessages.content}, ${approvalCardNeedle(approvalId)}) > 0`,
+        ),
+      )
+      .orderBy(desc(romeAgentMessages.createdAt))
+      .limit(1);
+    return row ?? null;
   }
 
   /** Rewrites a message's content. False when no message has the id: nothing was written. */
@@ -3637,6 +3715,7 @@ export interface AskedQuestion {
 export interface AskedApproval {
   id: string;
   status: string;
+  executionState?: string | null;
   resolvedBy: string | null;
   description: string;
   payload: unknown;
@@ -3701,4 +3780,9 @@ export function cardRender(
     typeof (render as { componentId?: unknown }).componentId === "string"
     ? (render as { builtin?: boolean; componentId: string; props?: Record<string, unknown> })
     : null;
+}
+
+/** The text a message's stored parts hold when one is approval `approvalId`'s card. */
+export function approvalCardNeedle(approvalId: string): string {
+  return JSON.stringify({ approvalId }).slice(1, -1);
 }

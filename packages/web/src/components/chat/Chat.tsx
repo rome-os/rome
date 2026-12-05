@@ -112,6 +112,11 @@ import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
+import { PinnedMessageTab } from "@/components/chat/pin/PinnedMessageTab";
+import {
+  PinnedMessagesProvider,
+  usePinnedMessagesState,
+} from "@/components/chat/pin/pinned-messages";
 import { LANDING_MS, playLanding } from "@/components/chat/reply/thread-anchor";
 import { buildTimelineQuestions } from "@/components/chat/chat-timeline";
 import { runningTurnIdOf, useStreamingSessions } from "@/hooks/use-streaming-sessions";
@@ -170,7 +175,7 @@ import {
 } from "./outputs/chat-outputs";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
-import { TopicChatSettingsDialog } from "@/components/concierge/TopicChatSettingsDialog";
+import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
 import { type TurnPollOutcome, useTurnPoll } from "@/components/chat/use-turn-poll";
@@ -217,7 +222,7 @@ import {
   renameSession,
   updateSessionModel,
 } from "@/lib/chat-api";
-import { emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
+import { emitChatReconnected, emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import {
   snapshotWorkspaceForSend,
@@ -593,7 +598,7 @@ export function Chat({
   // The header's Rename asks for the new name in a dialog.
   const [renameOpen, setRenameOpen] = useState(false);
   // A topic chat's Settings edit its name and working folders.
-  const [topicSettingsOpen, setTopicSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Reactions live events changed since the messages loaded. A
   // reconnect reloads the messages, which then say how each stands.
   const [liveReactions, setLiveReactions] = useState<LiveReactions>(new Map());
@@ -1081,6 +1086,10 @@ export function Chat({
     (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
     [closeChain, showQuotedMessage],
   );
+  // Messages pinned above the message box. The tab hides while a reply chain
+  // is in focus, so Go to message reads history down to the message as
+  // Respond in the Tasks panel does.
+  const pinnedMessages = usePinnedMessagesState(mainSessionId ?? null);
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
     sessionId: mainSessionId ?? null,
@@ -1958,6 +1967,8 @@ export function Chat({
         return next;
       });
       resyncSessionMessages(sid);
+      // A card on an older page than the reload reads how its approval stands.
+      emitChatReconnected();
       if (sid === mainSessionIdRef.current) kickTurnPoll();
     },
     [resyncSessionMessages, kickTurnPoll],
@@ -2489,6 +2500,10 @@ export function Chat({
   // and a new topic chat open alike. A draft's first send leaves the page at
   // once, as before, rather than once its message is back.
   const blankPage = !mainSessionId || (conciergeEmpty && blankGreeting != null && !startSession);
+  // The pinned tab shows with a transcript, out of a reply chain in focus and share mode.
+  const showPinnedTab = Boolean(
+    pinnedMessages && pinnedMessages.pins.length > 0 && !chain.focus && !blankPage && !shareMode,
+  );
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
     mainSessionId && pinnedModel && !isArchived ? (
@@ -2750,7 +2765,8 @@ export function Chat({
   };
   // The header's ⋯ menu, in three parts: what opens in the side pane (Outputs,
   // the chosen project), what is done to the
-  // chat (the main chat is only shared), and the model that answered last.
+  // chat (the main chat only has its settings and is shared), and the model
+  // that answered last.
   // Its Tasks have a button of their own beside it.
   const opens: HeaderMenuItem[] = [
     {
@@ -2773,17 +2789,17 @@ export function Chat({
       : []),
   ];
   const actions: HeaderMenuItem[] = [
-    // A topic chat's name is one of its settings, which change once an
-    // archived one is unarchived.
-    ...(isMainChat || (isTopicChat && isArchived)
+    // A Concierge chat's settings, the main chat's or a topic chat's, hold a
+    // topic chat's name, and change once an archived one is unarchived.
+    ...(isTopicChat && isArchived
       ? []
-      : isTopicChat
+      : isMainChat || isTopicChat
         ? [
             {
               key: "settings",
               icon: <Settings2 />,
               label: t("recentChats.topicSettings", { ns: "common" }),
-              run: () => setTopicSettingsOpen(true),
+              run: () => setSettingsOpen(true),
             },
           ]
         : [
@@ -3261,6 +3277,13 @@ export function Chat({
                       )}
                     </div>
                   )}
+                  {/* Pinned messages sit right above the box, where the
+                      person types, so they never cover the messages. */}
+                  {showPinnedTab && pinnedMessages ? (
+                    <div className="mb-2 flex">
+                      <PinnedMessageTab pinned={pinnedMessages} onJump={showSourceMessage} />
+                    </div>
+                  ) : null}
                   {shareMode && mainSessionId ? (
                     <ShareBar
                       sessionId={mainSessionId}
@@ -3413,11 +3436,12 @@ export function Chat({
               }}
             />
           ) : null}
-          {isTopicChat && mainSessionId ? (
-            <TopicChatSettingsDialog
-              open={topicSettingsOpen}
+          {(isMainChat || isTopicChat) && mainSessionId ? (
+            <ChatSettingsDialog
+              open={settingsOpen}
+              main={isMainChat}
               chatId={mainSessionId}
-              onClose={() => setTopicSettingsOpen(false)}
+              onClose={() => setSettingsOpen(false)}
             />
           ) : null}
           {/* A topic chat asks, as the sidebar does, what becomes of its
@@ -3454,8 +3478,10 @@ export function Chat({
           <LiveMessageStatusesProvider value={liveStatuses}>
             <LiveTaskCardsProvider value={liveCards}>
               <OutputLinksContext.Provider value={outputLinks}>
-                {page}
-                {outputsPane.sheet}
+                <PinnedMessagesProvider value={pinnedMessages}>
+                  {page}
+                  {outputsPane.sheet}
+                </PinnedMessagesProvider>
               </OutputLinksContext.Provider>
             </LiveTaskCardsProvider>
           </LiveMessageStatusesProvider>

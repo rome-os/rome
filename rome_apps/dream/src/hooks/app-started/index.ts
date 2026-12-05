@@ -6,7 +6,7 @@ export function createHook(deps: AppStartedHookDeps): AppStartedHook {
     async onAppStarted() {
       const outcome = await ensureDreamRoutine(deps.appContext);
       if (outcome === "created") deps.logger.info("registered the dream routine");
-      if (outcome === "replaced") deps.logger.info("replaced the daily dream routine");
+      if (outcome === "replaced") deps.logger.info("replaced the dream routine");
     },
   };
 }

@@ -5,6 +5,7 @@ import {
   createHelperPermissionCache,
   type EnsureComputerUseHelper,
   findInstalledHelper,
+  migrateComputerUseOptIn,
   stagedHelperPath,
 } from "@rome-os/node-core/host";
 import {
@@ -152,9 +153,15 @@ async function bootstrap() {
     };
     const permissionCache = createHelperPermissionCache();
     let ensureComputerUseHelper: EnsureComputerUseHelper | undefined;
+    let computerUseHelperAvailable: (() => boolean) | undefined;
     let computerUseHelperPath: string | undefined;
     let computerUseSettings: ReturnType<typeof createComputerUseSettings> | undefined;
     if (process.platform === "darwin") {
+      try {
+        migrateComputerUseOptIn(() => audit.hasComputerUseGrant());
+      } catch (error) {
+        log.warn(`Could not record Computer Use opt-in: ${error}`);
+      }
       if (app.isPackaged) {
         const stagedPath = stagedHelperPath();
         const templatePath = join(process.resourcesPath, "native", APP_NAME);
@@ -165,6 +172,7 @@ async function bootstrap() {
           onReadyChange: notifyDeviceListeners,
         });
         ensureComputerUseHelper = helper.ensureHelper;
+        computerUseHelperAvailable = helper.helperAvailable;
         computerUseHelperPath = stagedPath;
         computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, {
           ...helper,
@@ -185,11 +193,10 @@ async function bootstrap() {
       }
     }
     const refreshPermissions = () => {
-      if (!isQuitting()) void computerUseSettings?.refreshPermissions();
+      if (!isQuitting()) computerUseSettings?.refreshForLifecycle();
     };
     app.on("activate", () => {
-      // The user may have just changed a grant while the cached probe is still fresh.
-      if (!isQuitting()) void computerUseSettings?.refreshPermissions({ force: true });
+      if (!isQuitting()) computerUseSettings?.refreshForLifecycle({ activate: true });
     });
     app.on("browser-window-focus", refreshPermissions);
 
@@ -207,6 +214,7 @@ async function bootstrap() {
           permissionCache,
           computerUseLocale: locale.resolve,
           ensureComputerUseHelper,
+          computerUseHelperAvailable,
           strictBundledAppPath: process.platform === "darwin" && app.isPackaged,
           audit,
           // Rome Cloud also sends each push to the desktop apps of the person it is for.
@@ -247,8 +255,7 @@ async function bootstrap() {
         writeDeviceEnabled(enabled);
         if (!enabled) computerUseSettings?.invalidatePermissions();
         notifyDeviceListeners();
-        if (enabled && ensureComputerUseHelper)
-          void ensureComputerUseHelper().then(refreshPermissions);
+        if (enabled) refreshPermissions();
         await deviceHost?.stop();
         await device.start();
       },
@@ -486,9 +493,6 @@ async function bootstrap() {
     void runtime.ensureReady();
     void device.start();
     refreshPermissions();
-    if (ensureComputerUseHelper && readDeviceEnabled()) {
-      void ensureComputerUseHelper().then(refreshPermissions);
-    }
 
     log.info("Bootstrap complete");
   } catch (err) {
