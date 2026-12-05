@@ -6,7 +6,7 @@ set -euo pipefail
 # Downloads and configures Rome from Docker Hub (no git clone needed).
 # All configuration is read from environment variables.
 # Required: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
-# Optional: ANTHROPIC_API_KEY,
+# Optional: ANTHROPIC_API_KEY, ROME_JWT_SECRET,
 #           SSH_USER_PASSWORD, TS_HOSTNAME, ROME_DIR, WEB_PORT,
 #           ROME_DOCKER_USER_MODE
 # Usage: DOCKERHUB_USERNAME=x DOCKERHUB_TOKEN=y bash <(curl -fsSL https://raw.githubusercontent.com/yunfanye/rome/main/scripts/setup.sh)
@@ -99,6 +99,11 @@ EOF
 
   if [ -n "$ANTHROPIC_API_KEY" ]; then
     echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" >>"$env_file"
+  fi
+
+  # Without one, the image generates the web-login secret itself.
+  if [ -n "${ROME_JWT_SECRET:-}" ]; then
+    echo "ROME_JWT_SECRET=$ROME_JWT_SECRET" >>"$env_file"
   fi
 
   if [ -n "$SSH_USER_PASSWORD" ]; then
