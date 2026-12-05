@@ -13,7 +13,7 @@ import {
   type ConciergeChatRef,
   type MessageStatusEvent,
   type ChatInstructions,
-  type TopicChatSettings,
+  type ConciergeChatSettings,
   type WorkingFolder,
 } from "@rome/api-types/concierge";
 import type { Account, AgentTurnFailure, BackendTurnParams } from "@rome-os/app-runtime";
@@ -147,16 +147,19 @@ export {
  *  task chat. */
 export const CONCIERGE_ACCOUNT: Account = { platform: DASHBOARD_PLATFORM, id: CONCIERGE_AGENT_ID };
 
-/** Why a topic chat's settings were not changed: `invalid` for a value the caller can fix. */
-export class TopicChatSettingsError extends Error {
+/** Why a Concierge chat's settings were not changed: `invalid` for a value the caller can fix. */
+export class ChatSettingsError extends Error {
   constructor(
     message: string,
     readonly code: "not_found" | "archived" | "invalid" | "conflict",
   ) {
     super(message);
-    this.name = "TopicChatSettingsError";
+    this.name = "ChatSettingsError";
   }
 }
+
+/** Why a change to a chat's notes was refused: they changed since the client read them. */
+const NOTES_CHANGED = "The instructions changed since they were read. Read them again.";
 
 /** How a Concierge chat was retired. */
 export type RetiredHow = "archived" | "deleted";
@@ -623,10 +626,9 @@ export class ConciergeService {
     if (ownerKey === null) throw new Error(`No Concierge chat ${chat.id}`);
     const owner = await this.owners.profileOf(ownerKey);
     const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
-    // A topic chat's working folders, where its tasks can work: the main chat
-    // has none.
+    // The chat's working folders, where its tasks can work.
     const stored = await this.deps.webchatRepo.getSession(chat.id);
-    if (!chat.main) lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
+    lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
     // The chat's instructions, which the work started here follows.
     lines.push(chatInstructionsBlock(chat.id, instructionsOf(stored?.chatInstructions)));
     const due = await this.followUpDue(chat.id, ownerKey).catch((error: unknown) => {
@@ -682,23 +684,24 @@ export class ConciergeService {
   }
 
   /**
-   * Topic chat `chatId`'s settings, as its Settings dialog shows them, when
-   * it is `owner`'s; null for any other chat, the main chat included.
+   * Concierge chat `chatId`'s settings, the main chat's or a topic chat's, as
+   * its Settings dialog shows them, when it is `owner`'s; null for any other
+   * chat. The main chat is always named "Main chat".
    */
-  async topicChatSettings(
+  async chatSettings(
     chatId: string,
     owner: ConciergeOwner,
-  ): Promise<(TopicChatSettings & { archived: boolean }) | null> {
+  ): Promise<(ConciergeChatSettings & { main: boolean; archived: boolean }) | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    if (!chat || !isConciergeChat(chat) || this.isMainChat(chat) || ownerOf(chat) !== owner) {
-      return null;
-    }
+    if (!chat || !isConciergeChat(chat) || ownerOf(chat) !== owner) return null;
+    const main = this.isMainChat(chat);
     const instructions = instructionsOf(chat.chatInstructions);
     return {
-      name: chat.name,
+      name: main ? MAIN_CHAT_NAME : chat.name,
       workingFolders: chat.workingFolders ?? [],
       notes: instructions.notes,
       decisions: instructions.decisions,
+      main,
       archived: !!chat.archivedAt,
     };
   }
@@ -715,34 +718,46 @@ export class ConciergeService {
 
   /**
    * Changes Concierge chat `chatId`'s instructions, as the Concierge's
-   * `topic_update` and a topic chat's Settings do: `notes` replaces the
-   * notes, `addDecisions` and `removeDecisions` change the decisions as they
-   * are stored when written, so a change made meanwhile stays. Everything is
-   * checked before anything is written. Answers the instructions as they now
-   * are.
+   * `topic_update` and a chat's Settings do: `notes` replaces the notes,
+   * `addDecisions` and `removeDecisions` change the decisions as they are
+   * stored when written, so a change made meanwhile stays. With
+   * `expectedNotes`, the notes as a client read them, notes that changed
+   * since are a conflict and nothing is written. Everything is checked before
+   * anything is written. Answers the instructions as they now are.
    */
   async updateChatInstructions(
     chatId: string,
     owner: ConciergeOwner,
-    change: { notes?: unknown; addDecisions?: unknown; removeDecisions?: unknown },
+    change: {
+      notes?: unknown;
+      expectedNotes?: unknown;
+      addDecisions?: unknown;
+      removeDecisions?: unknown;
+    },
   ): Promise<ChatInstructions> {
     const found = await this.chatInstructionsOf(chatId, owner);
-    if (!found) throw new TopicChatSettingsError(`No Concierge chat ${chatId}`, "not_found");
+    if (!found) throw new ChatSettingsError(`No Concierge chat ${chatId}`, "not_found");
     if (found.archived) {
-      throw new TopicChatSettingsError(
+      throw new ChatSettingsError(
         "This chat is archived. Unarchive it to change its instructions.",
         "archived",
       );
     }
+    if (change.expectedNotes !== undefined && typeof change.expectedNotes !== "string") {
+      throw new ChatSettingsError("expectedNotes must be a string", "invalid");
+    }
     let stored = found.instructions;
     const now = new Date();
     for (let attempt = 0; ; attempt++) {
+      if (change.expectedNotes !== undefined && stored.notes !== change.expectedNotes) {
+        throw new ChatSettingsError(NOTES_CHANGED, "conflict");
+      }
       let next: ChatInstructions;
       try {
         next = changedInstructions(stored, change, now);
       } catch (error) {
         if (!(error instanceof ChatInstructionsError)) throw error;
-        throw new TopicChatSettingsError(error.message, "invalid");
+        throw new ChatSettingsError(error.message, "invalid");
       }
       if (await this.deps.webchatRepo.setChatInstructions(chatId, next, stored)) {
         log.info("concierge.instructions", {
@@ -753,7 +768,7 @@ export class ConciergeService {
         return next;
       }
       if (attempt >= 4) {
-        throw new TopicChatSettingsError("The instructions kept changing. Try again.", "conflict");
+        throw new ChatSettingsError("The instructions kept changing. Try again.", "conflict");
       }
       stored = instructionsOf((await this.deps.webchatRepo.getSession(chatId))?.chatInstructions);
     }
@@ -809,17 +824,18 @@ export class ConciergeService {
   }
 
   /**
-   * Changes topic chat `chatId`'s settings, as its Settings dialog and the
-   * Concierge's `topic_update` both do: fields left out stay, and
-   * `workingFolders` replaces the whole list, as the Settings dialog sends
-   * it. `addWorkingFolders` and `removeWorkingFolders` change the list as it
-   * is stored when they are written, as the Concierge's topic_update sends
-   * them, so a folder added meanwhile elsewhere stays. Everything is checked
-   * before anything is written, so a refusal changes nothing. An archived
-   * topic chat is changed once it is unarchived. Answers the settings as they
-   * now are.
+   * Changes Concierge chat `chatId`'s settings, the main chat's or a topic
+   * chat's, as its Settings dialog and the Concierge's `topic_update` both
+   * do: fields left out stay, and `workingFolders` replaces the whole list,
+   * as the Settings dialog sends it. `addWorkingFolders` and
+   * `removeWorkingFolders` change the list as it is stored when they are
+   * written, as the Concierge's topic_update sends them, so a folder added
+   * meanwhile elsewhere stays. The main chat keeps its name. Everything is
+   * checked before anything is written, so a refusal changes nothing. An
+   * archived topic chat is changed once it is unarchived. Answers the
+   * settings as they now are.
    */
-  async updateTopicChatSettings(
+  async updateChatSettings(
     chatId: string,
     owner: ConciergeOwner,
     update: {
@@ -829,37 +845,44 @@ export class ConciergeService {
       addWorkingFolders?: unknown;
       removeWorkingFolders?: unknown;
       notes?: unknown;
+      expectedNotes?: unknown;
       addDecisions?: unknown;
       removeDecisions?: unknown;
     },
-  ): Promise<TopicChatSettings> {
-    const settings = await this.topicChatSettings(chatId, owner);
-    if (!settings) throw new TopicChatSettingsError(`No topic chat ${chatId}`, "not_found");
+  ): Promise<ConciergeChatSettings> {
+    const settings = await this.chatSettings(chatId, owner);
+    if (!settings) throw new ChatSettingsError(`No Concierge chat ${chatId}`, "not_found");
     if (settings.archived) {
-      throw new TopicChatSettingsError(
+      throw new ChatSettingsError(
         "This topic chat is archived. Unarchive it to change its settings.",
         "archived",
       );
     }
-    // A client that read the list before someone else changed it would
-    // overwrite that change: it reads the list again instead.
+    if (settings.main && update.name !== undefined) {
+      throw new ChatSettingsError("The main chat keeps its name", "invalid");
+    }
+    // A client that read the list or the notes before someone else changed
+    // them would overwrite that change: it reads them again instead.
     if (
       update.expectedWorkingFolders !== undefined &&
       !sameLocations(update.expectedWorkingFolders, settings.workingFolders)
     ) {
-      throw new TopicChatSettingsError(
+      throw new ChatSettingsError(
         "The working folders changed since they were read. Read them again.",
         "conflict",
       );
     }
+    if (update.expectedNotes !== undefined && update.expectedNotes !== (settings.notes ?? "")) {
+      throw new ChatSettingsError(NOTES_CHANGED, "conflict");
+    }
     let name: string | undefined;
     if (update.name !== undefined) {
       if (typeof update.name !== "string" || !update.name.trim()) {
-        throw new TopicChatSettingsError("name must not be empty", "invalid");
+        throw new ChatSettingsError("name must not be empty", "invalid");
       }
       name = update.name.trim();
       if (conversationTitleLength(name) > CONVERSATION_TITLE_MAX_LENGTH) {
-        throw new TopicChatSettingsError(
+        throw new ChatSettingsError(
           `name is too long: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters`,
           "invalid",
         );
@@ -878,13 +901,13 @@ export class ConciergeService {
         );
       } catch (error) {
         if (!(error instanceof ChatInstructionsError)) throw error;
-        throw new TopicChatSettingsError(error.message, "invalid");
+        throw new ChatSettingsError(error.message, "invalid");
       }
     }
     const changes =
       update.addWorkingFolders !== undefined || update.removeWorkingFolders !== undefined;
     if (changes && update.workingFolders !== undefined) {
-      throw new TopicChatSettingsError(
+      throw new ChatSettingsError(
         "Pass workingFolders or the folders to add and remove, not both",
         "invalid",
       );
@@ -904,7 +927,7 @@ export class ConciergeService {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new TopicChatSettingsError(
+      throw new ChatSettingsError(
         changes ? message.replace(/^workingFolders\[/, "addWorkingFolders[") : message,
         "invalid",
       );
@@ -912,7 +935,7 @@ export class ConciergeService {
     if (changes) {
       const missing = applyFolderChanges(settings.workingFolders, added, removed).missing;
       if (missing.length > 0) {
-        throw new TopicChatSettingsError(
+        throw new ChatSettingsError(
           `Not in the list, so nothing to remove: ${missing.join(", ")}`,
           "invalid",
         );
@@ -928,10 +951,7 @@ export class ConciergeService {
           break;
         }
         if (attempt >= 4) {
-          throw new TopicChatSettingsError(
-            "The working folders kept changing. Try again.",
-            "conflict",
-          );
+          throw new ChatSettingsError("The working folders kept changing. Try again.", "conflict");
         }
         stored = (await this.deps.webchatRepo.getSession(chatId))?.workingFolders ?? [];
       }
@@ -944,7 +964,7 @@ export class ConciergeService {
         update.expectedWorkingFolders === undefined ? undefined : settings.workingFolders,
       );
       if (wrote === false) {
-        throw new TopicChatSettingsError(
+        throw new ChatSettingsError(
           "The working folders changed since they were read. Read them again.",
           "conflict",
         );
@@ -1006,6 +1026,15 @@ export class ConciergeService {
   async ownerOfTopicChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     return chat && isConciergeChat(chat) && !this.isMainChat(chat) ? ownerOf(chat) : null;
+  }
+
+  /**
+   * Whose Concierge chat `chatId` is, the main chat or a topic chat, archived
+   * or not, or null when it is none: what its settings ask about.
+   */
+  async ownerOfConciergeChat(chatId: string): Promise<ConciergeOwner | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    return chat && isConciergeChat(chat) ? ownerOf(chat) : null;
   }
 
   /** Whose Concierge chat `chatId` is, or null when it is none or archived. */
@@ -1102,7 +1131,7 @@ export class ConciergeService {
         folders = await checkWorkingFolders(workingFolders, [], this.workingFolderChecks());
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new TopicChatSettingsError(message, "invalid");
+        throw new ChatSettingsError(message, "invalid");
       }
     }
     const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
@@ -1127,7 +1156,7 @@ export class ConciergeService {
     return { id, name: trimmed, main: false };
   }
 
-  /** What checking a topic chat's working folders needs. */
+  /** What checking a chat's working folders needs. */
   private workingFolderChecks(): WorkingFolderChecks {
     return {
       projectPaths: async () =>

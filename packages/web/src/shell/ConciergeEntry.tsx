@@ -19,7 +19,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
-import { TopicChatSettingsDialog } from "@/components/concierge/TopicChatSettingsDialog";
+import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -415,7 +415,7 @@ function ConciergeTopicEntry({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <TopicChatSettingsDialog
+      <ChatSettingsDialog
         open={settingsOpen}
         chatId={chat.id}
         onClose={() => {
