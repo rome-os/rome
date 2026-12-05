@@ -1610,9 +1610,9 @@ export type MessagePart =
       preview: PreviewPayload;
       /** Written `pending`; Rome rewrites the card each time the approval changes. */
       status: ApprovalCardStatus;
-      /** Why its execution failed, while `status` is `failed`. */
-      executionError?: string;
-      /** Who decided it, as the approval records it, once decided. */
+      /** Set on a dashboard card by a Rome that rewrites it as the approval changes. */
+      live?: boolean;
+      /** Rome's own turn-down (`rome:task-ended`, `rome:task-stopped`), once decided so. */
       resolvedBy?: string;
       /** When it was decided, ISO 8601, once decided. */
       resolvedAt?: string;

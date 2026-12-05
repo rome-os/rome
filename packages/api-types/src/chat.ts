@@ -112,7 +112,7 @@ export type TaskApprovalOutcome =
   | {
       kind: "approved";
       /** How the approved action's run went, once it was queued; an older Rome leaves it out. */
-      execution?: { state: "queued" | "running" | "succeeded" | "failed"; error?: string };
+      execution?: { state: "queued" | "running" | "succeeded" | "failed" };
     }
   | { kind: "rejected" }
   | { kind: "turned_down"; reason: "no_response" | "task_stopped" };

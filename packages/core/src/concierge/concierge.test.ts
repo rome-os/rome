@@ -4806,7 +4806,6 @@ describe("Concierge events", () => {
       id: "approval-1",
       status: "approved",
       executionState: "failed",
-      executionError: "SMTP refused",
       resolvedBy: "guardian",
       description: "Send the invoice",
       payload: { channelContext: { threadId: chatId } },
@@ -4824,7 +4823,7 @@ describe("Concierge events", () => {
         card: expect.objectContaining({
           kind: "approval",
           id: "approval-1",
-          outcome: { kind: "approved", execution: { state: "failed", error: "SMTP refused" } },
+          outcome: { kind: "approved", execution: { state: "failed" } },
         }),
       },
     ]);

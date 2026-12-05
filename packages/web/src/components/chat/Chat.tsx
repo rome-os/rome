@@ -217,7 +217,7 @@ import {
   renameSession,
   updateSessionModel,
 } from "@/lib/chat-api";
-import { emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
+import { emitChatReconnected, emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import {
   snapshotWorkspaceForSend,
@@ -1958,6 +1958,8 @@ export function Chat({
         return next;
       });
       resyncSessionMessages(sid);
+      // A card on an older page than the reload reads how its approval stands.
+      emitChatReconnected();
       if (sid === mainSessionIdRef.current) kickTurnPoll();
     },
     [resyncSessionMessages, kickTurnPoll],

@@ -84,9 +84,10 @@ describe("an approval card", () => {
       actionName: "mail:send",
       preview: { title: "Send the email" },
       status: "executed",
-      resolvedBy: "guardian",
     });
     expect(after.part.resolvedAt).toEqual(expect.any(String));
+    // Which person decided stays on the approval, which only the guardian reads.
+    expect(after.part.resolvedBy).toBeUndefined();
   });
 
   it("never goes back to an older state when the changes come at once", async () => {
@@ -98,14 +99,14 @@ describe("an approval card", () => {
     await rs.waitFor(async () => expect((await cardOf(messageId)).part.status).toBe("failed"));
     // Every queued rewrite ran, and the last one read the approval as it ended.
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect((await cardOf(messageId)).part).toMatchObject({
-      status: "failed",
-      executionError: "SMTP refused",
-    });
+    const { part } = await cardOf(messageId);
+    expect(part.status).toBe("failed");
+    // Why it failed stays on the approval too: a visitor or a share link reads the card.
+    expect(part.executionError).toBeUndefined();
   });
 
   it("is read as it stands by a client that missed the live update, as after a reconnect", async () => {
-    const { webchatRepo, approvals, ask, cardOf, updated } = await setup();
+    const { webchatRepo, approvals, ask, updated } = await setup();
     const { id, messageId } = await ask();
     await approvals.resolvePending(id, "reject", "rome:task-ended");
     await rs.waitFor(() => expect(updated).toHaveLength(1));
@@ -115,7 +116,6 @@ describe("an approval card", () => {
       status: "rejected",
       resolvedBy: "rome:task-ended",
     });
-    expect((await cardOf(messageId)).part.executionError).toBeUndefined();
   });
 
   it("is rewritten again when a failed run is queued again", async () => {
@@ -127,7 +127,6 @@ describe("an approval card", () => {
     await rs.waitFor(async () => expect((await cardOf(messageId)).part.status).toBe("failed"));
     await approvals.retryFailedExecution(id);
     await rs.waitFor(async () => expect((await cardOf(messageId)).part.status).toBe("approved"));
-    expect((await cardOf(messageId)).part.executionError).toBeUndefined();
   });
 
   it("stays as it is once the watch stops", async () => {

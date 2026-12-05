@@ -3,17 +3,21 @@ import { useTranslation } from "react-i18next";
 import { fetchApproval, resolveApproval } from "@/lib/chat-api";
 import { sameApproval } from "@/lib/chat-helpers";
 import { grantVaultSecret } from "@/lib/vault-api";
-import { emitSessionsChanged } from "@/lib/session-events";
+import { CHAT_RECONNECTED_EVENT, emitSessionsChanged } from "@/lib/session-events";
 import type { ApprovalCardStatus, ApprovalRecord } from "@/lib/chat-types";
 import { deriveCardStatus, isTerminalCardStatus, recordOfCard } from "./derive-card-status";
 
 const POST_RESOLVE_REFETCH_DELAYS_MS = [250, 1000];
+/** A failed read tries again after 3 s, doubling, this many times. */
+const READ_RETRIES = 5;
+const READ_RETRY_BASE_MS = 3_000;
 
 type Intent = "approve" | "reject";
 
 /** The approval as the card's message shows it. Rome rewrites the message each time the approval changes. */
 export interface ShownApproval {
   status: ApprovalCardStatus;
+  /** Never in the message, which a visitor may read: the outer card hands its read to the inner one. */
   executionError?: string;
   resolvedBy?: string;
 }
@@ -46,8 +50,11 @@ export interface UseApprovalCardResult {
  * An approval card's state. The card's message carries it: Rome rewrites the
  * message on every change and the chat replaces it live. A card that shows
  * pending may still be one written before Rome rewrote cards, so a card not
- * yet ended reads the approval once as it shows, and again after a decision
- * made here. Nothing polls.
+ * yet ended reads the approval once as it shows, once each time the chat's
+ * live events come back (it may sit on a page older than the reload), and
+ * after a decision made here. A failed card reads it once for why it failed,
+ * which the message never says. A failed read tries again a few times.
+ * Nothing polls.
  */
 export function useApprovalCard({
   approvalId,
@@ -78,13 +85,25 @@ export function useApprovalCard({
     onResolvedRef.current = onResolved;
   }, [onResolved]);
 
-  const readApproval = useRef(async () => {});
-  readApproval.current = async () => {
+  const readApproval = useRef(async (_retries?: number, _attempt?: number) => {});
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  /** Reads the approval; `retries` failed reads try again, backing off. */
+  readApproval.current = async (retries = 0, attempt = 0) => {
     if (!mountedRef.current) return;
     const shownAs = shownKeyRef.current;
     const data = await fetchApproval(approvalId).catch(() => null);
+    if (!mountedRef.current) return;
+    if (!data) {
+      if (attempt < retries) {
+        const delay = READ_RETRY_BASE_MS * 2 ** attempt;
+        timers.current.push(
+          setTimeout(() => void readApproval.current(retries, attempt + 1), delay),
+        );
+      }
+      return;
+    }
     // A message rewritten meanwhile is newer than this answer.
-    if (!data || !mountedRef.current || shownKeyRef.current !== shownAs) return;
+    if (shownKeyRef.current !== shownAs) return;
     setRead((prev) =>
       prev && prev.shownAs === shownAs && sameApproval(prev.record, data)
         ? prev
@@ -92,14 +111,29 @@ export function useApprovalCard({
     );
   };
 
-  // A card that has not ended reads the approval once as it shows.
-  const endedOnShow = useRef(isTerminal);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // What the message cannot say: whether a card shown pending, approved or
+  // running is still so, and why a failed one failed.
+  const needsRead = () =>
+    !isTerminalRef.current ||
+    (statusRef.current === "failed" && !recordRef.current?.executionError);
+  const isTerminalRef = useRef(isTerminal);
+  const statusRef = useRef(status);
+  const recordRef = useRef(record);
+  isTerminalRef.current = isTerminal;
+  statusRef.current = status;
+  recordRef.current = record;
+
+  // Once per card: later changes come with its message, and needsRead reads refs.
   useEffect(() => {
     mountedRef.current = true;
-    if (!endedOnShow.current) void readApproval.current();
+    if (needsRead()) void readApproval.current(READ_RETRIES);
+    const onReconnect = () => {
+      if (!isTerminalRef.current) void readApproval.current(READ_RETRIES);
+    };
+    window.addEventListener(CHAT_RECONNECTED_EVENT, onReconnect);
     return () => {
       mountedRef.current = false;
+      window.removeEventListener(CHAT_RECONNECTED_EVENT, onReconnect);
       for (const timer of timers.current) clearTimeout(timer);
       timers.current = [];
     };

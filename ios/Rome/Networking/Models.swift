@@ -637,7 +637,6 @@ extension ApprovalRecord {
             id: part.approvalId,
             status: status == .rejected ? "rejected" : "approved",
             executionState: execution[status],
-            executionError: part.executionError,
             resolvedAt: part.resolvedAt,
             resolvedBy: part.resolvedBy
         )

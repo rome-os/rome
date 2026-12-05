@@ -55,8 +55,7 @@ struct TaskAskCard: Hashable, Sendable {
 
     /// How an approved action's run went.
     enum Execution: Hashable, Sendable {
-        case queued, running, succeeded
-        case failed(error: String?)
+        case queued, running, succeeded, failed
     }
 
     enum ApprovalOutcome: Hashable, Sendable {
@@ -106,7 +105,7 @@ struct TaskAskCard: Hashable, Sendable {
             case "queued": execution = .queued
             case "running": execution = .running
             case "succeeded": execution = .succeeded
-            case "failed": execution = .failed(error: json["outcome"]?["execution"]?["error"]?.string)
+            case "failed": execution = .failed
             default: break
             }
             self.kind = .approval(Approval(
@@ -196,7 +195,7 @@ struct TaskAskCard: Hashable, Sendable {
     static func outcomeLine(_ outcome: ApprovalOutcome, execution: Execution? = nil) -> String {
         switch outcome {
         case .approved:
-            if case .failed = execution { return String(localized: "Approved, but didn't finish") }
+            if execution == .failed { return String(localized: "Approved, but didn't finish") }
             return String(localized: "Approved")
         case .rejected: return String(localized: "Rejected")
         case .turnedDown(.noResponse): return String(localized: "Turned down: no answer within a day")

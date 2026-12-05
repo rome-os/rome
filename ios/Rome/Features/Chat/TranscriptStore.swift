@@ -96,6 +96,8 @@ final class TranscriptStore {
     /// Goes up each time a card's message changes what its approval says: a
     /// read asked before then is older than the message and is dropped.
     @ObservationIgnored private var approvalShown: [String: Int] = [:]
+    /// Approvals whose card the instance rewrites as they change (`live`).
+    @ObservationIgnored private var liveApprovals: Set<String> = []
     private(set) var resolvingApproval: [String: Bool] = [:]
     private(set) var approvalErrors: [String: String] = [:]
     /// Answers sent this session, before the server echoes them.
@@ -688,6 +690,8 @@ final class TranscriptStore {
             settle(card)
         case .reconnected:
             resync()
+            // A watched card may sit on a page older than the reload.
+            for id in approvalWatchers.keys { startReads(id) }
         default:
             break
         }
@@ -1464,21 +1468,23 @@ final class TranscriptStore {
         return true
     }
 
-    /// A card on screen watches its approval until `unwatchApproval`. An
-    /// instance that rewrites the card's message as the approval changes
-    /// (`UpdateGate.approvalCardsInstanceVersion`) needs one read as the card
-    /// shows, for a card written before it did. An older one is polled, as
-    /// the dashboard did: every 3 s while it has not ended, backing off to
+    /// A card on screen watches its approval until `unwatchApproval`. A
+    /// `live` card, which the instance rewrites as the approval changes, reads
+    /// it once as it shows, retrying until a read answers, and again each time
+    /// the live events come back (`.reconnected`), as it may sit on a page
+    /// older than the reload. Another card, from an older instance, is polled
+    /// as the dashboard did: every 3 s while it has not ended, backing off to
     /// 60 s on failures, and not while the app is in the background.
-    func watchApproval(_ id: String) {
+    func watchApproval(_ id: String, live: Bool) {
         approvalWatchers[id, default: 0] += 1
+        if live { liveApprovals.insert(id) }
         startReads(id)
     }
 
     private func startReads(_ id: String) {
         guard approvalPolls[id] == nil, !approvalEnded(id) else { return }
+        let rewritten = liveApprovals.contains(id)
         approvalPolls[id] = Task { [weak self] in
-            guard let rewritten = await self?.share.release.rewritesApprovalCards() else { return }
             guard let base = self?.approvalPollInterval else { return }
             var delay = base
             while !Task.isCancelled {

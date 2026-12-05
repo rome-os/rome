@@ -4,14 +4,14 @@ import Testing
 
 /// A message holding approval "ap-1"'s card, as the instance stores it: written
 /// pending, then rewritten in place as the approval changes.
-private func card(_ status: String, error: String? = nil, id: String = "card") -> ChatMessage {
+private func card(_ status: String, live: Bool = true, turnedDown: Bool = false, id: String = "card") -> ChatMessage {
     var part: [String: Any] = [
         "type": "approval_card", "approvalId": "ap-1", "actionName": "mail:send",
         "preview": ["kind": "generic", "title": "Send the email", "summary": "To the team"],
         "status": status,
     ]
-    if status != "pending" { part["resolvedBy"] = "guardian" }
-    if let error { part["executionError"] = error }
+    if live { part["live"] = true }
+    if turnedDown { part["resolvedBy"] = "rome:task-ended" }
     let content = String(data: try! JSONSerialization.data(withJSONObject: [part]), encoding: .utf8)!
     return ChatMessage(id: id, sessionId: "chat-1", role: "assistant", content: content, createdAt: RomeDate.string(Date(timeIntervalSince1970: 1_800_000_010)))
 }
@@ -35,9 +35,9 @@ private func said() -> ChatMessage {
         part(store).map(store.approvalStatus)
     }
 
-    private func store(_ backend: FakeBackend, version: String? = "1.1.246") async -> TranscriptStore {
-        backend.buildVersion = version
-        backend.stored = [said(), card("pending")]
+    /// A chat holding the card as an instance that rewrites it (`live`) wrote it, or an older one.
+    private func store(_ backend: FakeBackend, live: Bool = true) async -> TranscriptStore {
+        backend.stored = [said(), card("pending", live: live)]
         let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)
         store.approvalPollInterval = 0.05
         store.start()
@@ -55,12 +55,10 @@ private func said() -> ChatMessage {
         store.cache = cache
         #expect(store.messages.map(\.id) == ["said", "card"])
 
-        backend.bus.emit(LiveTopic.chat("chat-1"), .messageInsert(card("failed", error: "SMTP refused")))
+        backend.bus.emit(LiveTopic.chat("chat-1"), .messageInsert(card("failed")))
 
         #expect(store.messages.map(\.id) == ["said", "card"])
         #expect(status(store) == .failed)
-        #expect(store.approvals["ap-1"]?.executionError == "SMTP refused")
-        #expect(store.approvals["ap-1"]?.resolvedBy == "guardian")
         cache.flush()
         TranscriptCache.settle()
         let kept = TranscriptCache(root: base, instance: "me.romeos.cc").messages(chat: "chat-1")
@@ -70,39 +68,40 @@ private func said() -> ChatMessage {
     }
 
     /// A rewrite the phone missed, as while its socket was down, is read with
-    /// the chat on reconnect.
+    /// the chat on reconnect, Rome's turn-down included.
     @Test func aReconnectCatchesUpARewriteThatWasMissed() async {
         let backend = FakeBackend()
         let store = await store(backend)
         #expect(status(store) == .pending)
-        backend.stored = [said(), card("executed")]
+        backend.stored = [said(), card("rejected", turnedDown: true)]
         backend.bus.emit(LiveTopic.chat("chat-1"), .reconnected)
-        for _ in 0..<100 where status(store) != .executed { try? await Task.sleep(for: .milliseconds(10)) }
-        #expect(status(store) == .executed)
+        for _ in 0..<100 where status(store) != .rejected { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(status(store) == .rejected)
+        #expect(store.approvals["ap-1"]?.resolvedBy == "rome:task-ended")
         #expect(store.messages.map(\.id) == ["said", "card"])
         store.stop()
     }
 
-    /// On an instance that rewrites cards, a card reads its approval once as
+    /// A live card, which the instance rewrites, reads its approval once as
     /// it shows, for a card written before it did, and then goes by its message.
     @Test func aCardReadsItsApprovalOnceAndNeverPollsOnANewInstance() async {
         let backend = FakeBackend()
         backend.approvalAnswers["ap-1"] = ApprovalRecord(id: "ap-1", status: "pending")
         let store = await store(backend)
-        store.watchApproval("ap-1")
+        store.watchApproval("ap-1", live: true)
         try? await Task.sleep(for: .milliseconds(400))
         #expect(backend.approvalReads == ["ap-1"])
         store.unwatchApproval("ap-1")
         store.stop()
     }
 
-    /// An older instance never rewrites the card: it is polled while it shows,
+    /// A card from an older instance is never rewritten: it is polled while it shows,
     /// and no longer once it leaves the screen.
     @Test func aCardIsPolledOnAnOlderInstanceUntilItLeaves() async {
         let backend = FakeBackend()
         backend.approvalAnswers["ap-1"] = ApprovalRecord(id: "ap-1", status: "pending")
-        let store = await store(backend, version: "1.1.245")
-        store.watchApproval("ap-1")
+        let store = await store(backend, live: false)
+        store.watchApproval("ap-1", live: false)
         for _ in 0..<100 where backend.approvalReads.count < 3 { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(backend.approvalReads.count >= 3)
         store.unwatchApproval("ap-1")
@@ -116,9 +115,9 @@ private func said() -> ChatMessage {
     @Test func thePollStopsOnlyWhenTheLastCardLeaves() async {
         let backend = FakeBackend()
         backend.approvalAnswers["ap-1"] = ApprovalRecord(id: "ap-1", status: "pending")
-        let store = await store(backend, version: "1.1.245")
-        store.watchApproval("ap-1")
-        store.watchApproval("ap-1")
+        let store = await store(backend, live: false)
+        store.watchApproval("ap-1", live: false)
+        store.watchApproval("ap-1", live: false)
         store.unwatchApproval("ap-1")
         let reads = backend.approvalReads.count
         try? await Task.sleep(for: .milliseconds(300))
@@ -134,10 +133,13 @@ private func said() -> ChatMessage {
         backend.approvalAnswers["ap-1"] = ApprovalRecord(id: "ap-1", status: "pending")
         backend.approvalDelay = .milliseconds(200)
         let store = await store(backend)
-        store.watchApproval("ap-1")
-        try? await Task.sleep(for: .milliseconds(50))
+        store.watchApproval("ap-1", live: true)
+        // The read is out before the rewrite comes.
+        for _ in 0..<200 where backend.approvalReads.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         backend.bus.emit(LiveTopic.chat("chat-1"), .messageInsert(card("executed")))
-        try? await Task.sleep(for: .milliseconds(400))
+        #expect(status(store) == .executed)
+        // The read answers pending after it, and is dropped.
+        try? await Task.sleep(for: .milliseconds(600))
         #expect(backend.approvalReads == ["ap-1"])
         #expect(status(store) == .executed)
         store.unwatchApproval("ap-1")
@@ -149,18 +151,35 @@ private func said() -> ChatMessage {
         let backend = FakeBackend()
         let store = await store(backend)
         backend.bus.emit(LiveTopic.chat("chat-1"), .messageInsert(card("executed")))
-        store.watchApproval("ap-1")
+        store.watchApproval("ap-1", live: true)
         try? await Task.sleep(for: .milliseconds(200))
         #expect(backend.approvalReads.isEmpty)
         store.unwatchApproval("ap-1")
         store.stop()
     }
 
+    /// A live card that sits on an older page than the reload reads its
+    /// approval again when the live events come back.
+    @Test func aWatchedCardReadsAgainOnReconnect() async {
+        let backend = FakeBackend()
+        backend.approvalAnswers["ap-1"] = ApprovalRecord(id: "ap-1", status: "pending")
+        let store = await store(backend)
+        store.watchApproval("ap-1", live: true)
+        for _ in 0..<100 where backend.approvalReads.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        backend.approvalAnswers["ap-1"] = ApprovalRecord(id: "ap-1", status: "rejected")
+        backend.bus.emit(LiveTopic.chat("chat-1"), .reconnected)
+        for _ in 0..<100 where status(store) != .rejected { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(status(store) == .rejected)
+        #expect(backend.approvalReads.count == 2)
+        store.unwatchApproval("ap-1")
+        store.stop()
+    }
+
     /// A task card's approval says how its run went once it failed.
     @Test func aTaskCardSaysItsRunFailed() throws {
-        let json = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"kind":"approval","id":"ap-1","title":"Send","since":1,"outcome":{"kind":"approved","execution":{"state":"failed","error":"SMTP refused"}}}"#.utf8))
+        let json = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"kind":"approval","id":"ap-1","title":"Send","since":1,"outcome":{"kind":"approved","execution":{"state":"failed"}}}"#.utf8))
         guard case .approval(let approval)? = TaskAskCard(json: json)?.kind else { Issue.record("no approval"); return }
-        #expect(approval.execution == .failed(error: "SMTP refused"))
+        #expect(approval.execution == .failed)
         #expect(TaskAskCard.outcomeLine(.approved, execution: approval.execution) == "Approved, but didn't finish")
         // An older instance says only that it was approved.
         let older = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"kind":"approval","id":"ap-1","title":"Send","since":1,"outcome":{"kind":"approved"}}"#.utf8))

@@ -1487,7 +1487,6 @@ export class WebChatRepository {
         id: approvals.id,
         status: approvals.status,
         executionState: approvals.executionState,
-        executionError: approvals.executionError,
         resolvedBy: approvals.resolvedBy,
         description: approvals.description,
         payload: approvals.payload,
@@ -1501,7 +1500,6 @@ export class WebChatRepository {
         id: row.id,
         status: row.status,
         executionState: row.executionState,
-        executionError: row.executionError,
         resolvedBy: row.resolvedBy,
         description: row.description,
         payload: row.payload,
@@ -3697,7 +3695,6 @@ export interface AskedApproval {
   id: string;
   status: string;
   executionState?: string | null;
-  executionError?: string | null;
   resolvedBy: string | null;
   description: string;
   payload: unknown;

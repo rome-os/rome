@@ -118,8 +118,8 @@ function approvalOutcome(approval: AskedApproval): TaskApprovalOutcome | undefin
     const state = approval.executionState;
     if (state !== "queued" && state !== "running" && state !== "succeeded" && state !== "failed")
       return { kind: "approved" };
-    const error = state === "failed" ? approval.executionError : null;
-    return { kind: "approved", execution: { state, ...(error ? { error } : {}) } };
+    // Why it failed stays on the approval, which only the guardian reads.
+    return { kind: "approved", execution: { state } };
   }
   if (approval.status !== "rejected") return undefined;
   if (approval.resolvedBy === RESOLVED_BY_EXPIRY)

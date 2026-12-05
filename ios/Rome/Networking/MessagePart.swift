@@ -172,12 +172,15 @@ enum MessagePart: Hashable, Sendable {
         let summary: String?
         let fields: [Field]
         /// The status the card's message says: always `pending` from an
-        /// instance before `UpdateGate.approvalCardsInstanceVersion`, which
-        /// writes the card once; later ones rewrite it as the approval changes.
+        /// instance that writes the card once; a `live` card is rewritten as
+        /// the approval changes.
         let storedStatus: String?
-        /// Why its run failed, while the message says `failed`.
-        var executionError: String? = nil
-        /// Who decided it, once the message says it was decided.
+        /// Written by an instance that rewrites the card's message as the
+        /// approval changes (`live`), so the card goes by its message.
+        var live = false
+        /// Rome's own turn-down (`rome:task-ended`, `rome:task-stopped`),
+        /// once the message says it was decided so. Why a run failed, and who
+        /// else decided, stay on the approval: a visitor reads the message.
         var resolvedBy: String? = nil
         /// When it was decided, once the message says it was.
         var resolvedAt: String? = nil
@@ -467,7 +470,7 @@ enum MessagePart: Hashable, Sendable {
             summary: summary,
             fields: fields,
             storedStatus: value["status"]?.string,
-            executionError: value["executionError"]?.string,
+            live: value["live"]?.bool ?? false,
             resolvedBy: value["resolvedBy"]?.string,
             resolvedAt: value["resolvedAt"]?.string
         )

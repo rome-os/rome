@@ -55,14 +55,14 @@ export function rewriteCard(content: string, approval: ApprovalRow): string | nu
   const next = parts.map((part: unknown) => {
     const card = part as Record<string, unknown> | null;
     if (card?.type !== "approval_card" || card.approvalId !== approval.id) return part;
-    const { executionError: _error, resolvedBy: _by, resolvedAt: _at, ...asked } = card;
+    const { resolvedBy: _by, resolvedAt: _at, ...asked } = card;
+    // Anyone who reads the chat reads the card, a visitor or a share link
+    // included: why a run failed, and which person decided, stay on the
+    // approval, which only the guardian reads.
     const shown = {
       ...asked,
       status,
-      ...(status === "failed" && approval.executionError
-        ? { executionError: approval.executionError }
-        : {}),
-      ...(approval.resolvedBy ? { resolvedBy: approval.resolvedBy } : {}),
+      ...(approval.resolvedBy?.startsWith("rome:") ? { resolvedBy: approval.resolvedBy } : {}),
       ...(approval.resolvedAt ? { resolvedAt: approval.resolvedAt.toISOString() } : {}),
     };
     if (JSON.stringify(shown) !== JSON.stringify(card)) changed = true;

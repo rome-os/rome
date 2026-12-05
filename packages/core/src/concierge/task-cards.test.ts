@@ -428,17 +428,13 @@ describe("approvalLine", () => {
 });
 
 describe("an approved card's run", () => {
-  const withRun = (
-    executionState: string,
-    executionError: string | null = null,
-  ): TaskChatCards => ({
+  const withRun = (executionState: string): TaskChatCards => ({
     questions: [],
     approvals: [
       {
         id: "a1",
         status: "approved",
         executionState,
-        executionError,
         resolvedBy: "guardian",
         description: "Send",
         payload: {},
@@ -460,9 +456,9 @@ describe("an approved card's run", () => {
       kind: "approved",
       execution: { state: "succeeded" },
     });
-    expect(await outcomeOf(withRun("failed", "SMTP refused"))).toEqual({
+    expect(await outcomeOf(withRun("failed"))).toEqual({
       kind: "approved",
-      execution: { state: "failed", error: "SMTP refused" },
+      execution: { state: "failed" },
     });
   });
 
