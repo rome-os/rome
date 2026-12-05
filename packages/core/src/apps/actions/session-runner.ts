@@ -3,9 +3,8 @@ import type { SystemInputSource } from "@rome/api-types/trace-segments";
 // the rest of an approved action's turn in the session it came from. Apps says
 // what it needs; the app host's backend turn runner supplies it.
 
-import type { BackendTurnParams } from "@rome-os/app-runtime";
+import type { BackendTurnParams, ReasoningEffort } from "@rome-os/app-runtime";
 import type { SessionActor } from "../../access/session-actor.js";
-import type { ModelReasoningEffort } from "../../agent/index.js";
 import type { NotifyLevel } from "../../instance/notify-client.js";
 import type { AgentEvent } from "../../types.js";
 
@@ -25,7 +24,7 @@ export interface BackendTurnOptions {
   /** Who the turn acts for: the person whose routine or action woke it. Absent, no one. */
   actor?: SessionActor;
   /** The reasoning effort of this turn alone (RunParams.reasoningEffort). Absent, the session's. */
-  reasoningEffort?: ModelReasoningEffort;
+  reasoningEffort?: ReasoningEffort;
 }
 
 /** How a backend turn ended: `stopped` when a Stop request cut it short,

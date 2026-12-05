@@ -363,6 +363,8 @@ for (const pauseAt of ["chat-creation", "cold-open"] as const) {
         const service = {
           ownerOfChat: async () => "guardian",
           promptsHandedOn: () => [],
+          reserveStart: () => true,
+          releaseStart: () => {},
           failedStart: () => null,
           noteFailedStart: rs.fn(),
           deps: {
