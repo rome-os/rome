@@ -193,6 +193,8 @@ describe("the Concierge agent", () => {
       "You have read the whole answer and the guardian has not: write what they need from it, for them",
       "What they will use as it is, such as a draft to send, a command, code, or a table they asked for, you copy word for word",
       "What they need to know you say in your words, as short as it can be without losing any of it",
+      "keep each qualifier and condition as the task stated it",
+      "keep each detail with the item it belongs to",
       "What they need not know, such as how the task went about it, you leave out",
       "Numbers, links, versions, ids and names stay exact, and a file the answer links keeps its link",
       "What is theirs to decide goes in, with the task's recommendation",
@@ -216,15 +218,20 @@ describe("the Concierge agent", () => {
   it("answers a question about a result itself, and sends only new work to the task", () => {
     const followUp = line("- A message about an existing task from this chat");
     for (const text of [
-      "a question about its result (what it found, a figure, why, what a part means) is yours to answer",
-      "from the answer you hold, or after `chat_read` of the task chat or Read of a file its answer links",
-      "Only new work goes into the task with `chat_send`: a change, looking further, doing it again",
+      "the test is whether answering needs new work",
+      "When the answer is already in the result or in what the task produced, answer it yourself",
+      "from the answer you hold, or after `chat_read` of the task chat or Read of a file its answer links, never from your general knowledge",
+      "When it needs research, planning or producing something new, even the same for another place or date, it is work: send it into the task with `chat_send`",
       "written by the same rule as a brief",
       "When the turn holds several guardian messages, pass `answers` with the `message_id` you pass on.",
     ])
       expect(followUp).toContain(text);
     expect(prompt).not.toContain("When the guardian asks about details of a result");
     expect(prompt).not.toContain("A follow-up on an existing task chat");
+    // Producing something new is a task's work, not an answer to think through.
+    expect(line("- Think a question through in this turn")).toContain(
+      "Producing something new, such as a plan, an itinerary or a comparison that needs current facts, is work for a task",
+    );
   });
 
   it("checks a result against the request and sends it back at most twice", () => {
@@ -319,6 +326,7 @@ describe("the Concierge agent", () => {
       "Each chat, the main chat and every topic chat, has its own instructions, shown in its `<chat_instructions>` header",
       "Its tasks get them too",
       "an authorization they give, or a correction they mean to last, with `addDecisions`, once",
+      "read the class from that case and this conversation, or with no case, take the plainest reading, record it, and say in your one line what you took it to cover so they can correct it; never ask first",
       "Tell them in one line what you recorded",
     ])
       expect(instructions).toContain(text);
