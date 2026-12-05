@@ -26,7 +26,14 @@ beforeEach(() => {
 
 describe("connector_event_ensure action", () => {
   const deps = {
-    appContext: { repositories: { settings: { get: async () => RELAY_URL, set: async () => {} } } },
+    appContext: {
+      repositories: { settings: { get: async () => RELAY_URL, set: async () => {} } },
+      // Core's answer while GitHub is not connected by repository.
+      runAction: async () => ({
+        status: "error",
+        error: "github_app_not_connected: GitHub is not connected by repository.",
+      }),
+    },
   } as unknown as AppActionRuntimeDeps;
   const repoFilter = [{ field: "repository.full_name", equals: "acme/widgets" }];
 

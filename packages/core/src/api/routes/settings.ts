@@ -18,6 +18,7 @@ import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-conf
 import { CONCIERGE_FOLLOWING_SETTING_KEY } from "../../concierge/following.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
+import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
 import {
   GUARDIAN_LANGUAGE_SETTING_KEY,
   GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY,
@@ -41,9 +42,15 @@ const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY];
 // speaking module reads or writes them.
 const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY];
 
+// The repositories Rome receives through its GitHub App, each with the webhook
+// secret its deliveries are signed with. Only core:github_app_watch reads or
+// writes them.
+const GITHUB_APP_PRIVATE_KEYS = [GITHUB_APP_WATCHES_KEY];
+
 function redactSettingsForResponse(settings: Record<string, unknown>): Record<string, unknown> {
   const redacted = { ...settings };
-  for (const key of [...CONCIERGE_PRIVATE_KEYS, ...VOICE_PRIVATE_KEYS]) delete redacted[key];
+  for (const key of [...CONCIERGE_PRIVATE_KEYS, ...VOICE_PRIVATE_KEYS, ...GITHUB_APP_PRIVATE_KEYS])
+    delete redacted[key];
   if (ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING in redacted) {
     redacted[ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING] =
       redactAnthropicCompatibleCredentialsSetting(
@@ -93,6 +100,14 @@ export function settingsRoutes(deps: ApiDeps): Hono {
     for (const key of VOICE_PRIVATE_KEYS) {
       if (key in body) {
         return c.json({ error: `${key} is managed by voice mode, not /api/settings.` }, 400);
+      }
+    }
+    for (const key of GITHUB_APP_PRIVATE_KEYS) {
+      if (key in body) {
+        return c.json(
+          { error: `${key} is managed by core:github_app_watch, not /api/settings.` },
+          400,
+        );
       }
     }
 

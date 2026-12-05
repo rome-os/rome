@@ -113,6 +113,7 @@ const SERVICE_ORDER = [
   "slack_app",
   "agents",
   "github",
+  "github_app",
   "google",
   "microsoft",
   "shopify",
@@ -130,6 +131,7 @@ const LABELS: Record<string, string> = {
   agents: "Agents",
   webchat: "Webchat",
   github: "GitHub",
+  github_app: "GitHub (by repository)",
   google: "Google",
   microsoft: "Microsoft",
   slack: "Slack",
@@ -138,7 +140,7 @@ const LABELS: Record<string, string> = {
   composio: "Composio",
 };
 
-const OAUTH_SERVICES = new Set(["github", "google", "microsoft", "shopify"]);
+const OAUTH_SERVICES = new Set(["github", "github_app", "google", "microsoft", "shopify"]);
 
 interface GrantPresentation {
   /** The copy slot key this grant renders under when not folded onto another
@@ -164,6 +166,7 @@ const GRANT_PRESENTATION: Record<string, Record<string, GrantPresentation>> = {
   slack_app: { bot: { slot: "bot", accountType: "officialApp" } },
   agents: { cloud: { slot: "bot", accountType: "agent" } },
   github: { user: { slot: "user", accountType: "personal" } },
+  github_app: { user: { slot: "user", accountType: "personal" } },
   google: { user: { slot: "user", accountType: "personal" } },
   microsoft: { user: { slot: "user", accountType: "personal" } },
   shopify: { store: { slot: "user", accountType: "store" } },

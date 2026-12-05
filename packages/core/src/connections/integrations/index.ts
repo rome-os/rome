@@ -5,7 +5,12 @@ import type { DrizzleDb } from "../../db/index.js";
 import type { SettingsRepository } from "../../db/repositories/settings.js";
 import type { WhatsAppSyncSink } from "../kinds/whatsapp/whatsapp-sync.js";
 import type { MailProvider } from "../kinds/email/rome-cloud-mail.js";
-import { OAUTH_PROVIDERS, ROME_CLOUD_REFRESHABLE_PROVIDERS } from "../oauth/oauth-providers.js";
+import {
+  GITHUB_PROVIDERS,
+  OAUTH_PROVIDERS,
+  ROME_CLOUD_REFRESHABLE_PROVIDERS,
+  type OAuthProvider,
+} from "../oauth/oauth-providers.js";
 import {
   createRomeCloudOAuthStartRedirect,
   redeemRomeCloudOAuthHandoff,
@@ -106,9 +111,21 @@ export function registerBuiltinConnections(
   // fresh consent (correct for a degraded grant; a no-op-shaped extra on first
   // connect, where consent is shown anyway). This subsumes the legacy
   // reconnect route.
+  // Both GitHub connections give `gh`, `git` and the connector the same token
+  // file, so connecting one while the other is connected is refused.
+  const otherGithubConnected = (provider: OAuthProvider): string | null => {
+    if (!GITHUB_PROVIDERS.has(provider)) return null;
+    const other = provider === "github" ? "github_app" : "github";
+    const connected = registry.find(other).some((connection) => connection.state() !== null);
+    if (!connected) return null;
+    return other === "github"
+      ? "GitHub (whole account) is connected. Disconnect it in Settings → Connections, then connect GitHub by repository."
+      : "GitHub (by repository) is connected. Disconnect it in Settings → Connections, then connect GitHub for the whole account.";
+  };
   for (const provider of OAUTH_PROVIDERS) {
     registry.register(
       makeOAuthProviderDescriptor(provider, {
+        blockedBy: () => otherGithubConnected(provider),
         beginRedirect: (opts) =>
           createRomeCloudOAuthStartRedirect(deps.db, provider, {
             ...opts,

@@ -8,6 +8,7 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
+import { GITHUB_APP_WATCH_ACTION } from "../../watch/adapters/github/app-watch.js";
 import { readGithubOAuthToken } from "../../api/github-proxy.js";
 import { resolveInstanceWebhookUrl } from "../../api/github-webhook.js";
 import { resolveRelayDepositUrl } from "../../api/relay-webhook.js";
@@ -62,6 +63,21 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ repo, org }) => {
+      // Connected by repository: the events come through Rome's GitHub App, so
+      // only the follow there ends; there is no webhook to delete.
+      if (repo) {
+        const stopped = await deps.appContext.runAction(GITHUB_APP_WATCH_ACTION, {
+          repo,
+          stop: true,
+        });
+        if (stopped.status === "ok") {
+          const removed = (stopped.data as { removed?: unknown } | undefined)?.removed === true;
+          return { status: "ok", data: { target: repo, via: "github_app", removed } };
+        }
+        if (stopped.status === "error" && !stopped.error.startsWith("github_app_not_connected:")) {
+          return stopped;
+        }
+      }
       const token = await readGithubOAuthToken();
       if (!token) {
         return { status: "error", error: romeManagedConnectHint("github") };

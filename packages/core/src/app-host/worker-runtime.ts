@@ -1,4 +1,5 @@
 import { registerMailActionProxies } from "./mail-calls.js";
+import { registerGithubAppActionProxies } from "./github-app-calls.js";
 import { answerMessageAction } from "../chats/answering/answer-action.js";
 import { loadConfig } from "../config.js";
 import { HostExecutionService } from "../apps/host-execution/service.js";
@@ -284,6 +285,7 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
   }
 
   registerMailActionProxies(actionRegistry);
+  registerGithubAppActionProxies(actionRegistry);
   // Main hands every message said on a connection to this action, and it runs
   // here so its turn goes through the agent session bridge.
   const connectionChats = appRuntimeRepositories.chats;

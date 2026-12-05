@@ -14,6 +14,7 @@ rs.mock("../api/github-proxy.js", () => ({
 }));
 
 const { createAction } = await import("./connector-github-subscribe/index.js");
+const { SettingsStore } = await import("../api/settings-store.js");
 
 const config: ActionConfig = {
   name: "connector_github_subscribe",
@@ -254,9 +255,21 @@ describe("unsubscribeGithubWebhook", () => {
 });
 
 describe("connector_github_subscribe action", () => {
+  // Core's answer while GitHub is not connected by repository.
+  const notByRepository = async () => ({
+    status: "error",
+    error: "github_app_not_connected: GitHub is not connected by repository.",
+  });
+
   it("directs a disconnected GitHub subscription to the native connect card", async () => {
     readGithubOAuthToken.mockResolvedValueOnce(null);
-    const result = await createAction(config, {} as AppActionRuntimeDeps).execute({
+    const deps = {
+      appContext: {
+        runAction: notByRepository,
+        repositories: { settings: { get: async () => null, set: async () => {} } },
+      },
+    } as unknown as AppActionRuntimeDeps;
+    const result = await createAction(config, deps).execute({
       repo: "acme/widgets",
       events: ["push"],
     });
@@ -270,6 +283,7 @@ describe("connector_github_subscribe action", () => {
     readGithubOAuthToken.mockResolvedValueOnce("gho_token");
     const deps = {
       appContext: {
+        runAction: notByRepository,
         repositories: { settings: { get: async () => null, set: async () => {} } },
       },
     } as unknown as AppActionRuntimeDeps;
@@ -283,5 +297,65 @@ describe("connector_github_subscribe action", () => {
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
     expect(result.error).toMatch(/relay mailbox/i);
     expect(result.error).toMatch(/Relay health/);
+  });
+
+  it("follows a repository through Rome's GitHub App, touching no webhook, when connected by repository", async () => {
+    const runAction = rs.fn(async () => ({ status: "ok", data: { repo: "acme/widgets" } }));
+    const deps = {
+      appContext: {
+        db: {},
+        runAction,
+        repositories: {
+          settings: {
+            get: async () => ({ depositUrl: "https://relay.test/h/mailbox.signature" }),
+            set: async () => {},
+          },
+        },
+      },
+    } as unknown as AppActionRuntimeDeps;
+    const secret = rs.spyOn(SettingsStore.prototype, "get").mockResolvedValue("s".repeat(64));
+
+    const result = await createAction(config, deps).execute({
+      repo: "acme/widgets",
+      events: ["pull_request"],
+    });
+    secret.mockRestore();
+
+    expect(result).toMatchObject({
+      status: "ok",
+      data: {
+        target: "acme/widgets",
+        via: "github_app",
+        topics: ["provider:event:github.pull_request"],
+      },
+    });
+    expect(runAction).toHaveBeenCalledWith("core:github_app_watch", {
+      repo: "acme/widgets",
+      depositUrl: "https://relay.test/h/mailbox.signature",
+      depositSecret: "s".repeat(64),
+    });
+    expect(readGithubOAuthToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("connector_github_unsubscribe action", () => {
+  it("ends a follow through Rome's GitHub App, touching no webhook, when connected by repository", async () => {
+    const { createAction: createUnsubscribe } = await import(
+      "./connector-github-unsubscribe/index.js"
+    );
+    const runAction = rs.fn(async () => ({ status: "ok", data: { removed: true } }));
+    const deps = { appContext: { runAction } } as unknown as AppActionRuntimeDeps;
+
+    const result = await createUnsubscribe(config, deps).execute({ repo: "acme/widgets" });
+
+    expect(result).toEqual({
+      status: "ok",
+      data: { target: "acme/widgets", via: "github_app", removed: true },
+    });
+    expect(runAction).toHaveBeenCalledWith("core:github_app_watch", {
+      repo: "acme/widgets",
+      stop: true,
+    });
+    expect(readGithubOAuthToken).not.toHaveBeenCalled();
   });
 });

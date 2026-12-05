@@ -193,6 +193,11 @@ export class ConnectionRegistry {
    *  a second Connection never races another mint. It holds within one
    *  process, and one Rome process owns a system database. */
   private readonly connectionMutex = new KeyedMutex();
+  /** Serializes grants and disconnects across kinds that exclude each other
+   *  (`excludes`), so two grants at once cannot both see the other unconnected,
+   *  and a grant never lands while the other's disconnect still clears what they
+   *  share. Taken before `connectionMutex`. */
+  private readonly exclusionMutex = new KeyedMutex();
   private readonly ingressHandlers = new Map<ConnectionId, (input: unknown) => Promise<unknown>>();
   private capabilityActivationPaused = false;
 
@@ -385,20 +390,22 @@ export class ConnectionRegistry {
     const { connectionKind } = conn;
     const grant = conn.descriptor.grant;
     return await this.withGrantSection(connectionKind, grant, () =>
-      this.connectionMutex.runExclusive(connectionKind, async () => {
-        // A disconnect that ran while this one waited may have removed it. A
-        // fix that reached another account while this one waited ended it and
-        // started a connection to that account, and the guardian asked to take
-        // away the access they were fixing, so this ends that connection.
-        let current: ConnectionImpl | undefined = conn;
-        while (current && this.connections.get(current.id) !== current) {
-          current = this.startedInPlaceOf.get(current);
-        }
-        if (!current) return {};
-        const notTakenBack = await current.disconnectTakingBack(grant);
-        this.connections.delete(current.id);
-        return notTakenBack === null ? {} : { notTakenBack };
-      }),
+      this.withExclusion(connectionKind, () =>
+        this.connectionMutex.runExclusive(connectionKind, async () => {
+          // A disconnect that ran while this one waited may have removed it. A
+          // fix that reached another account while this one waited ended it and
+          // started a connection to that account, and the guardian asked to take
+          // away the access they were fixing, so this ends that connection.
+          let current: ConnectionImpl | undefined = conn;
+          while (current && this.connections.get(current.id) !== current) {
+            current = this.startedInPlaceOf.get(current);
+          }
+          if (!current) return {};
+          const notTakenBack = await current.disconnectTakingBack(grant);
+          this.connections.delete(current.id);
+          return notTakenBack === null ? {} : { notTakenBack };
+        }),
+      ),
     );
   }
 
@@ -440,9 +447,20 @@ export class ConnectionRegistry {
     profile?: ProfileRecord,
     opts: GiveGrantOptions = {},
   ): Promise<Connection> {
-    return this.connectionMutex.runExclusive(connectionKind, () =>
-      this.giveGrantExclusive(connectionKind, connectionId, grant, credential, profile, opts),
+    return this.withExclusion(connectionKind, () =>
+      this.connectionMutex.runExclusive(connectionKind, () =>
+        this.giveGrantExclusive(connectionKind, connectionId, grant, credential, profile, opts),
+      ),
     );
+  }
+
+  /** Runs `fn` in turn with every grant and disconnect of the kinds this kind
+   *  excludes, so a grant to one never lands while a disconnect of another is
+   *  still clearing what the two share. */
+  private withExclusion<T>(connectionKind: string, fn: () => Promise<T>): Promise<T> {
+    const excludes = this.descriptors.get(connectionKind)?.descriptor.excludes;
+    if (!excludes?.length) return fn();
+    return this.exclusionMutex.runExclusive([connectionKind, ...excludes].sort().join("+"), fn);
   }
 
   /** The Connection a placeholder grant fills: the connection kind's own, unless
@@ -462,6 +480,16 @@ export class ConnectionRegistry {
     opts: GiveGrantOptions,
   ): Promise<Connection> {
     const registered = this.descriptors.get(connectionKind);
+    const excluding = (registered?.descriptor.excludes ?? [])
+      .flatMap((kind) => this.find(kind))
+      .find((other) => other.state() !== null);
+    if (excluding) {
+      if (opts.signIn) return excluding;
+      const label = (kind: string) => this.descriptors.get(kind)?.descriptor.label ?? kind;
+      throw new Error(
+        `${label(excluding.connectionKind)} is connected, and only one of it and ${label(connectionKind)} can be. Disconnect it in Settings → Connections first.`,
+      );
+    }
     let conn: ConnectionImpl | undefined = connectionId
       ? this.connections.get(connectionId)
       : opts.another

@@ -276,6 +276,17 @@
           "privacyNote": "你在 GitHub 上授权访问，随时可以在这里断开。"
         }
       },
+      "github_app": {
+        "user": {
+          "title": "你的 GitHub 账号（按仓库授权）",
+          "bullets": {
+            "work": "以你的身份处理装了 Rome GitHub App 的仓库",
+            "watch": "这些仓库里发生变化时作出响应，不需要你是仓库管理员",
+            "install": "在 GitHub 上安装 App 时选好仓库；访问权限每 8 小时自动续期"
+          },
+          "privacyNote": "你在 GitHub 上授权访问，随时可以在这里断开。"
+        }
+      },
       "google": {
         "user": {
           "title": "你的 Google 账号",

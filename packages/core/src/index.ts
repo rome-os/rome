@@ -276,6 +276,12 @@ import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
 import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
 import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
+import {
+  GITHUB_APP_WATCHES_KEY,
+  type GithubAppWatch,
+  registerGithubAppActions,
+  startGithubAppWatchRenewal,
+} from "./connections/github-app/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -326,6 +332,7 @@ import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { mailWorkerCalls } from "./app-host/mail-calls.js";
+import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
 import { EventCatalog } from "./event-catalog.js";
 import {
@@ -1935,6 +1942,13 @@ async function main() {
     claimApprovedSend: (id, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
   });
+  const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
+    gatewayUrl: config.githubGatewayUrl,
+    watches: {
+      get: async () => (await settingsRepo.get<GithubAppWatch[]>(GITHUB_APP_WATCHES_KEY)) ?? [],
+      set: (watches) => settingsRepo.set(GITHUB_APP_WATCHES_KEY, watches),
+    },
+  });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
@@ -2773,6 +2787,7 @@ async function main() {
   // Renew hourly OAuth tokens (Shopify) before they lapse: nothing reports a
   // token the connector reads from its custody file as rejected.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
+  const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
 
   try {
     await writeAppRuntimeStatus(refreshRuntimeAppStatus());
@@ -2841,6 +2856,7 @@ async function main() {
         routineCreation,
       }),
       ...mailWorkerCalls(actionRegistry),
+      ...githubAppWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
         appIdForAction: (actionName) => {
@@ -3408,6 +3424,7 @@ async function main() {
     }
 
     stopExpiringCredentialRenewal();
+    stopGithubAppWatchRenewal();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

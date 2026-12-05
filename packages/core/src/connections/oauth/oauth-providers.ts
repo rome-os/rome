@@ -1,4 +1,4 @@
-export const OAUTH_PROVIDERS = ["google", "github", "shopify", "microsoft"] as const;
+export const OAUTH_PROVIDERS = ["google", "github", "github_app", "shopify", "microsoft"] as const;
 
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
 
@@ -18,6 +18,12 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     id: "github",
     label: "GitHub",
     description: "Repositories, pull requests, issues, and GitHub identity.",
+  },
+  github_app: {
+    id: "github_app",
+    label: "GitHub (by repository)",
+    description:
+      "Only the repositories where you install Rome's GitHub App, with access that expires every 8 hours and renews by itself.",
   },
   shopify: {
     id: "shopify",
@@ -78,9 +84,17 @@ export function normalizeShopifyShopDomain(value: string | null | undefined): st
  *  expiry until the guardian reconnects. */
 export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new Set([
   "google",
+  "github_app",
   "shopify",
   "microsoft",
 ]);
+
+/**
+ * The two GitHub connections, Rome's OAuth app (`github`, the whole account) and
+ * Rome's GitHub App (`github_app`, by repository). Both give `gh`, `git` and the
+ * connector the same token file, so only one may be connected at a time.
+ */
+export const GITHUB_PROVIDERS: ReadonlySet<OAuthProvider> = new Set(["github", "github_app"]);
 
 export function isOAuthProvider(value: string): value is OAuthProvider {
   return OAUTH_PROVIDERS.includes(value as OAuthProvider);
@@ -99,11 +113,18 @@ export function showMicrosoftOAuth(): boolean {
   return envFlagEnabled(process.env.SHOW_MICROSOFT_OAUTH);
 }
 
+/** Opt-in until a real install, connect, renewal and follow through Rome's
+ *  GitHub App have been verified. */
+export function showGithubAppOAuth(): boolean {
+  return envFlagEnabled(process.env.SHOW_GITHUB_APP_OAUTH);
+}
+
 export function getEnabledOAuthProviders(): OAuthProvider[] {
   return OAUTH_PROVIDERS.filter(
     (provider) =>
       (provider !== "google" || showGoogleOAuth()) &&
-      (provider !== "microsoft" || showMicrosoftOAuth()),
+      (provider !== "microsoft" || showMicrosoftOAuth()) &&
+      (provider !== "github_app" || showGithubAppOAuth()),
   );
 }
 

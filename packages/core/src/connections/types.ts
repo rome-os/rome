@@ -527,6 +527,11 @@ export interface ConnectionDescriptor {
    *  (webchat, email), leaves it unset. Vocabulary:
    *  docs/domains/chats.md#account. */
   severalAccounts?: boolean;
+  /** Connection kinds that may not be connected while this one is, because the
+   *  two share something only one can own, such as GitHub's token file. A grant
+   *  to this kind while one of them is connected is refused; a sign-in grants
+   *  nothing then. Each kind lists the other. */
+  excludes?: readonly string[];
   /** True when agents act on the platform with this kind's grant alone,
    *  through the connector's proxy, though the kind has no actor: `act` is
    *  then unlocked while every grant is authorized (connections/acts-with-grant.ts).
