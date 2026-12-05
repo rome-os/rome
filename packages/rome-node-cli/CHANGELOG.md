@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.19](https://github.com/rome-os/rome/compare/node-v0.1.18...node-v0.1.19) (2026-12-05)
+
+
+### Bug Fixes
+
+* **computer-use:** gate permission probes behind opt-in ([#3051](https://github.com/rome-os/rome/issues/3051)) ([5fe65f1](https://github.com/rome-os/rome/commit/5fe65f1df1037e33fead62a5701e15f8850d0fc3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @rome-os/node-core bumped to 0.1.16
+
 ## [0.1.18](https://github.com/rome-os/rome/compare/node-v0.1.17...node-v0.1.18) (2026-12-04)
 
 

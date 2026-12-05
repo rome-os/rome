@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.16](https://github.com/rome-os/rome/compare/node-core-v0.1.15...node-core-v0.1.16) (2026-12-05)
+
+
+### Features
+
+* **computer-use:** name the asking chat in the Mac consent prompt ([#3072](https://github.com/rome-os/rome/issues/3072)) ([e7907b2](https://github.com/rome-os/rome/commit/e7907b232c2ae2347fa746be610c64121264b8db))
+* **computer-use:** scope a Mac approval to the asking chat ([#3073](https://github.com/rome-os/rome/issues/3073)) ([5030814](https://github.com/rome-os/rome/commit/5030814b9c146257dcf5aa1b61b82c5517c2c000))
+
+
+### Bug Fixes
+
+* **computer-use:** detect revoked Accessibility mid-session ([#3052](https://github.com/rome-os/rome/issues/3052)) ([f0d3fa6](https://github.com/rome-os/rome/commit/f0d3fa68d12c411781ff2e157849b44c18a7e55a))
+* **computer-use:** gate permission probes behind opt-in ([#3051](https://github.com/rome-os/rome/issues/3051)) ([5fe65f1](https://github.com/rome-os/rome/commit/5fe65f1df1037e33fead62a5701e15f8850d0fc3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.16
+
 ## [0.1.15](https://github.com/rome-os/rome/compare/node-core-v0.1.14...node-core-v0.1.15) (2026-12-04)
 
 
