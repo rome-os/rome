@@ -71,11 +71,13 @@ final class TaskLinkStore {
         tokens.append(backend.events.subscribe(LiveTopic.chatTasks(chatId)) { [weak self] event in
             self?.handle(event)
         })
+        // Whatever was read while not listening, a text drawn off screen
+        // included, may have changed since.
+        markStale(nil)
         ask(Set(watched.keys).filter { stale.contains($0) })
     }
 
-    /// A view stops showing the chat; the last one stops the listening, and
-    /// what was read may change unseen from then on.
+    /// A view stops showing the chat; the last one stops the listening.
     func release() {
         holds = max(holds - 1, 0)
         if holds == 0 { stop() }
@@ -84,7 +86,6 @@ final class TaskLinkStore {
     func stop() {
         for token in tokens { backend.events.unsubscribe(token) }
         tokens = []
-        markStale(nil)
     }
 
     private func handle(_ event: LiveEvent) {

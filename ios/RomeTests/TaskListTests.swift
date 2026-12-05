@@ -565,6 +565,16 @@ private let listJSON = #"""
         links.hold()
         await until { links.info["a"]?.status == "needs_you" }
         #expect(backend.taskLinkReads.count == 3)
+        // A text drawn while not listening reads, and what changes after it
+        // is read once the chat shows again.
+        links.release()
+        backend.linkedTasks.append(TaskLinkInfo(id: "b", name: "Second", status: "active", endReason: nil))
+        links.watch(["b"])
+        await until { links.asked.contains("b") }
+        backend.linkedTasks[1] = TaskLinkInfo(id: "b", name: "Second", status: "needs_you", endReason: nil)
+        links.hold()
+        await until { links.info["b"]?.status == "needs_you" }
+        #expect(links.info["b"]?.status == "needs_you")
         links.release()
     }
 
