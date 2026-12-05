@@ -21,7 +21,9 @@ function isWssDrainUrl(value: string): boolean {
 const configSchema = z.object({
   // Signs guardian and visitor sessions. Provisioning sets it before Rome
   // starts (docs/architecture/process.md), so Rome holds no default.
-  jwtSecret: z.string({ error: "ROME_JWT_SECRET is required" }).min(1, "ROME_JWT_SECRET is required"),
+  jwtSecret: z
+    .string({ error: "ROME_JWT_SECRET is required" })
+    .min(1, "ROME_JWT_SECRET is required"),
 
   // Statsig server secret key. When present, the cloud-auth rollout gate
   // (`rome_cloud_auth`) is evaluated against Statsig live on each /login, keyed
