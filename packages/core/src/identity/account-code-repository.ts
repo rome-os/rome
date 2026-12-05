@@ -38,28 +38,33 @@ export class AccountCodeRepository {
    * at `now`, in one transaction. When the person already holds the account,
    * only marks the code. When another person holds it, only marks the code
    * and returns `"taken"`: the mark is written although the account is not.
-   * Returns the person's id, or why it added nothing. Throws when the code's
-   * person does not exist: deleting a person deletes their code, so such a
-   * row means the table is corrupt.
+   * Returns the person's id, or why it added nothing. When the code's person
+   * does not exist, marks the code used and then throws: deleting a person
+   * deletes their code, so such a row means the table is corrupt.
    */
   redeem(
     codeHash: string,
     account: Account,
     now: Date,
   ): { personId: string } | { refused: RedeemRefusal } {
-    return this.db.transaction((tx) => {
+    const result = this.db.transaction((tx) => {
       const row = tx.select().from(accountCodes).where(eq(accountCodes.codeHash, codeHash)).get();
       if (!row) return { refused: "unknown" as const };
       if (row.usedAt) return { refused: "used" as const };
       if (row.expiresAt.getTime() <= now.getTime()) return { refused: "expired" as const };
       const refused = insertAccountIn(tx, row.personId, account, now);
-      if (refused === "unknown") {
-        throw new Error(`account code belongs to missing person ${row.personId}`);
-      }
       tx.update(accountCodes).set({ usedAt: now }).where(eq(accountCodes.codeHash, codeHash)).run();
+      if (refused === "unknown") return { missingPerson: row.personId };
       if (refused === "taken") return { refused: "taken" as const };
       return { personId: row.personId };
     });
+    // Thrown after the transaction, so the mark on the code is kept.
+    if ("missingPerson" in result) {
+      throw new Error(
+        `account code belongs to missing person ${result.missingPerson}; the code is now used up`,
+      );
+    }
+    return result;
   }
 
   /** Marks the code used at `now` unless it is used already. Writes nothing
