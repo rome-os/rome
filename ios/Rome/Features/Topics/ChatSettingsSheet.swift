@@ -159,10 +159,6 @@ struct ChatSettingsSheet: View {
     private var decisionsSection: some View {
         let shown = shownDecisions
         return Section {
-            if shown.isEmpty {
-                Text("Decisions you hand over in this chat show up here.")
-                    .foregroundStyle(Palette.sub)
-            }
             ForEach(shown) { decision in
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -187,7 +183,11 @@ struct ChatSettingsSheet: View {
         } header: {
             Text("Saved from this chat")
         } footer: {
-            if shown.count >= ChatSettingsChanges.decisionsMax {
+            // With none, the section is only its header and this footer: no
+            // empty card that reads as a decision.
+            if shown.isEmpty {
+                Text("Decisions you hand over in this chat show up here.")
+            } else if shown.count >= ChatSettingsChanges.decisionsMax {
                 Text("This chat keeps 20. Remove one to make room.")
             }
         }
