@@ -313,7 +313,7 @@ enum ChatSettingsChanges {
     static func date(_ at: String, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard let date = RomeDate.parse(at) else { return "" }
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-        return TranscriptBuilder.day(date, withYear: !sameYear, calendar: calendar)
+        return RelativeTime.day(date, withYear: !sameYear, calendar: calendar)
     }
 
     /// After a 409: the settings to show, when the folders or the notes
