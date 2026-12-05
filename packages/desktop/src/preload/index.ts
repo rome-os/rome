@@ -92,8 +92,14 @@ const api = {
   device,
   audit,
 
+  locale: {
+    get: (): Promise<DesktopLocale> => ipcRenderer.invoke("locale:get"),
+  },
   ...(macPermissionPage
     ? {
+        onboarding: {
+          completeMacSetup: (): Promise<void> => ipcRenderer.invoke("onboarding:completeMacSetup"),
+        },
         macPermissions: {
           getAll: (): Promise<MacPermissions> => ipcRenderer.invoke("macPermissions:getAll"),
           request: (id: MacPermissionId): Promise<void> =>
@@ -157,6 +163,7 @@ const api = {
       "updater:status",
       "runtime:status",
       "device:status",
+      "locale:changed",
       ...(macPermissionPage ? ["macPermissions:changed"] : []),
     ];
     if (validChannels.includes(channel)) {
@@ -225,6 +232,7 @@ interface RuntimeStatus {
   primaryAction: string;
   dashboardUrl: string;
   lastError: string | null;
+  macSetup?: true;
 }
 
 interface UpdateStatus {

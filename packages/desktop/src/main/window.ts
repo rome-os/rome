@@ -70,8 +70,15 @@ export function loadFailureAction(failure: {
     : "ignore";
 }
 
-async function loadStartupSurface(win: BrowserWindow, runtime: Runtime): Promise<void> {
-  const startupSurface = chooseStartupSurface(runtime.getDashboardUrl(), runtime.isReady());
+async function loadStartupSurface(
+  win: BrowserWindow,
+  runtime: Runtime,
+  macSetupDue: () => boolean,
+): Promise<void> {
+  const startupSurface = chooseStartupSurface(
+    runtime.getDashboardUrl(),
+    runtime.isReady() && !macSetupDue(),
+  );
   if (startupSurface.kind === "onboarding") {
     await win.loadFile(ONBOARDING_HTML);
     return;
@@ -103,13 +110,17 @@ export async function clearDashboardLanguagePreference(
   webContents.session.flushStorageData();
 }
 
+export function isOnboardingPage(url: string): boolean {
+  return url === ONBOARDING_URL;
+}
+
 export function shouldNavigateToDashboard(currentUrl: string, dashboardUrl: string): boolean {
   return shouldAutoOpenDashboard(currentUrl, ONBOARDING_URL, dashboardUrl);
 }
 
 export async function createMainWindow(
   runtime: Runtime,
-  options: { show?: boolean } = {},
+  options: { show?: boolean; macSetupDue: () => boolean },
 ): Promise<BrowserWindow> {
   const win = new BrowserWindow({
     // Hidden when an app on the Desktop launched Rome to open its own window.
@@ -164,7 +175,7 @@ export async function createMainWindow(
     win.hide();
   });
 
-  await loadStartupSurface(win, runtime);
+  await loadStartupSurface(win, runtime, options.macSetupDue);
 
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, url, isMainFrame) => {
     const action = loadFailureAction({
@@ -174,7 +185,7 @@ export async function createMainWindow(
     });
     if (action === "report") {
       runtime.reportLoadFailure(`${errorDescription} (${errorCode})`);
-      void loadStartupSurface(win, runtime);
+      void loadStartupSurface(win, runtime, options.macSetupDue);
     }
   });
 

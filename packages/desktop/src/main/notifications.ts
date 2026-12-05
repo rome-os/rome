@@ -38,6 +38,7 @@ export interface NotificationDeps {
   openInstance(): { id: string; origin: string } | null;
   /** Shows and focuses the main window, restoring or creating it as needed. */
   showMainWindow(): Promise<NotifiableWindow | null>;
+  deferNavigation?(url: string): boolean;
   createNotification(options: { title: string; body: string; silent: boolean }): NativeNotification;
 }
 
@@ -89,7 +90,7 @@ async function onClick(n: GatewayNotification, deps: NotificationDeps): Promise<
   const instance = deps.openInstance();
   if (!window || window.isDestroyed() || !instance || instance.id !== n.instanceId) return;
   const path = chatPathFor(n.chatId);
-  if (!path) return;
+  if (!path || deps.deferNavigation?.(`${instance.origin}${path}`)) return;
   try {
     await openPath(window, instance.origin, path);
   } catch (err) {

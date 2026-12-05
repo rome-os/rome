@@ -20,6 +20,7 @@ export interface RuntimeStatus {
   primaryAction: RuntimePrimaryAction;
   dashboardUrl: string;
   lastError: string | null;
+  macSetup?: true;
 }
 
 export type UpdaterState =
@@ -87,6 +88,8 @@ export type InstanceEnrollResult =
   | { ok: true; instanceId: string; account: { id: string; email: string } | null }
   | { ok: false; error: string };
 
+export type DesktopLocale = "en" | "zh-Hans" | "zh-Hant" | "ja";
+
 export type MacPermissionId = "notifications" | "microphone" | "shareSelection" | "computerUse";
 export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown";
 export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
@@ -94,6 +97,12 @@ export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
 };
 
 export interface RomeApi {
+  locale: {
+    get(): Promise<DesktopLocale>;
+  };
+  onboarding: {
+    completeMacSetup(): Promise<void>;
+  };
   macPermissions?: {
     getAll(): Promise<MacPermissions>;
     request(id: MacPermissionId): Promise<void>;
@@ -139,6 +148,7 @@ export interface RomeApi {
     dragEnd(): void;
     contextMenu(): void;
   };
+  on(channel: "locale:changed", callback: (locale: DesktopLocale) => void): () => void;
   on(
     channel: "macPermissions:changed",
     callback: (permissions: MacPermissions) => void,
@@ -156,14 +166,31 @@ declare global {
 }
 
 function createMockRomeApi(): RomeApi {
-  const MOCK_RUNTIME_STATUS: RuntimeStatus = {
-    phase: "waiting_for_user",
-    title: "Welcome to Rome",
-    detail: "Sign in with your Rome Cloud account to open your Rome.",
-    primaryAction: "sign_in",
-    dashboardUrl: "https://romeos.cc",
-    lastError: null,
-  };
+  const params = new URLSearchParams(window.location.search);
+  const setup = params.get("macSetup");
+  const requestedLocale = params.get("locale");
+  const locale =
+    requestedLocale === "zh-Hans" || requestedLocale === "zh-Hant" || requestedLocale === "ja"
+      ? requestedLocale
+      : "en";
+  const MOCK_RUNTIME_STATUS: RuntimeStatus = setup
+    ? {
+        phase: "ready",
+        title: "Rome is ready",
+        detail: "",
+        primaryAction: "none",
+        dashboardUrl: "https://romeos.cc",
+        lastError: null,
+        macSetup: true,
+      }
+    : {
+        phase: "waiting_for_user",
+        title: "Welcome to Rome",
+        detail: "Sign in with your Rome Cloud account to open your Rome.",
+        primaryAction: "sign_in",
+        dashboardUrl: "https://romeos.cc",
+        lastError: null,
+      };
 
   const MOCK_UPDATE_STATUS: UpdateStatus = {
     state: "not-available",
@@ -188,7 +215,41 @@ function createMockRomeApi(): RomeApi {
   const log = (name: string, ...args: unknown[]) =>
     console.info(`[rome-api mock] ${name}`, ...args);
 
+  let permissions: MacPermissions = {
+    notifications: "unknown",
+    notificationsPreference: true,
+    microphone: "off",
+    shareSelection: "off",
+    computerUse: setup === "waiting" ? "waiting" : "off",
+  };
+  const permissionListeners = new Set<(permissions: MacPermissions) => void>();
+  const publishPermissions = () => {
+    for (const listener of permissionListeners) listener(permissions);
+  };
+
   return {
+    locale: { get: async () => locale },
+    onboarding: {
+      completeMacSetup: async () => {
+        window.location.href = window.location.pathname;
+      },
+    },
+    macPermissions: {
+      getAll: async () => permissions,
+      request: async (id) => {
+        if (id === "notifications") {
+          const enabled = !permissions.notificationsPreference;
+          permissions = {
+            ...permissions,
+            notificationsPreference: enabled,
+          };
+        } else {
+          permissions = { ...permissions, [id]: id === "microphone" ? "on" : "waiting" };
+        }
+        publishPermissions();
+      },
+      openSystemSettings: async (id) => log("macPermissions.openSystemSettings", id),
+    },
     settings: {
       get: async (key) => {
         log("settings.get", key);
@@ -282,7 +343,12 @@ function createMockRomeApi(): RomeApi {
       dragEnd: () => log("pill.dragEnd"),
       contextMenu: () => log("pill.contextMenu"),
     },
-    on: () => () => {},
+    on: (channel, callback) => {
+      if (channel !== "macPermissions:changed") return () => {};
+      const listener = callback as (value: MacPermissions) => void;
+      permissionListeners.add(listener);
+      return () => permissionListeners.delete(listener);
+    },
   };
 }
 

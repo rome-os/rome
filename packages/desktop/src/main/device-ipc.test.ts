@@ -35,7 +35,14 @@ rs.mock("./pick-folder", () => ({ pickFolder: rs.fn() }));
 
 import { ipcMain } from "electron";
 import type { DeviceStatus } from "./cloud/device-host";
-import { readDeviceEnabled, readNotificationsEnabled, registerIpcHandlers } from "./ipc";
+import {
+  desktopSettings,
+  readDeviceEnabled,
+  readNotificationsEnabled,
+  registerIpcHandlers,
+} from "./ipc";
+import { ONBOARDING_URL } from "./ipc-trust";
+import { createMacOnboarding } from "./mac-onboarding";
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
 
@@ -48,7 +55,8 @@ const status: DeviceStatus = {
   computerUse: false,
 };
 
-function register() {
+function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = {}) {
+  const ensureReady = rs.fn(async () => {});
   const device = {
     status: () => status,
     start: rs.fn(async () => undefined),
@@ -56,7 +64,7 @@ function register() {
   };
   registerIpcHandlers(
     {
-      runtime: {},
+      runtime: { ensureReady },
       activeTarget: () => ({ kind: "remote", instance: { id: "i", name: "n", origin: ORIGIN } }),
     } as never,
     {
@@ -65,6 +73,7 @@ function register() {
       cloudAccount: {} as never,
       signOut: rs.fn(),
       device,
+      ...options,
     },
   );
   const handlers = new Map<string, Handler>();
@@ -72,10 +81,113 @@ function register() {
     ipcMain.handle as unknown as { mock: { calls: [string, Handler][] } }
   ).mock.calls)
     handlers.set(channel, handler);
-  return { device, handlers };
+  return { device, handlers, ensureReady };
 }
 
 const from = (url: string, parent: unknown = null) => ({ senderFrame: { url, parent } });
+
+const setupPending = "onboarding.macSetupPending";
+const signInFrame = (url: string) => {
+  const senderFrame = { url };
+  return { sender: { mainFrame: senderFrame }, senderFrame };
+};
+
+function registerSignIn(signIn: () => Promise<void>, cancelSignIn = () => {}) {
+  store.clear();
+  const onboarding = createMacOnboarding("darwin", desktopSettings);
+  const cloudAccount = {
+    signIn,
+    cancelSignIn,
+    isSignedIn: async () => true,
+    cloudOrigin: "https://romeos.cc",
+  } as Parameters<typeof registerIpcHandlers>[1]["cloudAccount"];
+  return {
+    onboarding,
+    ...register({ cloudAccount, welcomeSignedIn: onboarding.signedInFromWelcome }),
+  };
+}
+
+it("persists setup before starting the runtime after browser approval and a welcome frame reload", async () => {
+  let approve!: () => void;
+  const { handlers, ensureReady } = registerSignIn(
+    () =>
+      new Promise<void>((resolve) => {
+        approve = resolve;
+      }),
+  );
+  const event = signInFrame(ONBOARDING_URL);
+  const signingIn = handlers.get("cloud:signIn")!(event);
+  expect(store.has(setupPending)).toBe(false);
+  expect(ensureReady).not.toHaveBeenCalled();
+  event.sender.mainFrame = { ...event.senderFrame };
+  let pendingAtStart: string | undefined;
+  ensureReady.mockImplementationOnce(async () => {
+    pendingAtStart = store.get(setupPending);
+  });
+  approve();
+  await signingIn;
+  expect(ensureReady).toHaveBeenCalledTimes(1);
+  expect(pendingAtStart).toBe("true");
+  expect(createMacOnboarding("darwin", desktopSettings).isDue()).toBe(true);
+  store.clear();
+});
+
+it("does not schedule Mac setup when welcome sign-in is cancelled and Settings signs in", async () => {
+  let rejectSignIn!: (error: Error) => void;
+  const signIn = rs
+    .fn(async () => {})
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSignIn = reject;
+        }),
+    );
+  const { handlers, ensureReady, onboarding } = registerSignIn(signIn, () => {
+    rejectSignIn(new Error("Sign-in was cancelled"));
+  });
+  const welcome = signInFrame(ONBOARDING_URL);
+  const settings = signInFrame("file:///Rome.app/settings.html");
+  const signingIn = handlers.get("cloud:signIn")!(welcome);
+  handlers.get("cloud:cancelSignIn")!(welcome);
+  await expect(signingIn).rejects.toThrow("Sign-in was cancelled");
+  await expect(handlers.get("cloud:signIn")!(settings)).resolves.toMatchObject({ signedIn: true });
+  expect(onboarding.isDue()).toBe(false);
+  expect(store.has(setupPending)).toBe(false);
+  expect(ensureReady).not.toHaveBeenCalled();
+});
+
+it("leaves setup clear when welcome sign-in fails", async () => {
+  const { handlers, ensureReady, onboarding } = registerSignIn(async () => {
+    throw new Error("Sign-in failed");
+  });
+  await expect(handlers.get("cloud:signIn")!(signInFrame(ONBOARDING_URL))).rejects.toThrow(
+    "Sign-in failed",
+  );
+  expect(onboarding.isDue()).toBe(false);
+  expect(store.has(setupPending)).toBe(false);
+  expect(ensureReady).not.toHaveBeenCalled();
+});
+
+it("ignores late welcome sign-in approval after Settings starts another sign-in", async () => {
+  let approve!: () => void;
+  const signIn = rs
+    .fn(async () => {})
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          approve = resolve;
+        }),
+    );
+  const { handlers, ensureReady, onboarding } = registerSignIn(signIn);
+  const signingIn = handlers.get("cloud:signIn")!(signInFrame(ONBOARDING_URL));
+  await handlers.get("cloud:signIn")!(signInFrame("file:///Rome.app/settings.html"));
+  approve();
+  await signingIn;
+  expect(onboarding.isDue()).toBe(false);
+  expect(store.has(setupPending)).toBe(false);
+  expect(ensureReady).not.toHaveBeenCalled();
+  store.clear();
+});
 
 describe("notifications setting", () => {
   it("is on until the user turns it off", () => {

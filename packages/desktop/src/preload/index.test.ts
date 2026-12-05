@@ -144,9 +144,10 @@ describe("preload bridge", () => {
   });
 });
 
-it("exposes permission requests only to the allowlisted macOS main frame", async () => {
+it("exposes permission requests and setup completion only to the allowlisted macOS main frame", async () => {
   const remote = await load("https:", "darwin");
   expect(remote.macPermissions).toBeUndefined();
+  expect(remote.onboarding).toBeUndefined();
   expect((await load("file:", "linux")).macPermissions).toBeUndefined();
   for (const [url, mainFrame] of [
     [onboardingUrl.replace("onboarding.html", "settings.html"), true],
@@ -155,6 +156,7 @@ it("exposes permission requests only to the allowlisted macOS main frame", async
   ] as const) {
     const disallowed = await load("file:", "darwin", url, mainFrame);
     expect(disallowed.macPermissions).toBeUndefined();
+    expect(disallowed.onboarding).toBeUndefined();
     const on = disallowed.on as (channel: string, callback: () => void) => () => void;
     on("macPermissions:changed", rs.fn());
   }
@@ -169,10 +171,12 @@ it("exposes permission requests only to the allowlisted macOS main frame", async
   await permissions.getAll();
   await permissions.request("microphone");
   await permissions.openSystemSettings("computerUse");
+  await (local.onboarding as { completeMacSetup(): Promise<void> }).completeMacSetup();
   expect(ipcRenderer.invoke.mock.calls).toEqual([
     ["macPermissions:getAll"],
     ["macPermissions:request", "microphone"],
     ["macPermissions:openSystemSettings", "computerUse"],
+    ["onboarding:completeMacSetup"],
   ]);
 
   const callback = rs.fn();

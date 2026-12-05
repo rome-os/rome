@@ -12,6 +12,10 @@ export const macPermissionPreloadArguments = MAC_PERMISSION_PAGE_URLS.map(
   (url) => MAC_PERMISSION_PAGE_ARGUMENT + url,
 );
 
+export function isOnboardingSender({ sender, senderFrame }: IpcMainInvokeEvent): boolean {
+  return !!senderFrame && senderFrame === sender.mainFrame && senderFrame.url === ONBOARDING_URL;
+}
+
 export function handleFromMacPermissionPage(
   channel: string,
   handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown,

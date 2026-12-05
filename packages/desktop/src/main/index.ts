@@ -11,6 +11,7 @@ import {
 import {
   app,
   BrowserWindow,
+  type IpcMainInvokeEvent,
   dialog,
   net,
   Notification,
@@ -24,6 +25,7 @@ import {
   clearDashboardLanguagePreference,
   createMainWindow,
   createSettingsWindow,
+  isOnboardingPage,
   loadDashboard,
   shouldNavigateToDashboard,
 } from "./window";
@@ -59,9 +61,15 @@ import { KeepAwake } from "./keep-awake";
 import { consumeProtocolFromArgv, registerProtocolClient, setupProtocolHandler } from "./protocol";
 import { openAudit, registerAuditHandlers } from "./audit";
 import { createAuditWindow } from "./window";
-import { createDesktopLocale, registerLocaleHandler } from "./locale";
+import {
+  createDesktopLocale,
+  registerDesktopLocaleHandlers,
+  registerLocaleHandler,
+} from "./locale";
 import { dashboardOrigin, installMicrophonePermission } from "./microphone-permission";
+import { createMacOnboarding, registerMacSetupCompletion } from "./mac-onboarding";
 import { registerMacPermissionHandlers } from "./mac-permissions";
+import { isOnboardingSender } from "./ipc-trust";
 import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
@@ -74,6 +82,10 @@ let mainWindow: BrowserWindow | null = null;
 // Chosen in bootstrap, once the settings database says which Rome this launch
 // opens.
 let runtime: Runtime;
+const macOnboarding = createMacOnboarding(process.platform, desktopSettings);
+
+const openMainWindow = (show = true) =>
+  createMainWindow(runtime, { show, macSetupDue: macOnboarding.isDue });
 
 const netFetch: typeof fetch = (input, init) =>
   net.fetch(input instanceof URL ? input.toString() : input, init);
@@ -139,12 +151,14 @@ async function bootstrap() {
     registerAuditHandlers(audit, locale.resolve);
     const instanceOrigin = () =>
       dashboardOrigin(devDashboardUrl, controller.activeTarget().instance?.origin);
+    registerDesktopLocaleHandlers(locale);
     registerLocaleHandler(() => (isQuitting() ? null : instanceOrigin()), locale.setAppPreference);
     const signOut = async () => {
       // Sign-out can relaunch the app, so clear the renderer's choice first.
       await clearDashboardLanguagePreference(mainWindow, instanceOrigin()).catch((error) => {
         log.warn(`Could not clear the dashboard language preference (${String(error)})`);
       });
+      macOnboarding.signedOut();
       await controller.signOut();
       locale.setAppPreference(null);
     };
@@ -228,6 +242,7 @@ async function bootstrap() {
                 await showMainWindow();
                 return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
               },
+              deferNavigation: macOnboarding.deferNavigation,
               createNotification: (options) => new Notification(options),
             }),
           onStatus: (status) => {
@@ -282,11 +297,30 @@ async function bootstrap() {
         : null;
     // Declared before the main window functions it opens, which come later.
     let quickStart: QuickStart | null = null;
-    if (computerUseSettings) registerMacPermissionHandlers(desktopSettings, computerUseSettings);
+    const getOnboardingWindow = (event: IpcMainInvokeEvent) => {
+      const win = mainWindow;
+      return win &&
+        !win.isDestroyed() &&
+        win.webContents === event.sender &&
+        isOnboardingSender(event)
+        ? win
+        : null;
+    };
+    const stopMacPermissions =
+      computerUseSettings && registerMacPermissionHandlers(desktopSettings, computerUseSettings);
+    registerMacSetupCompletion({
+      getOnboardingWindow,
+      ready: () => runtime.isReady(),
+      complete: () => macOnboarding.complete(runtime.getDashboardUrl()),
+      stopPermissions: (win) => stopMacPermissions?.(win.webContents),
+      navigate: loadDashboard,
+    });
     registerIpcHandlers(controller, {
       openSettingsWindow: () => createSettingsWindow(),
       openAuditWindow,
       cloudAccount,
+      welcomeSignedIn: macOnboarding.signedInFromWelcome,
+      onboardingStatus: macOnboarding.status,
       signOut: async () => {
         cloudAccount.cancelSignIn();
         if (deviceHost) await deviceHost.signOut();
@@ -302,16 +336,17 @@ async function bootstrap() {
     // An app on the Desktop that finds Rome closed launches it with this
     // argument, and only wants its own window.
     const launchedByAppShim = process.argv.includes(APP_SHIM_LAUNCH_ARG);
-    mainWindow = await createMainWindow(runtime, { show: !launchedByAppShim });
+    mainWindow = await openMainWindow(!launchedByAppShim);
     log.info("Main window created");
 
     setupProtocolHandler({
       ensureMainWindow: async () => {
         if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-        mainWindow = await createMainWindow(runtime);
+        mainWindow = await openMainWindow();
         return mainWindow;
       },
       getDashboardUrl: () => runtime.getDashboardUrl(),
+      deferNavigation: macOnboarding.deferNavigation,
       // A deep link only needs the Rome reachable right now. isReady() would
       // trust a cached phase and navigate into an error page if the instance
       // went down since; isServing() checks for real. On a miss, recover — then check
@@ -336,7 +371,12 @@ async function bootstrap() {
     runtime.on("status", (status: RuntimeStatus) => {
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed()) {
-          window.webContents.send("runtime:status", status);
+          window.webContents.send(
+            "runtime:status",
+            window === mainWindow && isOnboardingPage(window.webContents.getURL())
+              ? macOnboarding.status(status)
+              : status,
+          );
         }
       }
 
@@ -345,7 +385,9 @@ async function bootstrap() {
       // when it needs the user (sign-in, choosing a Rome) or can't connect.
       if (
         launchedByAppShim &&
-        (status.phase === "waiting_for_user" || status.phase === "failed") &&
+        (status.phase === "waiting_for_user" ||
+          status.phase === "failed" ||
+          (status.phase === "ready" && macOnboarding.isDue())) &&
         mainWindow &&
         !mainWindow.isDestroyed() &&
         !mainWindow.isVisible()
@@ -356,7 +398,10 @@ async function bootstrap() {
 
       if (status.phase === "ready" && mainWindow && !mainWindow.isDestroyed()) {
         const currentUrl = mainWindow.webContents.getURL();
-        if (shouldNavigateToDashboard(currentUrl, runtime.getDashboardUrl())) {
+        if (
+          !macOnboarding.isDue() &&
+          shouldNavigateToDashboard(currentUrl, runtime.getDashboardUrl())
+        ) {
           void loadDashboard(mainWindow, runtime.getDashboardUrl());
         }
       }
@@ -372,7 +417,7 @@ async function bootstrap() {
         mainWindow.focus();
         // Before ready the dashboard URL is a placeholder and the window is on
         // onboarding, so raising it is the whole job.
-        if (!runtime.isReady()) return;
+        if (!runtime.isReady() || macOnboarding.isDue()) return;
         const dashboardUrl = runtime.getDashboardUrl();
         if (shouldReturnToDashboard(mainWindow.webContents.getURL(), dashboardUrl)) {
           void loadDashboard(mainWindow, dashboardUrl);
@@ -402,7 +447,7 @@ async function bootstrap() {
         mainWindow.focus();
         return;
       }
-      mainWindow = await createMainWindow(runtime);
+      mainWindow = await openMainWindow();
     };
 
     // The panel window type is AppKit's, as for the share shortcut.
@@ -416,6 +461,7 @@ async function bootstrap() {
               await showMainWindow();
               const origin = instanceOrigin();
               if (!origin || !mainWindow || mainWindow.isDestroyed()) return;
+              if (macOnboarding.deferNavigation(`${origin}${path}`)) return;
               await openPath(mainWindow, origin, path);
             },
             // The main window's session, so the box speaks to the Rome as the
@@ -457,7 +503,7 @@ async function bootstrap() {
       getMainWindow: () => mainWindow,
       ensureMainWindow: async () => {
         if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-        mainWindow = await createMainWindow(runtime);
+        mainWindow = await openMainWindow();
         return mainWindow;
       },
       openSettings: () => {
@@ -546,7 +592,7 @@ if (!gotTheLock) {
       mainWindow.focus();
       return;
     }
-    void createMainWindow(runtime).then((win) => {
+    void openMainWindow().then((win) => {
       mainWindow = win;
     });
   });

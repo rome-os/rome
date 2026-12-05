@@ -11,6 +11,7 @@ import {
   handleFromInstance,
   handleTrusted,
   isInstanceSender,
+  isOnboardingSender,
 } from "./ipc-trust";
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
@@ -19,6 +20,7 @@ import type { QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import { notificationsEnabled } from "./notifications";
+import type { RuntimeStatus } from "./runtime/provider";
 import type { RuntimeController } from "./runtime/controller";
 import { pickFolder } from "./pick-folder";
 import { legacyRuntimeDir } from "./runtime/legacy";
@@ -33,6 +35,8 @@ interface IpcHandlerOptions {
   openSettingsWindow: () => void;
   openAuditWindow: () => void;
   cloudAccount: CloudAccount;
+  welcomeSignedIn?(): void;
+  onboardingStatus?(status: RuntimeStatus): RuntimeStatus;
   signOut(): Promise<void>;
   /** This computer as a device of the signed-in account. */
   device: {
@@ -82,7 +86,11 @@ function writeSetting(key: string, value: string): void {
 }
 
 /** The settings table, for modules that keep their own keys in it. */
-export const desktopSettings: SettingsAccess = { read: readSetting, write: writeSetting };
+export const desktopSettings = {
+  read: readSetting,
+  write: writeSetting,
+  transaction: (write: () => void) => getDb().transaction(write),
+} satisfies SettingsAccess & { transaction(write: () => void): void };
 
 export function readRuntimeTarget(): RuntimeTarget {
   return parseRuntimeTarget(readSetting(RUNTIME_TARGET_KEY));
@@ -115,6 +123,10 @@ export function registerIpcHandlers(
 ): void {
   const { cloudAccount } = options;
   const runtime = controller.runtime;
+  const runtimeStatus = () => {
+    const status = runtime.getStatus();
+    return options.onboardingStatus?.(status) ?? status;
+  };
 
   // ── Settings ──
 
@@ -238,17 +250,26 @@ export function registerIpcHandlers(
     });
   }
 
-  handleTrusted("cloud:signIn", async () => {
+  let signInAttempt = 0;
+  handleTrusted("cloud:signIn", async (event) => {
+    // Browser approval can outlive the welcome frame and be superseded before it returns.
+    const fromWelcome = isOnboardingSender(event);
+    const attempt = ++signInAttempt;
     await cloudAccount.signIn();
+    if (attempt !== signInAttempt) return cloudState();
+    if (fromWelcome) options.welcomeSignedIn?.();
     void options.device.start();
+    if (fromWelcome) void runtime.ensureReady();
     return cloudState();
   });
 
   handleTrusted("cloud:cancelSignIn", () => {
+    signInAttempt++;
     cloudAccount.cancelSignIn();
   });
 
   handleTrusted("cloud:signOut", async () => {
+    signInAttempt++;
     await options.signOut();
     return cloudState();
   });
@@ -265,18 +286,18 @@ export function registerIpcHandlers(
   handleTrusted("runtime:chooseInstance", async (_event, value) => {
     const instanceId = z.string().min(1).parse(value);
     await controller.chooseInstance(instanceId);
-    return runtime.getStatus();
+    return runtimeStatus();
   });
 
   // ── Runtime ──
 
   handleTrusted("runtime:getStatus", () => {
-    return runtime.getStatus();
+    return runtimeStatus();
   });
 
   handleTrusted("runtime:ensureReady", async () => {
     await runtime.ensureReady();
-    return runtime.getStatus();
+    return runtimeStatus();
   });
 
   handleTrusted("runtime:openCloud", async () => {
