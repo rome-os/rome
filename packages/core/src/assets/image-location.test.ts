@@ -66,6 +66,32 @@ describe("withoutLocation", () => {
     expect((await sharp(cleaned).metadata()).width).toBe(64);
   });
 
+  it("drops a compressed XMP packet too large to read, unread", async () => {
+    const { crc32, deflateSync } = await import("node:zlib");
+    const plain = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: "#000" },
+    })
+      .png()
+      .toBuffer();
+    const data = Buffer.concat([
+      Buffer.from("XML:com.adobe.xmp\0", "latin1"),
+      Buffer.from([0]),
+      deflateSync(Buffer.alloc(4 * 1024 * 1024, 0x20)),
+    ]);
+    const chunk = Buffer.alloc(12 + data.length);
+    chunk.writeUInt32BE(data.length, 0);
+    chunk.write("zTXt", 4, "latin1");
+    data.copy(chunk, 8);
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)), 8 + data.length);
+    // After the signature and IHDR (8 + 25 bytes).
+    const bomb = Buffer.concat([plain.subarray(0, 33), chunk, plain.subarray(33)]);
+
+    const cleaned = withoutLocation(bomb);
+
+    expect(cleaned.includes("zTXt")).toBe(false);
+    expect(cleaned.equals(plain)).toBe(true);
+  });
+
   it("returns the same buffer for a picture with no location, and for other files", async () => {
     const plain = await sharp({
       create: { width: 8, height: 8, channels: 3, background: "#000" },

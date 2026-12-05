@@ -56,7 +56,7 @@ export async function thumbnailResponse(input: ThumbnailResponseInput): Promise<
   if (width === VIEWER_WIDTH && ANIMATED_TYPES.has(source.mimeType)) return input.original(etag);
   const bytes = await thumbnails.bytes(source, width);
   // An animation's thumbnail is its first frame, even when the animation is smaller.
-  if (bytes && (bytes.length < source.size || source.mimeType === "image/gif")) {
+  if (bytes && (bytes.length < source.size || ANIMATED_TYPES.has(source.mimeType))) {
     return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {

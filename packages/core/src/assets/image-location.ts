@@ -127,6 +127,17 @@ function pngWithoutLocation(bytes: Buffer): Buffer {
 }
 
 const PNG_XMP_KEYWORD = Buffer.from("XML:com.adobe.xmp\0", "latin1");
+/** The most a compressed XMP packet is inflated to; a larger one is dropped unread. */
+const MAX_XMP_BYTES = 1024 * 1024;
+
+function inflateXmp(data: Buffer): Buffer {
+  try {
+    return inflateSync(data, { maxOutputLength: MAX_XMP_BYTES });
+  } catch {
+    // Too large, or not zlib: read as naming GPS, so the chunk goes.
+    return Buffer.from("GPS", "latin1");
+  }
+}
 
 /** The XMP packet a PNG text chunk carries, inflated; null for any other chunk. */
 function pngXmp(type: string, data: Buffer): Buffer | null {
@@ -135,7 +146,7 @@ function pngXmp(type: string, data: Buffer): Buffer | null {
   const rest = data.subarray(PNG_XMP_KEYWORD.length);
   if (type === "tEXt") return rest;
   // zTXt: a method byte, then zlib data.
-  if (type === "zTXt") return inflateSync(rest.subarray(1));
+  if (type === "zTXt") return inflateXmp(rest.subarray(1));
   // iTXt: a compression flag and method, then a language and a translated
   // keyword, each ended by a zero byte, then the text.
   const compressed = rest[0] === 1;
@@ -143,7 +154,7 @@ function pngXmp(type: string, data: Buffer): Buffer | null {
   const translated = language < 0 ? -1 : rest.indexOf(0, language + 1);
   if (translated < 0) return null;
   const text = rest.subarray(translated + 1);
-  return compressed ? inflateSync(text) : text;
+  return compressed ? inflateXmp(text) : text;
 }
 
 function webpWithoutLocation(bytes: Buffer): Buffer {

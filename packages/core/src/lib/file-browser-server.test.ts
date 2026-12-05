@@ -547,6 +547,20 @@ describe("file browser asset width", () => {
     }
   });
 
+  it("serves a still of an animated WebP even when the still is larger", async () => {
+    const dot = (color: string) =>
+      sharp({ create: { width: 512, height: 512, channels: 3, background: color } })
+        .png()
+        .toBuffer();
+    const tiny = await sharp([await dot("#000"), await dot("#fff")], { join: { animated: true } })
+      .webp({ loop: 0, delay: [100, 100], lossless: true })
+      .toBuffer();
+    writeFileSync(join(rootDir, "blink.webp"), tiny);
+    const response = await app.request(url("blink.webp", "&w=900"));
+    const meta = await sharp(await bytes(response)).metadata();
+    expect([response.headers.get("Content-Type"), meta.pages ?? 1]).toEqual(["image/webp", 1]);
+  });
+
   it("serves a GIF as it is at the viewer's width, so it still moves", async () => {
     const frame = await sharp(png).resize(400, 400).png().toBuffer();
     const gif = await sharp([frame, await sharp(frame).negate().toBuffer()], {
