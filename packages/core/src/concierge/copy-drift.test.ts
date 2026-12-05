@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { checkCopy, copyBlocks, similarity } from "./copy-drift.js";
+import { canDrift, checkCopy, copyBlocks, similarity } from "./copy-drift.js";
 
 const answer = [
   "The draft:",
@@ -66,5 +66,19 @@ describe("similarity", () => {
     expect(similarity("a  \nb", "a\nb")).toBe(1);
     const long = Array.from({ length: 400 }, (_, index) => `line ${index}`).join("\n");
     expect(similarity(long, long.replace("line 7\n", "line seven\n"))).toBeGreaterThan(0.99);
+  });
+});
+
+describe("canDrift", () => {
+  it("skips a pair too different in length to be 0.8 alike, before comparing it", () => {
+    expect(canDrift("a".repeat(100), "a".repeat(70))).toBe(true);
+    expect(canDrift("a".repeat(100), "a".repeat(60))).toBe(false);
+    // So a block that only starts like one of the answer's is never compared.
+    const long = "x".repeat(2_000);
+    expect(checkCopy(`\`\`\`\n${"x".repeat(500)}y\n\`\`\``, `\`\`\`\n${long}\n\`\`\``)).toEqual({
+      blocks: 1,
+      exact: 0,
+      drifted: [],
+    });
   });
 });

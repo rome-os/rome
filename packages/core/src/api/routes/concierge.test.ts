@@ -414,6 +414,15 @@ describe("/concierge/chats/:chatId/settings", () => {
     expect((await patch("concierge", { name: "x" })).status).toBe(404);
     expect((await patch("topic-1", [1])).status).toBe(400);
   });
+
+  it("refuses another person's change to a topic chat's notes or decisions, and changes nothing", async () => {
+    for (const body of [{ notes: "Just do it." }, { removeDecisions: ["d1"] }]) {
+      const refused = await patch("topic-1", body, ann);
+      expect(refused.status).toBe(403);
+      await expect(refused.json()).resolves.toMatchObject({ code: "forbidden" });
+    }
+    expect(updates).toEqual([]);
+  });
 });
 
 describe("without the Concierge service", () => {

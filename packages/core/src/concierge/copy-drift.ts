@@ -88,6 +88,19 @@ export function similarity(a: string, b: string): number {
   return xs.length + ys.length === 0 ? 1 : (2 * lcs(xs, ys)) / (xs.length + ys.length);
 }
 
+/**
+ * Whether two blocks are close enough in length to be {@link DRIFT_SIMILARITY}
+ * alike. Similarity is at most 2·shorter / (shorter + longer), so a pair
+ * whose shorter block is under two thirds of the longer can never reach 0.8:
+ * it is skipped before the quadratic comparison, which runs on the server's
+ * main thread.
+ */
+export function canDrift(a: string, b: string): boolean {
+  const [shorter, longer] = [a.length, b.length].sort((x, y) => x - y);
+  if (longer === 0) return true;
+  return (2 * shorter) / (shorter + longer) >= DRIFT_SIMILARITY;
+}
+
 export interface CopyCheck {
   /** Blocks of the message. */
   blocks: number;
@@ -110,7 +123,10 @@ export function checkCopy(said: string, source: string): CopyCheck {
       exact += 1;
       continue;
     }
-    const best = Math.max(0, ...sourceBlocks.map((each) => similarity(each, text)));
+    const best = Math.max(
+      0,
+      ...sourceBlocks.filter((each) => canDrift(each, text)).map((each) => similarity(each, text)),
+    );
     if (best >= DRIFT_SIMILARITY) drifted.push(Math.round(best * 1000) / 1000);
   }
   return { blocks: blocks.length, exact, drifted };

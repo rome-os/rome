@@ -151,7 +151,9 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
   // fields left out stay, workingFolders replaces the whole list, notes
   // replaces the notes and removeDecisions takes decisions out by id. 409 while
   // it is archived, or when expectedWorkingFolders is no longer the stored
-  // list (code "conflict"); 400 with the reason for a value that fails its check.
+  // list (code "conflict"); 400 with the reason for a value that fails its
+  // check; 403 when someone other than the chat's own person changes its
+  // notes or decisions.
   app.patch("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -163,6 +165,17 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     const chatId = c.req.param("chatId");
     const owner = await concierge.ownerOfTopicChat(chatId);
     if (owner === null) return c.json({ error: "No such topic chat" }, 404);
+    // A chat's instructions are its own person's words, as topic_update has
+    // it: another member never changes its notes or takes out a decision.
+    if (
+      (update.notes !== undefined || update.removeDecisions !== undefined) &&
+      enteredOwnerKey(c) !== owner
+    ) {
+      return c.json(
+        { error: "Only the chat's own person changes its notes or decisions", code: "forbidden" },
+        403,
+      );
+    }
     try {
       const settings = await concierge.updateTopicChatSettings(chatId, owner, {
         name: update.name,
