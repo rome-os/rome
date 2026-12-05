@@ -297,6 +297,8 @@ struct ConsentPrompt: Sendable {
     let signingSummary: Peer.SigningSummary?
     let deadline: DispatchTime
 
+    var scope: ConsentScope? = nil
+
     var interruption: Failure { Failure(DispatchTime.now() >= deadline ? "consent_expired" : "cancelled") }
 
     var verifiedOrigin: VerifiedOrigin? { controller?.certified?.leaf.origin }
@@ -346,15 +348,10 @@ func authorize(_ prompt: ConsentPrompt, store: any TrustedKeyStore, consent: Con
                canContinue: @escaping @Sendable () -> Bool) throws -> SessionAuthorization {
     var authorization = SessionAuthorization(prompt: prompt)
     guard canContinue() else { throw prompt.interruption }
-    if let controller = prompt.controller {
-        do {
-            if let record = try store.lookup(publicKey: controller.key.base64), record.scope == controller.scope {
-                authorization.persistent = record
-                return authorization
-            }
-        } catch let failure as Failure where failure.code == "key_store_unavailable" && prompt.mode == .sessionOnly {
-            // A release without the Keychain entitlement can still ask for this session.
-        }
+    if prompt.scope == nil, prompt.mode != .sessionOnly, let controller = prompt.controller,
+       let record = try store.lookup(publicKey: controller.key.base64), record.scope == controller.scope {
+        authorization.persistent = record
+        return authorization
     }
     let decision = try consent(prompt, canContinue)
     guard canContinue() else { throw prompt.interruption }
@@ -392,43 +389,61 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     }
 
     let handshakeDeadline = DispatchTime.now() + .seconds(5)
-    let helloData: Data = try {
+    let instance = UUID().uuidString
+    let helper = getpid()
+    func identity(_ request: Request) -> [String: Any]? {
+        guard request.v == 1, let rawNonce = request.params?.nonce, let nonce = Data(base64Encoded: rawNonce),
+              let rawProof = request.params?.proof, let proof = Data(base64Encoded: rawProof),
+              handshake.verifyHost(proof, nonce: nonce) else { return nil }
+        return ["instance": instance, "helperPid": helper,
+                "helperProof": handshake.helperProof(helper: helper, nonce: nonce, instance: instance).base64EncodedString()]
+    }
+
+    func readHello() throws -> (Request, Data, [String: Any], Bool)? {
         let timer = watch {
             if DispatchTime.now() >= handshakeDeadline { connection.end() }
             else { try? connection.verify() }
         }
         defer {
             timer.cancel()
-            // Drain the deadline check before entering the consent phase.
             watchdogQueue.sync {}
         }
-        return try connection.nextBody()
-    }()
-
-    guard DispatchTime.now() < handshakeDeadline else { throw Failure("connection_closed") }
-    guard let first = try? Wire.request(helloData) else {
-        try connection.sendNow(Wire.failure(nil, "invalid_request"))
-        return
+        var negotiated = false
+        while DispatchTime.now() < handshakeDeadline {
+            let data = try connection.nextBody()
+            guard DispatchTime.now() < handshakeDeadline else { throw Failure("connection_closed") }
+            guard let request = try? Wire.request(data) else {
+                try connection.sendNow(Wire.failure(nil, "invalid_request"))
+                return nil
+            }
+            guard let identification = identity(request) else {
+                try connection.sendNow(Wire.failure(request.id, "authentication_failed"))
+                return nil
+            }
+            if request.method == "scope_info", !negotiated {
+                var result = identification
+                result["scopedConsent"] = true
+                try connection.sendNow(Wire.reply(request.id, result: result))
+                negotiated = true
+                continue
+            }
+            guard request.method == "hello" else {
+                try connection.sendNow(Wire.failure(request.id, "authentication_failed"))
+                return nil
+            }
+            return (request, data, identification, negotiated)
+        }
+        throw Failure("connection_closed")
     }
-    guard first.v == 1, first.method == "hello",
-          let rawNonce = first.params?.nonce, let nonce = Data(base64Encoded: rawNonce),
-          let rawProof = first.params?.proof, let proof = Data(base64Encoded: rawProof),
-          handshake.verifyHost(proof, nonce: nonce) else {
-        try connection.sendNow(Wire.failure(first.id, "authentication_failed"))
-        return
-    }
+    guard let (first, data, identification, negotiated) = try readHello() else { return }
     let hello: Hello
-    do { hello = try Hello(helloData, preferred: Locale.preferredLanguages, cloudTrust: cloudTrust) }
-    catch {
+    do {
+        hello = try Hello(data, preferred: Locale.preferredLanguages, cloudTrust: cloudTrust)
+        guard !negotiated || hello.scope != nil else { throw Failure("invalid_request") }
+    } catch {
         try connection.sendNow(Wire.failure(first.id, (error as? Failure)?.code ?? "invalid_request"))
         return
     }
-    let instance = UUID().uuidString
-    let helper = getpid()
-    let helperProof = handshake.helperProof(helper: helper, nonce: nonce, instance: instance).base64EncodedString()
-    let identification: [String: Any] = [
-        "instance": instance, "helperPid": helper, "helperProof": helperProof,
-    ]
     let authorizedID: String
     if let controller = hello.controller {
         let challenge = ControllerChallenge(instance: instance, helper: helper, host: host.pid, controller: controller, mode: hello.mode)
@@ -496,7 +511,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     let consentDeadline = DispatchTime.now() + .milliseconds(hello.consentTimeoutMs)
     let prompt = ConsentPrompt(locale: hello.locale, mode: hello.mode, controller: hello.controller,
                                host: peer.identity, signingSummary: peer.signingSummary,
-                               deadline: consentDeadline)
+                               deadline: consentDeadline, scope: hello.scope)
     let canContinue: @Sendable () -> Bool = {
         do {
             // Preserve the write side so a peer that half-closes can receive the denial.

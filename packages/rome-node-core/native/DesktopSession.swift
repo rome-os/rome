@@ -331,6 +331,10 @@ final class ConsentAccessory {
             append(label("\(locale[.claimedSource]): \(locale.sourceLabel(name))", color: .secondaryLabelColor))
         }
 
+        for claim in prompt.scope?.claimedRows(locale) ?? [] {
+            append(label(claim, color: .secondaryLabelColor))
+        }
+
         stack.layoutSubtreeIfNeeded()
         view.setFrameSize(CGSize(width: width, height: ceil(stack.fittingSize.height)))
         view.layoutSubtreeIfNeeded()
@@ -799,6 +803,9 @@ final class DesktopSession: NSObject, NSMenuDelegate, NSApplicationDelegate {
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(withTitle: authorization.menuSource, action: nil, keyEquivalent: "")
+        for claim in authorization.prompt.scope?.claimedRows(locale) ?? [] {
+            menu.addItem(withTitle: claim, action: nil, keyEquivalent: "")
+        }
         if let fingerprint = authorization.prompt.controller?.key.fingerprint {
             menu.addItem(withTitle: locale.keyFingerprint(fingerprint), action: nil, keyEquivalent: "")
         }

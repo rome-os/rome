@@ -100,8 +100,47 @@ struct ControllerClaim: Sendable {
     var certified: CertifiedController? = nil
 }
 
+struct ConsentScope: Decodable, Sendable {
+    let scopeId: String
+    let chatName: String?
+    let instanceId: String?
+    let instanceName: String?
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.singleValueContainer().decode([String: String].self)
+        guard fields.keys.allSatisfy({ ["scopeId", "chatName", "instanceId", "instanceName"].contains($0) }),
+              fields.values.allSatisfy({ $0.utf8.count <= 256 }),
+              let id = fields["scopeId"], !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw Failure("invalid_request")
+        }
+        scopeId = id
+        chatName = fields["chatName"]
+        instanceId = fields["instanceId"]
+        instanceName = fields["instanceName"]
+    }
+
+    private func shortID(_ id: String) -> String {
+        SHA256.hash(data: Data(id.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func claimedRows(_ locale: HelperLocale) -> [String] {
+        func row(_ title: HelperLocale.Text, _ name: String?, _ id: String?) -> String {
+            var parts = [locale[title]]
+            if let name = name.flatMap(sanitizeClaim) { parts.append(locale.sourceLabel(name)) }
+            if let id, !id.isEmpty {
+                parts.append("· #" + shortID(id))
+            }
+            return parts.joined(separator: " ")
+        }
+        var rows = [row(.claimedChat, chatName, scopeId)]
+        if instanceId != nil || instanceName != nil { rows.append(row(.claimedInstance, instanceName, instanceId)) }
+        return rows
+    }
+}
+
 struct Hello {
     let locale: HelperLocale
+    let scope: ConsentScope?
     let mode: ConsentMode
     let consentTimeoutMs: Int
     let includeAccess: Bool
@@ -144,19 +183,22 @@ struct Hello {
         }
 
         let locale: String?
+        let scope: ConsentScope?
         let mode: ConsentMode
         let consentTimeoutMs: Int
         let includeAccess: Bool
         let controller: Controller?
 
         private enum CodingKeys: String, CodingKey {
-            case locale, consentMode, controller, consentTimeoutMs, includeAccess
+            case locale, consentMode, controller, consentTimeoutMs, includeAccess, scope
         }
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             locale = try fields.decodeIfPresent(String.self, forKey: .locale)
             mode = try fields.contains(.consentMode) ? fields.decode(ConsentMode.self, forKey: .consentMode) : .sessionOnly
+            scope = try fields.contains(.scope) ? fields.decode(ConsentScope.self, forKey: .scope) : nil
+            guard scope == nil || mode == .sessionOnly else { throw Failure("invalid_request") }
             includeAccess = try fields.decodeIfPresent(Bool.self, forKey: .includeAccess) ?? false
             consentTimeoutMs = try fields.decodeIfPresent(Int.self, forKey: .consentTimeoutMs) ?? 180_000
             guard (1...180_000).contains(consentTimeoutMs) else { throw Failure("invalid_request") }
@@ -170,6 +212,7 @@ struct Hello {
         catch let failure as Failure { throw failure }
         catch { throw Failure("invalid_request") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
+        scope = options.scope
         includeAccess = options.includeAccess
         consentTimeoutMs = options.consentTimeoutMs
         mode = options.mode
