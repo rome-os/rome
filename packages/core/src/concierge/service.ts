@@ -12,6 +12,7 @@ import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatRef,
   type MessageStatusEvent,
+  type ChatInstructions,
   type TopicChatSettings,
   type WorkingFolder,
 } from "@rome/api-types/concierge";
@@ -64,7 +65,15 @@ import type { TaskEventCoalescer } from "./task-events.js";
 import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
 import type { TaskSchedules } from "./task-schedule.js";
-import { type TaskChatMessages, taskChatPlace } from "./task-chat.js";
+import { latestSaid, type TaskChatMessages, taskChatPlace } from "./task-chat.js";
+import {
+  ChatInstructionsError,
+  changedInstructions,
+  chatInstructionsBlock,
+  instructionsOf,
+  instructionsStamp,
+  taskInstructionsSection,
+} from "./chat-instructions.js";
 import type { TaskChecks } from "./task-checks.js";
 import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
@@ -266,6 +275,7 @@ export interface ConciergeDeps {
     | "deleteSessionIn"
     | "deleteSession"
     | "setWorkingFolders"
+    | "setChatInstructions"
   >;
   /** The device connection, which checks a topic chat's new device working
    *  folder. Absent, none can be added. */
@@ -333,6 +343,29 @@ export type ResolvedTurn = TurnParams & {
   inputLabel?: string;
 };
 
+/**
+ * How many of a chat's latest messages keep an open question in view: one
+ * they name or show needs no follow-up line yet.
+ */
+export const FOLLOW_UP_GAP = 6;
+
+/** How many times the Concierge sends one task request back for what is missing. */
+export const SEND_BACK_MAX = 2;
+
+/** How many tasks one Concierge turn starts at most. */
+export const STARTS_PER_TURN_MAX = 4;
+
+/** The moments a task chat records before its result, for the progress view. */
+export const MILESTONE_KINDS = ["plan_set", "phase_done"] as const;
+export type MilestoneKind = (typeof MILESTONE_KINDS)[number];
+
+/** A milestone a task chat reported, and when. */
+export interface Milestone {
+  kind: MilestoneKind;
+  text: string;
+  at: number;
+}
+
 export interface SystemTurnOptions {
   quiet?: boolean;
   inputLabel?: string;
@@ -343,6 +376,8 @@ export interface SystemTurnOptions {
   pushLevel?: NotifyLevel;
   /** The tasks whose news the turn carries, as a task event's batch names them. */
   taskIds?: readonly string[];
+  /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */
+  reasoningEffort?: "low" | "high";
 }
 
 /**
@@ -590,11 +625,60 @@ export class ConciergeService {
     const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
     // A topic chat's working folders, where its tasks can work: the main chat
     // has none.
-    if (!chat.main) {
-      const stored = await this.deps.webchatRepo.getSession(chat.id);
-      lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
-    }
+    const stored = await this.deps.webchatRepo.getSession(chat.id);
+    if (!chat.main) lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
+    // The chat's instructions, which the work started here follows.
+    lines.push(chatInstructionsBlock(chat.id, instructionsOf(stored?.chatInstructions)));
+    const due = await this.followUpDue(chat.id, ownerKey).catch((error: unknown) => {
+      log.warn("follow-up check failed", {
+        chatId: chat.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    });
+    if (due) lines.push(due);
     return lines.join("\n");
+  }
+
+  /**
+   * The open questions of chat `chatId` that are due a follow-up line, as a
+   * `<follow_up_due>` block, or null for none: each task of the chat that
+   * waits on the guardian's answer, unless one of the chat's last
+   * {@link FOLLOW_UP_GAP} messages already names it or shows its card.
+   */
+  // Read for a dashboard Concierge chat's header only: a chat on a
+  // connection opens no header (resolveTurn), so its history, kept on the
+  // connection, is never read here.
+  async followUpDue(chatId: string, owner: ConciergeOwner): Promise<string | null> {
+    const { tasks, messages } = this.deps;
+    const rows = await tasks.repo.listForConciergeChat(chatId, owner, new Date());
+    if (rows.length === 0) return null;
+    const status = await tasks.statusOf(rows.map((task) => task.row));
+    const waiting = rows.filter(
+      (task) => task.row.sessionId && status.get(task.row.id)?.status === "needs_you",
+    );
+    if (waiting.length === 0) return null;
+    const recent = await latestSaid(messages, taskChatPlace(chatId), FOLLOW_UP_GAP, () => true);
+    const named = (taskChatId: string) =>
+      recent.some(
+        (message) =>
+          message.body.text.includes(taskChatId) ||
+          (message.card !== undefined && JSON.stringify(message.card).includes(taskChatId)),
+      );
+    const due = waiting.filter(
+      (task) =>
+        !named(task.row.sessionId as string) &&
+        !this.isPutOff(task.row.id, status.get(task.row.id)?.waitingSince ?? null),
+    );
+    if (due.length === 0) return null;
+    return [
+      "<follow_up_due>",
+      ...due.map(
+        (task) =>
+          `- [${task.chat.name.replace(/[[\]]/g, "")}](#rome-task=${task.row.sessionId}) waits on their answer`,
+      ),
+      "</follow_up_due>",
+    ].join("\n");
   }
 
   /**
@@ -609,11 +693,119 @@ export class ConciergeService {
     if (!chat || !isConciergeChat(chat) || this.isMainChat(chat) || ownerOf(chat) !== owner) {
       return null;
     }
+    const instructions = instructionsOf(chat.chatInstructions);
     return {
       name: chat.name,
       workingFolders: chat.workingFolders ?? [],
+      notes: instructions.notes,
+      decisions: instructions.decisions,
       archived: !!chat.archivedAt,
     };
+  }
+
+  /**
+   * Concierge chat `chatId`'s instructions, the main chat's or a topic
+   * chat's, when it is `owner`'s; null for any other chat.
+   */
+  async chatInstructionsOf(chatId: string, owner: ConciergeOwner) {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat || !isConciergeChat(chat) || ownerOf(chat) !== owner) return null;
+    return { instructions: instructionsOf(chat.chatInstructions), archived: !!chat.archivedAt };
+  }
+
+  /**
+   * Changes Concierge chat `chatId`'s instructions, as the Concierge's
+   * `topic_update` and a topic chat's Settings do: `notes` replaces the
+   * notes, `addDecisions` and `removeDecisions` change the decisions as they
+   * are stored when written, so a change made meanwhile stays. Everything is
+   * checked before anything is written. Answers the instructions as they now
+   * are.
+   */
+  async updateChatInstructions(
+    chatId: string,
+    owner: ConciergeOwner,
+    change: { notes?: unknown; addDecisions?: unknown; removeDecisions?: unknown },
+  ): Promise<ChatInstructions> {
+    const found = await this.chatInstructionsOf(chatId, owner);
+    if (!found) throw new TopicChatSettingsError(`No Concierge chat ${chatId}`, "not_found");
+    if (found.archived) {
+      throw new TopicChatSettingsError(
+        "This chat is archived. Unarchive it to change its instructions.",
+        "archived",
+      );
+    }
+    let stored = found.instructions;
+    const now = new Date();
+    for (let attempt = 0; ; attempt++) {
+      let next: ChatInstructions;
+      try {
+        next = changedInstructions(stored, change, now);
+      } catch (error) {
+        if (!(error instanceof ChatInstructionsError)) throw error;
+        throw new TopicChatSettingsError(error.message, "invalid");
+      }
+      if (await this.deps.webchatRepo.setChatInstructions(chatId, next, stored)) {
+        log.info("concierge.instructions", {
+          chatId,
+          notes: next.notes !== "",
+          decisions: next.decisions.length,
+        });
+        return next;
+      }
+      if (attempt >= 4) {
+        throw new TopicChatSettingsError("The instructions kept changing. Try again.", "conflict");
+      }
+      stored = instructionsOf((await this.deps.webchatRepo.getSession(chatId))?.chatInstructions);
+    }
+  }
+
+  /** What each task chat last read of its chat's instructions, by task chat id. */
+  private readonly instructionsGiven = new Map<string, string>();
+
+  /** The instructions of the chat task chat `taskChatId` was started from, or null for no task chat. */
+  private async sourceInstructions(taskChatId: string) {
+    const task = await this.deps.tasks.repo.findBySession(taskChatId);
+    if (!task) return null;
+    const source = (await this.deps.tasks.repo.getWithChat(task.id))?.conciergeChat.id;
+    const chat = source ? await this.deps.webchatRepo.getSession(source) : null;
+    return instructionsOf(chat?.chatInstructions);
+  }
+
+  /**
+   * The instructions of the Concierge chat task chat `taskChatId` was started
+   * from, as its session reads them when it opens, or null for none or no
+   * task chat. The task counts as having read them.
+   */
+  async taskChatInstructions(taskChatId: string): Promise<string | null> {
+    const instructions = await this.sourceInstructions(taskChatId);
+    if (!instructions) return null;
+    this.instructionsGiven.set(taskChatId, instructionsStamp(instructions));
+    return taskInstructionsSection(instructions);
+  }
+
+  /**
+   * The instructions of task chat `taskChatId`'s chat when they changed since
+   * the task last read them, as a follow-up carries them, or null. The task
+   * counts as having read them only once `given` runs, after the follow-up
+   * reached it.
+   */
+  async changedTaskInstructions(
+    taskChatId: string,
+  ): Promise<{ section: string; given: () => void } | null> {
+    const instructions = await this.sourceInstructions(taskChatId);
+    if (!instructions) return null;
+    const stamp = instructionsStamp(instructions);
+    const read = this.instructionsGiven.get(taskChatId);
+    if (read === stamp) return null;
+    // A task that never read any, such as one started before a restart,
+    // reads none as unchanged.
+    if (read === undefined && !stamp) return null;
+    const given = () => this.instructionsGiven.set(taskChatId, stamp);
+    // A follow-up after the instructions were cleared says so.
+    const section =
+      taskInstructionsSection(instructions) ??
+      "## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.";
+    return { section, given };
   }
 
   /**
@@ -636,6 +828,9 @@ export class ConciergeService {
       expectedWorkingFolders?: unknown;
       addWorkingFolders?: unknown;
       removeWorkingFolders?: unknown;
+      notes?: unknown;
+      addDecisions?: unknown;
+      removeDecisions?: unknown;
     },
   ): Promise<TopicChatSettings> {
     const settings = await this.topicChatSettings(chatId, owner);
@@ -668,6 +863,22 @@ export class ConciergeService {
           `name is too long: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters`,
           "invalid",
         );
+      }
+    }
+    // Checked before anything is written, so a refused change writes nothing.
+    const instructionsChange =
+      update.notes !== undefined ||
+      update.addDecisions !== undefined ||
+      update.removeDecisions !== undefined;
+    if (instructionsChange) {
+      try {
+        changedInstructions(
+          { notes: settings.notes ?? "", decisions: settings.decisions ?? [] },
+          update,
+        );
+      } catch (error) {
+        if (!(error instanceof ChatInstructionsError)) throw error;
+        throw new TopicChatSettingsError(error.message, "invalid");
       }
     }
     const changes =
@@ -739,13 +950,19 @@ export class ConciergeService {
         );
       }
     }
-    // Renamed once the folders are written, so a refused save changes nothing.
+    const instructions = instructionsChange
+      ? await this.updateChatInstructions(chatId, owner, update)
+      : { notes: settings.notes ?? "", decisions: settings.decisions ?? [] };
+    // Renamed once the folders and instructions are written, so a refused
+    // save changes nothing.
     if (name !== undefined && name !== settings.name) {
       await this.deps.webchatRepo.updateSessionName(chatId, name);
     }
     return {
       name: name ?? settings.name,
       workingFolders: workingFolders ?? settings.workingFolders,
+      notes: instructions.notes,
+      decisions: instructions.decisions,
     };
   }
 
@@ -1625,6 +1842,136 @@ export class ConciergeService {
 
   attachTaskEvents(events: TaskEventCoalescer | null): void {
     this.taskEvents = events;
+  }
+
+  /** Each task's latest milestone, by task id, while this process runs. */
+  private readonly milestones = new Map<string, Milestone>();
+  /** How many tasks each recent turn started, by chat and turn id, oldest first. */
+  private readonly starts = new Map<string, number>();
+
+  /**
+   * Takes one of turn `turnId`'s {@link STARTS_PER_TURN_MAX} task starts in
+   * chat `chatId`, or answers false when they are all taken. Keeps only
+   * recent turns.
+   */
+  reserveStart(turn: { chatId: string; turnId: string }): boolean {
+    const key = `${turn.chatId}:${turn.turnId}`;
+    const taken = this.starts.get(key) ?? 0;
+    if (taken >= STARTS_PER_TURN_MAX) return false;
+    this.starts.delete(key);
+    this.starts.set(key, taken + 1);
+    // A turn's count matters only while it runs.
+    while (this.starts.size > 100) this.starts.delete(this.starts.keys().next().value as string);
+    return true;
+  }
+
+  /** Gives back a start {@link reserveStart} took for a task that did not start. */
+  releaseStart(turn: { chatId: string; turnId: string }): void {
+    const key = `${turn.chatId}:${turn.turnId}`;
+    const taken = this.starts.get(key) ?? 0;
+    if (taken <= 1) this.starts.delete(key);
+    else this.starts.set(key, taken - 1);
+  }
+
+  /** The wait each task's question was put off at, by task id: its `waitingSince`. */
+  private readonly putOffs = new Map<string, number | null>();
+
+  /**
+   * The guardian put off the question task `taskId` waits on since
+   * `waitingSince`: no follow-up names it until the task waits on something
+   * new. Kept in memory: a restart forgets it.
+   */
+  putOff(taskId: string, waitingSince: number | null): void {
+    this.putOffs.set(taskId, waitingSince);
+  }
+
+  private isPutOff(taskId: string, waitingSince: number | null): boolean {
+    if (!this.putOffs.has(taskId)) return false;
+    if (this.putOffs.get(taskId) === waitingSince) return true;
+    this.putOffs.delete(taskId);
+    return false;
+  }
+
+  /** How often each task request went back for what was missing, by task id and start message. */
+  private readonly sendBacks = new Map<string, number>();
+
+  /**
+   * Counts one send-back of task `taskId`'s request `request` (its start
+   * message), and answers false without counting once it went back
+   * {@link SEND_BACK_MAX} times. Kept in memory: a restart forgets it.
+   */
+  countSendBack(taskId: string, request: string | null): boolean {
+    const key = `${taskId}:${request ?? ""}`;
+    const sent = this.sendBacks.get(key) ?? 0;
+    if (sent >= SEND_BACK_MAX) return false;
+    this.sendBacks.set(key, sent + 1);
+    return true;
+  }
+
+  /** Takes back a send-back {@link countSendBack} counted that never reached the task. */
+  uncountSendBack(taskId: string, request: string | null): void {
+    const key = `${taskId}:${request ?? ""}`;
+    const sent = this.sendBacks.get(key) ?? 0;
+    if (sent <= 1) this.sendBacks.delete(key);
+    else this.sendBacks.set(key, sent - 1);
+  }
+
+  /** Task `taskId` got new work from a person: its send-backs count from none again. */
+  resetSendBacks(taskId: string): void {
+    for (const key of [...this.sendBacks.keys()]) {
+      if (key.startsWith(`${taskId}:`)) this.sendBacks.delete(key);
+    }
+  }
+
+  /** The tasks whose results the turn running in each Concierge chat checks, by chat id. */
+  private readonly resultsChecked = new Map<string, ReadonlySet<string>>();
+
+  /**
+   * The turn about to run in chat `chatId` checks the results of tasks
+   * `taskIds`, until the returned release runs.
+   */
+  checkingResults(chatId: string, taskIds: readonly string[]): () => void {
+    const checked = new Set(taskIds);
+    this.resultsChecked.set(chatId, checked);
+    return () => {
+      if (this.resultsChecked.get(chatId) === checked) this.resultsChecked.delete(chatId);
+    };
+  }
+
+  /** Whether the turn running in chat `chatId` checks task `taskId`'s result. */
+  checksResult(chatId: string, taskId: string): boolean {
+    return this.resultsChecked.get(chatId)?.has(taskId) ?? false;
+  }
+
+  /**
+   * Task chat `chatId` reports a milestone: chat_list shows it as the task's
+   * latest, and it rides the next task event something else arms, never
+   * waking the Concierge itself. Answers false when the chat is no task's.
+   */
+  async reportMilestone(chatId: string, kind: MilestoneKind, text: string): Promise<boolean> {
+    const task = await this.deps.tasks.repo.findBySession(chatId);
+    if (!task) return false;
+    this.milestones.set(task.id, { kind, text, at: Date.now() });
+    log.info("concierge.milestone", { taskId: task.id, chatId, kind });
+    this.taskEvents?.mark({
+      taskId: task.id,
+      kind: `milestone:${kind}`,
+      urgent: false,
+      // Progress, not news: it waits for a flush a result or a question arms.
+      rides: true,
+      detail: `milestone ${kind}: ${text}`,
+    });
+    return true;
+  }
+
+  /** Task `taskId` ended: its milestones were progress, and none stands after it. */
+  forgetMilestone(taskId: string): void {
+    this.milestones.delete(taskId);
+  }
+
+  /** Task `taskId`'s latest milestone, or null for none since this process started. */
+  milestoneOf(taskId: string): Milestone | null {
+    return this.milestones.get(taskId) ?? null;
   }
 
   /** What the Concierge follows, once {@link startConciergeFollowing} has started it. */

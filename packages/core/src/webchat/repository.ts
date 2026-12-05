@@ -2,7 +2,11 @@ import { canonicalModelSelection } from "@rome/api-types/models";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
 import type { TranscriptPart } from "@rome/api-types/chat";
-import type { MessageReactionEvent, WorkingFolder } from "@rome/api-types/concierge";
+import type {
+  ChatInstructions,
+  MessageReactionEvent,
+  WorkingFolder,
+} from "@rome/api-types/concierge";
 import { PRIVATE_CHILD_TRIGGER_KIND, privateChildren, shownSql } from "./privacy.js";
 import {
   ChatOutputsRepository,
@@ -427,6 +431,8 @@ const sessionSelectFields = {
   deviceFolder: romeSessions.deviceFolder,
   // A topic chat's working folders, which its Concierge turns list.
   workingFolders: romeSessions.workingFolders,
+  // A Concierge chat's instructions, which its turns and its tasks read.
+  chatInstructions: romeSessions.chatInstructions,
   agentName: romeSessions.agentName,
   // Read to keep a Concierge or task chat from everyone but its owner.
   ownerKey: romeSessions.ownerKey,
@@ -1907,6 +1913,33 @@ export class WebChatRepository {
     const rows = await this.db
       .update(romeSessions)
       .set({ workingFolders: folders.length > 0 ? [...folders] : null })
+      .where(and(eq(romeSessions.id, id), current))
+      .returning({ id: romeSessions.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * Replaces a Concierge chat's instructions; null, or none with no notes and
+   * no decisions, stores none. With `ifCurrent`, only while the stored value
+   * is still that one, as it was read, so a change made in between is never
+   * overwritten. Answers whether it wrote.
+   */
+  async setChatInstructions(
+    id: string,
+    instructions: ChatInstructions | null,
+    ifCurrent?: ChatInstructions | null,
+  ): Promise<boolean> {
+    const empty = (value: ChatInstructions | null | undefined) =>
+      !value || (!value.notes && value.decisions.length === 0);
+    const current =
+      ifCurrent === undefined
+        ? undefined
+        : empty(ifCurrent)
+          ? isNull(romeSessions.chatInstructions)
+          : sql`${romeSessions.chatInstructions} = ${JSON.stringify(ifCurrent)}`;
+    const rows = await this.db
+      .update(romeSessions)
+      .set({ chatInstructions: empty(instructions) ? null : instructions })
       .where(and(eq(romeSessions.id, id), current))
       .returning({ id: romeSessions.id });
     return rows.length > 0;

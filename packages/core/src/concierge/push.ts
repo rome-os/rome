@@ -116,12 +116,6 @@ export interface SaidInTurn {
   ownWords: string | null;
   /** The Concierge marked the message private: the push says {@link FIXED_LINE}. */
   private?: boolean;
-  /**
-   * The message forwards a task's answer, and this is the task's name. The
-   * push says {@link RESULT_LINE} with it, never the answer, which may hold a
-   * secret the Concierge did not mark.
-   */
-  resultOf?: string;
   /** The turn's push level; undefined for a reminder, a recovery or a notice. */
   level: NotifyLevel | undefined;
 }
@@ -130,12 +124,6 @@ export interface SaidInTurn {
 export const FIXED_LINE: Record<string, string> = {
   en: "A task has an update",
   "zh-CN": "有个任务有了新进展",
-};
-
-/** What a push says for a task's forwarded answer, `{task}` its name, by dashboard language. */
-export const RESULT_LINE: Record<string, string> = {
-  en: "{task}: the result is in",
-  "zh-CN": "{task}：有结果了",
 };
 
 /** Who the phone and dashboard holds cover, at one moment. */
@@ -354,11 +342,7 @@ export class ConciergePush {
   ): Promise<void> {
     const { turnId, chatId } = said;
     const words = said.private ? null : said.ownWords;
-    const task = said.resultOf;
-    const body =
-      task !== undefined
-        ? (await this.inLanguage(owner, RESULT_LINE)).replace("{task}", () => task)
-        : (words ?? (await this.inLanguage(owner, FIXED_LINE)));
+    const body = words ?? (await this.inLanguage(owner, FIXED_LINE));
     const recipient = recipientOf(owner);
     const outcome = await this.deps.notify.send({
       body: pushBody(body),

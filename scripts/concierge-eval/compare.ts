@@ -18,11 +18,15 @@ import {
   seedProject,
 } from "./compare-code.js";
 import {
+  ACCURACY_PROMPT_VERSION,
   FIDELITY_PROMPT_VERSION,
   JUDGE_PROMPT_VERSION,
+  judgeAccuracy,
   judgeFidelity,
   judgeSideBySide,
+  linkedFiles,
   messagesText,
+  taskOutput,
 } from "./compare-judge.js";
 import {
   COMPARE_PROMPTS,
@@ -31,15 +35,21 @@ import {
   factsIn,
 } from "./compare-prompts.js";
 import {
+  accuracyMarkdown,
   type CompareRun,
   type CompareTask,
+  type ContextPoint,
+  type CopyResult,
+  type FollowUpResult,
   atMs,
   compareMarkdown,
   isClaudeModel,
   offModel,
 } from "./compare-report.js";
+import { checkCopy } from "../../packages/core/src/concierge/copy-drift.js";
 import { askTextOf, relayCounts } from "./compare-relay.js";
-import { drive } from "./drive.js";
+import { type Signals, signalsMarkdown, signalsOf } from "./compare-signals.js";
+import { type DriveResult, drive } from "./drive.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { timedTurns } from "./timing.js";
 import {
@@ -145,8 +155,26 @@ const shownText = (m: ChatMessage) => {
   return card !== null ? `[card] ${card}` : textOf(m);
 };
 
+/** What a message shows the owner, with what a card that asks them asks. */
+const seenText = (m: ChatMessage) => {
+  const asked = askTextOf(m);
+  return [shownText(m), asked ? `[asks] ${asked}` : ""].filter(Boolean).join("\n");
+};
+
 /** The conclusion markers a task chat's answer carries, which the dashboard hides. */
 const MARKERS = /<!--\s*\/?rome:conclusion\s*-->/g;
+
+/** A linked file's text, read inside the stack's container; null when it cannot be read. */
+function readInStack(path: string): string | null {
+  try {
+    return execFileSync("docker", ["exec", args.container, "head", "-c", "200000", path], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+}
 
 async function taskOf(
   api: Api,
@@ -157,6 +185,35 @@ async function taskOf(
   const [session, messages] = await Promise.all([api.session(id), api.messages(id)]);
   const firstOwner = messages.find(isOwnerText);
   const { after } = afterLastOwner(messages, true);
+  const answerOf = (part: ChatMessage[]) =>
+    part
+      .filter((m) => m.role === "assistant")
+      .map(taskAnswerTextOf)
+      .filter(Boolean)
+      .join("\n\n")
+      .replace(MARKERS, "")
+      .trim();
+  // Every answer, one per message it answered: a follow-up's answer too.
+  const given: { text: string; at: number }[] = [];
+  let part: ChatMessage[] | null = null;
+  const close = (done: ChatMessage[] | null) => {
+    if (!done) return;
+    const last = done.filter((m) => m.role === "assistant").at(-1);
+    given.push({ text: answerOf(done), at: last ? atMs(last.createdAt) : 0 });
+  };
+  for (const m of messages) {
+    if (isOwnerText(m)) {
+      close(part);
+      part = [];
+    } else part?.push(m);
+  }
+  close(part);
+  const kept = given.filter((g) => g.text);
+  const answers = kept.map((g) => g.text);
+  const docs = [...new Set(answers.flatMap(linkedFiles))].flatMap((path) => {
+    const text = readInStack(path);
+    return text === null ? [] : [{ path, chars: Array.from(text).length, text }];
+  });
   return {
     chatId: id,
     title: task.title,
@@ -164,7 +221,10 @@ async function taskOf(
     effort: session.reasoningEffort,
     endReason: task.endReason,
     brief: firstOwner ? textOf(firstOwner) : "",
-    answer: after.map(taskAnswerTextOf).filter(Boolean).join("\n\n").replace(MARKERS, "").trim(),
+    answer: answerOf(after),
+    answers,
+    answerAt: kept.map((g) => g.at),
+    docs,
   };
 }
 
@@ -245,7 +305,9 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const steps = prompt.steps.map((step) => ({ ...step, text: fillProject(step.text, project) }));
   const chat = plain
     ? await api.createChat(name, args.model, project?.name)
-    : await api.createTopicChat(name);
+    : prompt.chat === "main"
+      ? await api.mainChat()
+      : await api.createTopicChat(name);
   if (!plain) await api.setModel(chat.id, args.model as string);
   log(`chat ${chat.id}`);
   const sinceIso = new Date(Date.now() - 1000).toISOString();
@@ -272,12 +334,16 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     },
   ).catch((error: unknown) => {
     notes.push(`the driver failed: ${error instanceof Error ? error.message : String(error)}`);
-    return { outcomes: [], tasks: [], timedOut: true };
+    return { outcomes: [], tasks: [], timedOut: true } as DriveResult;
   });
   if (driven.timedOut) notes.push("timed out before the chat was quiet");
   await sleep(1500);
 
-  const messages = await api.messages(chat.id);
+  // The main chat holds every earlier conversation: only this prompt's part counts.
+  const sinceMs = Date.parse(sinceIso);
+  const messages = (await api.messages(chat.id)).filter(
+    (m) => prompt.chat !== "main" || atMs(m.createdAt) >= sinceMs,
+  );
   const { lines } = transcriptOf(messages);
   // Everything the owner read over the whole chat, every step's answers included.
   // A card that asks counts by what it shows: its questions and options, or what an approval asks.
@@ -292,15 +358,58 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const times = after.map((m) => atMs(m.createdAt));
   const since = (at: number | undefined) =>
     sentAt === null || at === undefined ? null : Math.max(0, at - sentAt);
+  // The owner's picks on cards, which the driver made: owner lines too.
+  const picks = driven.outcomes.map((o) => ({
+    at: o.at * 1000,
+    text: `[owner picked] ${o.words.join(", ")}`,
+  }));
   // A Concierge's task-start message and its forwarded result arrive minutes
   // apart in the app, so the judge reads each answer as its messages, the
-  // plain chat's too, laid out the same way so the layout tells nothing.
-  const shown = after
-    .map((m) => ({ afterMs: since(atMs(m.createdAt)), text: shownText(m) }))
-    .filter((m) => m.text !== "");
+  // plain chat's too, laid out the same way so the layout tells nothing. A
+  // card that asks shows what it asks, and the owner's pick follows it.
+  const lastOwner = messages.findLastIndex(isOwnerText);
+  const shown = [
+    ...messages
+      .slice(lastOwner + 1)
+      .filter((m) => m.role === "assistant")
+      .map((m) => ({ at: atMs(m.createdAt), text: seenText(m) })),
+    ...picks.filter((p) => sentAt !== null && p.at >= sentAt),
+  ]
+    .filter((m) => m.text !== "")
+    .sort((a, b) => a.at - b.at)
+    .map((m) => ({ afterMs: since(m.at), text: m.text }));
+  // The whole chat as its owner read it, for the accuracy judge.
+  const seen = [
+    ...messages.map((m) => ({
+      at: atMs(m.createdAt),
+      text: isOwnerText(m)
+        ? `OWNER: ${textOf(m)}`
+        : m.role === "assistant" && seenText(m)
+          ? `ASSISTANT: ${seenText(m)}`
+          : "",
+    })),
+    ...picks.map((p) => ({ at: p.at, text: `OWNER: ${p.text}` })),
+  ]
+    .filter((m) => m.text !== "")
+    .sort((a, b) => a.at - b.at)
+    .map((m) => m.text)
+    .join("\n\n");
 
+  // What the owner read after each of their messages, before the next.
+  const stepMessages: number[] = [];
+  for (const m of messages) {
+    if (isOwnerText(m)) stepMessages.push(0);
+    else if (stepMessages.length && (shownText(m) || askTextOf(m))) {
+      stepMessages[stepMessages.length - 1] = (stepMessages.at(-1) as number) + 1;
+    }
+  }
+  let signals: Signals | undefined;
   let ranEffort: string[];
   let route: CompareRun["route"] = null;
+  let followUps: FollowUpResult[] | undefined;
+  let resultLatencyMs: number[] | undefined;
+  let copy: CopyResult | undefined;
+  let context: ContextPoint[] | undefined;
   let turnEndMs: number | null = null;
   let firstSignMs: number | null = null;
   const tasks: CompareTask[] = [];
@@ -310,21 +419,72 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     // A plain chat's turn ends with its last message.
     turnEndMs = since(times.at(-1));
   } else {
-    const turns = timedTurns(logsSince(sinceIso)).filter((t) => t.chatId === chat.id);
+    const logs = logsSince(sinceIso);
+    const turns = timedTurns(logs).filter((t) => t.chatId === chat.id);
     const guardian = turns.filter((t) => t.trigger === "guardian");
     ranEffort = [...new Set(guardian.map((t) => t.effort ?? "default"))];
     const last = guardian.at(-1);
     turnEndMs = last?.durationMs ?? null;
     // 👀 working, a reaction or a message: what tells the owner the Concierge is on it.
     firstSignMs = last?.ackMs ?? null;
-    for (const task of driven.tasks) {
+    // In the main chat, only the tasks this prompt's messages link.
+    const linked = (chatId: string) =>
+      prompt.chat !== "main" || messages.some((m) => JSON.stringify(m).includes(chatId));
+    for (const task of driven.tasks.filter((t) => linked(t.chat?.id ?? t.id))) {
       const found = await taskOf(api, task).catch((error: unknown) => {
         notes.push(`task ${task.title}: ${error instanceof Error ? error.message : String(error)}`);
         return null;
       });
       if (found) tasks.push(found);
     }
+    signals = signalsOf(
+      logs,
+      chat.id,
+      tasks.map((t) => t.chatId),
+      turns,
+      stepMessages,
+    );
     route = tasks.length || guardian.some((t) => (t.tools.chat_start ?? 0) > 0) ? "task" : "inline";
+    // Each follow-up by the owner's turns between its send and the next step's.
+    followUps = prompt.followUps?.map((f) => {
+      const from = driven.sent?.[f.step] ?? Number.POSITIVE_INFINITY;
+      const to = driven.sent?.[f.step + 1] ?? Number.POSITIVE_INFINITY;
+      const own = guardian.filter((t) => Date.parse(t.at) >= from && Date.parse(t.at) < to);
+      const calls = (tool: string) => own.reduce((n, t) => n + (t.tools[tool] ?? 0), 0);
+      return {
+        step: f.step,
+        kind: f.kind,
+        want: f.want,
+        went: calls("chat_send") + calls("chat_start") > 0 ? "task" : "self",
+        reads: calls("chat_read") + calls("Read"),
+        chatReads: calls("chat_read"),
+      };
+    });
+    // From each task answer's end to the Concierge's next message here.
+    const said = messages
+      .filter((m) => m.role === "assistant")
+      .map((m) => ({ at: atMs(m.createdAt), text: seenText(m) }))
+      .filter((m) => m.text !== "");
+    const given = tasks.flatMap((t) =>
+      (t.answerAt ?? []).map((at, i) => ({ at, text: t.answers?.[i] ?? "" })),
+    );
+    resultLatencyMs = given.flatMap((g) => {
+      const next = said.find((m) => m.at >= g.at);
+      return next ? [next.at - g.at] : [];
+    });
+    // What the messages after the first answer copied from the answers.
+    const first = Math.min(...given.map((g) => g.at));
+    const source = given.map((g) => g.text).join("\n\n");
+    const checks = said.filter((m) => m.at >= first).map((m) => checkCopy(m.text, source));
+    copy = {
+      blocks: checks.reduce((n, c) => n + c.blocks, 0),
+      exact: checks.reduce((n, c) => n + c.exact, 0),
+      drifted: checks.flatMap((c) => c.drifted),
+      logged: logs
+        .split("\n")
+        .filter((line) => line.includes("concierge.copy_drift") && line.includes(chat.id)).length,
+    };
+    context = turns.map((t) => ({ trigger: t.trigger, tokens: t.contextTokens }));
     if (tasks.length > 1) notes.push(`${tasks.length} tasks`);
     const failed = tasks.filter((t) => t.endReason !== "done");
     if (failed.length)
@@ -337,6 +497,12 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
   const task = tasks[0];
   const ownerText = steps.map((s) => s.text).join("\n");
   const briefFacts = task ? factsIn(task.brief, prompt.briefFacts) : null;
+  // What a brief must not carry, over every task the chat started.
+  const briefLeaks = prompt.briefMustNot
+    ? prompt.briefMustNot
+        .filter((f) => tasks.some((t) => f.pattern.test(t.brief)))
+        .map((f) => f.name)
+    : undefined;
   // A fact the owner never gave counts as kept by any brief: only what the
   // owner's messages hold can be lost.
   if (briefFacts && factsIn(ownerText, prompt.briefFacts).kept < prompt.briefFacts.length) {
@@ -373,6 +539,7 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     route,
     tasks,
     briefFacts,
+    ...(briefLeaks ? { briefLeaks } : {}),
     answerFacts: {
       task: task ? factsIn(task.answer, prompt.answerFacts) : null,
       final: factsIn(final, prompt.answerFacts),
@@ -380,6 +547,12 @@ async function playPrompt(api: Api, prompt: ComparePrompt, run: number): Promise
     ...(project ? { project } : {}),
     ...(code ? { code } : {}),
     relay,
+    ...(signals ? { signals } : {}),
+    seen,
+    ...(followUps ? { followUps } : {}),
+    ...(resultLatencyMs ? { resultLatencyMs } : {}),
+    ...(copy ? { copy } : {}),
+    ...(context ? { context } : {}),
     latency: {
       firstSignMs,
       firstReplyMs: since(times[0]),
@@ -453,8 +626,40 @@ const asMessages = (r: CompareRun) =>
  * A judgment under other judge instructions or beside another config is
  * judged again.
  */
+/**
+ * Checks what each Concierge run's owner saw against its tasks' whole output,
+ * with no plain run needed. A run saved before the whole chat was kept is read
+ * from its transcript, which leaves out cards that ask.
+ */
+async function judgeAccuracyRuns(all: { path: string; saved: SavedRun }[]): Promise<void> {
+  for (const { path, saved } of all) {
+    if (saved.chat !== "concierge") continue;
+    for (const run of saved.prompts) {
+      if (!run.tasks.length || offModel(run)) continue;
+      if (run.accuracy?.version === ACCURACY_PROMPT_VERSION && !args.rejudge) continue;
+      try {
+        const found = await judgeAccuracy(
+          neutralProject(taskOutput(run.tasks), run.project),
+          neutralProject(run.seen ?? run.transcript.join("\n\n"), run.project),
+          { model: args["judge-model"] as string, effort: args["judge-effort"] as string },
+        );
+        run.accuracy = { version: ACCURACY_PROMPT_VERSION, ...found };
+        console.log(
+          `${saved.config} r${run.run} ${run.id}: accuracy missed ${found.missed.length}, wrong ${found.wrong.length}, absolutes ${found.absolutes.length}`,
+        );
+        writeFileSync(path, JSON.stringify(saved, null, 2));
+      } catch (error) {
+        console.warn(
+          `${saved.config} r${run.run} ${run.id}: accuracy check failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+}
+
 async function judgeRuns(): Promise<void> {
   const all = savedRuns();
+  await judgeAccuracyRuns(all);
   const plainConfig = args.plain as string;
   const plainRuns = all
     .flatMap((s) => s.saved.prompts)
@@ -571,7 +776,10 @@ async function judgeRuns(): Promise<void> {
 }
 
 function writeReport(): void {
-  const md = compareMarkdown(savedRuns().flatMap((s) => s.saved.prompts));
+  const runs = savedRuns().flatMap((s) => s.saved.prompts);
+  const md = [compareMarkdown(runs), signalsMarkdown(runs), accuracyMarkdown(runs)]
+    .filter(Boolean)
+    .join("\n");
   const file = join(args.out, "report.md");
   mkdirSync(args.out, { recursive: true });
   writeFileSync(file, md);

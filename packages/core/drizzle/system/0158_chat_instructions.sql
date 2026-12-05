@@ -1,0 +1,1 @@
+ALTER TABLE `rome_sessions` ADD `chat_instructions` text;

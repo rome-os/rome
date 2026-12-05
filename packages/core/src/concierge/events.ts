@@ -15,7 +15,15 @@ import {
   isConciergeAgent,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
-import { finalAnswer, taskChatPlace } from "./task-chat.js";
+import {
+  ANSWER_MAX_CHARS,
+  answerPart,
+  finalAnswer,
+  finalAnswerText,
+  taskChatPlace,
+} from "./task-chat.js";
+
+export { ANSWER_MAX_CHARS };
 import { approvalLine } from "./task-cards.js";
 import { type DirtyTask, TaskEventCoalescer, type TaskEventDelivery } from "./task-events.js";
 import { ConciergeActivityTracker } from "./activity.js";
@@ -23,13 +31,18 @@ import { stopHolds, type TaskStatusView } from "./tasks.js";
 import { WaitExpiry } from "./wait-expiry.js";
 import { isConciergeChat } from "../webchat/privacy.js";
 import { openQuestion } from "./transcript.js";
-import { conclusionOf, recurringOf, withoutConclusion, withoutMarkers } from "./conclusion.js";
+import { answerBody, recurringOf } from "./conclusion.js";
 
 import { failoverReason } from "../agent/index.js";
 
 const log = createLogger("concierge-events");
 
 const DETAIL_EXCERPT_CHARS = 300;
+/**
+ * The reasoning effort of a turn whose input is only task events, over the
+ * Concierge's own low. Rome has no effort between low and high.
+ */
+export const TASK_EVENTS_EFFORT = "high";
 const SETTLE_POLL_MS = 200;
 const SETTLE_TIMEOUT_MS = 10_000;
 
@@ -46,14 +59,14 @@ const excerpt = (text: string, max: number) => {
   return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
 };
 
-/** A task event carries a reply this long whole, and a longer one's start and end. */
+/** A card's line in a task event: this long whole, a longer one's start and end. */
 const REPLY_HEAD_CHARS = 400;
 const REPLY_TAIL_CHARS = 300;
 /** How far a cut moves to land on a space or line break. */
 const CUT_SLACK_CHARS = 30;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** A long reply keeps its start and its end, where a closing question sits.
+/** A long card line keeps its start and its end, where a closing question sits.
  *  Characters are graphemes, so a cut never splits an emoji. */
 function replyExcerpt(text: string): string {
   const chars = Array.from(graphemes.segment(text.trim()), (part) => part.segment);
@@ -70,6 +83,32 @@ function replyExcerpt(text: string): string {
   const start = tailSpace < 0 ? chars.length - REPLY_TAIL_CHARS : tailSpace + 1;
   const note = `[… ${start - end} characters left out; chat_read shows the full reply]`;
   return `${chars.slice(0, end).join("")}\n${note}\n${chars.slice(start).join("")}`;
+}
+
+/** All the answers one task event batch carries, together, at most. */
+export const BATCH_ANSWER_MAX_CHARS = 60_000;
+/** An answer past the batch's budget still shows this much of its start. */
+const ANSWER_MIN_CHARS = 2_000;
+
+/**
+ * An answer's lines in a task event: the answer as the guardian would read
+ * it, whole, under an `answer:` line, or, past `cap` characters, its start
+ * under a line that says how much the Concierge has not seen and where
+ * `chat_read` goes on. Returns the characters it shows too.
+ */
+export function answerLines(
+  answer: string,
+  cap: number = ANSWER_MAX_CHARS,
+): { lines: string[]; shown: number } {
+  const part = answerPart(answer, 0, cap);
+  if (part.total <= cap) return { lines: ["answer:", answer], shown: part.total };
+  return {
+    lines: [
+      `answer (only its first ${cap} of ${part.total} characters: chat_read with from=${cap} for the rest before you act on it):`,
+      part.text,
+    ],
+    shown: cap,
+  };
 }
 
 /** The text of a stored user message, for the guardian's words in a task event. */
@@ -172,8 +211,17 @@ export async function renderTaskEvents(
   service: ConciergeService,
   tasks: DirtyTask[],
 ): Promise<TaskEventDelivery[]> {
-  const { tasks: store, messages } = service.deps;
-  const byChat = new Map<string, { taskIds: string[]; blocks: string[]; owner: string }>();
+  const { tasks: store, messages, webchatRepo } = service.deps;
+  const byChat = new Map<
+    string,
+    {
+      taskIds: string[];
+      resultTaskIds: string[];
+      blocks: string[];
+      owner: string;
+      answerChars: number;
+    }
+  >();
   for (const task of tasks) {
     const found = await store.repo.getWithChat(task.taskId);
     if (!found) continue;
@@ -182,7 +230,13 @@ export async function renderTaskEvents(
     const status = (await store.statusOf([row], { asReported: true })).get(row.id);
     // The chat the row reports to now: its own while live, else its owner's main chat.
     const key = found.conciergeChat.id;
-    const group = byChat.get(key) ?? { taskIds: [], blocks: [], owner: found.owner };
+    const group = byChat.get(key) ?? {
+      taskIds: [],
+      resultTaskIds: [],
+      blocks: [],
+      owner: found.owner,
+      answerChars: 0,
+    };
     byChat.set(key, group);
     group.taskIds.push(task.taskId);
     const blocks = group.blocks;
@@ -196,26 +250,33 @@ export async function renderTaskEvents(
       lines.push(`chat: ${running ? "running" : "idle"}`);
     }
     const wantsReply = caughtUp || changes.some((kind) => kind.startsWith("turn_end"));
+    if (changes.some((kind) => kind.startsWith("turn_end"))) group.resultTaskIds.push(task.taskId);
+    // The answer goes last: every other line is about it, and it may be long.
+    const answer: string[] = [];
     if (row.sessionId && wantsReply) {
       const final = await finalAnswer(messages, taskChatPlace(row.sessionId));
-      const latest = final?.answer;
       // Every card the answer's turn showed is what `card_forward` sends by
       // id, as it is.
       for (const { id, card } of final?.cards ?? []) {
         lines.push(`card id=${id}: ${replyExcerpt(card.text.replace(/\s+/g, " "))}`);
       }
-      if (latest) {
-        // The task's own conclusion comes whole, so the Concierge can tell
-        // whether the task waits on the guardian. The rest keeps its excerpt.
-        const conclusion = conclusionOf(latest.body.text);
-        const recurring = recurringOf(latest.body.text);
+      // The whole answer, so the Concierge checks it, tells it and answers
+      // questions about it from what it holds.
+      const text = await finalAnswerText(webchatRepo, row.sessionId, final);
+      if (text) {
+        const recurring = recurringOf(text);
         if (recurring) lines.push(`recurring: ${recurring}`);
-        if (conclusion.kind === "found") {
-          lines.push(`conclusion: ${conclusion.text}`);
-          const rest = withoutConclusion(latest.body.text);
-          if (rest) lines.push(`reply: ${replyExcerpt(rest)}`);
-        } else {
-          lines.push(`reply: ${replyExcerpt(withoutMarkers(latest.body.text))}`);
+        const body = answerBody(text);
+        if (body) {
+          // Several long answers in one batch share one budget, so the batch
+          // never floods the Concierge's context either.
+          const left = BATCH_ANSWER_MAX_CHARS - group.answerChars;
+          const told = answerLines(
+            body,
+            Math.max(ANSWER_MIN_CHARS, Math.min(ANSWER_MAX_CHARS, left)),
+          );
+          group.answerChars += told.shown;
+          answer.push(...told.lines);
         }
       }
     }
@@ -241,6 +302,7 @@ export async function renderTaskEvents(
         "Nobody answered its question or approval in time, so it ended for no response. Its card shows that and stays answerable. Say nothing now and do not ask again: the next digest lists it once.",
       );
     }
+    lines.push(...answer);
     const attrs = [
       `chat_id="${attr(row.sessionId)}"`,
       found.sourceMessageId ? `start_message_id="${attr(found.sourceMessageId)}"` : null,
@@ -253,10 +315,11 @@ export async function renderTaskEvents(
       .join(" ");
     blocks.push(`<task ${attrs}>\n${lines.join("\n")}\n</task>`);
   }
-  return [...byChat.entries()].map(([chatId, { taskIds, blocks, owner }]) => ({
+  return [...byChat.entries()].map(([chatId, { taskIds, resultTaskIds, blocks, owner }]) => ({
     chatId,
     owner,
     taskIds,
+    resultTaskIds,
     prompt: `<task_events>\n${blocks.join("\n")}\n</task_events>`,
   }));
 }
@@ -291,17 +354,27 @@ export function startConciergeEvents(
   const coalescer = new TaskEventCoalescer({
     now: () => Date.now(),
     render: (dirty) => renderTaskEvents(service, dirty),
-    deliver: async ({ chatId: from, owner, prompt, taskIds }) => {
+    deliver: async ({ chatId: from, owner, prompt, taskIds, resultTaskIds }) => {
       // A row whose chat is gone or archived reports to the main chat.
       const chatId = await service.deliveryChat(from, owner);
       if (!chatId) return "failed";
       // Most reports need no word, so the turn shows no sign that it runs
       // until the Concierge speaks.
-      return await service.systemTurnOutcome(chatId, prompt, {
-        quiet: true,
-        pushLevel: "active",
-        taskIds,
-      });
+      // The tasks whose result this turn checks: a send back to one of
+      // them counts against its request's limit.
+      const release = service.checkingResults(chatId, resultTaskIds ?? []);
+      try {
+        return await service.systemTurnOutcome(chatId, prompt, {
+          quiet: true,
+          pushLevel: "active",
+          taskIds,
+          // Reading a whole answer and writing what the guardian needs from
+          // it takes more thought than a chat line: their own turns stay low.
+          reasoningEffort: TASK_EVENTS_EFFORT,
+        });
+      } finally {
+        release();
+      }
     },
     carried: (taskId) => service.carriesReport(taskId),
     // A report that ran to its end: its results are said, and the guardian
@@ -758,7 +831,7 @@ export function startConciergeEvents(
     // The guardian messages the task worked for read the task's status: its
     // outcome, written above, waits for the Concierge's report, so they
     // stay working until the turn that reports it ends. Every turn's end is
-    // told, whatever its conclusion says: the Concierge judges it.
+    // told, whatever its answer says: the Concierge judges it.
     // A failed turn says why, so the Concierge can tell the guardian.
     const { failure, error } = event.output;
     const cause = event.status === "error" ? (failure?.message ?? error) : undefined;
@@ -927,8 +1000,11 @@ export function startConciergeEvents(
         void guard(`concierge turn handling (${event.turn.turnId})`, handled);
       },
     }),
-    // A task that ended closes the cards it still had open; one that starts again opens them.
+    // A task that ended closes the cards it still had open; one that starts
+    // again opens them. Its session may stay open, so what it read of its
+    // chat's instructions stands until a session opens again and reads them.
     tasks.onEnded((row) => {
+      service.forgetMilestone(row.id);
       if (row.sessionId) {
         void guard("task cards closed", service.cardSettled(row.sessionId, "openCards"));
       }

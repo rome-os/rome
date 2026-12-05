@@ -544,6 +544,10 @@ export class AnthropicProvider implements ModelProvider {
 
     const queryContext = await this.buildQueryContext();
     const effort = toAnthropicEffort(params.config.reasoningEffort);
+    // The effort the query runs its next turn at. An input that names another
+    // moves the live query there before it is queued; one that names none
+    // runs at the session's own.
+    let turnEffort: EffortLevel = effort;
     const queryEnv: Record<string, string | undefined> = {
       ...queryContext.env,
       // The run's variables for the shell the builtin tools run in; an
@@ -1053,7 +1057,7 @@ export class AnthropicProvider implements ModelProvider {
             providerError = undefined;
             if (!sdkOwned) {
               yield terminal.type === "result"
-                ? { ...terminal, reasoningEffort: effort, position }
+                ? { ...terminal, reasoningEffort: turnEffort, position }
                 : terminal;
             }
           }
@@ -1141,6 +1145,11 @@ export class AnthropicProvider implements ModelProvider {
         // present in the stream without being resumable in Claude's durable
         // transcript, so never let a prior or partial UUID stand in for the
         // current turn.
+        const wanted = toAnthropicEffort(input.reasoningEffort ?? params.config.reasoningEffort);
+        if (wanted !== turnEffort) {
+          await q.applyFlagSettings({ effortLevel: wanted });
+          turnEffort = wanted;
+        }
         activeTurnLastAssistantMessageId = undefined;
         running = true;
         openRomeTurn();
@@ -1186,7 +1195,9 @@ export class AnthropicProvider implements ModelProvider {
           throw new Error("ModelSession is closed");
         }
         if (!running || !input.inputId || input.injectedToolResult) return "deferred";
-        if (input.reasoningEffort && toAnthropicEffort(input.reasoningEffort) !== effort)
+        // A steer joins the running turn at its effort: one that asks for
+        // another waits and opens its own turn at it.
+        if (input.reasoningEffort && toAnthropicEffort(input.reasoningEffort) !== turnEffort)
           return "deferred";
         pendingSteers.add(input.inputId);
         romeSendIds.add(input.inputId);
