@@ -188,7 +188,8 @@ describe("the Concierge agent", () => {
       "with its whole `answer:`",
       "Tell it in one `say`, replying to the task's `start_message_id` with `replyTo`",
       "You have read the whole answer and the guardian has not: write what they need from it, for them",
-      "What they will use as it is, such as a draft to send, a command, code, or a table they asked for, you copy word for word",
+      "What they will use as it is and is short, such as a draft to send, a command, a snippet of code, or a table they asked for, you copy word for word",
+      "Long content they will use as it is you never retype: give the task's link, where the answer is whole",
       "What they need to know you say in your words, as short as it can be without losing any of it",
       "keep each qualifier and condition as the task stated it",
       "keep each detail with the item it belongs to",
@@ -198,7 +199,9 @@ describe("the Concierge agent", () => {
       "A result that holds a code, password or token: `private: true`",
       "When the `answer` line says you have seen only its start, `chat_read` the rest",
       "Each task's result gets its own message",
-      "When the guardian asks for a task's answer again or in full, send what they ask for from it with `say`, word for word",
+      "When the guardian asks for a task's whole text, or for its answer again, give them the task's link in one line",
+      "the task chat holds the answer whole. Never retype it.",
+      "A short part they ask for, such as one draft or command, you still copy word for word",
     ])
       expect(results).toContain(text);
     // No forward tool for answers, no kinds, no conclusion, no full-text flag.

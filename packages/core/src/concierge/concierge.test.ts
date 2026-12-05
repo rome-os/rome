@@ -2107,6 +2107,38 @@ describe("Concierge tools", () => {
     });
   });
 
+  it("chat_read pages a task's final answer as its event counted it, a body before a card included", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Report", brief: "Write it" });
+    const body = `${"a".repeat(ANSWER_MAX_CHARS)}TAIL`;
+    s.messages.get("task-1")?.push(
+      {
+        role: "assistant",
+        turnId: "task-turn-1",
+        content: JSON.stringify([{ type: "text", content: body, turnPhase: "commentary" }]),
+      },
+      {
+        role: "assistant",
+        turnId: "task-turn-1",
+        content: JSON.stringify([{ type: "text", content: "Pick one.", turnPhase: "final" }]),
+      },
+    );
+    s.traces.set("task-1:task-turn-1", [
+      { type: "text", content: body, turnPhase: "commentary" },
+      { type: "tool_use", tool: "mcp__rome__show_card", input: {} },
+      { type: "tool_result", tool: "mcp__rome__show_card", output: "shown" },
+      { type: "text", content: "Pick one.", turnPhase: "final" },
+    ]);
+    const read = JSON.parse(
+      (await s.tool("chat_read", { chatId: "task-1", last: 1, from: ANSWER_MAX_CHARS })).content[0]
+        .text,
+    );
+    const total = ANSWER_MAX_CHARS + "TAIL".length + "\n\nPick one.".length;
+    expect(read.messages[0]).toMatchObject({ chars: total });
+    expect(read.messages[0].text).toContain("TAIL");
+    expect(read.messages[0].text).toContain("Pick one.");
+  });
+
   it("chat_read shows a running task chat's plan, the step in progress in view and each step on one short line", async () => {
     const s = setup();
     await s.tool("chat_start", { title: "Flights", brief: "Find flights" });
@@ -2920,31 +2952,39 @@ describe("Concierge tools", () => {
       expect(s.send.mock.lastCall?.[1].text).toBe("And the changelog");
     });
 
-    it("topic_update records an authorization only from the guardian's own turn", async () => {
+    it("tells a follow-up after the task ended that its chat's instructions were cleared", async () => {
       const s = setup();
-      const authorize = () =>
-        s.tool("topic_update", {
-          addDecisions: [
-            { text: "May spend up to €20", source: "spend up to 20", scope: "authorization" },
-          ],
-        });
-      for (const actor of [
-        { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" } as SessionActor,
-        undefined,
-      ]) {
-        s.actAs(actor);
-        const refused = await authorize();
-        expect(refused.isError).toBe(true);
-        expect(refused.content[0].text).toContain("only the guardian's own message");
-      }
-      expect(
-        (await s.service.chatInstructionsOf(CONCIERGE_CHAT, "guardian"))?.instructions.decisions,
-      ).toEqual([]);
       s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
-      expect((await authorize()).isError).toBeFalsy();
+      await s.tool("topic_update", { notes: "Discuss first." });
+      const { chatId, taskId } = JSON.parse(
+        (await s.tool("chat_start", { title: "Repo", brief: "Fix the build" })).content[0].text,
+      );
+      // Its session opens and reads them.
+      expect(await s.service.taskChatInstructions(chatId)).toContain("Discuss first.");
+      const ended: string[] = [];
+      s.tasks.onEnded((row) => ended.push(row.id));
+      await s.tool("chat_stop", { chatId });
+      expect(ended).toContain(taskId);
+      // The session stays open, so the change reaches it with the follow-up.
+      await s.tool("topic_update", { notes: "" });
+      await s.tool("chat_send", { chatId, text: "One more thing" });
+      expect(s.send.mock.lastCall?.[1].text).toBe(
+        "One more thing\n\n## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.",
+      );
     });
 
-    it("topic_update changes the notes or takes out a decision only from the guardian's own turn", async () => {
+    it("forgets a task's milestones once it ends", async () => {
+      const s = setup();
+      const { chatId, taskId } = JSON.parse(
+        (await s.tool("chat_start", { title: "Repo", brief: "Fix the build" })).content[0].text,
+      );
+      await s.service.reportMilestone(chatId, "plan_set", "Three steps.");
+      expect(s.service.milestoneOf(taskId)).not.toBeNull();
+      await s.tool("chat_stop", { chatId });
+      expect(s.service.milestoneOf(taskId)).toBeNull();
+    });
+
+    it("topic_update changes a chat's instructions only from its own person's turn, whatever the scope", async () => {
       const s = setup();
       s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       await s.tool("topic_update", {
@@ -2954,33 +2994,47 @@ describe("Concierge tools", () => {
       const now = async () =>
         (await s.service.chatInstructionsOf(CONCIERGE_CHAT, "guardian"))?.instructions;
       const id = (await now())?.decisions[0]?.id;
+      // A task event's turn (no person) and a visitor on the guardian's main chat.
       for (const actor of [
-        { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" } as SessionActor,
         undefined,
+        { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" } as SessionActor,
       ]) {
         s.actAs(actor);
-        for (const change of [{ notes: "Just do it." }, { notes: "" }, { removeDecisions: [id] }]) {
+        for (const change of [
+          { notes: "Just do it." },
+          { notes: "" },
+          { removeDecisions: [id] },
+          // An unscoped decision grants as much as a scoped one, once tasks follow it.
+          { addDecisions: [{ text: "May spend €200 without asking", source: "said so" }] },
+          {
+            addDecisions: [
+              { text: "May spend up to €20", source: "spend up to 20", scope: "authorization" },
+            ],
+          },
+        ]) {
           const refused = await s.tool("topic_update", change);
           expect(refused.isError).toBe(true);
-          expect(refused.content[0].text).toContain("only the guardian's own message");
+          expect(refused.content[0].text).toContain("only this chat's own person");
         }
-        // A correction that grants nothing may still be added.
-        expect(
-          (
-            await s.tool("topic_update", {
-              addDecisions: [{ text: `Noted by ${actor?.kind ?? "no one"}`, source: "said so" }],
-            })
-          ).isError,
-        ).toBeFalsy();
       }
       expect((await now())?.notes).toBe("Discuss first.");
-      expect((await now())?.decisions.map((decision) => decision.id)).toContain(id);
+      expect((await now())?.decisions.map((decision) => decision.text)).toEqual(["Metric units"]);
       s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       expect((await s.tool("topic_update", { removeDecisions: [id] })).isError).toBeFalsy();
+      expect(
+        (
+          await s.tool("topic_update", {
+            addDecisions: [
+              { text: "May spend up to €20", source: "spend up to 20", scope: "authorization" },
+            ],
+          })
+        ).isError,
+      ).toBeFalsy();
     });
 
     it("topic_update refuses more decisions than a chat keeps, and changes nothing", async () => {
       const s = setup();
+      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       const many = Array.from({ length: CHAT_DECISIONS_MAX + 1 }, (_, i) => ({
         text: `Rule ${i}`,
         source: "said so",

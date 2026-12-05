@@ -808,11 +808,6 @@ export class ConciergeService {
     return { section, given };
   }
 
-  /** Task chat `taskChatId` ended: when it starts again, its session reads its chat's instructions anew. */
-  forgetInstructionsGiven(taskChatId: string): void {
-    this.instructionsGiven.delete(taskChatId);
-  }
-
   /**
    * Changes topic chat `chatId`'s settings, as its Settings dialog and the
    * Concierge's `topic_update` both do: fields left out stay, and
@@ -1967,6 +1962,11 @@ export class ConciergeService {
       detail: `milestone ${kind}: ${text}`,
     });
     return true;
+  }
+
+  /** Task `taskId` ended: its milestones were progress, and none stands after it. */
+  forgetMilestone(taskId: string): void {
+    this.milestones.delete(taskId);
   }
 
   /** Task `taskId`'s latest milestone, or null for none since this process started. */

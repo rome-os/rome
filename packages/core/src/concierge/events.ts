@@ -1000,12 +1000,13 @@ export function startConciergeEvents(
         void guard(`concierge turn handling (${event.turn.turnId})`, handled);
       },
     }),
-    // A task that ended closes the cards it still had open; one that starts again opens them.
+    // A task that ended closes the cards it still had open; one that starts
+    // again opens them. Its session may stay open, so what it read of its
+    // chat's instructions stands until a session opens again and reads them.
     tasks.onEnded((row) => {
+      service.forgetMilestone(row.id);
       if (row.sessionId) {
         void guard("task cards closed", service.cardSettled(row.sessionId, "openCards"));
-        // A task that starts again reads its chat's instructions anew.
-        service.forgetInstructionsGiven(row.sessionId);
       }
     }),
     approvals.onCreated((approval) => void guard("approval event", onApproval(approval))),

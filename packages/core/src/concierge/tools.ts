@@ -1691,7 +1691,7 @@ export async function buildConciergeTools(
           from: {
             type: "integer",
             minimum: 0,
-            description: `Where in each message's text to start, in characters, to read the rest of a long answer. Each message returns at most ${ANSWER_MAX_CHARS} characters from there, and \`chars\` gives its whole length when it is longer.`,
+            description: `Where in each message's text to start, in characters, to read the rest of a long answer, as a task event's \`answer\` line counts them. Each message returns at most ${ANSWER_MAX_CHARS} characters from there, and \`chars\` gives its whole length when it is longer. A task chat's final answer reads as its task event gave it: on its message, or as \`answer\` when it sits before a card.`,
           },
         },
       },
@@ -1707,6 +1707,19 @@ export async function buildConciergeTools(
           const said = await latestSaid(messages, taskChatPlace(chatId), limit, hasText);
           const row =
             chat.triggerKind === TASK_CHAT_TRIGGER_KIND ? await tasks.repo.get(chatId) : null;
+          // A task chat's final answer as its task event gave it, which a
+          // body written before a card is part of. Shown on its own message,
+          // or as `answer` when no message holds it, such as before a card.
+          const final =
+            chat.triggerKind === TASK_CHAT_TRIGGER_KIND
+              ? await finalAnswer(messages, taskChatPlace(chatId))
+              : null;
+          const traced = await finalAnswerText(webchatRepo, chatId, final);
+          const finalText = traced ? answerBody(traced) || null : null;
+          const finalPart = finalText ? answerPart(finalText, from) : null;
+          const finalId = final?.answer?.id;
+          const finalShown =
+            finalId !== undefined && said.some((message) => message.id === finalId);
           const taskStatus = row ? (await tasks.statusOf([row])).get(chatId) : undefined;
           const running = service.dashboard.chats.isRunning(chatId);
           const plan = running ? service.dashboard.chats.turnPlan(chatId) : null;
@@ -1735,9 +1748,16 @@ export async function buildConciergeTools(
                   ...(taskStatus.endReason ? { endReason: taskStatus.endReason } : {}),
                 }
               : {}),
+            ...(finalText && !finalShown
+              ? { answer: { text: finalPart?.text ?? "", chars: finalPart?.total ?? 0 } }
+              : {}),
             messages: said.map((message) => {
-              // A long message comes a part at a time, so one read never floods the context.
-              const part = answerPart(message.body.text, from);
+              // A long message comes a part at a time, so one read never
+              // floods the context. The task's final answer is the text its
+              // task event gave, read from the trace, so `from` counts the
+              // same characters the event did.
+              const isFinal = finalText !== null && message.id === finalId;
+              const part = isFinal && finalPart ? finalPart : answerPart(message.body.text, from);
               return {
                 id: message.id,
                 role: message.direction === "fromRome" ? "assistant" : "user",
@@ -2075,38 +2095,22 @@ export async function buildConciergeTools(
           // who it acts for.
           const actor = context.getTurnActor?.();
           const { chatId: here } = currentTurn();
-          // The notes are the guardian's own words, and a decision stands
-          // until they take it out: a visitor's or an automation's words
-          // change neither.
-          if (
-            actor?.kind !== "guardian" &&
-            (args.notes !== undefined ||
-              (Array.isArray(args.removeDecisions) && args.removeDecisions.length > 0))
-          ) {
-            throw new Error(
-              "Not recorded: only the guardian's own message can change the notes or take out a decision. Nothing was changed.",
-            );
-          }
-          // Only the guardian lets the work decide for them: a visitor's or
-          // an automation's words never grant it.
-          if (
-            actor?.kind !== "guardian" &&
-            Array.isArray(args.addDecisions) &&
-            args.addDecisions.some(
-              (entry) =>
-                typeof entry === "object" &&
-                entry !== null &&
-                String((entry as { scope?: unknown }).scope ?? "")
-                  .trim()
-                  .toLowerCase() === "authorization",
-            )
-          ) {
-            throw new Error(
-              "Not recorded: only the guardian's own message can grant an authorization. Nothing was changed.",
-            );
-          }
           const chatId = optionalString(args, "chatId") ?? here;
           const owner = await ownerHere();
+          // A chat's instructions are its own person's words: only a turn
+          // their own message started changes them, whatever a decision's
+          // scope. A task event's, an automation's or another person's turn
+          // never does, so text a task read can never become a lasting rule.
+          if (
+            (args.notes !== undefined ||
+              args.addDecisions !== undefined ||
+              args.removeDecisions !== undefined) &&
+            !(isPerson(actor) && sessionOwnerKey(actor) === owner)
+          ) {
+            throw new Error(
+              "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
+            );
+          }
           const instructions =
             args.notes !== undefined ||
             args.addDecisions !== undefined ||
