@@ -2448,7 +2448,38 @@ final class SelfTest {
                     let controller = ControllerClaim(key: key, label: "Untrusted label", scope: .remote, certified: certificate)
                     let prompt = ConsentPrompt(locale: locale, mode: .sessionOnly, controller: controller,
                                                host: host, signingSummary: nil, deadline: .now())
-                    let views = descendants(ConsentAccessory(prompt: prompt).view)
+                    func chatScope(_ id: String) throws -> ConsentScope {
+                        let data = try JSONSerialization.data(withJSONObject: [
+                            "scopeId": id, "instanceId": "instance-a",
+                            "chatName": "Design\n\u{202E}\u{01} " + String(repeating: "x", count: 75),
+                            "instanceName": "  Rome\u{202E}  CLOUD ",
+                        ])
+                        return try JSONDecoder().decode(ConsentScope.self, from: data)
+                    }
+                    var scoped = prompt
+                    scoped.scope = try chatScope("first-sharedid")
+                    let rows = scoped.scope!.claimedRows(locale)
+                    try expect(rows != chatScope("other-sharedid").claimedRows(locale),
+                               "same-name chats with the same ID suffix have distinct claimed rows")
+                    for instance in [["instanceName": " rome cloud "], ["instanceName": "\u{202E}"], ["instanceId": ""]] {
+                        let data = try JSONSerialization.data(withJSONObject: ["scopeId": "chat-a"].merging(instance) { $1 })
+                        try expect(JSONDecoder().decode(ConsentScope.self, from: data).claimedRows(locale).count == 1,
+                                   "an instance claim with nothing left to show omits its row")
+                    }
+                    let chat = locale.sourceLabel("Design " + String(repeating: "x", count: 57))
+                    try expect(rows.count == 2 && rows[0] == String(format: locale[.claimedChat], chat + " · #19e1c3d8") &&
+                               rows[1] == String(format: locale[.claimedInstance], "#69856ec0"),
+                               "claimed names are localized, bounded and stripped of controls, direction overrides and the reserved source")
+                    let menu = DesktopSession(admission: Admission(), store: MemoryKeychainItems().store)
+                        .makeStatusMenu(SessionAuthorization(prompt: scoped))
+                    let views = descendants(ConsentAccessory(prompt: scoped).view)
+                    for row in rows + [locale[.claimedNote]] {
+                        try expect(views.contains { ($0 as? NSTextField)?.stringValue == row } &&
+                                   menu.items.contains { $0.title == row }, "consent and the menu show the same claimed identity and note")
+                    }
+                    try expect(!descendants(ConsentAccessory(prompt: prompt).view).contains {
+                        ($0 as? NSTextField)?.stringValue == locale[.claimedNote]
+                    }, "legacy consent omits the requester note")
                     let text = views.compactMap { ($0 as? NSTextField)?.stringValue }
                     let icons = views.compactMap { ($0 as? NSImageView)?.image }
                     try expect(text.contains(prompt.fingerprintLines!), "both dialogs render the key fingerprint")
@@ -3183,7 +3214,8 @@ final class SelfTest {
     }
 
     private func controllerTransport(_ path: String) throws {
-        let store = MemoryKeychainItems().store
+        let keychain = MemoryKeychainItems()
+        let store = keychain.store
         let privateKey = Curve25519.Signing.PrivateKey()
         let publicKey = privateKey.publicKey.rawRepresentation.base64EncodedString()
         let fingerprint = try ControllerKey(publicKey).fingerprint
@@ -3627,12 +3659,54 @@ final class SelfTest {
         try rejects("invalid_request") { _ = try manageKeys(["--revoke-key", "invalid"], store: store) }
         try rejects("invalid_request") { _ = try manageKeys(["--enroll-key", publicKey], store: store) }
 
+        for scoped in [false, true] {
+            let probe = ConsentProbe()
+            let before = keychain.calls
+            try withControllerSocket(path, store: store, consent: probe.provider(.deny)) { fd, _, key in
+                var options: [String: Any] = ["controller": controller, "consentMode": "session_only"]
+                if scoped {
+                    let info = try result(hello(fd, key, [:], method: "scope_info"))
+                    try expect(info["scopedConsent"] as? Bool == true && probe.prompts.isEmpty,
+                               "the helper negotiates scope before asking for consent")
+                    options["scope"] = ["scopeId": "chat-a", "chatName": "Planning"]
+                }
+                let pending = try result(hello(fd, key, options))
+                try failed(answer(fd, sign(pending, mode: .sessionOnly)), "consent_denied")
+            }
+            try expect(probe.prompts.count == 1 && keychain.calls == before,
+                       "session-only consent asks again without looking up an enrolled key")
+            try expect(probe.prompts.first?.scope?.scopeId == (scoped ? "chat-a" : nil),
+                       "the consent provider receives the original chat scope")
+        }
+
+        try withControllerSocket(path, store: store, consent: { _, _ in .deny }) { fd, _, key in
+            _ = try result(hello(fd, key, [:], method: "scope_info"))
+            try failed(hello(fd, key, [:], method: "scope_info"), "authentication_failed")
+        }
+        let scope = ["scopeId": "chat-a"]
+        for options: [String: Any] in [
+            [:],
+            ["scope": scope, "consentMode": "persistent_only"],
+            ["scope": scope, "consentMode": "session_or_persistent"],
+            ["scope": ["scopeId": 1]],
+            ["scope": ["scopeId": "chat-a", "chatName": true] as [String: Any]],
+            ["scope": ["scopeId": "chat-a", "unknown": "value"]],
+            ["scope": ["scopeId": ""]],
+            ["scope": ["scopeId": " \t\n"]],
+        ] {
+            try withControllerSocket(path, store: store, consent: { _, _ in .deny }) { fd, _, key in
+                _ = try result(hello(fd, key, [:], method: "scope_info"))
+                let params: [String: Any] = ["controller": controller, "consentMode": "session_only"]
+                try failed(hello(fd, key, params.merging(options) { _, supplied in supplied }), "invalid_request")
+            }
+        }
+
         let silent = ConsentProbe()
         let opensBeforeReuse = grants.lock.withLock { grants.opens }
         try withControllerSocket(path, store: store, consent: silent.provider(.deny), permissions: permissions) { fd, admission, key in
             let renamed = controller.merging(["label": "Supplied display name"]) { _, new in new }
-            let pending = try challenge(fd, key, .sessionOnly, claim: renamed, includeAccess: true)
-            let reply = try answer(fd, sign(pending, mode: .sessionOnly))
+            let pending = try challenge(fd, key, .sessionOrPersistent, claim: renamed, includeAccess: true)
+            let reply = try answer(fd, sign(pending, mode: .sessionOrPersistent))
             try granted(reply, auth: "persistent", enrolled: false)
             let access = try require(result(reply)["access"] as? [String: Any], "silent grant access")
             try expect(access["status"] as? String == "needs_system_permission" && access["missing"] as? [String] == ["accessibility"]

@@ -15,6 +15,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
         case setupInstructions, setupScreenInstructions, setupDragHint, setupGrantedDetail
         case setupComplete, setupCompleteDetail, setupCompleteReopenDetail
         case setupOpenSettings, setupShowInFinder, setupDone, setupClose
+        case claimedChat, claimedInstance, claimedNote
     }
 
     subscript(_ text: Text) -> String { Self.strings[self]![text.rawValue] }
@@ -44,6 +45,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "All set!", "Rome Computer Use has both permissions.",
             "Rome Computer Use has both permissions. If macOS prompted to “Quit & Reopen”, click it to finish applying access.",
             "Open System Settings", "Show in Finder", "Done", "Close",
+            "Chat: %@", "Instance: %@", "Names come from the requester and are not verified.",
         ],
         .zhHans: [
             "允许通过 Rome 控制窗口？",
@@ -65,6 +67,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "设置完成！", "Rome Computer Use 已获得两项权限。",
             "Rome Computer Use 已获得两项权限。如果系统弹出提示，请点击「退出并重新打开」完成生效。",
             "打开系统设置", "在访达中显示", "完成", "关闭",
+            "聊天：%@", "实例：%@", "名称由请求方提供，未经验证。",
         ],
         .zhHant: [
             "允許透過 Rome 控制視窗？",
@@ -86,6 +89,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "設定完成！", "Rome Computer Use 已取得兩項權限。",
             "Rome Computer Use 已取得兩項權限。如果系統彈出提示，請點擊「結束並重新打開」完成套用。",
             "打開系統設定", "在 Finder 中顯示", "完成", "關閉",
+            "聊天：%@", "執行個體：%@", "名稱由請求方提供，未經驗證。",
         ],
         .ja: [
             "Rome 経由でウインドウの操作を許可しますか？",
@@ -108,6 +112,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "設定が完了しました", "Rome Computer Use に両方の権限が付与されました。",
             "Rome Computer Use に両方の権限が付与されました。システムから確認が表示された場合は「終了して再度開く」をクリックしてください。",
             "システム設定を開く", "Finder で表示", "完了", "閉じる",
+            "チャット：%@", "インスタンス：%@", "名前は要求元の申告で、検証されていません。",
         ],
     ]
 }
@@ -156,4 +161,11 @@ func sanitizeLabel(_ label: String) -> String? {
             ![.nonspacingMark, .spacingMark, .enclosingMark].contains($0.properties.generalCategory)
     }) else { return nil }
     return result
+}
+
+func sanitizeClaim(_ raw: String) -> String? {
+    guard let label = sanitizeLabel(raw),
+          label.range(of: VerifiedOrigin.romeCloud.name, options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]) == nil
+    else { return nil }
+    return label
 }

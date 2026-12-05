@@ -197,8 +197,10 @@ authorization succeeds, the helper accepts only `authorize` and `stop`.
 All other methods return `auth_required`. Wait for each reply before
 sending the next request.
 
-After a valid signature, a key already authorized for the same scope starts
-a persistent session without a dialog. This applies to all three modes.
+In `persistent_only` and `session_or_persistent` modes, a valid signature
+from a key already authorized for the same controller scope starts a persistent
+session without a dialog. In `session_only` mode the helper always asks for
+local approval and skips the Keychain grant lookup.
 For an uncertified controller, the grant reply uses the stored label unless it names Rome Cloud.
 A new key or a scope change requires a
 dialog with the choices for the requested mode. Session approval leaves
@@ -209,6 +211,25 @@ write failure ends the session.
 The `authorize` reply includes `auth` (`session` or `persistent`),
 `fingerprint`, `enrolled`, `label`, `scope`, and `locale`. The
 `enrolled` field is true when the helper saves a new or changed grant.
+
+### Chat-scoped consent
+
+Before sending a scoped `hello`, the host sends `scope_info` with the same
+nonce and host proof used for `hello`. The helper answers with its instance
+UUID, PID, helper proof and `scopedConsent: true` before displaying consent.
+The host verifies the proof and requires the same instance in the subsequent
+`hello` reply. A host can refuse scoped requests to a helper that lacks this
+capability. Legacy hosts can still start with `hello`.
+
+A scoped `hello` carries `params.scope` with a required `scopeId` and optional
+`chatName`, `instanceId` and `instanceName`. It requires `session_only`.
+The prompt and menu bar show the chat and instance, followed by a note that the
+requester supplied the names and the helper did not verify them.
+It sanitizes names, omits claims to the reserved Rome Cloud name, and adds a
+short ID to distinguish names. For each chat or instance ID, the helper displays
+the first eight hexadecimal digits of its SHA-256 digest over the full UTF-8 ID.
+The verified-source row still requires a valid
+controller certificate chain and proof of possession.
 
 ### Rome Cloud certificates
 
@@ -461,7 +482,8 @@ requests. A framing or request error without a usable ID uses JSON `null`.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `nonce`, `proof`, optional `locale`, `consentMode`, `controller` | `instance`, `helperPid`, `helperProof`, and a session grant or controller challenge |
+| `scope_info` | `nonce`, `proof`; optional, at most once, before `hello` | `instance`, `helperPid`, `helperProof`, `scopedConsent:true` |
+| `hello` | `nonce`, `proof`, optional `locale`, `consentMode`, `controller`, `scope` | `instance`, `helperPid`, `helperProof`, and a session grant or controller challenge |
 | `authorize` | `signature` | Session or persistent grant |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows |
