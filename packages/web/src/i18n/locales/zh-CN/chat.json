@@ -961,7 +961,6 @@
     "nameRequired": "请输入名称。",
     "mainTitle": "设置",
     "instructions": "指令",
-    "instructionsAbout": "Rome 和这个对话里开始的每个任务都会照着做。关于你的事实保存在记忆里。",
     "ownerOnly": "只有这个对话的主人能改这些。",
     "notes": "你的指令",
     "notesPlaceholder": "改代码前先和我确认。",

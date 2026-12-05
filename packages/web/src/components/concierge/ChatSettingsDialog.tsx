@@ -397,9 +397,10 @@ export function ChatSettingsDialog({
               <h3 id={`${errorId}-instructions`} className="text-ui font-medium text-foreground">
                 {t("chatSettings.instructions")}
               </h3>
-              <p className="text-aux text-muted-foreground">
-                {canChange ? t("chatSettings.instructionsAbout") : t("chatSettings.ownerOnly")}
-              </p>
+              {/* Only someone who cannot change them is told why. */}
+              {canChange ? null : (
+                <p className="text-aux text-muted-foreground">{t("chatSettings.ownerOnly")}</p>
+              )}
             </div>
             <Field>
               <FieldLabel htmlFor={`${errorId}-notes`}>{t("chatSettings.notes")}</FieldLabel>

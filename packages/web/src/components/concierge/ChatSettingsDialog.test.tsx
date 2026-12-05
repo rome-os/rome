@@ -67,6 +67,9 @@ const decisionRows = () =>
 describe("ChatSettingsDialog", () => {
   it("shows the main chat's name greyed out, with its working folders and instructions", async () => {
     render(<ChatSettingsDialog open chatId="concierge" main onClose={() => {}} />);
+    // The owner gets no line under Instructions.
+    await screen.findByRole("heading", { name: "Instructions" });
+    expect(screen.queryByText("Only the chat's owner changes these.")).toBeNull();
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     const name = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     await waitFor(() => expect(name.value).toBe("Main chat"));
@@ -157,11 +160,6 @@ describe("ChatSettingsDialog", () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ canChangeInstructions: false }));
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
     expect(await screen.findByText("Only the chat's owner changes these.")).toBeTruthy();
-    expect(
-      screen.queryByText(
-        "Rome and every task started in this chat follow these. Facts about you stay in Memory.",
-      ),
-    ).toBeNull();
     expect(((await notesField()) as HTMLTextAreaElement).readOnly).toBe(true);
     await screen.findByText("Use metric units");
     expect(screen.queryByRole("button", { name: /^Remove “/ })).toBeNull();

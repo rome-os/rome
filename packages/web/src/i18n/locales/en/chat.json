@@ -961,7 +961,6 @@
     "nameRequired": "Enter a name.",
     "mainTitle": "Settings",
     "instructions": "Instructions",
-    "instructionsAbout": "Rome and every task started in this chat follow these. Facts about you stay in Memory.",
     "ownerOnly": "Only the chat's owner changes these.",
     "notes": "Your instructions",
     "notesPlaceholder": "Check with me before changing code.",
