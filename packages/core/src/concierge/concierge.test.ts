@@ -3020,9 +3020,8 @@ describe("Concierge tools", () => {
         notes: "Discuss first.",
         addDecisions: [{ text: "Metric units", source: "use metric" }],
       });
-      const now = async () =>
-        (await s.service.chatInstructionsOf(CONCIERGE_CHAT, "guardian"))?.instructions;
-      const id = (await now())?.decisions[0]?.id;
+      const now = async () => await s.service.chatSettings(CONCIERGE_CHAT, "guardian");
+      const id = (await now())?.decisions?.[0]?.id;
       // A task event's turn (no person) and a visitor on the guardian's main chat.
       for (const actor of [
         undefined,
@@ -3047,7 +3046,7 @@ describe("Concierge tools", () => {
         }
       }
       expect((await now())?.notes).toBe("Discuss first.");
-      expect((await now())?.decisions.map((decision) => decision.text)).toEqual(["Metric units"]);
+      expect((await now())?.decisions?.map((decision) => decision.text)).toEqual(["Metric units"]);
       s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       expect((await s.tool("topic_update", { removeDecisions: [id] })).isError).toBeFalsy();
       expect(
