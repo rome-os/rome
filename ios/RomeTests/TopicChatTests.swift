@@ -47,16 +47,48 @@ import Testing
         #expect(workspace.topics.chats.isEmpty)
     }
 
-    @Test func theDrawerListsTopicChatsAndFollowsTheirNames() async {
+    @Test func theDrawerFollowsTheOpenChatsNameOnly() async {
         let backend = FakeBackend()
-        backend.topicChats = [ConciergeChat(id: "topic-1", name: "", main: false, unread: 3)]
+        backend.topicChats = [
+            ConciergeChat(id: "topic-1", name: "", main: false, unread: 3),
+            ConciergeChat(id: "topic-2", name: "", main: false, unread: 0),
+        ]
         let store = TopicChatsStore(backend: backend)
         store.start()
         await settle()
-        #expect(store.chats.map(\.id) == ["topic-1"])
+        #expect(Set(store.chats.map(\.id)) == ["topic-1", "topic-2"])
         #expect(TopicChatsStore.title(store.chat("topic-1")) == "New chat")
+        // No chat is open: the drawer hears no chat's own topic.
+        #expect(!backend.bus.isListening(to: LiveTopic.chat("topic-1")))
+        #expect(!backend.bus.isListening(to: LiveTopic.chat("topic-2")))
+
+        store.noteOpen("topic-1")
         backend.bus.emit(LiveTopic.chat("topic-1"), .sessionName(sessionId: "topic-1", name: "Kyoto trip"))
         #expect(TopicChatsStore.title(store.chat("topic-1")) == "Kyoto trip")
+        #expect(!backend.bus.isListening(to: LiveTopic.chat("topic-2")))
+
+        // Another chat opens: the first one's topic is let go.
+        store.noteOpen("topic-2")
+        #expect(!backend.bus.isListening(to: LiveTopic.chat("topic-1")))
+        backend.bus.emit(LiveTopic.chat("topic-2"), .sessionName(sessionId: "topic-2", name: "Taxes"))
+        #expect(TopicChatsStore.title(store.chat("topic-2")) == "Taxes")
+
+        store.noteOpen(nil)
+        #expect(!backend.bus.isListening(to: LiveTopic.chat("topic-2")))
+    }
+
+    /// A chat opened before the store starts is followed once it starts, and
+    /// let go when it stops.
+    @Test func theOpenChatsNameFollowsTheStoresLifetime() async {
+        let backend = FakeBackend()
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "", main: false, unread: 0)]
+        let store = TopicChatsStore(backend: backend)
+        store.noteOpen("topic-1")
+        #expect(!backend.bus.isListening(to: LiveTopic.chat("topic-1")))
+        store.start()
+        #expect(backend.bus.isListening(to: LiveTopic.chat("topic-1")))
+        store.stop()
+        #expect(!backend.bus.isListening(to: LiveTopic.chat("topic-1")))
     }
 
     /// A refetch that brings the same list writes nothing the drawer's rows
