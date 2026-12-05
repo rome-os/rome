@@ -39,7 +39,11 @@ import { conciergeMessageTurns } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { readWebchatMessages } from "../webchat/adapter.js";
 import type { AgentTurnFailedBeforeStart, TurnLifecycleListener } from "../agent/index.js";
-import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
+import {
+  CHAT_DECISIONS_MAX,
+  type ChatInstructions,
+  CONCIERGE_REACTIONS,
+} from "@rome/api-types/concierge";
 import {
   ANSWER_MAX_CHARS,
   answerLines,
@@ -448,22 +452,43 @@ function setup(
         });
         return true;
       }),
-      setChatInstructions: rs.fn(async (id: string, value: unknown, ifCurrent?: unknown) => {
-        const stored = sessions.get(id)?.chatInstructions ?? null;
-        const empty = (v: unknown) =>
-          !v ||
-          (!(v as { notes: string }).notes &&
-            (v as { decisions: unknown[] }).decisions.length === 0);
-        if (
-          ifCurrent !== undefined &&
-          !(empty(ifCurrent) && stored === null) &&
-          JSON.stringify(stored) !== JSON.stringify(ifCurrent)
-        ) {
-          return false;
-        }
-        sessions.set(id, { ...sessions.get(id), chatInstructions: empty(value) ? null : value });
-        return true;
-      }),
+      setChatSettings: rs.fn(
+        async (
+          id: string,
+          next: { workingFolders?: unknown[]; instructions?: ChatInstructions },
+          ifCurrent: { workingFolders?: unknown[]; instructions?: ChatInstructions },
+        ) => {
+          // Writes both only while each stored value is still the one read, as the real one does.
+          const row = sessions.get(id) ?? {};
+          const empty = (v: ChatInstructions | null | undefined) =>
+            !v || (!v.notes && v.decisions.length === 0);
+          const storedFolders = (row.workingFolders as unknown[] | null | undefined) ?? [];
+          const storedInstructions = row.chatInstructions as ChatInstructions | null | undefined;
+          if (
+            ifCurrent.workingFolders !== undefined &&
+            JSON.stringify(storedFolders) !== JSON.stringify(ifCurrent.workingFolders)
+          ) {
+            return false;
+          }
+          if (
+            ifCurrent.instructions !== undefined &&
+            !(empty(ifCurrent.instructions) && empty(storedInstructions)) &&
+            JSON.stringify(storedInstructions) !== JSON.stringify(ifCurrent.instructions)
+          ) {
+            return false;
+          }
+          sessions.set(id, {
+            ...row,
+            ...(next.workingFolders !== undefined
+              ? { workingFolders: next.workingFolders.length > 0 ? [...next.workingFolders] : null }
+              : {}),
+            ...(next.instructions !== undefined
+              ? { chatInstructions: empty(next.instructions) ? null : next.instructions }
+              : {}),
+          });
+          return true;
+        },
+      ),
       // The activity's own sources (activity.test.ts covers it).
       onMessageInserted: () => () => {},
       awaitingGuardianSince: async () => new Map<string, number>(),
@@ -2881,7 +2906,11 @@ describe("Concierge tools", () => {
         decisions: [],
       });
       // Applied to the list as stored: written only while it is still that list.
-      expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(TOPIC_CHAT, stored, []);
+      expect(s.deps.webchatRepo.setChatSettings).toHaveBeenCalledWith(
+        TOPIC_CHAT,
+        { workingFolders: stored },
+        { workingFolders: [] },
+      );
       const header = await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false });
       expect(header).toContain('<working_folders chat="topic-1">');
       expect(header).toContain('- Rome project "rome-oss": chat_start project="rome-oss"');
@@ -3042,7 +3071,7 @@ describe("Concierge tools", () => {
       const refused = await s.tool("topic_update", { addDecisions: many });
       expect(refused.isError).toBe(true);
       expect(refused.content[0].text).toContain(`at most ${CHAT_DECISIONS_MAX} decisions`);
-      expect(s.deps.webchatRepo.setChatInstructions).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
     });
 
     it("a settings change whose instructions fail writes no name and no folders", async () => {
@@ -3058,15 +3087,14 @@ describe("Concierge tools", () => {
           addDecisions: many,
         }),
       ).rejects.toThrow(`at most ${CHAT_DECISIONS_MAX} decisions`);
-      // Instructions that keep changing under it fail it before the rename.
-      s.deps.webchatRepo.setChatInstructions = rs.fn(async () => false);
+      // Settings that keep changing under it fail it before the rename.
+      s.deps.webchatRepo.setChatSettings = rs.fn(async () => false);
       await expect(
         s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
           name: "Renamed",
           notes: "Tell me less.",
         }),
       ).rejects.toThrow("kept changing");
-      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
       expect(s.deps.webchatRepo.updateSessionName).not.toHaveBeenCalled();
     });
 
@@ -3133,7 +3161,7 @@ describe("Concierge tools", () => {
           workingFolders: [],
         }),
       ).rejects.toMatchObject({ code: "invalid", message: "The main chat keeps its name" });
-      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
       await expect(
         s.service.updateChatSettings(CONCIERGE_CHAT, "guardian", {
           workingFolders: [],
@@ -3159,24 +3187,30 @@ describe("Concierge tools", () => {
           expectedNotes: "",
         }),
       ).rejects.toMatchObject({ code: "conflict" });
-      expect(s.deps.webchatRepo.setChatInstructions).not.toHaveBeenCalled();
-      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
       expect(s.deps.webchatRepo.updateSessionName).not.toHaveBeenCalled();
-      // Notes that change between the read and the write are a conflict too.
-      s.deps.webchatRepo.setChatInstructions = rs.fn(async () => {
+      // Notes that change between the read and the write: the folders saved
+      // with them are not written either.
+      const write = s.deps.webchatRepo.setChatSettings;
+      s.deps.webchatRepo.setChatSettings = rs.fn(async (...args: Parameters<typeof write>) => {
         s.sessions.set(TOPIC_CHAT, {
           ...s.sessions.get(TOPIC_CHAT),
           chatInstructions: { notes: "Changed meanwhile.", decisions: [] },
         });
-        return false;
+        return write(...args);
       });
       await expect(
-        s.service.updateChatInstructions(TOPIC_CHAT, "guardian", {
+        s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
+          workingFolders: [{ kind: "project", path: "rome-oss" }],
           notes: "Discuss first.",
           expectedNotes: "Tell me less.",
         }),
       ).rejects.toMatchObject({ code: "conflict" });
-      expect(s.deps.webchatRepo.setChatInstructions).toHaveBeenCalledTimes(1);
+      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders ?? null).toBeNull();
+      expect(s.sessions.get(TOPIC_CHAT)?.chatInstructions).toEqual({
+        notes: "Changed meanwhile.",
+        decisions: [],
+      });
     });
 
     it("topic_update adds and removes folders and keeps the rest, even ones it never saw", async () => {
@@ -3276,7 +3310,7 @@ describe("Concierge tools", () => {
           expectedWorkingFolders: [],
         }),
       ).rejects.toMatchObject({ code: "conflict" });
-      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
       await expect(
         s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
           workingFolders: [],
@@ -3332,7 +3366,7 @@ describe("Concierge tools", () => {
       const archived = await s.tool("topic_update", { chatId: TOPIC_CHAT, name: "Trips" });
       expect(archived.isError).toBe(true);
       expect(archived.content[0].text).toContain("archived");
-      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
     });
 
     it("chat_start starts the task chat in the device folder it names", async () => {
