@@ -76,7 +76,7 @@ export function PinnedMessageTab({
           : "w-fit max-w-full rounded-full md:max-w-md",
       )}
     >
-      <div className={cn("flex items-center gap-0.5 pr-1", expanded ? "h-11" : "h-9")}>
+      <div className={cn("flex items-center gap-1 pr-1", expanded ? "h-11" : "h-9")}>
         <button
           type="button"
           aria-expanded={expanded}
