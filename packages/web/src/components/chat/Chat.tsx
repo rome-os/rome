@@ -112,6 +112,11 @@ import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
+import { PinnedMessageTab } from "@/components/chat/pin/PinnedMessageTab";
+import {
+  PinnedMessagesProvider,
+  usePinnedMessagesState,
+} from "@/components/chat/pin/pinned-messages";
 import { LANDING_MS, playLanding } from "@/components/chat/reply/thread-anchor";
 import { buildTimelineQuestions } from "@/components/chat/chat-timeline";
 import { runningTurnIdOf, useStreamingSessions } from "@/hooks/use-streaming-sessions";
@@ -1081,6 +1086,10 @@ export function Chat({
     (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
     [closeChain, showQuotedMessage],
   );
+  // Messages pinned above the message box. The tab hides while a reply chain
+  // is in focus, so Go to message reads history down to the message as
+  // Respond in the Tasks panel does.
+  const pinnedMessages = usePinnedMessagesState(mainSessionId ?? null);
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
     sessionId: mainSessionId ?? null,
@@ -2489,6 +2498,10 @@ export function Chat({
   // and a new topic chat open alike. A draft's first send leaves the page at
   // once, as before, rather than once its message is back.
   const blankPage = !mainSessionId || (conciergeEmpty && blankGreeting != null && !startSession);
+  // The pinned tab shows with a transcript, out of a reply chain in focus and share mode.
+  const showPinnedTab = Boolean(
+    pinnedMessages && pinnedMessages.pins.length > 0 && !chain.focus && !blankPage && !shareMode,
+  );
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
     mainSessionId && pinnedModel && !isArchived ? (
@@ -3262,6 +3275,13 @@ export function Chat({
                       )}
                     </div>
                   )}
+                  {/* Pinned messages sit right above the box, where the
+                      person types, so they never cover the messages. */}
+                  {showPinnedTab && pinnedMessages ? (
+                    <div className="mb-2 flex">
+                      <PinnedMessageTab pinned={pinnedMessages} onJump={showSourceMessage} />
+                    </div>
+                  ) : null}
                   {shareMode && mainSessionId ? (
                     <ShareBar
                       sessionId={mainSessionId}
@@ -3456,8 +3476,10 @@ export function Chat({
           <LiveMessageStatusesProvider value={liveStatuses}>
             <LiveTaskCardsProvider value={liveCards}>
               <OutputLinksContext.Provider value={outputLinks}>
-                {page}
-                {outputsPane.sheet}
+                <PinnedMessagesProvider value={pinnedMessages}>
+                  {page}
+                  {outputsPane.sheet}
+                </PinnedMessagesProvider>
               </OutputLinksContext.Provider>
             </LiveTaskCardsProvider>
           </LiveMessageStatusesProvider>

@@ -198,6 +198,15 @@
     "retry": "Retry",
     "chipPrefix": "Reply:"
   },
+  "pin": {
+    "action": "Pin to top",
+    "remove": "Unpin",
+    "label": "Pinned messages",
+    "position": "{{index}}/{{count}}",
+    "next": "Next pinned message",
+    "collapse": "Collapse",
+    "jump": "Go to message"
+  },
   "comment": {
     "askRome": "Ask Rome",
     "placeholder": "Ask Rome about this…",

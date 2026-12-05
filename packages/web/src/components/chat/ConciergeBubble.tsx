@@ -177,7 +177,7 @@ export const ConciergeBubble = memo(function ConciergeBubble({
             createdAt={createdAt}
             feedbackTurn={feedbackTurn}
             reply={scopedReply}
-            onReply={() => setOpen(false)}
+            onAct={() => setOpen(false)}
           />
         </div>
       ) : null}
