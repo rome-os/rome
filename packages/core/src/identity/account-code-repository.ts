@@ -7,7 +7,7 @@ import { accountCodes } from "../db/schema.js";
 import { type Account, insertAccountIn, personKnown } from "./identity-repository.js";
 
 /** Why redeeming a code wrote nothing. */
-export type RedeemRefusal = "unknown" | "expired" | "used" | "unknown-person" | "taken";
+export type RedeemRefusal = "unknown" | "expired" | "used" | "taken";
 
 /** Reads and writes `account_codes`. Each write runs in one transaction with
  *  the checks it depends on. */
@@ -38,7 +38,9 @@ export class AccountCodeRepository {
    * at `now`, in one transaction. When the person already holds the account,
    * only marks the code. When another person holds it, only marks the code
    * and returns `"taken"`: the mark is written although the account is not.
-   * Returns the person's id, or why it added nothing.
+   * Returns the person's id, or why it added nothing. Throws when the code's
+   * person does not exist: deleting a person deletes their code, so such a
+   * row means the table is corrupt.
    */
   redeem(
     codeHash: string,
@@ -51,7 +53,9 @@ export class AccountCodeRepository {
       if (row.usedAt) return { refused: "used" as const };
       if (row.expiresAt.getTime() <= now.getTime()) return { refused: "expired" as const };
       const refused = insertAccountIn(tx, row.personId, account, now);
-      if (refused === "unknown") return { refused: "unknown-person" as const };
+      if (refused === "unknown") {
+        throw new Error(`account code belongs to missing person ${row.personId}`);
+      }
       tx.update(accountCodes).set({ usedAt: now }).where(eq(accountCodes.codeHash, codeHash)).run();
       if (refused === "taken") return { refused: "taken" as const };
       return { personId: row.personId };

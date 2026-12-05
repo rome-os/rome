@@ -125,10 +125,6 @@ export async function accountCodeRedeemed(
       throw new AccountCodeExpiredError();
     case "used":
       throw new AccountCodeUsedError();
-    case "unknown-person":
-      // Deleting a person deletes their code, so only a code whose person
-      // vanished inside this transaction lands here.
-      throw new UnknownAccountCodeError();
     case "taken":
       throw new AccountTakenError(account);
   }
