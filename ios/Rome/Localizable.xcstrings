@@ -51,12 +51,12 @@
         }
       }
     },
-    "Instructions saved from this chat" : {
+    "Instructions" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "记下的指令"
+            "value" : "指令"
           }
         }
       }
@@ -97,6 +97,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除“%@”"
+          }
+        }
+      }
+    },
+    "Saved from this chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记下的决定"
           }
         }
       }

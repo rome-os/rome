@@ -136,7 +136,16 @@ struct ChatSettingsSheet: View {
                 .disabled(!canChange)
                 .foregroundStyle(canChange ? Palette.fg : Palette.sub)
         } header: {
-            Text("Your instructions")
+            // The Instructions group, as on the web: the guardian's own notes
+            // here, and what the chat saved in the section below.
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Instructions")
+                    .romeFont(20, .semibold)
+                    .foregroundStyle(Palette.fg)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Your instructions")
+            }
+            .padding(.top, 10)
         } footer: {
             if !canChange {
                 Text("Only the chat's owner changes these.")
@@ -181,9 +190,7 @@ struct ChatSettingsSheet: View {
             }
             .onDelete(perform: canChange ? { offsets in removed += offsets.map { shown[$0].id } } : nil)
         } header: {
-            // iOS has no Instructions heading over both sections, as the web
-            // has: the title says these are instructions too.
-            Text("Instructions saved from this chat")
+            Text("Saved from this chat")
         } footer: {
             // With none, the section is only its header and this footer: no
             // empty card that reads as a decision.
