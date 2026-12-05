@@ -108,8 +108,23 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(sent(fetchImpl)).toMatchObject({ method: "DELETE", body: { repo: "acme/widgets" } });
   });
 
+  it("asks for a reconnect, calling nothing, when the connection by repository is broken", async () => {
+    const { run, fetchImpl } = setup({ state: "broken" });
+    const result = await run({ repo: "acme/widgets", dryRun: true });
+    expect(result.error).toMatch(/^github_app_connection_broken:/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("forgets a stopped repository while GitHub is not connected by repository", async () => {
+    const kept = [{ repo: "acme/widgets", depositUrl: MAILBOX, depositSecret: SECRET }];
+    const s = setup({ state: null, kept });
+    const result = await s.run({ repo: "acme/widgets", stop: true });
+    expect(result.error).toMatch(/^github_app_not_connected:/);
+    expect(s.kept()).toEqual([]);
+  });
+
   it("answers github_app_not_connected, calling nothing, when GitHub is not connected by repository", async () => {
-    for (const options of [{ state: null }, { state: "broken" as const }, { token: null }]) {
+    for (const options of [{ state: null }, { token: null }]) {
       const { run, fetchImpl } = setup(options);
       const result = await run({ repo: "acme/widgets", dryRun: true });
       expect(result.error).toMatch(/^github_app_not_connected:/);
@@ -209,6 +224,21 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       run({ repo: "acme/old", stop: true }),
     ]);
     expect(kept.map((w) => w.repo).sort()).toEqual(["acme/a", "acme/b", "acme/c"]);
+  });
+
+  it("never sends a watch again that a stop ended during a renewal pass", async () => {
+    const kept = ["acme/a", "acme/b"].map((repo) => ({
+      repo,
+      depositUrl: MAILBOX,
+      depositSecret: SECRET,
+    }));
+    const s = setup({ kept, answer: { status: 200, body: {} } });
+    await Promise.all([s.renew(), s.run({ repo: "acme/b", stop: true })]);
+    const calls = s.fetchImpl.mock.calls.map(
+      ([, init]) => `${init?.method} ${JSON.parse(String(init?.body)).repo}`,
+    );
+    expect(calls.sort()).toEqual(["DELETE acme/b", "POST acme/a"]);
+    expect(s.kept().map((w) => w.repo)).toEqual(["acme/a"]);
   });
 
   it("renews nothing, and keeps the watches, while GitHub is not connected by repository", async () => {

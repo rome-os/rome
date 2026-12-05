@@ -430,8 +430,12 @@ async function fetchCheckout(dir: string, url: string, branch: string): Promise<
  * degraded grant keeps the profile of the grant that degraded, so the last
  * known identity survives. */
 async function readGithubGrantProfile(db: DrizzleDb): Promise<GithubGrantProfile | null> {
+  // Either GitHub connection names the guardian: the whole account, or by
+  // repository through Rome's GitHub App. Only one holds a grant at a time.
   const github = (await new DrizzleConnectionsRepository(db).all()).filter(
-    (c) => c.connectionKind === "github",
+    (c) =>
+      (c.connectionKind === "github" || c.connectionKind === "github_app") &&
+      c.grant.state !== "unauthorized",
   );
   // GitHub is a single-slot provider connection; more than one is a corrupt
   // store state that would make "the connected identity" ambiguous. Fail loud

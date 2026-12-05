@@ -75,6 +75,12 @@ const NOT_CONNECTED: ActionResult = {
     "github_app_not_connected: GitHub is not connected by repository. Use repository webhooks instead.",
 };
 
+const BROKEN: ActionResult = {
+  status: "error",
+  error:
+    "github_app_connection_broken: GitHub (by repository) needs reconnecting. Ask the guardian to reconnect it in Settings → Connections.",
+};
+
 /** What a refusal from the gateway means, in words an agent can act on. */
 function refusal(repo: string, status: number, body: Record<string, unknown> | null): string {
   const code = typeof body?.error === "string" ? body.error : `http_${status}`;
@@ -117,10 +123,11 @@ export function registerGithubAppActions(
 
   /** One call to the gateway, for the connected GitHub App grant. */
   async function call(input: Call): Promise<ActionResult> {
-    const connected = connections
-      .find("github_app")
-      .some((connection) => connection.state() === "working");
-    if (!connected) return NOT_CONNECTED;
+    const github = connections.find("github_app").filter((c) => c.state() !== null);
+    if (github.length === 0) return NOT_CONNECTED;
+    // A broken grant is still the GitHub connection in use: it needs a reconnect,
+    // not a switch to repository webhooks and the whole-account connection.
+    if (!github.some((connection) => connection.state() === "working")) return BROKEN;
     const userToken = await readToken();
     if (!userToken) return NOT_CONNECTED;
     const instanceToken = await bearer();
@@ -162,24 +169,19 @@ export function registerGithubAppActions(
     return { status: "ok", data: body ?? {} };
   }
 
-  // Every change reads the whole list and writes it back, so two at once would
-  // lose one. They take turns; core runs in one process.
-  let changes: Promise<unknown> = Promise.resolve();
-  const change = (edit: (watches: GithubAppWatch[]) => GithubAppWatch[] | null) => {
-    const next = changes.then(async () => {
-      const edited = edit(await options.watches.get());
-      if (edited) await options.watches.set(edited);
-    });
-    changes = next.catch(() => undefined);
+  // Starts, stops and renewals take turns: each reads the whole list and
+  // writes it back, so two at once would lose one, and a renewal must never
+  // send a watch a stop has just ended. Core runs in one process.
+  let queue: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = queue.then(task);
+    queue = next.catch(() => undefined);
     return next;
   };
-  const keep = (watch: GithubAppWatch) =>
-    change((watches) => [...watches.filter((w) => !sameRepo(w.repo, watch.repo)), watch]);
-  const forget = (repo: string) =>
-    change((watches) => {
-      const left = watches.filter((w) => !sameRepo(w.repo, repo));
-      return left.length === watches.length ? null : left;
-    });
+  const edit = async (fn: (watches: GithubAppWatch[]) => GithubAppWatch[]) =>
+    options.watches.set(fn(await options.watches.get()));
+  const without = (repo: string) => (watches: GithubAppWatch[]) =>
+    watches.filter((w) => !sameRepo(w.repo, repo));
 
   actions.register({
     config: {
@@ -198,30 +200,45 @@ export function registerGithubAppActions(
       if (!parsed.success) return { status: "error", error: parsed.error.issues[0].message };
       const { repo, depositUrl, depositSecret, dryRun, stop } = parsed.data;
       if (stop) {
-        const result = await call({ kind: "stop", repo });
-        if (result.status === "ok") await forget(repo);
-        return result;
-      }
-      if (dryRun || !depositUrl || !depositSecret) return call({ kind: "check", repo });
-      const result = await call({ kind: "watch", repo, depositUrl, depositSecret });
-      if (result.status === "ok") {
-        const canonical = (result.data as { repo?: unknown } | undefined)?.repo;
-        await keep({
-          repo: typeof canonical === "string" ? canonical : repo,
-          depositUrl,
-          depositSecret,
+        return inTurn(async () => {
+          const result = await call({ kind: "stop", repo });
+          // Not connected by repository, nothing at the gateway is left to stop,
+          // and a later reconnect must not bring the repository back.
+          const gone =
+            result.status === "ok" ||
+            (result.status === "error" && result.error.startsWith("github_app_not_connected:"));
+          if (gone) await edit(without(repo));
+          return result;
         });
       }
-      return result;
+      if (dryRun || !depositUrl || !depositSecret) return call({ kind: "check", repo });
+      return inTurn(async () => {
+        const result = await call({ kind: "watch", repo, depositUrl, depositSecret });
+        if (result.status === "ok") {
+          const canonical = (result.data as { repo?: unknown } | undefined)?.repo;
+          const watch = {
+            repo: typeof canonical === "string" ? canonical : repo,
+            depositUrl,
+            depositSecret,
+          };
+          await edit((watches) => [...without(watch.repo)(watches), watch]);
+        }
+        return result;
+      });
     },
   });
 
   return {
     async renew() {
-      for (const watch of await options.watches.get()) {
-        const result = await call({ kind: "watch", ...watch });
-        if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
-          log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });
+      for (const listed of await options.watches.get()) {
+        await inTurn(async () => {
+          // Only while still kept: a stop may have ended it since the list was read.
+          const watch = (await options.watches.get()).find((w) => sameRepo(w.repo, listed.repo));
+          if (!watch) return;
+          const result = await call({ kind: "watch", ...watch });
+          if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
+            log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });
+        });
       }
     },
   };

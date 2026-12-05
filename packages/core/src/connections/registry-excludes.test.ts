@@ -12,9 +12,29 @@ import type { ConnectionDescriptor, Credential } from "./types.js";
 const A = "fake-github";
 const B = "fake-github-app";
 
+const order: string[] = [];
+let releaseClear: () => void = () => {};
+
 function excluding(kind: string, other: string): ConnectionDescriptor {
   const { descriptor } = makePasteTalk();
-  return { ...descriptor, connectionKind: kind, label: kind, excludes: [other] };
+  return {
+    ...descriptor,
+    connectionKind: kind,
+    label: kind,
+    excludes: [other],
+    // What the two share: written on a grant, cleared on a disconnect.
+    custody: {
+      async sync() {
+        order.push(`sync ${kind}`);
+      },
+      async clear() {
+        await new Promise<void>((resolve) => {
+          releaseClear = resolve;
+        });
+        order.push(`clear ${kind}`);
+      },
+    },
+  };
 }
 
 const credential: Credential = { material: { token: "t" }, expiresAt: "never" };
@@ -48,6 +68,27 @@ describe("ConnectionRegistry.giveGrant excludes", () => {
       await grantOf(A);
       await registry.giveGrant(B, undefined, "bot", credential, undefined, { signIn: true });
       expect(granted(B)).toBe(false);
+    } finally {
+      close();
+    }
+  });
+
+  it("lands a grant only after the other kind's disconnect has cleared what they share", async () => {
+    const { registry, grantOf, granted, close } = setupRegistry();
+    try {
+      await grantOf(A);
+      order.length = 0;
+      const disconnecting = registry.disconnect(registry.find(A)[0].id);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const granting = grantOf(B);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(granted(B)).toBe(false);
+      releaseClear();
+      await disconnecting;
+      await granting;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(order).toEqual([`clear ${A}`, `sync ${B}`]);
+      expect(granted(B)).toBe(true);
     } finally {
       close();
     }
