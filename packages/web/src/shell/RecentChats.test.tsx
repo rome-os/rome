@@ -1489,6 +1489,8 @@ describe("RecentChats", () => {
       activityAt: "2026-07-09T10:00:00.000Z",
       lastSeenActivityAt: "2026-07-09T10:00:00.000Z",
       unread: false,
+      lastTurnFailed: false,
+      awaitingGuardian: false,
       projectName: "alpha",
       projectPath: "alpha",
     };
@@ -1512,7 +1514,7 @@ describe("RecentChats", () => {
       sources.length = 0;
     });
 
-    it("spins on start and refetches on stop", async () => {
+    it("spins on start and reads the chat's row alone on stop", async () => {
       const fetchSpy = mockSessions([live]);
       renderRecentChats();
       await screen.findByText("Live chat");
@@ -1523,6 +1525,7 @@ describe("RecentChats", () => {
       const before = listCalls(fetchSpy);
       send(false);
       await waitFor(() => expect(listCalls(fetchSpy)).toBe(before + 1));
+      expect(String(fetchSpy.mock.calls.at(-1)?.[0])).toBe("/api/chat/sessions/live-chat");
       await waitFor(() => expect(screen.queryByRole("img", { name: "Replying now" })).toBeNull());
     });
 
@@ -1584,6 +1587,8 @@ describe("RecentChats", () => {
       activityAt: "2026-07-09T10:00:00.000Z",
       lastSeenActivityAt: "2026-07-09T10:00:00.000Z",
       unread: false,
+      lastTurnFailed: false,
+      awaitingGuardian: false,
       projectName: "alpha",
       projectPath: "alpha",
     };
@@ -1643,6 +1648,8 @@ describe("RecentChats", () => {
       activityAt: "2026-07-09T10:00:00.000Z",
       lastSeenActivityAt: "2026-07-09T10:00:00.000Z",
       unread: false,
+      lastTurnFailed: false,
+      awaitingGuardian: false,
       projectName: "alpha",
       projectPath: "alpha",
     };
@@ -2238,6 +2245,82 @@ describe("RecentChats", () => {
     );
     expect(await screen.findByRole("link", { name: "Topic 1, 2 unread messages" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Older/ })).toBeNull();
+  });
+
+  it("reads the Concierge's list again only when a topic chat's turn ends", async () => {
+    concierge.chatId = "concierge";
+    concierge.fromServer = true;
+    const chat = (id: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      name: id,
+      createdAt: "2026-07-01T00:00:00.000Z",
+      activityAt: "2026-07-02T00:00:00.000Z",
+      lastSeenActivityAt: null,
+      unread: false,
+      lastTurnFailed: false,
+      awaitingGuardian: false,
+      projectName: "default",
+      projectPath: "default",
+      ...extra,
+    });
+    const chats = [
+      chat("concierge", { agentName: "core:concierge" }),
+      chat("topic-1", { agentName: "core:concierge" }),
+      chat("task-1", { agentName: "core:concierge", triggerKind: "concierge" }),
+      chat("chat-1"),
+    ];
+    const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+      input: RequestInfo | URL,
+    ) => {
+      const url = String(input);
+      const one = url.match(/^\/api\/chat\/sessions\/([^/?]+)$/)?.[1];
+      if (one) return Response.json(chats.find((each) => each.id === one));
+      if (url.startsWith("/api/chat/sessions")) return Response.json(chats);
+      if (url === "/api/concierge/chats") {
+        return Response.json({
+          chats: [
+            { id: "concierge", name: "Concierge", main: true, unread: 0 },
+            { id: "topic-1", name: "Topic 1", main: false, unread: 0 },
+          ],
+        });
+      }
+      if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch);
+    const calls = (path: string) =>
+      fetchSpy.mock.calls.filter(([input]) => String(input) === path).length;
+    const listCalls = () =>
+      fetchSpy.mock.calls.filter(([input]) => /^\/api\/chat\/sessions(\?|$)/.test(String(input)))
+        .length;
+    FakeWebSocket.instances = [];
+    renderRecentChats("/chat/open-chat", fakeSocketLiveEventsClient());
+    await screen.findByRole("link", { name: "Topic 1" });
+    let socket!: FakeWebSocket;
+    act(() => {
+      socket = acceptLatestSocket();
+    });
+    const stop = (sessionId: string) =>
+      act(() =>
+        socket.receive({
+          type: "event",
+          topic: "chat.status",
+          event: "session_running",
+          data: { sessionId, running: false },
+        }),
+      );
+    const before = calls("/api/concierge/chats");
+    const lists = listCalls();
+
+    for (const id of ["concierge", "task-1", "chat-1"]) stop(id);
+    await waitFor(() => expect(calls("/api/chat/sessions/chat-1")).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls("/api/concierge/chats")).toBe(before);
+
+    stop("topic-1");
+    await waitFor(() => expect(calls("/api/concierge/chats")).toBe(before + 1));
+    expect(calls("/api/chat/sessions/topic-1")).toBe(1);
+    // Each chat's row was read alone: no list again.
+    expect(listCalls()).toBe(lists);
   });
 
   it("keeps the open topic chat in view when it is past the first page", async () => {

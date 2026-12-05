@@ -874,6 +874,12 @@ describe("ChatsWebChatRepository", () => {
 
     const [listed] = await repo.listSessions();
     expect(listed).toMatchObject({ id: "chat-1", messageCount: 3, awaitingGuardian: true });
+    // The chat's own read says the same as its row.
+    expect(await repo.listedStateOf("chat-1")).toEqual({
+      lastTurnFailed: false,
+      awaitingGuardian: true,
+    });
+    expect(await repo.listedStateOf("gone")).toBeNull();
   });
 
   it("finds a chat by what was said in it", async () => {

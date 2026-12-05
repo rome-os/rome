@@ -10,6 +10,7 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { enteredOwnerKey } from "../../access/require-entry.js";
+import { timestampToIso } from "../helpers.js";
 import type { ApiDeps } from "../deps.js";
 
 /** The most unread messages the Concierge entry counts; the badge reads 99+ at this. */
@@ -70,12 +71,16 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
       return c.json({ error: "Concierge is not available" }, 404);
     }
     const chats = await Promise.all(
-      (await concierge.listChats(owner)).map(async (chat) => {
+      (await concierge.listChatRows(owner)).map(async (chat) => {
         const activity = await concierge.activity?.current(chat.id);
         return {
-          ...chat,
+          id: chat.id,
+          name: chat.name,
+          main: chat.main,
           unread: await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP),
           ...(activity ? { activity } : {}),
+          activityAt: timestampToIso(chat.activityAt),
+          pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
         };
       }),
     );

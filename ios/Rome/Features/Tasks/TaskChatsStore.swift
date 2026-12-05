@@ -1,85 +1,36 @@
 import Foundation
 import Observation
 
-/// The task chats' statuses, from the chat list (`GET /chat/sessions`) and
-/// `session_running` on the status stream. It feeds the task cards in a
-/// Concierge chat and a task chat's title. The Concierge's task list is never
-/// read here: a card's question or approval says itself whether it waits, and
-/// every other task state is the Tasks tab's (`TaskListStore`).
+/// The task chats' statuses, from the chat list (`ChatListStore`), which the
+/// drawer shares. It feeds the task cards in a Concierge chat and a task
+/// chat's title. The Concierge's task list is never read here: a card's
+/// question or approval says itself whether it waits, and every other task
+/// state is the Tasks tab's (`TaskListStore`).
 @MainActor
 @Observable
 final class TaskChatsStore {
-    private let backend: RomeBackend
-    private(set) var chats: [String: ChatSession] = [:]
-    private var tokens: [UUID] = []
-    private var resyncWork: Task<Void, Never>?
-    private var resyncAgain = false
+    let list: ChatListStore
+    /// Every listed chat by id, task chats among them.
+    var chats: [String: ChatSession] { list.chats }
     /// Task chats archived or deleted from this app. A refetch of a list that
     /// still holds them must not bring their cards back.
     private var goneChats: Set<String> = []
 
-    init(backend: RomeBackend) {
-        self.backend = backend
+    /// Without a `list`, the store reads one of its own.
+    init(backend: RomeBackend, list: ChatListStore? = nil) {
+        self.list = list ?? ChatListStore(backend: backend)
     }
 
-    func start() {
-        guard tokens.isEmpty else { return }
-        tokens.append(backend.events.subscribe(LiveTopic.chatStatus) { [weak self] event in
-            self?.handle(event)
-        })
-        Task { await refresh() }
-    }
+    func start() { list.start() }
 
-    func stop() {
-        for token in tokens { backend.events.unsubscribe(token) }
-        tokens = []
-    }
+    func stop() { list.stop() }
 
-    func refresh() async {
-        if let list = try? await backend.sessions() { setChats(list) }
-    }
+    func refresh() async { await list.reload() }
 
     /// Refreshes after events may have been missed. A burst of requests (one
     /// per topic and a resume) shares one refresh, plus one more for requests
     /// that came while it ran.
-    func resync() {
-        guard resyncWork == nil else {
-            resyncAgain = true
-            return
-        }
-        resyncWork = Task {
-            await Task.yield()
-            repeat {
-                resyncAgain = false
-                await refresh()
-            } while resyncAgain
-            resyncWork = nil
-        }
-    }
-
-    /// Written only when it changes: every task card in a chat reads the
-    /// store, and a write that changes nothing would still draw them all.
-    private func setChats(_ list: [ChatSession]) {
-        let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        if byID != chats { chats = byID }
-    }
-
-    private func handle(_ event: LiveEvent) {
-        switch event {
-        case .sessionRunning(let id, let running):
-            if var chat = chats[id], chat.running != running {
-                chat.running = running
-                chats[id] = chat
-            }
-            // A turn that ends, or a task that ends with no turn, changes
-            // whether the chat waits on the guardian: the list says it.
-            if !running || chats[id] == nil { resync() }
-        case .reconnected:
-            resync()
-        default:
-            break
-        }
-    }
+    func resync() { list.reloadSoon() }
 
     /// A task chat archived or deleted here: its cards leave.
     func forget(chat chatId: String) {

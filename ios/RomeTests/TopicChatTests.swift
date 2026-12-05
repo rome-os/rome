@@ -285,7 +285,9 @@ import Testing
         #expect(store.chats.map(\.id) == ["d", "a", "c", "b"])
     }
 
-    @Test func aTurnStartingInAChatMovesItUp() async {
+    /// As on the web: a turn's start moves nothing; its end brings the
+    /// server's time.
+    @Test func aTurnEndingInAChatMovesItUp() async {
         let backend = FakeBackend()
         backend.topicChats = ["a", "b"].map { ConciergeChat(id: $0, name: $0, main: false, unread: 0) }
         backend.sessionRows = [
@@ -299,6 +301,9 @@ import Testing
         // The guardian's message moved the chat's time on the server.
         backend.sessionRows[1].activityAt = "2026-11-15T11:00:00.000Z"
         backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "b", running: true))
+        await settle()
+        #expect(store.chats.map(\.id) == ["a", "b"])
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "b", running: false))
         await settle()
         #expect(store.chats.map(\.id) == ["b", "a"])
     }

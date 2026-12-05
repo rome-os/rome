@@ -162,7 +162,7 @@ function timestampToMillis(value: Date | number): number {
   return value > 1_000_000_000_000 ? value : value * 1000;
 }
 
-function timestampToIso(value: Date | number): string {
+export function timestampToIso(value: Date | number): string {
   return new Date(timestampToMillis(value)).toISOString();
 }
 

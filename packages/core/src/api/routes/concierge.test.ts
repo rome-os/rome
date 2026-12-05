@@ -182,9 +182,22 @@ describe("/concierge/chats", () => {
 
   const app = () => {
     const concierge = {
-      listChats: async () => [
-        { id: "concierge", name: "Concierge", main: true },
-        { id: "topic-1", name: "Calendar", main: false },
+      listChatRows: async () => [
+        {
+          id: "concierge",
+          name: "Concierge",
+          main: true,
+          activityAt: new Date("2029-01-01T00:00:00.000Z"),
+          pinnedAt: null,
+        },
+        // A listed row's activity time is unix seconds.
+        {
+          id: "topic-1",
+          name: "Calendar",
+          main: false,
+          activityAt: 1861920001,
+          pinnedAt: new Date("2029-01-02T00:00:00.000Z"),
+        },
       ],
       startTopicChat: async (_owner: string, name?: string, workingFolders?: unknown) => {
         if (Array.isArray(workingFolders) && workingFolders.length > 1) {
@@ -206,7 +219,7 @@ describe("/concierge/chats", () => {
   });
   afterEach(() => testDb.close());
 
-  it("lists the Concierge chats, each with its unread count", async () => {
+  it("lists the Concierge chats, each with its unread count, last activity and pin", async () => {
     await webchatRepo.createSession("concierge", "Concierge");
     rs.useFakeTimers();
     rs.setSystemTime(new Date("2029-01-01T00:00:00.000Z"));
@@ -216,8 +229,22 @@ describe("/concierge/chats", () => {
     rs.useRealTimers();
     await expect((await app().request("/concierge/chats", guardian)).json()).resolves.toEqual({
       chats: [
-        { id: "concierge", name: "Concierge", main: true, unread: 0 },
-        { id: "topic-1", name: "Calendar", main: false, unread: 1 },
+        {
+          id: "concierge",
+          name: "Concierge",
+          main: true,
+          unread: 0,
+          activityAt: "2029-01-01T00:00:00.000Z",
+          pinnedAt: null,
+        },
+        {
+          id: "topic-1",
+          name: "Calendar",
+          main: false,
+          unread: 1,
+          activityAt: "2029-01-01T00:00:01.000Z",
+          pinnedAt: "2029-01-02T00:00:00.000Z",
+        },
       ],
     });
   });

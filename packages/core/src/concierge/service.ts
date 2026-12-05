@@ -164,6 +164,25 @@ const NOTES_CHANGED = "The instructions changed since they were read. Read them 
 /** How a Concierge chat was retired. */
 export type RetiredHow = "archived" | "deleted";
 
+/** A Concierge chat as a list shows it, with when it last moved and when it was pinned. */
+export interface ConciergeChatRow extends ConciergeChatRef {
+  activityAt: Date | number;
+  pinnedAt: Date | null;
+}
+
+function chatRow(
+  chat: { id: string; name: string; activityAt: Date | number; pinnedAt?: Date | null },
+  main: boolean,
+): ConciergeChatRow {
+  return {
+    id: chat.id,
+    name: chat.name,
+    main,
+    activityAt: chat.activityAt,
+    pinnedAt: chat.pinnedAt ?? null,
+  };
+}
+
 function attr(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -1060,12 +1079,21 @@ export class ConciergeService {
 
   /** An owner's Concierge chats: the main chat first, then the topic chats, oldest first. */
   async listChats(owner: ConciergeOwner = GUARDIAN_OWNER): Promise<ConciergeChatRef[]> {
-    const main = await this.conciergeChat(await this.ensureChatId(owner));
+    return (await this.listChatRows(owner)).map(({ id, name, main }) => ({ id, name, main }));
+  }
+
+  /** {@link listChats}, each chat with when it last moved and when it was pinned. */
+  async listChatRows(owner: ConciergeOwner = GUARDIAN_OWNER): Promise<ConciergeChatRow[]> {
+    const mainChat = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
+    const main =
+      mainChat && isConciergeChat(mainChat) && !mainChat.archivedAt
+        ? [chatRow(mainChat, this.isMainChat(mainChat))]
+        : [];
     const topics = (await this.deps.webchatRepo.listSessions("active", owner))
       .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat))
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((chat) => ({ id: chat.id, name: chat.name, main: false }));
-    return [...(main ? [main] : []), ...topics];
+      .map((chat) => chatRow(chat, false));
+    return [...main, ...topics];
   }
 
   /**

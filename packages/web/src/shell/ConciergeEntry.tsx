@@ -55,8 +55,8 @@ export const TOPIC_CHATS_PAGE = 30;
 const OLDER_TOPICS_OPEN_KEY = "rome-older-topic-chats-open";
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** A topic chat as the sidebar lists it. */
-export interface TopicChatRow extends ConciergeChatDto {
+/** A topic chat as the sidebar lists it, its times from the chat list. */
+export interface TopicChatRow extends Omit<ConciergeChatDto, "activityAt" | "pinnedAt"> {
   archived: boolean;
   /** Milliseconds since epoch, or infinity while the chat list has not caught up. */
   activityAt: number;

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
   CHAT_SESSION_DELETED_EVENT,
   listSessions,
+  readSession,
   type SessionScope,
   type SessionStatusFilter,
 } from "@/lib/chat-api";
@@ -99,6 +100,82 @@ export function invalidateChatSessions(queryClient: QueryClient): Promise<void> 
   });
   pendingInvalidations.set(queryClient, run);
   return run;
+}
+
+/** What a turn can change in a chat's row, read back from the chat's own row. */
+const ROW_STATE_FIELDS = [
+  "name",
+  "pinnedAt",
+  "activityAt",
+  "lastSeenActivityAt",
+  "unread",
+  "running",
+  "lastTurnFailed",
+  "awaitingGuardian",
+  "messageCount",
+] as const satisfies readonly (keyof ChatSession)[];
+
+const pendingRowReads = new WeakMap<QueryClient, Map<string, Promise<boolean>>>();
+/** The newest read asked for each chat, so an older one that lands later is dropped. */
+const newestRowReads = new WeakMap<QueryClient, Map<string, number>>();
+let rowReadCount = 0;
+
+/**
+ * Reads chat `id` alone (`GET /chat/sessions/:id`) into every cached chat
+ * list that holds it, rather than refetching the lists: a turn that ends
+ * changes that chat's row only. When no list holds the chat, it is gone, its
+ * archive state changed, or the server is older than the row's list state,
+ * it refetches the lists instead and answers false. Calls for the same chat
+ * in the same tick share one read: a stop reaches the sidebar and a task card
+ * together.
+ */
+export function refreshChatSessionRow(queryClient: QueryClient, id: string): Promise<boolean> {
+  let pending = pendingRowReads.get(queryClient);
+  if (!pending) {
+    pending = new Map();
+    pendingRowReads.set(queryClient, pending);
+  }
+  const shared = pending.get(id);
+  if (shared) return shared;
+  const reads = pending;
+  const run = Promise.resolve().then(() => {
+    reads.delete(id);
+    return readRowIntoLists(queryClient, id);
+  });
+  reads.set(id, run);
+  return run;
+}
+
+async function readRowIntoLists(queryClient: QueryClient, id: string): Promise<boolean> {
+  const held = findCachedChatSession(queryClient, id);
+  let newest = newestRowReads.get(queryClient);
+  if (!newest) {
+    newest = new Map();
+    newestRowReads.set(queryClient, newest);
+  }
+  const read = ++rowReadCount;
+  newest.set(id, read);
+  const row = held ? await readSession(id).catch(() => null) : null;
+  // A read asked later says more: it writes the row.
+  if (newest.get(id) !== read) return true;
+  newest.delete(id);
+  if (
+    !held ||
+    !row ||
+    row.awaitingGuardian === undefined ||
+    (row.archivedAt ?? null) !== (held.archivedAt ?? null)
+  ) {
+    await invalidateChatSessions(queryClient);
+    return false;
+  }
+  const state: Partial<ChatSession> = {};
+  for (const field of ROW_STATE_FIELDS) Object.assign(state, { [field]: row[field] });
+  await patchQueries<ChatSession[]>(queryClient, CHAT_SESSIONS_QUERY_KEY, (list) =>
+    list?.some((session) => session.id === id)
+      ? list.map((session) => (session.id === id ? { ...session, ...state } : session))
+      : list,
+  );
+  return true;
 }
 
 /**
@@ -256,11 +333,14 @@ export function useChatSession(id: string) {
     () => "loading" as const,
   );
   const { sessions, invalidate } = useChatSessions("all", "all", { enabled: elsewhere === null });
+  const refreshRow = useCallback(() => refreshChatSessionRow(queryClient, id), [queryClient, id]);
   return {
     session:
       elsewhere && elsewhere !== "loading"
         ? elsewhere
         : sessions?.find((session) => session.id === id),
     invalidate,
+    /** Reads this chat's row again, alone: {@link refreshChatSessionRow}. */
+    refreshRow,
   };
 }

@@ -239,10 +239,12 @@ final class Workspace {
         main.showCached()
         if main.loaded { conciergeState = .ready }
         concierge = main
-        topics = TopicChatsStore(backend: backend, fold: TopicChatsFold(host: host))
+        // One chat list for the task cards and the drawer.
+        topics = TopicChatsStore(backend: backend, fold: TopicChatsFold(host: host), list: taskChats.list)
         archivedTopics = ArchivedTopicsStore(backend: backend)
         sharedLinks = SharedLinksStore(backend: backend)
         services = ServiceConnectionsStore(backend: backend)
+        taskChats.list.isMain = { [weak self] id in self?.isMainChat(id) ?? (id == conciergeChatID) }
     }
 
     /// A chat's share sheet is up: it covers the chat.
@@ -500,8 +502,8 @@ final class Workspace {
         if isMainChat(id) { return .main }
         if topics.chat(id) != nil || archivedTopics.contains(id) { return .topic(id) }
         if let known = taskChats.chats[id], let target = Self.chatLinkTarget(known) { return target }
-        guard let session = try? await backend.sessions().first(where: { $0.id == id }),
-              let target = Self.chatLinkTarget(session) else { return nil }
+        await taskChats.refresh()
+        guard let session = taskChats.chats[id], let target = Self.chatLinkTarget(session) else { return nil }
         if case .topic = target {
             if archivedTopics.note(session) { topics.remove(id) } else { topics.refresh() }
         }
