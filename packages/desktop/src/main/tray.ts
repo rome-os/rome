@@ -169,7 +169,10 @@ export interface SetupTrayOptions {
   /** This computer as a device. Without it the menu has no line for it. */
   device?: { status(): DeviceStatus; onChange(listener: () => void): void };
   locale?: DesktopLocaleSource;
-  computerUseSettings?: ReturnType<typeof createComputerUseSettings>;
+  computerUseSettings?: Omit<
+    ReturnType<typeof createComputerUseSettings>,
+    "cachedPermissions" | "forceRefreshDelay"
+  >;
 }
 
 export function setupTray(options: SetupTrayOptions): Tray {

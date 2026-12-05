@@ -9,6 +9,7 @@ const SCHEME = "rome";
 export interface ProtocolHandlerDeps {
   ensureMainWindow: () => Promise<BrowserWindow>;
   getDashboardUrl: () => string;
+  deferNavigation?: (url: string) => boolean;
   // Resolves once the Rome the app opens is reachable. handleRomeUrl awaits this
   // before navigating so cold-start deep links don't race the dashboard
   // startup (loadURL would otherwise fail and the retry path falls back to
@@ -139,7 +140,7 @@ async function handleRomeUrl(rawUrl: string): Promise<void> {
   win.focus();
 
   try {
-    await win.loadURL(target.toString());
+    if (!deps.deferNavigation?.(target.toString())) await win.loadURL(target.toString());
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log.warn(`failed to navigate to install confirmation: ${target.toString()} (${message})`);

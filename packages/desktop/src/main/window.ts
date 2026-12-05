@@ -1,10 +1,14 @@
 import { BrowserWindow, session, shell } from "electron";
 import path from "path";
-import { pathToFileURL } from "url";
 import type { DesktopLocaleSource } from "./locale";
 import { trayMessages } from "./tray-i18n";
 import { isQuitting } from "./lifecycle";
-import { isInstanceSender } from "./ipc-trust";
+import {
+  isInstanceSender,
+  macPermissionPreloadArguments,
+  ONBOARDING_HTML,
+  ONBOARDING_URL,
+} from "./ipc-trust";
 import type { Runtime } from "./runtime/runtime";
 import {
   chooseStartupSurface,
@@ -15,8 +19,6 @@ import {
 const PRELOAD_PATH = path.join(__dirname, "..", "preload", "index.js");
 const SETTINGS_HTML = path.join(__dirname, "..", "..", "src", "renderer", "settings.html");
 const AUDIT_HTML = path.join(__dirname, "..", "..", "src", "renderer", "audit.html");
-const ONBOARDING_HTML = path.join(__dirname, "..", "..", "src", "renderer", "onboarding.html");
-const ONBOARDING_URL = pathToFileURL(ONBOARDING_HTML).toString();
 
 /**
  * Whether a response carries a document this app serves, and so should be given
@@ -68,8 +70,15 @@ export function loadFailureAction(failure: {
     : "ignore";
 }
 
-async function loadStartupSurface(win: BrowserWindow, runtime: Runtime): Promise<void> {
-  const startupSurface = chooseStartupSurface(runtime.getDashboardUrl(), runtime.isReady());
+async function loadStartupSurface(
+  win: BrowserWindow,
+  runtime: Runtime,
+  macSetupDue: () => boolean,
+): Promise<void> {
+  const startupSurface = chooseStartupSurface(
+    runtime.getDashboardUrl(),
+    runtime.isReady() && !macSetupDue(),
+  );
   if (startupSurface.kind === "onboarding") {
     await win.loadFile(ONBOARDING_HTML);
     return;
@@ -101,13 +110,17 @@ export async function clearDashboardLanguagePreference(
   webContents.session.flushStorageData();
 }
 
+export function isOnboardingPage(url: string): boolean {
+  return url === ONBOARDING_URL;
+}
+
 export function shouldNavigateToDashboard(currentUrl: string, dashboardUrl: string): boolean {
   return shouldAutoOpenDashboard(currentUrl, ONBOARDING_URL, dashboardUrl);
 }
 
 export async function createMainWindow(
   runtime: Runtime,
-  options: { show?: boolean } = {},
+  options: { show?: boolean; macSetupDue: () => boolean },
 ): Promise<BrowserWindow> {
   const win = new BrowserWindow({
     // Hidden when an app on the Desktop launched Rome to open its own window.
@@ -122,6 +135,7 @@ export async function createMainWindow(
     trafficLightPosition: { x: 16, y: 18 },
     webPreferences: {
       preload: PRELOAD_PATH,
+      additionalArguments: macPermissionPreloadArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -161,7 +175,7 @@ export async function createMainWindow(
     win.hide();
   });
 
-  await loadStartupSurface(win, runtime);
+  await loadStartupSurface(win, runtime, options.macSetupDue);
 
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, url, isMainFrame) => {
     const action = loadFailureAction({
@@ -171,7 +185,7 @@ export async function createMainWindow(
     });
     if (action === "report") {
       runtime.reportLoadFailure(`${errorDescription} (${errorCode})`);
-      void loadStartupSurface(win, runtime);
+      void loadStartupSurface(win, runtime, options.macSetupDue);
     }
   });
 
@@ -198,6 +212,7 @@ export function createSettingsWindow(): BrowserWindow {
     title: "Rome Settings",
     webPreferences: {
       preload: PRELOAD_PATH,
+      additionalArguments: macPermissionPreloadArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { BrowserWindow } from "electron";
 import { z } from "zod";
-import { handleFromInstance } from "./ipc-trust";
+import { handleFromInstance, handleTrusted, isTrustedSender } from "./ipc-trust";
 
 export type DesktopLocale = "en" | "zh-Hans" | "zh-Hant" | "ja";
 
@@ -76,5 +77,16 @@ export function registerLocaleHandler(
 ): void {
   handleFromInstance("locale:setAppPreference", instanceOrigin, (_event, value) => {
     setAppPreference(appLanguage.parse(value));
+  });
+}
+
+export function registerDesktopLocaleHandlers(locale: DesktopLocaleSource): void {
+  handleTrusted("locale:get", locale.resolve);
+  locale.onChange((value) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && isTrustedSender({ senderFrame: win.webContents.mainFrame })) {
+        win.webContents.send("locale:changed", value);
+      }
+    }
   });
 }

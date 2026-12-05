@@ -1,5 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopLocale } from "../main/locale";
+import type { MacSetupAction } from "../main/mac-onboarding";
+import type { MacPermissionId, MacPermissions } from "../main/mac-permissions";
+import { MAC_PERMISSION_PAGE_ARGUMENT } from "../mac-permissions-bridge";
+
+const macPermissionPage =
+  process.platform === "darwin" &&
+  process.isMainFrame &&
+  location.protocol === "file:" &&
+  process.argv.includes(MAC_PERMISSION_PAGE_ARGUMENT + location.href);
 
 /**
  * This computer as a device of the signed-in account. The open Rome's
@@ -84,6 +93,25 @@ const api = {
   device,
   audit,
 
+  locale: {
+    get: (): Promise<DesktopLocale> => ipcRenderer.invoke("locale:get"),
+  },
+  ...(macPermissionPage
+    ? {
+        onboarding: {
+          completeMacSetup: (action: MacSetupAction): Promise<void> =>
+            ipcRenderer.invoke("onboarding:completeMacSetup", action),
+        },
+        macPermissions: {
+          getAll: (): Promise<MacPermissions> => ipcRenderer.invoke("macPermissions:getAll"),
+          request: (id: MacPermissionId): Promise<void> =>
+            ipcRenderer.invoke("macPermissions:request", id),
+          openSystemSettings: (id: MacPermissionId): Promise<void> =>
+            ipcRenderer.invoke("macPermissions:openSystemSettings", id),
+        },
+      }
+    : {}),
+
   settings: {
     get: (key: string): Promise<string | null> => ipcRenderer.invoke("settings:get", key),
     set: (key: string, value: string): Promise<void> =>
@@ -133,7 +161,13 @@ const api = {
   },
 
   on: (channel: string, callback: (...args: unknown[]) => void) => {
-    const validChannels = ["updater:status", "runtime:status", "device:status"];
+    const validChannels = [
+      "updater:status",
+      "runtime:status",
+      "device:status",
+      "locale:changed",
+      ...(macPermissionPage ? ["macPermissions:changed"] : []),
+    ];
     if (validChannels.includes(channel)) {
       const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args);
       ipcRenderer.on(channel, listener);
@@ -200,6 +234,7 @@ interface RuntimeStatus {
   primaryAction: string;
   dashboardUrl: string;
   lastError: string | null;
+  macSetup?: true;
 }
 
 interface UpdateStatus {
