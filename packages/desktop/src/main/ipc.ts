@@ -89,8 +89,7 @@ function writeSetting(key: string, value: string): void {
 export const desktopSettings = {
   read: readSetting,
   write: writeSetting,
-  transaction: (write: () => void) => getDb().transaction(write),
-} satisfies SettingsAccess & { transaction(write: () => void): void };
+} satisfies SettingsAccess;
 
 export function readRuntimeTarget(): RuntimeTarget {
   return parseRuntimeTarget(readSetting(RUNTIME_TARGET_KEY));

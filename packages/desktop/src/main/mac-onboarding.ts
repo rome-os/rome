@@ -3,28 +3,21 @@ import { handleFromMacPermissionPage } from "./ipc-trust";
 import type { SettingsAccess } from "./app-shims/store";
 import type { RuntimeStatus } from "./runtime/provider";
 
-const COMPLETED = "onboarding.macSetupCompleted";
-const PENDING = "onboarding.macSetupPending";
+const MAC_SETUP_KEY = "onboarding.macSetup";
 
 export function onboardingStep(phase: RuntimeStatus["phase"], macSetupDue: boolean) {
   if (phase !== "ready") return "welcome";
   return macSetupDue ? "macSetup" : "dashboard";
 }
 
-export function createMacOnboarding(
-  platform: NodeJS.Platform,
-  settings: SettingsAccess & { transaction(write: () => void): void },
-) {
-  const isDue = () =>
-    platform === "darwin" &&
-    settings.read(PENDING) === "true" &&
-    settings.read(COMPLETED) !== "true";
+export function createMacOnboarding(platform: NodeJS.Platform, settings: SettingsAccess) {
+  const isDue = () => platform === "darwin" && settings.read(MAC_SETUP_KEY) === "pending";
   let pendingDestination: string | undefined;
 
   return {
     signedInFromWelcome() {
-      if (platform === "darwin" && settings.read(COMPLETED) !== "true") {
-        settings.write(PENDING, "true");
+      if (platform === "darwin" && settings.read(MAC_SETUP_KEY) !== "done") {
+        settings.write(MAC_SETUP_KEY, "pending");
       }
     },
     status(status: RuntimeStatus): RuntimeStatus {
@@ -43,10 +36,7 @@ export function createMacOnboarding(
     },
     complete(dashboardUrl: string): string {
       if (!isDue()) throw new Error("Mac setup is not open.");
-      settings.transaction(() => {
-        settings.write(COMPLETED, "true");
-        settings.write(PENDING, "false");
-      });
+      settings.write(MAC_SETUP_KEY, "done");
       const url = pendingDestination ?? dashboardUrl;
       pendingDestination = undefined;
       return url;

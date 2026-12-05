@@ -37,7 +37,6 @@ it("opens setup when a relaunched window already has a ready Rome and pending se
     write: (key: string, value: string) => {
       data.set(key, value);
     },
-    transaction: (write: () => void) => write(),
   };
   const dashboardUrl = "https://work.romeos.cc";
   const runtime = { getDashboardUrl: () => dashboardUrl, isReady: () => true } as Runtime;

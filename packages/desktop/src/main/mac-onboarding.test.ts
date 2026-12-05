@@ -7,6 +7,7 @@ import type { RuntimeStatus } from "./runtime/provider";
 rs.mock("electron", () => ({ ipcMain: { handle: rs.fn() } }));
 
 const url = "https://ray.romeos.cc";
+const macSetupKey = "onboarding.macSetup";
 const ready: RuntimeStatus = {
   phase: "ready",
   title: "",
@@ -16,15 +17,14 @@ const ready: RuntimeStatus = {
   lastError: null,
 };
 
-function setup(platform: NodeJS.Platform = "darwin", completed: string | null = null) {
+function setup(platform: NodeJS.Platform = "darwin", state?: "pending" | "done") {
   const stored = new Map<string, string>();
-  if (completed) stored.set("onboarding.macSetupCompleted", completed);
+  if (state) stored.set(macSetupKey, state);
   const settings = {
     read: rs.fn((key: string) => stored.get(key) ?? null),
     write: rs.fn((key: string, value: string) => {
       stored.set(key, value);
     }),
-    transaction: (write: () => void) => write(),
   };
   return { settings, onboarding: createMacOnboarding(platform, settings) };
 }
@@ -57,27 +57,28 @@ it("does not show setup on other platforms, after completion or on a signed-in u
     expect(onboarding.status(ready)).toBe(ready);
     expect(settings.read).not.toHaveBeenCalled();
   }
-  const completed = setup("darwin", "true").onboarding;
-  completed.signedInFromWelcome();
-  expect(completed.status(ready)).toBe(ready);
+  const { onboarding, settings } = setup("darwin", "done");
+  onboarding.signedInFromWelcome();
+  expect(settings.write).not.toHaveBeenCalled();
+  expect(onboarding.status(ready)).toBe(ready);
   expect(setup().onboarding.status(ready)).toBe(ready);
 });
 
 it("restores pending setup on relaunch with an existing credential and a different Rome", () => {
   const { onboarding, settings } = setup();
   onboarding.signedInFromWelcome();
-  expect(settings.read("onboarding.macSetupPending")).toBe("true");
+  expect(settings.read(macSetupKey)).toBe("pending");
   expect(createMacOnboarding("darwin", settings).status(ready)).toHaveProperty("macSetup", true);
 
   const otherRome = { ...ready, dashboardUrl: "https://work.romeos.cc" };
   const afterSwitch = createMacOnboarding("darwin", settings);
   expect(afterSwitch.status(otherRome)).toEqual({ ...otherRome, macSetup: true });
   expect(afterSwitch.complete(otherRome.dashboardUrl)).toBe(otherRome.dashboardUrl);
-  expect(settings.read("onboarding.macSetupPending")).toBe("false");
+  expect(settings.read(macSetupKey)).toBe("done");
   expect(createMacOnboarding("darwin", settings).status(otherRome)).toBe(otherRome);
 });
 
-it("only releases deferred navigation after the flag has been saved", () => {
+it("only releases deferred navigation after completion has been saved", () => {
   const { onboarding, settings } = setup();
   const destination = `${url}/install-app/listing?source=link`;
   expect(onboarding.deferNavigation(destination)).toBe(false);
@@ -91,8 +92,7 @@ it("only releases deferred navigation after the flag has been saved", () => {
   expect(onboarding.isDue()).toBe(true);
 
   expect(onboarding.complete(url)).toBe(destination);
-  expect(settings.write).toHaveBeenCalledWith("onboarding.macSetupCompleted", "true");
-  expect(settings.write).toHaveBeenLastCalledWith("onboarding.macSetupPending", "false");
+  expect(settings.write).toHaveBeenLastCalledWith(macSetupKey, "done");
   expect(onboarding.status(ready)).toBe(ready);
   expect(onboarding.deferNavigation(destination)).toBe(false);
 });

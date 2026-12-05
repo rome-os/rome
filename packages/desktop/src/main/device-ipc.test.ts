@@ -86,7 +86,7 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
 
 const from = (url: string, parent: unknown = null) => ({ senderFrame: { url, parent } });
 
-const setupPending = "onboarding.macSetupPending";
+const macSetupKey = "onboarding.macSetup";
 const signInFrame = (url: string) => {
   const senderFrame = { url };
   return { sender: { mainFrame: senderFrame }, senderFrame };
@@ -117,17 +117,17 @@ it("persists setup before starting the runtime after browser approval and a welc
   );
   const event = signInFrame(ONBOARDING_URL);
   const signingIn = handlers.get("cloud:signIn")!(event);
-  expect(store.has(setupPending)).toBe(false);
+  expect(store.has(macSetupKey)).toBe(false);
   expect(ensureReady).not.toHaveBeenCalled();
   event.sender.mainFrame = { ...event.senderFrame };
   let pendingAtStart: string | undefined;
   ensureReady.mockImplementationOnce(async () => {
-    pendingAtStart = store.get(setupPending);
+    pendingAtStart = store.get(macSetupKey);
   });
   approve();
   await signingIn;
   expect(ensureReady).toHaveBeenCalledTimes(1);
-  expect(pendingAtStart).toBe("true");
+  expect(pendingAtStart).toBe("pending");
   expect(createMacOnboarding("darwin", desktopSettings).isDue()).toBe(true);
   store.clear();
 });
@@ -152,7 +152,7 @@ it("does not schedule Mac setup when welcome sign-in is cancelled and Settings s
   await expect(signingIn).rejects.toThrow("Sign-in was cancelled");
   await expect(handlers.get("cloud:signIn")!(settings)).resolves.toMatchObject({ signedIn: true });
   expect(onboarding.isDue()).toBe(false);
-  expect(store.has(setupPending)).toBe(false);
+  expect(store.has(macSetupKey)).toBe(false);
   expect(ensureReady).not.toHaveBeenCalled();
 });
 
@@ -164,7 +164,7 @@ it("leaves setup clear when welcome sign-in fails", async () => {
     "Sign-in failed",
   );
   expect(onboarding.isDue()).toBe(false);
-  expect(store.has(setupPending)).toBe(false);
+  expect(store.has(macSetupKey)).toBe(false);
   expect(ensureReady).not.toHaveBeenCalled();
 });
 
@@ -184,7 +184,7 @@ it("ignores late welcome sign-in approval after Settings starts another sign-in"
   approve();
   await signingIn;
   expect(onboarding.isDue()).toBe(false);
-  expect(store.has(setupPending)).toBe(false);
+  expect(store.has(macSetupKey)).toBe(false);
   expect(ensureReady).not.toHaveBeenCalled();
   store.clear();
 });
