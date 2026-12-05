@@ -8,6 +8,7 @@ import {
   type DesktopLocale,
   type MacPermissionId,
   type MacPermissions,
+  NOTIFICATIONS_ENABLED_KEY,
   romeApi,
 } from "@/lib/rome-api";
 import { macSetupMessages } from "./mac-setup-messages";
@@ -84,6 +85,16 @@ export function MacSetup({ api }: { api: NonNullable<typeof romeApi.macPermissio
     const { title, description } = t.permissions[id];
     const openSettings = () => void run(id, () => api.openSystemSettings(id));
     const request = () => void run(id, () => api.request(id));
+    const changePermission = (checked: boolean) => {
+      if (id === "notifications" && !checked) {
+        void run(id, async () => {
+          await romeApi.settings.set(NOTIFICATIONS_ENABLED_KEY, "false");
+          setPermissions(await api.getAll());
+        });
+      } else {
+        request();
+      }
+    };
 
     return (
       <div className="flex min-h-16 items-center gap-3 border-b py-3 last:border-b-0">
@@ -132,7 +143,7 @@ export function MacSetup({ api }: { api: NonNullable<typeof romeApi.macPermissio
                     aria-describedby={`${id}-description`}
                     checked={id === "notifications" ? notificationsEnabled : state === "on"}
                     disabled={!!busy || state === "waiting"}
-                    onCheckedChange={request}
+                    onCheckedChange={changePermission}
                   />
                 ) : state === "on" ? (
                   <Badge variant="success" role="status">

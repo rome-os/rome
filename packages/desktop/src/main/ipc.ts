@@ -89,7 +89,10 @@ function writeSetting(key: string, value: string): void {
 export const desktopSettings = {
   read: readSetting,
   write: writeSetting,
-} satisfies SettingsAccess;
+  remove(key: string): void {
+    getDb().delete(settings).where(eq(settings.key, key)).run();
+  },
+} satisfies SettingsAccess & { remove(key: string): void };
 
 export function readRuntimeTarget(): RuntimeTarget {
   return parseRuntimeTarget(readSetting(RUNTIME_TARGET_KEY));

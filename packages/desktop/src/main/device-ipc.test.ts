@@ -29,6 +29,9 @@ rs.mock("./db/database", () => ({
         }),
       }),
     }),
+    delete: () => ({
+      where: (key: string) => ({ run: () => store.delete(key) }),
+    }),
   }),
 }));
 rs.mock("./pick-folder", () => ({ pickFolder: rs.fn() }));
@@ -103,7 +106,11 @@ function registerSignIn(signIn: () => Promise<void>, cancelSignIn = () => {}) {
   } as Parameters<typeof registerIpcHandlers>[1]["cloudAccount"];
   return {
     onboarding,
-    ...register({ cloudAccount, welcomeSignedIn: onboarding.signedInFromWelcome }),
+    ...register({
+      cloudAccount,
+      welcomeSignedIn: onboarding.signedInFromWelcome,
+      signOut: async () => onboarding.signedOut(),
+    }),
   };
 }
 
@@ -154,6 +161,18 @@ it("does not schedule Mac setup when welcome sign-in is cancelled and Settings s
   expect(onboarding.isDue()).toBe(false);
   expect(store.has(macSetupKey)).toBe(false);
   expect(ensureReady).not.toHaveBeenCalled();
+});
+
+it("clears pending Mac setup when the user signs out and signs in again from Settings", async () => {
+  const { handlers, onboarding } = registerSignIn(async () => {});
+  const settings = signInFrame("file:///Rome.app/settings.html");
+  await handlers.get("cloud:signIn")!(signInFrame(ONBOARDING_URL));
+  expect(onboarding.isDue()).toBe(true);
+
+  await handlers.get("cloud:signOut")!(settings);
+  await handlers.get("cloud:signIn")!(settings);
+  expect(onboarding.isDue()).toBe(false);
+  expect(store.has(macSetupKey)).toBe(false);
 });
 
 it("leaves setup clear when welcome sign-in fails", async () => {
@@ -211,9 +230,12 @@ describe("who can change the notifications setting", () => {
   const set = handlers.get("settings:set")!;
   const get = handlers.get("settings:get")!;
 
-  it("is the app's own pages, through settings:get and settings:set", async () => {
+  it.each([
+    "file:///Rome.app/settings.html",
+    ONBOARDING_URL,
+  ])("lets %s turn notifications off through settings:set", async (url) => {
     store.clear();
-    const own = from("file:///Rome.app/settings.html");
+    const own = from(url);
     await set(own, "notifications.enabled", "false");
     expect(store.get("notifications.enabled")).toBe("false");
     expect(readNotificationsEnabled()).toBe(false);

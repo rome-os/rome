@@ -1,16 +1,22 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import { handleFromMacPermissionPage } from "./ipc-trust";
 import type { SettingsAccess } from "./app-shims/store";
+import { createLogger } from "./logger";
+import { notificationsEnabled, requestNotificationAuthorization } from "./notifications";
 import type { RuntimeStatus } from "./runtime/provider";
 
 const MAC_SETUP_KEY = "onboarding.macSetup";
+const log = createLogger("mac-onboarding");
 
 export function onboardingStep(phase: RuntimeStatus["phase"], macSetupDue: boolean) {
   if (phase !== "ready") return "welcome";
   return macSetupDue ? "macSetup" : "dashboard";
 }
 
-export function createMacOnboarding(platform: NodeJS.Platform, settings: SettingsAccess) {
+export function createMacOnboarding(
+  platform: NodeJS.Platform,
+  settings: SettingsAccess & { remove(key: string): void },
+) {
   const isDue = () => platform === "darwin" && settings.read(MAC_SETUP_KEY) === "pending";
   let pendingDestination: string | undefined;
 
@@ -28,6 +34,7 @@ export function createMacOnboarding(platform: NodeJS.Platform, settings: Setting
     isDue,
     signedOut() {
       pendingDestination = undefined;
+      if (isDue()) settings.remove(MAC_SETUP_KEY);
     },
     deferNavigation(url: string): boolean {
       if (!isDue()) return false;
@@ -39,6 +46,11 @@ export function createMacOnboarding(platform: NodeJS.Platform, settings: Setting
       settings.write(MAC_SETUP_KEY, "done");
       const url = pendingDestination ?? dashboardUrl;
       pendingDestination = undefined;
+      try {
+        if (notificationsEnabled(settings)) requestNotificationAuthorization();
+      } catch (error) {
+        log.warn(`Could not request notification authorization (${String(error)})`);
+      }
       return url;
     },
   };

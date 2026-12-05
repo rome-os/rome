@@ -96,6 +96,8 @@ export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
 };
 
+export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
+
 export interface RomeApi {
   locale: {
     get(): Promise<DesktopLocale>;
@@ -238,10 +240,9 @@ function createMockRomeApi(): RomeApi {
       getAll: async () => permissions,
       request: async (id) => {
         if (id === "notifications") {
-          const enabled = !permissions.notificationsPreference;
           permissions = {
             ...permissions,
-            notificationsPreference: enabled,
+            notificationsPreference: true,
           };
         } else {
           permissions = { ...permissions, [id]: id === "microphone" ? "on" : "waiting" };
@@ -257,6 +258,9 @@ function createMockRomeApi(): RomeApi {
       },
       set: async (key, value) => {
         log("settings.set", key, value);
+        if (key === NOTIFICATIONS_ENABLED_KEY) {
+          permissions = { ...permissions, notificationsPreference: value !== "false" };
+        }
       },
       openWindow: async () => {
         log("settings.openWindow");

@@ -1,10 +1,18 @@
-import { expect, it, rs } from "@rstest/core";
-import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { beforeEach, expect, it, rs } from "@rstest/core";
+import { ipcMain, Notification, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { ONBOARDING_URL } from "./ipc-trust";
 import { createMacOnboarding, onboardingStep, registerMacSetupCompletion } from "./mac-onboarding";
 import type { RuntimeStatus } from "./runtime/provider";
 
-rs.mock("electron", () => ({ ipcMain: { handle: rs.fn() } }));
+rs.mock("electron", () => ({
+  ipcMain: { handle: rs.fn() },
+  Notification: { isSupported: rs.fn() },
+}));
+rs.mock("./logger", () => ({ createLogger: () => ({ warn: rs.fn() }) }));
+
+beforeEach(() => {
+  rs.mocked(Notification.isSupported).mockReset();
+});
 
 const url = "https://ray.romeos.cc";
 const macSetupKey = "onboarding.macSetup";
@@ -25,6 +33,9 @@ function setup(platform: NodeJS.Platform = "darwin", state?: "pending" | "done")
     write: rs.fn((key: string, value: string) => {
       stored.set(key, value);
     }),
+    remove: (key: string) => {
+      stored.delete(key);
+    },
   };
   return { settings, onboarding: createMacOnboarding(platform, settings) };
 }
@@ -58,6 +69,8 @@ it("does not show setup on other platforms, after completion or on a signed-in u
     expect(settings.read).not.toHaveBeenCalled();
   }
   const { onboarding, settings } = setup("darwin", "done");
+  onboarding.signedOut();
+  expect(settings.read(macSetupKey)).toBe("done");
   onboarding.signedInFromWelcome();
   expect(settings.write).not.toHaveBeenCalled();
   expect(onboarding.status(ready)).toBe(ready);
@@ -97,13 +110,26 @@ it("only releases deferred navigation after completion has been saved", () => {
   expect(onboarding.deferNavigation(destination)).toBe(false);
 });
 
-it("requires the welcome frame and ready runtime, then saves and stops polling before opening Rome", async () => {
-  const { onboarding } = setup();
+it.each([
+  { preference: null, presenterFails: false },
+  { preference: "true", presenterFails: true },
+  { preference: "false", presenterFails: false },
+])("requires a ready welcome frame and opens Rome after saving setup ($preference, failure $presenterFails)", async ({
+  preference,
+  presenterFails,
+}) => {
+  const { onboarding, settings } = setup();
+  if (preference !== null) settings.write("notifications.enabled", preference);
   onboarding.signedInFromWelcome();
   const order: string[] = [];
   const window = {} as BrowserWindow;
   const welcomeFrame = { url: ONBOARDING_URL };
   let runtimeReady = false;
+  rs.mocked(Notification.isSupported).mockImplementation(() => {
+    order.push(`prompt:${settings.read(macSetupKey)}`);
+    if (presenterFails) throw new Error("Presenter unavailable");
+    return true;
+  });
   registerMacSetupCompletion({
     getOnboardingWindow: (event) => (event.senderFrame === welcomeFrame ? window : null),
     ready: () => runtimeReady,
@@ -130,7 +156,11 @@ it("requires the welcome frame and ready runtime, then saves and stops polling b
   expect(() => handler(event({ ...welcomeFrame }, welcomeFrame))).toThrow("not available");
   await expect(handler(event(welcomeFrame), true)).rejects.toThrow("not open");
   expect(order).toEqual([]);
+  expect(Notification.isSupported).not.toHaveBeenCalled();
   await handler(event(welcomeFrame));
-  expect(order).toEqual(["save", "stop", url]);
+  expect(order).toEqual(
+    preference === "false" ? ["save", "stop", url] : ["save", "prompt:done", "stop", url],
+  );
   await expect(handler(event(welcomeFrame))).rejects.toThrow("not open");
+  expect(Notification.isSupported).toHaveBeenCalledTimes(preference === "false" ? 0 : 1);
 });

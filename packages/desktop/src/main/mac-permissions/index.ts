@@ -1,10 +1,14 @@
-import { BrowserWindow, Notification, shell, systemPreferences, type WebContents } from "electron";
+import { BrowserWindow, shell, systemPreferences, type WebContents } from "electron";
 import { z } from "zod";
 import type { SettingsAccess } from "../app-shims/store";
 import type { createComputerUseSettings } from "../computer-use-settings";
 import { handleFromMacPermissionPage } from "../ipc-trust";
 import { createLogger } from "../logger";
-import { NOTIFICATIONS_ENABLED_KEY, notificationsEnabled } from "../notifications";
+import {
+  NOTIFICATIONS_ENABLED_KEY,
+  notificationsEnabled,
+  requestNotificationAuthorization,
+} from "../notifications";
 
 const log = createLogger("mac-permissions");
 const permissionId = z.enum(["notifications", "microphone", "shareSelection", "computerUse"]);
@@ -172,10 +176,8 @@ export function watchMacPermissions(
           if (!systemPreferences.isTrustedAccessibilityClient(true)) start(id);
         }
       } else if (id === "notifications" && !openSettings) {
-        const enabled = !notificationsEnabled(settings);
-        settings.write(NOTIFICATIONS_ENABLED_KEY, String(enabled));
-        // Creating Electron's presenter requests authorization without showing a notification.
-        if (enabled) Notification.isSupported();
+        settings.write(NOTIFICATIONS_ENABLED_KEY, "true");
+        requestNotificationAuthorization();
       } else if (
         openSettings ||
         systemPreferences.getMediaAccessStatus("microphone") !== "not-determined"

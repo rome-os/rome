@@ -100,18 +100,15 @@ it("reads without prompting or touching the Computer Use helper before opt-in", 
   watch.dispose();
 });
 
-it("prompts on notification enable, reads the preference and keeps OS authorization unknown", async () => {
+it("requests notification authorization and keeps notifications on across requests", async () => {
   const { settings, computerUse } = setup();
   const changed = rs.fn();
   const watch = watchMacPermissions(settings, computerUse, changed);
-  await watch.request("notifications");
-  expect(watch.getAll()).toMatchObject({
-    notifications: "unknown",
-    notificationsPreference: false,
-  });
-  expect(settings.write).toHaveBeenLastCalledWith("notifications.enabled", "false");
+  settings.write("notifications.enabled", "false");
+  expect(watch.getAll().notificationsPreference).toBe(false);
   expect(Notification.isSupported).not.toHaveBeenCalled();
   await watch.request("notifications");
+  expect(settings.read("notifications.enabled")).toBe("true");
   expect(Notification.isSupported).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -122,9 +119,10 @@ it("prompts on notification enable, reads the preference and keeps OS authorizat
   await watch.request("notifications");
   expect(watch.getAll()).toMatchObject({
     notifications: "unknown",
-    notificationsPreference: false,
+    notificationsPreference: true,
   });
-  expect(Notification.isSupported).toHaveBeenCalledTimes(1);
+  expect(settings.write).toHaveBeenLastCalledWith("notifications.enabled", "true");
+  expect(Notification.isSupported).toHaveBeenCalledTimes(2);
   watch.dispose();
 });
 
