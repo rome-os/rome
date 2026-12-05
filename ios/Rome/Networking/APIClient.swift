@@ -161,28 +161,18 @@ final class APIClient: Sendable {
     }
 
     /// A GET's body in a file of this app's own temporary folder, which the
-    /// caller then owns, stopped as soon as it passes `limit` bytes.
+    /// caller then owns, stopped as soon as it passes `limit` bytes. A data
+    /// task with its own delegate hears each chunk as it comes, which the
+    /// async `data`/`download` calls never report, and writes it to the file.
     static func cappedFile(for request: URLRequest, in session: URLSession, limit: Int) async throws -> (URL, URLResponse) {
-        let guardrail = DownloadLimit(limit: limit)
-        let downloaded: URL
-        let response: URLResponse
-        do {
-            (downloaded, response) = try await session.download(for: request, delegate: guardrail)
-        } catch {
-            // The cancel past the limit surfaces as a cancelled download.
-            if guardrail.exceeded { throw APIError.tooLarge }
-            throw error
+        let receiver = CappedReceiver(limit: limit)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                receiver.start(request, in: session, continuation: continuation)
+            }
+        } onCancel: {
+            receiver.cancel()
         }
-        if guardrail.exceeded || response.expectedContentLength > Int64(limit) { throw APIError.tooLarge }
-        let size = (try? downloaded.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        if size > limit {
-            try? FileManager.default.removeItem(at: downloaded)
-            throw APIError.tooLarge
-        }
-        // The system removes its download file once this returns.
-        let kept = FileManager.default.temporaryDirectory.appending(path: "download-\(UUID().uuidString)")
-        try FileManager.default.moveItem(at: downloaded, to: kept)
-        return (kept, response)
     }
 
     /// Always on this client's own origin, so the cookie never leaves it.
@@ -574,33 +564,80 @@ struct PictureResponse: Sendable {
     var etag: String?
 }
 
-/// Cancels a download once it passes its limit, so a file far past it is
-/// not received whole first. The async `download(for:delegate:)` reports no
-/// written bytes to its delegate, so it watches the task's progress, as
-/// Apple's guidance for the async API has it.
-private final class DownloadLimit: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+/// Writes a data task's body to a temporary file as it comes, and stops the
+/// task once the body passes `limit` bytes, declared or received.
+private final class CappedReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let limit: Int
     private let lock = NSLock()
-    private var over = false
-    private var watches: [NSKeyValueObservation] = []
-    var exceeded: Bool { lock.withLock { over } }
+    private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
+    private var task: URLSessionDataTask?
+    private var response: URLResponse?
+    private var handle: FileHandle?
+    private var received = 0
+    private let file = FileManager.default.temporaryDirectory.appending(path: "download-\(UUID().uuidString)")
 
     init(limit: Int) { self.limit = limit }
 
-    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        let limit = Int64(limit)
-        let check: @Sendable (Progress) -> Void = { [weak self, weak task] progress in
-            guard progress.completedUnitCount > limit || progress.totalUnitCount > limit else { return }
-            self?.lock.withLock { self?.over = true }
-            task?.cancel()
+    func start(_ request: URLRequest, in session: URLSession, continuation: CheckedContinuation<(URL, URLResponse), Error>) {
+        let task = session.dataTask(with: request)
+        task.delegate = self
+        lock.withLock {
+            self.continuation = continuation
+            self.task = task
         }
-        let progress = task.progress
-        let observations = [
-            progress.observe(\.completedUnitCount, options: [.new]) { progress, _ in check(progress) },
-            progress.observe(\.totalUnitCount, options: [.new]) { progress, _ in check(progress) },
-        ]
-        lock.withLock { watches = observations }
+        task.resume()
     }
 
-    deinit { watches.forEach { $0.invalidate() } }
+    func cancel() {
+        lock.withLock { task }?.cancel()
+    }
+
+    /// Ends the wait once: with the file, or with `error` and no file.
+    private func finish(_ result: Result<(URL, URLResponse), Error>) {
+        let waiting: CheckedContinuation<(URL, URLResponse), Error>? = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        guard let waiting else { return }
+        try? handle?.close()
+        handle = nil
+        if case .failure = result { try? FileManager.default.removeItem(at: file) }
+        waiting.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
+        if response.expectedContentLength > Int64(limit) {
+            finish(.failure(APIError.tooLarge))
+            return .cancel
+        }
+        self.response = response
+        FileManager.default.createFile(atPath: file.path(percentEncoded: false), contents: nil)
+        handle = try? FileHandle(forWritingTo: file)
+        return .allow
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        received += data.count
+        guard received <= limit else {
+            finish(.failure(APIError.tooLarge))
+            dataTask.cancel()
+            return
+        }
+        do {
+            try handle?.write(contentsOf: data)
+        } catch {
+            finish(.failure(APIError.network))
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            finish(.failure(error))
+        } else if let response {
+            finish(.success((file, response)))
+        } else {
+            finish(.failure(APIError.network))
+        }
+    }
 }
