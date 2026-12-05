@@ -161,6 +161,56 @@ import UIKit
         #expect(disk.data(instance: "me.romeos.cc", key: "pic|a") == nil)
     }
 
+    /// A project file is kept with its ETag and asked about on first use: an
+    /// unchanged one costs a 304, and offline the kept copy shows.
+    @Test func aProjectPictureIsAskedAboutWithItsETag() async throws {
+        let disk = ImageDiskCache(root: FileManager.default.temporaryDirectory
+            .appending(path: "rome-pictures-\(UUID().uuidString)", directoryHint: .isDirectory))
+        defer { disk.removeAll() }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { _ in }
+        let cache = StoredImageCache(disk: disk)
+        cache.reset(instance: "me.romeos.cc")
+        _ = try await cache.load("md|project", maxPixel: 600, keeping: .revalidated) { etag in
+            #expect(etag == nil)
+            return PictureResponse(data: png, etag: "\"v1\"")
+        }
+
+        let relaunched = StoredImageCache(disk: disk)
+        relaunched.reset(instance: "me.romeos.cc")
+        var asked: String?
+        _ = try await relaunched.load("md|project", maxPixel: 600, keeping: .revalidated) { etag in
+            asked = etag
+            return PictureResponse(data: nil, etag: etag)
+        }
+        #expect(asked == "\"v1\"")
+
+        let offline = StoredImageCache(disk: disk)
+        offline.reset(instance: "me.romeos.cc")
+        _ = try await offline.load("md|project", maxPixel: 600, keeping: .revalidated) { _ in throw APIError.offline }
+    }
+
+    /// Two views of one picture loading at once fetch it once.
+    @Test func aPictureLoadingIsNotFetchedTwice() async throws {
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { _ in }
+        let cache = StoredImageCache()
+        let counter = FetchCounter()
+        let first = Task {
+            try await cache.load("pic|same", maxPixel: 600, keeping: .memory) { _ in
+                counter.count += 1
+                try await Task.sleep(for: .milliseconds(100))
+                return PictureResponse(data: png, etag: nil)
+            }
+        }
+        let second = Task {
+            try await cache.load("pic|same", maxPixel: 600, keeping: .memory) { _ in
+                counter.count += 1
+                return PictureResponse(data: png, etag: nil)
+            }
+        }
+        _ = try await (first.value, second.value)
+        #expect(counter.count == 1)
+    }
+
     @Test func keysAreStable() {
         #expect(AppIcon.cacheKey(InstalledApp(id: "habits")) == "app-icon-habits")
         let url = URL(string: "https://lh3.example.com/a.png")!
@@ -191,3 +241,9 @@ import UIKit
         #expect(cache.entry(instance: "i", key: "k") == nil)
     }
 }
+
+@MainActor
+private final class FetchCounter {
+    var count = 0
+}
+

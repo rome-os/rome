@@ -84,12 +84,13 @@ struct PictureTile: View {
     let onOpen: () -> Void
     @Environment(\.assetLoader) private var assetLoader
     @Environment(\.apiFileLoader) private var apiLoader
+    @Environment(\.instancePictures) private var pictures
     @State private var image: CGImage?
     @State private var failed = false
 
-    /// A width the server offers (`?w=600`), so keep the two in step. The
-    /// viewer fetches the original.
-    nonisolated static let pixels: CGFloat = 600
+    /// A width the server offers (`ImageWidths.chat`), so keep the two in
+    /// step: half a bubble at 3x. The viewer fetches the original.
+    nonisolated static let pixels = CGFloat(ImageWidths.chat)
 
     init(source: ImageSource, alt: String, aspect: CGFloat, onOpen: @escaping () -> Void) {
         self.source = source
@@ -145,11 +146,13 @@ struct PictureTile: View {
 
     private func load() async {
         do {
+            let (source, pictures, assetLoader, apiLoader) = (source, pictures, assetLoader, apiLoader)
             image = try await StoredImageCache.shared.load(
-                "pic|\(source)", maxPixel: Self.pixels, onDisk: source.isStoredAsset
-            ) {
-                try await ImageFetch.data(
-                    source, assetLoader: assetLoader, apiLoader: apiLoader, width: Int(Self.pixels)
+                "pic|\(source)", maxPixel: Self.pixels, keeping: ImageFetch.keeping(source, pictures: pictures)
+            ) { etag in
+                try await ImageFetch.picture(
+                    source, width: Int(Self.pixels), etag: etag, pictures: pictures,
+                    assetLoader: assetLoader, apiLoader: apiLoader
                 )
             }
         } catch is CancellationError {

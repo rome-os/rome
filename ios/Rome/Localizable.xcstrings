@@ -8001,6 +8001,16 @@
         }
       }
     },
+    "View original (%@ MB)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看原图（%@ MB）"
+          }
+        }
+      }
+    },
     "Voice conversation" : {
       "localizations" : {
         "zh-Hans" : {

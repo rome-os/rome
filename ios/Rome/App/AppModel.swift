@@ -612,6 +612,13 @@ final class Workspace {
     /// setting) and its release now and after each reconnect: an instance
     /// that restarted, an updated one too, is back. A newer instance also
     /// announces a rename.
+    /// Reads the instance's release, and what it says of the thumbnail
+    /// widths the app may ask for.
+    private func readRelease() async {
+        ImageWidths.newer = false
+        ImageWidths.newer = (try? await release.supports(UpdateGate.imageWidthsInstanceVersion)) ?? false
+    }
+
     private func watchInstance() {
         guard nameWatch == nil else { return }
         nameWatch = backend.events.subscribe(LiveTopic.chatStatus) { [weak self] event in
@@ -622,12 +629,12 @@ final class Workspace {
                 Task { await self.readSettings() }
                 // The instance may have restarted on another release.
                 self.release.expire()
-                Task { try? await self.release.refresh() }
+                Task { await self.readRelease() }
             default: break
             }
         }
         Task { await readSettings() }
-        Task { try? await release.refresh() }
+        Task { await readRelease() }
     }
 
     /// The Concierge's name and the AI usage setting, in one read. A read
@@ -1660,6 +1667,7 @@ final class AppModel {
         TranscriptCache.removeAll()
         ImageDiskCache.shared.removeAll()
         ImageDiskCache.thumbnails.removeAll()
+        ViewerFiles.shared.removeAll()
         LanguageSync.removeAll()
         RecentApps.removeAll()
         UpdateBannerStore.removeAll()

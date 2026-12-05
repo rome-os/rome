@@ -282,8 +282,8 @@ import Testing
     }
 
     @Test func aTileAsksForAThumbnailOfTheInstancesOwnPictures() {
-        #expect(PictureTile.pixels == 600)
-        #expect(ImageFetch.assetQuery("path=projects%2Fa.png", path: "/projects/asset/a.png", width: Int(PictureTile.pixels)) == "path=projects%2Fa.png&w=600")
+        #expect(PictureTile.pixels == 900)
+        #expect(ImageFetch.assetQuery("path=projects%2Fa.png", path: "/projects/asset/a.png", width: Int(PictureTile.pixels)) == "path=projects%2Fa.png&w=900")
     }
 }
 

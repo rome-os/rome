@@ -586,6 +586,21 @@ final class TranscriptStore {
     // messages, a live message goes last in the order it arrived, and a message
     // already held is replaced where it stands. The order is right after a reload.
 
+    /// The photos this phone just sent, put where the stored message's tiles
+    /// and viewer look for them, so neither downloads what the phone has.
+    static func keepSentPhotos(_ photos: [ComposerImage], of message: ChatMessage) {
+        let raw = message.parts.compactMap(\.textContent).first ?? ""
+        let uploads = UploadLines.split(raw).uploads.filter(\.isImage)
+        guard uploads.count == photos.count else { return }
+        let width = uploads.count == 1 ? ImageWidths.chat : ImageWidths.smallTile
+        for (photo, upload) in zip(photos, uploads) {
+            if let thumbnail = photo.thumbnail {
+                StoredImageCache.shared.seed(UserImageTile.cacheName(upload, width: width), image: thumbnail, data: nil)
+            }
+            ViewerFiles.shared.seed(upload.source, data: photo.data)
+        }
+    }
+
     /// Holds `next` as the messages, and keeps a copy on disk.
     private func commit(_ next: [ChatMessage], persist: Bool = true) {
         rowsHeld = true
@@ -598,7 +613,12 @@ final class TranscriptStore {
             messages = next
         }
         let stored = Set(messages.map(\.id))
-        if pending.contains(where: { stored.contains($0.id) }) { pending.removeAll { stored.contains($0.id) } }
+        if pending.contains(where: { stored.contains($0.id) }) {
+            for send in pending where stored.contains(send.id) && !send.images.isEmpty {
+                if let message = messages.first(where: { $0.id == send.id }) { Self.keepSentPhotos(send.images, of: message) }
+            }
+            pending.removeAll { stored.contains($0.id) }
+        }
         if persist { cache?.save(chat: sessionId, messages: messages) }
     }
 
@@ -1253,11 +1273,11 @@ final class TranscriptStore {
                 apiLoader: { path, query in try await backend.apiFile(path: path, query: query) }
             ) else { return nil }
             if upload.isImage {
-                let photo = await Task.detached { ImageCompressor.jpeg(from: data).map { ComposerImage(jpeg: $0) } }.value
+                let photo = await Task.detached { ComposerImage.prepared(from: data) }.value
                 guard let photo else { return nil }
                 images.append(photo)
             } else {
-                files.append(OutgoingFile(name: upload.name, mimeType: OutgoingFile.mimeType(of: upload.name), dataBase64: data.base64EncodedString()))
+                files.append(OutgoingFile(name: upload.name, mimeType: OutgoingFile.mimeType(of: upload.name), data: data))
             }
         }
         return (images, files)

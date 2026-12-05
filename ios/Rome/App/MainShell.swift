@@ -324,6 +324,9 @@ struct MainShell: View {
             if photoViewerPreview {
                 // Snapshot runs only: the viewer in place of its full-screen cover.
                 PhotoViewer(images: [.markdown(ImageSource(src: "/projects/demo/trip/hotel.jpg"), alt: "河原町酒店外观", src: "/projects/demo/trip/hotel.jpg", position: 0)], start: 0)
+                    // The demo's release predates the viewer's width; the
+                    // snapshot shows the viewer as a current instance has it.
+                    .onAppear { ImageWidths.newer = true }
             }
             // Snapshot runs only, for the same reason: the sheets in a stand-in frame.
             if let pagePreview {

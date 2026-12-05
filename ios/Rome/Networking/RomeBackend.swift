@@ -86,6 +86,14 @@ protocol RomeBackend: AnyObject, Sendable {
     /// An instance URL a reply points at: the path after `/api`, and its query
     /// still percent-encoded, sent as written.
     func apiFile(path: String, query: String?) async throws -> Data
+    /// A picture behind an instance URL, as `apiFile` asks for it, with its
+    /// ETag. With `etag`, an unchanged picture comes back with no bytes.
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse
+    /// What the instance says of a file behind one of its URLs, from a HEAD request.
+    func fileHead(path: String, query: String?) async throws -> FileHead
+    /// The file behind an instance URL, in a temporary file the caller
+    /// owns. Throws `APIError.tooLarge` past `limit` bytes.
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL
     /// A public file of the instance, such as a service's mark, by its path
     /// (`/service-icons/…`).
     func publicFile(path: String) async throws -> Data
@@ -387,16 +395,32 @@ final class LiveBackend: RomeBackend {
         var body: [String: JSONValue] = ["text": .string(text), "inputId": .string(inputId), "priority": .string(priority.rawValue)]
         if let reply { body.merge(reply.body) { _, new in new } }
         if !comments.isEmpty { body["comments"] = .array(comments.map(\.request)) }
-        if !files.isEmpty {
-            body["files"] = .array(files.map { .object(["name": .string($0.name), "mimeType": .string($0.mimeType), "dataBase64": .string($0.dataBase64)]) })
+        let path = "/chat/sessions/\(escape(sessionId))/turns"
+        guard !files.isEmpty else { return try await client.post(path, json: .object(body), as: CreatedTurn.self) }
+        // Files go as a form, as the dashboard sends them; a field that is
+        // not text goes as its JSON, which the form's reader parses.
+        let fields = body.sorted { $0.key < $1.key }.map { key, value in
+            (key, value.string ?? (try? String(data: JSONEncoder().encode(value), encoding: .utf8)) ?? "")
         }
-        return try await client.post("/chat/sessions/\(escape(sessionId))/turns", json: .object(body), as: CreatedTurn.self)
+        return try await client.post(path, fields: fields, files: files, as: CreatedTurn.self)
     }
 
     var origin: URL? { client.origin }
 
     func apiFile(path: String, query: String?) async throws -> Data {
         try await client.getFile(apiPath: path, percentEncodedQuery: query)
+    }
+
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse {
+        try await client.getPicture(apiPath: path, percentEncodedQuery: query, etag: etag)
+    }
+
+    func fileHead(path: String, query: String?) async throws -> FileHead {
+        try await client.fileHead(apiPath: path, percentEncodedQuery: query)
+    }
+
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL {
+        try await client.downloadFile(apiPath: path, percentEncodedQuery: query, limit: limit)
     }
 
     func publicFile(path: String) async throws -> Data {
@@ -798,6 +822,21 @@ enum ToolCallExtractor {
 }
 
 extension RomeBackend {
+    /// Demo data and test doubles serve a picture as `apiFile` does, with no ETag.
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse {
+        PictureResponse(data: try await apiFile(path: path, query: query), etag: nil)
+    }
+
+    func fileHead(path: String, query: String?) async throws -> FileHead { FileHead() }
+
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL {
+        let data = try await apiFile(path: path, query: query)
+        if data.count > limit { throw APIError.tooLarge }
+        let file = FileManager.default.temporaryDirectory.appending(path: "download-\(UUID().uuidString)")
+        try data.write(to: file)
+        return file
+    }
+
     /// Demo data and test doubles send the text alone.
     func sendFeedback(_ text: String, context: [String: JSONValue]) async throws { try await sendFeedback(text) }
 
