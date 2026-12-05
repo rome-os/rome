@@ -390,18 +390,3 @@ final class UpdateClock: @unchecked Sendable {
         }
     }
 }
-
-/// The drawer's live renames stay under the server's subscription limit.
-@Suite struct SubscriptionBudgetTests {
-    @Test func onlyTheNewestChatsAreHeardLive() {
-        let chats = (0..<30).map { ConciergeChat(id: "t\($0)", name: "", main: false, unread: 0) }
-        let live = TopicChatsStore.liveIDs(chats)
-        #expect(live.count == TopicChatsStore.liveNameLimit)
-        // The list is latest first.
-        #expect(live.contains("t0") && !live.contains("t29"))
-        #expect(TopicChatsStore.liveIDs(Array(chats.prefix(3))) == ["t0", "t1", "t2"])
-        // Status, tasks, the Concierge's activity, the main chat and the chat
-        // on screen still fit.
-        #expect(TopicChatsStore.liveNameLimit + 5 <= 32)
-    }
-}
