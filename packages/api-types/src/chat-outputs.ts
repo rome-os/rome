@@ -67,11 +67,12 @@ export interface ChatOutputDto {
   /** `GET` it for the file's bytes. Null while the file cannot be served. */
   contentUrl: string | null;
   /**
-   * `GET` it with `?w=` and one of `IMAGE_THUMBNAIL_WIDTHS`
+   * `GET` it with `w` added to its query, one of `IMAGE_THUMBNAIL_WIDTHS`
    * (`@rome/api-types/image-thumbnails`) for a small WebP of a picture; an
    * output's row asks for 160 or 320. Set only for a picture the instance can
    * shrink (JPEG, PNG, WebP, and a GIF's first frame) that can be served;
-   * null otherwise. Absent from servers that make no thumbnails.
+   * null otherwise. Absent from servers that make no thumbnails. It may carry
+   * a query of its own, so a client adds `w` to it rather than after it.
    */
   thumbnailUrl?: string | null;
 }

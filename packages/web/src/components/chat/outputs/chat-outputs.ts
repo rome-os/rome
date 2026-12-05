@@ -34,9 +34,10 @@ export function chatOutputsQuery(chatId: string) {
 
 /**
  * Chat `chatId`'s outputs while something shows them; nothing while there is
- * no chat. Reads again whenever the server says they changed, and once the
- * live connection comes back. A server that does not say so is read again
- * every few seconds while earlier outputs are still being read back.
+ * no chat. Reads again whenever the server says they changed, once the topic
+ * is first subscribed (a change before then was never sent here), and once
+ * the live connection comes back. A server that does not say so is read
+ * again every few seconds while earlier outputs are still being read back.
  */
 export function useChatOutputs(chatId: string | null) {
   const queryClient = useQueryClient();
@@ -46,7 +47,7 @@ export function useChatOutputs(chatId: string | null) {
   useLiveEvents(
     chatSessionTopic(chatId ?? ""),
     { [CHAT_OUTPUTS_CHANGED_EVENT]: { schema: outputsChangedSchema, fn: refetch } },
-    { enabled: Boolean(chatId), onReconnect: refetch },
+    { enabled: Boolean(chatId), onReconnect: refetch, onSubscribed: refetch },
   );
   return useQuery({
     ...chatOutputsQuery(chatId ?? ""),
@@ -60,14 +61,12 @@ export function indexingRefetchOf(list: ChatOutputsResponse | undefined): number
   return list?.indexing && !list.pushesChanges ? INDEXING_REFETCH_MS : false;
 }
 
-/** Whether chat `chatId`'s server says when its outputs change, as its last list read says. */
-export function outputsPushChanges(
-  queryClient: ReturnType<typeof useQueryClient>,
-  chatId: string,
-): boolean {
-  return (
-    queryClient.getQueryData<ChatOutputsResponse>(chatOutputsKey(chatId))?.pushesChanges === true
-  );
+/**
+ * A thumbnail URL asked at `width`: `w` added to whatever query it carries,
+ * since the server may put one in it.
+ */
+export function thumbnailAt(url: string, width: number): string {
+  return `${url}${url.includes("?") ? "&" : "?"}w=${width}`;
 }
 
 /**

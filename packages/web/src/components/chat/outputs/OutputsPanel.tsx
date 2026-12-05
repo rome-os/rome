@@ -39,7 +39,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isPlainClick } from "@/lib/plain-click";
 import { cn } from "@/lib/utils";
-import { type ChatOutput, useChatOutputs, useTaskChatOutputs } from "./chat-outputs";
+import { type ChatOutput, thumbnailAt, useChatOutputs, useTaskChatOutputs } from "./chat-outputs";
 import {
   type LeaveGuard,
   OutputEditor,
@@ -180,7 +180,7 @@ const ROW_THUMBNAIL_WIDTH: ImageThumbnailWidth = 160;
 function OutputIcon({ output, type }: { output: ChatOutput; type: OutputType }) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const src = output.thumbnailUrl ? `${output.thumbnailUrl}?w=${ROW_THUMBNAIL_WIDTH}` : null;
+  const src = output.thumbnailUrl ? thumbnailAt(output.thumbnailUrl, ROW_THUMBNAIL_WIDTH) : null;
   if (!src || failed) return <TypeIcon type={type} />;
   return (
     <span aria-hidden className="relative size-9 shrink-0 overflow-hidden rounded-8">

@@ -499,14 +499,33 @@ describe("OutputsPanel", () => {
     outputs = [output("notes", { name: "notes.md", mimeType: "text/markdown" })];
     renderPanel({ taskChats: true });
     await screen.findByRole("list", { name: "Today" });
+    const socket = acceptLatestSocket();
+    const reads = () =>
+      (fetch as unknown as ReturnType<typeof rs.fn>).mock.calls.filter(
+        ([url]) => String(url) === "/api/chat/sessions/chat-1/outputs",
+      ).length;
+    await waitFor(() => expect(reads()).toBe(2));
     outputs = [output("report", { name: "report.md" }), ...outputs];
-    acceptLatestSocket().receive({
+    socket.receive({
       type: "event",
       topic: chatSessionTopicName("chat-1"),
       event: "outputs_changed",
       data: { chatId: "chat-1" },
     });
     expect(await screen.findByRole("button", { name: "Report.md" })).toBeTruthy();
+  });
+
+  it("reads again once its topic is first subscribed, which a change before then never reached", async () => {
+    pushesChanges = true;
+    indexing = true;
+    renderPanel();
+    expect(await screen.findByText("Still finding earlier files.")).toBeTruthy();
+    // Reading back ends before the server holds the subscription: no event comes.
+    indexing = false;
+    outputs = [output("old", { name: "old.md" })];
+    acceptLatestSocket();
+    expect(await screen.findByRole("button", { name: "Old.md" })).toBeTruthy();
+    expect(screen.queryByText("Still finding earlier files.")).toBeNull();
   });
 
   it("shows a picture's thumbnail at its row's width, and its icon when the thumbnail fails", async () => {

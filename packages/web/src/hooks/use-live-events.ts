@@ -60,10 +60,19 @@ const CLOSED: SseErrorContext["readyState"] = 2;
  * later, the hook moves back to it and `onReconnect` fires once the topic is
  * subscribed there.
  */
+export interface UseLiveEventsOptions extends UseSseEventsOptions {
+  /**
+   * The socket confirmed the topic's first subscription, when no other
+   * listener of this tab held it already: read again what was read before,
+   * since an event sent in between never arrived.
+   */
+  onSubscribed?: () => void;
+}
+
 export function useLiveEvents<const Schemas extends Record<string, z.ZodType>>(
   topic: LiveTopic,
   handlers: SseEventHandlers<Schemas>,
-  options?: UseSseEventsOptions,
+  options?: UseLiveEventsOptions,
 ): void {
   const client = useContext(LiveEventsClientContext);
   const transport = useSyncExternalStore(
@@ -103,6 +112,16 @@ export function useLiveEvents<const Schemas extends Record<string, z.ZodType>>(
         invokeObservedCallback(
           () => optionsRef.current?.onReconnect?.(),
           { rejected: "Live reconnect handler rejected", failed: "Live reconnect handler failed" },
+          { topic: name },
+        );
+      },
+      onSubscribed() {
+        invokeObservedCallback(
+          () => optionsRef.current?.onSubscribed?.(),
+          {
+            rejected: "Live subscribed handler rejected",
+            failed: "Live subscribed handler failed",
+          },
           { topic: name },
         );
       },

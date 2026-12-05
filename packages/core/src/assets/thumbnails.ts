@@ -172,7 +172,8 @@ export class ImageThumbnails {
       return;
     }
     this.writes += 1;
-    if (this.writes % TRIM_EVERY === 0) await this.trim();
+    // Off the request, and out of the slot it holds.
+    if (this.writes % TRIM_EVERY === 0) void this.trim();
   }
 
   /** Removes the thumbnails used longest ago until the folder holds at most `maxBytes`. */

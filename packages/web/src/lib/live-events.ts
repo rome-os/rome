@@ -25,6 +25,12 @@ export interface LiveTopicListener {
    * fallback. Never fires for the listener's first subscription.
    */
   onReconnect(): void;
+  /**
+   * The server confirmed the listener's first subscription, when the topic
+   * was not subscribed yet as it joined: anything read before this may
+   * already be out of date, with no event to say so.
+   */
+  onSubscribed?(): void;
   /** The socket dropped. The client reconnects on its own. */
   onDrop(): void;
   /**
@@ -304,6 +310,7 @@ export class LiveEventsClient {
         if (seen === this.generation) continue;
         entry.listeners.set(listener, this.generation);
         if (seen !== null) listener.onReconnect();
+        else listener.onSubscribed?.();
       }
     } else if (message.type === "event") {
       for (const listener of [...entry.listeners.keys()]) {
