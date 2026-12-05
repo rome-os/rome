@@ -69,7 +69,7 @@ export function DevicesSection() {
   const thisDevice = useThisDevice(() => void query.refetch());
   const manage = useDeviceManage();
 
-  // While the first read is pending, the devices page holds its place without cards.
+  // While the first read is pending, the devices page shows placeholder cards.
   if (!unavailable)
     return (
       <NodeDevices

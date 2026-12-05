@@ -224,7 +224,7 @@ function DevicesSkeleton({ label, action }: { label: string; action: boolean }) 
           <Card key={index} className="gap-0 py-0">
             <span className="flex items-center gap-3 p-3">
               <Skeleton className="size-9 shrink-0" />
-              <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <span className="flex min-w-0 flex-1 flex-col gap-2">
                 <Skeleton className="h-3.5 w-28" />
                 <Skeleton className="h-3 w-16" />
               </span>
