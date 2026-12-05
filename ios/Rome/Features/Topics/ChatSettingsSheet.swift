@@ -181,7 +181,9 @@ struct ChatSettingsSheet: View {
             }
             .onDelete(perform: canChange ? { offsets in removed += offsets.map { shown[$0].id } } : nil)
         } header: {
-            Text("Saved from this chat")
+            // iOS has no Instructions heading over both sections, as the web
+            // has: the title says these are instructions too.
+            Text("Instructions saved from this chat")
         } footer: {
             // With none, the section is only its header and this footer: no
             // empty card that reads as a decision.

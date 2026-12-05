@@ -51,6 +51,16 @@
         }
       }
     },
+    "Instructions saved from this chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记下的指令"
+          }
+        }
+      }
+    },
     "Keep it under 2,000 characters." : {
       "localizations" : {
         "zh-Hans" : {
@@ -87,16 +97,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除“%@”"
-          }
-        }
-      }
-    },
-    "Saved from this chat" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "记下的决定"
           }
         }
       }

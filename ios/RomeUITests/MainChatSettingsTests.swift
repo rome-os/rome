@@ -34,6 +34,9 @@ final class MainChatSettingsTests: XCTestCase {
         XCTAssertFalse(app.textFields["Name"].exists, "the main chat's name is not a field")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Working folders")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Your instructions")).firstMatch.exists)
+        // No decisions yet: the section is its title and a footer, no card.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Instructions saved from this chat")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Decisions you hand over in this chat show up here."].exists)
         keep("main-chat-settings")
     }
 
