@@ -223,7 +223,8 @@ The host verifies the proof and requires the same instance in the subsequent
 
 A scoped `hello` carries `params.scope` with a required `scopeId` and optional
 `chatName`, `instanceId` and `instanceName`. It requires `session_only`.
-The helper labels the chat and instance as claims in the prompt and menu bar.
+The prompt and menu bar show the chat and instance, followed by a note that the
+requester supplied the names and the helper did not verify them.
 It sanitizes names, omits claims to the reserved Rome Cloud name, and adds a
 short ID to distinguish names. For each chat or instance ID, the helper displays
 the first eight hexadecimal digits of its SHA-256 digest over the full UTF-8 ID.
