@@ -10,7 +10,14 @@ import type { ChatSession } from "@/lib/chat-types";
 import { ConciergeChats } from "./ConciergeEntry";
 
 const state = rs.hoisted(() => ({
-  chats: [] as Array<{ id: string; name: string; main: boolean; unread: number }>,
+  chats: [] as Array<{
+    id: string;
+    name: string;
+    main: boolean;
+    unread: number;
+    activityAt?: string;
+    pinnedAt?: string | null;
+  }>,
   refresh: rs.fn(),
 }));
 rs.mock("@/hooks/use-concierge", () => ({
@@ -179,6 +186,29 @@ describe("Older topic chats", () => {
     mount([]);
     expect(ids()).toEqual(["new"]);
     expect(screen.queryByRole("button", { name: /Older/ })).toBeNull();
+  });
+
+  it("places a chat only the Concierge's list has by that list's time and pin", () => {
+    state.chats.push(
+      {
+        id: "old",
+        name: "old",
+        main: false,
+        unread: 0,
+        activityAt: new Date(NOW - 10 * DAY).toISOString(),
+      },
+      {
+        id: "pinned",
+        name: "pinned",
+        main: false,
+        unread: 0,
+        activityAt: new Date(NOW - 20 * DAY).toISOString(),
+        pinnedAt: new Date(NOW - DAY).toISOString(),
+      },
+    );
+    mount([topic("recent", 1)]);
+    expect(ids()).toEqual(["pinned", "recent"]);
+    expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
   });
 
   it("pages recent and older rows independently without revealing intervening rows for the open chat", async () => {

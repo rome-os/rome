@@ -68,9 +68,9 @@ export interface TopicChatRow extends Omit<ConciergeChatDto, "activityAt" | "pin
  * The topic chats the Concierge section lists under a status filter: the
  * pinned ones first, the latest pinned on top, then the rest, latest first.
  * Active ones come from the Concierge's own list, which carries their unread
- * counts; their pins and times come from the chat list. Archived ones are
- * only in the chat list and are never shown pinned. A topic chat the chat
- * list has not caught up with yet counts as the newest.
+ * counts; their pins and times come from the chat list, else from the
+ * Concierge's list. Archived ones are only in the chat list and are never
+ * shown pinned. A topic chat neither list has a time for counts as the newest.
  */
 export function topicChatRows(
   statusFilter: "all" | "active" | "archived",
@@ -85,12 +85,19 @@ export function topicChatRows(
     // below keeps ties in place.
     for (const chat of [...activeTopics].reverse()) {
       const session = listed.get(chat.id);
-      const pinnedAt = session?.pinnedAt ?? null;
+      // A chat the chat list has not caught up with, such as one the main
+      // chat's turn started, takes its times from the Concierge's list.
+      const pinnedAt = session ? (session.pinnedAt ?? null) : (chat.pinnedAt ?? null);
+      const listedAt = chat.activityAt ? Date.parse(chat.activityAt) : Number.NaN;
       rows.push({
         ...chat,
         archived: false,
         pinnedAt,
-        activityAt: session ? sessionActivityTime(session) : Number.POSITIVE_INFINITY,
+        activityAt: session
+          ? sessionActivityTime(session)
+          : Number.isNaN(listedAt)
+            ? Number.POSITIVE_INFINITY
+            : listedAt,
         pin: pinnedAt ? new Date(pinnedAt).getTime() : Number.NEGATIVE_INFINITY,
       });
     }
