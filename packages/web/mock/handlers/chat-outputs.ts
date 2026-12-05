@@ -66,6 +66,7 @@ function outputsOf(chatId: string): ChatOutputDto[] {
       path: "/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.png",
       link: "/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.png",
       contentUrl: `${DEMO_FILES}/beach-map.png`,
+      thumbnailUrl: `${DEMO_FILES}/beach-map.png`,
       at: new Date(Date.now() - HOUR / 2).toISOString(),
     }),
     output(chatId, "out-notes", {
@@ -98,6 +99,7 @@ function outputsOf(chatId: string): ChatOutputDto[] {
       path: "/api/assets/6b2d8e4f1a3c5e7b9d0f2a4c6e8b1d3f.jpg",
       link: "/api/assets/6b2d8e4f1a3c5e7b9d0f2a4c6e8b1d3f.jpg",
       contentUrl: `${DEMO_FILES}/hotel-photos.jpg`,
+      thumbnailUrl: `${DEMO_FILES}/hotel-photos.jpg`,
       at: new Date(Date.now() - 5 * HOUR).toISOString(),
     }),
     output(chatId, "out-day-two", {
@@ -119,6 +121,7 @@ function outputsOf(chatId: string): ChatOutputDto[] {
       path: "/api/assets/3c5e7a9b1d2f4a6c8e0b2d4f6a8c1e3b.png",
       link: "/api/assets/3c5e7a9b1d2f4a6c8e0b2d4f6a8c1e3b.png",
       contentUrl: `${DEMO_FILES}/beach-map.png`,
+      thumbnailUrl: `${DEMO_FILES}/beach-map.png`,
       at: new Date(Date.now() - 8 * HOUR).toISOString(),
     }),
     output(chatId, "out-voice", {
@@ -150,7 +153,10 @@ function outputsOf(chatId: string): ChatOutputDto[] {
 
 export const chatOutputHandlers = [
   http.get("/api/chat/sessions/:id/outputs", ({ params }) =>
-    HttpResponse.json({ outputs: outputsOf(String(params.id)) } satisfies ChatOutputsResponse),
+    HttpResponse.json({
+      outputs: outputsOf(String(params.id)),
+      pushesChanges: true,
+    } satisfies ChatOutputsResponse),
   ),
   http.get("/api/chat/sessions/:id/outputs/:outputId/content", ({ params }) => {
     const name = outputsOf(CONCIERGE_CHAT_ID).find((entry) => entry.id === params.outputId)?.name;

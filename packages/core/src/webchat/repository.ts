@@ -926,6 +926,19 @@ export class WebChatRepository {
     };
   }
 
+  private outputsRecordedListeners = new Set<(sessionId: string) => void>();
+
+  /**
+   * Told with a session's id once a trace stretch it stored recorded outputs,
+   * after the stretch commits (docs/domains/chats.md#outputs).
+   */
+  onOutputsRecorded(listener: (sessionId: string) => void): () => void {
+    this.outputsRecordedListeners.add(listener);
+    return () => {
+      this.outputsRecordedListeners.delete(listener);
+    };
+  }
+
   protected emitMessageUpdated(message: StoredWebchatMessage): void {
     for (const listener of this.messageUpdatedListeners) listener(message);
   }
@@ -2563,7 +2576,11 @@ export class WebChatRepository {
     // `await` matters: better-sqlite3 transactions are synchronous, but the
     // call must stay awaited so a future async driver can't turn this into a
     // fire-and-forget write (same contract as deleteSession).
-    await this.writeTraceBatch(input);
+    const recorded = await this.writeTraceBatch(input);
+    // Told once the stretch has committed, so a list read on it holds them.
+    if (recorded > 0) {
+      for (const listener of this.outputsRecordedListeners) listener(input.sessionId);
+    }
   }
 
   /** The output calls of the turns being written, until each ends. */
@@ -2573,8 +2590,9 @@ export class WebChatRepository {
    * Write a trace batch in one transaction, its transcript lines stamped
    * against `now`. A subclass that writes more with the batch calls this
    * inside its own transaction, so the batch commits with it or not at all.
+   * Answers how many outputs the batch recorded.
    */
-  protected writeTraceBatch(input: TraceBatch, now = new Date()): void {
+  protected writeTraceBatch(input: TraceBatch, now = new Date()): number {
     const totals = emptyTraceAccountingTotals();
     const blockRows = input.blocks.map((block, i) => {
       accumulateBlockAccounting(totals, block);
@@ -2587,7 +2605,7 @@ export class WebChatRepository {
     });
     const hasProjectionDelta = totals.hasAccounting;
 
-    this.db.transaction((tx) => {
+    return this.db.transaction((tx) => {
       const insertTranscriptMessages = (messages: RomeAgentTranscriptMessageInput[]) => {
         for (const message of messages) {
           const accounting = traceAccountingColumns(message.role, message.content);
@@ -2676,7 +2694,7 @@ export class WebChatRepository {
       insertTranscriptMessages(
         transcriptMessages.filter((message) => message.role === "assistant"),
       );
-      recordTraceOutputs(
+      return recordTraceOutputs(
         tx,
         this.outputCalls,
         { sessionId: input.sessionId, turnId: input.turnId ?? null, messageId: input.messageId },

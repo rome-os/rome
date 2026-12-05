@@ -1772,16 +1772,26 @@ export const RESIZABLE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/
 const MAX_RESIZE_INPUT_PIXELS = 64_000_000;
 
 /**
- * The picture at `filePath` as a WebP no wider or taller than `width`, or null
- * when it is animated or cannot be decoded. `sharp` loads on first use, so a
- * missing native binary only turns resizing off.
+ * The picture at `input`, a path or its bytes, as a WebP no wider or taller
+ * than `width`, or null when it cannot be decoded, or is animated and
+ * `firstFrame` is not set: with it, an animation gives its first frame.
+ * `sharp` loads on first use, so a missing native binary only turns resizing off.
  */
-export async function resizeAssetImage(filePath: string, width: number): Promise<Buffer | null> {
+export async function resizeAssetImage(
+  input: string | Buffer,
+  width: number,
+  { firstFrame = false }: { firstFrame?: boolean } = {},
+): Promise<Buffer | null> {
   try {
     const { default: sharp } = await import("sharp");
-    const image = sharp(filePath, { limitInputPixels: MAX_RESIZE_INPUT_PIXELS });
-    const { pages } = await image.metadata();
-    if ((pages ?? 1) > 1) return null;
+    const image = sharp(input, {
+      limitInputPixels: MAX_RESIZE_INPUT_PIXELS,
+      ...(firstFrame ? { pages: 1 } : {}),
+    });
+    if (!firstFrame) {
+      const { pages } = await image.metadata();
+      if ((pages ?? 1) > 1) return null;
+    }
     return await image
       .rotate()
       .resize({ width, height: width, fit: "inside", withoutEnlargement: true })

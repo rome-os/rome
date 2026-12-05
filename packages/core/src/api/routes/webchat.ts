@@ -7,6 +7,13 @@ import {
 } from "../../concierge/turn-timing.js";
 import { madeForSomeoneElse } from "../../access/owner-actor.js";
 import { ownerOf } from "../../webchat/owner.js";
+import { mainChatIdOf } from "../../concierge/main-chat.js";
+import {
+  CHAT_OUTPUTS_CHANGED_EVENT,
+  type ChatOutputsChangedEvent,
+} from "@rome/api-types/chat-outputs";
+import { ChatOutputChanges } from "../../chats/outputs/changes.js";
+import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
 import { chatOutputsRoutes } from "./chat-outputs.js";
 import {
   type ConciergeService,
@@ -1404,6 +1411,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       unsubscribeInputs?.();
     };
   };
+  // A chat's outputs changed: every chat listing them hears it on its own
+  // topic, so an Outputs tab reads its list again instead of on a timer.
+  const outputsRepo = new ChatOutputsRepository(deps.db);
+  const outputChanges = new ChatOutputChanges({
+    listingChatsOf: (sessionId) =>
+      outputsRepo.listingChatsOf(sessionId, (ownerKey) => mainChatIdOf(ownerOf({ ownerKey }))),
+  });
+  deps.webchatRepo.onOutputsRecorded?.((sessionId) => outputChanges.notify(sessionId));
   // `session_running` here is the open chat's cue to look up the turn to
   // follow, so it needs no poll. It fires on every turn queued or ended, also
   // while the chat stays running.
@@ -1459,9 +1474,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const unsubscribeStatus = deps.concierge?.onMessageStatus?.((event) => {
       if (event.sessionId === sessionId) emit("message_status", event);
     });
+    const unsubscribeOutputs = outputChanges.subscribe(sessionId, (chatId) =>
+      emit(CHAT_OUTPUTS_CHANGED_EVENT, { chatId } satisfies ChatOutputsChangedEvent),
+    );
     return () => {
       runningListeners.delete(runningListener);
       writingListeners.delete(writingListener);
+      unsubscribeOutputs();
       unsubscribeMessages();
       unsubscribeUpdates();
       unsubscribeSessionName();
@@ -2798,7 +2817,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     await next();
   });
-  app.route("/", chatOutputsRoutes(deps));
+  app.route("/", chatOutputsRoutes(deps, { changes: outputChanges }));
 
   app.get("/sessions/:id/messages", async (c) => {
     const sessionId = c.req.param("id");

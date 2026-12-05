@@ -172,6 +172,7 @@ import {
   OutputLinksContext,
   type OutputLinks,
   outputOfLink,
+  outputsPushChanges,
 } from "./outputs/chat-outputs";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
@@ -2708,9 +2709,10 @@ export function Chat({
   useEffect(() => {
     if (outputsPane.sheetOpen) composerRef.current?.stopVoiceInput();
   }, [outputsPane.sheetOpen, composerRef]);
-  // A finished turn may have written or shown a file.
+  // A finished turn may have written or shown a file. A server that says when
+  // outputs change needs no guess.
   useEffect(() => {
-    if (turnEnds > 0 && outputsChatId) {
+    if (turnEnds > 0 && outputsChatId && !outputsPushChanges(queryClient, outputsChatId)) {
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(outputsChatId) });
     }
   }, [turnEnds, outputsChatId, queryClient]);

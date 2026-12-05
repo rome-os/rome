@@ -8,6 +8,18 @@ import type { FileKind } from "./file-kinds.js";
 export const CHAT_OUTPUT_KINDS = ["written", "shown"] as const;
 export type ChatOutputKind = (typeof CHAT_OUTPUT_KINDS)[number];
 
+/**
+ * An event on the chat's `chat.session:<chatId>` topic: the chat's outputs
+ * may have changed, so a client showing them reads the list again. A
+ * Concierge chat gets it for its task chats' outputs too.
+ */
+export const CHAT_OUTPUTS_CHANGED_EVENT = "outputs_changed";
+
+/** The payload of {@link CHAT_OUTPUTS_CHANGED_EVENT}. */
+export interface ChatOutputsChangedEvent {
+  chatId: string;
+}
+
 /** The task chat an output of a Concierge chat came from. */
 export interface ChatOutputSource {
   chatId: string;
@@ -54,6 +66,14 @@ export interface ChatOutputDto {
   from: ChatOutputSource | null;
   /** `GET` it for the file's bytes. Null while the file cannot be served. */
   contentUrl: string | null;
+  /**
+   * `GET` it with `?w=` and one of `IMAGE_THUMBNAIL_WIDTHS`
+   * (`@rome/api-types/image-thumbnails`) for a small WebP of a picture; an
+   * output's row asks for 160 or 320. Set only for a picture the instance can
+   * shrink (JPEG, PNG, WebP, and a GIF's first frame) that can be served;
+   * null otherwise. Absent from servers that make no thumbnails.
+   */
+  thumbnailUrl?: string | null;
 }
 
 /** `GET /api/chat/sessions/:id/outputs`, newest first. */
@@ -64,4 +84,10 @@ export interface ChatOutputsResponse {
    * list may grow. Absent from servers that read back while listing.
    */
   indexing?: boolean;
+  /**
+   * The server sends {@link CHAT_OUTPUTS_CHANGED_EVENT} whenever the list may
+   * have changed, so a client need not read it again on a timer. Absent from
+   * servers that do not, where a client reads it again while `indexing`.
+   */
+  pushesChanges?: boolean;
 }

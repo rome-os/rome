@@ -1,8 +1,11 @@
 import { Readable } from "node:stream";
 import type { ChatOutputSource, ChatOutputsResponse } from "@rome/api-types/chat-outputs";
+import { IMAGE_THUMBNAIL_WIDTHS, imageThumbnailWidthOf } from "@rome/api-types/image-thumbnails";
 import { Hono } from "hono";
+import type { ChatOutputChanges } from "../../chats/outputs/changes.js";
 import { ChatOutputs } from "../../chats/outputs/chat-outputs.js";
 import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
+import { fileIdentity, ImageThumbnails, THUMBNAIL_IMAGE_TYPES } from "../../assets/thumbnails.js";
 import { describeFile, parseRangeHeader } from "../../lib/file-browser-server.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
 import { ownerOf } from "../../webchat/owner.js";
@@ -10,6 +13,15 @@ import { isConciergeChat } from "../../webchat/privacy.js";
 import type { ApiDeps } from "../deps.js";
 
 type ChatOutputsApiDeps = Pick<ApiDeps, "db" | "concierge" | "webchatRepo">;
+
+export interface ChatOutputsRouteOptions {
+  /** Tells clients when a chat's outputs change; without it, lists say they do not. */
+  changes?: ChatOutputChanges;
+  /** The instance's thumbnail maker, shared with every route that serves one. */
+  thumbnails?: ImageThumbnails;
+  /** How long reading a chat back waits after each failure: test seam. */
+  backfillRetryMs?: readonly number[];
+}
 
 // Only these open in the browser. Same-origin with the dashboard, so html,
 // xml, js and anything unknown download instead of running.
@@ -49,8 +61,12 @@ export function rangeOf(
  * `/chat/sessions/:id/*`.
  * docs/domains/chats.md#outputs
  */
-export function chatOutputsRoutes(deps: ChatOutputsApiDeps): Hono {
+export function chatOutputsRoutes(
+  deps: ChatOutputsApiDeps,
+  options: ChatOutputsRouteOptions = {},
+): Hono {
   const app = new Hono();
+  const thumbnails = options.thumbnails ?? new ImageThumbnails();
   const outputs = new ChatOutputs({
     repo: new ChatOutputsRepository(deps.db),
     chat: async (id) => {
@@ -58,6 +74,8 @@ export function chatOutputsRoutes(deps: ChatOutputsApiDeps): Hono {
       return chat ? { id: chat.id, projectDir: projectDirOf(chat.projectPath) } : null;
     },
     messages: (id) => deps.webchatRepo.getMessages(id),
+    changes: options.changes,
+    backfillRetryMs: options.backfillRetryMs,
   });
 
   /** The chat, and the task chats it started when it is a Concierge chat; null when it is gone. */
@@ -73,7 +91,62 @@ export function chatOutputsRoutes(deps: ChatOutputsApiDeps): Hono {
     const chat = await chatOf(chatId);
     if (!chat) return c.json({ error: "Session not found" }, 404);
     const { outputs: list, indexing } = await outputs.list(chatId, chat.taskChats);
-    return c.json({ outputs: list, indexing } satisfies ChatOutputsResponse);
+    return c.json({
+      outputs: list,
+      indexing,
+      ...(options.changes ? { pushesChanges: true } : {}),
+    } satisfies ChatOutputsResponse);
+  });
+
+  // A picture's small WebP, made once and kept (`ImageThumbnails`). Anything
+  // that cannot be one answers 404, so a client shows the file's icon and
+  // never falls back to the whole picture.
+  app.get("/chat/sessions/:id/outputs/:outputId/thumbnail", async (c) => {
+    const chatId = c.req.param("id");
+    const notFound = () => c.json({ error: "Not found" }, 404);
+    const width = imageThumbnailWidthOf(c.req.query("w"));
+    if (width === null) {
+      return c.json({ error: `w must be one of ${IMAGE_THUMBNAIL_WIDTHS.join(", ")}` }, 400);
+    }
+    const chat = await chatOf(chatId);
+    if (!chat) return notFound();
+    const file = await outputs.open(chatId, c.req.param("outputId"), chat.taskChats);
+    if (!file) return notFound();
+    try {
+      const { mimeType } = describeFile(file.path);
+      if (!THUMBNAIL_IMAGE_TYPES.has(mimeType)) return notFound();
+      const info = await file.handle.stat();
+      const source = {
+        identity: fileIdentity({ path: file.path, mtimeMs: info.mtimeMs, size: info.size }),
+        size: info.size,
+        mimeType,
+        // The descriptor that was checked, never the path opened again.
+        read: () => file.handle.readFile(),
+      };
+      const etag = `"${thumbnails.keyOf(source, width)}"`;
+      const headers = {
+        "Cache-Control": "private, no-cache",
+        ETag: etag,
+        "X-Content-Type-Options": "nosniff",
+      };
+      const validators = (c.req.header("If-None-Match") ?? "").split(",").map((tag) => tag.trim());
+      if (validators.some((tag) => tag === "*" || tag.replace(/^W\//, "") === etag)) {
+        return new Response(null, { status: 304, headers });
+      }
+      const bytes = await thumbnails.bytes(source, width);
+      if (!bytes) return notFound();
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          ...headers,
+          "Content-Length": String(bytes.length),
+          "Content-Security-Policy": `${CSP}; sandbox`,
+          "Content-Type": "image/webp",
+        },
+      });
+    } finally {
+      await file.handle.close();
+    }
   });
 
   app.get("/chat/sessions/:id/outputs/:outputId/content", async (c) => {

@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { ChatOutputDto } from "@rome/api-types/chat-outputs";
-import { chatTasksTopicName } from "@rome/api-types/live-events";
+import { chatSessionTopicName, chatTasksTopicName } from "@rome/api-types/live-events";
 import { TASK_LIST_CHANGED_EVENT } from "@rome/api-types/task-list";
 import i18n from "@/i18n";
 import { LiveEventsClientContext } from "@/hooks/use-live-events";
@@ -22,7 +22,7 @@ import {
   fileKindOf,
   readPrefix,
 } from "./OutputsPanel";
-import { outputOfLink } from "./chat-outputs";
+import { indexingRefetchOf, outputOfLink } from "./chat-outputs";
 import { projectPathOf } from "./OutputEditor";
 
 // The editor is the Projects page's own browser; here it shows what it was
@@ -88,6 +88,7 @@ function earlierToday(): string {
 let outputs: ChatOutputDto[];
 let files: Record<string, string>;
 let indexing: boolean;
+let pushesChanges: boolean | undefined;
 /** What `/api/projects/resolve` answers for a logical path; anything else is missing. */
 let resolved: Record<string, { editable?: boolean; size?: number; kind?: string }>;
 
@@ -117,6 +118,7 @@ beforeEach(() => {
   files = {};
   outputs = [];
   indexing = false;
+  pushesChanges = undefined;
   resolved = {};
   browser.canLeave = true;
   browser.mounts = 0;
@@ -126,7 +128,7 @@ beforeEach(() => {
     rs.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/chat/sessions/chat-1/outputs") {
-        return new Response(JSON.stringify({ outputs, indexing }), {
+        return new Response(JSON.stringify({ outputs, indexing, pushesChanges }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -490,6 +492,48 @@ describe("OutputsPanel", () => {
       data: { chatId: "chat-1" },
     });
     expect(await screen.findByRole("button", { name: "Report.md" })).toBeTruthy();
+  });
+
+  it("reads again when the server says the chat's outputs changed", async () => {
+    pushesChanges = true;
+    outputs = [output("notes", { name: "notes.md", mimeType: "text/markdown" })];
+    renderPanel({ taskChats: true });
+    await screen.findByRole("list", { name: "Today" });
+    outputs = [output("report", { name: "report.md" }), ...outputs];
+    acceptLatestSocket().receive({
+      type: "event",
+      topic: chatSessionTopicName("chat-1"),
+      event: "outputs_changed",
+      data: { chatId: "chat-1" },
+    });
+    expect(await screen.findByRole("button", { name: "Report.md" })).toBeTruthy();
+  });
+
+  it("shows a picture's thumbnail at its row's width, and its icon when the thumbnail fails", async () => {
+    outputs = [
+      output("shot", {
+        name: "shot.png",
+        mimeType: "image/png",
+        fileKind: "image",
+        thumbnailUrl: "/api/chat/sessions/chat-1/outputs/shot/thumbnail",
+      }),
+      output("plan", { name: "plan.png", mimeType: "image/png", fileKind: "image" }),
+    ];
+    const view = renderPanel();
+    await screen.findByRole("list", { name: "Today" });
+    const thumbnails = view.container.querySelectorAll<HTMLImageElement>(
+      "[data-testid=output-thumbnail]",
+    );
+    // Only the picture the server can shrink has one; the other shows its icon.
+    expect(thumbnails).toHaveLength(1);
+    expect(thumbnails[0].getAttribute("src")).toBe(
+      "/api/chat/sessions/chat-1/outputs/shot/thumbnail?w=160",
+    );
+    expect(thumbnails[0].getAttribute("loading")).toBe("lazy");
+    fireEvent.error(thumbnails[0]);
+    await waitFor(() =>
+      expect(view.container.querySelector("[data-testid=output-thumbnail]")).toBeNull(),
+    );
   });
 
   it("says so when the chat has no outputs", async () => {
@@ -857,6 +901,15 @@ describe("outputTypeOf and outputTitle", () => {
     expect(outputTitle("Rome 发布摘要.md")).toBe("Rome 发布摘要.md");
     expect(outputTitle("README")).toBe("README");
     expect(outputTitle(".env")).toBe(".env");
+  });
+});
+
+describe("indexingRefetchOf", () => {
+  it("reads again on a timer only while indexing, on a server that does not push changes", () => {
+    expect(indexingRefetchOf({ outputs: [], indexing: true })).toBe(3000);
+    expect(indexingRefetchOf({ outputs: [], indexing: true, pushesChanges: true })).toBe(false);
+    expect(indexingRefetchOf({ outputs: [], indexing: false })).toBe(false);
+    expect(indexingRefetchOf(undefined)).toBe(false);
   });
 });
 

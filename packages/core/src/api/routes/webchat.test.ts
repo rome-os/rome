@@ -1,3 +1,4 @@
+import { getProjectsRoot } from "../../paths.js";
 import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
 import { SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
@@ -9140,6 +9141,42 @@ describe("Webchat API", () => {
         ),
       ).toBe(true);
       stop();
+    });
+
+    it("tells an open chat its outputs changed once a turn records one", async () => {
+      const sessionId = "sess-outputs-changed";
+      await deps.webchatRepo.createSession(sessionId, "Outputs");
+      const { runtime } = createWebchatRuntime(deps);
+      const told: unknown[] = [];
+      const stop = runtime.subscribeSessionEvents(sessionId, (event, data) => {
+        if (event === "outputs_changed") told.push(data);
+      });
+      const file = join(getProjectsRoot(), "outputs-changed", "notes.md");
+      await deps.webchatRepo.appendTraceBlocks({
+        messageId: "outputs-trace",
+        sessionId,
+        turnId: "t1",
+        startSeq: 0,
+        blocks: [
+          { type: "turn_start", turnId: "t1" },
+          { type: "tool_use", id: "w1", tool: "Write", input: { file_path: file } },
+          { type: "tool_result", toolUseId: "w1", tool: "Write", output: "ok" },
+        ],
+      });
+      expect(told).toEqual([{ chatId: sessionId }]);
+      stop();
+      await deps.webchatRepo.appendTraceBlocks({
+        messageId: "outputs-trace-2",
+        sessionId,
+        turnId: "t2",
+        startSeq: 0,
+        blocks: [
+          { type: "turn_start", turnId: "t2" },
+          { type: "tool_use", id: "w2", tool: "Write", input: { file_path: `${file}.bak` } },
+          { type: "tool_result", toolUseId: "w2", tool: "Write", output: "ok" },
+        ],
+      });
+      expect(told).toHaveLength(1);
     });
 
     it("counts a quiet backend turn as busy only once it says something", async () => {
