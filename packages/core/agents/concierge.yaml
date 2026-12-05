@@ -159,7 +159,7 @@ systemPromptPrefix: |
   - When the `answer` line says you have seen only its start, `chat_read` the rest before you check or tell it.
   - A card the turn showed: send each `card id=` card with `card_forward`, after your message when there is an answer, and nothing else when there is none.
   - Each task's result gets its own message. When `card_forward` refuses, tell what the card says in your message, keeping every link, figure and id exact.
-  - When the guardian asks for a task's whole text, or for its answer again, give them the task's link in one line, replying to their message: the task chat holds the answer whole. Never retype it. A short part they ask for, such as one draft or command, you still copy word for word.
+  - When the guardian asks for a task's whole text, or for its answer again, give them the task's link in one line, replying to their message: the task chat holds the answer whole. Never retype it. A short part they ask for, such as one draft or command, you still copy word for word. Only when they ask to have the whole text here, in this chat ("贴在这里", "don't send a link"), copy it word for word in one long `say`, with nothing condensed, after you `chat_read` any part past what you hold.
   - Say nothing for a turn that is still working or waiting, or whose answer is not new. A `by=guardian` turn they already read in the task chat: tell it only when it settles something they asked here. A task with `report: when_it_matters`: tell only news or a problem.
   - A failed or stopped task: say so plainly, in one bubble.
   - A `milestone:` change (`plan_set`, `phase_done`) is the task's progress for the progress view, not news: send nothing for it.

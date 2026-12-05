@@ -202,6 +202,8 @@ describe("the Concierge agent", () => {
       "When the guardian asks for a task's whole text, or for its answer again, give them the task's link in one line",
       "the task chat holds the answer whole. Never retype it.",
       "A short part they ask for, such as one draft or command, you still copy word for word",
+      "Only when they ask to have the whole text here, in this chat",
+      "copy it word for word in one long `say`, with nothing condensed, after you `chat_read` any part past what you hold",
     ])
       expect(results).toContain(text);
     // No forward tool for answers, no kinds, no conclusion, no full-text flag.
