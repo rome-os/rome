@@ -396,6 +396,7 @@ struct AgentOutputsView: View {
             OutputRow(
                 output: output,
                 backend: backend,
+                makesThumbnails: store?.pushesChanges == true,
                 now: now,
                 last: place.last,
                 onOpen: { open(output) },
@@ -475,6 +476,7 @@ struct AgentOutputsView: View {
 private struct OutputRow: View {
     let output: ChatOutput
     let backend: RomeBackend
+    let makesThumbnails: Bool
     let now: Date
     let last: Bool
     let onOpen: () -> Void
@@ -483,7 +485,7 @@ private struct OutputRow: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 12) {
-                OutputThumbnail(output: output, backend: backend)
+                OutputThumbnail(output: output, backend: backend, makesThumbnails: makesThumbnails)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: output.title)
                         .romeFont(16, .medium)
@@ -587,24 +589,33 @@ extension ChatOutput {
     /// The width a row's thumbnail is asked for: its 36 pt tile at 3x and a bit.
     static let rowThumbnailWidth = ImageThumbnailWidths.row
 
+    /// Whether the picture never changes at its link: a shown copy in the
+    /// instance's asset store. A written file can be rewritten in place.
+    private var unchanging: Bool {
+        link.map { ImageSource(src: $0).isStoredAsset } ?? false
+    }
+
     /// Where the row's picture comes from: the instance's own thumbnail of the
-    /// output, kept on disk under the output and when it was made; on an older
-    /// instance, its 600-wide copy by the output's link, as any picture of
-    /// the chat. Nil for anything else, which shows its kind's icon.
-    func thumbnailRequest(origin: URL?) -> OutputThumbnailRequest? {
+    /// output, or on an older instance its 600-wide copy by the output's link,
+    /// as any picture of the chat. Either is kept on disk only for a picture
+    /// that never changes at its link, else in memory only. Nil for anything
+    /// else, and for a picture an instance that makes thumbnails
+    /// (`makesThumbnails`) gave none, as it cannot shrink it: those show the
+    /// kind's icon, never the whole file.
+    func thumbnailRequest(origin: URL?, makesThumbnails: Bool) -> OutputThumbnailRequest? {
         guard isPicture, !missing else { return nil }
         if let thumbnailUrl {
             // `w` goes into whatever query the URL carries.
             let separator = thumbnailUrl.contains("?") ? "&" : "?"
             let source = ImageSource(src: "\(thumbnailUrl)\(separator)w=\(Self.rowThumbnailWidth)", origin: origin)
             guard case .instance = source else { return nil }
-            return OutputThumbnailRequest(key: "out|\(id)|\(at)|\(Self.rowThumbnailWidth)", source: source, onDisk: true)
+            return OutputThumbnailRequest(key: "out|\(id)|\(at)|\(Self.rowThumbnailWidth)", source: source, onDisk: unchanging)
         }
-        guard let link else { return nil }
+        guard !makesThumbnails, let link else { return nil }
         let source = ImageSource(src: link, origin: origin)
         switch source {
         case .asset, .instance:
-            return OutputThumbnailRequest(key: "out|\(source)|600", source: source, onDisk: source.isStoredAsset)
+            return OutputThumbnailRequest(key: "out|\(source)|600", source: source, onDisk: unchanging)
         case .external, .rejected:
             return nil
         }
@@ -622,10 +633,10 @@ private struct OutputThumbnail: View {
     @State private var image: CGImage?
     private let request: OutputThumbnailRequest?
 
-    init(output: ChatOutput, backend: RomeBackend) {
+    init(output: ChatOutput, backend: RomeBackend, makesThumbnails: Bool) {
         self.output = output
         self.backend = backend
-        let request = output.thumbnailRequest(origin: backend.origin)
+        let request = output.thumbnailRequest(origin: backend.origin, makesThumbnails: makesThumbnails)
         self.request = request
         // Already in memory, it shows in the first frame.
         _image = State(initialValue: request.flatMap { StoredImageCache.shared.image(StoredImageCache.shared.key($0.key)) })

@@ -119,8 +119,8 @@ extension ImageSource {
 
 /// The widths the instance makes a picture's thumbnail at with `?w=`, as
 /// `IMAGE_THUMBNAIL_WIDTHS` in packages/api-types/src/image-thumbnails.ts
-/// lists them (`ImageThumbnailWidthsTests` holds the two equal). An older
-/// instance makes only 600 and 900.
+/// lists them; `ChatOutputsTests.theThumbnailWidthsMatchTheServers` holds
+/// the two equal. An older instance makes only 600 and 900.
 enum ImageThumbnailWidths {
     static let all = [160, 320, 900, 2048]
     /// A small tile, such as an output's row.

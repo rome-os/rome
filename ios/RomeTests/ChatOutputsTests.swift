@@ -155,25 +155,31 @@ private let outputsJSON = #"""
         #expect(theirs.contains(ImageThumbnailWidths.row))
     }
 
-    /// A picture loads the instance's small thumbnail, kept on disk under the
-    /// output; an older instance's picture its 600-wide copy; anything else nothing.
+    /// A picture loads the instance's small thumbnail, an older instance's
+    /// picture its 600-wide copy; only a shown copy, which never changes at
+    /// its link, is kept on disk. Anything else loads nothing.
     @Test func aRowAsksForTheSmallThumbnail() throws {
         var output = try decoded().outputs[1]
-        #expect(output.thumbnailRequest(origin: nil)?.source == ImageSource(src: "/api/assets/abc.jpg"))
-        #expect(output.thumbnailRequest(origin: nil)?.onDisk == true)
+        #expect(output.thumbnailRequest(origin: nil, makesThumbnails: false)?.source == ImageSource(src: "/api/assets/abc.jpg"))
+        #expect(output.thumbnailRequest(origin: nil, makesThumbnails: false)?.onDisk == true)
         output.thumbnailUrl = "/api/chat/sessions/c1/outputs/o2/thumbnail"
-        let request = try #require(output.thumbnailRequest(origin: nil))
+        let request = try #require(output.thumbnailRequest(origin: nil, makesThumbnails: true))
         #expect(request.source == .instance(path: "/chat/sessions/c1/outputs/o2/thumbnail", query: "w=160"))
         #expect(request.onDisk)
         #expect(request.key.contains(output.id) && request.key.contains(output.at))
-        var project = output
-        project.thumbnailUrl = nil
-        project.link = "/projects/demo/hotel.jpg"
-        #expect(project.thumbnailRequest(origin: nil)?.onDisk == false)
+        // A written file can be rewritten in place: memory only, either way.
+        var written = output
+        written.link = "/projects/demo/hotel.jpg"
+        #expect(written.thumbnailRequest(origin: nil, makesThumbnails: true)?.onDisk == false)
+        written.thumbnailUrl = nil
+        #expect(written.thumbnailRequest(origin: nil, makesThumbnails: false)?.onDisk == false)
+        // An instance that makes thumbnails gave none: it cannot shrink the
+        // picture, so the row shows the icon, never the whole file.
+        #expect(written.thumbnailRequest(origin: nil, makesThumbnails: true) == nil)
         var gone = output
         gone.missing = true
-        #expect(gone.thumbnailRequest(origin: nil) == nil)
-        #expect(try decoded().outputs[0].thumbnailRequest(origin: nil) == nil)
+        #expect(gone.thumbnailRequest(origin: nil, makesThumbnails: true) == nil)
+        #expect(try decoded().outputs[0].thumbnailRequest(origin: nil, makesThumbnails: true) == nil)
     }
 
     /// Rows come one per line, so a lazy list makes only those on screen;
