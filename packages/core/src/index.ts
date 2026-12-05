@@ -306,6 +306,7 @@ import { listConnectionViews } from "./api/routes/connections.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
 import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
 import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
+import { slackAccounts } from "./chats/connected-accounts/slack-accounts.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
 import { createAppStartedDispatcher } from "./apps/app-started.js";
 import { AgentSessionBridge } from "./core/agent-session-bridge.js";
@@ -475,6 +476,8 @@ import {
 } from "./relay/drainer.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
+import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
+import { SLACK_APP_KIND } from "./connections/integrations/slack-app.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
 import { deliverSlackFrame, SlackSetupHolds } from "./connections/kinds/slack-app/drain.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
@@ -2381,13 +2384,17 @@ async function main() {
   const hookAgentOf = byAccount(accounts, accountAgentOf, channelAgentOf);
   const { RomeCloudMailProvider } = await import("./connections/kinds/email/rome-cloud-mail.js");
   const mailProvider = new RomeCloudMailProvider();
+  // The Slack accounts people connect in Settings → Team.
+  const teamSlackAccounts = slackAccounts(db, accountProfilesRepo);
+  const slackAppCloud = romeCloudSlackApp(config.slackGatewayUrl);
   registerBuiltinConnections(connectionRegistry, {
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
     // in this instance's own relay mailbox (drained below).
     slackApp: {
       api: createSlackAppWebApi(config.slackGatewayUrl),
-      cloud: romeCloudSlackApp(config.slackGatewayUrl),
+      cloud: slackAppCloud,
+      accountLinked: (link) => teamSlackAccounts.linked(link),
       depositUrl: async () => {
         const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
         return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
@@ -2465,6 +2472,23 @@ async function main() {
           return personId ? teamDiscordAccounts.of(personId) : null;
         },
         unlinked: (personId, userId) => teamDiscordAccounts.unlinked(personId, userId),
+      },
+    }),
+    slackAppTeam({
+      cloud: slackAppCloud,
+      requester: requestRomeCloudAccount,
+      isOn: () =>
+        connectionRegistry.all().some((connection) => connection.connectionKind === SLACK_APP_KIND),
+      person: async () => ownBrowserPerson(db, await currentSessionActor()),
+      accounts: {
+        of: (personId, teamId) => teamSlackAccounts.of(personId, teamId),
+        teamNames: (teamId) =>
+          teamSlackAccounts.byEmail([...dashboardAccessState.cloudEmails()], teamId),
+        guardian: async (teamId) => {
+          const personId = await guardianPerson(db);
+          return personId ? teamSlackAccounts.of(personId, teamId) : null;
+        },
+        unlinked: (personId, teamId) => teamSlackAccounts.unlinked(personId, teamId),
       },
     }),
     linkedin({
@@ -2563,7 +2587,12 @@ async function main() {
         tell: answerUnknownSenders({
           registry: connectionRegistry,
           publicOrigin: () => getConfiguredInstanceOrigin(),
-          connectsOnTeam: (connectionKind) => connectionKind === DISCORD_APP_KIND,
+          connectsOnTeam: (connectionKind) =>
+            connectionKind === DISCORD_APP_KIND
+              ? "Discord"
+              : connectionKind === SLACK_APP_KIND
+                ? "Slack"
+                : null,
         }),
         isRomes: (account) =>
           connectedAccounts.get({ platform: account.platform, accountId: account.id }) !== null,

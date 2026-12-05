@@ -12,8 +12,8 @@ const log = createLogger("unknown-sender-answer");
 /** The dashboard page where a person gets a code for their account. */
 export const CONNECT_ACCOUNT_PATH = "/connect-account";
 
-/** The dashboard page where a person connects their Discord account, with no
- *  code: Settings → Team. */
+/** The dashboard page where a person connects their account on one of Rome's
+ *  own apps, with no code: Settings → Team. */
 export const TEAM_PATH = "/settings/team";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -31,13 +31,13 @@ export function unknownSenderAnswer(link: string): string {
   );
 }
 
-/** The answer to an account on Rome's own Discord bot, with this Rome's
- *  Settings → Team page as `link`: such an account is connected there, with
- *  no code. */
-export function unknownDiscordSenderAnswer(link: string): string {
+/** The answer to an account on one of Rome's own apps, `app` being "Discord"
+ *  or "Slack", with this Rome's Settings → Team page as `link`: such an
+ *  account is connected there, with no code. */
+export function unknownTeamSenderAnswer(app: string, link: string): string {
   return (
-    "This Discord account is not connected to anyone on this Rome yet. " +
-    `If you use this Rome, open ${link} and choose Connect Discord under your name.`
+    `This ${app} account is not connected to anyone on this Rome yet. ` +
+    `If you use this Rome, open ${link} and choose Connect ${app} under your name.`
   );
 }
 
@@ -46,10 +46,11 @@ export function unknownDiscordSenderAnswer(link: string): string {
 function answerOn(
   connectionKind: string,
   origin: string,
-  connectsOnTeam: (connectionKind: string) => boolean,
+  connectsOnTeam: (connectionKind: string) => string | null,
 ): string {
-  return connectsOnTeam(connectionKind)
-    ? unknownDiscordSenderAnswer(`${origin}${TEAM_PATH}`)
+  const app = connectsOnTeam(connectionKind);
+  return app
+    ? unknownTeamSenderAnswer(app, `${origin}${TEAM_PATH}`)
     : unknownSenderAnswer(`${origin}${CONNECT_ACCOUNT_PATH}`);
 }
 
@@ -60,11 +61,12 @@ export interface UnknownSenderAnswerDeps {
   publicOrigin(): string | null;
   /** Milliseconds since the epoch. Defaults to `Date.now`. */
   now?(): number;
-  /** Whether an account on a connection of this kind is connected on
-   *  Settings → Team, with no code, as on Rome's own Discord bot. Every other
-   *  kind, a guardian's own Discord bot included, keeps the code. Defaults to
-   *  none. */
-  connectsOnTeam?(connectionKind: string): boolean;
+  /** The app's name, such as "Discord", when an account on a connection of
+   *  this kind is connected on Settings → Team, with no code, as on Rome's
+   *  own Discord bot and Slack app; null otherwise. Every other kind, a
+   *  guardian's own Discord bot or Slack app included, keeps the code.
+   *  Defaults to none. */
+  connectsOnTeam?(connectionKind: string): string | null;
 }
 
 /**
@@ -111,11 +113,7 @@ export function answerUnknownSenders(
 
     try {
       const connection = deps.registry.get(message.connectionId);
-      const text = answerOn(
-        connection.connectionKind,
-        origin,
-        deps.connectsOnTeam ?? (() => false),
-      );
+      const text = answerOn(connection.connectionKind, origin, deps.connectsOnTeam ?? (() => null));
       const reply = { replyToMessageId: message.platformMessageId };
       const visibly = async () => {
         const visibleAt = now();

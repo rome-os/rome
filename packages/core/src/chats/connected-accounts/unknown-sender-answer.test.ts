@@ -5,7 +5,7 @@ import type { UnknownSenderMessage } from "../../participation/unknown-senders.j
 import {
   ANSWERED_KEPT,
   answerUnknownSenders,
-  unknownDiscordSenderAnswer,
+  unknownTeamSenderAnswer,
   unknownSenderAnswer,
 } from "./unknown-sender-answer.js";
 
@@ -81,7 +81,12 @@ function harness(
     },
     publicOrigin: () => (options.origin === undefined ? ORIGIN : options.origin),
     now: () => clock,
-    ...(options.connectsOnTeam ? { connectsOnTeam: (kind: string) => kind === "discord_app" } : {}),
+    ...(options.connectsOnTeam
+      ? {
+          connectsOnTeam: (kind: string) =>
+            kind === "discord_app" ? "Discord" : kind === "slack_app" ? "Slack" : null,
+        }
+      : {}),
   });
   return {
     tell,
@@ -121,7 +126,15 @@ describe("answerUnknownSenders", () => {
   it("points an account on Rome's own Discord bot at Settings → Team, where it connects with no code", async () => {
     const { tell, sent } = harness({ kind: "discord_app", connectsOnTeam: true });
     await tell({ ...message(), sender: { platform: "discord", id: "100000000000000001" } });
-    expect(sent[0]?.text).toBe(unknownDiscordSenderAnswer(`${ORIGIN}/settings/team`));
+    expect(sent[0]?.text).toBe(unknownTeamSenderAnswer("Discord", `${ORIGIN}/settings/team`));
+    expect(sent[0]?.text).not.toContain("code");
+  });
+
+  it("points an account on Rome's own Slack app at Settings → Team too", async () => {
+    const { tell, sent } = harness({ kind: "slack_app", connectsOnTeam: true });
+    await tell({ ...message(), sender: { platform: "slack", id: "T1/U1" } });
+    expect(sent[0]?.text).toBe(unknownTeamSenderAnswer("Slack", `${ORIGIN}/settings/team`));
+    expect(sent[0]?.text).toContain("Connect Slack");
     expect(sent[0]?.text).not.toContain("code");
   });
 
