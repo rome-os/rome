@@ -30,7 +30,7 @@ The helper sets a new **stop mark** when the person presses Stop and every time 
 
 Not yet true: a session lasts a fixed five minutes and starts with an approval.
 
-**Which apps may the agent touch?** Every app except the **blocked apps**, which the agent can never see into or act on. They are Rome and its helper, the Privacy & Security panes of System Settings, Keychain Access, password managers, macOS security prompts, and Terminal, because Rome runs commands through the device's command channel instead. The helper checks a window's app before reading its content and before sending it input. Not yet true: no app is blocked.
+**Which apps may the agent touch?** Every app except the **blocked apps**, which the agent can never see into or act on. They are Rome and its helper, the Privacy & Security panes of System Settings, Keychain Access, password managers, macOS security prompts, and terminal apps such as Terminal and iTerm, because Rome runs commands through the device's command channel instead. The helper checks a window's app before reading its content and before sending it input. Not yet true: no app is blocked.
 
 **How does the person see and stop it?** While a lease is active, the menu bar shows that Rome is in control and offers **Stop**.
 
@@ -61,7 +61,7 @@ Not yet true: a session lasts a fixed five minutes and starts with an approval.
 
 ## Behavior at the edges
 
-1. **`system:use_computer` acts only for a live guardian turn in a guardian-exclusive dashboard chat.** Any other caller in Core is refused before the Mac is contacted. Partly checked: unit tests cover a shared dashboard, a member-readable chat, another routine, and a hook, and no end-to-end run covers a routine or hook.
+1. **`system:use_computer` acts only for a live guardian turn in a guardian-exclusive dashboard chat.** Any other use in Core, such as a routine, a hook or a shared chat, is refused before the Mac is contacted. Partly checked: unit tests cover a shared dashboard, a member-readable chat, another routine, and a hook, and no end-to-end run covers a routine or hook.
 2. **Every call answers with a status the agent can act on, without waiting.** The status is active, or refused with its reason. Busy and an ended lease are reasons like the others, in the order of the refusal constraint. Not yet true: a request can wait for an approval and resume the turn later.
 3. **The helper and its callers state a protocol version, and a mismatch is refused with what to update.** The Rome Mac app and the command line share one helper, so an older caller can meet a newer helper, and Core can be older or newer than the Mac. Not yet true.
 4. **Observe returns a screenshot inline to the model when asked and within the inline size limit, and nowhere else.** Not yet true (#3107).
