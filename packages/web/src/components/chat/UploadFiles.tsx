@@ -6,7 +6,10 @@ import { cn } from "@/lib/utils";
 // One picture keeps its shape, at most 320 by 240, so it asks for the 900
 // thumbnail to stay sharp on a dense screen. Several are 132 px squares, for
 // which the 320 one is enough.
-const SINGLE_PICTURE = "max-h-60 max-w-[min(100%,20rem)] rounded-16 ring-1 ring-border";
+// The width cap sits on the wrapper: the wrapper takes the picture's natural
+// width, so a cap on the picture alone left a wide one short of the edge.
+const SINGLE_WRAPPER = "my-0 max-w-[min(100%,20rem)]";
+const SINGLE_PICTURE = "max-h-60 max-w-full rounded-16 ring-1 ring-border";
 const PICTURE_TILE = "size-33 max-h-none max-w-none rounded-12 object-cover ring-1 ring-border";
 
 /**
@@ -44,7 +47,7 @@ export function UploadFiles({
               key={upload.url}
               src={upload.url}
               alt={upload.label}
-              wrapperClassName="my-0"
+              wrapperClassName={pictures.length === 1 ? SINGLE_WRAPPER : "my-0"}
               className={pictures.length === 1 ? SINGLE_PICTURE : PICTURE_TILE}
               thumbnailWidth={pictures.length === 1 ? 900 : 320}
             />

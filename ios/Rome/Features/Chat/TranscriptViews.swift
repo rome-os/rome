@@ -318,10 +318,11 @@ enum UserImageShape: Equatable {
     /// The photo's own shape, fit inside this box and the width there is.
     case natural(CGSize)
 
-    /// The size a picture of `pixels` takes at most in `box`, at its own shape.
+    /// The size a picture of `pixels` takes at most in `box`, at its own
+    /// shape. A smaller one keeps its size, a pixel to a point, as on the web.
     nonisolated static func fitted(_ pixels: CGSize, in box: CGSize) -> CGSize {
         guard pixels.width > 0, pixels.height > 0 else { return box }
-        let scale = min(box.width / pixels.width, box.height / pixels.height)
+        let scale = min(1, box.width / pixels.width, box.height / pixels.height)
         return CGSize(width: pixels.width * scale, height: pixels.height * scale)
     }
 }

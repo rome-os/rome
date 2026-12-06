@@ -133,6 +133,7 @@ import UIKit
         #expect(UserImageShape.fitted(CGSize(width: 1600, height: 1200), in: box) == CGSize(width: 320, height: 240))
         #expect(UserImageShape.fitted(CGSize(width: 1920, height: 1080), in: box) == CGSize(width: 320, height: 180), "a wide one is held by the width")
         #expect(UserImageShape.fitted(CGSize(width: 1200, height: 1600), in: box) == CGSize(width: 180, height: 240), "a tall one is held by the height")
+        #expect(UserImageShape.fitted(CGSize(width: 100, height: 80), in: box) == CGSize(width: 100, height: 80), "a small one is not blown up")
     }
 }
 
