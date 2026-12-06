@@ -70,6 +70,7 @@ private struct LinkedFileViewer: ViewModifier {
                 // The viewer shows this one file, already downloaded.
                 PhotoViewer(images: [picture.file.viewerImage], start: 0)
                     .environment(\.apiFileLoader) { _, _ in picture.data }
+                    .environment(\.instancePictures, nil)
             }
             .fullScreenCover(item: $playing) { item in
                 StreamPlayer(item: item) { notice = String(localized: "Failed to load the file") }

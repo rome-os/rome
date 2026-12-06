@@ -269,6 +269,7 @@ extension UserImage {
 /// One photo large, or two to a row.
 private struct UserImageGrid: View {
     let images: [UserImage]
+    @Environment(\.instancePictures) private var pictures
     @State private var viewer: PhotoViewerStart?
 
     private var gallery: [ViewerImage] { ViewerImage.gallery(images) }
@@ -282,7 +283,7 @@ private struct UserImageGrid: View {
         let width = CGFloat(count) * side + CGFloat(count - 1) * 6
         LazyVGrid(columns: columns, alignment: .trailing, spacing: 6) {
             ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                UserImageTile(image: image)
+                UserImageTile(image: image, width: images.count == 1 ? ImageThumbnailWidths.chat : ImageThumbnailWidths.smallTile(newer: pictures?.makesNewerWidths ?? false))
                     .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .contentShape(Rectangle())
@@ -299,21 +300,29 @@ private struct UserImageGrid: View {
     }
 }
 
-private struct UserImageTile: View {
+struct UserImageTile: View {
     let image: UserImage
-    /// A width the server offers; the tile only needs a small thumbnail.
-    private static let assetWidth = 600
+    /// The thumbnail width asked for: one the server offers (`ImageWidths`).
+    let width: Int
     @Environment(\.assetLoader) private var assetLoader
     @Environment(\.apiFileLoader) private var apiLoader
+    @Environment(\.instancePictures) private var pictures
     @State private var loaded: CGImage?
     @State private var failed = false
 
-    init(image: UserImage) {
+    init(image: UserImage, width: Int) {
         self.image = image
+        self.width = width
         // Already in memory, it shows in the first frame, with no spinner.
         if case .stored(let upload) = image {
-            _loaded = State(initialValue: StoredImageCache.shared.image(StoredImageCache.shared.key(upload.assetPath)))
+            _loaded = State(initialValue: StoredImageCache.shared.image(StoredImageCache.shared.key(Self.cacheName(upload, width: width))))
         }
+    }
+
+    /// Where the tile's picture is kept: by file and width, as a photo sent
+    /// from this phone is kept too (`TranscriptStore`).
+    nonisolated static func cacheName(_ upload: UploadLines.Upload, width: Int) -> String {
+        "\(upload.assetPath)|w\(width)"
     }
 
     var body: some View {
@@ -346,11 +355,14 @@ private struct UserImageTile: View {
 
     private func load(_ upload: UploadLines.Upload) async {
         do {
+            let (source, width, pictures, assetLoader, apiLoader) = (upload.source, width, pictures, assetLoader, apiLoader)
             loaded = try await StoredImageCache.shared.load(
-                upload.assetPath, maxPixel: ComposerImage.thumbnailPixels, onDisk: upload.source.isStoredAsset
-            ) {
-                try await ImageFetch.data(
-                    upload.source, assetLoader: assetLoader, apiLoader: apiLoader, width: Self.assetWidth
+                Self.cacheName(upload, width: width), maxPixel: min(CGFloat(width), ComposerImage.thumbnailPixels),
+                keeping: ImageFetch.keeping(source, pictures: pictures)
+            ) { etag in
+                try await ImageFetch.picture(
+                    source, width: width, etag: etag, pictures: pictures,
+                    assetLoader: assetLoader, apiLoader: apiLoader
                 )
             }
         } catch is CancellationError {

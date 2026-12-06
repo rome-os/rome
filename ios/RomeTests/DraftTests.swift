@@ -15,7 +15,7 @@ import Testing
         for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
-    private func photo(_ byte: UInt8) -> ComposerImage { ComposerImage(jpeg: Data([0xFF, 0xD8, byte])) }
+    private func photo(_ byte: UInt8) -> ComposerImage { ComposerImage(data: Data([0xFF, 0xD8, byte])) }
 
     private func cleanUp() { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
 
@@ -33,7 +33,7 @@ import Testing
         let draft = await store().load(chat: "concierge")
         #expect(draft?.text == "Half a thought")
         #expect(draft?.photos.map(\.id) == photos.map(\.id))
-        #expect(draft?.photos.map(\.jpeg) == photos.map(\.jpeg))
+        #expect(draft?.photos.map(\.data) == photos.map(\.data))
         cleanUp()
     }
 

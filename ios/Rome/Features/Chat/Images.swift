@@ -125,6 +125,17 @@ enum ImageThumbnailWidths {
     static let all = [160, 320, 900, 2048]
     /// A small tile, such as an output's row.
     static let row = 160
+    /// A picture in a reply, a picture set's tile, and one photo of the guardian's own.
+    static let chat = 900
+    /// What the viewer shows for a large still picture until its original is asked for.
+    static let viewer = 2048
+    /// A copy of `VIEWER_ORIGINAL_MAX_BYTES`: the viewer shows an original
+    /// at most this large at once, and a larger still one at `viewer` first.
+    static let viewerOriginalMaxBytes = 5 * 1024 * 1024
+
+    /// One of several photos of the guardian's own, about 110 pt wide: 320
+    /// from an instance that makes it (`InstancePictures.makesNewerWidths`).
+    static func smallTile(newer: Bool) -> Int { newer ? 320 : 600 }
 }
 
 /// Bytes of an image, from the instance or the open web.
@@ -209,7 +220,7 @@ enum ViewerImage: Identifiable, Hashable {
     @MainActor
     func data(assetLoader: (@MainActor (String, Int?) async throws -> Data)?, apiLoader: (@MainActor (String, String?) async throws -> Data)? = nil) async throws -> Data {
         switch self {
-        case .local(let photo): return photo.jpeg
+        case .local(let photo): return photo.data
         case .stored(let upload): return try await ImageFetch.data(upload.source, assetLoader: assetLoader, apiLoader: apiLoader)
         case .markdown(let source, _, _, _): return try await ImageFetch.data(source, assetLoader: assetLoader, apiLoader: apiLoader)
         }
@@ -226,6 +237,7 @@ struct MarkdownImageView: View {
     let onOpen: () -> Void
     @Environment(\.assetLoader) private var assetLoader
     @Environment(\.apiFileLoader) private var apiLoader
+    @Environment(\.instancePictures) private var pictures
     @State private var image: CGImage?
     @State private var failed = false
 
@@ -285,11 +297,13 @@ struct MarkdownImageView: View {
     private func load() async {
         do {
             // A thumbnail of the size it shows at, not the original. The viewer fetches the original.
+            let (source, pictures, assetLoader, apiLoader) = (source, pictures, assetLoader, apiLoader)
             image = try await StoredImageCache.shared.load(
-                "md|\(source)", maxPixel: Self.pixels, onDisk: source.isStoredAsset
-            ) {
-                try await ImageFetch.data(
-                    source, assetLoader: assetLoader, apiLoader: apiLoader, width: Int(Self.pixels)
+                "md|\(source)", maxPixel: Self.pixels, keeping: ImageFetch.keeping(source, pictures: pictures)
+            ) { etag in
+                try await ImageFetch.picture(
+                    source, width: Int(Self.pixels), etag: etag, pictures: pictures,
+                    assetLoader: assetLoader, apiLoader: apiLoader
                 )
             }
         } catch is CancellationError {
@@ -353,13 +367,25 @@ struct PhotoViewerStart: Identifiable, Equatable {
 
 /// The images of one message, full screen on black: pinch or double-tap to
 /// zoom, swipe sideways between them, swipe down to close, share at the top.
+/// A large still picture of the instance's shows at `ImageThumbnailWidths.viewer`
+/// first, with a button that loads its original; sharing always takes the
+/// original.
 struct PhotoViewer: View {
     let images: [ViewerImage]
     @State private var index: Int
     @State private var dragY: CGFloat = 0
     @State private var zoomed = false
-    /// The bytes as they came, shared as they are: full size, metadata, animation.
-    @State private var originals: [String: Data] = [:]
+    /// Each page's original as it came, shared as it is: full size,
+    /// metadata, animation. A file on disk where the page has one.
+    @State private var originals: [String: ViewerOriginal] = [:]
+    /// The pages showing a copy of a large original, with its size.
+    @State private var large: [String: Int?] = [:]
+    /// The pages the guardian asked to see the original of.
+    @State private var wantsOriginal: Set<String> = []
+    /// The page whose share waits for its original.
+    @State private var sharesWhenReady: String?
+    /// The files the pages downloaded, deleted when the viewer closes.
+    @State private var downloads: [URL] = []
     @State private var sharing: SharedFile?
     @Environment(\.dismiss) private var dismiss
 
@@ -375,8 +401,10 @@ struct PhotoViewer: View {
                 .ignoresSafeArea()
             TabView(selection: $index) {
                 ForEach(Array(images.enumerated()), id: \.element.id) { offset, image in
-                    ViewerPage(image: image, current: offset == index, zoomed: $zoomed) { originals[image.id] = $0 }
-                        .tag(offset)
+                    ViewerPage(image: image, current: offset == index, zoomed: $zoomed, wantsOriginal: wantsOriginal.contains(image.id)) { state in
+                        update(image.id, state)
+                    }
+                    .tag(offset)
                 }
             }
             // Each page starts unzoomed; the one left behind zooms back out.
@@ -402,15 +430,33 @@ struct PhotoViewer: View {
                 HStack {
                     viewerButton("xmark", label: "Close") { dismiss() }
                     Spacer()
-                    if let current = currentOriginal {
-                        viewerButton("square.and.arrow.up", label: "Share") {
-                            sharing = SharedFile.write(current.data, name: current.image.fileName)
+                    if let current = currentImage, originals[current.id] != nil || large[current.id] != nil {
+                        if sharesWhenReady == current.id {
+                            Spinner(size: 18, color: .white)
+                                .frame(width: 44, height: 44)
+                                .background(.white.opacity(0.14), in: Circle())
+                        } else {
+                            viewerButton("square.and.arrow.up", label: "Share") { share(current) }
                         }
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 Spacer()
+                if let current = currentImage, let size = large[current.id], !wantsOriginal.contains(current.id) {
+                    Button {
+                        wantsOriginal.insert(current.id)
+                    } label: {
+                        Text("View original (\(Self.megabytes(size ?? 0)) MB)")
+                            .romeFont(15, .medium)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .frame(height: 40)
+                            .background(.white.opacity(0.18), in: Capsule())
+                    }
+                    .padding(.bottom, 24)
+                    .accessibilityIdentifier("view-original")
+                }
             }
             .opacity(dragY == 0 ? 1 : 0)
         }
@@ -420,15 +466,52 @@ struct PhotoViewer: View {
         // stayed dark after it closed.
         .environment(\.colorScheme, .dark)
         .accessibilityAction(.escape) { dismiss() }
+        .onDisappear {
+            let files = downloads
+            Task.detached(priority: .utility) { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+        }
         .sheet(item: $sharing) { shared in
             ActivitySheet(items: [shared.url])
                 .presentationDetents([.medium, .large])
         }
     }
 
-    private var currentOriginal: (image: ViewerImage, data: Data)? {
-        guard images.indices.contains(index), let data = originals[images[index].id] else { return nil }
-        return (images[index], data)
+    private var currentImage: ViewerImage? {
+        images.indices.contains(index) ? images[index] : nil
+    }
+
+    private func update(_ id: String, _ state: ViewerPage.State) {
+        switch state {
+        case .downloaded(let file):
+            downloads.append(file)
+        case .large(let size):
+            large.updateValue(size, forKey: id)
+        case .failed:
+            if sharesWhenReady == id { sharesWhenReady = nil }
+            wantsOriginal.remove(id)
+        case .original(let original):
+            large[id] = nil
+            originals[id] = original
+            if sharesWhenReady == id {
+                sharesWhenReady = nil
+                if let image = images.first(where: { $0.id == id }) { sharing = original.shared(name: image.fileName) }
+            }
+        }
+    }
+
+    /// Shares the page's original, loading it first when the page shows a copy.
+    private func share(_ image: ViewerImage) {
+        if let original = originals[image.id] {
+            sharing = original.shared(name: image.fileName)
+        } else {
+            sharesWhenReady = image.id
+            wantsOriginal.insert(image.id)
+        }
+    }
+
+    /// `bytes` in MB, to one decimal place.
+    nonisolated static func megabytes(_ bytes: Int) -> String {
+        String(format: "%.1f", Double(bytes) / (1024 * 1024))
     }
 
     private func viewerButton(_ systemImage: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
@@ -440,6 +523,20 @@ struct PhotoViewer: View {
                 .background(.white.opacity(0.14), in: Circle())
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// A page's original: its bytes in memory, or a file the viewer downloaded.
+enum ViewerOriginal: Equatable {
+    case data(Data)
+    case file(URL)
+
+    /// A copy named for the share sheet, so it saves or sends the file itself.
+    func shared(name: String) -> SharedFile? {
+        switch self {
+        case .data(let data): return SharedFile.write(data, name: name)
+        case .file(let url): return SharedFile.copy(url, name: name)
+        }
     }
 }
 
@@ -462,6 +559,23 @@ struct SharedFile: Identifiable {
         }
     }
 
+    /// A copy of the file at `url`, named for what it is.
+    static func copy(_ url: URL, name: String) -> SharedFile? {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Shared-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let safeName = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: " ").prefix(80)
+        let ext = CGImageSourceCreateWithURL(url as CFURL, nil)
+            .flatMap { CGImageSourceGetType($0) }
+            .flatMap { UTType($0 as String)?.preferredFilenameExtension } ?? "jpg"
+        let target = folder.appending(path: "\(safeName.isEmpty ? "Image" : String(safeName)).\(ext)")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: target)
+            return SharedFile(url: target)
+        } catch {
+            return nil
+        }
+    }
+
     /// From the bytes themselves: what the image is, not what its link says.
     static func fileExtension(_ data: Data) -> String {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -473,19 +587,43 @@ struct SharedFile: Identifiable {
 }
 
 /// One page of the viewer: the full image, decoded off the main actor at
-/// up to three times the screen.
+/// up to three times the screen. The thumbnail the chat already holds shows
+/// while it loads. A picture of the instance's loads as a file
+/// (`ViewerFiles`): its original, or for a large still one its
+/// `ImageThumbnailWidths.viewer` copy until `wantsOriginal`.
 private struct ViewerPage: View {
     let image: ViewerImage
     /// The page on screen: only it reports zoom, and the others zoom back out.
     let current: Bool
     @Binding var zoomed: Bool
-    /// The original bytes, for sharing.
-    let onLoad: (Data) -> Void
+    let wantsOriginal: Bool
+    /// What the page shows: a copy of a large original, or the original.
+    let onState: (State) -> Void
     @Environment(\.assetLoader) private var assetLoader
     @Environment(\.apiFileLoader) private var apiLoader
+    @Environment(\.instancePictures) private var pictures
     @Environment(\.displayScale) private var displayScale
-    @State private var full: UIImage?
-    @State private var failed = false
+    @SwiftUI.State private var full: UIImage?
+    /// The `wantsOriginal` the page last finished loading for: a page that
+    /// comes back into view keeps what it has.
+    @SwiftUI.State private var loadedFor: Bool?
+    @SwiftUI.State private var failed = false
+    /// The load failed over a thumbnail or copy, which stays on screen.
+    @SwiftUI.State private var stuck = false
+    /// Goes up on Try again, so the page loads once more.
+    @SwiftUI.State private var attempt = 0
+
+    enum State {
+        /// A file was downloaded for the page.
+        case downloaded(URL)
+        /// A copy shows; the original is this many bytes, when known.
+        case large(Int?)
+        case original(ViewerOriginal)
+        /// The picture, or its original asked for, did not load.
+        case failed
+    }
+
+    private var loaded: Bool { loadedFor != nil }
 
     var body: some View {
         GeometryReader { geometry in
@@ -495,31 +633,110 @@ private struct ViewerPage: View {
                         .accessibilityElement()
                         .accessibilityLabel(image.label)
                         .accessibilityAddTraits(.isImage)
+                        .overlay(alignment: .bottom) {
+                            if stuck {
+                                Button {
+                                    stuck = false
+                                    loadedFor = nil
+                                    attempt += 1
+                                } label: {
+                                    Text("Try again")
+                                        .romeFont(15, .medium)
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 16)
+                                        .frame(height: 40)
+                                        .background(.white.opacity(0.18), in: Capsule())
+                                }
+                                .padding(.bottom, 80)
+                            } else if !loaded {
+                                Spinner(size: 18, color: .white.opacity(0.7)).padding(.bottom, 80)
+                            }
+                        }
                 } else if failed {
                     ImageFailedTile()
                         .frame(width: 160, height: 120)
                         .onTapGesture { failed = false }
                 } else {
                     Spinner(size: 22, color: .white.opacity(0.7))
-                        .task(id: image.id) { await load(longEdge: max(geometry.size.width, geometry.size.height) * min(3, displayScale)) }
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .task(id: "\(image.id)|\(wantsOriginal)|\(failed)|\(attempt)") {
+                guard !failed, loadedFor != wantsOriginal else { return }
+                await load(longEdge: max(geometry.size.width, geometry.size.height) * min(3, displayScale))
+            }
         }
     }
 
     private func load(longEdge: CGFloat) async {
+        if full == nil, let thumbnail = image.cachedThumbnail { full = UIImage(cgImage: thumbnail) }
+        loadedFor = nil
+        stuck = false
+        let maxPixel = max(600, longEdge)
         do {
-            let data = try await image.data(assetLoader: assetLoader, apiLoader: apiLoader)
-            let decoded = await Task.detached(priority: .userInitiated) {
-                ViewerDecoder.image(from: data, maxPixel: max(600, longEdge))
-            }.value
-            guard let decoded else { throw APIError.network }
-            full = decoded
-            onLoad(data)
+            if let source = image.instanceSource, let pictures {
+                // An older instance holds a file open for each HEAD, so it is
+                // asked only of one that makes the viewer's width.
+                let head = pictures.makesNewerWidths ? await ViewerFiles.head(source, pictures: pictures) : nil
+                let moves = head?.type == "image/gif" || head?.type == "image/webp"
+                let isLarge = !wantsOriginal && pictures.makesNewerWidths && !moves
+                    && (head?.size ?? 0) > ImageThumbnailWidths.viewerOriginalMaxBytes
+                let file = try await ViewerFiles.file(
+                    source, width: isLarge ? ImageThumbnailWidths.viewer : nil, pictures: pictures
+                )
+                // The viewer deletes it when it closes, whatever comes next.
+                onState(.downloaded(file))
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    ViewerDecoder.image(at: file, maxPixel: maxPixel)
+                }.value
+                guard let decoded else { throw APIError.decoding }
+                full = decoded
+                onState(isLarge ? .large(head?.size) : .original(.file(file)))
+            } else {
+                let data = try await image.data(assetLoader: assetLoader, apiLoader: apiLoader)
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    ViewerDecoder.image(from: data, maxPixel: maxPixel)
+                }.value
+                guard let decoded else { throw APIError.network }
+                full = decoded
+                onState(.original(.data(data)))
+            }
+            loadedFor = wantsOriginal
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled { failed = true }
+            if !Task.isCancelled {
+                // A copy or thumbnail on screen stays; the viewer is told, so
+                // a share waiting on the original stops and can be tried again.
+                onState(.failed)
+                if full == nil { failed = true } else { loadedFor = wantsOriginal; stuck = true }
+            }
+        }
+    }
+}
+
+extension ViewerImage {
+    /// The instance's picture behind this page, which the viewer loads as a
+    /// file; nil for a photo still on the phone and a picture of the open web.
+    var instanceSource: ImageSource? {
+        switch self {
+        case .local: return nil
+        case .stored(let upload): return upload.source
+        case .markdown(let source, _, _, _):
+            return ImageFetch.request(source, width: nil) == nil ? nil : source
+        }
+    }
+
+    /// The thumbnail the chat drew of it, if still in memory.
+    @MainActor
+    var cachedThumbnail: CGImage? {
+        let cache = StoredImageCache.shared
+        switch self {
+        case .local(let photo): return photo.thumbnail
+        case .stored(let upload):
+            return [ImageThumbnailWidths.chat, 320, 600].lazy
+                .compactMap { cache.image(cache.key(UserImageTile.cacheName(upload, width: $0))) }.first
+        case .markdown(let source, _, _, _):
+            return ["md|\(source)", "pic|\(source)"].lazy.compactMap { cache.image(cache.key($0)) }.first
         }
     }
 }
@@ -537,6 +754,16 @@ enum ViewerDecoder {
 
     nonisolated static func image(from data: Data, maxPixel: CGFloat, maxFrames: Int = maxFrames, maxPixels: Int = maxPixels) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return image(source, maxPixel: maxPixel, maxFrames: maxFrames, maxPixels: maxPixels)
+    }
+
+    /// The same from a file, read as it is decoded, never whole into memory.
+    nonisolated static func image(at url: URL, maxPixel: CGFloat, maxFrames: Int = maxFrames, maxPixels: Int = maxPixels) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return image(source, maxPixel: maxPixel, maxFrames: maxFrames, maxPixels: maxPixels)
+    }
+
+    nonisolated private static func image(_ source: CGImageSource, maxPixel: CGFloat, maxFrames: Int, maxPixels: Int) -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

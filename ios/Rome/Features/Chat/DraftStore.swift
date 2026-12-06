@@ -381,14 +381,15 @@ final class DraftStore {
         do {
             try manager.createDirectory(at: slot, withIntermediateDirectories: true)
             excludeFromBackup(root)
-            let wanted = Set(photos.map { "\($0.id.uuidString).jpg" })
-            for file in try manager.contentsOfDirectory(atPath: slot.path(percentEncoded: false)) where file.hasSuffix(".jpg") && !wanted.contains(file) {
+            // Each photo is a file named by its id and its type.
+            let wanted = Set(photos.map { "\($0.id.uuidString).\($0.fileExtension)" })
+            for file in try manager.contentsOfDirectory(atPath: slot.path(percentEncoded: false)) where file != "draft.json" && !wanted.contains(file) {
                 try? manager.removeItem(at: slot.appending(path: file))
             }
             // Only new photos are written; typing rewrites the small manifest.
             for photo in photos {
-                let file = slot.appending(path: "\(photo.id.uuidString).jpg")
-                if !manager.fileExists(atPath: file.path(percentEncoded: false)) { try photo.jpeg.write(to: file, options: .atomic) }
+                let file = slot.appending(path: "\(photo.id.uuidString).\(photo.fileExtension)")
+                if !manager.fileExists(atPath: file.path(percentEncoded: false)) { try photo.data.write(to: file, options: .atomic) }
             }
             let manifest = Manifest(text: text, photos: photos.map(\.id), reply: reply, comments: comments.isEmpty ? nil : comments)
             try JSONEncoder().encode(manifest).write(to: slot.appending(path: "draft.json"), options: .atomic)
@@ -414,9 +415,13 @@ final class DraftStore {
         guard let data = try? Data(contentsOf: slot.appending(path: "draft.json")),
               let manifest = try? JSONDecoder().decode(Manifest.self, from: data)
         else { return nil }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: slot.path(percentEncoded: false))) ?? []
         let photos = manifest.photos.compactMap { id -> ComposerImage? in
-            guard let jpeg = try? Data(contentsOf: slot.appending(path: "\(id.uuidString).jpg")) else { return nil }
-            return ComposerImage(id: id, jpeg: jpeg)
+            // A draft kept before photos had their own type holds `<id>.jpg`.
+            guard let name = files.first(where: { ($0 as NSString).deletingPathExtension == id.uuidString }),
+                  let data = try? Data(contentsOf: slot.appending(path: name))
+            else { return nil }
+            return ComposerImage(id: id, data: data, fileExtension: (name as NSString).pathExtension)
         }
         return Draft(text: manifest.text, photos: photos, reply: manifest.reply, comments: manifest.comments ?? [])
     }
