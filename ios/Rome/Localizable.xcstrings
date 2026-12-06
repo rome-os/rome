@@ -8476,7 +8476,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 Rome 版本是 %1$@，这个 App 需要 %2$@ 或更新的版本。"
+            "value" : "你的 Rome 版本是 %@，这个 App 需要 %@ 或更新的版本。"
           }
         }
       }
