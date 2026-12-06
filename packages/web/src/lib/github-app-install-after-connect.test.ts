@@ -64,7 +64,9 @@ describe("installPageAfterConnect", () => {
       setups: [presenting, done({ connectionId: "conn-app" })],
       counts: [null, null, 0],
     });
-    expect(await installPageAfterConnect("setup-1", presenting, FAST)).toBe(INSTALL_URL);
+    expect(await installPageAfterConnect("setup-1", presenting, FAST)).toEqual({
+      install: INSTALL_URL,
+    });
     expect(core.connectionReads()).toBe(3);
   });
 
@@ -83,14 +85,17 @@ describe("installPageAfterConnect", () => {
     expect(core.connectionReads()).toBeGreaterThan(1);
   });
 
-  it("names none for a setup that failed, ended another connection, or core no longer knows", async () => {
+  it("reports a setup that fails while it waits", async () => {
     stubCore({
-      setups: [{ status: "failed", reason: "no" } as unknown as SetupState],
+      setups: [presenting, { status: "failed", reason: "invalid_grant" } as unknown as SetupState],
       counts: [0],
     });
-    expect(await installPageAfterConnect("setup-1", presenting, FAST)).toBeNull();
-    rs.restoreAllMocks();
+    expect(await installPageAfterConnect("setup-1", presenting, FAST)).toEqual({
+      failed: "invalid_grant",
+    });
+  });
 
+  it("names none for a setup that ended another connection, was cancelled, or core no longer knows", async () => {
     stubCore({ counts: [0] });
     expect(
       await installPageAfterConnect(
@@ -101,8 +106,21 @@ describe("installPageAfterConnect", () => {
     ).toBeNull();
     rs.restoreAllMocks();
 
+    stubCore({ setups: [{ status: "cancelled" } as unknown as SetupState], counts: [0] });
+    expect(await installPageAfterConnect("setup-1", presenting, FAST)).toBeNull();
+    rs.restoreAllMocks();
+
     stubCore({ setups: [null], counts: [0] });
     expect(await installPageAfterConnect("setup-1", presenting, FAST)).toBeNull();
+  });
+
+  it("gives up at the limit while a read is still pending", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>(() => {}));
+    const started = Date.now();
+    expect(
+      await installPageAfterConnect("setup-1", done({ connectionId: "conn-app" }), FAST),
+    ).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it("waits for the connection to work before trusting its count", async () => {

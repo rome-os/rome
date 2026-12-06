@@ -483,7 +483,10 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
   /** A github_app connect still redeeming at the return, done at the first
    *  poll, then the connections answering `counts` in turn (the last one
    *  repeats). A count of "fail" is a failed read of the connections. */
-  function stubGithubAppConnect(counts: (number | null | "fail")[]) {
+  function stubGithubAppConnect(
+    counts: (number | null | "fail")[],
+    setup: Record<string, unknown> = { status: "done", grant: { connectionId: "conn-app" } },
+  ) {
     let reads = 0;
     return rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : (input as Request).url;
@@ -500,10 +503,7 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
         );
       }
       if (url.includes("/api/setups/setup-app")) {
-        return new Response(
-          JSON.stringify({ state: { status: "done", grant: { connectionId: "conn-app" } } }),
-          { status: 200 },
-        );
+        return new Response(JSON.stringify({ state: setup }), { status: 200 });
       }
       if (url.includes("/api/auth/me")) {
         return new Response(JSON.stringify({ kind: "guardian" }), { status: 200 });
@@ -543,6 +543,29 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
     expect(screen.queryByTestId("landed-on")).toBeNull();
     // Back from GitHub lands on the connection's page, not this spent callback.
     expect(replaceState.mock.calls.at(-1)?.[2]).toBe("/settings/connections/github_app");
+  });
+
+  it("loads the card when Back restores this page from the back/forward cache", async () => {
+    const assign = rs.fn();
+    const reload = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign, reload });
+    stubGithubAppConnect([0]);
+    renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-back");
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(INSTALL_URL), { timeout: 3000 });
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it("shows a redeem that fails while it waits, which the card could no longer show", async () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    stubGithubAppConnect([0], { status: "failed", reason: "GitHub refused the grant." });
+    renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-failed");
+
+    expect(await screen.findByText("GitHub refused the grant.")).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("lands on the card when the account already has the app installed", async () => {

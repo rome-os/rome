@@ -159,8 +159,11 @@ function handleOAuthReturnOnce(
       // connect that reaches none goes on to install it from this page, so the
       // connection's card does not show and then leave.
       if (returned.connectionKind === "github_app" && !ended) {
-        const install = await installPageAfterConnect(returned.cid, returned.state);
-        if (install) return { install, redirect };
+        const next = await installPageAfterConnect(returned.cid, returned.state);
+        if (next && "install" in next) return { install: next.install, redirect };
+        // The card lists only setups still running, so a redeem that failed
+        // while this page waited is shown here, like one that failed at once.
+        if (next && "failed" in next) return { error: next.failed || fallbackError };
       }
       return {
         redirect,
@@ -285,6 +288,15 @@ export default function CallbackPage() {
           // Back from GitHub lands on the connection's page, not on this
           // callback, whose single-use return leg is spent.
           window.history.replaceState(window.history.state, "", outcome.redirect);
+          // A browser can restore this page from its back/forward cache, still
+          // showing the callback at the card's address; load the card instead.
+          window.addEventListener(
+            "pageshow",
+            (event) => {
+              if (event.persisted) window.location.reload();
+            },
+            { once: true },
+          );
           window.location.assign(outcome.install);
           return;
         }
