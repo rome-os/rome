@@ -187,4 +187,14 @@ describe("githubAppInstall", () => {
     await read(true);
     expect(calls("https://api.github.com/user/installations/2/")).toHaveLength(2);
   });
+
+  it("asks again for a new token, since GitHub lists the repositories its user reaches", async () => {
+    const { read, calls, setToken } = setup({
+      installations: { status: 200, body: TWO_INSTALLATIONS },
+    });
+    await read(true);
+    setToken("ghu_other_user");
+    await read(true);
+    expect(calls("https://api.github.com/user/installations/2/")).toHaveLength(2);
+  });
 });

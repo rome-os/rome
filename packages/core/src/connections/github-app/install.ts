@@ -44,6 +44,10 @@ export interface GithubAppInstallOptions {
 
 const GITHUB_API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
+/** The repository lists wait on the installations, and the connections list
+ *  waits on both, so a slow GitHub costs the names first: the line then says
+ *  "picked repositories". */
+const REPOSITORIES_TIMEOUT_MS = 2_000;
 /** How long a count stands: the dashboard reads the connections every 30
  *  seconds, every 3 while the count is unknown. */
 const INSTALLATIONS_FRESH_MS = 15_000;
@@ -99,19 +103,24 @@ export function githubAppInstall(
     return url;
   }
 
-  function githubGet(path: string, token: string): Promise<Response> {
+  function githubGet(
+    path: string,
+    token: string,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  ): Promise<Response> {
     return fetchImpl(`${GITHUB_API}${path}`, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
       },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
-  // An installation's picked repositories, kept by the installation and its
-  // last update on GitHub. An unanswered list is not kept.
+  // An installation's picked repositories, kept by the token, the installation
+  // and its last update on GitHub: GitHub lists only the repositories the
+  // token's user reaches. An unanswered list is not kept.
   const picked = new Map<string, { at: number; names: Promise<Picked | null> }>();
   function pickedRepositories(token: string, id: number, key: string): Promise<Picked | null> {
     for (const [k, entry] of picked)
@@ -122,6 +131,7 @@ export function githubAppInstall(
     const names = githubGet(
       `/user/installations/${id}/repositories?per_page=${REPOSITORIES_SHOWN}`,
       token,
+      REPOSITORIES_TIMEOUT_MS,
     )
       .then(async (response) => {
         if (!response.ok) return null;
@@ -160,7 +170,7 @@ export function githubAppInstall(
       return { login, allRepositories: true, repositories: null, repositoryCount: null };
     const repositories =
       typeof id === "number"
-        ? await pickedRepositories(token, id, `${id}:${String(updated_at)}`)
+        ? await pickedRepositories(token, id, `${token}:${id}:${String(updated_at)}`)
         : null;
     return {
       login,
