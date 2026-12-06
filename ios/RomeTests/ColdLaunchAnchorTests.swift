@@ -84,12 +84,20 @@ private struct ScrollState: CustomStringConvertible {
         // read's two hops onto it can take over a second: wait for the read.
         await workspace.concierge.cachedShown()
         #expect(workspace.concierge.loaded && !workspace.concierge.messages.isEmpty)
-        // Then for the list to lay the rows out and rest, or give up.
+        // Then for the list to lay the rows out and rest wherever it rests:
+        // the same size and offset three polls running, or give up.
         var found: UIScrollView?
+        var last: ScrollState?
+        var still = 0
         for _ in 0..<500 {
             window.layoutIfNeeded()
             found = Self.transcript(in: host.view)
-            if let found, found.contentSize.height > found.bounds.height, abs(Self.state(found).toEnd) < 1 { break }
+            if let found, found.contentSize.height > found.bounds.height {
+                let now = Self.state(found)
+                still = now.contentHeight == last?.contentHeight && now.offset == last?.offset ? still + 1 : 0
+                last = now
+                if still == 2 { break }
+            }
             try await Task.sleep(for: .milliseconds(20))
         }
         let scroll = try #require(found)
