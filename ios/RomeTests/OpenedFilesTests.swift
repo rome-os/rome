@@ -118,6 +118,26 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
+    /// A file without an ETag, opened when the cache is full, is not trimmed
+    /// before it is shown, and the copies with one go first.
+    @Test func aFileWithoutAnETagSurvivesAFullCache() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var files = OpenedFiles(root: root)
+        files.limit = 10
+        for key in ["a", "b"] {
+            let download = FileManager.default.temporaryDirectory.appending(path: "rome-download-\(UUID().uuidString)")
+            try Data("12345".utf8).write(to: download)
+            _ = try files.store(download, etag: "\"\(key)\"", name: "\(key).txt", instance: "i", key: key, account: .unchecked)
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        let download = FileManager.default.temporaryDirectory.appending(path: "rome-download-\(UUID().uuidString)")
+        try Data("678".utf8).write(to: download)
+        let url = try files.store(download, etag: nil, name: "plain.txt", instance: "i", key: "plain", account: .unchecked)
+        #expect((try? String(contentsOf: url, encoding: .utf8)) == "678")
+        #expect(files.entry(instance: "i", key: "a") == nil)
+        #expect(files.entry(instance: "i", key: "b") != nil)
+    }
+
     /// The least recently opened go first; another instance's go on a switch.
     @Test func trimsAndClearsByInstance() throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -139,9 +159,16 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         #expect(files.entry(instance: "a", key: "new") == nil)
         #expect(files.entry(instance: "a", key: "third")?.url.lastPathComponent == "third.txt")
 
+        // A copy past the limit on its own is still there to show.
+        let big = FileManager.default.temporaryDirectory.appending(path: "rome-download-\(UUID().uuidString)")
+        try Data("0123456789abcdef".utf8).write(to: big)
+        let shown = try files.store(big, etag: nil, name: "big.txt", instance: "a", key: "big", account: .unchecked)
+        #expect(FileManager.default.fileExists(atPath: shown.path(percentEncoded: false)))
+        #expect(files.entry(instance: "a", key: "big") == nil)
+
         try keep("elsewhere", "x", instance: "b")
         files.removeAll(except: "b")
-        #expect(files.entry(instance: "a", key: "old") == nil)
+        #expect(!FileManager.default.fileExists(atPath: shown.path(percentEncoded: false)))
         #expect(files.entry(instance: "b", key: "elsewhere") != nil)
         files.removeAll()
         #expect(!FileManager.default.fileExists(atPath: root.path(percentEncoded: false)))

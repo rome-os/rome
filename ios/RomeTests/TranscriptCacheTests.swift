@@ -48,6 +48,9 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         func write(_ snapshot: TranscriptCache.Snapshot) throws {
             try JSONEncoder().encode(snapshot).write(to: file)
         }
+        // Too old to show: the launch does not count it as kept either.
+        #expect(cache().keeps(chat: "concierge"))
+        #expect(!cache().keeps(chat: "concierge", now: .now.addingTimeInterval(TranscriptCache.maxAge + 60)))
         #expect(await cache().messages(chat: "concierge", now: .now.addingTimeInterval(TranscriptCache.maxAge + 60)) == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
 

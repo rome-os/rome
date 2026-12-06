@@ -174,15 +174,8 @@ export function chatOutputsRoutes(
     // page's asset route also serves it to without one.
     if (described.kind !== "pdf") headers["Content-Security-Policy"] = `${CSP}; sandbox`;
     // Files change in place: a client keeps one by its ETag and asks again
-    // with it, and an unchanged file costs one stat.
-    let mtimeMs: number;
-    try {
-      ({ mtimeMs } = await file.handle.stat());
-    } catch {
-      await file.handle.close();
-      return notFound();
-    }
-    const etag = `W/"${Math.trunc(mtimeMs)}-${file.size}"`;
+    // with it, and an unchanged file costs no read.
+    const etag = `W/"${Math.trunc(file.mtimeMs)}-${file.size}"`;
     headers.ETag = etag;
     const validators = (c.req.header("If-None-Match") ?? "").split(",").map((tag) => tag.trim());
     if (

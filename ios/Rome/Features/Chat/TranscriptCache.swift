@@ -62,10 +62,12 @@ final class TranscriptCache {
         return snapshot.messages
     }
 
-    /// Whether rows are kept for the chat, without reading them: they may
-    /// still turn out stale.
-    func keeps(chat: String) -> Bool {
-        pending[chat] != nil || FileManager.default.fileExists(atPath: file(chat).path(percentEncoded: false))
+    /// Whether rows are kept for the chat, from the file's date alone, which
+    /// each save rewrites: only a copy in an older format still turns out unfit.
+    func keeps(chat: String, now: Date = .now) -> Bool {
+        if pending[chat] != nil { return true }
+        guard let saved = (try? file(chat).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
+        return now.timeIntervalSince(saved) < Self.maxAge
     }
 
     nonisolated private static func read(_ file: URL, chat: String, now: Date) -> Snapshot? {

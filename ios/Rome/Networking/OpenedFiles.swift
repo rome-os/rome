@@ -55,13 +55,16 @@ struct OpenedFiles: Sendable {
             } catch {
                 return
             }
-            if let etag { try? Data(etag.utf8).write(to: tag, options: [.atomic, .completeFileProtection]) }
+            // Written without an ETag too, empty: `entry` never reuses that
+            // copy, and the tag's date says when it was last opened.
+            try? Data((etag ?? "").utf8).write(to: tag, options: [.atomic, .completeFileProtection])
         }
         guard current, moved else {
             try? manager.removeItem(at: downloaded)
             throw current ? APIError.network : CancellationError()
         }
-        trim()
+        // Never the file about to be shown.
+        trim(sparing: folder)
         return url
     }
 
@@ -79,27 +82,33 @@ struct OpenedFiles: Sendable {
         try? FileManager.default.removeItem(at: root)
     }
 
-    /// The least recently opened first, until the files are under `limit`.
-    func trim() {
+    /// The least recently opened first, until the files are under `limit`;
+    /// never `sparing`, the copy being opened.
+    func trim(sparing: URL? = nil) {
         let manager = FileManager.default
         var entries: [(folder: URL, tag: URL, size: Int, date: Date)] = []
         for instance in (try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
             for folder in (try? manager.contentsOfDirectory(at: instance, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-            where (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
-                let files = (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
-                let size = files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+            where (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                && folder.standardizedFileURL.path != sparing?.standardizedFileURL.path {
+                let size = Self.size(of: folder)
                 let tag = instance.appending(path: folder.lastPathComponent + ".etag")
-                // A copy without an ETag is never opened again: it goes first.
                 let date = (try? tag.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
                 entries.append((folder, tag, size, date))
             }
         }
-        var total = entries.reduce(0) { $0 + $1.size }
+        // The copy spared still counts toward the limit.
+        var total = entries.reduce(0) { $0 + $1.size } + (sparing.map(Self.size(of:)) ?? 0)
         for entry in entries.sorted(by: { $0.date < $1.date }) where total > limit {
             try? manager.removeItem(at: entry.folder)
             try? manager.removeItem(at: entry.tag)
             total -= entry.size
         }
+    }
+
+    private static func size(of folder: URL) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
     }
 
     /// `key` may be a long URL, so its folder is named by its hash.
