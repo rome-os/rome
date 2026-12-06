@@ -16,7 +16,7 @@ The **helper** is the signed Rome Computer Use app that holds those permissions 
 
 **Who may ask?** An agent uses Computer Use from one [guardian-exclusive chat](../domains/chats.md), during a live guardian turn. Nobody approves a chat or an app. Not yet true: the person at the Mac approves each chat in a prompt.
 
-**When may a chat act, and for how long?** A chat holds a **lease** from its first call that touches a window. Only one chat holds the lease of a Mac user at a time. Another chat that calls meanwhile gets **busy**, with nothing about the holder. A lease ends in any of these cases:
+**When may a chat act, and for how long?** A chat holds a **lease** from its first call that touches a window. Only one chat holds the lease of a Mac user at a time. A lease belongs to the connection and the chat that started it, and a call from any other connection or chat gets busy, even if it names the holder's chat. Another chat that calls meanwhile gets **busy**, with nothing about the holder. A lease ends in any of these cases:
 - 30 minutes pass without a successful observe or action. Polling and the model's thinking time do not count as activity.
 - 4 hours pass since the turn's first lease.
 - The agent releases it.
@@ -65,7 +65,7 @@ Not yet true: a session lasts a fixed five minutes and starts with an approval.
 2. **Every call answers with a status the agent can act on, without waiting.** The status is active, or refused with its reason. Busy and an ended lease are reasons like the others, in the order of the refusal constraint. Not yet true: a request can wait for an approval and resume the turn later.
 3. **The helper and its callers state a protocol version, and a mismatch is refused with what to update.** The Rome Mac app and the command line share one helper, so an older caller can meet a newer helper, and Core can be older or newer than the Mac. Not yet true.
 4. **Observe returns a screenshot inline to the model when asked and within the inline size limit, and nowhere else.** Not yet true (#3107).
-5. **Every call carries its chat, its guardian turn, and the stop mark Core had for this Mac when the turn began.** The helper sends its current stop mark to every connected instance when the mark changes and on every new connection. Core keeps the latest mark per Mac and stamps only turns that begin after it arrives, so the comparison uses Core's own clock and never the Mac's. Not yet true.
+5. **Every call carries its chat, its guardian turn, and the stop mark Core had for this Mac when the turn began, and arrives over its Rome instance's own connection.** The helper sends its current stop mark to every connected instance when the mark changes and on every new connection. Core keeps the latest mark per Mac and stamps only turns that begin after it arrives, so the comparison uses Core's own clock and never the Mac's. Not yet true.
 
 ## What it uses
 
