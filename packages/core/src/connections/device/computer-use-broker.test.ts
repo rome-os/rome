@@ -541,6 +541,15 @@ describe("chat-scoped Computer Use", () => {
     const meta = await sharp(delivered).metadata();
     expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(1568);
     expect(delivered.byteLength).toBeLessThanOrEqual(3_750_000);
+    expect(resized).toMatchObject({
+      data: {
+        screenshot: {
+          width: meta.width,
+          height: meta.height,
+          bytes: delivered.byteLength,
+        },
+      },
+    });
 
     const bogus = new Uint8Array(3_750_001);
     f.observeScreenshot.mockResolvedValueOnce({

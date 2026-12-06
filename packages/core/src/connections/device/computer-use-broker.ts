@@ -37,7 +37,10 @@ function exceedsInlineLimit(bytes: Uint8Array, screenshot: unknown): boolean {
 async function fitInlinePng(
   bytes: Uint8Array,
   screenshot: unknown,
-): Promise<{ png: Uint8Array } | { omitted: string }> {
+): Promise<
+  | { png: Uint8Array; resized?: { width: number; height: number; bytes: number } }
+  | { omitted: string }
+> {
   if (!exceedsInlineLimit(bytes, screenshot)) return { png: bytes };
   const resize = () =>
     sharp(bytes).resize({
@@ -52,9 +55,14 @@ async function fitInlinePng(
       const dims = pngDimensions(candidate);
       if (
         candidate.byteLength <= INLINE_PNG_MAX_BYTES &&
-        (!dims || (dims.width <= INLINE_PNG_MAX_EDGE && dims.height <= INLINE_PNG_MAX_EDGE))
+        dims &&
+        dims.width <= INLINE_PNG_MAX_EDGE &&
+        dims.height <= INLINE_PNG_MAX_EDGE
       )
-        return { png: candidate };
+        return {
+          png: candidate,
+          resized: { width: dims.width, height: dims.height, bytes: candidate.byteLength },
+        };
     } catch {
       break;
     }
@@ -492,8 +500,17 @@ export class ComputerUseBroker {
         ? await fitInlinePng(response.png, result.screenshot)
         : undefined;
     if (attached && !this.eligible(ref, held, readers)) return ended(ref.requestId);
+    const screenshot =
+      attached &&
+      "resized" in attached &&
+      attached.resized &&
+      result.screenshot &&
+      typeof result.screenshot === "object"
+        ? { ...(result.screenshot as Fields), ...attached.resized }
+        : result.screenshot;
     return {
       ...result,
+      ...(screenshot !== undefined ? { screenshot } : {}),
       ...ref,
       ...(attached && "png" in attached ? this.deps.inlinePng(attached.png) : {}),
       ...(attached && "omitted" in attached ? { screenshotOmitted: attached.omitted } : {}),
