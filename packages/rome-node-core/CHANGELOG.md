@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.17](https://github.com/rome-os/rome/compare/node-core-v0.1.16...node-core-v0.1.17) (2026-12-06)
+
+
+### Features
+
+* **computer-use:** enforce per-chat Mac approvals in Core ([#3100](https://github.com/rome-os/rome/issues/3100)) ([dc9fe68](https://github.com/rome-os/rome/commit/dc9fe68b77885eb0dc8ffae17ae0b20579075aa8))
+
+
+### Bug Fixes
+
+* **computer-use:** hide the capture badge from the window list ([#3095](https://github.com/rome-os/rome/issues/3095)) ([5fe7b1c](https://github.com/rome-os/rome/commit/5fe7b1cfdbf84d98c4bea2672be34350e341cce3))
+* **computer-use:** name the window that blocks an action ([#3094](https://github.com/rome-os/rome/issues/3094)) ([87124e4](https://github.com/rome-os/rome/commit/87124e4bab5142d0087ec12bb4cc9fe442c8fbe6))
+* **computer-use:** stop Accessibility alerts piling up after the grant ([#3093](https://github.com/rome-os/rome/issues/3093)) ([54bca3c](https://github.com/rome-os/rome/commit/54bca3c8137a14edd6b2a4bb3f6f4a14b990a562))
+* reconnect devices the Gateway stopped relaying for ([#3121](https://github.com/rome-os/rome/issues/3121)) ([443d5c4](https://github.com/rome-os/rome/commit/443d5c4ea9a7fe6ee96d0baf28d3633dccdb0873))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * optionalDependencies
+    * @rome-os/node-core-darwin-arm64 bumped to 0.1.17
+
 ## [0.1.16](https://github.com/rome-os/rome/compare/node-core-v0.1.15...node-core-v0.1.16) (2026-12-05)
 
 
