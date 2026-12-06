@@ -166,7 +166,7 @@ describe("ClaudeAccount", () => {
 
     const changed = rs.fn();
     account.onChanged(changed);
-    account.servedTurn();
+    account.servedTurn(now);
     expect(changed).toHaveBeenCalledTimes(1);
     // The limit held from the refusal and the last report are both gone.
     const after = await account.report();
@@ -175,8 +175,28 @@ describe("ClaudeAccount", () => {
     expect(after.usageLimitUnconfirmed).toBeUndefined();
 
     // A served turn with no limit held tells no one.
-    account.servedTurn();
+    account.servedTurn(now);
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a refusal seen after the served turn was sent", async () => {
+    let now = Date.parse("2026-12-05T20:00:00.000Z");
+    const account = new ClaudeAccount({
+      env: {},
+      readCliStatus: async () => ({ loggedIn: true, authMethod: "claude.ai" }),
+      readUsage: async () => null,
+      now: () => now,
+    });
+    // A long turn went out before the refusal, and its answer arrives after it.
+    const sentAt = now;
+    now += 60_000;
+    account.refusedTurn({ kind: "usage", until: "2026-12-09T01:59:00.000Z" });
+    const changed = rs.fn();
+    account.onChanged(changed);
+    now += 60_000;
+    account.servedTurn(sentAt);
+    expect(changed).not.toHaveBeenCalled();
+    await expect(account.report()).resolves.toMatchObject({ state: "usage_limit_reached" });
   });
 
   it("records a usage refusal again after a served turn ended the last one", async () => {
@@ -188,7 +208,7 @@ describe("ClaudeAccount", () => {
       now: () => now,
     });
     account.refusedTurn({ kind: "usage", until: "2026-12-09T01:59:00.000Z" });
-    account.servedTurn();
+    account.servedTurn(now);
     now += 60_000;
     account.refusedTurn({ kind: "usage", until: "2026-12-07T03:00:00.000Z" });
     await expect(account.report()).resolves.toMatchObject({

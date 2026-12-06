@@ -683,6 +683,11 @@ export class AnthropicProvider implements ModelProvider {
     let establishedThreadId: string | undefined =
       params.thread.kind === "new" ? undefined : sdkSessionId;
     let activeTurnLastAssistantMessageId: string | undefined;
+    // When Rome sent the current turn, and whether its account has heard the
+    // provider answer it. The first answer, not the turn's end, tells the
+    // account, so the rest of a long turn's work is not refused meanwhile.
+    let turnSentAt: number | undefined;
+    let answerTold = false;
 
     // Translate the SDK's lifetime stream into AgentMessages. Runs once for
     // the whole session; turn boundaries live one layer up (AgentSession §6).
@@ -818,6 +823,11 @@ export class AnthropicProvider implements ModelProvider {
               }
             }
           } else if (isAssistantMessage(message)) {
+            // The SDK's synthetic message for a failed API call carries `error`.
+            if (!message.error && !answerTold && turnSentAt !== undefined) {
+              answerTold = true;
+              account?.servedTurn?.(turnSentAt);
+            }
             if (message.parent_tool_use_id === null) {
               // The latest top-level message decides, so an error the SDK
               // recovered from does not describe a later failure.
@@ -978,8 +988,6 @@ export class AnthropicProvider implements ModelProvider {
               // lingering revoked marker (covers a Keychain re-login whose file
               // fingerprint we can't diff).
               void clearAnthropicAuthRevoked(authRevokedSource).catch(() => {});
-              // Likewise it proves the account has capacity: a usage limit held is over.
-              account?.servedTurn?.();
               if (!sdkOwned && establishedThreadId && activeTurnLastAssistantMessageId) {
                 position = {
                   provider: providerId,
@@ -1166,6 +1174,8 @@ export class AnthropicProvider implements ModelProvider {
         }
         activeTurnLastAssistantMessageId = undefined;
         running = true;
+        turnSentAt = Date.now();
+        answerTold = false;
         openRomeTurn();
         if (input.inputId && deferredInputs.delete(input.inputId)) {
           turnSendId = input.inputId;

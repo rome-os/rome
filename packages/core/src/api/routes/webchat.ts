@@ -5469,8 +5469,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const options = {
       initiatedBy:
         said.taskInput?.source.initiatedBy ?? (saidBy ? ("system" as const) : ("user" as const)),
-      // The guardian's own message may check a usage limit Rome cannot confirm.
-      ...(actor?.kind === "guardian" && !saidBy && !said.taskInput
+      // The guardian's own message may check a usage limit Rome cannot
+      // confirm. A loopback caller is Rome's own work, not the guardian asking.
+      ...(actor?.kind === "guardian" && actor.via !== "loopback" && !saidBy && !said.taskInput
         ? { askedByGuardian: true as const }
         : {}),
       ...(replyPushes(actor, saidBy) && (!pushesTo || pushesTo === sessionOwnerKey(actor))

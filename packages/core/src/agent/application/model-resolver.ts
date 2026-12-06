@@ -220,6 +220,13 @@ export function createModelResolver(options: CreateModelResolverOptions): ModelR
 
   const decide = (ask: ModelResolutionRequest, tierModels?: TierModels): ModelResolution => {
     const reports = options.accounts.read();
+    // A check is over once the account no longer holds the limit, as when the
+    // provider answered the checking turn, however long that turn still runs.
+    for (const [providerId, timer] of checking) {
+      if (reports[providerId]?.state === "usage_limit_reached") continue;
+      clearTimeout(timer);
+      checking.delete(providerId);
+    }
     const outcome = resolveModel(ask, {
       providers: [...providers.keys()],
       reports,

@@ -238,12 +238,15 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
   }
 
   /**
-   * A turn ran, so the limit held is over. The turn also renewed the CLI's
-   * token, so the read this asks for can see the usage again.
+   * The provider answered a turn, so the limit held is over. The turn also
+   * renewed the CLI's token, so the read this asks for can see the usage
+   * again. A turn sent before the refusal says nothing about it: the
+   * provider may answer a request it took before the limit.
    */
-  servedTurn(): void {
+  servedTurn(sentAt: number): void {
     const limited = this.last?.state === "usage_limit_reached";
     if (!this.refusal && !limited) return;
+    if (this.refusal && sentAt < this.refusal.refusedAt) return;
     this.refusal = undefined;
     if (this.last && limited) {
       const { usageLimitUntil: _until, usageLimitUnconfirmed: _unconfirmed, ...rest } = this.last;

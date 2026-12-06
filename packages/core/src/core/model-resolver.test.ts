@@ -730,11 +730,21 @@ describe("ModelResolver", () => {
         if (provider === "anthropic" && change === "refreshed") resolve();
       }),
     );
-    claudeAccount.servedTurn();
+    // The provider answered the checking turn: the rest runs while it goes on.
+    claudeAccount.servedTurn(now);
     await refreshed;
-    retry.endLimitCheck?.();
     expect(accounts.read().anthropic?.state).toBe("available");
     await expect(r.resolve(request)).resolves.toMatchObject({ modelProvider: claude });
+
+    // A new refusal while the checking turn still runs: its check no longer
+    // holds the provider, so the guardian's next turn may check again.
+    now += 60_000;
+    claudeAccount.refusedTurn({ kind: "usage", until: "2026-12-09T01:59:00.000Z" });
+    await accounts.refresh("anthropic");
+    await expect(r.resolve({ ...request, unconfirmedLimit: "check" })).resolves.toMatchObject({
+      modelProvider: claude,
+    });
+    retry.endLimitCheck?.();
     accounts.close();
   });
 
