@@ -512,7 +512,7 @@ describe("the Concierge agent", () => {
       "When GitHub answers a repository as not found",
       "the list shows `github_app` (GitHub (by repository)) `working`",
       "Rome's GitHub App is most likely not installed on that repository: don't retry",
-      'Settings → Connections → GitHub (by repository) → "Pick repositories on GitHub"',
+      '[Settings → Connections → GitHub (by repository)](/settings/connections/github_app) → "Pick repositories on GitHub"',
     ])
       expect(following).toContain(text);
   });
