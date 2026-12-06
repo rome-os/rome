@@ -506,6 +506,17 @@ describe("the Concierge agent", () => {
       expect(following).toContain(text);
   });
 
+  it("sends a repository GitHub cannot find to the GitHub App's repository picker, without retrying", () => {
+    const following = section("# Connectors and following");
+    for (const text of [
+      "When GitHub answers a repository as not found",
+      "the list shows `github_app` (GitHub (by repository)) `working`",
+      "Rome's GitHub App is most likely not installed on that repository: don't retry",
+      'Settings → Connections → GitHub (by repository) → "Pick repositories on GitHub"',
+    ])
+      expect(following).toContain(text);
+  });
+
   it("reads history and checks unfinished work on quota recovery", () => {
     expect(concierge.actions).toContain("system:fetch_channel_history");
     const rule = line("- `<quota_recovery>`");
