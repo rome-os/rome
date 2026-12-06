@@ -1,12 +1,18 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as sonner from "sonner";
 import i18n from "@/i18n";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
 import { SoleSlotScope } from "@/components/connection-slot-card";
 import { buildConnectionCards, type ConnectionCard } from "@/lib/connection-cards";
-import type { ApiConnection, ConnectHint, GrantDisplay, GrantState } from "@/lib/connections-api";
+import {
+  INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
+  type ApiConnection,
+  type ConnectHint,
+  type GrantDisplay,
+  type GrantState,
+} from "@/lib/connections-api";
 import { stateOfGrants } from "@/test/connection-state";
 import { isJustConnected, markJustConnected } from "@/lib/just-connected";
 
@@ -497,6 +503,23 @@ describe("OAuthConnectionSection", () => {
     view.rerender(sectionFor(githubAppCard("authorized", 0)));
     await waitFor(() => expect(assign).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
     expect(assign).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays when GitHub answers only after the quick reads of an unknown count", () => {
+    rs.useFakeTimers();
+    try {
+      const assign = rs.fn();
+      rs.stubGlobal("location", { ...window.location, assign });
+      markJustConnected("github_app");
+      const view = renderSection(githubAppCard("authorized", null));
+      act(() => {
+        rs.advanceTimersByTime(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
+      });
+      view.rerender(sectionFor(githubAppCard("authorized", 0)));
+      expect(assign).not.toHaveBeenCalled();
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   it("stays after a connect whose account already has the app installed", () => {

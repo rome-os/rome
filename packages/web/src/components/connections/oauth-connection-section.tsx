@@ -7,7 +7,10 @@ import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-s
 import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { warnIfAccessKept } from "@/components/connections/access-kept-warning";
-import { revokeConnectionGrant } from "@/lib/connections-api";
+import {
+  INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
+  revokeConnectionGrant,
+} from "@/lib/connections-api";
 import { clearJustConnected, isJustConnected } from "@/lib/just-connected";
 import { isElectronShell } from "@/lib/electron-shell";
 import {
@@ -103,11 +106,18 @@ export function OAuthConnectionSection({
   // trip. "Just connected" is the callback's mark on the way here, or a setup
   // this card saw finish (the desktop shell, whose callback ran in the system
   // browser). It lasts until the installations are known, so a later change
-  // never sends the guardian away.
+  // never sends the guardian away, and no longer than the dashboard's quick
+  // reads of an unknown count: a late answer must not pull the guardian off a
+  // page they are by then using.
   const [justConnected, setJustConnected] = useState(() => isJustConnected(card.service));
   useEffect(() => {
     clearJustConnected(card.service);
   }, [card.service]);
+  useEffect(() => {
+    if (!justConnected) return;
+    const expire = setTimeout(() => setJustConnected(false), INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
+    return () => clearTimeout(expire);
+  }, [justConnected]);
   useEffect(() => {
     if (!justConnected || slot.state !== "working" || installations === null) return;
     setJustConnected(false);
