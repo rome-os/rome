@@ -31,6 +31,18 @@ export type ConnectionStatus =
   | "stopped";
 /** How often a connection opened with a JWT asks the Gateway to extend its deadline. */
 const REAUTH_INTERVAL_MS = 60_000;
+/** A connection that heard nothing from the Gateway for this long sends it a probe. */
+export const PROBE_IDLE_MS = 60_000;
+/** A probe with no answer in this time means the Gateway no longer serves this socket. */
+export const PROBE_TIMEOUT_MS = 15_000;
+/**
+ * The recipient of a probe. No device has this id, so the Gateway answers `target_unavailable`,
+ * and it answers only a connection it still relays for: it closes any other that sends to it.
+ * A WebSocket ping cannot tell this, because the socket can stay open after the Gateway has
+ * stopped relaying for it.
+ */
+export const PROBE_TARGET = "gateway-probe";
+const PROBE_ID_PREFIX = "gateway-probe-";
 const DEVICE_TOKEN = /^(?:romedev_|romemob_)[A-Za-z0-9_-]{43}$/;
 
 export interface GatewayClientOptions {
@@ -65,6 +77,8 @@ export function connectGateway(options: GatewayClientOptions) {
   let connectingTimer: ReturnType<typeof setTimeout> | undefined;
   let stableTimer: ReturnType<typeof setTimeout> | undefined;
   let reauthTimer: ReturnType<typeof setInterval> | undefined;
+  let probeTimer: ReturnType<typeof setTimeout> | undefined;
+  let probes = 0;
   const status = (value: ConnectionStatus) => options.onStatus?.(value);
   const schedule = () => {
     if (stopped || timer) return;
@@ -126,16 +140,38 @@ export function connectGateway(options: GatewayClientOptions) {
       clearTimeout(connectingTimer);
       clearTimeout(stableTimer);
       clearInterval(reauthTimer);
+      clearTimeout(probeTimer);
       socket = null;
       if (code === CLOSE.revoked || code === CLOSE.superseded) {
         stopped = true;
         status(code === CLOSE.revoked ? "revoked" : "superseded");
       } else schedule();
     };
-    connectingTimer = setTimeout(() => {
+    const drop = () => {
       finish();
       current.close();
-    }, 10_000);
+    };
+    connectingTimer = setTimeout(drop, 10_000);
+    // Anything the Gateway sends proves it still relays for this socket, so a probe goes out
+    // only after a quiet spell, and any message answers it.
+    const watch = () => {
+      clearTimeout(probeTimer);
+      probeTimer = setTimeout(() => {
+        try {
+          current.send(
+            JSON.stringify({
+              id: `${PROBE_ID_PREFIX}${++probes}`,
+              to: PROBE_TARGET,
+              payload: null,
+            }),
+          );
+        } catch {
+          drop();
+          return;
+        }
+        probeTimer = setTimeout(drop, PROBE_TIMEOUT_MS);
+      }, PROBE_IDLE_MS);
+    };
     current.addEventListener("open", () => {
       if (stopped || socket !== current) {
         current.close();
@@ -146,6 +182,7 @@ export function connectGateway(options: GatewayClientOptions) {
         attempt = 0;
       }, 30_000);
       status("online");
+      watch();
       if (isJwt(token)) {
         const reauth = new URL(url);
         reauth.protocol = url.protocol === "wss:" ? "https:" : "http:";
@@ -155,6 +192,7 @@ export function connectGateway(options: GatewayClientOptions) {
     });
     current.addEventListener("message", ({ data }) => {
       if (stopped || socket !== current) return;
+      watch();
       if (typeof data !== "string") {
         const bytes =
           data instanceof Uint8Array
@@ -180,13 +218,11 @@ export function connectGateway(options: GatewayClientOptions) {
         return;
       }
       const message = gatewayMessage(json);
+      if (message && !("from" in message) && message.id.startsWith(PROBE_ID_PREFIX)) return;
       if (message) options.onMessage(message);
     });
     current.addEventListener("close", ({ code }) => finish(code));
-    current.addEventListener("error", () => {
-      finish();
-      current.close();
-    });
+    current.addEventListener("error", drop);
   };
   void open();
   return {
@@ -231,6 +267,7 @@ export function connectGateway(options: GatewayClientOptions) {
       clearTimeout(connectingTimer);
       clearTimeout(stableTimer);
       clearInterval(reauthTimer);
+      clearTimeout(probeTimer);
       const previous = socket;
       socket = null;
       previous?.close(1000, "client stopped");

@@ -10,6 +10,13 @@ import { createLogger } from "../logger";
 
 const log = createLogger("device-host");
 
+/** How long the app waits to connect again after another connection replaced this one. */
+const REPLACED_RETRY_MS = 60_000;
+/** The wait doubles each time the connection is replaced again, up to this. */
+const REPLACED_RETRY_MAX_MS = 30 * 60_000;
+/** A connection that stayed online this long ends the run of replacements. */
+const REPLACED_STABLE_MS = 10 * 60_000;
+
 /** The Gateway connection of this computer, whatever Rome may do through it. */
 type DeviceConnection = "connecting" | "connected" | "offline";
 
@@ -83,6 +90,9 @@ export class DeviceHost {
   private current: DeviceStatus = { state: "off" };
   private prepared: Promise<void> | null = null;
   private signingOut: Promise<void> | null = null;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  /** Replacements in a row, which set the wait before the next connection. */
+  private replaced = 0;
 
   constructor(private readonly options: DeviceHostOptions) {}
 
@@ -96,6 +106,7 @@ export class DeviceHost {
    * the switch can answer with the new status.
    */
   start(): Promise<void> {
+    clearTimeout(this.retry);
     if (this.signingOut) return Promise.resolve();
     if (this.running) return this.running.decided;
     const abort = new AbortController();
@@ -117,6 +128,7 @@ export class DeviceHost {
   }
 
   async stop(): Promise<void> {
+    clearTimeout(this.retry);
     const running = this.running;
     if (running) {
       running.abort.abort();
@@ -154,8 +166,10 @@ export class DeviceHost {
 
     const { cloudOrigin } = this.options;
     let name = this.options.deviceName;
-    // Sticky: after "revoked" the host stops the connection, which reports "stopped".
+    // Sticky: after "revoked" or "superseded" the host stops, which reports "stopped".
     let revoked = false;
+    let superseded = false;
+    let onlineAt: number | undefined;
     const report = (connection: DeviceConnection) =>
       this.setStatus({
         state: computerUse ? connection : "disabled",
@@ -195,6 +209,8 @@ export class DeviceHost {
         if (event.type === "device") name = event.name;
         if (event.type !== "connection") return;
         if (event.status === "revoked") revoked = true;
+        if (event.status === "superseded") superseded = true;
+        if (event.status === "online") onlineAt = Date.now();
         if (event.status === "online") report("connected");
         else if (event.status === "connecting") report("connecting");
         else report("offline");
@@ -225,6 +241,16 @@ export class DeviceHost {
       }
       log.warn(`This computer disconnected from Rome (${String(err)})`);
       report("offline");
+      // The app is the only holder of its sign-in, so what replaced this connection is most
+      // likely its own earlier handshake that the Gateway finished late. Connect again, and wait
+      // longer each time it repeats, so two holders of one sign-in do not take turns quickly.
+      if (superseded) {
+        if (onlineAt !== undefined && Date.now() - onlineAt >= REPLACED_STABLE_MS)
+          this.replaced = 0;
+        const wait = Math.min(REPLACED_RETRY_MAX_MS, REPLACED_RETRY_MS * 2 ** this.replaced++);
+        log.info(`Connecting this computer again in ${Math.round(wait / 1000)} s`);
+        this.retry = setTimeout(() => void this.start(), wait);
+      }
       return;
     }
     this.setStatus({ state: "off" });
