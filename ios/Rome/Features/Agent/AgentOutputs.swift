@@ -18,27 +18,18 @@ final class ChatOutputsStore {
     private(set) var loaded = false
     /// The last read failed.
     private(set) var loadFailed = false
-    /// The instance says when the list changes (`outputs_changed`).
-    private(set) var pushesChanges = false
 
     @ObservationIgnored private let backend: RomeBackend
-
-    /// How often the tab reads again while earlier outputs are still being
-    /// read back, on an older instance that does not say when they change.
-    static let indexingRefetch: Duration = .seconds(3)
-    /// How long it reads again on that timer at most.
-    static let indexingRefetchLimit: Duration = .seconds(120)
 
     init(chatId: String, backend: RomeBackend) {
         self.chatId = chatId
         self.backend = backend
     }
 
-    /// Reads the list, then again each time the instance says it changed, once
-    /// the server first holds the chat's topic, and once the live socket is back. An older instance says nothing: the list
-    /// is read every few seconds while it is still reading back earlier
-    /// outputs, for two minutes at most. Runs until the tab goes.
-    func open(refetchEvery: Duration = indexingRefetch, refetchFor: Duration = indexingRefetchLimit) async {
+    /// Reads the list, then again each time the instance says it changed
+    /// (`outputs_changed`), once the server first holds the chat's topic,
+    /// and once the live socket is back. Runs until the tab goes.
+    func open() async {
         // Changes that come while a read runs make one more read after it.
         let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let chatId = chatId
@@ -55,13 +46,6 @@ final class ChatOutputsStore {
             changed.finish()
         }
         await load()
-        var waited = Duration.zero
-        while indexing, !pushesChanges, waited < refetchFor, !Task.isCancelled {
-            try? await Task.sleep(for: refetchEvery)
-            waited += refetchEvery
-            if Task.isCancelled { return }
-            await load()
-        }
         for await _ in changes {
             if Task.isCancelled { return }
             await load()
@@ -73,7 +57,6 @@ final class ChatOutputsStore {
             let response = try await backend.chatOutputs(chatId: chatId)
             outputs = response.outputs
             indexing = response.indexing
-            pushesChanges = response.pushesChanges
             loaded = true
             loadFailed = false
         } catch is CancellationError {
@@ -396,7 +379,6 @@ struct AgentOutputsView: View {
             OutputRow(
                 output: output,
                 backend: backend,
-                makesThumbnails: store?.pushesChanges == true,
                 now: now,
                 last: place.last,
                 onOpen: { open(output) },
@@ -476,7 +458,6 @@ struct AgentOutputsView: View {
 private struct OutputRow: View {
     let output: ChatOutput
     let backend: RomeBackend
-    let makesThumbnails: Bool
     let now: Date
     let last: Bool
     let onOpen: () -> Void
@@ -485,7 +466,7 @@ private struct OutputRow: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 12) {
-                OutputThumbnail(output: output, backend: backend, makesThumbnails: makesThumbnails)
+                OutputThumbnail(output: output, backend: backend)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: output.title)
                         .romeFont(16, .medium)
@@ -595,32 +576,20 @@ extension ChatOutput {
         link.map { ImageSource(src: $0).isStoredAsset } ?? false
     }
 
-    /// Where the row's picture comes from: the instance's own thumbnail of the
-    /// output, or on an older instance its 600-wide copy by the output's link,
-    /// as any picture of the chat. Either is kept on disk only for a picture
-    /// that never changes at its link, else in memory only. Nil for anything
-    /// else, and for a picture an instance that makes thumbnails
-    /// (`makesThumbnails`) gave none, as it cannot shrink it: those show the
-    /// kind's icon, never the whole file.
-    func thumbnailRequest(origin: URL?, makesThumbnails: Bool) -> OutputThumbnailRequest? {
-        guard isPicture, !missing else { return nil }
-        if let thumbnailUrl {
-            // `w` goes into whatever query the URL carries.
-            let separator = thumbnailUrl.contains("?") ? "&" : "?"
-            let source = ImageSource(src: "\(thumbnailUrl)\(separator)w=\(Self.rowThumbnailWidth)", origin: origin)
-            guard case .instance = source else { return nil }
-            return OutputThumbnailRequest(key: "out|\(id)|\(at)|\(Self.rowThumbnailWidth)", source: source, onDisk: unchanging)
-        }
-        guard !makesThumbnails, let link else { return nil }
-        let source = ImageSource(src: link, origin: origin)
-        switch source {
-        case .asset, .instance:
-            // Keyed by the output and its time too: a file written again at
-            // the same link is a new record, so its new picture loads.
-            return OutputThumbnailRequest(key: "out|\(id)|\(at)|\(source)|600", source: source, onDisk: unchanging)
-        case .external, .rejected:
-            return nil
-        }
+    /// Where the row's picture comes from: the instance's own thumbnail of
+    /// the output, kept on disk only for a picture that never changes at its
+    /// link, else in memory only. Keyed by the output and its time too: a
+    /// file written again at the same link is a new record, so its new
+    /// picture loads. Nil for anything else, and for a picture the instance
+    /// gave no thumbnail, as it cannot shrink it: those show the kind's icon,
+    /// never the whole file.
+    func thumbnailRequest(origin: URL?) -> OutputThumbnailRequest? {
+        guard isPicture, !missing, let thumbnailUrl else { return nil }
+        // `w` goes into whatever query the URL carries.
+        let separator = thumbnailUrl.contains("?") ? "&" : "?"
+        let source = ImageSource(src: "\(thumbnailUrl)\(separator)w=\(Self.rowThumbnailWidth)", origin: origin)
+        guard case .instance = source else { return nil }
+        return OutputThumbnailRequest(key: "out|\(id)|\(at)|\(Self.rowThumbnailWidth)", source: source, onDisk: unchanging)
     }
 }
 
@@ -635,10 +604,10 @@ private struct OutputThumbnail: View {
     @State private var image: CGImage?
     private let request: OutputThumbnailRequest?
 
-    init(output: ChatOutput, backend: RomeBackend, makesThumbnails: Bool) {
+    init(output: ChatOutput, backend: RomeBackend) {
         self.output = output
         self.backend = backend
-        let request = output.thumbnailRequest(origin: backend.origin, makesThumbnails: makesThumbnails)
+        let request = output.thumbnailRequest(origin: backend.origin)
         self.request = request
         // Already in memory, it shows in the first frame.
         _image = State(initialValue: request.flatMap { StoredImageCache.shared.image(StoredImageCache.shared.key($0.key)) })
@@ -667,18 +636,16 @@ private struct OutputThumbnail: View {
         guard let request, image == nil else { return }
         let backend = backend
         let source = request.source
-        // An older instance's copy is 600 wide; the instance's thumbnail names its width.
-        let width: Int? = output.thumbnailUrl == nil ? 600 : nil
         image = try? await StoredImageCache.shared.load(
             request.key,
             maxPixel: Self.size * max(displayScale, 2),
             onDisk: request.onDisk
         ) {
+            // The thumbnail's URL names its width already.
             try await ImageFetch.data(
                 source,
-                assetLoader: { path, width in try await backend.asset(path: path, width: width) },
-                apiLoader: { path, query in try await backend.apiFile(path: path, query: query) },
-                width: width
+                assetLoader: nil,
+                apiLoader: { path, query in try await backend.apiFile(path: path, query: query) }
             )
         }
     }

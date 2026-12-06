@@ -210,7 +210,7 @@ private struct WatchesApproval: ViewModifier {
         content.task(id: offScreen) {
             // The record is the guardian's to read: a visitor would only get 403s.
             guard !isVisitor, !offScreen else { return }
-            store.watchApproval(part.approvalId, live: part.live)
+            store.watchApproval(part.approvalId)
             while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
             store.unwatchApproval(part.approvalId)
         }

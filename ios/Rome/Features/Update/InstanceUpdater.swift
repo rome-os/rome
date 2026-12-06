@@ -16,23 +16,17 @@ enum UpdateGate {
     /// `blocking` entry raises it: one where sending, reading or streaming a
     /// chat calls an API a newer release brought. The app cannot be used
     /// during that update.
-    static let blockingMinimumInstanceVersion = "1.1.222"
+    static let blockingMinimumInstanceVersion = "1.1.247"
 
     /// The oldest instance release with every API the app calls. Every entry
     /// raises it; the update it asks for runs in the background. Never below
     /// `blockingMinimumInstanceVersion`.
-    static let minimumInstanceVersion = "1.1.238"
+    static let minimumInstanceVersion = "1.1.247"
 
-    /// The first release with each feature's API, for a feature that checks
-    /// the instance's version itself. A feature never checks against the
-    /// minimums: the app runs below the background one while it updates.
-    /// Share links (#1976).
-    static let shareLinksInstanceVersion = "1.1.191"
-    /// Topic chat settings and working folders (#2931), and starting a
-    /// topic chat in them (#2935, 1.1.236).
-    static let workingFoldersInstanceVersion = "1.1.236"
-    /// Thumbnails at 160, 320 and 2048, and a GIF's original at 2048 (#3081).
-    static let imageWidthsInstanceVersion = "1.1.247"
+    // A feature that checks the instance's version itself compares it with
+    // its own release, a constant here beside the minimums, never with a
+    // minimum: the app runs below the background one while it updates. No
+    // feature needs one now; every API the app calls is in both minimums.
 
     /// The two minimums an updater goes by; tests and snapshot runs pass others.
     struct Minimums: Equatable {

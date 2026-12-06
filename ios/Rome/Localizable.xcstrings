@@ -1745,16 +1745,6 @@
         }
       }
     },
-    "Can't share right now. Try again." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂时无法分享，请重试。"
-          }
-        }
-      }
-    },
     "Can't sync while %@ is locked" : {
       "localizations" : {
         "zh-Hans" : {

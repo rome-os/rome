@@ -120,7 +120,7 @@ extension ImageSource {
 /// The widths the instance makes a picture's thumbnail at with `?w=`, as
 /// `IMAGE_THUMBNAIL_WIDTHS` in packages/api-types/src/image-thumbnails.ts
 /// lists them; `ChatOutputsTests.theThumbnailWidthsMatchTheServers` holds
-/// the two equal. An older instance makes only 600 and 900.
+/// the two equal.
 enum ImageThumbnailWidths {
     static let all = [160, 320, 900, 2048]
     /// A small tile, such as an output's row.
@@ -132,10 +132,8 @@ enum ImageThumbnailWidths {
     /// A copy of `VIEWER_ORIGINAL_MAX_BYTES`: the viewer shows an original
     /// at most this large at once, and a larger still one at `viewer` first.
     static let viewerOriginalMaxBytes = 5 * 1024 * 1024
-
-    /// One of several photos of the guardian's own, 132 pt wide: 320
-    /// from an instance that makes it (`InstancePictures.makesNewerWidths`).
-    static func smallTile(newer: Bool) -> Int { newer ? 320 : 600 }
+    /// One of several photos of the guardian's own, 132 pt wide.
+    static let smallTile = 320
 }
 
 /// Bytes of an image, from the instance or the open web.
@@ -162,8 +160,8 @@ enum ImageFetch {
     }()
 
     @MainActor
-    /// `width`: ask the instance for a thumbnail this wide (600 or 900) of one of
-    /// its own pictures. An external image ignores it, and nil is the original.
+    /// `width`: ask the instance for a thumbnail this wide (one of
+    /// `ImageThumbnailWidths.all`) of one of its own pictures. An external image ignores it, and nil is the original.
     static func data(_ source: ImageSource, assetLoader: (@MainActor (String, Int?) async throws -> Data)?, apiLoader: (@MainActor (String, String?) async throws -> Data)? = nil, width: Int? = nil) async throws -> Data {
         switch source {
         case .asset(let path):
@@ -675,11 +673,9 @@ private struct ViewerPage: View {
         let maxPixel = max(600, longEdge)
         do {
             if let source = image.instanceSource, let pictures {
-                // An older instance holds a file open for each HEAD, so it is
-                // asked only of one that makes the viewer's width.
-                let head = pictures.makesNewerWidths ? await ViewerFiles.head(source, pictures: pictures) : nil
+                let head = await ViewerFiles.head(source, pictures: pictures)
                 let moves = head?.type == "image/gif" || head?.type == "image/webp"
-                let isLarge = !wantsOriginal && pictures.makesNewerWidths && !moves
+                let isLarge = !wantsOriginal && !moves
                     && (head?.size ?? 0) > ImageThumbnailWidths.viewerOriginalMaxBytes
                 let file = try await ViewerFiles.file(
                     source, width: isLarge ? ImageThumbnailWidths.viewer : nil, pictures: pictures
@@ -733,7 +729,7 @@ extension ViewerImage {
         switch self {
         case .local(let photo): return photo.thumbnail
         case .stored(let upload):
-            return [ImageThumbnailWidths.chat, 320, 600].lazy
+            return [ImageThumbnailWidths.chat, ImageThumbnailWidths.smallTile].lazy
                 .compactMap { cache.image(cache.key(UserImageTile.cacheName(upload, width: $0))) }.first
         case .markdown(let source, _, _, _):
             return ["md|\(source)", "pic|\(source)"].lazy.compactMap { cache.image(cache.key($0)) }.first

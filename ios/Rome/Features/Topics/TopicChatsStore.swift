@@ -13,8 +13,7 @@ import Observation
 @Observable
 final class TopicChatsStore {
     private let backend: RomeBackend
-    /// The chat list, shared with the task cards: activity times and pins
-    /// from an instance whose Concierge list has none, and what a chat is.
+    /// The chat list, shared with the task cards: what a chat is.
     private let list: ChatListStore
     private(set) var chats: [ConciergeChat] = []
     private(set) var loaded = false
@@ -33,12 +32,11 @@ final class TopicChatsStore {
     /// its own on the server.
     @ObservationIgnored private var openNameToken: UUID?
     @ObservationIgnored private var openNameFor: String?
-    /// Each chat's last activity, from the Concierge's list, or the chat list
-    /// (`GET /chat/sessions`) on an older instance.
+    /// Each chat's last activity, from the Concierge's list.
     /// Only the server's time moves a chat, so a replayed status never does.
     /// A chat missing here counts as newest.
     private(set) var lastActive: [String: Date] = [:]
-    /// When each pinned chat was pinned, from the same chat list. A chat
+    /// When each pinned chat was pinned, from the same list. A chat
     /// missing here is not pinned.
     private(set) var pinnedAt: [String: Date] = [:]
     /// The chat whose pin just changed, for the second its row takes to
@@ -178,13 +176,7 @@ final class TopicChatsStore {
                 // Off or unreachable: keep what is held.
                 let all = try? await backend.conciergeChats()
                 if let all {
-                    if all.allSatisfy({ $0.activityAt != nil }) {
-                        setTimes(all.map { (id: $0.id, activityAt: $0.activityAt, pinnedAt: $0.pinnedAt) })
-                    } else {
-                        // An older instance tells the times only in the chat list.
-                        await list.reload()
-                        setTimes(list.chats.values.map { (id: $0.id, activityAt: $0.activityAt, pinnedAt: $0.pinnedAt) })
-                    }
+                    setTimes(all.map { (id: $0.id, activityAt: $0.activityAt, pinnedAt: $0.pinnedAt) })
                     let main = all.first { $0.main }?.id
                     if main != mainChatId { mainChatId = main }
                     // A chat whose event came after the list was asked for keeps the event.

@@ -32,7 +32,7 @@ enum LiveEvent: Sendable {
     /// `chat.tasks:<chatId>`). `follows`: a follow was among what changed, so
     /// its source's state is read again too (`GET /concierge/connectors`).
     /// `taskIds`: the tasks that changed, so a task link reads only these
-    /// again; nil from an older instance, when any may have. `list`: false
+    /// again; nil when any may have. `list`: false
     /// when the list shows none of what changed, so it is not read again.
     case taskListChanged(chatId: String, follows: Bool = false, taskIds: [String]? = nil, list: Bool = true)
     /// `outputs_changed` on `chat.session:<chatId>`: the chat's outputs may

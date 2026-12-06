@@ -99,9 +99,9 @@ final class ChatListStore {
         }
     }
 
-    /// Reads chat `id`'s row alone into the list. An instance older than the
-    /// row's list state, a chat that is gone and a failed read read the
-    /// whole list instead. Calls that come while one runs share one more.
+    /// Reads chat `id`'s row alone into the list. A chat that is gone and a
+    /// failed read read the whole list instead. Calls that come while one
+    /// runs share one more.
     func readRow(_ id: String) {
         guard rowWork[id] == nil else {
             rowAgain.insert(id)
@@ -112,7 +112,7 @@ final class ChatListStore {
             repeat {
                 rowAgain.remove(id)
                 let asked = tick()
-                if let row = try? await backend.chatSession(id), row.id == id, row.awaitingGuardian != nil {
+                if let row = try? await backend.chatSession(id), row.id == id {
                     setRow(row, asked: asked)
                 } else {
                     await reload()

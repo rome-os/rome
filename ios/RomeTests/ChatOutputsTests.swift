@@ -125,14 +125,10 @@ private let outputsJSON = #"""
         #expect(store.outputs.contains { $0.from != nil })
     }
 
-    @Test func theNewFieldsDecodeAndAnOlderInstanceLacksThem() throws {
+    @Test func theThumbnailURLDecodes() throws {
         let json = #"{"outputs":[{"id":"o1","kind":"shown","name":"a.png","link":"/api/assets/a.png","mimeType":"image/png","at":"2026-12-05T09:00:00.000Z","missing":false,"from":null,"contentUrl":"/api/chat/sessions/c1/outputs/o1/content","thumbnailUrl":"/api/chat/sessions/c1/outputs/o1/thumbnail"}],"pushesChanges":true}"#
         let response = try JSONDecoder().decode(ChatOutputsResponse.self, from: Data(json.utf8))
-        #expect(response.pushesChanges)
         #expect(response.outputs[0].thumbnailUrl == "/api/chat/sessions/c1/outputs/o1/thumbnail")
-        let older = try decoded()
-        #expect(!older.pushesChanges)
-        #expect(older.outputs.allSatisfy { $0.thumbnailUrl == nil })
     }
 
     @Test func outputsChangedIsALiveEvent() {
@@ -155,36 +151,33 @@ private let outputsJSON = #"""
         #expect(theirs.contains(ImageThumbnailWidths.row))
     }
 
-    /// A picture loads the instance's small thumbnail, an older instance's
-    /// picture its 600-wide copy; only a shown copy, which never changes at
-    /// its link, is kept on disk. Anything else loads nothing.
+    /// A picture loads the instance's small thumbnail; only a shown copy,
+    /// which never changes at its link, is kept on disk. Anything else loads
+    /// nothing.
     @Test func aRowAsksForTheSmallThumbnail() throws {
         var output = try decoded().outputs[1]
-        #expect(output.thumbnailRequest(origin: nil, makesThumbnails: false)?.source == ImageSource(src: "/api/assets/abc.jpg"))
-        #expect(output.thumbnailRequest(origin: nil, makesThumbnails: false)?.onDisk == true)
         output.thumbnailUrl = "/api/chat/sessions/c1/outputs/o2/thumbnail"
-        let request = try #require(output.thumbnailRequest(origin: nil, makesThumbnails: true))
+        let request = try #require(output.thumbnailRequest(origin: nil))
         #expect(request.source == .instance(path: "/chat/sessions/c1/outputs/o2/thumbnail", query: "w=160"))
         #expect(request.onDisk)
         #expect(request.key.contains(output.id) && request.key.contains(output.at))
-        // A written file can be rewritten in place: memory only, either way.
+        // A written file can be rewritten in place: memory only.
         var written = output
         written.link = "/projects/demo/hotel.jpg"
-        #expect(written.thumbnailRequest(origin: nil, makesThumbnails: true)?.onDisk == false)
-        written.thumbnailUrl = nil
-        let older = try #require(written.thumbnailRequest(origin: nil, makesThumbnails: false))
-        #expect(!older.onDisk)
+        let first = try #require(written.thumbnailRequest(origin: nil))
+        #expect(!first.onDisk)
         // Written again at the same link: a new record, a new key.
         var again = written
         again.at = "2026-11-18T09:00:00.000Z"
-        #expect(again.thumbnailRequest(origin: nil, makesThumbnails: false)?.key != older.key)
-        // An instance that makes thumbnails gave none: it cannot shrink the
-        // picture, so the row shows the icon, never the whole file.
-        #expect(written.thumbnailRequest(origin: nil, makesThumbnails: true) == nil)
+        #expect(again.thumbnailRequest(origin: nil)?.key != first.key)
+        // The instance gave no thumbnail: it cannot shrink the picture, so the
+        // row shows the icon, never the whole file.
+        written.thumbnailUrl = nil
+        #expect(written.thumbnailRequest(origin: nil) == nil)
         var gone = output
         gone.missing = true
-        #expect(gone.thumbnailRequest(origin: nil, makesThumbnails: true) == nil)
-        #expect(try decoded().outputs[0].thumbnailRequest(origin: nil, makesThumbnails: true) == nil)
+        #expect(gone.thumbnailRequest(origin: nil) == nil)
+        #expect(try decoded().outputs[0].thumbnailRequest(origin: nil) == nil)
     }
 
     /// Rows come one per line, so a lazy list makes only those on screen;
@@ -206,13 +199,13 @@ private let outputsJSON = #"""
         #expect(AgentOutputsView.lines([], filtered: true, indexing: false, now: now).map(\.id) == ["filters", "filter-empty"])
     }
 
-    /// An instance that says when outputs change is never read on a timer:
-    /// only on its word, and for this chat only.
+    /// The list is never read on a timer, even while earlier files are still
+    /// being found: only on the instance's word, and for this chat only.
     @Test func theStoreReadsAgainWhenTheInstanceSaysSo() async throws {
         let backend = FakeBackend()
-        backend.outputReplies = [ChatOutputsResponse(outputs: [], indexing: true, pushesChanges: true)]
+        backend.outputReplies = [ChatOutputsResponse(outputs: [], indexing: true)]
         let store = ChatOutputsStore(chatId: "c1", backend: backend)
-        let open = Task { await store.open(refetchEvery: .milliseconds(10), refetchFor: .seconds(5)) }
+        let open = Task { await store.open() }
         try await waitFor { backend.outputReads == 1 }
         try await Task.sleep(for: .milliseconds(80))
         #expect(backend.outputReads == 1)
@@ -229,20 +222,6 @@ private let outputsJSON = #"""
         backend.bus.emit(LiveTopic.chat("c1"), .outputsChanged(chatId: "c1"))
         try await Task.sleep(for: .milliseconds(50))
         #expect(backend.outputReads == 4)
-    }
-
-    /// An older instance says nothing: the list is read on a timer while it
-    /// is still finding earlier files, and only for so long.
-    @Test func anOlderInstanceIsReadOnATimerForAWhile() async throws {
-        let backend = FakeBackend()
-        backend.outputReplies = [ChatOutputsResponse(outputs: [], indexing: true)]
-        let store = ChatOutputsStore(chatId: "c1", backend: backend)
-        let open = Task { await store.open(refetchEvery: .milliseconds(20), refetchFor: .milliseconds(100)) }
-        try await waitFor { backend.outputReads >= 6 }
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(backend.outputReads == 6)
-        open.cancel()
-        await open.value
     }
 
     private func waitFor(_ condition: @MainActor () -> Bool) async throws {

@@ -148,18 +148,15 @@ final class FakeBackend: RomeBackend {
 
     /// How many times the Concierge's list was fetched.
     var conciergeChatsFetches = 0
-    /// Set, the Concierge's list carries each chat's times, as a newer instance's does.
-    var conciergeTimes = false
 
     func conciergeChats() async throws -> [ConciergeChat] {
         conciergeChatsFetches += 1
         var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: 0)] + topicChats
-        if conciergeTimes {
-            for index in answer.indices {
-                let row = sessionRows.first { $0.id == answer[index].id }
-                answer[index].activityAt = row?.activityAt ?? "2026-01-01T00:00:00.000Z"
-                answer[index].pinnedAt = row?.pinnedAt
-            }
+        // Each chat's times, from its row of the chat list.
+        for index in answer.indices {
+            let row = sessionRows.first { $0.id == answer[index].id }
+            answer[index].activityAt = row?.activityAt
+            answer[index].pinnedAt = row?.pinnedAt
         }
         await duringChatsFetch?()
         return answer
@@ -203,11 +200,6 @@ final class FakeBackend: RomeBackend {
         if let removed = update.removeDecisions { settings.decisions = settings.decisions?.filter { !removed.contains($0.id) } }
         chatSettingsById[chatId] = settings
         return settings
-    }
-
-    func renameChat(_ id: String, to name: String) async throws {
-        calls.append("rename \(id) \(name)")
-        if let index = topicChats.firstIndex(where: { $0.id == id }) { topicChats[index].name = name }
     }
 
     func archiveChat(_ id: String) async throws {

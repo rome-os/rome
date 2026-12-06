@@ -6,6 +6,10 @@ import Testing
 /// on this phone, and read again when the instance may have changed.
 @MainActor
 @Suite struct InstanceReleaseTests {
+    /// A feature's own release, as a feature that checks one would give it.
+    private let feature = "1.1.236"
+    private let older = "1.1.191"
+
     private func defaults() -> UserDefaults { UserDefaults(suiteName: "InstanceReleaseTests-\(UUID().uuidString)")! }
 
     private func settle() async {
@@ -25,8 +29,7 @@ import Testing
     }
 
     @Test func aFeatureGoesByItsOwnRelease() {
-        let minimum = UpdateGate.workingFoldersInstanceVersion
-        // Settings came in 1.1.235, a start in picked folders in 1.1.236.
+        let minimum = feature
         #expect(!InstanceRelease.Answer("1.1.235").supports(minimum))
         #expect(InstanceRelease.Answer("1.1.236").supports(minimum))
         #expect(InstanceRelease.Answer("v1.2.0").supports(minimum))
@@ -40,8 +43,8 @@ import Testing
         let defaults = defaults()
         let release = InstanceRelease(backend: backend, host: "me.romeos.cc", defaults: defaults)
         #expect(release.answer == nil)
-        #expect(try await release.supports(UpdateGate.workingFoldersInstanceVersion))
-        #expect(try await release.supports(UpdateGate.shareLinksInstanceVersion))
+        #expect(try await release.supports(feature))
+        #expect(try await release.supports(older))
         #expect(backend.buildInfoReads == 1)
 
         // The next launch shows it before any read, and another instance does not.
@@ -49,8 +52,8 @@ import Testing
         #expect(next.answer == .release("1.1.238"))
         #expect(InstanceRelease(backend: backend, host: "team.romeos.cc", defaults: defaults).answer == nil)
         // A feature waits for one read on this launch, then goes by it.
-        #expect(try await next.supports(UpdateGate.workingFoldersInstanceVersion))
-        #expect(try await next.supports(UpdateGate.workingFoldersInstanceVersion))
+        #expect(try await next.supports(feature))
+        #expect(try await next.supports(feature))
         #expect(backend.buildInfoReads == 2)
 
         InstanceRelease.removeAll(defaults: defaults)
@@ -63,10 +66,10 @@ import Testing
         let backend = FakeBackend()
         backend.buildVersion = "1.1.235"
         let release = InstanceRelease(backend: backend, host: nil)
-        #expect(try await release.supports(UpdateGate.workingFoldersInstanceVersion) == false)
+        #expect(try await release.supports(feature) == false)
         #expect(backend.buildInfoReads == 1)
         backend.buildVersion = "1.1.236"
-        #expect(try await release.supports(UpdateGate.workingFoldersInstanceVersion))
+        #expect(try await release.supports(feature))
         #expect(backend.buildInfoReads == 2)
         #expect(release.answer == .release("1.1.236"))
     }
@@ -82,19 +85,19 @@ import Testing
 
         backend.buildVersion = "1.1.235"
         let kept = InstanceRelease(backend: backend, host: "me.romeos.cc", defaults: defaults)
-        #expect(try await kept.supports(UpdateGate.workingFoldersInstanceVersion) == false)
+        #expect(try await kept.supports(feature) == false)
 
         backend.buildVersion = nil
         let unreadable = InstanceRelease(backend: backend, host: "me.romeos.cc", defaults: defaults)
-        await #expect(throws: APIError.self) { try await unreadable.supports(UpdateGate.workingFoldersInstanceVersion) }
+        await #expect(throws: APIError.self) { try await unreadable.supports(feature) }
 
         // The same on a reconnect: the answer read before it no longer counts.
         backend.buildVersion = "1.1.238"
         let release = InstanceRelease(backend: backend, host: nil)
-        #expect(try await release.supports(UpdateGate.workingFoldersInstanceVersion))
+        #expect(try await release.supports(feature))
         release.expire()
         backend.buildVersion = nil
-        await #expect(throws: APIError.self) { try await release.supports(UpdateGate.workingFoldersInstanceVersion) }
+        await #expect(throws: APIError.self) { try await release.supports(feature) }
         #expect(release.answer == .release("1.1.238"), "still shown")
     }
 
@@ -105,7 +108,7 @@ import Testing
         backend.buildVersion = "1.1.238"
         backend.buildInfoDelay = .milliseconds(50)
         let release = InstanceRelease(backend: backend, host: nil)
-        async let allowed = release.supports(UpdateGate.workingFoldersInstanceVersion)
+        async let allowed = release.supports(feature)
         try await Task.sleep(for: .milliseconds(10))
         // Rolled back while that read was out.
         backend.buildVersion = "1.1.235"
@@ -118,7 +121,7 @@ import Testing
     @Test func aFailedReadKeepsTheLastAnswerAndThrows() async throws {
         let backend = FakeBackend()
         let release = InstanceRelease(backend: backend, host: nil)
-        await #expect(throws: APIError.self) { try await release.supports(UpdateGate.workingFoldersInstanceVersion) }
+        await #expect(throws: APIError.self) { try await release.supports(feature) }
         #expect(release.answer == nil)
 
         backend.buildVersion = "1.1.238"

@@ -9,17 +9,12 @@ struct ChatOutputsResponse: Decodable, Hashable, Sendable {
     /// Outputs from before Rome recorded them are still being read back, so
     /// the list may grow.
     var indexing: Bool
-    /// The instance sends `outputs_changed` on the chat's topic whenever the
-    /// list may change, so the tab need not read it again on a timer. False
-    /// from an older instance.
-    var pushesChanges: Bool
 
-    private enum CodingKeys: String, CodingKey { case outputs, indexing, pushesChanges }
+    private enum CodingKeys: String, CodingKey { case outputs, indexing }
 
-    init(outputs: [ChatOutput], indexing: Bool = false, pushesChanges: Bool = false) {
+    init(outputs: [ChatOutput], indexing: Bool = false) {
         self.outputs = outputs
         self.indexing = indexing
-        self.pushesChanges = pushesChanges
     }
 
     /// A row this build cannot read is left out, never the whole list.
@@ -27,7 +22,6 @@ struct ChatOutputsResponse: Decodable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         outputs = try c.decode([Lenient<ChatOutput>].self, forKey: .outputs).compactMap(\.value)
         indexing = try c.decodeIfPresent(Bool.self, forKey: .indexing) ?? false
-        pushesChanges = try c.decodeIfPresent(Bool.self, forKey: .pushesChanges) ?? false
     }
 
     private struct Lenient<T: Decodable>: Decodable {
@@ -63,8 +57,7 @@ struct ChatOutput: Codable, Identifiable, Hashable, Sendable {
     /// cannot be served.
     var contentUrl: String?
     /// `/api/chat/sessions/:id/outputs/:outputId/thumbnail`, asked with `?w=`
-    /// for a small WebP of a picture the instance can shrink; nil otherwise,
-    /// and from an older instance.
+    /// for a small WebP of a picture the instance can shrink; nil otherwise.
     var thumbnailUrl: String? = nil
 
     var date: Date? { RomeDate.parse(at) }

@@ -235,7 +235,6 @@ final class Workspace {
         let main = TranscriptStore(sessionId: mainId, kind: .concierge, backend: backend)
         main.drafts = ChatDrafts(store: self.drafts, chat: mainId)
         main.cache = transcripts
-        main.share.release = release
         main.showCached()
         // Kept rows show the chat at once, the composer under them; they
         // land a moment later, as a first fetch's do.
@@ -269,7 +268,6 @@ final class Workspace {
         let store = TranscriptStore(sessionId: chatId, kind: .concierge, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: chatId)
         store.cache = transcripts
-        store.share.release = release
         store.showCached()
         topicStores[chatId] = store
         trimStoresSoon()
@@ -334,7 +332,6 @@ final class Workspace {
         if let store = taskStores[chatId] { return store }
         let store = TranscriptStore(sessionId: chatId, kind: .task, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: chatId)
-        store.share.release = release
         taskStores[chatId] = store
         trimStoresSoon()
         return store
@@ -377,20 +374,7 @@ final class Workspace {
     /// first turn is spoken. nil when it could not, with `startFailure` set.
     func startEmptyTopicChat() async -> TranscriptStore? {
         startFailure = nil
-        // An instance before working folders would drop them unsaid: they
-        // stay picked for one that takes them. One whose release cannot be
-        // read starts no chat: it may take them or not, and a chat started
-        // without them would lose them unsaid.
-        let picked = newTopicFolders
-        var folders: [WorkingFolder] = []
-        if !picked.isEmpty {
-            do {
-                if try await WorkingFolderSupport.of(release, backend: backend) { folders = picked }
-            } catch {
-                startFailure = SendFailure(error)
-                return nil
-            }
-        }
+        let folders = newTopicFolders
         let chat: ConciergeChat
         do {
             chat = try await backend.startTopicChat(workingFolders: folders)
@@ -422,16 +406,6 @@ final class Workspace {
             archivedTopics.rename(chatId, to: saved.name)
         }
         return saved
-    }
-
-    /// Renames a topic chat. Returns whether the server took it.
-    @discardableResult
-    func renameTopic(_ chatId: String, to name: String) async -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, (try? await backend.renameChat(chatId, to: trimmed)) != nil else { return false }
-        topics.rename(chatId, to: trimmed)
-        archivedTopics.rename(chatId, to: trimmed)
-        return true
     }
 
     /// Pins or unpins a topic chat atop the drawer's list. Returns whether the
@@ -543,8 +517,8 @@ final class Workspace {
     }
 
     /// The follows and open tasks that archiving or deleting topic chat
-    /// `chatId` would move, or nil when they cannot be read within `wait`: an
-    /// older instance, or a slow network. Both then move them, as before.
+    /// `chatId` would move, or nil when they cannot be read within `wait`, as
+    /// on a slow network. They then move, as before.
     func topicWork(_ chatId: String, wait: Duration = .seconds(3)) async -> ConciergeChatWork? {
         let backend = backend
         return await withTaskGroup(of: ConciergeChatWork?.self) { group in
@@ -610,17 +584,6 @@ final class Workspace {
         await openConcierge()
     }
 
-    /// Whether the instance makes thumbnails at 160, 320 and 2048
-    /// (`UpdateGate.imageWidthsInstanceVersion`), from its release read on
-    /// this connection; false until then.
-    private(set) var makesNewerWidths = false
-
-    /// Reads the instance's release, and what it says of the thumbnail
-    /// widths the app may ask for.
-    private func readRelease() async {
-        makesNewerWidths = (try? await release.supports(UpdateGate.imageWidthsInstanceVersion)) ?? makesNewerWidths
-    }
-
     /// Reads the instance's settings (the Concierge's name, the AI usage
     /// setting) and its release now and after each reconnect: an instance
     /// that restarted, an updated one too, is back. A newer instance also
@@ -635,12 +598,12 @@ final class Workspace {
                 Task { await self.readSettings() }
                 // The instance may have restarted on another release.
                 self.release.expire()
-                Task { await self.readRelease() }
+                Task { try? await self.release.refresh() }
             default: break
             }
         }
         Task { await readSettings() }
-        Task { await readRelease() }
+        Task { try? await release.refresh() }
     }
 
     /// The Concierge's name and the AI usage setting, in one read. A read
@@ -697,7 +660,6 @@ final class Workspace {
         let store = TranscriptStore(sessionId: id, kind: .concierge, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: id)
         store.cache = transcripts
-        store.share.release = release
         store.showCached()
         concierge = store
     }

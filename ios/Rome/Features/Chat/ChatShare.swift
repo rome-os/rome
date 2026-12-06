@@ -83,13 +83,9 @@ final class ChatShareFlow {
 
     @ObservationIgnored weak var chat: TranscriptStore?
     @ObservationIgnored private let backend: RomeBackend
-    /// The instance's release. The workspace sets the one it keeps; a chat
-    /// outside one reads its own.
-    @ObservationIgnored var release: InstanceRelease
 
     init(backend: RomeBackend) {
         self.backend = backend
-        release = InstanceRelease(backend: backend, host: nil)
     }
 
     var isSelecting: Bool { selection != nil }
@@ -151,14 +147,8 @@ final class ChatShareFlow {
     /// `agentName` is the Agent's name as the header shows it, nil when
     /// unknown. Any failure is a short error, and share mode stays.
     ///
-    /// Only an instance known to be at or above the release that brought
-    /// share links keeps a share to the picked turns' messages. Its release
-    /// is the one kept, read now only when none is kept or the kept one is
-    /// below; one that cannot be read, or is below, gets nothing sent.
-    ///
-    /// Share mode may be cancelled, or its picks changed, while this waits:
-    /// before the link is asked for, that stops it; after, the link it made
-    /// is revoked unseen.
+    /// Share mode may be cancelled, or its picks changed, while the link is
+    /// made: the link it made is then revoked unseen.
     func create(agentName: String? = nil) async {
         guard let chat, let sessionId, let picked = selection, !picked.isEmpty, !creating else { return }
         let started = round
@@ -166,12 +156,6 @@ final class ChatShareFlow {
         creating = true
         error = nil
         defer { creating = false }
-        let shares = (try? await release.supports(UpdateGate.shareLinksInstanceVersion)) ?? false
-        guard current else { return }
-        guard shares else {
-            error = String(localized: "Can't share right now. Try again.")
-            return
-        }
         let turns = ShareTurns(messages: chat.messages, rows: chat.rows)
         let ordered = turns.order.filter(picked.contains)
         do {

@@ -396,7 +396,6 @@ final class StubBackend: RomeBackend {
     func conciergeSession() async throws -> ConciergeSessionInfo { .init(id: "concierge", unread: 0) }
     func conciergeChats() async throws -> [ConciergeChat] { [] }
     func startTopicChat() async throws -> ConciergeChat { throw APIError.network }
-    func renameChat(_ id: String, to name: String) async throws {}
     func archiveChat(_ id: String) async throws {}
     func deleteChat(_ id: String) async throws {}
     func messages(sessionId: String, before: String?, limit: Int) async throws -> MessagePage { .init(messages: []) }
