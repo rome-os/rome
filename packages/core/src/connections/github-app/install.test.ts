@@ -87,6 +87,15 @@ describe("githubAppInstall", () => {
     expect(calls("https://api.github.com")).toHaveLength(2);
   });
 
+  it("asks GitHub once for looks that come while it has not answered yet", async () => {
+    // The dashboard looks every half second while the count is unknown, more
+    // often than a slow GitHub may answer.
+    const { read, calls } = setup({ installations: { status: 502, body: {} } });
+    const answers = await Promise.all([read(true), read(true), read(true)]);
+    expect(answers.map((answer) => answer.installations)).toEqual([null, null, null]);
+    expect(calls("https://api.github.com")).toHaveLength(1);
+  });
+
   it("keeps a count 15 seconds for one token, and asks again for a new token", async () => {
     const { read, calls, tick, setToken } = setup();
     await read(true);

@@ -28,7 +28,7 @@ export interface GithubAppInstallOptions {
 const GITHUB_API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
 /** How long a count stands: the dashboard reads the connections every 30
- *  seconds, every 3 while the count is unknown. */
+ *  seconds, every half second while the count is unknown. */
 const INSTALLATIONS_FRESH_MS = 15_000;
 /** How long to wait before asking the gateway again after it did not answer. */
 const APP_RETRY_MS = 60_000;
