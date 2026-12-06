@@ -22,6 +22,11 @@ final class FakeBackend: RomeBackend {
     var sessionFetches = 0
     /// Runs while the newest page is in flight.
     var duringNewestFetch: (() async -> Void)?
+    /// Reads of the newest page on their way now, and the most at once.
+    var newestInFlight = 0
+    var newestMostInFlight = 0
+    /// How many times the active turns were read.
+    var turnReads = 0
 
     /// Set, every message read fails with it.
     var messagesError: APIError?
@@ -85,6 +90,11 @@ final class FakeBackend: RomeBackend {
 
     func messages(sessionId: String, before: String?, limit: Int) async throws -> MessagePage {
         pageLimits.append(limit)
+        if before == nil {
+            newestInFlight += 1
+            newestMostInFlight = max(newestMostInFlight, newestInFlight)
+        }
+        defer { if before == nil { newestInFlight -= 1 } }
         if let messagesError { throw messagesError }
         if !servedPages.isEmpty {
             guard let page = servedPages[before] else { throw APIError.notFound }
@@ -111,6 +121,7 @@ final class FakeBackend: RomeBackend {
     var activeTurnsError: APIError?
 
     func activeTurns(sessionId: String) async throws -> [ActiveTurn] {
+        turnReads += 1
         if let activeTurnsError { throw activeTurnsError }
         return turns
     }

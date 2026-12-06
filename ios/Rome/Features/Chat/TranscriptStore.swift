@@ -154,6 +154,12 @@ final class TranscriptStore {
     @ObservationIgnored private var needsFetch = true
     private var resyncWork: Task<Void, Never>?
     private var resyncAgain = false
+    /// What the next read in `refresh` asks besides the newest page. Asks
+    /// that come while a read runs add up, and the read after it covers them.
+    @ObservationIgnored private var refreshReadsTurns = false
+    @ObservationIgnored private var refreshReadsChat = false
+    /// Whether the last read of the newest page worked.
+    @ObservationIgnored private var lastReadWorked = false
 
     /// Share mode and the chat's share links.
     let share: ChatShareFlow
@@ -356,7 +362,9 @@ final class TranscriptStore {
             && !share.isSelecting && !share.coversChat && !share.creating
     }
 
-    func reload() async {
+    /// `readsTurns`: whether the running turn is asked too. A read for a turn
+    /// that just ended leaves it out: the event already said it ended.
+    func reload(readsTurns: Bool = true) async {
         await readResends()
         do {
             let page = try await backend.messages(sessionId: sessionId, before: nil, limit: Self.pageSize)
@@ -388,10 +396,14 @@ final class TranscriptStore {
                 openedThrough = UnreadAtOpen.newest(in: page.messages)
                 settleUnread()
             }
-            await refreshRunning()
+            lastReadWorked = true
+            if readsTurns { await refreshRunning() }
         } catch let error as APIError {
+            lastReadWorked = false
             readFailed(error)
-        } catch {}
+        } catch {
+            lastReadWorked = false
+        }
     }
 
     private func loadWorked() {
@@ -427,16 +439,13 @@ final class TranscriptStore {
         }
     }
 
-    /// Fetches the newest page without touching paging state.
+    /// Reads the newest page again through the one read `refresh` runs, and
+    /// says whether it worked. `readsTurns`: the running turn is asked too.
     @discardableResult
-    func refreshLatest() async -> Bool {
-        guard let page = try? await backend.messages(sessionId: sessionId, before: nil, limit: 20) else { return false }
-        mergeLatest(page)
-        // A chat whose paging no full read set up yet (never loaded, or shown
-        // from the copy on disk) reads in full now: only that sets it up.
-        if pagingKnown { loadWorked() } else { resync() }
-        readOnce = true
-        return true
+    func refreshLatest(readsTurns: Bool = false) async -> Bool {
+        refresh(readsTurns: readsTurns, readsChat: false)
+        await resyncWork?.value
+        return lastReadWorked
     }
 
     /// Fetches the page before the oldest message held and puts it above the
@@ -675,8 +684,9 @@ final class TranscriptStore {
                 Task { await refreshRunning(hint: isRunning) }
             }
             if !isRunning {
-                // The turn's trace summary and reply are final now.
-                Task { await reload() }
+                // The turn's trace summary and reply are final now. The event
+                // said the turn ended, so the read asks only for the page.
+                refresh(readsTurns: false, readsChat: false)
             }
         case .reaction(let id, let messageId, let reaction) where id == sessionId:
             if let index = messages.firstIndex(where: { $0.id == messageId }) {
@@ -1014,10 +1024,20 @@ final class TranscriptStore {
         messages.first { $0.id == id }
     }
 
-    /// Reloads after events may have been missed. A burst of requests (one per
-    /// topic, a resume and a push tap) shares one reload, plus one more for
-    /// requests that came while it ran.
+    /// Reloads after events may have been missed. A reconnect or a return may
+    /// follow a change of the default made elsewhere: whether the chat is
+    /// pinned is read again too.
     func resync() {
+        refresh(readsTurns: true, readsChat: true)
+    }
+
+    /// The one way the newest page is read again: opening the chat, a resume,
+    /// a push tap, a turn's end, a send and a stop all come here. A burst of
+    /// requests shares one read, plus one more for requests that came while
+    /// it ran, so only one read is ever on its way.
+    private func refresh(readsTurns: Bool, readsChat: Bool) {
+        refreshReadsTurns = refreshReadsTurns || readsTurns
+        refreshReadsChat = refreshReadsChat || readsChat
         guard resyncWork == nil else {
             resyncAgain = true
             return
@@ -1026,11 +1046,13 @@ final class TranscriptStore {
             await Task.yield()
             repeat {
                 resyncAgain = false
-                await reload()
-                // A reconnect or a return may follow a change of the default
-                // made elsewhere: whether the chat is pinned is read again too,
-                // inside the loop, so a resync asked meanwhile is not lost.
-                await readChatSession()
+                let turns = refreshReadsTurns
+                let chat = refreshReadsChat
+                refreshReadsTurns = false
+                refreshReadsChat = false
+                await reload(readsTurns: turns)
+                // Inside the loop, so a resync asked meanwhile is not lost.
+                if chat { await readChatSession() }
             } while resyncAgain
             resyncWork = nil
         }
@@ -1286,16 +1308,16 @@ final class TranscriptStore {
                     Task { await focus.load(.after, reconcile: true) }
                 }
                 // The server does not announce the guardian's own input, so fetch it,
-                // and once more if that fetch fails.
+                // and once more if that fetch fails. A turn that ended or never
+                // started (a model that could not be reached) must not leave the
+                // typing dots on: the read asks for the running turn too.
                 Task {
+                    let readsTurns = self.kind == .concierge
                     try? await Task.sleep(for: .seconds(1.5))
-                    if await !self.refreshLatest() {
+                    if await !self.refreshLatest(readsTurns: readsTurns) {
                         try? await Task.sleep(for: .seconds(3))
-                        await self.refreshLatest()
+                        await self.refreshLatest(readsTurns: readsTurns)
                     }
-                    // A turn that ended or never started (a model that could not
-                    // be reached) must not leave the typing dots on.
-                    if self.kind == .concierge { await self.refreshRunning() }
                 }
                 if kind == .concierge, turn.turnId == nil { await refreshRunning() }
                 if kind == .task {
@@ -1356,7 +1378,7 @@ final class TranscriptStore {
                 guard stopping else { return }
                 await refreshRunning()
                 if !running {
-                    await reload()
+                    await refreshLatest()
                     return
                 }
             }
