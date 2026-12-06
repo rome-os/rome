@@ -237,7 +237,9 @@ final class Workspace {
         main.cache = transcripts
         main.share.release = release
         main.showCached()
-        if main.loaded { conciergeState = .ready }
+        // Kept rows show the chat at once, the composer under them; they
+        // land a moment later, as a first fetch's do.
+        if transcripts.keeps(chat: mainId) { conciergeState = .ready }
         concierge = main
         // One chat list for the task cards and the drawer.
         topics = TopicChatsStore(backend: backend, fold: TopicChatsFold(host: host), list: taskChats.list)
@@ -608,6 +610,17 @@ final class Workspace {
         await openConcierge()
     }
 
+    /// Whether the instance makes thumbnails at 160, 320 and 2048
+    /// (`UpdateGate.imageWidthsInstanceVersion`), from its release read on
+    /// this connection; false until then.
+    private(set) var makesNewerWidths = false
+
+    /// Reads the instance's release, and what it says of the thumbnail
+    /// widths the app may ask for.
+    private func readRelease() async {
+        makesNewerWidths = (try? await release.supports(UpdateGate.imageWidthsInstanceVersion)) ?? makesNewerWidths
+    }
+
     /// Reads the instance's settings (the Concierge's name, the AI usage
     /// setting) and its release now and after each reconnect: an instance
     /// that restarted, an updated one too, is back. A newer instance also
@@ -622,12 +635,12 @@ final class Workspace {
                 Task { await self.readSettings() }
                 // The instance may have restarted on another release.
                 self.release.expire()
-                Task { try? await self.release.refresh() }
+                Task { await self.readRelease() }
             default: break
             }
         }
         Task { await readSettings() }
-        Task { try? await release.refresh() }
+        Task { await readRelease() }
     }
 
     /// The Concierge's name and the AI usage setting, in one read. A read
@@ -650,6 +663,8 @@ final class Workspace {
     /// Kept rows from last time stay on screen while this runs, and when the
     /// instance cannot be reached: the store fetches again when it is back.
     func openConcierge() async {
+        // Kept rows still being read count: they show the chat offline too.
+        await concierge.cachedShown()
         if !concierge.loaded { conciergeState = .loading }
         do {
             let info = try await backend.conciergeSession()
@@ -867,8 +882,12 @@ final class AppModel {
         // the widget's copy of the apps is filed under.
         didSet {
             guard workspace !== oldValue else { return }
-            // Pictures on disk stay only for the instance now open.
-            images.reset(instance: workspace == nil ? nil : currentInstanceID)
+            // Pictures and opened files on disk stay only for the instance now open.
+            images.reset(instance: workspace == nil ? nil : currentInstanceID, account: cloud.account.stamp())
+            if let origin = workspace?.backend.origin {
+                let instance = APIClient.originString(origin)
+                Task.detached(priority: .utility) { OpenedFiles.shared.removeAll(except: instance) }
+            }
             workspace?.instanceID = currentInstanceID
             // Only this workspace writes the widget's copy from now on.
             WidgetShelf.shared.hand(to: workspace, instanceId: currentInstanceID)
@@ -1649,7 +1668,7 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, recent apps, update prompts already answered, the folded topic chats,
+    /// pictures, opened files, recent apps, update prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
     /// switches and activity log. Gone on
@@ -1660,6 +1679,7 @@ final class AppModel {
         TranscriptCache.removeAll()
         ImageDiskCache.shared.removeAll()
         ImageDiskCache.thumbnails.removeAll()
+        OpenedFiles.shared.removeAll()
         LanguageSync.removeAll()
         RecentApps.removeAll()
         UpdateBannerStore.removeAll()
@@ -1926,6 +1946,7 @@ final class AppModel {
         if let drafts = workspace?.drafts { Task { await drafts.flush() } }
         workspace?.transcripts.flush()
         workspace?.leftForBackground()
+        images.leftForBackground()
         sayGoodbye()
     }
 

@@ -86,6 +86,14 @@ protocol RomeBackend: AnyObject, Sendable {
     /// An instance URL a reply points at: the path after `/api`, and its query
     /// still percent-encoded, sent as written.
     func apiFile(path: String, query: String?) async throws -> Data
+    /// A picture behind an instance URL, as `apiFile` asks for it, with its
+    /// ETag. With `etag`, an unchanged picture comes back with no bytes.
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse
+    /// What the instance says of a file behind one of its URLs, from a HEAD request.
+    func fileHead(path: String, query: String?) async throws -> FileHead
+    /// The file behind an instance URL, in a temporary file the caller
+    /// owns. Throws `APIError.tooLarge` past `limit` bytes.
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL
     /// A public file of the instance, such as a service's mark, by its path
     /// (`/service-icons/…`).
     func publicFile(path: String) async throws -> Data
@@ -127,8 +135,10 @@ protocol RomeBackend: AnyObject, Sendable {
     /// wrote or showed, a Concierge chat's task chats' included, newest first.
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse
     /// A file a chat links to (`/projects/download`, `/memory/download` or an
-    /// asset) or an output's `contentUrl`, as large as an output may be.
-    func linkedFile(_ file: LinkedFile) async throws -> Data
+    /// asset) or an output's `contentUrl`, as large as an output may be, in a
+    /// file on this phone under its own name. Kept for the next time it opens
+    /// (`OpenedFiles`), which then asks only whether it changed.
+    func linkedFile(_ file: LinkedFile) async throws -> URL
     /// What a linked project or memory path names, from `/<folder>/resolve`;
     /// `.file` for any other link.
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind
@@ -251,12 +261,15 @@ final class LiveBackend: RomeBackend {
     let client: APIClient
     let events: LiveEventSource
     let account: AccountStamp
+    /// Where opened files are kept; a test passes its own folder.
+    let openedFiles: OpenedFiles
 
     var displayOrigin: String { client.origin.host() ?? client.origin.absoluteString }
 
-    init(client: APIClient, account: AccountStamp = .unchecked) {
+    init(client: APIClient, account: AccountStamp = .unchecked, openedFiles: OpenedFiles = .shared) {
         self.client = client
         self.account = account
+        self.openedFiles = openedFiles
         events = LiveEventsSocket(client: client)
     }
 
@@ -387,16 +400,32 @@ final class LiveBackend: RomeBackend {
         var body: [String: JSONValue] = ["text": .string(text), "inputId": .string(inputId), "priority": .string(priority.rawValue)]
         if let reply { body.merge(reply.body) { _, new in new } }
         if !comments.isEmpty { body["comments"] = .array(comments.map(\.request)) }
-        if !files.isEmpty {
-            body["files"] = .array(files.map { .object(["name": .string($0.name), "mimeType": .string($0.mimeType), "dataBase64": .string($0.dataBase64)]) })
+        let path = "/chat/sessions/\(escape(sessionId))/turns"
+        guard !files.isEmpty else { return try await client.post(path, json: .object(body), as: CreatedTurn.self) }
+        // Files go as a form, as the dashboard sends them; a field that is
+        // not text goes as its JSON, which the form's reader parses.
+        let fields = body.sorted { $0.key < $1.key }.map { key, value in
+            (key, value.string ?? (try? String(data: JSONEncoder().encode(value), encoding: .utf8)) ?? "")
         }
-        return try await client.post("/chat/sessions/\(escape(sessionId))/turns", json: .object(body), as: CreatedTurn.self)
+        return try await client.post(path, fields: fields, files: files, as: CreatedTurn.self)
     }
 
     var origin: URL? { client.origin }
 
     func apiFile(path: String, query: String?) async throws -> Data {
         try await client.getFile(apiPath: path, percentEncodedQuery: query)
+    }
+
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse {
+        try await client.getPicture(apiPath: path, percentEncodedQuery: query, etag: etag)
+    }
+
+    func fileHead(path: String, query: String?) async throws -> FileHead {
+        try await client.fileHead(apiPath: path, percentEncodedQuery: query)
+    }
+
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL {
+        try await client.downloadFile(apiPath: path, percentEncodedQuery: query, limit: limit)
     }
 
     func publicFile(path: String) async throws -> Data {
@@ -488,8 +517,19 @@ final class LiveBackend: RomeBackend {
         try await client.get("/chat/sessions/\(escape(chatId))/outputs")
     }
 
-    func linkedFile(_ file: LinkedFile) async throws -> Data {
-        try await client.getFile(apiPath: file.apiPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, accept: "*/*")
+    func linkedFile(_ file: LinkedFile) async throws -> URL {
+        let files = openedFiles, instance = APIClient.originString(client.origin), key = file.id, account = account
+        let kept = await Task.detached(priority: .userInitiated) { files.entry(instance: instance, key: key) }.value
+        switch try await client.download(apiPath: file.readPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, ifNoneMatch: kept?.etag) {
+        case .unchanged:
+            // Only asked with a kept copy's ETag.
+            guard let kept else { throw APIError.network }
+            return kept.url
+        case .file(let downloaded, let etag):
+            return try await Task.detached(priority: .userInitiated) {
+                try files.store(downloaded, etag: etag, name: file.name, instance: instance, key: key, account: account)
+            }.value
+        }
     }
 
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind {
@@ -798,6 +838,21 @@ enum ToolCallExtractor {
 }
 
 extension RomeBackend {
+    /// Demo data and test doubles serve a picture as `apiFile` does, with no ETag.
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse {
+        PictureResponse(data: try await apiFile(path: path, query: query), etag: nil)
+    }
+
+    func fileHead(path: String, query: String?) async throws -> FileHead { FileHead() }
+
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL {
+        let data = try await apiFile(path: path, query: query)
+        if data.count > limit { throw APIError.tooLarge }
+        let file = FileManager.default.temporaryDirectory.appending(path: "download-\(UUID().uuidString)")
+        try data.write(to: file)
+        return file
+    }
+
     /// Demo data and test doubles send the text alone.
     func sendFeedback(_ text: String, context: [String: JSONValue]) async throws { try await sendFeedback(text) }
 
@@ -812,7 +867,7 @@ extension RomeBackend {
     /// Test doubles start no OAuth.
     func startOAuth(provider: String, reconnect: Bool) async throws -> String { throw APIError.notFound }
     /// Test doubles hold no linked files.
-    func linkedFile(_ file: LinkedFile) async throws -> Data { throw APIError.notFound }
+    func linkedFile(_ file: LinkedFile) async throws -> URL { throw APIError.notFound }
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }
     /// Test doubles archive nothing for good.
     func archivedTopicChats() async throws -> [ChatSession] { [] }
