@@ -35,7 +35,7 @@ Checking which program calls the helper cannot stop another program of the same 
 
 ## Decision
 
-macOS owns its permissions, and the device owns the Computer Use switch. One long-lived helper per Mac user owns everything else about access: the lease, the one-chat slot, and Allow any caller. It answers each call from its own state. Core keeps no copy, except the latest stop mark of each Mac, which it uses only to stamp turns. The signed Rome Mac app may call the helper directly. Any other caller may call it only while Allow any caller is on, which the person turns on through macOS's own authentication. No chat and no app is approved one by one.
+macOS owns its permissions, and the device owns the Computer Use switch. One long-lived helper per Mac user owns everything else about access: the lease, the one-chat slot, and Allow any caller. It answers each call from its own state. Core keeps no copy, except the latest stop mark of each Mac, which it uses only to stamp guardian messages. The signed Rome Mac app may call the helper directly. Any other caller may call it only while Allow any caller is on, which the person turns on through macOS's own authentication. No chat and no app is approved one by one.
 
 ## Alternatives
 
