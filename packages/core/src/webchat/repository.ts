@@ -13,6 +13,7 @@ import {
   OutputCalls,
   recordTraceOutputs,
 } from "../chats/outputs/repository.js";
+import { SpilledImageReads } from "./spilled-image-reads.js";
 import { createHash, randomUUID } from "node:crypto";
 import { posix as pathPosix } from "node:path";
 import {
@@ -2610,13 +2611,20 @@ export class WebChatRepository {
   /** The output calls of the turns being written, until each ends. */
   private readonly outputCalls = new OutputCalls();
 
+  /** The calls of the turns being written that read a saved image file, until each ends. */
+  private readonly spilledImageReads = new SpilledImageReads();
+
   /**
    * Write a trace batch in one transaction, its transcript lines stamped
    * against `now`. A subclass that writes more with the batch calls this
    * inside its own transaction, so the batch commits with it or not at all.
    * Answers how many outputs the batch recorded.
    */
-  protected writeTraceBatch(input: TraceBatch, now = new Date()): number {
+  protected writeTraceBatch(batch: TraceBatch, now = new Date()): number {
+    const input = {
+      ...batch,
+      blocks: this.spilledImageReads.redact(batch.messageId, batch.blocks),
+    };
     const totals = emptyTraceAccountingTotals();
     const blockRows = input.blocks.map((block, i) => {
       accumulateBlockAccounting(totals, block);

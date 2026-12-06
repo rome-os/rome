@@ -1,6 +1,7 @@
 import { mayReturnComputerScreenshot, omitInlineImages } from "../tool-trace.js";
 import { AbortError, query } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { DEFAULT_REASONING_EFFORT } from "@rome-os/app-runtime";
 import type {
   EffortLevel,
@@ -27,6 +28,7 @@ import type {
 } from "../../../domain/model-port.js";
 import type { ModelLoginKind } from "../../../domain/model-login.js";
 import { ROME_TOOL_GROUPS, type RomeTools } from "../../../domain/rome-tools.js";
+import { spilledImagePaths } from "../../../domain/spilled-images.js";
 import { buildAgentAccounting } from "../provider-accounting.js";
 import type { LearnsRefusedTurns } from "../refused-turn.js";
 import { anthropicStop, claudeStoppedTurnResult } from "./stop.js";
@@ -434,6 +436,35 @@ function extractToolResultMessages(
   }
 
   return [];
+}
+
+/**
+ * Deletes the files the SDK saved of a result's images when that result may
+ * hold a Computer Use screenshot. The model already has the image inline, and
+ * the file would outlive the turn on the instance's disk.
+ */
+function deleteSpilledScreenshots(
+  message: SDKUserMessage | SDKUserMessageReplay,
+  toolUses: Map<string, { name: string; mayHaveScreenshot: boolean }>,
+): void {
+  const content = Array.isArray(message.message?.content) ? message.message.content : [];
+  const results: unknown[] = content
+    .filter(isToolResultParam)
+    .filter((block) => toolUses.get(block.tool_use_id)?.mayHaveScreenshot !== false)
+    .map((block) => block.content);
+  const parent = message.parent_tool_use_id;
+  if (parent && "tool_use_result" in message && toolUses.get(parent)?.mayHaveScreenshot !== false) {
+    results.push(message.tool_use_result);
+  }
+  for (const path of spilledImagePaths(results)) {
+    try {
+      rmSync(path, { force: true });
+    } catch (error) {
+      log.warn("could not delete a saved screenshot", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 }
 
 async function getStoredTimezone(
@@ -895,6 +926,7 @@ export class AnthropicProvider implements ModelProvider {
               pendingSteers.delete(replayedId);
               yield { type: "input_status", inputId: replayedId, state: "consumed" };
             }
+            deleteSpilledScreenshots(message, toolUses);
             for (const toolResult of extractToolResultMessages(message, toolUses)) {
               yield toolResult;
             }
