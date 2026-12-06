@@ -279,7 +279,9 @@ export default function SettingsPage() {
             </Measure>
           )}
           {activeTab === "This Mac" && macPermissions && (
-            <ThisMacSettings bridge={macPermissions} />
+            <Measure>
+              <ThisMacSettings bridge={macPermissions} />
+            </Measure>
           )}
           {activeTab === "Favors" && (
             <Measure>
