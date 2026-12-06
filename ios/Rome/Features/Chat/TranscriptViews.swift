@@ -266,36 +266,131 @@ extension UserImage {
     }
 }
 
-/// One photo large, or two to a row.
+/// The photos and files of a message the guardian sent, outside its text
+/// bubble: one photo at its own shape, at most 320 by 240, or several as
+/// 132 pt squares in lines from the trailing edge, as on the web.
 private struct UserImageGrid: View {
     let images: [UserImage]
     @Environment(\.instancePictures) private var pictures
     @State private var viewer: PhotoViewerStart?
 
+    /// The box one photo fits in at its own shape.
+    nonisolated static let singleBox = CGSize(width: 320, height: 240)
+    /// The side of each of several photos.
+    nonisolated static let tileSide: CGFloat = 132
+    nonisolated static let spacing: CGFloat = 6
+
     private var gallery: [ViewerImage] { ViewerImage.gallery(images) }
 
     var body: some View {
-        let side: CGFloat = images.count == 1 ? 200 : 110
-        let count = min(2, images.count)
-        let columns = Array(repeating: GridItem(.fixed(side), spacing: 6), count: count)
-        // A grid takes the whole width, its tiles trailing. Held to its tiles,
-        // its leading corner is the first photo's, where the badge goes.
-        let width = CGFloat(count) * side + CGFloat(count - 1) * 6
-        LazyVGrid(columns: columns, alignment: .trailing, spacing: 6) {
-            ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                UserImageTile(image: image, width: images.count == 1 ? ImageThumbnailWidths.chat : ImageThumbnailWidths.smallTile(newer: pictures?.makesNewerWidths ?? false))
-                    .frame(width: side, height: side)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .contentShape(Rectangle())
-                    .onTapGesture { viewer = PhotoViewerStart(id: image.viewerID, in: gallery) }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Opens the photo full screen")
-                    .accessibilityIdentifier("user-photo")
+        Group {
+            if images.count == 1, let image = images.first {
+                tile(image, shape: .natural(Self.singleBox), width: ImageThumbnailWidths.chat)
+            } else {
+                // Held to its widest line, so its leading corner is the
+                // first photo's, where the badge goes.
+                TrailingFlow(spacing: Self.spacing) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+                        tile(image, shape: .square(Self.tileSide), width: ImageThumbnailWidths.smallTile(newer: pictures?.makesNewerWidths ?? false))
+                    }
+                }
             }
         }
-        .frame(width: width)
         .fullScreenCover(item: $viewer) { start in
             PhotoViewer(images: gallery, start: start.index)
+        }
+    }
+
+    private func tile(_ image: UserImage, shape: UserImageShape, width: Int) -> some View {
+        UserImageTile(image: image, width: width, shape: shape)
+            .contentShape(Rectangle())
+            .onTapGesture { viewer = PhotoViewerStart(id: image.viewerID, in: gallery) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens the photo full screen")
+            .accessibilityIdentifier("user-photo")
+    }
+}
+
+/// How a sent photo's tile is drawn.
+enum UserImageShape: Equatable {
+    /// A square this wide, the photo cropped to fill it.
+    case square(CGFloat)
+    /// The photo's own shape, fit inside this box and the width there is.
+    case natural(CGSize)
+
+    /// The size a picture of `pixels` takes at most in `box`, at its own
+    /// shape. A smaller one keeps its size, a pixel to a point, as on the web.
+    nonisolated static func fitted(_ pixels: CGSize, in box: CGSize) -> CGSize {
+        guard pixels.width > 0, pixels.height > 0 else { return box }
+        let scale = min(1, box.width / pixels.width, box.height / pixels.height)
+        return CGSize(width: pixels.width * scale, height: pixels.height * scale)
+    }
+}
+
+/// Takes the width it is offered, up to `maxWidth`, and the height that keeps
+/// `aspect`, whatever height it is offered. A frame with a maximum height
+/// would take the height of the placeholder the row was measured with, so a
+/// photo that loads later would stay cut to it.
+struct AspectWidth: Layout {
+    var aspect: CGFloat
+    var maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = min(proposal.width ?? maxWidth, maxWidth)
+        return CGSize(width: width, height: width / max(aspect, 0.01))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        }
+    }
+}
+
+/// Lays its views out in lines that end at the trailing edge, wrapping where
+/// the width runs out; the first line takes as many as fit.
+struct TrailingFlow: Layout {
+    var spacing: CGFloat
+
+    private func lines(_ sizes: [CGSize], width: CGFloat) -> [[Int]] {
+        var lines: [[Int]] = []
+        var x: CGFloat = 0
+        for (index, size) in sizes.enumerated() {
+            if let last = lines.indices.last, !lines[last].isEmpty, x + size.width <= width {
+                lines[last].append(index)
+                x += size.width + spacing
+            } else {
+                lines.append([index])
+                x = size.width + spacing
+            }
+        }
+        return lines
+    }
+
+    private func lineWidth(_ line: [Int], _ sizes: [CGSize]) -> CGFloat {
+        line.reduce(0) { $0 + sizes[$1].width } + spacing * CGFloat(max(0, line.count - 1))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let lines = lines(sizes, width: proposal.width ?? .infinity)
+        let width = lines.map { lineWidth($0, sizes) }.max() ?? 0
+        let height = lines.reduce(0) { total, line in total + (line.map { sizes[$0].height }.max() ?? 0) }
+            + spacing * CGFloat(max(0, lines.count - 1))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var y = bounds.minY
+        for line in lines(sizes, width: bounds.width) {
+            var x = bounds.maxX - lineWidth(line, sizes)
+            let height = line.map { sizes[$0].height }.max() ?? 0
+            for index in line {
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sizes[index]))
+                x += sizes[index].width + spacing
+            }
+            y += height + spacing
         }
     }
 }
@@ -310,9 +405,13 @@ struct UserImageTile: View {
     @State private var loaded: CGImage?
     @State private var failed = false
 
-    init(image: UserImage, width: Int) {
+    /// How the tile is drawn: a square, or the photo's own shape.
+    let shape: UserImageShape
+
+    init(image: UserImage, width: Int, shape: UserImageShape) {
         self.image = image
         self.width = width
+        self.shape = shape
         // Already in memory, it shows in the first frame, with no spinner.
         if case .stored(let upload) = image {
             _loaded = State(initialValue: StoredImageCache.shared.image(StoredImageCache.shared.key(Self.cacheName(upload, width: width))))
@@ -325,7 +424,40 @@ struct UserImageTile: View {
         "\(upload.assetPath)|w\(width)"
     }
 
+    /// The picture it has to show, once it has one.
+    private var picture: CGImage? {
+        switch image {
+        case .local(let photo): return photo.thumbnail
+        case .stored: return loaded
+        }
+    }
+
     var body: some View {
+        switch shape {
+        case .square(let side):
+            content
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        case .natural(let box):
+            if let picture {
+                // Its own shape, never wider than there is room for.
+                let fitted = UserImageShape.fitted(CGSize(width: picture.width, height: picture.height), in: box)
+                AspectWidth(aspect: fitted.width / max(1, fitted.height), maxWidth: fitted.width) {
+                    Image(decorative: picture, scale: 1).resizable().scaledToFill()
+                }
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .accessibilityElement()
+                    .accessibilityLabel("Photo")
+            } else {
+                // Until it loads: a 4:3 box three quarters of the largest.
+                content
+                    .frame(width: box.width * 0.75, height: box.height * 0.75)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         switch image {
         case .local(let photo):
             if let thumbnail = photo.thumbnail {

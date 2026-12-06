@@ -133,7 +133,7 @@ enum ImageThumbnailWidths {
     /// at most this large at once, and a larger still one at `viewer` first.
     static let viewerOriginalMaxBytes = 5 * 1024 * 1024
 
-    /// One of several photos of the guardian's own, about 110 pt wide: 320
+    /// One of several photos of the guardian's own, 132 pt wide: 320
     /// from an instance that makes it (`InstancePictures.makesNewerWidths`).
     static func smallTile(newer: Bool) -> Int { newer ? 320 : 600 }
 }
