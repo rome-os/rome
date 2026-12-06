@@ -178,3 +178,24 @@ export function desktopQuickStartShortcut(): DesktopQuickStartShortcutBridge | n
     ? (bridge as DesktopQuickStartShortcutBridge)
     : null;
 }
+
+export type MacPermissionId = "notifications" | "microphone" | "shareSelection" | "computerUse";
+export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown";
+export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
+  notificationsPreference: boolean;
+  notificationsRequested: boolean;
+  computerUseDeviceEnabled: boolean;
+};
+
+export interface DesktopMacPermissionsBridge {
+  getAll(): Promise<MacPermissions>;
+  request(id: MacPermissionId): Promise<void>;
+  openSystemSettings(id: MacPermissionId): Promise<void>;
+  onChange(callback: (status: MacPermissions) => void): () => void;
+}
+
+export function desktopMacPermissions(): DesktopMacPermissionsBridge | undefined {
+  if (typeof window === "undefined") return;
+  return (window.rome as { macPermissions?: DesktopMacPermissionsBridge } | undefined)
+    ?.macPermissions;
+}
