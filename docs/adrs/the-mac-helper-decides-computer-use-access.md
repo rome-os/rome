@@ -54,7 +54,7 @@ macOS owns its permissions, and the device owns the Computer Use switch. One lon
   - it runs only its own code: the app's build sets its Electron fuses so the app never runs as plain Node or loads code from outside its bundle. The build does not set them yet;
   - it passes on calls only from the instances the person connected it to: a packaged app takes its Rome Cloud origin and instances from its build and the person's sign-in, never from environment variables, launch arguments, or files another program can change.
 - The Computer Use switch and Allow any caller are stored where only the helper's signature can change them, never in a file the user owns.
-- Leases start without an approval, so Stop must hold: after Stop, a lease starts again only for a guardian turn that began after it.
+- Leases start without an approval, so Stop must hold. The helper sets a stop mark at each Stop and each start, Core stamps every turn with the mark it had when the turn began, and a lease starts only for the current mark. Every call therefore carries its chat, its turn, and that mark.
 - Core forwards calls and returns the helper's answer. A new surface that shows Computer Use state reads the helper through the Mac app. It never keeps its own copy or works out state from capabilities, timers, or its own probes.
 - The consent prompt, the per-chat approval, Core's request table, the chat card, controller keys, and the legacy session path are removed. A caller and helper on different protocol versions refuse each other and say which side to update.
 - Once Allow any caller is on, any program of the same macOS user can use Computer Use. The person accepts that when they turn it on.

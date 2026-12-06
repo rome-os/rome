@@ -18,7 +18,7 @@ The **helper** is the signed Rome Computer Use app that holds those permissions 
 
 **When may a chat act, and for how long?** A chat holds a **lease** from its first call that touches a window. Only one chat holds the lease of a Mac user at a time. Another chat that calls meanwhile gets **busy**, with nothing about the holder. A lease ends in any of these cases:
 - 30 minutes pass without a successful observe or action. Polling and the model's thinking time do not count as activity.
-- 4 hours pass in total.
+- 4 hours pass since the turn's first lease.
 - The agent releases it.
 - The person presses Stop.
 - A macOS permission is taken away.
@@ -26,7 +26,7 @@ The **helper** is the signed Rome Computer Use app that holds those permissions 
 - The Mac sleeps, or loses its connection to the chat's Rome instance.
 - The helper restarts.
 
-After Stop, a lease starts again only for a guardian turn that began after the Stop, in any chat. After the 4-hour cap, the same turn cannot start another lease, and the chat's next guardian turn can. A lease that ended for any other reason can start again on the next call, once the gates allow it.
+The helper sets a new **stop mark** when the person presses Stop and every time the helper starts. Each call carries the stop mark that Core had received from this Mac when the call's guardian turn began. A lease starts only for a call that carries the current stop mark, so after Stop, or after the helper restarts, the person's next message is needed before any chat can use the Mac again. The 4-hour cap counts from a turn's first lease, and once it passes that turn cannot hold a lease again. A lease that ended for any other reason can start again on the next call of the same turn, once the gates allow it.
 
 Not yet true: a session lasts a fixed five minutes and starts with an approval.
 
@@ -52,7 +52,7 @@ Not yet true: a session lasts a fixed five minutes and starts with an approval.
 ## Constraints
 
 - **Once a lease ends, no further action runs.** This holds whichever way the lease ended, including a macOS permission removed by any means. Case: the person deletes the helper from the Accessibility list with `tccutil reset`, and the agent's next key press is refused instead of reported as sent. Not yet true: a deleted grant goes undetected until the next session (#3083).
-- **Stop holds until the person speaks again.** Case: the person presses Stop while the agent is clicking through a form. The agent's next click, in the same turn, is refused with the reason stopped, and so is a call from another chat whose turn started before the Stop. The person's next message in the chat starts a turn that may use the Mac again. Not yet true.
+- **Stop holds until the person speaks again.** Case: the person presses Stop while the agent is clicking through a form. The agent's next click, in the same turn, is refused with the reason stopped, and so is a call from another chat whose turn started before the Stop. The person's next message in the chat starts a turn that may use the Mac again. Case: the stopped agent kills the helper through the device's command channel. The helper starts again with a new stop mark, and the same turn's next call is still refused. Not yet true.
 - **A refusal follows a fixed order.** The order is: the caller is not admitted, the switch is off, a macOS permission is missing, the app is blocked, the person stopped Computer Use, then busy. The earliest reason that applies is the one reported, so a caller that is not admitted learns nothing about the switch or the permissions and cannot open the setup guide. Case: with the switch off and Screen Recording missing, an admitted caller's agent is told the switch is off, so it does not send the person to System Settings for nothing. Not yet true: there is no admission or blocked-app step, and busy covers only one connection.
 - **Only the Rome Mac app, or any caller while Allow any caller is on, can drive the helper.** Allow any caller turns on only through macOS's own authentication, which no other program can answer for the person. Case: a script started by the same macOS user connects while Allow any caller is off, macOS asks for Touch ID, and the person cancels. The script is refused, and its next connection is refused without asking. Case: a script runs the Rome Mac app's own binary as plain Node, and is refused because the app cannot run that way. Not yet true: the helper admits whichever program launched it, and the Mac app can run as plain Node.
 - **The Rome Mac app passes on calls only from the Rome instances the person connected it to.** A packaged app runs only its own code, and it takes the Rome Cloud origin and its instances from its build and the person's sign-in, never from environment variables, launch arguments, or files another program can change. Otherwise a program of the same user could restart the signed app pointed at a server it runs, and drive the helper through it. Case: a script relaunches the Mac app with an origin override in its environment, and the app ignores the override and connects to Rome Cloud. Not yet true: a packaged app honors the origin override in its environment, and it can run as plain Node.
@@ -65,6 +65,7 @@ Not yet true: a session lasts a fixed five minutes and starts with an approval.
 2. **Every call answers with a status the agent can act on, without waiting.** The statuses are active, busy, refused with its reason, and ended with its reason. Not yet true: a request can wait for an approval and resume the turn later.
 3. **The helper and its callers state a protocol version, and a mismatch is refused with what to update.** The Rome Mac app and the command line share one helper, so an older caller can meet a newer helper, and Core can be older or newer than the Mac. Not yet true.
 4. **Observe returns a screenshot inline to the model when asked and within the inline size limit, and nowhere else.** Not yet true (#3107).
+5. **Every call carries its chat, its guardian turn, and the stop mark Core had for this Mac when the turn began.** Core learns a new stop mark from the helper's report and stamps only turns that begin after it arrives, so the comparison uses Core's own clock and never the Mac's. Not yet true.
 
 ## What it uses
 
@@ -85,7 +86,8 @@ Not yet true: a session lasts a fixed five minutes and starts with an approval.
 - **Allow any caller is confirmed by macOS.** A window that Rome draws can be answered by any program the same user runs. The system's authentication cannot.
 - **The signed Mac app cannot be borrowed.** Its build turns off the Electron fuses that let it run as plain Node or take `NODE_OPTIONS` and `--inspect`, turns on the fuses that load only its own, integrity-checked app archive, and a packaged app refuses `--remote-debugging-port`. Its entitlements keep library validation off only if a bundled native module needs it. Otherwise any program could start Rome's binary with its own script and pass the signature check, which is how Codex's signed REPL is borrowed. Not yet true: the build sets no fuses, and library validation is off.
 - **A setting that opens access is stored where only Rome's signature can change it.** The Computer Use switch and Allow any caller live in a keychain item that only the helper's signature can change, not in a file the user owns, which any program of that user could edit. Turning either one off needs no check.
-- **An idle limit plus a total cap.** The idle limit lets an active task continue, and the cap ends a lease nobody is watching.
+- **An idle limit plus a total cap per turn.** The idle limit lets an active task continue. The cap counts from the turn's first lease, so releasing and taking the lease again does not restart it, and it ends work nobody is watching.
+- **Stop is ordered by a mark from the helper, not by clocks.** The Mac's clock and the instance's clock can differ. The helper only compares marks, and Core only compares its own times, so a turn that began just before a Stop cannot pass on clock skew. A helper start sets a new mark too, so restarting the helper does not clear a Stop.
 - **A permission check that caching cannot fool.** `AXIsProcessTrusted` keeps answering yes after a grant is deleted. The helper re-checks when macOS signals a permission change, on a heartbeat, and before input, and it decides with a probe that exercises the permission. Not yet true.
 
 ### Decided against
