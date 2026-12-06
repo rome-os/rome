@@ -883,6 +883,7 @@ it("routes JSON and PNG by peer and writes only metadata to the host audit", asy
     "key_press {key}",
     "type_text {text}",
     "except type_text accepts an optional modifiers array",
+    "On window_occluded, follow error.message. When present, error.details.occluder identifies the window in the way.",
   ]) {
     expect(info).toMatchObject({
       result: { usage: { "computer.act": expect.stringContaining(fields) } },
@@ -989,6 +990,9 @@ it("names the occluding app in the device response and carries its metadata", as
   const f = executor();
   const binding = await f.bind();
   const code = "window_occluded";
+  const recovery =
+    "Once the blocker is gone, observe the target and determine what the action already did. " +
+    "Do only the remaining work. If you cannot tell what already happened, ask the user.";
   const occluder = {
     pid: 123,
     bundleId: "com.apple.accessibility.universalAccessAuthWarn",
@@ -1031,9 +1035,10 @@ it("names the occluding app in the device response and carries its metadata", as
   expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toMatchObject(
     {
       error: {
-        message: expect.stringContaining(
-          "If it is a system prompt or alert, ask the user to answer it.",
-        ),
+        message:
+          'window_occluded: "TextEdit" (pid 123, layer 0) covers the target window. ' +
+          "If it is a system prompt or alert, ask the user to answer it. " +
+          recovery,
       },
     },
   );
@@ -1041,7 +1046,7 @@ it("names the occluding app in the device response and carries its metadata", as
   expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toEqual({
     type: "response",
     ok: false,
-    error: { code, message: code },
+    error: { code, message: recovery },
   });
 });
 

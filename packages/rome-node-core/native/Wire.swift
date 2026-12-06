@@ -16,8 +16,12 @@ struct WindowOccluder {
             "pid": pid, "app": app, "layer": layer, "window": window,
             "bounds": [bounds.origin.x, bounds.origin.y, bounds.width, bounds.height],
         ]
-        fields["bundleId"] = bundleId
+        fields["bundleId"] = Self.normalizedBundleId(bundleId)
         return fields
+    }
+
+    private static func normalizedBundleId(_ bundleId: String?) -> String? {
+        bundleId.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

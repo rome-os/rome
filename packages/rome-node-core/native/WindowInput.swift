@@ -321,7 +321,7 @@ struct WindowInput {
                 guard let hitID = windowHit(probe), hitID != 0 else { throw Failure("window_occluded") }
                 guard passesThroughDock(hitID, at: probe, in: rows, dockIndex: rowIndex, dockPID: pid, targetIndex: index) else {
                     let matches = matchingIndices(hitID, in: rows)
-                    guard matches.count == 1, let hitIndex = matches.first,
+                    guard matches.count == 1, let hitIndex = matches.first, hitIndex < index,
                           let hitBounds = ConsentOcclusion.bounds(rows[hitIndex]), !hitBounds.isEmpty
                     else { throw Failure("window_occluded") }
                     throw occluded(by: rows[hitIndex], bounds: hitBounds)

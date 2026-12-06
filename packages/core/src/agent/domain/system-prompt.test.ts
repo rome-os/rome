@@ -262,8 +262,8 @@ describe("the prompts and device connections", () => {
       /`computer\.windows`.*`computer\.bind`.*`computer\.observe`.*`computer\.act`.*`computer\.unbind`/,
     );
     expect(prompt).toContain("`screenshot: true` and pass `--output <path>`");
-    expect(prompt).toMatch(
-      /window_occluded.*error\.details\.occluder.*ask the guardian to answer it.*new `actionId`/,
+    expect(prompt).toContain(
+      "On `window_occluded`, follow `error.message`. When present, `error.details.occluder` identifies the window in the way.",
     );
     for (const term of [
       "rome-node device run <id> computer.request_access",

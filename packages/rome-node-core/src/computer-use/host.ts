@@ -133,11 +133,16 @@ function errorCode(cause: unknown): ComputerUseError["code"] {
   return cause instanceof ComputerUseError ? cause.code : "internal_error";
 }
 
+const windowOccludedRecovery =
+  "Once the blocker is gone, observe the target and determine what the action already did. " +
+  "Do only the remaining work. If you cannot tell what already happened, ask the user.";
+
 const errorMessages: Partial<Record<ComputerUseError["code"], string>> = {
   computer_use_unsupported_platform: "The Computer Use Helper requires macOS.",
   computer_use_helper_missing: "The Computer Use Helper is missing from this Mac.",
   action_outcome_unknown:
     "The Helper did not confirm the input outcome. Do not retry with a new action ID.",
+  window_occluded: windowOccludedRecovery,
   window_focus_unavailable:
     "Keyboard input requires the bound window to have focus within its app. Focus that window before sending keys, or use an Accessibility action such as set_value or press.",
 };
@@ -509,7 +514,7 @@ export class ComputerUseHost {
         "button is left, right, or middle. clickCount is 1 to 3 and steps is 1 to 60. " +
         "key is a named key such as Enter or a single grapheme. Each input action except type_text " +
         "accepts an optional modifiers array of distinct names (command, control, option, shift). " +
-        "On window_occluded, use error.details.occluder to identify the blocker and, for a macOS system prompt or alert (for example, universalAccessAuthWarn, UserNotificationCenter, CoreServicesUIAgent, or the ScreenCaptureKit picker), ask the user to answer it, then observe the target before retrying with a new actionId.",
+        "On window_occluded, follow error.message. When present, error.details.occluder identifies the window in the way.",
       run: async (session, input) => {
         if (!isRecord(input)) throw new ComputerUseError("invalid_request");
         const { actionId, ...args } = input;
@@ -833,7 +838,7 @@ export class ComputerUseHost {
             : "If it is a system prompt or alert, ask the user to answer it.";
           const message =
             `window_occluded: ${JSON.stringify(app)} (pid ${pid}, layer ${layer}) covers the target window. ` +
-            `${advice} Then observe the target before retrying with a new actionId.`;
+            `${advice} ${windowOccludedRecovery}`;
           return { response: actionError(code, message, { occluder }), body: empty };
         }
         return code === "capture_limit"

@@ -707,7 +707,12 @@ final class SelfTest {
             try rejects("window_occluded") { try verify([spoof], at: location) { _ in target.id } }
             try rejects("window_occluded") { try verify([dock, normal], at: location, below: [normal]) { _ in normalID } }
             try rejects("window_occluded") { try verify([normal, dock], at: location) { _ in normalID } }
-            try rejects("window_occluded") { try verify([dock], at: location, below: [normal]) { _ in normalID } }
+            do {
+                try verify([dock], at: location, below: [normal]) { _ in normalID }
+                throw Failure("self-test: expected the Dock hit test to block input")
+            } catch let failure as Failure where failure.code == "window_occluded" {
+                try expect(failure.occluder == nil, "a Dock hit behind the target has no occluder")
+            }
             try rejects("window_occluded") { try verify([blocker, dock], at: location) { _ in target.id } }
             try rejects("window_occluded") { try verify([dock, blocker], at: location) { _ in target.id } }
             for invalidHit in [stackRow(normalID, dockPID, bounds), stackRow(normalID, 0, bounds),
@@ -2687,6 +2692,20 @@ final class SelfTest {
         try expect(failed["ok"] as? Bool == false &&
                    (failed["error"] as? [String: String])?["code"] == "window_unavailable" &&
                    failed["result"] == nil && none.isEmpty, "failure envelope")
+        let occluderRequest = try Wire.request(Data(#"{"v":1,"id":"a","method":"act","includeOccluder":true}"#.utf8))
+        for bundleId in [nil, "", "com.example.app"] as [String?] {
+            let occluder = WindowOccluder(pid: 42, bundleId: bundleId, app: "App", layer: 3, window: 7,
+                                          bounds: CGRect(x: 0, y: 0, width: 100, height: 100))
+            let (reply, _) = try decode(Wire.failure(occluderRequest, Failure("window_occluded", occluder: occluder)))
+            let error = reply["error"] as? [String: Any]
+            let metadata = error?["occluder"] as? [String: Any]
+            try expect(metadata?["app"] as? String == "App", "the reply names an occluder with or without a bundle ID")
+            if let bundleId, !bundleId.isEmpty {
+                try expect(metadata?["bundleId"] as? String == bundleId, "the reply preserves a nonempty bundle ID")
+            } else {
+                try expect(metadata?["bundleId"] == nil, "the reply omits a missing or empty bundle ID")
+            }
+        }
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=")!
         let image = try Wire.Image(png: png, width: 1, height: 1)
         let screenshot = try Wire.reply("capture", result: ["binding": "a"], image: image)
