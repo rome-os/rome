@@ -45,8 +45,8 @@ macOS owns its permissions. One long-lived helper per Mac user owns everything e
 
 ## Consequences
 
-- The helper becomes a launch agent or login item. Hosts connect to it instead of spawning their own.
-- A revision is meaningful only within one helper run. A mirror that sees a new run drops the old state, and an ended lease stays ended whatever arrives later.
+- The helper becomes a launch agent or login item. Hosts connect to it instead of spawning their own, so the helper admits a connecting process by its Rome signature and macOS user, not by having launched it.
+- A revision is meaningful only within one helper run, and run numbers rise across helper restarts. A mirror that sees a newer run drops the old state, it ignores reports from an older run, and an ended lease stays ended whatever arrives later.
 - Any new surface that shows Computer Use state reads the shared mirror. It never works out state from capabilities, timers, or its own probes.
 - A remote surface can lag the Mac. The design doc bounds the lag and requires showing unknown once it is exceeded.
 - The legacy session path and controller-auth v1 hold another copy of the state. They are removed after a minimum-version gate.
