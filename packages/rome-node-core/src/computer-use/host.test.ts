@@ -883,6 +883,7 @@ it("routes JSON and PNG by peer and writes only metadata to the host audit", asy
     "key_press {key}",
     "type_text {text}",
     "except type_text accepts an optional modifiers array",
+    "On window_occluded, follow error.message. When present, error.details.occluder identifies the window in the way.",
   ]) {
     expect(info).toMatchObject({
       result: { usage: { "computer.act": expect.stringContaining(fields) } },
@@ -981,6 +982,72 @@ it("discards oversized screenshots and keeps uncertain input outcomes without re
     error("action_outcome_unknown"),
   );
   expect(helper.act).toHaveBeenCalledTimes(1);
+});
+
+it("names the occluding app in the device response and carries its metadata", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const binding = await f.bind();
+  const code = "window_occluded";
+  const recovery =
+    "Once the blocker is gone, observe the target and determine what the action already did. " +
+    "Do only the remaining work. If you cannot tell what already happened, ask the user.";
+  const occluder = {
+    pid: 123,
+    bundleId: "com.apple.accessibility.universalAccessAuthWarn",
+    app: "universalAccessAuthWarn",
+    layer: 3,
+    window: 18,
+    bounds: [-200, 50, 120, 100],
+  } satisfies NonNullable<ComputerUseError["occluder"]>;
+  helper.act.mockRejectedValueOnce(new ComputerUseError(code, { occluder }));
+  expect(await f.json("computer.act", input(binding))).toEqual({
+    type: "response",
+    ok: false,
+    error: {
+      code,
+      message: expect.stringContaining(
+        '"universalAccessAuthWarn" (pid 123, layer 3) covers the target window. It is a macOS permission alert. If it asks to let Rome Computer Use control this computer using accessibility features',
+      ),
+      details: { occluder },
+    },
+  });
+  const alert = /It is a macOS permission alert/;
+  const noBundle = {
+    pid: 124,
+    app: "universalAccessAuthWarn",
+    layer: 0,
+    window: 19,
+    bounds: [0, 0, 461, 181],
+  } satisfies NonNullable<ComputerUseError["occluder"]>;
+  helper.act.mockRejectedValueOnce(new ComputerUseError(code, { occluder: noBundle }));
+  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toMatchObject(
+    { error: { message: expect.stringMatching(alert) } },
+  );
+  const sameName = { ...occluder, bundleId: "com.example.universalAccessAuthWarn" };
+  helper.act.mockRejectedValueOnce(new ComputerUseError(code, { occluder: sameName }));
+  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toMatchObject(
+    { error: { message: expect.not.stringMatching(alert) } },
+  );
+  const other = { ...occluder, bundleId: "com.apple.TextEdit", app: "TextEdit", layer: 0 };
+  helper.act.mockRejectedValueOnce(new ComputerUseError(code, { occluder: other }));
+  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toMatchObject(
+    {
+      error: {
+        message:
+          'window_occluded: "TextEdit" (pid 123, layer 0) covers the target window. ' +
+          "If it is a system prompt or alert, ask the user to answer it. " +
+          recovery,
+      },
+    },
+  );
+  helper.act.mockRejectedValueOnce(new ComputerUseError(code));
+  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toEqual({
+    type: "response",
+    ok: false,
+    error: { code, message: recovery },
+  });
 });
 
 it("seals input immediately on cancel during an audit wait and confirms only after helper cleanup", async () => {

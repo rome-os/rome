@@ -490,7 +490,8 @@ export class ComputerUseBridge {
     }
 
     const id = String(++this.#lastId);
-    const frame = encodeFrame(makeRequest(id, method, params));
+    const request = makeRequest(id, method, params);
+    const frame = encodeFrame(method === "act" ? { ...request, includeOccluder: true } : request);
     return new Promise((resolve, reject) => {
       const pending: PendingRequest & { finish?: (reply: Reply<M> | ComputerUseError) => void } = {
         receiveMetadata: (message) => {
@@ -502,7 +503,9 @@ export class ComputerUseBridge {
               pending.finish?.({ result: response.result, binary });
             };
           }
-          const error = new ComputerUseError(response.error.code);
+          const error = new ComputerUseError(response.error.code, {
+            occluder: response.error.occluder,
+          });
           if (closesConnection(error)) throw error;
           return () => {
             this.#requests.delete(id);
