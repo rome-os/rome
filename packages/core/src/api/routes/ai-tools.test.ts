@@ -98,6 +98,38 @@ describe("AI tools status API", () => {
     }
   });
 
+  it("says when a held usage limit could not be confirmed", async () => {
+    const testDb = createTestDb();
+    try {
+      const deps = await buildTestDeps(testDb.db);
+      const until = "2026-12-09T01:59:00.000Z";
+      rs.spyOn(deps.modelAccounts, "read").mockReturnValue({
+        openai: reportOf("usage_limit_reached", {}, until),
+        anthropic: {
+          ...reportOf("usage_limit_reached", { authMethod: "claude.ai" }, until),
+          usageLimitUnconfirmed: true,
+        },
+      });
+      const app = new Hono().route("/", aiToolsRoutes(deps));
+
+      const body = (await (await app.request("/ai-tools/status")).json()) as {
+        claude: Record<string, unknown>;
+        codex: Record<string, unknown>;
+      };
+      // The fields older clients read stay as they were; the new one is added.
+      expect(body.claude).toMatchObject({
+        loggedIn: true,
+        quotaExhausted: true,
+        quotaExhaustedUntil: until,
+        quotaUnconfirmed: true,
+      });
+      expect(body.codex).toMatchObject({ quotaExhausted: true, quotaExhaustedUntil: until });
+      expect(body.codex).not.toHaveProperty("quotaUnconfirmed");
+    } finally {
+      testDb.close();
+    }
+  });
+
   it("scopes the refresh to one provider when ?provider is given", async () => {
     const testDb = createTestDb();
     try {

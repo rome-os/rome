@@ -5469,6 +5469,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const options = {
       initiatedBy:
         said.taskInput?.source.initiatedBy ?? (saidBy ? ("system" as const) : ("user" as const)),
+      // The guardian's own message may check a usage limit Rome cannot confirm.
+      ...(actor?.kind === "guardian" && !saidBy && !said.taskInput
+        ? { askedByGuardian: true as const }
+        : {}),
       ...(replyPushes(actor, saidBy) && (!pushesTo || pushesTo === sessionOwnerKey(actor))
         ? { pushLevel: "active" as const }
         : {}),

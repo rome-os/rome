@@ -978,6 +978,8 @@ export class AnthropicProvider implements ModelProvider {
               // lingering revoked marker (covers a Keychain re-login whose file
               // fingerprint we can't diff).
               void clearAnthropicAuthRevoked(authRevokedSource).catch(() => {});
+              // Likewise it proves the account has capacity: a usage limit held is over.
+              account?.servedTurn?.();
               if (!sdkOwned && establishedThreadId && activeTurnLastAssistantMessageId) {
                 position = {
                   provider: providerId,

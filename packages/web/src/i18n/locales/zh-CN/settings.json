@@ -876,12 +876,15 @@
       "connected": "已连接",
       "notConnected": "未连接",
       "needsReauth": "需要重新登录",
+      "quotaUsedUp": "额度已用完",
+      "quotaUnknown": "额度状态未知",
       "apiKeyActive": "API 密钥生效中",
       "apiKeyNeedsUpdate": "API 密钥需要更新",
       "signedInWith": "已通过 <1>{{method}}</1> 登录",
       "signedIn": "已登录",
       "justNow": "刚刚"
     },
+    "quotaUnknownNote": "{{provider}} 曾达到使用额度上限，目前读不到用量，无法确认是否已恢复。在聊天中点 Retry 或发一条消息即可检查。",
     "authSource": {
       "environmentApiKey": "运行环境中的 API 密钥"
     },

@@ -32,10 +32,11 @@ const log = createLogger("api:ai-tools");
  * The dashboard's shape of a provider's availability, unchanged since it was
  * read off the AI tool state: `loggedIn`, `quotaExhausted` and the account's
  * fields side by side. Unread providers show as not yet checked.
+ * `quotaUnconfirmed` marks a limit held without a usage read to confirm it.
  */
 function providerStatusJson(report: ModelAccountReport | undefined) {
   if (!report) return { quotaExhausted: false };
-  const { state, usageLimitUntil, account, usage } = report;
+  const { state, usageLimitUntil, usageLimitUnconfirmed, account, usage } = report;
   const { modelsDenied: _denied, usageLimited: _limited, ...rest } = account;
   return {
     ...rest,
@@ -43,6 +44,8 @@ function providerStatusJson(report: ModelAccountReport | undefined) {
     ...(state === "expired" ? { needsReauth: true } : {}),
     quotaExhausted: state === "usage_limit_reached",
     ...(usageLimitUntil ? { quotaExhaustedUntil: usageLimitUntil } : {}),
+    // Added, not changed: older clients read quotaExhausted alone.
+    ...(state === "usage_limit_reached" && usageLimitUnconfirmed ? { quotaUnconfirmed: true } : {}),
     ...(usage ? { usage } : {}),
   };
 }

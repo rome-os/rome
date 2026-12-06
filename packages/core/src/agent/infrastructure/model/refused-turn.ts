@@ -10,6 +10,12 @@ export type RefusedTurn =
 
 export interface LearnsRefusedTurns {
   refusedTurn(refusal: RefusedTurn): void;
+  /**
+   * The provider ran a turn to its end on the account: the usage limit the
+   * account holds no longer stands, whatever a usage read could not confirm.
+   * Absent, the account learns it from its next usage read.
+   */
+  servedTurn?(): void;
 }
 
 /**

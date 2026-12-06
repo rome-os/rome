@@ -88,6 +88,11 @@ export function toModelResolutionErrorPayload(error: unknown): ModelResolutionEr
 export interface ModelResolution {
   modelProvider: ModelProvider;
   model: string;
+  /**
+   * Set when the ask runs to check a usage limit the account could not
+   * confirm: the turn calls it once it ends, so the next check may run.
+   */
+  endLimitCheck?: () => void;
 }
 
 export interface ModelResolver {
@@ -164,8 +169,39 @@ function refreshScope(failure: ModelResolutionFailure): AccountedProviderId | un
   return undefined;
 }
 
+/**
+ * How long a check of an unconfirmed usage limit holds its provider when its
+ * turn never says it ended, so a lost end cannot stop every later check.
+ */
+export const LIMIT_CHECK_MAX_MS = 30 * 60 * 1000;
+
 export function createModelResolver(options: CreateModelResolverOptions): ModelResolver {
   const providers = new Map(options.providers.map((provider) => [provider.id, provider]));
+  // One check of an unconfirmed usage limit per provider at a time: the turn
+  // checking it, until it ends or the hold runs out.
+  const checking = new Map<ProviderId, NodeJS.Timeout>();
+
+  const startCheck = (providerId: ProviderId): (() => void) => {
+    const end = () => {
+      const timer = checking.get(providerId);
+      if (!timer) return;
+      clearTimeout(timer);
+      checking.delete(providerId);
+    };
+    const timer = setTimeout(end, LIMIT_CHECK_MAX_MS);
+    timer.unref?.();
+    checking.set(providerId, timer);
+    options.log?.info("model turn runs to check an unconfirmed usage limit", {
+      provider: providerId,
+    });
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      // A later check holds its own timer: this end must not release it.
+      if (checking.get(providerId) === timer) end();
+    };
+  };
 
   const refreshAfterFailure = (provider?: AccountedProviderId): void => {
     void options.accounts.refresh(provider).catch((error) => {
@@ -183,9 +219,10 @@ export function createModelResolver(options: CreateModelResolverOptions): ModelR
   };
 
   const decide = (ask: ModelResolutionRequest, tierModels?: TierModels): ModelResolution => {
+    const reports = options.accounts.read();
     const outcome = resolveModel(ask, {
       providers: [...providers.keys()],
-      reports: options.accounts.read(),
+      reports,
       logins: { openai: options.codexLogins?.login() },
       tierModels,
       // Before any default is set, as on the first boot after an upgrade
@@ -196,7 +233,18 @@ export function createModelResolver(options: CreateModelResolverOptions): ModelR
       refreshAfterFailure(refreshScope(outcome.failure));
       throw resolutionError(outcome.failure);
     }
-    return { modelProvider: known(outcome.providerId), model: outcome.model };
+    const resolution = { modelProvider: known(outcome.providerId), model: outcome.model };
+    // The ask got past a limit only because the limit is unconfirmed.
+    const checks =
+      ask.unconfirmedLimit === "check" &&
+      reports[outcome.providerId]?.state === "usage_limit_reached";
+    if (!checks) return resolution;
+    // Another turn checks it already: this one waits for its answer, refused.
+    if (checking.has(outcome.providerId)) {
+      const { unconfirmedLimit: _check, ...refused } = ask;
+      return decide(refused, tierModels);
+    }
+    return { ...resolution, endLimitCheck: startCheck(outcome.providerId) };
   };
 
   return {

@@ -487,6 +487,9 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       {
         inputLabel: "Provider recovery",
         ...(actor ? { actor } : {}),
+        // A click on the card asks for the turn: it may check a usage limit
+        // Rome cannot confirm. Rome's own resume does not.
+        ...(forCard ? { askedByGuardian: true as const } : {}),
         shouldRun: () => {
           // A restart cuts it: the card stays as it is, for a click or a message.
           // The usage-limit continuation runs the turn already: its outcome settles the card.

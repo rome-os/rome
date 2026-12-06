@@ -237,6 +237,22 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
     this.emitChanged();
   }
 
+  /**
+   * A turn ran, so the limit held is over. The turn also renewed the CLI's
+   * token, so the read this asks for can see the usage again.
+   */
+  servedTurn(): void {
+    const limited = this.last?.state === "usage_limit_reached";
+    if (!this.refusal && !limited) return;
+    this.refusal = undefined;
+    if (this.last && limited) {
+      const { usageLimitUntil: _until, usageLimitUnconfirmed: _unconfirmed, ...rest } = this.last;
+      this.last = { ...rest, state: "available" };
+    }
+    log.info("Claude ran a turn: the usage limit held is over");
+    this.emitChanged();
+  }
+
   onChanged(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

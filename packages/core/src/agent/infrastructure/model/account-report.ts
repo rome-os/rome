@@ -61,7 +61,8 @@ export function refusalAfterReport(
  * usage was checked, so reading the same usage again never moves the end.
  * Usage that could not be read (null, or an error) proves neither capacity
  * nor a limit, so a limit still ahead carries over from the refusal or from
- * `previous`, the account's last report, whichever ends later.
+ * `previous`, the account's last report, whichever ends later, marked as
+ * unconfirmed: a turn the guardian asks for may run to check it.
  */
 export function accountReport(
   status: ModelAccountStatus,
@@ -87,7 +88,7 @@ export function accountReport(
     const carried = [ahead(refusal?.until, now), ahead(previous?.usageLimitUntil, now)]
       .filter((until): until is string => until !== undefined)
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-    return carried ? limit(carried) : base;
+    return carried ? { ...limit(carried), usageLimitUnconfirmed: true } : base;
   }
   const exhausted = [usage.fiveHour, usage.sevenDay].filter(windowExhausted);
   if (exhausted.length > 0) {
