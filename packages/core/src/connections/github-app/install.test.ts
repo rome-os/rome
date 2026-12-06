@@ -80,6 +80,13 @@ describe("githubAppInstall", () => {
     expect(down.calls(GATEWAY)).toHaveLength(2);
   });
 
+  it("keeps no unanswered count, so the next look asks GitHub again", async () => {
+    const { read, calls } = setup({ installations: { status: 502, body: {} } });
+    expect((await read(true)).installations).toBeNull();
+    await read(true);
+    expect(calls("https://api.github.com")).toHaveLength(2);
+  });
+
   it("keeps a count 15 seconds for one token, and asks again for a new token", async () => {
     const { read, calls, tick, setToken } = setup();
     await read(true);

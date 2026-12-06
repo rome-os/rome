@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  CONNECTIONS_REFRESH_INTERVAL_MS,
+  connectionsRefreshInterval,
   fetchConnections,
   type ApiConnection,
 } from "@/lib/connections-api";
@@ -28,6 +28,7 @@ export const SETTINGS_CONNECTIONS_QUERY_KEY = ["settings-connections"] as const;
 export function useSettingsConnections(enabled: boolean) {
   const { t } = useTranslation("settings");
   const client = useQueryClient();
+  const [refreshInterval] = useState(() => connectionsRefreshInterval());
   const query = useQuery({
     queryKey: SETTINGS_CONNECTIONS_QUERY_KEY,
     queryFn: async (): Promise<SettingsConnections> => {
@@ -52,7 +53,7 @@ export function useSettingsConnections(enabled: boolean) {
     },
     enabled,
     staleTime: 0,
-    refetchInterval: CONNECTIONS_REFRESH_INTERVAL_MS,
+    refetchInterval: (query) => refreshInterval(query.state.data?.connections),
     retry: false,
   });
 
