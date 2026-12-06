@@ -15,7 +15,38 @@
     "Trust": "信任",
     "AI Tools": "AI 工具",
     "Advanced": "高级",
-    "Devices": "设备"
+    "Devices": "设备",
+    "This Mac": "这台 Mac"
+  },
+  "thisMac": {
+    "description": "Rome 在这台 Mac 上能用的功能和对应的系统权限。",
+    "rows": {
+      "notifications": {
+        "title": "通知",
+        "description": "任务完成或有人提到你时显示提醒。"
+      },
+      "microphone": {
+        "title": "麦克风",
+        "description": "用语音和 Rome 对话。"
+      },
+      "shareSelection": {
+        "title": "划词发送给 Rome",
+        "description": "需要 Rome 的「辅助功能」权限。"
+      },
+      "computerUse": {
+        "title": "让 Rome 操作这台 Mac",
+        "description": "需要 Rome Computer Use 的「辅助功能」和「录屏」权限。"
+      }
+    },
+    "on": "已开启",
+    "turnOn": "开启",
+    "needsRegrant": "需要重新授权",
+    "regrant": "重新授权",
+    "waiting": "等待在系统设置中授权",
+    "denied": "已在系统设置中关闭",
+    "openSettings": "打开系统设置",
+    "loadFailed": "无法读取这台 Mac 的权限。",
+    "actionFailed": "无法打开授权流程。"
   },
   "appearance": {
     "title": "外观",

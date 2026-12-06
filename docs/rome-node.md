@@ -614,6 +614,15 @@ to Rome. **Enable now** for Computer Use opens the helper's own permission guide
 It asks for Accessibility and Screen Recording, and each session still asks for
 approval. **Skip** and **Open Rome** both continue to Rome.
 
+In the Mac app, **Settings → This Mac** shows these four permissions. The page
+reads Computer Use from the device's permission cache. If a device check finds
+that a confirmed grant is missing, the page shows **Needs re-grant** and opens
+the guide on request. While the grant is in progress, the page shows
+**Waiting for System Settings**. The notifications row offers **Turn on** if
+Rome has yet to ask macOS for permission. After the request, **On** shows that
+Rome's notification preference is enabled. Open System Settings from the row to
+check the macOS notification permission.
+
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,
 the app adopts the PATH of the user's login shell, because an app opened from

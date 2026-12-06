@@ -15,7 +15,38 @@
     "Trust": "Trust",
     "AI Tools": "AI Tools",
     "Advanced": "Advanced",
-    "Devices": "Devices"
+    "Devices": "Devices",
+    "This Mac": "This Mac"
+  },
+  "thisMac": {
+    "description": "What Rome can do on this Mac, and the system permission each one needs.",
+    "rows": {
+      "notifications": {
+        "title": "Notifications",
+        "description": "Get alerts when a task finishes or someone mentions you."
+      },
+      "microphone": {
+        "title": "Microphone",
+        "description": "Use your voice to talk to Rome."
+      },
+      "shareSelection": {
+        "title": "Send selected text to Rome",
+        "description": "Requires Accessibility for Rome."
+      },
+      "computerUse": {
+        "title": "Let Rome control this Mac",
+        "description": "Requires Accessibility and Screen Recording for Rome Computer Use."
+      }
+    },
+    "on": "On",
+    "turnOn": "Turn on",
+    "needsRegrant": "Needs re-grant",
+    "regrant": "Re-grant",
+    "waiting": "Waiting for System Settings",
+    "denied": "Turned off in System Settings",
+    "openSettings": "Open System Settings",
+    "loadFailed": "Could not read this Mac’s permissions.",
+    "actionFailed": "Could not open the permission request."
   },
   "appearance": {
     "title": "Appearance",

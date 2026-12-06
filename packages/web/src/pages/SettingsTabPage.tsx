@@ -105,6 +105,9 @@ import { Page } from "@rome-os/ui/page";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { useSettingsConnections } from "@/hooks/use-settings-connections";
 
+import { ThisMacSettings } from "@/components/this-mac-settings";
+import { desktopMacPermissions } from "@/lib/electron-shell";
+
 // ── Types ──────────────────────────────────────────────
 
 interface SettingsData {
@@ -127,6 +130,7 @@ export const TABS = [
   "Team",
   "Connections",
   "Devices",
+  "This Mac",
   "AI Tools",
   "Favors",
   "Advanced",
@@ -139,7 +143,13 @@ type Tab = (typeof TABS)[number];
 const HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(["Favors"]);
 
 /** The tabs the Settings menu lists, in order. */
-export const MENU_TABS: readonly Tab[] = TABS.filter((tab) => !HIDDEN_TABS.has(tab));
+export function settingsMenuTabs(): readonly Tab[] {
+  return TABS.filter((tab) => !HIDDEN_TABS.has(tab) && tabIsAvailable(tab));
+}
+
+function tabIsAvailable(tab: Tab) {
+  return tab !== "This Mac" || !!desktopMacPermissions();
+}
 
 // Only these tabs read the settings (/api/settings). Team, Connections,
 // Devices and Favors own their requests, and General reads the theme/i18n context and the Mac app, so neither the initial settings load
@@ -153,7 +163,7 @@ export function tabToSlug(tab: Tab): string {
 
 export function normalizeTab(value: string | null): Tab | null {
   if (!value) return null;
-  return TABS.find((tab) => tabToSlug(tab) === value) ?? null;
+  return TABS.find((tab) => tabToSlug(tab) === value && tabIsAvailable(tab)) ?? null;
 }
 
 // ── Component ──────────────────────────────────────────
@@ -161,6 +171,7 @@ export function normalizeTab(value: string | null): Tab | null {
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
   const params = useParams<{ tab?: string }>();
+  const macPermissions = desktopMacPermissions();
   const normalizedTab = normalizeTab(params.tab ?? null);
   const activeTab = normalizedTab ?? TABS[0];
 
@@ -266,6 +277,9 @@ export default function SettingsPage() {
             <Measure>
               <DevicesSection />
             </Measure>
+          )}
+          {activeTab === "This Mac" && macPermissions && (
+            <ThisMacSettings bridge={macPermissions} />
           )}
           {activeTab === "Favors" && (
             <Measure>
