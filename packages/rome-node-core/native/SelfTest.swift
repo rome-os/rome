@@ -106,6 +106,45 @@ final class SelfTest {
         let record = try JSONSerialization.jsonObject(with: frame.dropFirst(8)) as? [String: Any]
         try expect(record?["bounds"] as? [Double] == [120.0, 80.0, 400.0, 300.0], "wire bounds use the origin and size")
 
+        let badgeBounds = CGRect(x: 126, y: 86, width: 66, height: 20)
+        let badge = WindowRow(id: 6, pid: first.pid, bounds: badgeBounds)
+        let uncaptured = WindowRow(id: 10, pid: first.pid, bounds: first.bounds.offsetBy(dx: 500, dy: 0))
+        let dialogBounds = CGRect(x: uncaptured.bounds.minX + 6, y: uncaptured.bounds.minY + 6, width: 80, height: 24)
+        let dialog = WindowRow(id: 7, pid: uncaptured.pid, bounds: dialogBounds)
+        let belowStrip = WindowRow(id: 8, pid: first.pid, bounds: badgeBounds.offsetBy(dx: 0, dy: 20))
+        let otherApp = WindowRow(id: 9, pid: first.pid + 1, bounds: badgeBounds)
+        let capturedWindows: Set<CGWindowID> = [first.id]
+        try expect(isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "the badge in front of a captured window is omitted from the window list")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: [], subrole: kAXDialogSubrole),
+                   "badge geometry alone does not hide a window without an active capture")
+        try expect(!isCaptureBadge(dialog, among: [dialog, first, uncaptured], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a small dialog inside the title bar of an uncaptured window stays eligible")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: nil),
+                   "a small window with an unknown AX subrole stays eligible")
+        try expect(!isCaptureBadge(otherApp, among: [otherApp, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "an overlapping window from another app stays eligible")
+        try expect(!isCaptureBadge(badge, among: [first, badge], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog behind the captured window stays eligible")
+        try expect(!isCaptureBadge(belowStrip, among: [belowStrip, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a small dialog extending into the document stays eligible")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: kAXStandardWindowSubrole),
+                   "a small standard window stays eligible even on the title bar")
+        let wide = WindowRow(id: 11, pid: first.pid, bounds: CGRect(x: 126, y: 86, width: 101, height: 20))
+        try expect(!isCaptureBadge(wide, among: [wide, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog wider than the badge limit stays eligible")
+        let tall = WindowRow(id: 12, pid: first.pid, bounds: CGRect(x: 126, y: 86, width: 66, height: 33))
+        try expect(!isCaptureBadge(tall, among: [tall, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog taller than the badge limit stays eligible")
+        let smallCaptured = WindowRow(id: 13, pid: first.pid, bounds: CGRect(x: 0, y: 0, width: 90, height: 30))
+        let sameSize = WindowRow(id: 14, pid: first.pid, bounds: smallCaptured.bounds)
+        try expect(!isCaptureBadge(sameSize, among: [sameSize, smallCaptured], capturedWindows: [smallCaptured.id],
+                                   subrole: kAXDialogSubrole),
+                   "a dialog as large as the captured window stays eligible")
+        let overhang = WindowRow(id: 15, pid: first.pid, bounds: CGRect(x: first.bounds.maxX - 30, y: 86, width: 66, height: 20))
+        try expect(!isCaptureBadge(overhang, among: [overhang, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog sticking out of the captured window's side stays eligible")
+
         let second = WindowRow(id: 2, pid: 42, bounds: first.bounds.offsetBy(dx: 300, dy: 0))
         let ghost = WindowRow(id: 3, pid: 42, bounds: first.bounds.offsetBy(dx: 700, dy: 0))
         let differentPID = WindowRow(id: 4, pid: 43, bounds: first.bounds)
@@ -1533,6 +1572,10 @@ final class SelfTest {
                    "a high overlay outside the target does not block input")
         try expect((try? verify([remoteOverlay, expected], at: point, hit: { $0 == point ? target.id : nil })) != nil,
                    "a private full-screen remote overlay allows a pointer hit on the bound window")
+        let badgeID: CGWindowID = 18
+        let badgeBounds = CGRect(x: bounds.minX + 6, y: bounds.minY + 6, width: 66, height: 20)
+        let badge = stackRow(badgeID, pid, badgeBounds)
+        try verify([badge, expected], at: point)
         try expect((try? verify([remoteOverlay, expected], hit: {
             $0 == CGPoint(x: bounds.midX, y: bounds.midY) ? target.id : nil
         })) != nil,
