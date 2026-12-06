@@ -24,22 +24,22 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
     private func cleanUp() { try? FileManager.default.removeItem(at: base) }
 
     /// The newest 50 come back in order, on the next launch, for this instance only.
-    @Test func keepsTheNewestPagePerInstance() {
+    @Test func keepsTheNewestPagePerInstance() async {
         defer { cleanUp() }
         let first = cache()
         first.save(chat: "concierge", messages: (0..<60).map { row(Double($0)) })
         written(first)
-        let again = cache().messages(chat: "concierge")
+        let again = await cache().messages(chat: "concierge")
         #expect(again?.map(\.id) == (10..<60).map { "m\($0)" })
-        #expect(cache("other.romeos.cc").messages(chat: "concierge") == nil)
-        #expect(cache().messages(chat: "topic-1") == nil)
+        #expect(await cache("other.romeos.cc").messages(chat: "concierge") == nil)
+        #expect(await cache().messages(chat: "topic-1") == nil)
         // Not backed up.
         let folder = root.appending(path: DraftStore.safe("me.romeos.cc"), directoryHint: .isDirectory)
         #expect((try? folder.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true)
     }
 
     /// Old, from another format, for another chat, or unreadable: thrown away.
-    @Test func discardsWhatIsStaleOrOfAnotherShape() throws {
+    @Test func discardsWhatIsStaleOrOfAnotherShape() async throws {
         defer { cleanUp() }
         let keeper = cache()
         keeper.save(chat: "concierge", messages: [row(1)])
@@ -48,17 +48,20 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         func write(_ snapshot: TranscriptCache.Snapshot) throws {
             try JSONEncoder().encode(snapshot).write(to: file)
         }
-        #expect(cache().messages(chat: "concierge", now: .now.addingTimeInterval(TranscriptCache.maxAge + 60)) == nil)
+        // Too old to show: the launch does not count it as kept either.
+        #expect(cache().keeps(chat: "concierge"))
+        #expect(!cache().keeps(chat: "concierge", now: .now.addingTimeInterval(TranscriptCache.maxAge + 60)))
+        #expect(await cache().messages(chat: "concierge", now: .now.addingTimeInterval(TranscriptCache.maxAge + 60)) == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
 
         try write(.init(format: TranscriptCache.format + 1, savedAt: .now, chatId: "concierge", messages: [row(1)]))
-        #expect(cache().messages(chat: "concierge") == nil)
+        #expect(await cache().messages(chat: "concierge") == nil)
         try write(.init(format: TranscriptCache.format, savedAt: .now, chatId: "topic-9", messages: [row(1)]))
-        #expect(cache().messages(chat: "concierge") == nil)
+        #expect(await cache().messages(chat: "concierge") == nil)
         try Data(#"{"rows":[]}"#.utf8).write(to: file)
-        #expect(cache().messages(chat: "concierge") == nil)
+        #expect(await cache().messages(chat: "concierge") == nil)
         try write(.init(format: TranscriptCache.format, savedAt: .now, chatId: "concierge", messages: [row(1)]))
-        #expect(cache().messages(chat: "concierge")?.map(\.id) == ["m1"])
+        #expect(await cache().messages(chat: "concierge")?.map(\.id) == ["m1"])
     }
 
     /// The kept rows are the first frame; the fetch merges by id, the server
@@ -75,6 +78,7 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
         store.cache = cache()
         store.showCached()
+        await store.cachedShown()
         #expect(store.loaded)
         #expect(!store.hasOlder)
         #expect(store.messages.map(\.id).contains("gone"))
@@ -90,7 +94,7 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
 
         // What the fetch brought is kept for next time.
         written(store.cache!)
-        #expect(cache().messages(chat: "concierge")?.last?.id == "m44")
+        #expect(await cache().messages(chat: "concierge")?.last?.id == "m44")
     }
 
     /// A newest page that shares nothing with the kept rows starts over from it.
@@ -104,6 +108,7 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
         store.cache = cache()
         store.showCached()
+        await store.cachedShown()
         await store.reload()
         #expect(store.messages.map(\.id) == (60..<100).map { "m\($0)" })
         #expect(store.hasOlder)
@@ -125,13 +130,17 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         let workspace = Workspace(backend: backend, instanceName: "T", host: "t", accountLabel: "t", drafts: drafts)
         #expect(workspace.concierge.sessionId == "visitor-chat")
         #expect(workspace.conciergeState == .ready)
+        // The kept rows are read off the main actor.
+        await workspace.concierge.cachedShown()
         #expect(workspace.concierge.messages.map(\.id) == ["m1"])
 
         await workspace.openConcierge()
         #expect(workspace.conciergeState == .ready)
         #expect(workspace.concierge.messages.map(\.id) == ["m1"])
 
-        #expect(workspace.topicStore("topic-1").messages.map(\.id) == ["m2"])
+        let topic = workspace.topicStore("topic-1")
+        await topic.cachedShown()
+        #expect(topic.messages.map(\.id) == ["m2"])
         #expect(workspace.taskStore("task-1").cache == nil)
         workspace.stop()
     }
@@ -152,7 +161,7 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
 
     /// Sign-out wipes every instance, writes still waiting included; a gone
     /// instance's chats go, demo and local ones stay.
-    @Test func signOutAndRemovedInstancesClear() {
+    @Test func signOutAndRemovedInstancesClear() async {
         defer { cleanUp() }
         for instance in ["me.romeos.cc", "gone.romeos.cc", DraftStore.demoInstance, DraftStore.localInstance("rome.localhost")] {
             let each = cache(instance)
@@ -160,10 +169,10 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
             written(each)
         }
         TranscriptCache.removeInstances(keeping: ["me.romeos.cc"], root: root)
-        #expect(cache().messages(chat: "concierge") != nil)
-        #expect(cache("gone.romeos.cc").messages(chat: "concierge") == nil)
-        #expect(cache(DraftStore.demoInstance).messages(chat: "concierge") != nil)
-        #expect(cache(DraftStore.localInstance("rome.localhost")).messages(chat: "concierge") != nil)
+        #expect(await cache().messages(chat: "concierge") != nil)
+        #expect(await cache("gone.romeos.cc").messages(chat: "concierge") == nil)
+        #expect(await cache(DraftStore.demoInstance).messages(chat: "concierge") != nil)
+        #expect(await cache(DraftStore.localInstance("rome.localhost")).messages(chat: "concierge") != nil)
 
         let late = cache()
         late.save(chat: "topic-1", messages: [row(2)])

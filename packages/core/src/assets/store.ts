@@ -227,7 +227,7 @@ export async function storeAssetFromPath(
 export async function openRegularFile(
   path: string,
   label = path,
-): Promise<{ handle: FileHandle; size: number }> {
+): Promise<{ handle: FileHandle; size: number; mtimeMs: number }> {
   const handle = await open(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -237,7 +237,7 @@ export async function openRegularFile(
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new AssetSourceError(`Not a regular file: ${label}`);
-    return { handle, size: info.size };
+    return { handle, size: info.size, mtimeMs: info.mtimeMs };
   } catch (error) {
     await handle.close();
     throw error;

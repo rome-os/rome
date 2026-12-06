@@ -127,6 +127,8 @@ final class TranscriptStore {
     /// The rows came from `cache`: the first fetch sets the paging and
     /// replaces what it covers.
     private var fromCache = false
+    /// The read of the kept rows `showCached` started, until it lands.
+    @ObservationIgnored private var cacheRead: Task<Void, Never>?
     /// A full read of the newest page set up the paging (or the chat was
     /// made just now, with nothing older). A failed first read can show its
     /// bar, and so count as loaded, before this.
@@ -311,14 +313,28 @@ final class TranscriptStore {
         pagingKnown = true
     }
 
-    /// Shows the rows kept from last time, before anything is fetched. The
-    /// first fetch merges into them by id, so nothing moves that is still there.
+    /// Shows the rows kept from last time, before anything is fetched. They
+    /// are read off the main actor and land a moment later, unless a fetch or
+    /// a live message landed first. The first fetch merges into them by id,
+    /// so nothing moves that is still there.
     func showCached() {
-        guard !loaded, messages.isEmpty, let kept = cache?.messages(chat: sessionId) else { return }
-        commit(kept, persist: false)
-        loaded = true
-        hasOlder = false
-        fromCache = true
+        guard !loaded, messages.isEmpty, cacheRead == nil, let cache else { return }
+        let chat = sessionId
+        cacheRead = Task { [weak self] in
+            let kept = await cache.messages(chat: chat)
+            guard let self else { return }
+            self.cacheRead = nil
+            guard let kept, !self.loaded, self.messages.isEmpty else { return }
+            self.commit(kept, persist: false)
+            self.loaded = true
+            self.hasOlder = false
+            self.fromCache = true
+        }
+    }
+
+    /// Waits until the rows `showCached` reads have landed, or were not used.
+    func cachedShown() async {
+        await cacheRead?.value
     }
 
     func stop() {

@@ -62,10 +62,11 @@ private struct ScrollState: CustomStringConvertible {
         TranscriptCache.settle()
         earlier.stop()
 
-        // The cold launch: the kept rows show at once.
+        // The cold launch: the chat shows at once, and the kept rows land
+        // in it as they are read, off the main actor.
         let workspace = Workspace(backend: DemoBackend(variant: .longChat), instanceName: "T", host: "t", accountLabel: "t", drafts: drafts())
         defer { workspace.stop() }
-        #expect(workspace.concierge.loaded && !workspace.concierge.messages.isEmpty)
+        #expect(workspace.conciergeState == .ready)
         let model = AppModel()
         let host = UIHostingController(rootView: MainShell(workspace: workspace).environment(model))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -79,6 +80,7 @@ private struct ScrollState: CustomStringConvertible {
             window.windowScene = nil
         }
         try await Task.sleep(for: .milliseconds(900))
+        #expect(workspace.concierge.loaded && !workspace.concierge.messages.isEmpty)
         let scroll = try #require(Self.transcript(in: host.view))
         let cached = Self.state(scroll)
         #expect(abs(cached.toEnd) < 1, "kept rows: \(cached)")
@@ -246,6 +248,7 @@ private struct AppearHost: View {
         let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)
         store.cache = cache
         store.showCached()
+        await store.cachedShown()
         let seen = Appearances()
         let host = UIHostingController(rootView: AppearHost(store: store, seen: seen))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

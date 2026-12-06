@@ -61,7 +61,7 @@ private func said() -> ChatMessage {
         #expect(status(store) == .failed)
         cache.flush()
         TranscriptCache.settle()
-        let kept = TranscriptCache(root: base, instance: "me.romeos.cc").messages(chat: "chat-1")
+        let kept = await TranscriptCache(root: base, instance: "me.romeos.cc").messages(chat: "chat-1")
         #expect(kept?.map(\.id) == ["said", "card"])
         #expect(kept?.last?.content.contains(#""status":"failed""#) == true)
         store.stop()

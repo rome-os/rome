@@ -135,8 +135,10 @@ protocol RomeBackend: AnyObject, Sendable {
     /// wrote or showed, a Concierge chat's task chats' included, newest first.
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse
     /// A file a chat links to (`/projects/download`, `/memory/download` or an
-    /// asset) or an output's `contentUrl`, as large as an output may be.
-    func linkedFile(_ file: LinkedFile) async throws -> Data
+    /// asset) or an output's `contentUrl`, as large as an output may be, in a
+    /// file on this phone under its own name. Kept for the next time it opens
+    /// (`OpenedFiles`), which then asks only whether it changed.
+    func linkedFile(_ file: LinkedFile) async throws -> URL
     /// What a linked project or memory path names, from `/<folder>/resolve`;
     /// `.file` for any other link.
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind
@@ -259,12 +261,15 @@ final class LiveBackend: RomeBackend {
     let client: APIClient
     let events: LiveEventSource
     let account: AccountStamp
+    /// Where opened files are kept; a test passes its own folder.
+    let openedFiles: OpenedFiles
 
     var displayOrigin: String { client.origin.host() ?? client.origin.absoluteString }
 
-    init(client: APIClient, account: AccountStamp = .unchecked) {
+    init(client: APIClient, account: AccountStamp = .unchecked, openedFiles: OpenedFiles = .shared) {
         self.client = client
         self.account = account
+        self.openedFiles = openedFiles
         events = LiveEventsSocket(client: client)
     }
 
@@ -512,8 +517,19 @@ final class LiveBackend: RomeBackend {
         try await client.get("/chat/sessions/\(escape(chatId))/outputs")
     }
 
-    func linkedFile(_ file: LinkedFile) async throws -> Data {
-        try await client.getFile(apiPath: file.apiPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, accept: "*/*")
+    func linkedFile(_ file: LinkedFile) async throws -> URL {
+        let files = openedFiles, instance = APIClient.originString(client.origin), key = file.id, account = account
+        let kept = await Task.detached(priority: .userInitiated) { files.entry(instance: instance, key: key) }.value
+        switch try await client.download(apiPath: file.readPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, ifNoneMatch: kept?.etag) {
+        case .unchanged:
+            // Only asked with a kept copy's ETag.
+            guard let kept else { throw APIError.network }
+            return kept.url
+        case .file(let downloaded, let etag):
+            return try await Task.detached(priority: .userInitiated) {
+                try files.store(downloaded, etag: etag, name: file.name, instance: instance, key: key, account: account)
+            }.value
+        }
     }
 
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind {
@@ -851,7 +867,7 @@ extension RomeBackend {
     /// Test doubles start no OAuth.
     func startOAuth(provider: String, reconnect: Bool) async throws -> String { throw APIError.notFound }
     /// Test doubles hold no linked files.
-    func linkedFile(_ file: LinkedFile) async throws -> Data { throw APIError.notFound }
+    func linkedFile(_ file: LinkedFile) async throws -> URL { throw APIError.notFound }
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }
     /// Test doubles archive nothing for good.
     func archivedTopicChats() async throws -> [ChatSession] { [] }

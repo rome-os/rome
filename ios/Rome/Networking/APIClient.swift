@@ -124,11 +124,29 @@ final class APIClient: Sendable {
     /// A file behind an `/api/…` URL, downloaded into a temporary file the
     /// caller owns, stopped past `limit` bytes.
     func downloadFile(apiPath: String, percentEncodedQuery: String?, limit: Int) async throws -> URL {
+        guard case .file(let file, _) = try await download(apiPath: apiPath, percentEncodedQuery: percentEncodedQuery, limit: limit) else { throw APIError.network }
+        return file
+    }
+
+    /// What `download` brought back.
+    enum Download: Sendable {
+        /// The body, in a temporary file the caller now owns, with its ETag
+        /// when the server sent one.
+        case file(URL, etag: String?)
+        /// A 304: the copy whose ETag went as `ifNoneMatch` is still current.
+        case unchanged
+    }
+
+    /// A file behind an `/api/…` URL, downloaded into a temporary file,
+    /// stopped past `limit` bytes. `ifNoneMatch`: the ETag of a copy already
+    /// kept; the server answers 304 when it still matches.
+    func download(apiPath: String, percentEncodedQuery: String?, limit: Int, ifNoneMatch: String? = nil) async throws -> Download {
         guard let url = Self.fileURL(origin: origin, apiPath: apiPath, percentEncodedQuery: percentEncodedQuery) else { throw APIError.notFound }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
+        if let ifNoneMatch { request.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match") }
         signIn(&request)
-        return try await exchangeFile(request, limit: limit)
+        return try await exchangeFile(request, limit: limit, notModified: ifNoneMatch != nil)
     }
 
     /// A public file of the instance outside `/api`, such as a service's
@@ -446,8 +464,9 @@ final class APIClient: Sendable {
     }
 
     /// A request's body in a temporary file the caller owns, with the same
-    /// status handling as `send`.
-    private func exchangeFile(_ request: URLRequest, limit: Int, retried: Bool = false) async throws -> URL {
+    /// status handling as `send`. `notModified`: a 304 is an answer, for a
+    /// request that names an ETag.
+    private func exchangeFile(_ request: URLRequest, limit: Int, notModified: Bool = false, retried: Bool = false) async throws -> Download {
         let file: URL
         let response: URLResponse
         do {
@@ -455,13 +474,15 @@ final class APIClient: Sendable {
         } catch let error as URLError {
             throw Self.apiError(error)
         }
-        if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) { return file }
+        let http = response as? HTTPURLResponse
+        if let http, (200..<300).contains(http.statusCode) { return .file(file, etag: http.value(forHTTPHeaderField: "ETag")) }
         let body = (try? Data(contentsOf: file)) ?? Data()
         try? FileManager.default.removeItem(at: file)
-        if (response as? HTTPURLResponse)?.statusCode == 401, !retried, let renew, await renew() {
+        if notModified, http?.statusCode == 304 { return .unchanged }
+        if http?.statusCode == 401, !retried, let renew, await renew() {
             var again = request
             signIn(&again)
-            return try await exchangeFile(again, limit: limit, retried: true)
+            return try await exchangeFile(again, limit: limit, notModified: notModified, retried: true)
         }
         _ = try await check(request, response: response, body: { body }, reportsUnauthorized: true, limit: nil, retried: true, notModified: false)
         throw APIError.network

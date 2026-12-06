@@ -354,8 +354,14 @@ final class DemoBackend: RomeBackend {
         return data
     }
 
-    /// A stored picture by its logical path, else a short trip plan as text.
-    func linkedFile(_ file: LinkedFile) async throws -> Data {
+    /// A stored picture by its logical path, else a short trip plan as text,
+    /// written to a temporary file each time.
+    func linkedFile(_ file: LinkedFile) async throws -> URL {
+        guard let url = AgentOutputsView.write(try await linkedFileData(file), name: file.name) else { throw APIError.network }
+        return url
+    }
+
+    private func linkedFileData(_ file: LinkedFile) async throws -> Data {
         if file.apiPath.hasPrefix("/chat/sessions/") { return try await chatOutputFile(path: file.apiPath) }
         try await pause(0.2)
         var components = URLComponents()
