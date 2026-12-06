@@ -1785,6 +1785,11 @@ const mockTeamDiscord: {
   you: { userId: string; name: string; avatarUrl: string } | null;
 } = { you: null };
 
+/** The mock's signed-in person's Slack account, for Settings → Team. */
+const mockTeamSlack: {
+  you: { userId: string; name: string; avatarUrl: string } | null;
+} = { you: null };
+
 /** A server icon for the mock, drawn inline so the mock needs no network. */
 const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6f5e"/><stop offset="1" stop-color="#7cc4a4"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><path d="M18 70 L40 40 L54 58 L64 46 L80 70 Z" fill="#f4efe4"/><circle cx="68" cy="28" r="8" fill="#f4efe4"/></svg>',
@@ -2333,6 +2338,35 @@ export const handlers = [
   }),
   http.delete("/api/connections/discord-app/account", () => {
     mockTeamDiscord.you = null;
+    return HttpResponse.json({ removed: true });
+  }),
+  // Settings → Team: the team's Slack accounts in the one mock workspace.
+  // Connect and Disconnect work as the Discord ones above do.
+  http.get("/api/connections/slack-app/team", () =>
+    HttpResponse.json({
+      workspaces: [
+        {
+          teamId: "T0MOCK",
+          teamName: "Ray's Lab",
+          you: mockTeamSlack.you,
+          guardian: mockTeamSlack.you,
+          members: {
+            "partner@example.com": {
+              userId: "U0PARTNER",
+              name: "Partner",
+              avatarUrl: mockAvatar("#3ba55c"),
+            },
+          },
+        },
+      ],
+    }),
+  ),
+  http.post("/api/connections/slack-app/account-link", () => {
+    mockTeamSlack.you = { userId: "U0MEI", name: "Mei", avatarUrl: mockAvatar("#eb459e") };
+    return HttpResponse.json({ url: "https://slack.com/openid/connect/authorize?client_id=mock" });
+  }),
+  http.delete("/api/connections/slack-app/account/:teamId", () => {
+    mockTeamSlack.you = null;
     return HttpResponse.json({ removed: true });
   }),
   // An authorized grant is what puts Disconnect on a card, so seeding the three
