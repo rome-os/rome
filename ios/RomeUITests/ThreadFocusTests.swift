@@ -13,7 +13,7 @@ final class ThreadFocusUITests: XCTestCase {
 
     @MainActor
     func testQuoteOpensAndCloseRestoresTheMountedChat() {
-        let app = XCUIApplication()
+        let app = XCUIApplication.forUITests()
         app.launchEnvironment["ROME_DEMO"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()

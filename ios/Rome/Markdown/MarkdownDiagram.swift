@@ -128,9 +128,9 @@ final class DiagramDrawing {
                      accent: UIColor(Palette.primary), hairline: UIColor(Palette.hair), prefersDark: dark)
     }
 
-    /// How much larger than the default size the reader's text size is.
+    /// How much larger than the default size the reader's text size is, as
+    /// the app's own text grows with it (`romeFont`).
     nonisolated static func textScale(_ size: DynamicTypeSize) -> CGFloat {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
-        return UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits)
+        ScaledFont.bodySize(for: size) / ScaledFont.bodySize(for: .large)
     }
 }

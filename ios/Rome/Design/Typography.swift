@@ -17,24 +17,28 @@ struct ScaledFont: ViewModifier {
 
 extension ScaledFont {
     /// The body style's point size at each text size; everything scales with it.
-    static func scaled(_ size: CGFloat, for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        let body: CGFloat
+    /// A table, not `UIFontMetrics`, which on Mac Catalyst answers the default
+    /// size for every text size.
+    nonisolated static func bodySize(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         switch dynamicTypeSize {
-        case .xSmall: body = 14
-        case .small: body = 15
-        case .medium: body = 16
-        case .large: body = 17
-        case .xLarge: body = 19
-        case .xxLarge: body = 21
-        case .xxxLarge: body = 23
-        case .accessibility1: body = 28
-        case .accessibility2: body = 33
-        case .accessibility3: body = 40
-        case .accessibility4: body = 47
-        case .accessibility5: body = 53
-        @unknown default: body = 17
+        case .xSmall: 14
+        case .small: 15
+        case .medium: 16
+        case .large: 17
+        case .xLarge: 19
+        case .xxLarge: 21
+        case .xxxLarge: 23
+        case .accessibility1: 28
+        case .accessibility2: 33
+        case .accessibility3: 40
+        case .accessibility4: 47
+        case .accessibility5: 53
+        @unknown default: 17
         }
-        return (size * body / 17).rounded()
+    }
+
+    static func scaled(_ size: CGFloat, for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        (size * bodySize(for: dynamicTypeSize) / 17).rounded()
     }
 }
 

@@ -338,11 +338,15 @@ final class HugeProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// Streams a body of `chunks` megabytes with no declared length, one chunk
-/// at a time, and records how many went before the client stopped it.
+/// Streams megabyte chunks with no declared length, and after `chunks` of
+/// them holds the body open, unfinished, until the client stops it (or
+/// `holdLimit` passes). A client that stops as it passes its limit never sees
+/// the end; one that waits for the whole body only stops once it ended.
+/// Nothing here races the client: the stream does not run out under a slow one.
 final class StreamingProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var sent = 0
+    nonisolated(unsafe) static var ended = false
     static let chunks = 40
+    static let holdLimit: TimeInterval = 10
     private var stopped = false
     private let lock = NSLock()
 
@@ -355,9 +359,14 @@ final class StreamingProtocol: URLProtocol, @unchecked Sendable {
             for _ in 0..<Self.chunks {
                 if lock.withLock({ stopped }) { return }
                 client?.urlProtocol(self, didLoad: Data(count: 1024 * 1024))
-                Self.sent += 1
                 Thread.sleep(forTimeInterval: 0.02)
             }
+            let holdUntil = Date.now.addingTimeInterval(Self.holdLimit)
+            while Date.now < holdUntil {
+                if lock.withLock({ stopped }) { return }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            Self.ended = true
             client?.urlProtocolDidFinishLoading(self)
         }
     }
@@ -369,14 +378,14 @@ final class StreamingProtocol: URLProtocol, @unchecked Sendable {
     /// A body with no declared length stops as it passes the limit, not
     /// once it has all come.
     @Test func aStreamPastTheLimitIsStoppedWhileItComes() async {
-        StreamingProtocol.sent = 0
+        StreamingProtocol.ended = false
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StreamingProtocol.self]
         let session = URLSession(configuration: configuration)
         await #expect(throws: APIError.tooLarge) {
             _ = try await APIClient.cappedData(for: URLRequest(url: URL(string: "https://example.com/endless.jpg")!), in: session, limit: 5 * 1024 * 1024)
         }
-        #expect(StreamingProtocol.sent < StreamingProtocol.chunks)
+        #expect(!StreamingProtocol.ended, "the client waited for the whole body")
     }
 
 
