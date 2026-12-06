@@ -30,7 +30,7 @@ Each had its own expiry, revoke, and restart behavior. Two acceptance runs and t
 - a late approval undid an opt-out
 - a card waited forever after a Core restart
 
-The helper today is started for each session and exits afterwards, so nothing on the Mac outlives one session. Per-Mac rules such as one chat at a time, a cooldown after a deny, and an always-allowed app list need an owner that does.
+The helper today is started for each session and exits afterwards, so nothing on the Mac outlives one session. Per-user rules such as one chat at a time, a cooldown after a deny, and an always-allowed app list need an owner that does.
 
 ## Decision
 
@@ -41,7 +41,7 @@ macOS owns its permissions. One long-lived helper per Mac user owns everything e
 - **Core decides, and the helper only executes.** This is the common design for remote agents. Rejected because Core cannot see a permission being deleted, the person pressing Stop, or the Mac sleeping. It would act on stale facts between reports, and nothing local would say no to a confused Core.
 - **The host on the Mac owns the lease, and the helper keeps a veto on each input.** Rejected because the host and the helper restart independently, so each would keep its own copy of the lease. A Mac connected to two Rome instances runs two hosts, and neither can hold the user's single slot.
 - **Every layer keeps its own state and they synchronize.** Rejected because this is the design that produced the bugs above. The layers' expiry and restart rules multiply into states that no single layer's tests reach.
-- **Keep a helper per session, with per-Mac state in a shared file.** Rejected because every session would race on the file, and a crashed session would leave the slot taken with nothing alive to release it.
+- **Keep a helper per session, with per-user state in a shared file.** Rejected because every session would race on the file, and a crashed session would leave the slot taken with nothing alive to release it.
 
 ## Consequences
 
