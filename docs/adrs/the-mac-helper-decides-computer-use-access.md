@@ -6,7 +6,7 @@
 
 ## Context
 
-Whether a chat may act on a Mac right now depends on facts that change outside Rome, and Rome must decide it more than once a second. The person can:
+Whether a chat may act on a Mac right now depends on facts that change outside Rome. The person can:
 - turn a macOS permission off, or delete it with `tccutil reset`
 - turn Computer Use off in the Mac app
 - press Stop
