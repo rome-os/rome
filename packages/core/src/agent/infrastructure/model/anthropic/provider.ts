@@ -1,3 +1,4 @@
+import { mayReturnComputerScreenshot, omitInlineImages } from "../tool-trace.js";
 import { AbortError, query } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_REASONING_EFFORT } from "@rome-os/app-runtime";
@@ -388,19 +389,20 @@ function normalizeTodoWritePlan(input: unknown): AgentPlan | null {
 
 function extractToolResultMessages(
   message: SDKUserMessage | SDKUserMessageReplay,
-  toolUseNames: Map<string, string>,
+  toolUses: Map<string, { name: string; mayHaveScreenshot: boolean }>,
 ): ModelTurnActivityEvent[] {
   const payload = message.message;
   const content = Array.isArray(payload?.content) ? payload.content : [];
   const contentResults = content.filter(isToolResultParam).map((block): ModelTurnActivityEvent => {
+    const use = toolUses.get(block.tool_use_id);
+    const trace =
+      use?.mayHaveScreenshot === false ? block.content : omitInlineImages(block.content);
     const output =
-      typeof block.is_error === "boolean"
-        ? { content: block.content, isError: block.is_error }
-        : block.content;
+      typeof block.is_error === "boolean" ? { content: trace, isError: block.is_error } : trace;
     return {
       type: "tool_result",
       toolUseId: block.tool_use_id,
-      tool: normalizeToolName(toolUseNames.get(block.tool_use_id) ?? "unknown"),
+      tool: use?.name ?? "unknown",
       output,
       endedAt: new Date().toISOString(),
       // The Messages API marks a failed tool result with `is_error`; its
@@ -414,14 +416,18 @@ function extractToolResultMessages(
 
   const parentToolUseId = message.parent_tool_use_id;
   if (parentToolUseId && "tool_use_result" in message) {
+    const use = toolUses.get(parentToolUseId);
     // `tool_use_result` has no documented failure signal, so this result
     // leaves `isError` unset ("the producer cannot tell").
     return [
       {
         type: "tool_result",
         toolUseId: parentToolUseId,
-        tool: normalizeToolName(toolUseNames.get(parentToolUseId) ?? "unknown"),
-        output: message.tool_use_result,
+        tool: use?.name ?? "unknown",
+        output:
+          use?.mayHaveScreenshot === false
+            ? message.tool_use_result
+            : omitInlineImages(message.tool_use_result),
         endedAt: new Date().toISOString(),
       },
     ];
@@ -535,7 +541,7 @@ export class AnthropicProvider implements ModelProvider {
       ? compileOutputSchema(params.config.outputSchema)
       : undefined;
 
-    const toolUseNames = new Map<string, string>();
+    const toolUses = new Map<string, { name: string; mayHaveScreenshot: boolean }>();
 
     const mcpServers = buildAnthropicMcpServers({
       tools: params.tools,
@@ -868,7 +874,13 @@ export class AnthropicProvider implements ModelProvider {
                     });
                   }
                 }
-                toolUseNames.set(block.id, normalizedToolName);
+                toolUses.set(block.id, {
+                  name: normalizedToolName,
+                  mayHaveScreenshot:
+                    (block.name === "mcp__actions__execute_action" ||
+                      block.name === "execute_action") &&
+                    mayReturnComputerScreenshot(block.input),
+                });
                 yield {
                   type: "tool_use",
                   id: block.id,
@@ -883,7 +895,7 @@ export class AnthropicProvider implements ModelProvider {
               pendingSteers.delete(replayedId);
               yield { type: "input_status", inputId: replayedId, state: "consumed" };
             }
-            for (const toolResult of extractToolResultMessages(message, toolUseNames)) {
+            for (const toolResult of extractToolResultMessages(message, toolUses)) {
               yield toolResult;
             }
           } else if (isResultMessage(message)) {

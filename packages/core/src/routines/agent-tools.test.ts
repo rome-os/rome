@@ -89,6 +89,45 @@ describe("listing the routines", () => {
     });
   });
 
+  it("shows consent request references only in the owning chat", async () => {
+    const ref = { deviceId: "private-mac", scopeId: "chat:12", requestId: "private-request" };
+    const trigger = {
+      type: "event-bus" as const,
+      eventName: "computer.consent.changed",
+      sourcePattern: "rome-node",
+      once: true,
+      filter: Object.entries(ref).map(([field, equals]) => ({ field, equals })),
+    };
+    const routineId = await routines.create({
+      name: "Wait",
+      trigger,
+      actionName: "system:resume_session",
+      args: { threadId: "private-chat" },
+      chatId: "private-chat",
+    });
+    const runId = await routineRuns.create({ routineId, executionId: "root", status: "success" });
+    await actionExecutions.create({
+      id: "root",
+      rootExecutionId: "root",
+      status: "success",
+      actionName: "system:resume_session",
+      args: { __triggerPayload: { status: "authorized", ...ref } },
+    });
+    for (const args of [{}, { routineId }, { routineId, runId }]) {
+      const foreign = JSON.stringify(await read(args));
+      const own = JSON.stringify(
+        await callTool(readRoutines, deps, args, {
+          channelContext: { channel: "webchat", threadId: "private-chat" },
+        }),
+      );
+      for (const value of Object.values(ref)) {
+        expect(foreign).not.toContain(value);
+        expect(own).toContain(value);
+      }
+      expect(foreign).toContain("runId" in args ? "authorized" : "computer.consent.changed");
+    }
+  });
+
   it("asks for the routine when a run is named without one", async () => {
     expect(await read({ runId: "run-1" })).toMatchObject({ status: "error" });
   });

@@ -78,6 +78,7 @@ describe("create_routine — engine activation", () => {
       sourcePattern: "rome-node",
       filter: [
         { field: "deviceId", equals: "mac" },
+        { field: "scopeId", equals: "chat:1" },
         { field: "requestId", equals: "a" },
       ],
     };
@@ -111,6 +112,7 @@ describe("create_routine — engine activation", () => {
     };
     const filter = [
       { field: "deviceId", equals: "mac" },
+      { field: "scopeId", equals: "chat:1" },
       { field: "requestId", equals: "a" },
     ];
     for (const input of [

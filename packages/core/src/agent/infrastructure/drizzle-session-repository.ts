@@ -312,7 +312,7 @@ function writeChanges(
   }
 }
 
-function toRow(state: SessionState): SessionRow {
+function toRow(state: SessionState): typeof sessions.$inferInsert {
   return {
     id: state.id,
     agentName: state.agentName,

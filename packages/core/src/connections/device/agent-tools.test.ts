@@ -267,6 +267,12 @@ describe("the Devices page's tools", () => {
   });
 
   describe("running on a device", () => {
+    it("directs Computer Use operations to their scoped tool", async () => {
+      expect(
+        await callTool(runOnDeviceTool, deps, { operation: "computer.windows" }),
+      ).toMatchObject({ status: "error", error: expect.stringContaining("system:use_computer") });
+      expect(runs).toEqual([]);
+    });
     it("runs the operation with its arguments on the device that offers it", async () => {
       const result = await callTool(runOnDeviceTool, deps, {
         operation: "device.status",

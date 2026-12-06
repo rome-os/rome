@@ -10,10 +10,9 @@
 //     reconstruct one via `zod-from-json-schema` so nested arrays/objects
 //     keep their item/property shape — flattening to `z.array(z.any())` would
 //     hide structure from clients that re-serialize the advertised schema.
-//   - A Rome tool already answers `{ content, isError? }` (the MCP standard
-//     `CallToolResult`), so we pass that through unchanged.
 
 import { createSdkMcpServer, tool as sdkTool } from "@anthropic-ai/claude-agent-sdk";
+import { toolResultImage } from "../../../domain/rome-tools.js";
 import type { McpServerConfig } from "../../../domain/model-port.js";
 import type { RomeToolDefinition, RomeToolGroup, RomeTools } from "../../../domain/rome-tools.js";
 import { toMcpToolShape } from "./json-schema-zod.js";
@@ -34,9 +33,7 @@ export function anthropicToolName(group: RomeToolGroup, tool: RomeToolDefinition
 }
 
 // The Claude Agent SDK's `tool()` callback is generically typed against the
-// zod shape it's given, and its return type covers the full
-// `text/image/audio/resource` block union. Rome's tools always answer with
-// text blocks. Pipe through an `unknown`-cast `sdkTool` to skirt the inference.
+// zod shape it's given. The shapes supplied at runtime need a non-generic wrapper.
 function wrapRomeTool(tools: RomeTools, group: RomeToolGroup, toolDef: RomeToolDefinition) {
   const wrappedSdkTool = sdkTool as unknown as (
     name: string,
@@ -57,12 +54,14 @@ function wrapRomeTool(tools: RomeTools, group: RomeToolGroup, toolDef: RomeToolD
       // this metadata key. Re-check it whenever upgrading the SDK: changing or
       // removing the key breaks parent-child subagent association.
       const toolUseId = meta?.["claudecode/toolUseId"];
-      return tools.callTool(
+      const result = await tools.callTool(
         group,
         toolDef.name,
         args ?? {},
         typeof toolUseId === "string" ? { toolUseId } : undefined,
       );
+      const image = result[toolResultImage];
+      return image ? { ...result, content: [...result.content, image] } : result;
     },
   );
 }

@@ -7,13 +7,16 @@ import { EventBus } from "../../events/event-bus.js";
 import { RESUME_SESSION_ACTION } from "../../routines/defer.js";
 import { EventBusTriggerProvider } from "../../routines/event-bus-trigger-provider.js";
 import type { Routine } from "../../routines/types.js";
+import { sessions } from "../../db/schema.js";
+import { ComputerUseBroker } from "../../connections/device/computer-use-broker.js";
 import { createTestDb } from "../../test/db.js";
 import { buildTestDeps } from "../../test/helpers.js";
+import { runWithSessionActor } from "../../access/session-actor.js";
 import { asGuardian } from "../../test/signed-in.js";
 import { ChatsWebChatRepository } from "../../webchat/chats-webchat-repository.js";
 import { createComputerAccessCards } from "../../webchat/computer-access-cards.js";
 
-const watch = { deviceId: "mac", requestId: "request", afterRevision: 1 };
+const watch = { scopeId: "chat:1", deviceId: "mac", requestId: "request", afterRevision: 1 };
 const pending = {
   requestId: watch.requestId,
   status: "pending_consent",
@@ -41,6 +44,7 @@ function routine(deadline = Date.now() + 60_000, afterRevision = watch.afterRevi
       once: true,
       filter: [
         { field: "deviceId", equals: watch.deviceId },
+        { field: "scopeId", equals: "chat:1" },
         { field: "requestId", equals: watch.requestId },
       ],
     },
@@ -69,7 +73,23 @@ async function setup() {
       return { ok: true as const, result: status };
     }),
   };
-  const cards = createComputerAccessCards(messages, devices);
+  const broker = {
+    cardEligible: rs.fn(() => true),
+    status: ({
+      deviceId,
+      scopeId,
+      requestId,
+    }: {
+      deviceId: string;
+      scopeId?: string;
+      requestId: string;
+    }) => devices.runAction(deviceId, "computer.status", { scopeId, requestId }),
+    cancel: (
+      chat: string,
+      { deviceId, scopeId, requestId }: { deviceId: string; scopeId?: string; requestId: string },
+    ) => devices.runAction(deviceId, "computer.cancel", { chat, scopeId, requestId }),
+  };
+  const cards = createComputerAccessCards(messages, broker);
   const card = async () => {
     const rows = await messages.getMessages("chat-1");
     expect(rows).toHaveLength(1);
@@ -78,19 +98,166 @@ async function setup() {
   const setStatus = (next: typeof status) => {
     status = next;
   };
-  return { db, messages, devices, cards, card, setStatus };
+  return { db, messages, devices, broker, cards, card, setStatus };
 }
 
 describe("Computer Use cards", () => {
+  it.each([
+    "between operations",
+    "before the card write",
+  ])("ends a request when its session returns to the original chat %s", async (when) => {
+    const { db, close } = createTestDb();
+    try {
+      const chats = new ChatsWebChatRepository(db);
+      await chats.createSession("common", "Common");
+      await chats.createSession("topic", "Topic");
+      const t = {
+        sessionId: "runtime",
+        isSubagent: false,
+        turnId: () => "turn",
+        actor: () => ({ kind: "guardian" }),
+        live: () => true,
+        source: () => ({ kind: "user" as const }),
+        threadContext: () => ({ channel: "webchat", threadId: "common" }),
+      };
+      const now = new Date();
+      db.insert(sessions)
+        .values({
+          id: t.sessionId,
+          chatId: "common",
+          agentName: "main",
+          status: "active",
+          createdAt: now,
+          lastActiveAt: now,
+        })
+        .run();
+      const deviceId = "da12e1ce-d154-4b8b-9810-e1df89a034a0";
+      const requestId = "ac1c7ae2-71a7-4573-909b-6c0d95504d3a";
+      const runAction = rs.fn(async (_device: string, action: string) => {
+        const result =
+          action === "system.info"
+            ? {
+                computerUseScopeVersion: 1,
+                capabilities: [{ id: "computer_use", connectionId: deviceId }],
+              }
+            : action === "computer.scoped.request_access"
+              ? { requestId, requestToken: "r".repeat(43), status: "pending_consent" }
+              : {
+                  requestId,
+                  grantToken: "g".repeat(43),
+                  status: "authorized",
+                  revision: 2,
+                  expiresInMs: 60000,
+                };
+        return { ok: true as const, result };
+      });
+      const broker = new ComputerUseBroker({
+        devices: { runAction, observeScreenshot: rs.fn() },
+        inlinePng: rs.fn(),
+        identity: async () => ({ instanceId: "instance" }),
+        exclusiveDashboard: () => true,
+        canControl: () => true,
+        ownsChat: () => true,
+        bindingOfSession: (id) => chats.sessionChatBinding(id),
+      });
+      const ref = { deviceId, requestId, scopeId: "chat:1" };
+      expect(await broker.execute(t, deviceId, "request_access")).toMatchObject(ref);
+      const bind = await broker.prepareWait(t, ref);
+      bind("wait");
+      if (when === "before the card write") {
+        const write = chats.writeComputerAccessCard.bind(chats);
+        let rebound: Promise<string | null> | undefined;
+        rs.spyOn(chats, "writeComputerAccessCard").mockImplementationOnce((...args) => {
+          expect(args[1].status).toBe("authorized");
+          // recordSessionInChat commits synchronously, even though its caller can await it.
+          rebound = chats.recordSessionInChat(t.sessionId, "topic");
+          return write(...args);
+        });
+        await createComputerAccessCards(chats, broker).observe("common", "wait", ref);
+        expect(await rebound).toBe("common");
+        expect(await chats.getMessages("common")).toEqual([]);
+        await chats.recordSessionInChat(t.sessionId, "common");
+      } else {
+        expect(await broker.execute(t, deviceId, "status", requestId)).toMatchObject({
+          status: "authorized",
+        });
+        await chats.recordSessionInChat(t.sessionId, "topic");
+        await chats.recordSessionInChat(t.sessionId, "common");
+      }
+      runAction.mockClear();
+      expect(await broker.execute(t, deviceId, "windows", requestId)).toMatchObject({
+        status: "not_found",
+      });
+      expect(await broker.status(ref)).toMatchObject({ result: { status: "not_found" } });
+      expect(runAction).not.toHaveBeenCalled();
+      expect(broker.ownsWait("wait", "common", ref)).toBe(false);
+    } finally {
+      close();
+    }
+  });
+
+  it("does not insert a new not_found card when the session rebinds before the first write", async () => {
+    const { db, close } = createTestDb();
+    try {
+      const chats = new ChatsWebChatRepository(db);
+      await chats.createSession("common", "Common");
+      await chats.createSession("topic", "Topic");
+      const now = new Date();
+      db.insert(sessions)
+        .values({
+          id: "runtime",
+          chatId: "common",
+          agentName: "main",
+          status: "active",
+          createdAt: now,
+          lastActiveAt: now,
+        })
+        .run();
+      const ref = {
+        deviceId: "da12e1ce-d154-4b8b-9810-e1df89a034a0",
+        requestId: "ac1c7ae2-71a7-4573-909b-6c0d95504d3a",
+        scopeId: "chat:1",
+      };
+      const broker = {
+        cardEligible: () => chats.sessionChatBinding("runtime")?.version === 0,
+        status: async () => ({ ok: true as const, result: { ...ref, status: "not_found" } }),
+        cancel: async () => ({ ok: true as const, result: {} }),
+      };
+      const write = chats.writeComputerAccessCard.bind(chats);
+      rs.spyOn(chats, "writeComputerAccessCard").mockImplementationOnce((...args) => {
+        expect(args[1].status).toBe("not_found");
+        void chats.recordSessionInChat("runtime", "topic");
+        void chats.recordSessionInChat("runtime", "common");
+        expect(chats.sessionChatBinding("runtime")?.version).toBe(2);
+        return write(...args);
+      });
+      await createComputerAccessCards(chats, broker).observe("common", "wait", ref);
+      expect(await chats.getMessages("common")).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+
+  it("drops a consent payload if its binding is revoked before the card write", async () => {
+    const { messages, broker, cards } = await setup();
+    const find = messages.findComputerAccessCard.bind(messages);
+    rs.spyOn(messages, "findComputerAccessCard").mockImplementation(async (...args) => {
+      broker.cardEligible.mockReturnValue(false);
+      return find(...args);
+    });
+    await cards.observe("chat-1", "consent-wait", watch, permissions);
+    expect(await messages.getMessages("chat-1")).toEqual([]);
+  });
+
   it("inserts on activation and rewrites the same message when a recovered wait fires", async () => {
-    const { messages, devices, cards, card, setStatus } = await setup();
+    const { messages, broker, cards, card, setStatus } = await setup();
     const update = rs.fn(async () => {});
     const fire = rs.fn(async () => {});
     const providerFor = (observe: typeof cards.observe) =>
       new EventBusTriggerProvider(
         new EventBus(),
         { update },
-        new ComputerConsentWatcher(devices),
+        new ComputerConsentWatcher(broker),
         (armed, params, event, isActive) =>
           observe(String(armed.args.threadId), armed.id, params, event, isActive),
       );
@@ -106,12 +273,17 @@ describe("Computer Use cards", () => {
     }
     const { id } = await card();
 
-    const recovered = createComputerAccessCards(messages, devices);
+    const recovered = createComputerAccessCards(messages, broker);
     await recovered.observe("chat-1", "consent-wait", watch);
     expect(await card()).toMatchObject({ id, part: { status: "pending_consent" } });
     expect(updated).not.toHaveBeenCalled();
 
-    setStatus(permissions);
+    const confidential = {
+      ...permissions,
+      requestToken: "private-card-request",
+      grantToken: "private-card-grant",
+    };
+    setStatus(confidential);
     const observeRecovered = rs.fn(recovered.observe);
     const afterRestart = providerFor(observeRecovered);
     try {
@@ -121,8 +293,20 @@ describe("Computer Use cards", () => {
       );
       expect(await card()).toMatchObject({ id, part: { revision: 2, guideOpened: true } });
       expect(updated).toHaveBeenCalledWith(expect.objectContaining({ id, sessionId: "chat-1" }));
+      const published = JSON.stringify([
+        await messages.getMessages("chat-1"),
+        updated.mock.calls,
+        fire.mock.calls,
+      ]);
+      for (const secret of [
+        "requestToken",
+        "grantToken",
+        confidential.requestToken,
+        confidential.grantToken,
+      ])
+        expect(published).not.toContain(secret);
       expect(update).toHaveBeenCalledWith("consent-wait", { enabled: false });
-      expect(fire).toHaveBeenCalledWith({ ...permissions, deviceId: "mac" });
+      expect(fire).toHaveBeenCalledWith({ ...permissions, deviceId: "mac", scopeId: "chat:1" });
       expect(observeRecovered).toHaveBeenNthCalledWith(
         1,
         "chat-1",
@@ -140,22 +324,22 @@ describe("Computer Use cards", () => {
       await afterRestart.activate(routine(Date.now() + 60_000, 2), fire);
       await rs.waitFor(async () => expect((await card()).part.status).toBe("authorized"));
       expect(await card()).toMatchObject({ id, part: { revision: 3 } });
-      expect(fire).toHaveBeenLastCalledWith({ ...authorized, deviceId: "mac" });
+      expect(fire).toHaveBeenLastCalledWith({ ...authorized, deviceId: "mac", scopeId: "chat:1" });
     } finally {
       afterRestart.stop();
     }
   });
 
   it("settles an expired wait on restart and ignores older host status", async () => {
-    const { cards, card, devices, messages } = await setup();
+    const { cards, card, devices, broker, messages } = await setup();
     await cards.observe("chat-1", "consent-wait", watch);
     const { id } = await card();
-    const recovered = createComputerAccessCards(messages, devices);
+    const recovered = createComputerAccessCards(messages, broker);
     const fire = rs.fn(async () => {});
     const provider = new EventBusTriggerProvider(
       new EventBus(),
       { update: async () => {} },
-      new ComputerConsentWatcher(devices),
+      new ComputerConsentWatcher(broker),
       (armed, params, event, isActive) =>
         recovered.observe(String(armed.args.threadId), armed.id, params, event, isActive),
     );
@@ -200,6 +384,7 @@ describe("Computer Use cards", () => {
     setStatus(permissions);
     await cards.observe("chat-1", "later-wait", { ...watch, afterRevision: 2 });
     expect(devices.runAction).toHaveBeenCalledExactlyOnceWith("mac", "computer.status", {
+      scopeId: "chat:1",
       requestId: "request",
     });
     expect(await card()).toMatchObject({
@@ -257,6 +442,7 @@ describe("Computer Use cards", () => {
         expect(await card()).toMatchObject({ id, part: { status: "needs_system_permission" } });
       } else {
         expect(devices.runAction).toHaveBeenCalledExactlyOnceWith("mac", "computer.status", {
+          scopeId: "chat:1",
           requestId: "request",
         });
         expect(await card()).toMatchObject({
@@ -315,7 +501,16 @@ describe("Computer Use cards", () => {
     });
     const request = (chat = "chat-1") =>
       routes.request(`/chat/sessions/${chat}/computer-access/${id}/cancel`, { method: "POST" });
+    expect((await request()).status).toBe(403);
     asGuardian(routes);
+    expect(
+      (
+        await runWithSessionActor(
+          { kind: "visitor", accountId: "member", email: "member@example.com" },
+          () => request(),
+        )
+      ).status,
+    ).toBe(403);
     await messages.createSession("other-chat", "Other chat");
     expect((await request("other-chat")).status).toBe(404);
     setStatus({ ...pending, status: hostStatus, revision: 2 });
@@ -327,12 +522,12 @@ describe("Computer Use cards", () => {
       part: { status: stale ? "authorized" : "cancelled" },
     });
     expect(devices.runAction.mock.calls).toEqual([
-      ["mac", "computer.status", { requestId: "request" }],
+      ["mac", "computer.status", { scopeId: "chat:1", requestId: "request" }],
       ...(stale
         ? []
         : [
-            ["mac", "computer.cancel", {}],
-            ["mac", "computer.status", { requestId: "request" }],
+            ["mac", "computer.cancel", { chat: "chat-1", scopeId: "chat:1", requestId: "request" }],
+            ["mac", "computer.status", { scopeId: "chat:1", requestId: "request" }],
           ]),
     ]);
     devices.runAction.mockClear();

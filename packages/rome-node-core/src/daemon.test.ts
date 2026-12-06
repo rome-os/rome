@@ -443,7 +443,7 @@ describe("caller daemon observation", () => {
     return raw;
   }
 
-  it("records sent actions and skips system.info and JSON and binary computer.status polls", async () => {
+  it("records sent actions and skips system.info and JSON and binary computer.status polls, scoped or not", async () => {
     const f = await fixture();
     const raw = await observer(f);
     expect(
@@ -472,6 +472,7 @@ describe("caller daemon observation", () => {
       const binary = await f.client.runBinary(device, "computer.status", args, new Uint8Array());
       expect(json).toMatchObject({ ok: true, result: { status: "not_found" } });
       expect(binary.response).toEqual(json);
+      await f.client.run(device, "computer.scoped.status", args);
     }
     // Events and the query reply share an ordered socket. An action broadcast would arrive first.
     let message = await raw.call({
@@ -519,16 +520,19 @@ describe("caller daemon observation", () => {
     expect(result.result.rows.map((row: { action: string }) => row.action)).toEqual(["exec"]);
   });
 
-  it("omits scoped credentials from caller action logs, including binary requests", async () => {
+  it.each([
+    "computer",
+    "computer.scoped",
+  ])("records %s operations under plain action names without credentials", async (prefix) => {
     const f = await fixture();
     const raw = await observer(f);
     const requestToken = randomBytes(32).toString("base64url");
     const grantToken = randomBytes(32).toString("base64url");
     const scope = { scopeId: "private-chat" };
-    await f.client.run(device, "computer.cancel", { scope, requestToken, requestId: caller });
+    await f.client.run(device, `${prefix}.cancel`, { scope, requestToken, requestId: caller });
     await f.client.runBinary(
       device,
-      "computer.act",
+      `${prefix}.act`,
       { scope, grantToken, actionId: caller, binding: device, action: "press", element: "button" },
       new Uint8Array(),
     );
@@ -538,7 +542,10 @@ describe("caller daemon observation", () => {
       method: "log.query",
       params: { kind: "actions" },
     });
-    expect(log.result.rows).toHaveLength(2);
+    expect(log.result.rows.map((row: { action: string }) => row.action).sort()).toEqual([
+      "computer.act",
+      "computer.cancel",
+    ]);
     const rows = JSON.stringify(log.result.rows);
     for (const secret of [requestToken, grantToken, scope.scopeId])
       expect(rows).not.toContain(secret);

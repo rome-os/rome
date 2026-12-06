@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 import { context, propagation, ROOT_CONTEXT } from "@opentelemetry/api";
 import { SendRefused, type SendRefusedReason, isSendRefused } from "@rome-os/app-runtime";
+import type { ActionWorkerPayload } from "./worker-protocol.js";
 import { createLogger } from "../../logger.js";
 import { actionExecutionContext, type ActionExecutionStore } from "./context.js";
 
@@ -45,7 +46,7 @@ export type IpcCallerActionContext = Pick<
   | "turnId"
   | "agentName"
   | "channelThreadKey"
->;
+> & { executionId?: string };
 
 export interface IpcResponseMessage {
   type: "rpc_response";
@@ -168,6 +169,8 @@ export interface IpcInboundStream<T> {
 }
 
 export interface IpcCallContext {
+  /** The live root action main assigned independently of a detached or delegated caller. */
+  assignedAction?: () => ActionWorkerPayload | undefined;
   /** Open an outbound stream owned by this side, addressed back to the caller. */
   openStream<T>(name: string): IpcOutboundStream<T>;
   /** The action executing at the Core-owned worker IPC boundary. */
@@ -212,6 +215,7 @@ export class IpcRpc {
     private origin: string,
     private options: {
       defaultTimeoutMs?: number;
+      assignedAction?: IpcCallContext["assignedAction"];
       runInbound?: (callback: () => Promise<unknown>) => Promise<unknown>;
     } = {},
   ) {
@@ -272,7 +276,12 @@ export class IpcRpc {
       request.callerActionName = actionContext.actionName;
       // A dashboard read or send carries who makes it, so private chats stay
       // private, and a push goes to the person the calling chat serves.
-      if (carriesCaller(method)) {
+      if (method === "session.continue") {
+        request.callerActionContext = {
+          executionId: actionContext.executionId,
+          actor: actionContext.actor,
+        };
+      } else if (carriesCaller(method)) {
         request.callerActionContext = {
           actor: actionContext.actor,
           channelContext: actionContext.channelContext,
@@ -392,6 +401,7 @@ export class IpcRpc {
     }
     const ctx: IpcCallContext = {
       openStream: <T>(name: string): IpcOutboundStream<T> => this.openStream<T>(name),
+      assignedAction: this.options.assignedAction,
       callerActionName: message.callerActionName,
       callerActionContext: message.callerActionContext,
     };

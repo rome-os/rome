@@ -1,3 +1,4 @@
+import { mayReturnComputerScreenshot, omitInlineImages } from "../tool-trace.js";
 // CodexAppServerProvider — the "openai" provider over the codex app-server
 // JSON-RPC protocol. This is the only Codex surface (wired in index.ts); shared
 // model/env/auth/accounting helpers live in codex/common.ts.
@@ -850,6 +851,7 @@ export class CodexAppServerProvider implements ModelProvider {
           ? activeTurn.romeTools.currentName(toolNameForItem(item))
           : toolNameForItem(item);
       const rec = item as {
+        tool?: unknown;
         arguments?: unknown;
         result?: unknown;
         error?: unknown;
@@ -869,15 +871,21 @@ export class CodexAppServerProvider implements ModelProvider {
       }
       const dynamicOutput = isDynamic ? dynamicToolOutputs.get(item.id) : undefined;
       if (isDynamic) dynamicToolOutputs.delete(item.id);
+      const output = isDynamic
+        ? (dynamicOutput ?? rec.contentItems ?? rec.error ?? item)
+        : isMcp
+          ? (rec.result ?? rec.error ?? item)
+          : item;
       turnSink.push({
         type: "tool_result",
         toolUseId: item.id,
         tool,
-        output: isDynamic
-          ? (dynamicOutput ?? rec.contentItems ?? rec.error ?? item)
-          : isMcp
-            ? (rec.result ?? rec.error ?? item)
-            : item,
+        output:
+          !dynamicOutput &&
+          ((isDynamic && tool === "execute_action" && mayReturnComputerScreenshot(rec.arguments)) ||
+            ((isDynamic || isMcp) && (typeof rec.tool !== "string" || !rec.tool.trim())))
+            ? omitInlineImages(output)
+            : output,
         endedAt: new Date().toISOString(),
         isError: codexToolItemIsError(item, dynamicOutput?.isError),
       });

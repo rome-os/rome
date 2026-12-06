@@ -319,6 +319,7 @@ describe("who an input turn acts for", () => {
   function actorSetup() {
     const startedWith: Array<{ actor?: object }> = [];
     const mixed: string[] = [];
+    const mixedSources: string[] = [];
     const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
     const queue = new AgentInputQueue(
       (_input, options) => {
@@ -328,6 +329,7 @@ describe("who an input turn acts for", () => {
       () => ({ steerUserInput: steer }),
       rs.fn(),
       (turnId) => mixed.push(turnId),
+      (turnId) => mixedSources.push(turnId),
     );
     const submit = (
       inputId: string,
@@ -338,7 +340,7 @@ describe("who an input turn acts for", () => {
         { inputId, prompt: inputId },
         { ...(actor ? { actor } : {}), ...(priority ? { priority } : {}) },
       );
-    return { queue, submit, startedWith, mixed, steer };
+    return { queue, submit, startedWith, mixed, mixedSources, steer };
   }
 
   it("marks a running turn mixed when another person's input is steered into it", async () => {
@@ -354,6 +356,20 @@ describe("who an input turn acts for", () => {
     await tick();
     expect(s.steer.mock.calls.map(([input]) => input.inputId)).toEqual(["b", "c"]);
     expect(s.mixed).toEqual([a.turnId]);
+  });
+
+  it("withdraws Computer Use authority when a routine steers a guardian's turn", async () => {
+    const s = actorSetup();
+    const a = s.submit("a", guardian);
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    s.queue.submit(
+      { inputId: "b", prompt: "resume" },
+      { actor: guardian, initiatedBy: "system", resumeRoutineId: "routine" },
+    );
+    await tick();
+    expect(s.mixedSources).toEqual([a.turnId]);
+    expect(s.mixed).toEqual([]);
   });
 
   it("starts a turn that bundles two people's inputs as acting for no one", async () => {

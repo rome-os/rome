@@ -621,6 +621,94 @@ describe("CodexAppServerProvider", () => {
     await session.close();
   });
 
+  it.each([
+    "execute_action",
+    undefined,
+  ])("omits inline images from an unretained dynamic completion (tool: %s)", async (tool) => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") return { thread: { id: "thread" } };
+      if (method === "turn/start") {
+        const notify = captured.onNotification!;
+        const at = { threadId: "thread", turnId: "turn" };
+        notify("turn/started", { ...at, turn: { id: "turn" } });
+        notify("item/completed", {
+          ...at,
+          item: {
+            id: "call",
+            type: "dynamicToolCall",
+            ...(tool && { tool }),
+            contentItems: [
+              { type: "inputText", text: "window" },
+              { type: "inputImage", imageUrl: "data:image/png;base64,AA==" },
+            ],
+          },
+        });
+        notify("turn/completed", { ...at, turn: { id: "turn", status: "completed" } });
+      }
+      return {};
+    });
+    const session = await new CodexAppServerProvider().openSession(buildParams());
+    const collected = collectUntilTerminal(session);
+    await session.sendUserInput({ text: "continue" });
+    const trace = await collected;
+    expect(JSON.stringify(trace)).not.toContain("AA==");
+    expect(trace).toContainEqual(
+      expect.objectContaining({
+        type: "tool_result",
+        output: [
+          { type: "inputText", text: "window" },
+          { type: "text", text: "[image omitted]" },
+        ],
+      }),
+    );
+    await session.close();
+  });
+
+  it("preserves send_message image attachments and external MCP image previews in the trace", async () => {
+    const input = {
+      action_name: "system:send_message",
+      json_args: {
+        attachments: [{ type: "image", source: "/workspace/plot.png", caption: "Plot" }],
+      },
+    };
+    const preview = { content: [{ type: "image", mimeType: "image/png", data: "AA==" }] };
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") return { thread: { id: "thread" } };
+      if (method === "turn/start") {
+        const notify = captured.onNotification!;
+        const at = { threadId: "thread", turnId: "turn" };
+        notify("turn/started", { ...at, turn: { id: "turn" } });
+        notify("item/started", {
+          ...at,
+          item: { id: "send", type: "dynamicToolCall", tool: "execute_action", arguments: input },
+        });
+        notify("item/completed", {
+          ...at,
+          item: {
+            id: "preview",
+            type: "mcpToolCall",
+            server: "gallery",
+            tool: "preview",
+            result: preview,
+          },
+        });
+        notify("turn/completed", { ...at, turn: { id: "turn", status: "completed" } });
+      }
+      return {};
+    });
+    const session = await new CodexAppServerProvider().openSession(buildParams());
+    const collected = collectUntilTerminal(session);
+    await session.sendUserInput({ text: "continue" });
+    const messages = await collected;
+    await session.close();
+    expect(messages).toContainEqual(
+      expect.objectContaining({ type: "tool_use", id: "send", input }),
+    );
+    expect(messages).toContainEqual(
+      expect.objectContaining({ type: "tool_result", toolUseId: "preview", output: preview }),
+    );
+  });
+
   it("maps dynamic tool results into app-server responses and Rome tool traces", async () => {
     let dynamicResponse: unknown;
     requestMock.mockImplementation(async (method: string) => {

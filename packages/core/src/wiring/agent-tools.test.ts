@@ -17,6 +17,7 @@ const NAMES = [
   "system:stop_routine",
   "system:read_devices",
   "system:run_on_device",
+  "system:use_computer",
   "system:rename_device",
   "system:remove_device",
   "system:read_telemetry",
@@ -26,6 +27,7 @@ const NAMES = [
 // tool that uses it. The naming rules: docs/concepts/actions.md#core-agent-tools.
 const VERBS = [
   "read",
+  "use",
   "change",
   "pause",
   "resume",

@@ -3,13 +3,13 @@ import {
   computerAccessPartSchema,
   isComputerAccessPending,
 } from "@rome/api-types/chat";
-import { v7 as uuidv7 } from "uuid";
 import type { ConsentWatchParams } from "../agent/index.js";
 import { createLogger } from "../logger.js";
 import type { ChatsWebChatRepository } from "./chats-webchat-repository.js";
 
 const log = createLogger("computer-access-cards");
 type Request = Pick<ComputerAccessPart, "deviceId" | "requestId">;
+type BrokerReply = { ok: true; result: unknown } | { ok: false; code: string; message: string };
 type CardMessage = { id: string; content: string };
 const partPrefix = { type: "computer_access" } as const;
 const maxTrackedWaits = 1_024;
@@ -49,18 +49,12 @@ function hostPart(request: Request, result: unknown): ComputerAccessPart {
 export function createComputerAccessCards(
   messages: Pick<
     ChatsWebChatRepository,
-    | "findComputerAccessCard"
-    | "getReplyTarget"
-    | "getSession"
-    | "addBackendMessage"
-    | "updateMessageContent"
+    "findComputerAccessCard" | "getReplyTarget" | "getSession" | "writeComputerAccessCard"
   >,
-  devices: {
-    runAction(
-      deviceId: string,
-      action: "computer.status" | "computer.cancel",
-      args: Record<string, unknown>,
-    ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }>;
+  broker: {
+    cardEligible(chatId: string, ref: ConsentWatchParams, routineId?: string): boolean;
+    status(ref: ConsentWatchParams, allowed?: () => boolean): Promise<BrokerReply>;
+    cancel(chatId: string, ref: ConsentWatchParams): Promise<BrokerReply>;
   },
 ) {
   const queues = new Map<string, Promise<unknown>>();
@@ -79,8 +73,11 @@ export function createComputerAccessCards(
   const find = (chatId: string, { deviceId, requestId }: Request) =>
     messages.findComputerAccessCard(chatId, deviceId, requestId);
 
-  async function readStatus({ deviceId, requestId }: Request): Promise<ComputerAccessPart> {
-    const response = await devices.runAction(deviceId, "computer.status", { requestId });
+  async function readStatus(
+    { deviceId, requestId, scopeId }: ConsentWatchParams,
+    allowed?: () => boolean,
+  ): Promise<ComputerAccessPart> {
+    const response = await broker.status({ deviceId, scopeId, requestId }, allowed);
     if (!response.ok) throw new Error(`${response.code}: ${response.message}`);
     return hostPart({ deviceId, requestId }, response.result);
   }
@@ -100,7 +97,7 @@ export function createComputerAccessCards(
       )
         return;
       try {
-        return await readStatus(watch);
+        return await readStatus(watch, isActive);
       } catch (error) {
         if (!isActive()) return;
         if (attempt === 5) {
@@ -117,7 +114,12 @@ export function createComputerAccessCards(
     }
   }
 
-  async function upsert(chatId: string, part: ComputerAccessPart, row: CardMessage | null) {
+  function upsert(
+    chatId: string,
+    part: ComputerAccessPart,
+    row: CardMessage | null,
+    eligible: () => boolean,
+  ) {
     const previous = readCard(row);
     const deadline = part.status === "deadline_passed";
     const revision = deadline ? previous?.revision : (part.revision ?? previous?.revision);
@@ -130,12 +132,14 @@ export function createComputerAccessCards(
       )
         return;
     }
-    const content = JSON.stringify([{ ...part, revision }]);
-    if (row) {
-      if (row.content !== content) await messages.updateMessageContent(row.id, content);
-    } else {
-      await messages.addBackendMessage(chatId, uuidv7(), [part]);
-    }
+    const next = { ...part, revision };
+    if (row?.content === JSON.stringify([next])) return;
+    return messages.writeComputerAccessCard(
+      chatId,
+      next,
+      row?.id,
+      () => eligible() || (row !== null && part.status === "not_found"),
+    );
   }
 
   return {
@@ -146,7 +150,9 @@ export function createComputerAccessCards(
       payload?: Record<string, unknown>,
       isActive = () => true,
     ) {
-      if ((await messages.getSession(chatId))?.type !== "webchat") return;
+      const chat = await messages.getSession(chatId);
+      if (chat?.type !== "webchat" || (watch.scopeId && watch.scopeId !== `chat:${chat.chatId}`))
+        return;
       const { deviceId, requestId } = watch;
       const request = { deviceId, requestId };
       const key = cardKey(chatId, request);
@@ -163,17 +169,22 @@ export function createComputerAccessCards(
           if (!oldest.done) latestWaits.delete(oldest.value);
         }
       }
+      const eligible = () => broker.cardEligible(chatId, watch, waitId);
       const part: ComputerAccessPart | undefined =
         payload?.deadlinePassed === true
           ? { ...partPrefix, ...request, status: "deadline_passed" }
           : payload
             ? hostPart(request, payload)
-            : await readActivationStatus(chatId, watch, isActive);
+            : await readActivationStatus(chatId, watch, () => isActive() && eligible());
       if (!part) return;
       await serialize(key, async () => {
         const row = await find(chatId, request);
-        if (part.status === "deadline_passed" && superseded()) return;
-        if (payload || isActive()) await upsert(chatId, part, row);
+        if (
+          (!eligible() && (row === null || part.status !== "not_found")) ||
+          (part.status === "deadline_passed" && superseded())
+        )
+          return;
+        if (payload || isActive()) upsert(chatId, part, row, eligible);
 
         const expiresInMs = payload?.expiresInMs;
         if (
@@ -187,10 +198,10 @@ export function createComputerAccessCards(
         const timer = setTimeout(() => {
           expiryTimers.delete(key);
           void serialize(key, async () => {
-            if (superseded()) return;
-            const status = await readStatus(request);
+            if (superseded() || !eligible()) return;
+            const status = await readStatus(watch, eligible);
             const current = await find(chatId, request);
-            if (current) await upsert(chatId, status, current);
+            if (current) upsert(chatId, status, current, eligible);
           }).catch((error: unknown) => {
             log.warn("could not refresh computer access card after expiry", {
               chatId,
@@ -216,18 +227,24 @@ export function createComputerAccessCards(
         if (!row || row.id !== messageId || !card) return 404;
         if (!isComputerAccessPending(card.status)) return 409;
         try {
-          const before = await readStatus(card);
+          const chat = await messages.getSession(chatId);
+          if (chat?.type !== "webchat" || !chat.chatId) return 404;
+          const ref = {
+            deviceId: card.deviceId,
+            requestId: card.requestId,
+            scopeId: `chat:${chat.chatId}`,
+          };
+          const before = await readStatus(ref);
           if (!isComputerAccessPending(before.status)) {
-            await upsert(chatId, before, row);
+            upsert(chatId, before, row, () => broker.cardEligible(chatId, ref));
             return 409;
           }
           if ((before.revision ?? -1) < (card.revision ?? -1)) return 409;
-          // computer.cancel is peer-scoped and also stops access that changes after this read.
-          const cancelled = await devices.runAction(card.deviceId, "computer.cancel", {});
+          const cancelled = await broker.cancel(chatId, ref);
           if (!cancelled.ok) throw new Error(`${cancelled.code}: ${cancelled.message}`);
-          const after = await readStatus(card);
-          await upsert(chatId, after, row);
-          return after.status === "cancelled" ? 204 : 409;
+          const after = await readStatus(ref);
+          const written = upsert(chatId, after, row, () => broker.cardEligible(chatId, ref));
+          return written && after.status === "cancelled" ? 204 : 409;
         } catch (error) {
           log.warn("could not cancel computer access", { messageId, error: String(error) });
           return 502;

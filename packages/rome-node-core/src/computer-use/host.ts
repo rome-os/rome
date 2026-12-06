@@ -268,6 +268,7 @@ interface PreparedOperation {
 }
 
 export class ComputerUseHost {
+  private connectionId = randomUUID();
   private readonly sessions = new Map<string, Session>();
   private readonly peerSlots = new Map<string, Session>();
   private readonly pendingRestarts = new Map<string, PendingRestart>();
@@ -601,6 +602,7 @@ export class ComputerUseHost {
       ...(installed && (optedIn || !this.remoteOptedOut()) && { computerUseScopeVersion: 1 }),
       capability: {
         id: "computer_use",
+        connectionId: this.connectionId,
         prefix: "computer",
         title: "Window Control",
         state,
@@ -652,6 +654,14 @@ export class ComputerUseHost {
     args: unknown,
     body?: Uint8Array,
   ): PreparedOperation | undefined {
+    // A legacy host cannot dispatch this name, even if it replaces the probed host in transit.
+    if (action.startsWith("computer.scoped.")) {
+      if (!isRecord(args) || !isConsentScope(args.scope) || args.connectionId !== this.connectionId)
+        return { run: async () => failure("connection_replaced"), release() {} };
+      const { connectionId: _connection, ...scoped } = args;
+      args = scoped;
+      action = `computer.${action.slice("computer.scoped.".length)}`;
+    }
     if (!Object.hasOwn(this.operations, action)) return;
     const operation: Operation = this.operations[action as keyof typeof this.operations];
     if (isUuid(peer)) peer = peer.toLowerCase();
@@ -835,6 +845,7 @@ export class ComputerUseHost {
   }
 
   disconnect(): void {
+    this.connectionId = randomUUID();
     this.refreshing = undefined;
     this.pendingRestarts.clear();
     for (const session of this.sessions.values()) this.remove(session);
@@ -1003,13 +1014,13 @@ export class ComputerUseHost {
     );
   }
 
-  private scopedStatus(
+  private async scopedStatus(
     peer: string,
     scope: ConsentScope,
     requestId: unknown,
     requestToken: unknown,
     grantToken: unknown,
-  ) {
+  ): Promise<BinaryActionResult> {
     const missing = () => success({ status: "not_found" });
     if (typeof requestId !== "string") return missing();
     const key = namespace(peer, scope);
@@ -1028,6 +1039,31 @@ export class ComputerUseHost {
         scoped.expiresAt !== undefined
       ) {
         if (redeem && !scoped.grant) {
+          const bridge = active.bridge;
+          const revision = active.phase.revision;
+          // The long poll may still carry an older authorization. Check the helper
+          // directly, then fence the reply against cancellation and a replaced bridge.
+          const fresh = await bridge.accessStatus().catch(() => undefined);
+          // A concurrent reader redeemed the grant. An ordinary status read now
+          // returns the current snapshot or retained outcome without polling the helper.
+          if (scoped.grant)
+            return this.scopedStatus(peer, scope, requestId, requestToken, grantToken);
+          if (
+            !this.current(active) ||
+            active.bridge !== bridge ||
+            bridge.closed ||
+            this.deps.now() >= active.expiresAt ||
+            active.revision !== snapshot.revision ||
+            fresh?.status !== "authorized" ||
+            fresh.revision !== revision
+          ) {
+            if (this.current(active)) this.remove(active);
+            return success(
+              this.retainedOutcome(key, requestId, requestToken, grantToken) ?? {
+                status: "not_found",
+              },
+            );
+          }
           const { token, digest } = issueToken();
           scoped.grant = { digest, instance: active.bridge.instanceId };
           return success({ ...snapshot, expiresAt: scoped.expiresAt, grantToken: token });

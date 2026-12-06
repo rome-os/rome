@@ -10,6 +10,7 @@ const warn = rs.hoisted(() => rs.fn());
 rs.mock("../logger.js", () => ({ createLogger: () => ({ warn, info: rs.fn(), error: rs.fn() }) }));
 
 const deviceId = "mac";
+const scopeId = "chat:1";
 const requestId = "request-a";
 const pending = { status: "pending_consent", requestId, revision: 1, expiresInMs: 30_000 };
 const permission = {
@@ -35,6 +36,7 @@ function routine(id = "wait", afterRevision?: number, timeout = 60_000): Routine
       sourcePattern: "rome-node",
       filter: [
         { field: "deviceId", equals: deviceId },
+        { field: "scopeId", equals: "chat:1" },
         { field: "requestId", equals: requestId },
       ],
     },
@@ -43,7 +45,10 @@ function routine(id = "wait", afterRevision?: number, timeout = 60_000): Routine
 }
 
 describe("Computer Use access waits", () => {
-  const read = rs.fn<(device: string, action: string, args: unknown) => Promise<DeviceRunResult>>();
+  const read =
+    rs.fn<
+      (ref: { deviceId: string; scopeId?: string; requestId: string }) => Promise<DeviceRunResult>
+    >();
   const fire = rs.fn(async (_payload: Record<string, unknown>) => {});
   const published = rs.fn();
   let bus: EventBus;
@@ -59,7 +64,7 @@ describe("Computer Use access waits", () => {
     provider = new EventBusTriggerProvider(
       bus,
       { update: async () => {} },
-      new ComputerConsentWatcher({ runAction: read }),
+      new ComputerConsentWatcher({ status: read }),
     );
   });
 
@@ -83,13 +88,64 @@ describe("Computer Use access waits", () => {
   ])("delivers an existing $status on registration, once", async (result) => {
     read.mockResolvedValue({ ok: true, result });
     await provider.activate(routine("wait", 1), fire);
-    expect(read).toHaveBeenCalledWith(deviceId, "computer.status", { requestId });
+    expect(read).toHaveBeenCalledWith({ deviceId, scopeId, requestId }, expect.any(Function));
     await rs.advanceTimersByTimeAsync(0);
     expect(published).not.toHaveBeenCalled();
-    expect(fire).toHaveBeenCalledExactlyOnceWith({ ...result, deviceId });
+    expect(fire).toHaveBeenCalledExactlyOnceWith({ ...result, deviceId, scopeId });
     await rs.advanceTimersByTimeAsync(65_000);
     expect(read).toHaveBeenCalledTimes(1);
     expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps malformed status details and credentials out of the wakeup and logs", async () => {
+    const requestToken = "private-request";
+    const grantToken = "private-grant";
+    read
+      .mockResolvedValueOnce({
+        ok: true,
+        result: { ...authorized, missing: grantToken, revision: requestToken },
+      })
+      .mockResolvedValue({ ok: true, result: { ...authorized, requestToken, grantToken } });
+    await provider.activate(routine("wait", 1), fire);
+    await rs.advanceTimersByTimeAsync(2_000);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(fire).toHaveBeenCalledExactlyOnceWith({ ...authorized, deviceId, scopeId });
+    const outputs = JSON.stringify([warn.mock.calls, fire.mock.calls, published.mock.calls]);
+    for (const secret of [requestToken, grantToken, "requestToken", "grantToken"])
+      expect(outputs).not.toContain(secret);
+  });
+
+  it("finishes legacy waits without a device read", async () => {
+    const old = routine();
+    if (old.trigger.type === "event-bus")
+      old.trigger.filter = old.trigger.filter?.filter((f) => f.field !== "scopeId");
+    await provider.activate(old, fire);
+    await rs.advanceTimersByTimeAsync(0);
+    expect(fire).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "not_found", requestId, deviceId }),
+    );
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("uses the local request id when scoped status omits it", async () => {
+    read.mockResolvedValue({ ok: true, result: { status: "not_found" } });
+    await provider.activate(routine(), fire);
+    await rs.advanceTimersByTimeAsync(0);
+    expect(fire).toHaveBeenCalledExactlyOnceWith({
+      status: "not_found",
+      deviceId,
+      scopeId,
+      requestId,
+    });
+  });
+
+  it("polls different scopes independently even when their request ids match", async () => {
+    const second = routine("second");
+    if (second.trigger.type === "event-bus")
+      second.trigger.filter!.find((c) => c.field === "scopeId")!.equals = "chat:2";
+    await provider.activate(routine(), fire);
+    await provider.activate(second, fire);
+    expect(read.mock.calls.map(([ref]) => ref.scopeId)).toEqual(["chat:1", "chat:2"]);
   });
 
   it("without a revision, waits through pending consent and delivers the first resolved state", async () => {
@@ -98,7 +154,7 @@ describe("Computer Use access waits", () => {
     expect(published).not.toHaveBeenCalled();
     read.mockResolvedValue({ ok: true, result: permission });
     await rs.advanceTimersByTimeAsync(2_000);
-    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, ...permission });
+    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, scopeId, ...permission });
   });
 
   it("shares an outstanding read and applies each wait's revision to the result", async () => {
@@ -111,12 +167,12 @@ describe("Computer Use access waits", () => {
     expect(read).toHaveBeenCalledTimes(1);
     slow.resolve({ ok: true, result: permission });
     await rs.advanceTimersByTimeAsync(2_000);
-    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, ...permission });
+    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, scopeId, ...permission });
     expect(published).not.toHaveBeenCalled();
     expect(second).not.toHaveBeenCalled();
     read.mockResolvedValue({ ok: true, result: authorized });
     await rs.advanceTimersByTimeAsync(2_000);
-    expect(second).toHaveBeenCalledExactlyOnceWith({ deviceId, ...authorized });
+    expect(second).toHaveBeenCalledExactlyOnceWith({ deviceId, scopeId, ...authorized });
   });
 
   it("delivers each completed poll to existing watches while new watches keep arriving", async () => {
@@ -129,19 +185,19 @@ describe("Computer Use access waits", () => {
     await provider.activate(routine("second", 1), second);
     first.resolve({ ok: true, result: authorized });
     await rs.advanceTimersByTimeAsync(1);
-    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, ...authorized });
+    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, scopeId, ...authorized });
     expect(second).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalledTimes(2);
     await provider.activate(routine("third", 1), third);
     next.resolve({ ok: true, result: authorized });
     await rs.advanceTimersByTimeAsync(1);
-    expect(second).toHaveBeenCalledExactlyOnceWith({ deviceId, ...authorized });
+    expect(second).toHaveBeenCalledExactlyOnceWith({ deviceId, scopeId, ...authorized });
     expect(third).not.toHaveBeenCalled();
   });
 
   it("skips a watch stopped by an earlier callback on the same read", async () => {
-    const watcher = new ComputerConsentWatcher({ runAction: read });
-    const params = { deviceId, requestId };
+    const watcher = new ComputerConsentWatcher({ status: read });
+    const params = { deviceId, scopeId, requestId };
     const second = rs.fn();
     const firstWatch = watcher.watch(params, () => secondWatch.stop());
     const secondWatch = watcher.watch(params, second);
@@ -163,7 +219,7 @@ describe("Computer Use access waits", () => {
     await rs.advanceTimersByTimeAsync(7_999);
     expect(fire).not.toHaveBeenCalled();
     await rs.advanceTimersByTimeAsync(1);
-    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, ...authorized });
+    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, scopeId, ...authorized });
   });
 
   it("warns once per consecutive poll error and warns again after recovery", async () => {
@@ -228,6 +284,6 @@ describe("Computer Use access waits", () => {
     expect(fire).not.toHaveBeenCalled();
     read.mockResolvedValue({ ok: true, result: authorized });
     await rs.advanceTimersByTimeAsync(2_000);
-    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, ...authorized });
+    expect(fire).toHaveBeenCalledExactlyOnceWith({ deviceId, scopeId, ...authorized });
   });
 });

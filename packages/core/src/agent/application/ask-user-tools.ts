@@ -38,7 +38,7 @@ const DEFER_EVENTS =
   "at the provider and fails with the reason if it can't. App subscriptions only see future events: " +
   "after deferring on an app event, check the current state once more, and if what you're " +
   "waiting for already happened, handle it now. For computer.consent.changed, Rome checks computer.status " +
-  "as soon as the wait is registered. Set sourcePattern to rome-node, filter by deviceId and requestId " +
+  "as soon as the wait is registered. Set sourcePattern to rome-node, filter by deviceId, scopeId and requestId " +
   "only, copy revision to event.afterRevision and copy expiresInMs to event.expiresInMs. ";
 
 const DEFER_WAKE =

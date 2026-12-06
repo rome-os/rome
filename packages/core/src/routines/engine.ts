@@ -64,6 +64,7 @@ export class RoutineEngine {
      */
     private legacyActorOf: (routine: Routine) => Promise<SessionActor | undefined> = async () =>
       undefined,
+    readonly revokeConsentWait?: (routineId: string) => void,
   ) {}
 
   /**

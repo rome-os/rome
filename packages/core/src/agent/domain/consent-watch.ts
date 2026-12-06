@@ -6,6 +6,7 @@ const MAX_WATCH_MS = 10 * 60_000;
 
 export interface ConsentWatchParams {
   deviceId: string;
+  scopeId?: string;
   requestId: string;
   afterRevision?: number;
 }
@@ -20,15 +21,22 @@ export function validateConsentWatch(
     return { error: "computer.consent.changed requires a one-shot trigger from rome-node" };
   const filters = Array.isArray(trigger.filter) ? trigger.filter : [];
   const deviceId = filters.find((c) => c?.field === "deviceId")?.equals;
+  const scopeId = filters.find((c) => c?.field === "scopeId")?.equals;
+  const legacy = allowExpired && filters.length === 2 && scopeId === undefined;
   const requestId = filters.find((c) => c?.field === "requestId")?.equals;
   if (
-    filters.length !== 2 ||
+    (!legacy &&
+      (filters.length !== 3 ||
+        typeof scopeId !== "string" ||
+        !/^chat:[1-9][0-9]*$/.test(scopeId))) ||
     typeof deviceId !== "string" ||
     !deviceId.trim() ||
     typeof requestId !== "string" ||
     !requestId.trim()
   )
-    return { error: "computer.consent.changed requires deviceId and requestId equality filters" };
+    return {
+      error: "computer.consent.changed requires deviceId, scopeId and requestId equality filters",
+    };
   const { afterRevision, deadline } = args;
   if (
     afterRevision !== undefined &&
@@ -40,5 +48,5 @@ export function validateConsentWatch(
     return { error: "computer.consent.changed requires a deadline within ten minutes" };
   if (!allowExpired && at <= now)
     return { error: "computer.consent.changed requires a future deadline" };
-  return { watch: { deviceId, requestId, afterRevision } };
+  return { watch: { deviceId, scopeId, requestId, afterRevision } };
 }
