@@ -14,7 +14,6 @@ import {
   type GrantState,
 } from "@/lib/connections-api";
 import { stateOfGrants } from "@/test/connection-state";
-import { isJustConnected, markJustConnected } from "@/lib/just-connected";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -491,59 +490,9 @@ describe("OAuthConnectionSection", () => {
     expect(install.getAttribute("data-variant")).toBe("outline");
   });
 
-  it("goes straight on to the install page after a connect that reaches no installation", async () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    markJustConnected("github_app");
-    const view = renderSection(githubAppCard("authorized", null));
-    expect(assign).not.toHaveBeenCalled();
-    // The mark is read once: a later load of the page is not a fresh connect.
-    expect(isJustConnected("github_app")).toBe(false);
-
-    view.rerender(sectionFor(githubAppCard("authorized", 0)));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
-    expect(assign).toHaveBeenCalledTimes(1);
-  });
-
-  it("stays when GitHub answers only after the quick reads of an unknown count", () => {
-    rs.useFakeTimers();
-    try {
-      const assign = rs.fn();
-      rs.stubGlobal("location", { ...window.location, assign });
-      markJustConnected("github_app");
-      const view = renderSection(githubAppCard("authorized", null));
-      act(() => {
-        rs.advanceTimersByTime(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
-      });
-      view.rerender(sectionFor(githubAppCard("authorized", 0)));
-      expect(assign).not.toHaveBeenCalled();
-    } finally {
-      rs.useRealTimers();
-    }
-  });
-
-  it("stays after a connect whose account already has the app installed", () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    markJustConnected("github_app");
-    const view = renderSection(githubAppCard("authorized", 1));
-    // Installations known once means the step is settled: a later count of 0
-    // (an uninstall on GitHub) never sends the guardian away.
-    view.rerender(sectionFor(githubAppCard("authorized", 0)));
-    expect(assign).not.toHaveBeenCalled();
-  });
-
-  it("stays when the page is opened without a connect, as after GitHub sends the browser back", () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    renderSection(githubAppCard("authorized", 0));
-    expect(assign).not.toHaveBeenCalled();
-  });
-
-  it("goes on to the install page when a setup it watched finishes, as in the desktop shell", async () => {
-    inDesktopShell();
-    const open = rs.fn();
-    rs.stubGlobal("open", open);
+  /** The desktop shell's card watching its setup finish: the callback ran in
+   *  the system browser, so this card is the one that goes on. */
+  function watchedSetupFinishes() {
     rs.spyOn(globalThis, "fetch").mockImplementation(
       async () =>
         new Response(
@@ -553,10 +502,101 @@ describe("OAuthConnectionSection", () => {
           { status: 200 },
         ),
     );
-    const card = githubAppCard("authorized", 0);
+  }
+
+  function watchingCard(installations: number | null): ConnectionCard {
+    const card = githubAppCard("authorized", installations);
     card.slots[0].activeSetupCid = "setup-github-app";
-    renderSection(card);
+    return card;
+  }
+
+  it("goes on to the install page when a setup it watched finishes, as in the desktop shell", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    watchedSetupFinishes();
+    renderSection(watchingCard(0));
     await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on once a count unknown at the finish arrives, in the desktop shell", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    watchedSetupFinishes();
+    const view = renderSection(watchingCard(null));
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
+    expect(open).not.toHaveBeenCalled();
+    view.rerender(sectionFor(watchingCard(0)));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
+  });
+
+  it("stays when GitHub answers only after the quick reads of an unknown count", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    watchedSetupFinishes();
+    rs.useFakeTimers();
+    try {
+      const view = renderSection(watchingCard(null));
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(0);
+      });
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0);
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
+      });
+      view.rerender(sectionFor(watchingCard(0)));
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("stays after a connect whose account already has the app installed", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    watchedSetupFinishes();
+    const view = renderSection(watchingCard(1));
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
+    // Installations known once means the step is settled: a later count of 0
+    // (an uninstall on GitHub) never sends the guardian away.
+    view.rerender(sectionFor(watchingCard(0)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("leaves the install step to the callback in a browser, even for a setup it watched finish", async () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    watchedSetupFinishes();
+    renderSection(watchingCard(0));
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("stays when the page is opened without a connect, as after GitHub sends the browser back", () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    renderSection(githubAppCard("authorized", 0));
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("connects Shopify through Shopify's install link in a new tab, never asking for the store", () => {
