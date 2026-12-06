@@ -79,7 +79,11 @@ rs.mock("../logger", () => ({
 import { fetchAppIdentity } from "../app-shims/identity";
 import { readSelectedText } from "./selection";
 import { setupShareShortcut } from "./index";
-import { SHARE_SHORTCUT_ACCELERATOR, SHARE_SHORTCUT_KEY } from "./state";
+import {
+  SHARE_SELECTION_REQUESTED_KEY,
+  SHARE_SHORTCUT_ACCELERATOR,
+  SHARE_SHORTCUT_KEY,
+} from "./state";
 
 const TARGET = {
   appId: "what-does-it-mean",
@@ -123,6 +127,15 @@ describe("setupShareShortcut", () => {
     ready();
     await flush();
     expect(panel.loads).toEqual([`${TARGET.url}?text=serendipity`]);
+  });
+
+  it("records that the shortcut checked Accessibility when the user presses it", async () => {
+    const write = rs.fn();
+    setupShareShortcut({ ...settings, write }, async () => {});
+    expect(write).not.toHaveBeenCalled();
+    selecting(null);
+    await press();
+    expect(write).toHaveBeenCalledWith(SHARE_SELECTION_REQUESTED_KEY, "true");
   });
 
   it("reopens the page as it was left, but loads again after a failed load", async () => {
@@ -212,13 +225,13 @@ describe("pausing the key", () => {
 
 describe("refreshing the saved app", () => {
   function store() {
-    let value: string | null = JSON.stringify(TARGET);
+    const entries = new Map([[SHARE_SHORTCUT_KEY, JSON.stringify(TARGET)]]);
     return {
-      read: (key: string) => (key === SHARE_SHORTCUT_KEY ? value : null),
-      write: (_key: string, next: string) => {
-        value = next;
+      read: (key: string) => entries.get(key) ?? null,
+      write: (key: string, value: string) => {
+        entries.set(key, value);
       },
-      saved: () => (value ? JSON.parse(value) : null),
+      saved: () => JSON.parse(entries.get(SHARE_SHORTCUT_KEY) || "null"),
     };
   }
   const identity = (shareTarget: unknown) =>

@@ -95,6 +95,7 @@ export type MacPermissionId = "notifications" | "microphone" | "shareSelection" 
 export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown";
 export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
+  notificationsRequested: boolean;
 };
 
 export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
@@ -221,6 +222,7 @@ function createMockRomeApi(): RomeApi {
   let permissions: MacPermissions = {
     notifications: "unknown",
     notificationsPreference: true,
+    notificationsRequested: false,
     microphone: "off",
     shareSelection: "off",
     computerUse: setup === "waiting" ? "waiting" : "off",
@@ -245,6 +247,7 @@ function createMockRomeApi(): RomeApi {
           permissions = {
             ...permissions,
             notificationsPreference: true,
+            notificationsRequested: true,
           };
         } else {
           permissions = { ...permissions, [id]: id === "microphone" ? "on" : "waiting" };

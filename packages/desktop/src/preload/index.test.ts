@@ -8,6 +8,7 @@ const ipcRenderer = rs.hoisted(() => ({
   on: rs.fn(),
   removeListener: rs.fn(),
   send: rs.fn(),
+  sendSync: rs.fn(() => false),
 }));
 rs.mock("electron", () => ({
   contextBridge: {
@@ -194,4 +195,37 @@ it("exposes permission requests and setup completion only to the allowlisted mac
   expect(callback).toHaveBeenCalledExactlyOnceWith({ microphone: "on" });
   off();
   expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, listener);
+});
+
+it("exposes permission actions and change events to the active dashboard main frame", async () => {
+  ipcRenderer.sendSync.mockReturnValueOnce(true);
+  const dashboard = await load("https:", "darwin", "https://ray.romeos.cc/settings/this-mac");
+  expect(ipcRenderer.sendSync).toHaveBeenCalledExactlyOnceWith("macPermissions:isDashboard");
+  expect(dashboard.onboarding).toBeUndefined();
+  const bridge = dashboard.macPermissions as {
+    getAll(): Promise<unknown>;
+    request(id: string): Promise<void>;
+    openSystemSettings(id: string): Promise<void>;
+    onChange(callback: (status: unknown) => void): () => void;
+  };
+  await bridge.getAll();
+  await bridge.request("computerUse");
+  await bridge.openSystemSettings("notifications");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([
+    ["macPermissions:getAll"],
+    ["macPermissions:request", "computerUse"],
+    ["macPermissions:openSystemSettings", "notifications"],
+  ]);
+  const callback = rs.fn();
+  const off = bridge.onChange(callback);
+  const [channel, listener] = ipcRenderer.on.mock.calls.at(-1)!;
+  expect(channel).toBe("macPermissions:changed");
+  listener({}, { computerUse: "waiting" });
+  expect(callback).toHaveBeenCalledExactlyOnceWith({ computerUse: "waiting" });
+  off();
+  expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, listener);
+  expect(
+    (await load("https:", "darwin", "https://ray.romeos.cc", false)).macPermissions,
+  ).toBeUndefined();
+  expect(ipcRenderer.sendSync).toHaveBeenCalledTimes(1);
 });

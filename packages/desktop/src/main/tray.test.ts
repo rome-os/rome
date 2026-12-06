@@ -241,6 +241,7 @@ describe("setupTray", () => {
           enabled,
           helperPresent,
           optedIn: true,
+          permissionResult: permissionsGranted,
           permissionsGranted,
           state: !enabled
             ? "off"
@@ -454,6 +455,7 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
         enabled: true,
         helperPresent: true,
         optedIn,
+        permissionResult: undefined,
         permissionsGranted: false,
         state: optedIn ? "needs_permission" : "not_set_up",
       }),

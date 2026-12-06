@@ -4,11 +4,31 @@ import type { MacSetupAction } from "../main/mac-onboarding";
 import type { MacPermissionId, MacPermissions } from "../main/mac-permissions";
 import { MAC_PERMISSION_PAGE_ARGUMENT } from "../mac-permissions-bridge";
 
-const macPermissionPage =
+const onboardingPage =
   process.platform === "darwin" &&
   process.isMainFrame &&
   location.protocol === "file:" &&
   process.argv.includes(MAC_PERMISSION_PAGE_ARGUMENT + location.href);
+
+// The window can choose a Rome after launch, so main supplies the current origin check.
+const permissionDashboard =
+  process.platform === "darwin" &&
+  process.isMainFrame &&
+  (location.protocol === "https:" || location.protocol === "http:") &&
+  ipcRenderer.sendSync("macPermissions:isDashboard") === true;
+
+const macPermissions = {
+  getAll: (): Promise<MacPermissions> => ipcRenderer.invoke("macPermissions:getAll"),
+  request: (id: MacPermissionId): Promise<void> => ipcRenderer.invoke("macPermissions:request", id),
+  openSystemSettings: (id: MacPermissionId): Promise<void> =>
+    ipcRenderer.invoke("macPermissions:openSystemSettings", id),
+  onChange: (callback: (status: MacPermissions) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: MacPermissions) =>
+      callback(status);
+    ipcRenderer.on("macPermissions:changed", listener);
+    return () => ipcRenderer.removeListener("macPermissions:changed", listener);
+  },
+};
 
 /**
  * This computer as a device of the signed-in account. The open Rome's
@@ -96,19 +116,13 @@ const api = {
   locale: {
     get: (): Promise<DesktopLocale> => ipcRenderer.invoke("locale:get"),
   },
-  ...(macPermissionPage
+  ...(onboardingPage
     ? {
         onboarding: {
           completeMacSetup: (action: MacSetupAction): Promise<void> =>
             ipcRenderer.invoke("onboarding:completeMacSetup", action),
         },
-        macPermissions: {
-          getAll: (): Promise<MacPermissions> => ipcRenderer.invoke("macPermissions:getAll"),
-          request: (id: MacPermissionId): Promise<void> =>
-            ipcRenderer.invoke("macPermissions:request", id),
-          openSystemSettings: (id: MacPermissionId): Promise<void> =>
-            ipcRenderer.invoke("macPermissions:openSystemSettings", id),
-        },
+        macPermissions,
       }
     : {}),
 
@@ -166,7 +180,7 @@ const api = {
       "runtime:status",
       "device:status",
       "locale:changed",
-      ...(macPermissionPage ? ["macPermissions:changed"] : []),
+      ...(onboardingPage ? ["macPermissions:changed"] : []),
     ];
     if (validChannels.includes(channel)) {
       const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args);
@@ -196,6 +210,7 @@ contextBridge.exposeInMainWorld(
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
         ...(process.platform === "darwin" ? { apps, quickStartShortcut } : {}),
+        ...(permissionDashboard ? { macPermissions } : {}),
       },
 );
 

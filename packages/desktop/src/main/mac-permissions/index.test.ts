@@ -11,6 +11,7 @@ import {
 } from "electron";
 import { createComputerUseSettings } from "../computer-use-settings";
 import { ONBOARDING_URL } from "../ipc-trust";
+import { SHARE_SELECTION_REQUESTED_KEY } from "../share-shortcut/state";
 import { registerMacPermissionHandlers, watchMacPermissions } from "./index";
 
 import * as fs from "node:fs" with { rstest: "importActual" };
@@ -18,7 +19,7 @@ import * as fs from "node:fs" with { rstest: "importActual" };
 rs.mock("node:fs", () => ({ ...fs, existsSync: rs.fn() }));
 rs.mock("electron", () => ({
   BrowserWindow: { fromWebContents: rs.fn() },
-  ipcMain: { handle: rs.fn() },
+  ipcMain: { handle: rs.fn(), on: rs.fn() },
   Notification: { isSupported: rs.fn() },
   shell: { openExternal: rs.fn() },
   systemPreferences: {
@@ -28,7 +29,15 @@ rs.mock("electron", () => ({
   },
 }));
 
-function setup({ optedIn = false, cached }: { optedIn?: boolean; cached?: boolean } = {}) {
+function setup({
+  optedIn = false,
+  cached,
+  confirmed = cached === true,
+}: {
+  optedIn?: boolean;
+  cached?: boolean;
+  confirmed?: boolean;
+} = {}) {
   const preferences = new Map<string, string>();
   const settings = {
     read: rs.fn((key: string) => preferences.get(key) ?? null),
@@ -42,6 +51,7 @@ function setup({ optedIn = false, cached }: { optedIn?: boolean; cached?: boolea
       enabled: true,
       optedIn,
       helperPresent: true,
+      permissionResult: cached,
       permissionsGranted: cached === true,
       state: !optedIn
         ? ("not_set_up" as const)
@@ -49,8 +59,7 @@ function setup({ optedIn = false, cached }: { optedIn?: boolean; cached?: boolea
           ? ("on" as const)
           : ("needs_permission" as const),
     })),
-    cachedPermissions: rs.fn(() => cached),
-    forceRefreshDelay: rs.fn(() => 0),
+    grantConfirmed: rs.fn(() => confirmed),
     setup: rs.fn(async () => {
       optedIn = true;
     }),
@@ -63,6 +72,7 @@ function setup({ optedIn = false, cached }: { optedIn?: boolean; cached?: boolea
     unsubscribe,
     grantComputerUse() {
       cached = true;
+      confirmed = true;
     },
   };
 }
@@ -84,13 +94,12 @@ it("reads without prompting or touching the Computer Use helper before opt-in", 
   expect(watch.getAll()).toEqual({
     notifications: "unknown",
     notificationsPreference: true,
+    notificationsRequested: false,
     microphone: "off",
     shareSelection: "off",
     computerUse: "off",
   });
   watch.onFocus();
-  expect(computerUse.cachedPermissions).not.toHaveBeenCalled();
-  expect(computerUse.forceRefreshDelay).not.toHaveBeenCalled();
   expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
   expect(computerUse.setup).not.toHaveBeenCalled();
   expect(settings.write).not.toHaveBeenCalled();
@@ -100,7 +109,7 @@ it("reads without prompting or touching the Computer Use helper before opt-in", 
   watch.dispose();
 });
 
-it("requests notification authorization and keeps notifications on across requests", async () => {
+it("remembers the first notification prompt and opens System Settings on a later dashboard request", async () => {
   const { settings, computerUse } = setup();
   const changed = rs.fn();
   const watch = watchMacPermissions(settings, computerUse, changed);
@@ -114,15 +123,19 @@ it("requests notification authorization and keeps notifications on across reques
     expect.objectContaining({
       notifications: "unknown",
       notificationsPreference: true,
+      notificationsRequested: true,
     }),
   );
-  await watch.request("notifications");
-  expect(watch.getAll()).toMatchObject({
+  const reopened = watchMacPermissions(settings, computerUse, rs.fn());
+  expect(reopened.getAll()).toMatchObject({
     notifications: "unknown",
     notificationsPreference: true,
+    notificationsRequested: true,
   });
-  expect(settings.write).toHaveBeenLastCalledWith("notifications.enabled", "true");
-  expect(Notification.isSupported).toHaveBeenCalledTimes(2);
+  await reopened.request("notifications", true);
+  expect(Notification.isSupported).toHaveBeenCalledTimes(1);
+  expect(shell.openExternal).toHaveBeenLastCalledWith(expect.stringContaining("Notifications"));
+  reopened.dispose();
   watch.dispose();
 });
 
@@ -150,27 +163,35 @@ it("re-reads the microphone grant and sends grant changes to System Settings", a
   watch.dispose();
 });
 
-it("watches Accessibility until granted and rechecks on focus", async () => {
+it("polls Accessibility after an explicit request and reads the persisted grant after restart", async () => {
   const { settings, computerUse } = setup();
   const changed = rs.fn();
   const watch = watchMacPermissions(settings, computerUse, changed);
   await watch.request("shareSelection");
   expect(systemPreferences.isTrustedAccessibilityClient).toHaveBeenNthCalledWith(1, true);
+  expect(settings.read(SHARE_SELECTION_REQUESTED_KEY)).toBe("true");
   expect(watch.getAll().shareSelection).toBe("waiting");
   rs.mocked(systemPreferences.isTrustedAccessibilityClient).mockReturnValue(true);
   rs.mocked(systemPreferences.isTrustedAccessibilityClient).mockClear();
-  watch.onFocus();
+  await rs.advanceTimersByTimeAsync(3_000);
   expect(systemPreferences.isTrustedAccessibilityClient).toHaveBeenCalledExactlyOnceWith(false);
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ shareSelection: "on" }));
   expect(rs.getTimerCount()).toBe(0);
-
-  rs.mocked(systemPreferences.isTrustedAccessibilityClient).mockReturnValue(false);
-  await watch.openSystemSettings("shareSelection");
-  await rs.advanceTimersByTimeAsync(180_000);
-  expect(watch.getAll().shareSelection).toBe("denied");
-  expect(rs.getTimerCount()).toBe(0);
-  expect(settings.write).not.toHaveBeenCalled();
   watch.dispose();
+
+  const reopened = watchMacPermissions(settings, computerUse, changed);
+  expect(reopened.getAll().shareSelection).toBe("on");
+  rs.mocked(systemPreferences.isTrustedAccessibilityClient).mockReturnValue(false);
+  rs.mocked(systemPreferences.isTrustedAccessibilityClient).mockClear();
+  reopened.onFocus();
+  expect(systemPreferences.isTrustedAccessibilityClient).toHaveBeenCalledExactlyOnceWith(false);
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ shareSelection: "denied" }));
+  await reopened.openSystemSettings("shareSelection");
+  expect(reopened.getAll().shareSelection).toBe("waiting");
+  await rs.advanceTimersByTimeAsync(180_000);
+  expect(reopened.getAll().shareSelection).toBe("denied");
+  expect(rs.getTimerCount()).toBe(0);
+  reopened.dispose();
 });
 
 it("runs the Computer Use guide on opt-in and stops polling when both grants are ready", async () => {
@@ -191,7 +212,7 @@ it("runs the Computer Use guide on opt-in and stops polling when both grants are
 });
 
 it("bounds Computer Use polling and reopens the guide when access needs to be granted again", async () => {
-  const { settings, computerUse } = setup({ optedIn: true, cached: false });
+  const { settings, computerUse } = setup({ optedIn: true, cached: false, confirmed: true });
   const watch = watchMacPermissions(settings, computerUse, rs.fn());
   expect(watch.getAll().computerUse).toBe("denied");
   expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
@@ -215,78 +236,151 @@ it("bounds Computer Use polling and reopens the guide when access needs to be gr
   expect(computerUse.refreshPermissions).toHaveBeenCalledTimes(21);
 });
 
-it("allows a single initial check for a Computer Use opt-in with no cached answer", async () => {
-  const { settings, computerUse } = setup({ optedIn: true });
+it("returns to off when the first grant expires or fails", async () => {
+  const { settings, computerUse } = setup({ optedIn: true, cached: false });
   const watch = watchMacPermissions(settings, computerUse, rs.fn());
-  expect(watch.getAll().computerUse).toBe("unknown");
-  await rs.advanceTimersByTimeAsync(300_000);
-  expect(computerUse.refreshPermissions).toHaveBeenCalledExactlyOnceWith({ force: false });
-  expect(computerUse.setup).not.toHaveBeenCalled();
+  expect(watch.getAll().computerUse).toBe("off");
+  await watch.request("computerUse");
+  await rs.advanceTimersByTimeAsync(299_999);
+  expect(watch.getAll().computerUse).toBe("waiting");
+  await rs.advanceTimersByTimeAsync(1);
+  expect(watch.getAll().computerUse).toBe("off");
+
+  computerUse.setup.mockRejectedValueOnce(new Error("Could not open the guide"));
+  await expect(watch.request("computerUse")).rejects.toThrow("Could not open the guide");
+  expect(watch.getAll().computerUse).toBe("off");
+  expect(rs.getTimerCount()).toBe(0);
   watch.dispose();
 });
 
-it("detects a revoked Computer Use grant after focus during the cooldown without another focus", async () => {
+it("persists a confirmed grant and publishes denied on revocation after restart", async () => {
   rs.mocked(existsSync).mockReturnValue(true);
-  const probePermissions = rs.fn(async () => true);
-  const computerUse = createComputerUseSettings("/Rome Computer Use.app", () => true, {
-    isOptedIn: () => true,
-    probePermissions,
-  });
-  await computerUse.refreshPermissions();
   const { settings } = setup();
+  const probePermissions = rs.fn(async () => true);
+  let enabled = true;
+  let optedIn = true;
+  const options = {
+    isOptedIn: () => optedIn,
+    setOptedIn: (value: boolean) => {
+      optedIn = value;
+    },
+    probePermissions,
+    settings,
+  };
+  const computerUse = createComputerUseSettings("/Rome Computer Use.app", () => true, options);
+  await computerUse.refreshPermissions();
   const changed = rs.fn();
   const watch = watchMacPermissions(settings, computerUse, changed);
   expect(watch.getAll().computerUse).toBe("on");
   probePermissions.mockResolvedValue(false);
-  await rs.advanceTimersByTimeAsync(1_999);
-  watch.onFocus();
-  watch.onFocus();
-  expect(rs.getTimerCount()).toBe(1);
-  await rs.advanceTimersByTimeAsync(0);
-  expect(probePermissions).toHaveBeenCalledTimes(1);
-  expect(watch.getAll().computerUse).toBe("on");
-
-  await rs.advanceTimersByTimeAsync(1);
-  expect(probePermissions).toHaveBeenCalledTimes(2);
+  await rs.advanceTimersByTimeAsync(2_000);
+  await computerUse.refreshPermissions({ force: true });
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ computerUse: "denied" }));
-  expect(rs.getTimerCount()).toBe(0);
-  watch.onFocus();
-  await rs.advanceTimersByTimeAsync(0);
-  expect(probePermissions).toHaveBeenCalledTimes(2);
   watch.dispose();
-  expect(rs.getTimerCount()).toBe(0);
+
+  const restarted = createComputerUseSettings("/Rome Computer Use.app", () => enabled, options);
+  const afterRestart = watchMacPermissions(settings, restarted, changed);
+  expect(afterRestart.getAll().computerUse).toBe("unknown");
+  await restarted.refreshPermissions();
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ computerUse: "denied" }));
+  enabled = false;
+  await restarted.refreshPermissions();
+  expect(afterRestart.getAll().computerUse).toBe("off");
+  enabled = true;
+  expect(afterRestart.getAll().computerUse).toBe("unknown");
+  await restarted.refreshPermissions();
+  restarted.setOptedIn(false);
+  expect(afterRestart.getAll().computerUse).toBe("off");
+  restarted.setOptedIn(true);
+  expect(afterRestart.getAll().computerUse).toBe("unknown");
+  await restarted.refreshPermissions();
+  expect(afterRestart.getAll().computerUse).toBe("denied");
+  expect(settings.write).toHaveBeenCalledExactlyOnceWith("computerUse.grantConfirmed", "true");
+  afterRestart.dispose();
 });
 
-it.each([
-  "complete",
-  "destroyed",
-  "hide",
-])("cancels Computer Use polling and a queued recheck when onboarding exits or hides (%s)", async (action) => {
-  const { settings, computerUse } = setup({ optedIn: true, cached: false });
-  computerUse.forceRefreshDelay.mockReturnValue(1_000);
+it("keeps waiting across blur, hide and navigation and resumes updates in the dashboard", async () => {
+  const { settings, computerUse, grantComputerUse } = setup();
   const window = new EventEmitter();
   rs.mocked(BrowserWindow.fromWebContents).mockReturnValue(
     window as unknown as Electron.BrowserWindow,
   );
-  const mainFrame = { url: ONBOARDING_URL };
+  const mainFrame = { url: ONBOARDING_URL, parent: null };
   const sender = Object.assign(new EventEmitter(), { send: rs.fn(), mainFrame });
   const event = { sender, senderFrame: mainFrame } as unknown as IpcMainInvokeEvent;
-  const stop = registerMacPermissionHandlers(settings, computerUse);
+  const origin = "https://ray.romeos.cc";
+  const stop = registerMacPermissionHandlers(settings, computerUse, () => origin);
   const invoke = new Map(rs.mocked(ipcMain.handle).mock.calls);
   await invoke.get("macPermissions:request")!(event, "computerUse");
-  window.emit("focus");
-  expect(rs.getTimerCount()).toBe(2);
-  if (action === "complete") stop(event.sender);
-  if (action === "destroyed") sender.emit("destroyed");
-  if (action === "hide") window.emit("hide");
-  expect(rs.getTimerCount()).toBe(0);
-  computerUse.forceRefreshDelay.mockReturnValue(0);
+
+  window.emit("blur");
+  window.emit("hide");
   await rs.advanceTimersByTimeAsync(3_000);
-  expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
+  expect(invoke.get("macPermissions:getAll")!(event)).toMatchObject({ computerUse: "waiting" });
+
+  sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  mainFrame.url = `${origin}/settings/this-mac`;
+  sender.send.mockClear();
+  await rs.advanceTimersByTimeAsync(6_000);
+  expect(sender.send).not.toHaveBeenCalled();
+  expect(invoke.get("macPermissions:getAll")!(event)).toMatchObject({ computerUse: "waiting" });
+
+  grantComputerUse();
+  await rs.advanceTimersByTimeAsync(12_000);
+  expect(sender.send).toHaveBeenLastCalledWith(
+    "macPermissions:changed",
+    expect.objectContaining({ computerUse: "on" }),
+  );
   stop(event.sender);
 });
 
-it("validates permission IPC in the main process and stops watching when its window hides", async () => {
+it("reads, subscribes and handles focus and show without probing or prompting in the dashboard", async () => {
+  const { settings, computerUse } = setup({ optedIn: true });
+  const window = new EventEmitter();
+  rs.mocked(BrowserWindow.fromWebContents).mockReturnValue(
+    window as unknown as Electron.BrowserWindow,
+  );
+  let origin = "https://ray.romeos.cc";
+  const mainFrame = { url: `${origin}/settings/this-mac`, parent: null };
+  const sender = Object.assign(new EventEmitter(), { send: rs.fn(), mainFrame });
+  const event = { sender, senderFrame: mainFrame } as unknown as IpcMainInvokeEvent;
+  const stop = registerMacPermissionHandlers(settings, computerUse, () => origin);
+  const invoke = new Map(rs.mocked(ipcMain.handle).mock.calls);
+  const getAll = invoke.get("macPermissions:getAll")!;
+  expect(getAll(event)).toMatchObject({
+    computerUse: "unknown",
+    notifications: "unknown",
+    notificationsRequested: false,
+  });
+  window.emit("focus");
+  window.emit("show");
+  expect(sender.send).toHaveBeenCalledWith(
+    "macPermissions:changed",
+    expect.objectContaining({ shareSelection: "off" }),
+  );
+  await rs.advanceTimersByTimeAsync(300_000);
+  expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
+  expect(computerUse.setup).not.toHaveBeenCalled();
+  expect(systemPreferences.isTrustedAccessibilityClient).not.toHaveBeenCalled();
+  expect(systemPreferences.askForMediaAccess).not.toHaveBeenCalled();
+  expect(Notification.isSupported).not.toHaveBeenCalled();
+
+  await invoke.get("macPermissions:request")!(event, "notifications");
+  expect(Notification.isSupported).toHaveBeenCalledTimes(1);
+  expect(getAll(event)).toMatchObject({ notificationsRequested: true });
+  expect(shell.openExternal).not.toHaveBeenCalled();
+  await invoke.get("macPermissions:openSystemSettings")!(event, "notifications");
+  expect(shell.openExternal).toHaveBeenLastCalledWith(expect.stringContaining("Notifications"));
+
+  origin = "https://another.romeos.cc";
+  sender.send.mockClear();
+  expect(() => getAll(event)).toThrow("not available");
+  window.emit("focus");
+  expect(sender.send).not.toHaveBeenCalled();
+  stop(event.sender);
+});
+
+it("validates permission IPC in the main process and detaches destroyed windows", async () => {
   const { settings, computerUse } = setup();
   const window = new EventEmitter();
   rs.mocked(BrowserWindow.fromWebContents).mockReturnValue(
@@ -302,7 +396,11 @@ it("validates permission IPC in the main process and stops watching when its win
     sender,
     senderFrame: { url: "https://ray.romeos.cc" },
   } as unknown as IpcMainInvokeEvent;
-  const dispose = registerMacPermissionHandlers(settings, computerUse);
+  const dispose = registerMacPermissionHandlers(
+    settings,
+    computerUse,
+    () => "https://ray.romeos.cc",
+  );
   const invoke = new Map(rs.mocked(ipcMain.handle).mock.calls);
   const getAll = invoke.get("macPermissions:getAll")!;
   const request = invoke.get("macPermissions:request")!;
@@ -338,9 +436,7 @@ it("validates permission IPC in the main process and stops watching when its win
     "macPermissions:changed",
     expect.objectContaining({ computerUse: "waiting" }),
   );
-  window.emit("hide");
-  await rs.advanceTimersByTimeAsync(3_000);
-  expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
+  sender.emit("destroyed");
   dispose(local.sender);
   expect(window.listenerCount("focus")).toBe(0);
   expect(window.listenerCount("show")).toBe(0);
@@ -355,7 +451,11 @@ it("remembers the Accessibility request when the onboarding watch is recreated",
   const mainFrame = { url: ONBOARDING_URL };
   const sender = Object.assign(new EventEmitter(), { send: rs.fn(), mainFrame });
   const event = { sender, senderFrame: mainFrame } as unknown as IpcMainInvokeEvent;
-  const dispose = registerMacPermissionHandlers(settings, computerUse);
+  const dispose = registerMacPermissionHandlers(
+    settings,
+    computerUse,
+    () => "https://ray.romeos.cc",
+  );
   const invoke = new Map(rs.mocked(ipcMain.handle).mock.calls);
   const getAll = invoke.get("macPermissions:getAll")!;
   expect(getAll(event)).toMatchObject({ shareSelection: "off" });

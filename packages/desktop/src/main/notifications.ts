@@ -6,14 +6,21 @@ import { createLogger } from "./logger";
 const log = createLogger("notifications");
 
 export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
+const NOTIFICATIONS_REQUESTED_KEY = "notifications.requested";
 
 export function notificationsEnabled(settings: Pick<SettingsAccess, "read">): boolean {
   return settings.read(NOTIFICATIONS_ENABLED_KEY) !== "false";
 }
 
-export function requestNotificationAuthorization(): void {
+export function notificationsRequested(settings: Pick<SettingsAccess, "read">): boolean {
+  return settings.read(NOTIFICATIONS_REQUESTED_KEY) === "true";
+}
+
+export function requestNotificationAuthorization(settings: SettingsAccess): void {
+  if (notificationsRequested(settings)) return;
   // Creating Electron's presenter requests authorization without showing a notification.
   Notification.isSupported();
+  settings.write(NOTIFICATIONS_REQUESTED_KEY, "true");
 }
 
 /** The part of a BrowserWindow this module uses. */

@@ -52,7 +52,7 @@ export function createMacOnboarding(
       pendingDestination = undefined;
       try {
         if (action === "open" && notificationsEnabled(settings)) {
-          requestNotificationAuthorization();
+          requestNotificationAuthorization(settings);
         }
       } catch (error) {
         log.warn(`Could not request notification authorization (${String(error)})`);

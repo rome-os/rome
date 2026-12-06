@@ -169,4 +169,5 @@ it.each([
   expect(order).toEqual(prompts ? ["save", "prompt:done", "stop", url] : ["save", "stop", url]);
   await expect(handler(event(welcomeFrame), "open")).rejects.toThrow("not open");
   expect(Notification.isSupported).toHaveBeenCalledTimes(prompts ? 1 : 0);
+  expect(settings.read("notifications.requested")).toBe(prompts && !presenterFails ? "true" : null);
 });
