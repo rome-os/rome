@@ -35,7 +35,7 @@ final class TranscriptCache {
         self.account = account
     }
 
-    struct Snapshot: Codable {
+    struct Snapshot: Codable, Sendable {
         var format: Int
         var savedAt: Date
         var chatId: String
@@ -48,23 +48,36 @@ final class TranscriptCache {
 
     // MARK: Reading
 
-    /// The chat's kept messages, oldest first; nil when there are none fit to show.
-    func messages(chat: String, now: Date = .now) -> [ChatMessage]? {
+    /// The chat's kept messages, oldest first; nil when there are none fit to
+    /// show. Read and decoded on the disk's queue, never on the main actor.
+    func messages(chat: String, now: Date = .now) async -> [ChatMessage]? {
         if let waiting = pending[chat] { return waiting }
         let file = file(chat)
-        let snapshot = Self.queue.sync { () -> Snapshot? in
-            guard let data = try? Data(contentsOf: file) else { return nil }
-            guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-                  snapshot.format == Self.format, snapshot.chatId == chat,
-                  now.timeIntervalSince(snapshot.savedAt) < Self.maxAge
-            else {
-                try? FileManager.default.removeItem(at: file)
-                return nil
-            }
-            return snapshot
+        let snapshot = await withCheckedContinuation { continuation in
+            Self.queue.async { continuation.resume(returning: Self.read(file, chat: chat, now: now)) }
         }
+        // A save while it read is newer than the file.
+        if let waiting = pending[chat] { return waiting }
         guard let snapshot, !snapshot.messages.isEmpty else { return nil }
         return snapshot.messages
+    }
+
+    /// Whether rows are kept for the chat, without reading them: they may
+    /// still turn out stale.
+    func keeps(chat: String) -> Bool {
+        pending[chat] != nil || FileManager.default.fileExists(atPath: file(chat).path(percentEncoded: false))
+    }
+
+    nonisolated private static func read(_ file: URL, chat: String, now: Date) -> Snapshot? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
+              snapshot.format == format, snapshot.chatId == chat,
+              now.timeIntervalSince(snapshot.savedAt) < maxAge
+        else {
+            try? FileManager.default.removeItem(at: file)
+            return nil
+        }
+        return snapshot
     }
 
     /// The id this person's main chat had last time: a visitor's is their own.
@@ -115,9 +128,10 @@ final class TranscriptCache {
         debounce[chat] = nil
         guard let messages = pending.removeValue(forKey: chat), account.isCurrent else { return }
         let snapshot = Snapshot(format: Self.format, savedAt: .now, chatId: chat, messages: messages)
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
         let folder = folder, file = file(chat), account = account
+        // Encoded on the disk's queue too: fifty messages take a while.
         Self.queue.async {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
             account.ifCurrent {
                 Self.prepare(folder)
                 try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

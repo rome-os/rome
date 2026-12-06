@@ -166,7 +166,7 @@ final class HeldProtocol: URLProtocol, @unchecked Sendable {
         TranscriptCache.settle()
         #expect(!FileManager.default.fileExists(atPath: root.path(percentEncoded: false)))
         #expect(!FileManager.default.fileExists(atPath: draftsRoot.path(percentEncoded: false)))
-        #expect(TranscriptCache(root: root, instance: "me.romeos.cc").messages(chat: "concierge") == nil)
+        #expect(await TranscriptCache(root: root, instance: "me.romeos.cc").messages(chat: "concierge") == nil)
     }
 
     /// An image fetched for an account that ended meanwhile is not stored.

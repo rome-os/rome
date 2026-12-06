@@ -2,33 +2,18 @@ import CoreGraphics
 import Foundation
 
 /// Pictures already loaded, so scrolling back does not fetch them again. It
-/// holds at most 64 MB of decoded pixels in memory, kept while the app is in
-/// the background, and on disk (`ImageDiskCache.thumbnails`) the fetched
-/// bytes of the open instance's `/api/assets/` pictures, so they show
-/// offline and after a relaunch. The app uses `shared`; a test makes its
-/// own, so it never sees another test's pictures or resets.
+/// holds at most 64 MB of decoded pixels in memory, let go when the app goes
+/// to the background (`leftForBackground`), and on disk
+/// (`ImageDiskCache.thumbnails`) the fetched bytes of the open instance's
+/// `/api/assets/` pictures, so they show offline, after a relaunch, and on
+/// return without a fetch. The app uses `shared`; a test makes its own, so
+/// it never sees another test's pictures or resets.
 @MainActor
 final class StoredImageCache {
     static let shared = StoredImageCache(disk: .thumbnails)
 
-    /// Discardable content, so the cache keeps it when the app goes to the
-    /// background: a plain object in an `NSCache` is let go then, and every
-    /// picture loaded again on return. Memory pressure still discards it.
-    nonisolated private final class Box: NSObject, NSDiscardableContent {
-        private(set) var image: CGImage?
-        private var accessing = true
-        init(_ image: CGImage) { self.image = image }
-        func beginContentAccess() -> Bool {
-            accessing = image != nil
-            return accessing
-        }
-        func endContentAccess() { accessing = false }
-        func discardContentIfPossible() { image = nil }
-        func isContentDiscarded() -> Bool { image == nil }
-    }
-
-    private let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
+    private let cache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
         cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
@@ -70,12 +55,19 @@ final class StoredImageCache {
         }
     }
 
+    /// The app went to the background: decoded pixels are the largest thing
+    /// it holds there, and the system kills a large app first. Pictures on
+    /// screen keep their own; the rest come back from disk or the instance.
+    func leftForBackground() {
+        cache.removeAllObjects()
+    }
+
     func image(_ path: String) -> CGImage? {
-        cache.object(forKey: path as NSString)?.image
+        cache.object(forKey: path as NSString)
     }
 
     func store(_ image: CGImage, for path: String) {
-        cache.setObject(Box(image), forKey: path as NSString, cost: image.bytesPerRow * image.height)
+        cache.setObject(image, forKey: path as NSString, cost: image.bytesPerRow * image.height)
     }
 
     /// The picture `name` names, at most `maxPixel` on its longer side: from
@@ -89,8 +81,7 @@ final class StoredImageCache {
         if let image = image(key) { return image }
         let instance = onDisk ? instance : nil
         let scope = scope
-        if let disk, let instance, let data = disk.data(instance: instance, key: name),
-           let image = await Self.decode(data, maxPixel: maxPixel) {
+        if let disk, let instance, let image = await Self.read(disk, instance: instance, key: name, maxPixel: maxPixel) {
             store(image, for: key)
             return image
         }
@@ -109,6 +100,13 @@ final class StoredImageCache {
             }
         }
         return image
+    }
+
+    /// The picture kept on disk, read and decoded off the main actor.
+    private nonisolated static func read(_ disk: ImageDiskCache, instance: String, key: String, maxPixel: CGFloat) async -> CGImage? {
+        await Task.detached(priority: .userInitiated) {
+            disk.data(instance: instance, key: key).flatMap { ImageCompressor.thumbnail(from: $0, maxPixel: maxPixel) }
+        }.value
     }
 
     /// Decoded small and off the main actor: a picture from the web may be huge.

@@ -173,6 +173,27 @@ export function chatOutputsRoutes(
     // Any policy on a PDF blanks the browser's own viewer, which the Projects
     // page's asset route also serves it to without one.
     if (described.kind !== "pdf") headers["Content-Security-Policy"] = `${CSP}; sandbox`;
+    // Files change in place: a client keeps one by its ETag and asks again
+    // with it, and an unchanged file costs one stat.
+    let mtimeMs: number;
+    try {
+      ({ mtimeMs } = await file.handle.stat());
+    } catch {
+      await file.handle.close();
+      return notFound();
+    }
+    const etag = `W/"${Math.trunc(mtimeMs)}-${file.size}"`;
+    headers.ETag = etag;
+    const validators = (c.req.header("If-None-Match") ?? "").split(",").map((tag) => tag.trim());
+    if (
+      validators.some((tag) => tag === "*" || tag.replace(/^W\//, "") === etag.replace(/^W\//, ""))
+    ) {
+      await file.handle.close();
+      return new Response(null, {
+        status: 304,
+        headers: { "Cache-Control": "private, no-cache", ETag: etag },
+      });
+    }
     // A player asks for parts of a video or audio file as it plays and seeks.
     const asked = rangeOf(c.req.header("range"), file.size);
     const range = asked === "unsatisfiable" ? null : asked;

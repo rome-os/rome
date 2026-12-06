@@ -102,8 +102,8 @@ private let outputsJSON = #"""
         #expect(LinkedFile(apiPath: "/assets/a.png", query: nil, name: "a.png").opening == .picture)
         #expect(LinkedFile(apiPath: "/assets/a.docx", query: nil, name: "a.docx").opening == .preview)
         #expect(LinkedFile(apiPath: "/assets/a.html", query: nil, name: "a.html").opening == .share)
-        #expect(LinkedFile(apiPath: "/projects/download", query: "path=projects/a.mp4", name: "a.mp4").streamPath == "/projects/asset")
-        #expect(LinkedFile(apiPath: "/assets/a.mp4", query: nil, name: "a.mp4").streamPath == "/assets/a.mp4")
+        #expect(LinkedFile(apiPath: "/projects/download", query: "path=projects/a.mp4", name: "a.mp4").readPath == "/projects/asset")
+        #expect(LinkedFile(apiPath: "/assets/a.mp4", query: nil, name: "a.mp4").readPath == "/assets/a.mp4")
         #expect(FileKind(name: "a.docx") == .docx)
         #expect(FileKind(name: "Makefile") == .text)
     }
