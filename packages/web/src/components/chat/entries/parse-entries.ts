@@ -1,5 +1,5 @@
 import type { ChatMessage, TranscriptPart } from "@/lib/chat-types";
-import { computerAccessPartSchema } from "@rome/api-types/chat";
+import { computerAccessHiddenPartSchema, computerAccessPartSchema } from "@rome/api-types/chat";
 
 // Parse a message's `content` JSON string into its part array. A non-array /
 // non-JSON payload degrades to a single text block so callers never throw.
@@ -60,6 +60,8 @@ function wellFormed(part: unknown): TranscriptPart[] {
   if (!part || typeof part !== "object") return [];
   const p = part as Record<string, unknown>;
   if (p.type === "computer_access") {
+    const hidden = computerAccessHiddenPartSchema.safeParse(p);
+    if (hidden.success) return [hidden.data];
     const card = computerAccessPartSchema.safeParse(p);
     return card.success ? [card.data] : [];
   }

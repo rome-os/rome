@@ -26,7 +26,7 @@ A chat inside a chat, usually started from one of its messages. A thread is not 
 - The chat's reply rule applies in its threads. A thread has no reply rule of its own.
 - A thread goes with its chat.
 
-A guardian-exclusive dashboard chat can request [Mac Computer Use](../rome-node.md#chat-scoped-computer-use). Each chat holds its own approval.
+A guardian-exclusive dashboard chat can request [Mac Computer Use](../rome-node.md#chat-scoped-computer-use). Each chat holds its own approval. Only the guardian reading that chat sees how its approval went: the status, the missing macOS permissions, and the device and request. Every other reader sees only that Rome asked. That covers a member invited later, a member removed while the chat is open, another chat, the Routines page and a share link. The chat that asked resumes its work with the full result.
 
 ## Chat thread
 

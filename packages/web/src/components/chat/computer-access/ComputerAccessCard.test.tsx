@@ -2,7 +2,8 @@
 import type { ComputerAccessPart } from "@rome/api-types/chat";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { ComputerAccessCard } from "./ComputerAccessCard";
+import { ComputerAccessCard, ComputerAccessHiddenCard } from "./ComputerAccessCard";
+import { parseEntries } from "../entries/parse-entries";
 
 const cancel = rs.hoisted(() => rs.fn());
 rs.mock("@/lib/chat-api", () => ({ cancelComputerAccess: cancel }));
@@ -112,5 +113,14 @@ describe("ComputerAccessCard", () => {
     reject(new Error("Could not reach this Mac"));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("cancelError"));
     expect(button.disabled).toBe(false);
+  });
+
+  it("shows a reader outside the asking chat that Rome asked, with no status or cancel", () => {
+    const [part] = parseEntries(JSON.stringify([{ type: "computer_access", hidden: true }]));
+    expect(part).toEqual({ type: "computer_access", hidden: true });
+    render(<ComputerAccessHiddenCard />);
+    expect(screen.getByText("hidden")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

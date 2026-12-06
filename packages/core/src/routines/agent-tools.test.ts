@@ -89,7 +89,10 @@ describe("listing the routines", () => {
     });
   });
 
-  it("shows consent request references only in the owning chat", async () => {
+  // A Computer Use approval's result is the asking chat's alone (#3108):
+  // another chat, a turn in no chat, and a member in the asking chat all read
+  // the generic result, even after the wait has fired with `authorized`.
+  it("shows a Computer Use approval's result only to the guardian in the asking chat", async () => {
     const ref = { deviceId: "private-mac", scopeId: "chat:12", requestId: "private-request" };
     const trigger = {
       type: "event-bus" as const,
@@ -111,20 +114,40 @@ describe("listing the routines", () => {
       rootExecutionId: "root",
       status: "success",
       actionName: "system:resume_session",
-      args: { __triggerPayload: { status: "authorized", ...ref } },
+      args: {
+        threadId: "private-chat",
+        __triggerPayload: {
+          status: "needs_system_permission",
+          missing: ["screen_recording"],
+          guideOpened: true,
+          ...ref,
+        },
+      },
     });
+    const guardian = { kind: "guardian" as const, userId: "guardian", via: "cookie" as const };
+    const member = { kind: "visitor" as const, accountId: "member", email: "m@example.com" };
+    const inChat = (threadId: string) => ({ channel: "webchat", threadId });
+    const outside = [
+      { actor: guardian, channelContext: inChat("other-chat") },
+      { actor: guardian },
+      { actor: member, channelContext: inChat("private-chat") },
+    ];
+    const result = ["private-mac", "private-request", "chat:12", "screen_recording", "guideOpened"];
     for (const args of [{}, { routineId }, { routineId, runId }]) {
-      const foreign = JSON.stringify(await read(args));
+      for (const turn of outside) {
+        const seen = JSON.stringify(await callTool(readRoutines, deps, args, turn));
+        expect(seen).toContain('"status":"ok"');
+        for (const value of [...result, "needs_system_permission"])
+          expect(seen).not.toContain(value);
+      }
       const own = JSON.stringify(
         await callTool(readRoutines, deps, args, {
-          channelContext: { channel: "webchat", threadId: "private-chat" },
+          actor: guardian,
+          channelContext: inChat("private-chat"),
         }),
       );
-      for (const value of Object.values(ref)) {
-        expect(foreign).not.toContain(value);
-        expect(own).toContain(value);
-      }
-      expect(foreign).toContain("runId" in args ? "authorized" : "computer.consent.changed");
+      for (const value of Object.values(ref)) expect(own).toContain(value);
+      if ("runId" in args) for (const value of result) expect(own).toContain(value);
     }
   });
 

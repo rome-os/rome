@@ -71,4 +71,4 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A forwarded invite link lets in whoever uses it first.** The guardian is told who joined and can remove them.
 
-- **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes.
+- **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes. A Computer Use card on that connection still shows the member only that Rome asked, since only the guardian in the asking chat reads how the approval went.

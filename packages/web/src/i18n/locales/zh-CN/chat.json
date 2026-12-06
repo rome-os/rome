@@ -13,6 +13,7 @@
     "continue": "继续任务",
     "cancel": "取消",
     "cancelError": "无法取消 Computer Use 请求",
+    "hidden": "Rome 请求过操作守护者的 Mac，结果仅守护者可见。",
     "outcomes": {
       "authorized": "已可以操作这台 Mac，本次会话有效",
       "consent_denied": "操作这台 Mac 的请求已被拒绝",

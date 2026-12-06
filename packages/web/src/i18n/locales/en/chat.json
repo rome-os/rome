@@ -13,6 +13,7 @@
     "continue": "Continue the task",
     "cancel": "Cancel",
     "cancelError": "Could not cancel the Computer Use request",
+    "hidden": "Rome asked to control the guardian's Mac. Only the guardian sees how it went.",
     "outcomes": {
       "authorized": "Rome can control this Mac for this session",
       "consent_denied": "Permission to control this Mac was denied",

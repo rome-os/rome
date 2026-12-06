@@ -2286,6 +2286,70 @@ describe("Routines run trace", () => {
     expect(ai.error).toBe("model request timed out after 30000ms");
   });
 
+  // The Routines page reads from no chat, so a routine that waited on a Computer
+  // Use approval shows the generic result there, even to the guardian (#3108).
+  it("hides a Computer Use approval's result in the list, the runs and the trace", async () => {
+    const ref = { deviceId: "private-mac", scopeId: "chat:12", requestId: "private-request" };
+    const woke = { status: "authorized", revision: 3, ...ref };
+    await testDb.db.insert(routines).values({
+      id: "rtn-wait",
+      name: "Notes window access",
+      trigger: {
+        type: "event-bus",
+        eventName: "computer.consent.changed",
+        sourcePattern: "rome-node",
+        once: true,
+        filter: Object.entries(ref).map(([field, equals]) => ({ field, equals })),
+      } as unknown,
+      actionName: "system:resume_session",
+      args: { threadId: "private-chat", text: "Find the Notes window", ...ref } as unknown,
+      chatId: "private-chat",
+      createdAt: new Date("2026-06-22T07:00:00Z"),
+    });
+    await testDb.db.insert(routineRuns).values({
+      id: "run-wait",
+      routineId: "rtn-wait",
+      executionId: "root-wait",
+      status: "success",
+      payload: woke as unknown,
+      firedAt: new Date("2026-06-22T08:00:00Z"),
+      durationMs: 5,
+      error: null,
+    });
+    await testDb.db.insert(actionExecutions).values({
+      id: "exec-wait",
+      rootExecutionId: "root-wait",
+      actionName: "system:resume_session",
+      actionType: "system",
+      status: "success",
+      args: { threadId: "private-chat", __triggerPayload: woke } as unknown,
+      initiator: "routine:Notes window access",
+      startedAt: new Date("2026-06-22T08:00:00Z"),
+      finishedAt: new Date("2026-06-22T08:00:00Z"),
+      createdAt: new Date("2026-06-22T08:00:00Z"),
+    });
+
+    const reads = await runWithSessionActor(
+      { kind: "guardian", userId: "guardian", via: "cookie" },
+      () =>
+        Promise.all(
+          ["/routines", "/routines/rtn-wait/runs", "/routines/rtn-wait/runs/run-wait/trace"].map(
+            async (path) => {
+              const res = await app.request(path);
+              expect(res.status).toBe(200);
+              return JSON.stringify(await res.json());
+            },
+          ),
+        ),
+    );
+    for (const read of reads) {
+      expect(read).toContain("success");
+      for (const value of ["authorized", ...Object.values(ref)]) expect(read).not.toContain(value);
+    }
+    expect(reads[0]).toContain("computer.consent.changed");
+    expect(reads[2]).toContain("Notes window access");
+  });
+
   it("404s when the run belongs to a different routine", async () => {
     await seedRoutine("rtn-a");
     await testDb.db.insert(routineRuns).values({

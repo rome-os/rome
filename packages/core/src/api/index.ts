@@ -404,8 +404,8 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
         {
           subscribeChatStatus: (emit) => webchatRuntime.subscribeStatusEvents(emit),
           hasChatSession: (sessionId) => webchatRuntime.hasStoredSession(sessionId),
-          subscribeChatSession: (sessionId, emit) =>
-            webchatRuntime.subscribeSessionEvents(sessionId, emit),
+          subscribeChatSession: (sessionId, emit, actor) =>
+            webchatRuntime.subscribeSessionEvents(sessionId, emit, actor),
           subscribeAppCatalog: (emit) => subscribeCatalogChanges(deps.appCatalog, emit),
           subscribeConciergeActivity: (owner, emit) =>
             deps.concierge?.activity?.subscribe(owner, emit) ?? (() => {}),

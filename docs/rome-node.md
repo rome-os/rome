@@ -1250,7 +1250,10 @@ dashboard member can open the chat by ID, Core refuses the call. A promoted
 fork, topic or task has its own chat ID and needs its own Mac approval.
 
 Core keeps both tokens in memory. Tools, chat cards and consent waits use
-the device ID, scope ID and request ID. A deferred turn can continue only
+the device ID, scope ID and request ID. Only the guardian reading the asking chat gets
+the approval's status, missing permissions and these IDs. Chat history, live
+chat events, share snapshots and routine run history give every other reader a
+generic result, as `access/computer-approval-visibility.ts` decides. A deferred turn can continue only
 the request its routine registered. After a Core restart, request access again.
 Editing the routine revokes its binding. Screenshots return to the model inline.
 Core reads the `computer_use` capability's `connectionId` when requesting access.

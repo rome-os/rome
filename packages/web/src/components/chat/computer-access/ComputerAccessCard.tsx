@@ -109,3 +109,17 @@ export function ComputerAccessCard({
     </Card>
   );
 }
+
+/** A Computer Use card as anyone but the guardian in the chat that asked sees
+ *  it: that a request was made, not how it went. */
+export function ComputerAccessHiddenCard() {
+  const { t } = useTranslation("chat", { keyPrefix: "computerAccess" });
+  return (
+    <Card className="w-full max-w-lg gap-3 px-4 py-3">
+      <div className="flex items-center gap-2">
+        <MousePointerClick className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="text-ui text-muted-foreground">{t("hidden")}</span>
+      </div>
+    </Card>
+  );
+}

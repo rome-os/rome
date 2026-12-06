@@ -7,7 +7,8 @@ import { inlinePng } from "../agent/index.js";
 import { TEST_TURN } from "../test/tool-calls.js";
 import { createTestDb } from "../test/db.js";
 import { callTool, GUARDIAN_TURN } from "../apps/actions/agent-tool-contract.js";
-import { changeRoutineTool, type RoutineToolDeps } from "../routines/agent-tools.js";
+import { changeRoutineTool, readRoutines, type RoutineToolDeps } from "../routines/agent-tools.js";
+import { ActionExecutionsRepository } from "../apps/repositories/action-executions.js";
 import { GUARDIAN } from "../test/signed-in.js";
 import { ComputerUseBroker } from "../connections/device/computer-use-broker.js";
 import { useComputer, type DeviceToolDeps } from "../connections/device/agent-tools.js";
@@ -561,6 +562,32 @@ describe("defer session continuity", () => {
         sessionId,
       );
       expect(await routines.findEnabled()).toEqual([]);
+
+      // The asking chat resumed with `authorized` above. Its run history tells
+      // that only to the guardian in that chat; another chat reads the run
+      // without how the approval went or what it named (#3108).
+      const toolDeps = {
+        routines,
+        routineRuns: runs,
+        actionExecutions: new ActionExecutionsRepository(runtime.db),
+      } as unknown as RoutineToolDeps;
+      const [run] = await runs.findByRoutineId(waitIds[1]);
+      const readRun = (threadId: string) =>
+        callTool(
+          readRoutines,
+          toolDeps,
+          { routineId: waitIds[1], runId: run.id },
+          {
+            ...GUARDIAN_TURN,
+            channelContext: { channel: "webchat", threadId },
+          },
+        ).then((result) => JSON.stringify(result));
+      const own = await readRun("mac-access");
+      for (const value of ["__triggerPayload", deviceId, requestId]) expect(own).toContain(value);
+      const other = await readRun("another-chat");
+      expect(other).toContain("system:use_computer");
+      for (const value of ["__triggerPayload", "authorized", deviceId, requestId])
+        expect(other).not.toContain(value);
     } finally {
       engine.stop();
     }

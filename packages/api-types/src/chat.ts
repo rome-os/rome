@@ -429,6 +429,18 @@ export const computerAccessPartSchema = z.object({
 
 export type ComputerAccessPart = z.infer<typeof computerAccessPartSchema>;
 
+/**
+ * A Computer Use card as a reader outside the chat that asked gets it: that a
+ * request was made, without how it went or the device and request it names.
+ * Only the guardian reading the asking chat gets the {@link ComputerAccessPart}.
+ */
+export const computerAccessHiddenPartSchema = z.object({
+  type: z.literal("computer_access"),
+  hidden: z.literal(true),
+});
+
+export type ComputerAccessHiddenPart = z.infer<typeof computerAccessHiddenPartSchema>;
+
 export function isComputerAccessPending(status: ComputerAccessPart["status"]): boolean {
   return status === "pending_consent" || status === "needs_system_permission";
 }
@@ -444,6 +456,7 @@ export type TranscriptPart =
   | ReplyToPart
   | CommentPart
   | ComputerAccessPart
+  | ComputerAccessHiddenPart
   | QuotaSwitchPart
   | ProviderFailurePart
   | ProviderOutagePart;

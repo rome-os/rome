@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { routines } from "../../db/schema.js";
-import { publicRoutineRow } from "../../db/repositories/routines.js";
+import { publicRoutineRow, toRoutine } from "../../db/repositories/routines.js";
 import { ownerOfChat } from "../../webchat/owner.js";
 import { resolveOneOffDate } from "../../routines/schedule-trigger-provider.js";
 import { resolveGuardianTimezone } from "../../instance/timezone.js";
@@ -10,7 +10,15 @@ import { CHAT_ROUTINE_KEY_PREFIX } from "../../routines/chat-routine-key.js";
 import type { Trigger } from "../../routines/types.js";
 import { createRoutine } from "../../routines/create.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
-import { listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
+import {
+  genericApprovalArgs,
+  genericApprovalRun,
+  genericApprovalTrace,
+  genericApprovalTrigger,
+  isApprovalWait,
+  listRoutineRuns,
+  readRoutineRun,
+} from "../../routines/runs.js";
 import { updateRoutine } from "../../routines/update.js";
 
 interface CreateRoutineBody {
@@ -52,6 +60,9 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     return c.json(
       listed.map(({ row, lastRun }) => ({
         ...publicRoutineRow(row),
+        // The Routines page reads from no chat, so a Computer Use approval
+        // wait shows only the generic result (access/computer-approval-visibility.ts).
+        ...approvalWaitView(row),
         lastRun: lastRun ? { status: lastRun.status, firedAt: lastRun.firedAt } : null,
       })),
     );
@@ -246,9 +257,11 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     const id = c.req.param("id");
     const limit = parseInt(c.req.query("limit") ?? "20", 10);
     const offset = parseInt(c.req.query("offset") ?? "0", 10);
-    return c.json(
-      await listRoutineRuns({ routineRuns: deps.routineRunsRepo }, id, { limit, offset }),
-    );
+    const runs = await listRoutineRuns({ routineRuns: deps.routineRunsRepo }, id, {
+      limit,
+      offset,
+    });
+    return c.json((await waitsOnApproval(id)) ? runs.map(genericApprovalRun) : runs);
   });
 
   // Lazy-loaded when a run row is expanded.
@@ -259,8 +272,26 @@ export function routinesRoutes(deps: ApiDeps): Hono {
       c.req.param("runId"),
     );
     if (!detail) return c.json({ error: "Run not found" }, 404);
-    return c.json(detail);
+    return c.json(
+      (await waitsOnApproval(c.req.param("id")))
+        ? { ...detail, roots: genericApprovalTrace(detail.roots) }
+        : detail,
+    );
   });
 
+  async function waitsOnApproval(routineId: string): Promise<boolean> {
+    const row = await deps.routinesRepo.findById(routineId);
+    return !row || isApprovalWait(toRoutine(row).trigger);
+  }
+
   return app;
+}
+
+/** A routine that waits on a Computer Use approval, as a reader from no chat
+ *  sees its trigger and arguments; nothing for any other routine. */
+function approvalWaitView(row: Parameters<typeof toRoutine>[0]) {
+  const { trigger, args } = toRoutine(row);
+  return trigger.type === "event-bus" && isApprovalWait(trigger)
+    ? { trigger: genericApprovalTrigger(trigger), args: genericApprovalArgs(args) }
+    : {};
 }

@@ -2,6 +2,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { computerAccessPartSchema, type ComputerAccessPart } from "@rome/api-types/chat";
 import { COMPUTER_CONSENT_EVENT, COMPUTER_CONSENT_SOURCE } from "../../agent/index.js";
 import { createWebchatRuntime } from "./webchat.js";
+import { shareRoutes } from "./share.js";
 import { ComputerConsentWatcher } from "../../events/computer-consent.js";
 import { EventBus } from "../../events/event-bus.js";
 import { RESUME_SESSION_ACTION } from "../../routines/defer.js";
@@ -533,5 +534,90 @@ describe("Computer Use cards", () => {
     devices.runAction.mockClear();
     expect((await request()).status).toBe(409);
     expect(devices.runAction).not.toHaveBeenCalled();
+  });
+});
+
+// Only the guardian reading the chat that asked learns how a Computer Use
+// approval went (#3108). The card is a message of that chat, so every reader of
+// the chat's history or of a share gets it, and each gets the card the rule allows.
+describe("Who reads a Computer Use card", () => {
+  const private_ = [
+    "private-mac",
+    "private-request",
+    "screen_recording",
+    "needs_system_permission",
+  ];
+  const member = { kind: "visitor" as const, accountId: "member", email: "member@example.com" };
+
+  async function chatWithCard() {
+    const { db } = createTestDb();
+    const deps = await buildTestDeps(db);
+    const messages = new ChatsWebChatRepository(db);
+    await messages.createSession("mac-access", "Mac access");
+    const card: ComputerAccessPart = {
+      type: "computer_access",
+      deviceId: "private-mac",
+      requestId: "private-request",
+      status: "needs_system_permission",
+      missing: ["screen_recording"],
+      guideOpened: true,
+      revision: 2,
+    };
+    expect(messages.writeComputerAccessCard("mac-access", card, undefined, () => true)).toBe(true);
+    const { routes } = createWebchatRuntime({ ...deps, webchatRepo: messages });
+    asGuardian(routes);
+    return { deps: { ...deps, webchatRepo: messages }, messages, routes };
+  }
+
+  const read = async (response: Response | Promise<Response>) => {
+    const res = await response;
+    expect(res.status).toBeLessThan(300);
+    return JSON.stringify(await res.json());
+  };
+
+  it("shows a member invited after the approval only the hidden card in the chat's history", async () => {
+    const { routes } = await chatWithCard();
+    const paths = ["/sessions/mac-access/messages", "/sessions/mac-access/messages?limit=20"];
+    for (const path of paths) {
+      const guardian = await read(routes.request(path));
+      for (const value of private_) expect(guardian).toContain(value);
+
+      const seen = await read(runWithSessionActor(member, () => routes.request(path)));
+      for (const value of private_) expect(seen).not.toContain(value);
+      expect(seen).toContain(String.raw`\"hidden\":true`);
+    }
+  });
+
+  it("leaves how the approval went out of a share of the card's turn", async () => {
+    const { deps, messages, routes } = await chatWithCard();
+    const [row] = await messages.getMessages("mac-access");
+    expect(row.turnId).toBeTruthy();
+    const shared = (await (
+      await routes.request("/chat/sessions/mac-access/share", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ turnIds: [row.turnId] }),
+      })
+    ).json()) as { id: string };
+    const stored = await messages.getSharedChat(shared.id);
+    for (const value of private_) expect(stored?.snapshot).not.toContain(value);
+    expect(stored?.snapshot).toContain(String.raw`\"hidden\":true`);
+
+    // A snapshot taken before cards were hidden is served without them too.
+    await messages.createSharedChat({
+      id: "older-share",
+      sessionId: "mac-access",
+      title: "Mac access",
+      snapshot: JSON.stringify({
+        mainSessionId: "mac-access",
+        messages: [{ ...row, createdAt: row.createdAt.toISOString() }],
+        traces: {},
+      }),
+      layout: "[]",
+      projectPath: null,
+    });
+    const served = await read(shareRoutes(deps as never).request("/share/older-share"));
+    for (const value of private_) expect(served).not.toContain(value);
+    expect(served).toContain(String.raw`\"hidden\":true`);
   });
 });

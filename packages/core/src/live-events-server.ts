@@ -50,7 +50,8 @@ export interface LiveEventSources {
   subscribeChatStatus(emit: LiveEventEmit): Unsubscribe;
   /** Resolves false when the id names no stored webchat session. */
   hasChatSession(sessionId: string): Promise<boolean>;
-  subscribeChatSession(sessionId: string, emit: LiveEventEmit): Unsubscribe;
+  /** `actor` is who watches, as the socket opened. */
+  subscribeChatSession(sessionId: string, emit: LiveEventEmit, actor: TeamActor): Unsubscribe;
   subscribeAppCatalog(emit: LiveEventEmit): Unsubscribe;
   /** Emits `concierge_activity` for each of one owner's Concierge chats, then for every change. */
   subscribeConciergeActivity(owner: string, emit: LiveEventEmit): Unsubscribe;
@@ -188,7 +189,7 @@ export function attachLiveEventsServer(
         case "concierge.activity":
           return sources.subscribeConciergeActivity(owner, emit);
         case "chat.session":
-          return sources.subscribeChatSession(topic.sessionId, emit);
+          return sources.subscribeChatSession(topic.sessionId, emit, actor);
         case "chat.watch":
           // The chat on its person's phone: what the Concierge says there is
           // read on the phone, so it is not pushed to it. A dashboard's watch

@@ -9084,9 +9084,13 @@ describe("Webchat API", () => {
       } as never);
       const { runtime } = createWebchatRuntime(deps);
       const told: unknown[] = [];
-      const stop = runtime.subscribeSessionEvents(sessionId, (event, data) => {
-        if (event === "message_writing") told.push(data);
-      });
+      const stop = runtime.subscribeSessionEvents(
+        sessionId,
+        (event, data) => {
+          if (event === "message_writing") told.push(data);
+        },
+        GUARDIAN,
+      );
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -9104,9 +9108,13 @@ describe("Webchat API", () => {
       expect(told).toEqual([at(false), at(true), at(false)]);
       // A late subscriber gets the running turn's latest at once.
       const late: unknown[] = [];
-      const stopLate = runtime.subscribeSessionEvents(sessionId, (event, data) => {
-        if (event === "message_writing") late.push(data);
-      });
+      const stopLate = runtime.subscribeSessionEvents(
+        sessionId,
+        (event, data) => {
+          if (event === "message_writing") late.push(data);
+        },
+        GUARDIAN,
+      );
       expect(late).toEqual([at(false)]);
       stopLate();
       release();
@@ -9123,9 +9131,13 @@ describe("Webchat API", () => {
       rs.spyOn(deps.agentSessionManager, "find").mockReturnValue({ providerId: "openai" } as never);
       const { runtime } = createWebchatRuntime(deps);
       const told: unknown[] = [];
-      const stop = runtime.subscribeSessionEvents(sessionId, (event, data) => {
-        if (event === "message_writing") told.push(data);
-      });
+      const stop = runtime.subscribeSessionEvents(
+        sessionId,
+        (event, data) => {
+          if (event === "message_writing") told.push(data);
+        },
+        GUARDIAN,
+      );
       await runtime.enqueueSessionTask(sessionId, async ({ emit }) => {
         await emit({ type: "turn_start", turnId: "agent-turn" } as never);
         await emit({ type: "thinking", content: "…" } as never);
@@ -9148,9 +9160,13 @@ describe("Webchat API", () => {
       await deps.webchatRepo.createSession(sessionId, "Outputs");
       const { runtime } = createWebchatRuntime(deps);
       const told: unknown[] = [];
-      const stop = runtime.subscribeSessionEvents(sessionId, (event, data) => {
-        if (event === "outputs_changed") told.push(data);
-      });
+      const stop = runtime.subscribeSessionEvents(
+        sessionId,
+        (event, data) => {
+          if (event === "outputs_changed") told.push(data);
+        },
+        GUARDIAN,
+      );
       const file = join(getProjectsRoot(), "outputs-changed", "notes.md");
       await deps.webchatRepo.appendTraceBlocks({
         messageId: "outputs-trace",

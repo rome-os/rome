@@ -185,6 +185,11 @@ import { connectCardUiFromProps } from "../../connections/connect-card.js";
 import { claimAgentCard, isShowCardTool } from "../../chats/agent-card.js";
 import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../connections/device/live-route.js";
 import {
+  type ApprovalReader,
+  approvalCardsFor,
+  OUTSIDE_READER,
+} from "../../access/computer-approval-visibility.js";
+import {
   locationAnswerPrompt,
   locationCardUiFromProps,
   storedLocationAnswer,
@@ -1137,7 +1142,13 @@ export interface WebchatRuntime {
    * session, after first emitting `session_running` if it is running now.
    * Returns the unsubscribe.
    */
-  subscribeSessionEvents(sessionId: string, emit: LiveEventEmit): () => void;
+  /** `watcher` is who watches, as the stream opened; it decides what a
+   *  Computer Use card says to them. */
+  subscribeSessionEvents(
+    sessionId: string,
+    emit: LiveEventEmit,
+    watcher: { kind: string } | undefined,
+  ): () => void;
   /** Whether the id names a session the session events stream serves. */
   hasStoredSession(sessionId: string): Promise<boolean>;
   /** The dashboard's side of a send into one of its chats (webchat/send.ts). */
@@ -1441,7 +1452,28 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   // `session_running` here is the open chat's cue to look up the turn to
   // follow, so it needs no poll. It fires on every turn queued or ended, also
   // while the chat stays running.
-  const subscribeSessionEvents = (sessionId: string, emit: LiveEventEmit): (() => void) => {
+  // A Computer Use card reads as itself only to the guardian in the chat that
+  // asked; every other reader gets the hidden card
+  // (access/computer-approval-visibility.ts).
+  const approvalReader = (chatId: string, actor: { kind: string } | undefined): ApprovalReader => ({
+    chatId,
+    guardian: canControlComputer(actor),
+  });
+  const withApprovalCards = <T extends { sessionId: string; content: string }>(
+    messages: T[],
+    reader: ApprovalReader,
+  ): T[] =>
+    messages.map((message) => {
+      const content = approvalCardsFor(message.content, message.sessionId, reader);
+      return content === message.content ? message : { ...message, content };
+    });
+  const subscribeSessionEvents = (
+    sessionId: string,
+    emit: LiveEventEmit,
+    watcher: { kind: string } | undefined,
+  ): (() => void) => {
+    // Taken once: a member removed while watching was never the guardian.
+    const reader = approvalReader(sessionId, watcher);
     const runningListener = (event: { sessionId: string; running: boolean }) => {
       if (event.sessionId === sessionId) emit("session_running", event);
     };
@@ -1462,12 +1494,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let inserting: Promise<void> = Promise.resolve();
     const unsubscribeMessages = deps.webchatRepo.onMessageInserted((message) => {
       if (message.sessionId !== sessionId) return;
+      const [shown] = withApprovalCards([message], reader);
       inserting = inserting.then(async () => {
         try {
-          const [filled] = await fillTaskCards(sessionId, [message]);
-          emit("message_insert", filled ?? message);
+          const [filled] = await fillTaskCards(sessionId, [shown]);
+          emit("message_insert", filled ?? shown);
         } catch {
-          emit("message_insert", message);
+          emit("message_insert", shown);
         }
       });
     });
@@ -1475,7 +1508,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // the client replaces the one it holds with the same id.
     const unsubscribeUpdates = deps.webchatRepo.onMessageUpdated((message) => {
       if (message.sessionId !== sessionId) return;
-      inserting = inserting.then(() => emit("message_insert", message));
+      const [shown] = withApprovalCards([message], reader);
+      inserting = inserting.then(() => emit("message_insert", shown));
     });
     // A card a task card shows settled: the client patches it in place.
     const unsubscribeCards = deps.concierge?.onCardSettled((event) => {
@@ -1919,7 +1953,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const owner = isConciergeChat(chat) ? ownerOf(chat) : null;
     return withTaskCards(deps.concierge.taskCardSources(), messages, owner);
   };
-  const enrichStoredMessages = async (sessionId: string, messages: StoredMessages) => {
+  const enrichStoredMessages = async (sessionId: string, stored: StoredMessages) => {
+    const messages = withApprovalCards(
+      stored,
+      approvalReader(sessionId, await currentSessionActor()),
+    );
     const withTraces = await attachMessageStatuses(
       sessionId,
       await attachTraceSummaries(
@@ -2019,7 +2057,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         sessionId: row.sessionId,
         turnId: row.turnId,
         role: row.role,
-        content: row.content,
+        // A share link reads from no chat.
+        content: approvalCardsFor(row.content, row.sessionId, OUTSIDE_READER),
         createdAt: row.createdAt.toISOString(),
       });
     }
@@ -3684,6 +3723,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const sessionId = c.req.param("id");
     const lookup = await getStoredWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
+    const watcher = await currentSessionActor();
 
     return streamSSE(c, async (sse) => {
       let close!: () => void;
@@ -3706,9 +3746,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         });
       };
 
-      unsubscribe = subscribeSessionEvents(sessionId, (event, data) => {
-        write({ event, data: JSON.stringify(data) });
-      });
+      unsubscribe = subscribeSessionEvents(
+        sessionId,
+        (event, data) => {
+          write({ event, data: JSON.stringify(data) });
+        },
+        watcher,
+      );
       heartbeat = setInterval(() => {
         write({ event: "keepalive", data: "" });
       }, 20_000);

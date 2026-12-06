@@ -5,6 +5,7 @@
 
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import type { ActionExecutionsRepository } from "../apps/repositories/action-executions.js";
+import { COMPUTER_CONSENT_EVENT } from "../agent/index.js";
 import type { RoutineRun, RoutineRunStatus } from "./types.js";
 
 /** A routine's runs, newest first. */
@@ -124,4 +125,48 @@ export function buildActionTrace(rows: ActionExecutionRowLike[]): ActionTraceNod
   };
   sortChildren(roots);
   return roots;
+}
+
+// A routine that waits on a Computer Use approval holds how it went, in the
+// event that woke it, and the device, scope and request it watched. Only the
+// guardian in the asking chat reads those (access/computer-approval-visibility.ts);
+// every other reader gets a run through these.
+
+/** Whether a routine's trigger waits on a Computer Use approval. */
+export function isApprovalWait(trigger: { type: string; eventName?: string }): boolean {
+  return trigger.type === "event-bus" && trigger.eventName === COMPUTER_CONSENT_EVENT;
+}
+
+const approvalArgs = new Set(["deviceId", "scopeId", "requestId", "__triggerPayload"]);
+
+/** An approval wait's trigger with the device, scope and request it watches left out. */
+export function genericApprovalTrigger<T extends { type: string; filter?: { field: string }[] }>(
+  trigger: T,
+): T {
+  if (!trigger.filter) return trigger;
+  return { ...trigger, filter: trigger.filter.filter(({ field }) => !approvalArgs.has(field)) };
+}
+
+/** An action's arguments in an approval wait, without the event that woke it
+ *  or the device, scope and request it names. */
+export function genericApprovalArgs(args: unknown): unknown {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  return Object.fromEntries(Object.entries(args).filter(([key]) => !approvalArgs.has(key)));
+}
+
+/** A run of an approval wait as the generic result: without the event that woke it. */
+export function genericApprovalRun<T extends { payload?: unknown }>(run: T): Omit<T, "payload"> {
+  const { payload: _payload, ...rest } = run;
+  return rest;
+}
+
+/** A run's action tree as the generic result. */
+export function genericApprovalTrace<T extends { args: unknown; children: T[] }>(
+  nodes: readonly T[],
+): T[] {
+  return nodes.map((node) => ({
+    ...node,
+    args: genericApprovalArgs(node.args),
+    children: genericApprovalTrace(node.children),
+  }));
 }

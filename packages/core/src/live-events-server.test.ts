@@ -23,6 +23,8 @@ import {
   MAX_SUBSCRIPTIONS_PER_SOCKET,
 } from "./live-events-server.js";
 import { buildTestDeps, createTestDb, type TestDb } from "./test/helpers.js";
+import type { ChatsWebChatRepository } from "./webchat/chats-webchat-repository.js";
+import type { ComputerAccessPart } from "@rome/api-types/chat";
 
 type ServerMessage = LiveEventsServerMessage;
 
@@ -177,8 +179,8 @@ describe("live events WebSocket", () => {
     const sources: LiveEventSources = {
       subscribeChatStatus: (emit) => track(runtime.subscribeStatusEvents(emit)),
       hasChatSession: (sessionId) => runtime.hasStoredSession(sessionId),
-      subscribeChatSession: (sessionId, emit) =>
-        track(runtime.subscribeSessionEvents(sessionId, emit)),
+      subscribeChatSession: (sessionId, emit, actor) =>
+        track(runtime.subscribeSessionEvents(sessionId, emit, actor)),
       subscribeAppCatalog: (emit) => track(subscribeCatalogChanges(catalog, emit)),
       // Each owner's one chat, told on subscribe, as the activity tracker does.
       subscribeConciergeActivity: (owner, emit) => {
@@ -487,6 +489,50 @@ describe("live events WebSocket", () => {
     phone.send({ type: "activity", state: "active" });
     await phone.subscribe("chat.status");
     expect(dashboardActivity.isActive("guardian")).toBe(false);
+  });
+
+  // A chat's stream is checked once, when it opens (docs/design/access.md), so
+  // a member removed while watching keeps it. What a Computer Use card says is
+  // decided per watcher instead: only the guardian hears how the approval went (#3108).
+  it("hands a member removed while watching only the hidden Computer Use card", async () => {
+    const chats = deps.webchatRepo as ChatsWebChatRepository;
+    await chats.createSession("mac-access", "Mac access");
+    const guardian = await connect();
+    const member = await connect(visitorHeaders());
+    await guardian.subscribe("chat.session:mac-access");
+    await member.subscribe("chat.session:mac-access");
+    dashboardAccess.setCloudEmailAccess([]);
+
+    const card: ComputerAccessPart = {
+      type: "computer_access",
+      deviceId: "private-mac",
+      requestId: "private-request",
+      status: "needs_system_permission",
+      missing: ["screen_recording"],
+      guideOpened: true,
+      revision: 2,
+    };
+    expect(chats.writeComputerAccessCard("mac-access", card, undefined, () => true)).toBe(true);
+    const [row] = await chats.getMessages("mac-access");
+    const authorized: ComputerAccessPart = { ...card, status: "authorized", revision: 3 };
+    delete authorized.missing;
+    expect(chats.writeComputerAccessCard("mac-access", authorized, row.id, () => true)).toBe(true);
+
+    const inserts = (client: TestClient) =>
+      rs.waitFor(() => {
+        const found = client.messages.filter(
+          (m) => m.type === "event" && m.event === "message_insert",
+        );
+        expect(found).toHaveLength(2);
+        return JSON.stringify(found);
+      });
+    const heard = await inserts(member);
+    for (const value of ["private-mac", "private-request", "needs_system_permission", "authorized"])
+      expect(heard).not.toContain(value);
+    expect(heard).toContain(String.raw`\"hidden\":true`);
+    const told = await inserts(guardian);
+    for (const value of ["private-request", "screen_recording", "authorized"])
+      expect(told).toContain(value);
   });
 
   it("forwards session events for the subscribed session only, until unsubscribed", async () => {

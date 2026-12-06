@@ -5,7 +5,8 @@
 // declared: docs/concepts/actions.md#core-agent-tools.
 
 import { z } from "zod";
-import { COMPUTER_CONSENT_EVENT } from "../agent/index.js";
+import { canControlComputer } from "../access/session-actor.js";
+import { type ApprovalReader, readsApproval } from "../access/computer-approval-visibility.js";
 import type { Trigger } from "./types.js";
 import { agentToolsOf, toolError, type ToolTurn } from "../apps/actions/agent-tool.js";
 import type { ActionExecutionsRepository } from "../apps/repositories/action-executions.js";
@@ -15,7 +16,15 @@ import { type CreateRoutineDeps, createRoutineInputSchema } from "./create.js";
 import type { RoutineEngine } from "./engine.js";
 import { listRoutinesWithLastRun } from "./list.js";
 import { insideRoutineRun, startRoutineRun } from "./run-now.js";
-import { type ActionTraceNode, listRoutineRuns, readRoutineRun } from "./runs.js";
+import {
+  type ActionTraceNode,
+  genericApprovalArgs,
+  genericApprovalTrace,
+  genericApprovalTrigger,
+  isApprovalWait,
+  listRoutineRuns,
+  readRoutineRun,
+} from "./runs.js";
 import { changeRoutine, updateRoutine } from "./update.js";
 
 export interface RoutineToolDeps
@@ -126,8 +135,8 @@ export const changeRoutineTool = agentTool({
       name: routine.name,
       enabled: routine.enabled,
       actionName: routine.actionName,
-      args: foreignConsentWait(routine.trigger, result.chatId, turn)
-        ? visibleConsentArgs(routine.args)
+      args: hidesApproval(routine.trigger, result.chatId, turn)
+        ? genericApprovalArgs(routine.args)
         : routine.args,
       trigger: visibleTrigger(routine.trigger, result.chatId, turn),
     };
@@ -238,31 +247,24 @@ export const routineTools = [
   stopRoutine,
 ];
 
-function foreignConsentWait(trigger: Trigger, chatId: string | null, turn: ToolTurn) {
-  return (
-    trigger.type === "event-bus" &&
-    trigger.eventName === COMPUTER_CONSENT_EVENT &&
-    (!chatId ||
-      turn.channelContext?.channel !== "webchat" ||
-      turn.channelContext.threadId !== chatId)
-  );
+/** The reader of a tool call: the guardian or not, in the dashboard chat the turn runs in. */
+function readerOf(turn: ToolTurn): ApprovalReader {
+  return {
+    chatId:
+      turn.channelContext?.channel === "webchat" ? (turn.channelContext.threadId ?? null) : null,
+    guardian: canControlComputer(turn.actor),
+  };
 }
 
-const consentRefFields = new Set(["deviceId", "scopeId", "requestId"]);
+/** Whether `turn` gets the generic result of a routine that waits on a Computer Use approval. */
+function hidesApproval(trigger: Trigger, chatId: string | null, turn: ToolTurn) {
+  return isApprovalWait(trigger) && !readsApproval(chatId, readerOf(turn));
+}
 
 function visibleTrigger(trigger: Trigger, chatId: string | null, turn: ToolTurn): Trigger {
-  if (trigger.type !== "event-bus" || !trigger.filter || !foreignConsentWait(trigger, chatId, turn))
-    return trigger;
-  return { ...trigger, filter: trigger.filter.filter(({ field }) => !consentRefFields.has(field)) };
-}
-
-function visibleConsentArgs(args: unknown): unknown {
-  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
-  return Object.fromEntries(
-    Object.entries(args)
-      .filter(([key]) => !consentRefFields.has(key))
-      .map(([key, value]) => [key, key === "__triggerPayload" ? visibleConsentArgs(value) : value]),
-  );
+  return trigger.type === "event-bus" && hidesApproval(trigger, chatId, turn)
+    ? genericApprovalTrigger(trigger)
+    : trigger;
 }
 
 /** A routine in full with its recent runs, newest first. */
@@ -284,8 +286,8 @@ async function routineWithRuns(
       enabled: routine.enabled,
       ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
       actionName: routine.actionName,
-      args: foreignConsentWait(routine.trigger, row.chatId, turn)
-        ? visibleConsentArgs(routine.args)
+      args: hidesApproval(routine.trigger, row.chatId, turn)
+        ? genericApprovalArgs(routine.args)
         : routine.args,
       trigger: visibleTrigger(routine.trigger, row.chatId, turn),
       // Run now never sets lastFiredAt, so the newest run says when it last ran.
@@ -311,8 +313,11 @@ async function readRun(deps: RoutineToolDeps, id: string, runId: string, turn: T
     );
   }
   const row = await deps.routines.findById(id);
-  const redact = !row || foreignConsentWait(toRoutine(row).trigger, row.chatId, turn);
-  return { ...detail, roots: detail.roots.map((node) => forAgent(node, redact)) };
+  const roots =
+    !row || hidesApproval(toRoutine(row).trigger, row.chatId, turn)
+      ? genericApprovalTrace(detail.roots)
+      : detail.roots;
+  return { ...detail, roots: roots.map(forAgent) };
 }
 
 /** Ends each running run of the routine as cancelled, as the page's Stop does. */
@@ -353,18 +358,15 @@ interface AgentTraceNode {
   children: AgentTraceNode[];
 }
 
-function forAgent(node: ActionTraceNode, redact: boolean): AgentTraceNode {
-  const args =
-    node.args === undefined || node.args === null
-      ? null
-      : JSON.stringify(redact ? visibleConsentArgs(node.args) : node.args);
+function forAgent(node: ActionTraceNode): AgentTraceNode {
+  const args = node.args === undefined || node.args === null ? null : JSON.stringify(node.args);
   return {
     actionName: node.actionName,
     status: node.status,
     durationMs: node.durationMs,
     error: node.error,
     args: args && args.length > MAX_ARGS_CHARS ? `${args.slice(0, MAX_ARGS_CHARS)}…` : args,
-    children: node.children.map((child) => forAgent(child, redact)),
+    children: node.children.map(forAgent),
   };
 }
 

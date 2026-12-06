@@ -18,6 +18,7 @@ import { createLogger } from "../../logger.js";
 import { SHARE_ROBOTS } from "../../lib/share-robots.js";
 import type { StoredSharedChat } from "../../webchat/repository.js";
 import type { ApiDeps } from "../deps.js";
+import { approvalCardsFor, OUTSIDE_READER } from "../../access/computer-approval-visibility.js";
 
 const log = createLogger("api:share");
 
@@ -47,7 +48,7 @@ export function shareRoutes(deps: ApiDeps): Hono {
     let snapshot: unknown;
     let layout: unknown;
     try {
-      snapshot = JSON.parse(share.snapshot);
+      snapshot = withHiddenApprovals(JSON.parse(share.snapshot));
       layout = JSON.parse(share.layout);
     } catch (err) {
       log.error("shared_chat_parse_failed", { token, error: String(err) });
@@ -137,4 +138,28 @@ export function shareRoutes(deps: ApiDeps): Hono {
   );
 
   return app;
+}
+
+/** A snapshot with its Computer Use cards hidden, as a reader from no chat
+ *  gets them. Snapshots taken before cards were hidden on share still hold them. */
+function withHiddenApprovals(snapshot: unknown): unknown {
+  const messages = (snapshot as { messages?: unknown } | null)?.messages;
+  if (!Array.isArray(messages)) return snapshot;
+  return {
+    ...(snapshot as object),
+    messages: messages.map((message: unknown) =>
+      message &&
+      typeof message === "object" &&
+      typeof (message as { content?: unknown }).content === "string"
+        ? {
+            ...message,
+            content: approvalCardsFor(
+              (message as { content: string }).content,
+              null,
+              OUTSIDE_READER,
+            ),
+          }
+        : message,
+    ),
+  };
 }
