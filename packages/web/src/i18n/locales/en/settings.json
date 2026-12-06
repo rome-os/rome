@@ -197,7 +197,14 @@
       "resumePending": "You started connecting {{label}} but didn't finish. Continue on {{label}}, or cancel.",
       "githubApp": {
         "install": "Pick repositories on GitHub",
-        "noRepositories": "Connected, but Rome's GitHub App isn't on any repository yet. Install it on GitHub and pick the repositories Rome may use."
+        "noRepositories": "Connected, but Rome's GitHub App isn't on any repository yet. Install it on GitHub and pick the repositories Rome may use.",
+        "repositories": {
+          "all": "{{login}}: all repositories",
+          "picked": "{{login}}: {{names}}",
+          "pickedMore": "{{login}}: {{names}}, and {{more}} more",
+          "unlisted": "{{login}}: picked repositories",
+          "separator": ", "
+        }
       },
       "shopify": {
         "connect": "Connect in Shopify",

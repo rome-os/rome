@@ -67,6 +67,22 @@ export interface GithubAppInstall {
   /** How many installations the connected account reaches, or null when
    *  unknown: not connected, or GitHub did not answer. */
   installations: number | null;
+  /** Each installation's account and the repositories it reaches; null when
+   *  unknown. Absent from a core that predates it. */
+  accounts?: GithubAppInstallAccount[] | null;
+}
+
+/** One installation of Rome's GitHub App: on which account, and which of its
+ *  repositories the guardian picked. */
+export interface GithubAppInstallAccount {
+  login: string;
+  /** Every repository of the account. */
+  allRepositories: boolean;
+  /** The first picked repositories' names, or null for all repositories or
+   *  when GitHub did not list them. */
+  repositories: string[] | null;
+  /** How many repositories are picked, or null when `repositories` is. */
+  repositoryCount: number | null;
 }
 
 export interface ApiConnection extends ConnectionAccountFields {
