@@ -278,6 +278,8 @@ export interface SendTurnOptions {
    *  when the turn runs, so who said it is current then. */
   currentId?: number | null;
   initiatedBy?: "user" | "system";
+  /** False when a wrapper defaulted initiatedBy; currentTurnSource treats omitted origin as non-user. */
+  explicitInitiatedBy?: boolean;
   resumeRoutineId?: string;
   mixedInputSource?: boolean;
   /** Pushes the messages said in the turn at this level (RunParams.pushLevel). */
@@ -2267,6 +2269,7 @@ interface TurnSink {
   quotedId?: number | null;
   currentId?: number | null;
   initiatedBy?: "user" | "system";
+  turnOrigin?: "user" | "system";
   resumeRoutineId?: string;
   mixedInputSource?: boolean;
   pushLevel?: PushLevel;
@@ -2649,9 +2652,9 @@ class AgentSessionImpl implements AgentSession {
   get currentTurnSource(): ReturnType<NonNullable<TurnFacts["source"]>> {
     const sink = this.currentSink;
     if (!sink || sink.mixedInputSource) return;
-    return sink.initiatedBy === "system"
-      ? { kind: "system", routineId: sink.resumeRoutineId }
-      : { kind: "user" };
+    if (sink.turnOrigin === "user") return { kind: "user" };
+    if (sink.turnOrigin === "system") return { kind: "system", routineId: sink.resumeRoutineId };
+    return;
   }
 
   get currentTurnActorRef(): TurnActor | undefined {
@@ -4058,6 +4061,7 @@ class AgentSessionImpl implements AgentSession {
       quotedId: options?.quotedId ?? null,
       currentId: options?.currentId ?? null,
       initiatedBy: options?.initiatedBy ?? "user",
+      turnOrigin: options?.explicitInitiatedBy === false ? undefined : options?.initiatedBy,
       pushLevel: options?.pushLevel,
       actor: options?.actor,
       reportedTask: options?.reportedTask,

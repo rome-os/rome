@@ -1296,6 +1296,9 @@ async function main() {
   // In-memory event bus (data plane): apps publish into it via the
   // `events.publish` RPC; the event-bus trigger provider reads from it.
   const eventBus = new EventBus();
+  let computerUseIdentity:
+    | { instanceId: string; hostedSlug?: string; credential: string | null }
+    | undefined;
   const computerUseBroker = new ComputerUseBroker({
     inlinePng,
     bindingOfSession: (id) => webchatRepo.sessionChatBinding(id),
@@ -1303,8 +1306,17 @@ async function main() {
     ownsChat: (chat) => ownerOf(chat) === GUARDIAN_OWNER,
     canControl: canControlComputer,
     identity: async () => {
+      const credential = instanceCredentialId();
+      if (computerUseIdentity && computerUseIdentity.credential === credential)
+        return computerUseIdentity;
       const who = await proveIdentity();
-      return who.status === "ok" ? who.identity : undefined;
+      if (who.status !== "ok") return undefined;
+      computerUseIdentity = {
+        instanceId: who.identity.instanceId,
+        hostedSlug: who.identity.hostedSlug,
+        credential,
+      };
+      return computerUseIdentity;
     },
     devices: nodeDevices,
   });

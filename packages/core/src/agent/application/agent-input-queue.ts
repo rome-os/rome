@@ -61,11 +61,12 @@ export interface AgentInputReceipt {
 /** The options of an input the queue holds, whose priority is the queue's own. */
 type QueueOptions = Omit<SubmitOptions, "priority"> & { priority?: InputPriority };
 
+function turnOrigin(options: QueueOptions): "user" | "system" | undefined {
+  return options.explicitInitiatedBy === false ? undefined : options.initiatedBy;
+}
+
 function sameSource(a: QueueOptions, b: QueueOptions): boolean {
-  return (
-    (a.initiatedBy ?? "user") === (b.initiatedBy ?? "user") &&
-    a.resumeRoutineId === b.resumeRoutineId
-  );
+  return turnOrigin(a) === turnOrigin(b) && a.resumeRoutineId === b.resumeRoutineId;
 }
 
 interface Entry {

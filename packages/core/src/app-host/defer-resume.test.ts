@@ -501,6 +501,7 @@ describe("defer session continuity", () => {
       const initial = await runtime.runAgent({
         prompt: initialPrompt,
         actor: GUARDIAN,
+        initiatedBy: "user",
         channelThreadKey: "webchat:mac-access",
         threadContext: { channel: "webchat", threadId: "mac-access", channelUserId: "guardian" },
       });

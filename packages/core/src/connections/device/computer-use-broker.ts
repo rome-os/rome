@@ -366,14 +366,7 @@ export class ComputerUseBroker {
     readers: Iterable<Reader>,
   ): Promise<Result> {
     const id = key(ref);
-    const info = await this.deps.devices.runAction(ref.deviceId, "system.info", {});
     if (!this.eligible(ref, held, readers)) return ended(ref.requestId);
-    if (!info.ok && info.code !== "target_unavailable" && info.code !== "connection_replaced")
-      return publicResult(info, [held.requestToken, ...(held.grantToken ? [held.grantToken] : [])]);
-    if (scopedConnection(info) !== held.connectionId) {
-      this.forget(id, held);
-      return ended(ref.requestId);
-    }
     const redeeming = operation === "status" && !held.grantToken;
     const request = {
       ...args,

@@ -1244,7 +1244,7 @@ Core keeps both tokens in memory. Tools, chat cards and consent waits use
 the device ID, scope ID and request ID. A deferred turn can continue only
 the request its routine registered. After a Core restart, request access again.
 Editing the routine revokes its binding. Screenshots return to the model inline.
-Core reads the `computer_use` capability's `connectionId` before each operation.
+Core reads the `computer_use` capability's `connectionId` when requesting access.
 A version 1 host without this ID needs an update.
 Core sends `computer.scoped.<operation>` with that ID so a replacement host refuses
 an operation already in transit. A reconnect ends the request.

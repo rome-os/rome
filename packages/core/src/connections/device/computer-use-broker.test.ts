@@ -221,42 +221,36 @@ describe("chat-scoped Computer Use", () => {
     "watch",
     "card status",
     "card cancel",
-  ] as const)("rechecks %s eligibility after the connection probe and before sending credentials", async (caller) => {
+  ] as const)("rechecks %s eligibility before sending credentials", async (caller) => {
     const f = fixture();
     const t = turn("common");
     const ref = { deviceId, scopeId: "chat:1", requestId };
     await f.tool(t, "request_access");
     (await f.broker.prepareWait(t, ref))("wait");
     if (caller === "routine") t.source = () => ({ kind: "system", routineId: "wait" });
-    const started = deferred<void>();
-    const probe = deferred<DeviceRunResult>();
-    f.dev.mockClear().mockImplementationOnce(() => {
-      started.resolve();
-      return probe.promise;
-    });
+    f.dev.mockClear();
     let watching = true;
+    if (caller === "tool") t.live = () => false;
+    else if (caller === "routine") f.broker.revokeWait("wait");
+    else if (caller === "watch") watching = false;
+    else f.readMembers.mockReturnValue(true);
     const result =
       caller === "card cancel"
         ? f.broker.cancel("common", ref)
         : caller === "card status" || caller === "watch"
           ? f.broker.status(ref, () => watching)
           : f.broker.execute(t, deviceId, "status", requestId);
-    await started.promise;
-    if (caller === "tool") t.live = () => false;
-    else if (caller === "routine") f.broker.revokeWait("wait");
-    else if (caller === "watch") watching = false;
-    else f.readMembers.mockReturnValue(true);
-    probe.resolve({ ok: true, result: info });
     expect(await result).toMatchObject(
-      caller === "tool" || caller === "routine"
-        ? { status: "not_found" }
-        : { result: { status: "not_found" } },
+      caller === "tool"
+        ? { status: "forbidden" }
+        : caller === "routine"
+          ? { status: "not_found" }
+          : { result: { status: "not_found" } },
     );
-    expect(f.dev.mock.calls.map(([, op]) => op)).toEqual(["system.info"]);
+    expect(f.dev).not.toHaveBeenCalled();
   });
 
   it.each([
-    "before the send",
     "between operations",
     "before the reply",
   ] as const)("ends the request when its session changes chats %s", async (when) => {
@@ -268,12 +262,7 @@ describe("chat-scoped Computer Use", () => {
     const rebind = () =>
       f.deps.bindingOfSession.mockImplementation(() => f.deps.getBinding("topic"));
     f.dev.mockClear();
-    if (when === "before the send") {
-      f.dev.mockImplementationOnce(async () => {
-        rebind();
-        return { ok: true, result: info };
-      });
-    } else if (when === "between operations") {
+    if (when === "between operations") {
       rebind();
       t.threadContext = () => ({ channel: "webchat", threadId: "topic" });
     } else {
@@ -288,9 +277,7 @@ describe("chat-scoped Computer Use", () => {
     });
     expect(result).toMatchObject({ data: { status: "not_found" } });
     expect(f.observeScreenshot).toHaveBeenCalledTimes(when === "before the reply" ? 1 : 0);
-    expect(f.dev.mock.calls.map(([, op]) => op)).toEqual(
-      when === "between operations" ? [] : ["system.info"],
-    );
+    expect(f.dev).not.toHaveBeenCalled();
     f.deps.bindingOfSession.mockImplementation(f.deps.getBinding);
     expect(await f.broker.status(ref)).toMatchObject({ result: { status: "not_found" } });
   });
@@ -306,15 +293,17 @@ describe("chat-scoped Computer Use", () => {
     );
     f.dev.mockClear().mockImplementationOnce(async () => {
       otherChat = "topic";
-      return { ok: true, result: info };
+      return { ok: true, result: { windows: [] } };
     });
     expect(await f.tool({ ...t, sessionId: "other" }, "windows", { requestId })).toMatchObject({
       data: { status: "not_found" },
     });
-    expect(f.dev.mock.calls.map(([, op]) => op)).toEqual(["system.info"]);
+    expect(f.dev.mock.calls.map(([, op]) => op)).toEqual(["computer.scoped.windows"]);
+    f.dev.mockClear();
     expect(await f.tool(t, "windows", { requestId })).toMatchObject({
       data: { status: "not_found" },
     });
+    expect(f.dev).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -355,7 +344,7 @@ describe("chat-scoped Computer Use", () => {
     await f.tool(t, "request_access");
     const started = deferred<void>();
     const reply = deferred<DeviceRunResult>();
-    f.dev.mockResolvedValueOnce({ ok: true, result: info }).mockImplementationOnce(() => {
+    f.dev.mockImplementationOnce(() => {
       started.resolve();
       return reply.promise;
     });
@@ -399,28 +388,17 @@ describe("chat-scoped Computer Use", () => {
   });
 
   it.each([
-    ["legacy", "cancel"],
-    ["legacy", "act"],
-    ["replacement", "cancel"],
-    ["replacement", "act"],
-  ])("ends a request when the Mac reconnects as %s before %s", async (host, operation) => {
+    ["legacy", "cancel", "unsupported_action"],
+    ["legacy", "act", "unsupported_action"],
+    ["replacement", "cancel", "connection_replaced"],
+    ["replacement", "act", "connection_replaced"],
+  ])("ends a request when the Mac reconnects as %s before %s", async (_host, operation, code) => {
     const f = fixture();
     const t = turn("common");
     await f.tool(t, "request_access");
     await f.tool(t, "status", { requestId });
     f.dev.mockClear();
-    f.dev.mockResolvedValue({
-      ok: true,
-      result:
-        host === "legacy"
-          ? {}
-          : {
-              computerUseScopeVersion: 1,
-              capabilities: [
-                { id: "computer_use", connectionId: "0e18df67-e5aa-48b1-9519-8fe2c6dc0471" },
-              ],
-            },
-    });
+    f.dev.mockResolvedValue({ ok: false, code, message: "ended" });
     const ref = { deviceId, scopeId: "chat:1", requestId };
     if (operation === "act")
       expect(await f.tool(t, "act", { requestId })).toMatchObject({
@@ -428,7 +406,7 @@ describe("chat-scoped Computer Use", () => {
       });
     expect(await f.broker.cancel("common", ref)).toMatchObject({ result: { status: "not_found" } });
     expect(await f.tool(t, "act", { requestId })).toMatchObject({ data: { status: "not_found" } });
-    expect(f.dev.mock.calls.map((c) => c[1])).toEqual(["system.info"]);
+    expect(f.dev.mock.calls.map((c) => c[1])).toEqual([`computer.scoped.${operation}`]);
   });
 
   it.each([
@@ -459,7 +437,7 @@ describe("chat-scoped Computer Use", () => {
     const f = fixture();
     const t = turn("common");
     await f.tool(t, "request_access");
-    f.dev.mockResolvedValueOnce({ ok: true, result: info }).mockResolvedValueOnce({
+    f.dev.mockResolvedValueOnce({
       ok: true,
       result: { requestId, status: "authorized", revision: 2, expiresInMs: 60000 },
     });
@@ -469,7 +447,6 @@ describe("chat-scoped Computer Use", () => {
     expect(f.dev.mock.calls.map((call) => call[1])).toEqual([
       "system.info",
       "computer.scoped.request_access",
-      "system.info",
       "computer.scoped.status",
     ]);
   });

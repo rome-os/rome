@@ -372,6 +372,23 @@ describe("who an input turn acts for", () => {
     expect(s.mixed).toEqual([]);
   });
 
+  it("treats an omitted or defaulted initiatedBy as a distinct origin from an explicit user turn", async () => {
+    const s = actorSetup();
+    const a = s.queue.submit(
+      { inputId: "a", prompt: "user" },
+      { actor: guardian, initiatedBy: "user" },
+    );
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    s.queue.submit(
+      { inputId: "b", prompt: "defaulted" },
+      { actor: guardian, initiatedBy: "user", explicitInitiatedBy: false },
+    );
+    await tick();
+    expect(s.mixedSources).toEqual([a.turnId]);
+    expect(s.mixed).toEqual([]);
+  });
+
   it("starts a turn that bundles two people's inputs as acting for no one", async () => {
     const s = actorSetup();
     const a = s.submit("a", guardian);
