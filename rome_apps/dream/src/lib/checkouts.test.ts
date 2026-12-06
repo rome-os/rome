@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "@rstest/core";
@@ -164,6 +172,45 @@ describe("checkouts", () => {
 
     writeFileSync(join(b, "notes.md"), "draft");
     expect((await assess(b)).reasons).toEqual(["uncommitted changes (1 paths)"]);
+  });
+
+  it("removes a clone whose ignored data another checkout holds, and keeps the last copy", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    const c = clone("proj/c");
+    for (const dir of [b, c]) {
+      writeFileSync(join(dir, ".git/info/exclude"), "data\n");
+      mkdirSync(join(dir, "data/raw/3a"), { recursive: true });
+      writeFileSync(join(dir, "data/raw/3a/page.html"), "<p>");
+    }
+    expect((await assess(b)).reasons).toEqual([]);
+
+    // Different bytes, or a file only one checkout has, are not copies.
+    writeFileSync(join(c, "data/raw/3a/page.html"), "<b>");
+    expect((await assess(b)).reasons).toEqual(["ignored files a build does not recreate: data/"]);
+    writeFileSync(join(c, "data/raw/3a/page.html"), "<p>");
+    writeFileSync(join(b, "data/raw/extra.json"), "{}");
+    expect((await assess(b)).removable).toBe(false);
+    rmSync(join(b, "data/raw/extra.json"));
+
+    expect((await removeCheckout(b, options)).removed).toBe(true);
+    expect(await removeCheckout(c, options)).toEqual({
+      removed: false,
+      reasons: ["ignored files a build does not recreate: data/"],
+    });
+  });
+
+  it("does not count a link back into the checkout as a copy of its data", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    const c = clone("proj/c");
+    writeFileSync(join(b, ".git/info/exclude"), "data\n");
+    writeFileSync(join(c, ".git/info/exclude"), "data\n");
+    mkdirSync(join(b, "data"));
+    writeFileSync(join(b, "data/page.html"), "<p>");
+    symlinkSync(join(b, "data"), join(c, "data"));
+
+    expect((await assess(b)).reasons).toEqual(["ignored files a build does not recreate: data/"]);
   });
 
   it("keeps a clone with a stash", async () => {
