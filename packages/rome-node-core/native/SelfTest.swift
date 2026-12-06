@@ -2084,6 +2084,45 @@ final class SelfTest {
         }
     }
 
+    @MainActor
+    private func permissionAlertGuide(grants: Set<PermissionStep>) throws {
+        let copy: [(HelperLocale, String, String)] = [
+            (.en, "Close the macOS Accessibility alerts",
+             "Close any Accessibility alert still on screen. If an alert names Rome Computer Use, click Deny to close it and keep both permissions on."),
+            (.zhHans, "关闭 macOS 辅助功能提示",
+             "关闭屏幕上仍显示的辅助功能提示。如果提示提到 Rome Computer Use，请点击「拒绝」关闭提示，两项权限都会保持开启。"),
+            (.zhHant, "關閉 macOS 輔助使用提示",
+             "關閉畫面上仍顯示的輔助使用提示。如果提示提到 Rome Computer Use，請點選「拒絕」關閉提示，兩項權限都會保持開啟。"),
+            (.ja, "macOS のアクセシビリティの警告を閉じてください",
+             "画面に残っているアクセシビリティの警告を閉じてください。Rome Computer Use の名前が表示されている警告は「拒否」で閉じても、両方の権限が維持されます。"),
+        ]
+        for (locale, title, detail) in copy {
+            let request = try PermissionSetupRequest(["--setup-permissions", "--locale", locale.rawValue], preferred: [])
+            var terminated = false
+            let guide = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: true) { terminated = true }
+            let view = guide.renderForSelfTest()
+            try expect(view.title == title && view.detail == detail,
+                       "the guide explains how to close any Accessibility alert in \(locale.rawValue)")
+            let done = view.done
+            try expect(done.isEnabled && done.title == locale[.setupDone] &&
+                       done.keyEquivalent == "\u{1b}" && done.keyEquivalentModifierMask.isEmpty,
+                       "Done and Escape remain available while the alert hint is visible")
+            let panel = try require(done.window, "the guide's panel")
+            panel.orderBack(nil)
+            try expect(panel.isVisible, "the guide is open with a permission alert")
+            done.performClick(nil)
+            try expect(!panel.isVisible && terminated, "Done closes the guide and requests termination with an alert present")
+        }
+
+        let request = try PermissionSetupRequest([], preferred: ["en"])
+        let noAlerts = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: false)
+        try expect(noAlerts.renderForSelfTest().title == request.locale[.setupComplete],
+                   "the guide uses the supplied clear alert state")
+        let noGrants = PermissionFlow(request, app: .shared, initialGrants: [], alertsVisible: true)
+        try expect(noGrants.renderForSelfTest().title == request.locale[.setupTitle],
+                   "the guide uses the supplied missing grants")
+    }
+
     private func permissionSetup() throws {
         let mode = "--setup-permissions"
         let requests: [([String], PermissionStep?, HelperLocale)] = [
@@ -2133,6 +2172,99 @@ final class SelfTest {
                    "starts at the first missing permission")
         try expect(PermissionSetupState(step: nil, granted: [.accessibility, .screenRecording]).step == nil,
                    "shows completion when setup starts with both grants")
+
+        do {
+            for (major, expected) in [(14, true), (15, true), (26, false), (27, false)] {
+                let version = OperatingSystemVersion(majorVersion: major, minorVersion: 0, patchVersion: 0)
+                var guide = PermissionSetupState(step: .accessibility, granted: [])
+                try expect(!guide.takeAccessibilityTrustPrompt(trusted: true, macOS: version),
+                           "an already trusted app skips the trust prompt on macOS \(major)")
+                try expect(guide.takeAccessibilityTrustPrompt(trusted: false, macOS: version) == expected,
+                           "the missing trust prompt follows the macOS \(major) version gate")
+                try expect(!guide.takeAccessibilityTrustPrompt(trusted: false, macOS: version),
+                           "polling does not repeat the trust prompt on macOS \(major)")
+                try expect(guide.takePrompt() == .accessibility,
+                           "the trust prompt leaves the event posting request pending")
+            }
+            var pending = PermissionSetupState(step: nil, granted: [])
+            try expect(pending.takePrompt { _ in false } == nil, "waiting for AX trust leaves the request pending")
+            try expect(pending.takePrompt { _ in true } == .accessibility && pending.takePrompt() == nil,
+                       "PostEvent can be requested when AX trust arrives without a pane change")
+            let all = Set(PermissionStep.allCases)
+            pending.update([.accessibility], alertsVisible: true)
+            try expect(!pending.showsAlertHint, "an alert does not interrupt the remaining grant")
+            pending.update(all, alertsVisible: true)
+            try expect(pending.step == nil && pending.granted == all && pending.showsAlertHint,
+                       "both grants remain complete while alerts are visible")
+            pending.update(all, alertsVisible: nil)
+            try expect(pending.showsAlertHint, "a failed window read preserves the hint for known alerts")
+            try MainActor.assumeIsolated { try permissionAlertGuide(grants: all) }
+            pending.update(all, alertsVisible: false)
+            try expect(!pending.showsAlertHint, "closing the last alert restores the completion message")
+            pending.update(all, alertsVisible: true)
+            try expect(pending.showsAlertHint, "a late alert updates an already completed guide")
+            pending.update([.screenRecording], alertsVisible: true)
+            try expect(pending.step == .accessibility && !pending.showsAlertHint,
+                       "a revoked grant takes priority over leftover alerts")
+            try expect(PermissionSetupState(step: nil, granted: all, alertsVisible: true).showsAlertHint,
+                       "a relaunched guide shows alerts left over after the grants")
+
+            let name = "universalAccessAuthWarn", id = "com.apple.accessibility.universalAccessAuthWarn"
+            var row: [String: Any] = [kCGWindowIsOnscreen as String: true, kCGWindowOwnerPID as String: 42]
+            try expect(hasMacOSPermissionAlerts(in: [row]) { $0 == 42 ? id : nil },
+                       "the owner's bundle identifies an untitled permission alert")
+            row[kCGWindowOwnerName as String] = name
+            try expect(hasMacOSPermissionAlerts(in: [row]) { _ in nil }, "the owner name covers an unavailable bundle ID")
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in "other.app" }, "a different bundle wins over a matching name")
+            row[kCGWindowAlpha as String] = 0.0
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "a transparent window does not keep the guide waiting")
+            row[kCGWindowAlpha as String] = 1.0
+            row[kCGWindowIsOnscreen as String] = false
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "an offscreen window does not keep the guide waiting")
+
+            let files = FileManager.default
+            let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try files.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? files.removeItem(at: root) }
+            let markers = root.appendingPathComponent("markers")
+            let bundle = root.appendingPathComponent("Rome Computer Use.app")
+            let replacement = root.appendingPathComponent("replacement")
+            try files.createDirectory(at: bundle, withIntermediateDirectories: false)
+            try files.createDirectory(at: replacement, withIntermediateDirectories: false)
+            let oldGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            try expect(renamex_np(bundle.path, replacement.path, UInt32(RENAME_SWAP)) == 0,
+                       "swap the helper bundle at the running guide's path")
+            var original = stat()
+            try expect(stat(replacement.path, &original) == 0 && oldGuide.installation == FileIdentity(original),
+                       "the old guide keeps the swapped-out bundle's identity")
+            let newGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            let relaunched = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            let unsafe = root.appendingPathComponent("unsafe")
+            try files.createDirectory(at: unsafe, withIntermediateDirectories: false)
+            try files.setAttributes([.posixPermissions: 0o777], ofItemAtPath: unsafe.path)
+            for prompt in AccessibilityPrompt.allCases {
+                let won = OSAllocatedUnfairLock(initialState: 0)
+                DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                    if prompt.claim(for: oldGuide.installation, in: markers) {
+                        won.withLock { $0 += 1 }
+                    }
+                }
+                try expect(won.withLock { $0 } == 1, "competing guides claim one \(prompt) request per install")
+                try expect(!prompt.claim(for: oldGuide.installation, in: unsafe),
+                           "a writable shared directory cannot claim a \(prompt) request")
+            }
+            let suffix = "\(original.st_dev)-\(original.st_ino)"
+            try expect(try Set(files.contentsOfDirectory(atPath: markers.path)) == [
+                "requested-accessibility-\(suffix)", "requested-post-event-\(suffix)",
+            ], "the two markers identify the swapped-out bundle")
+            try expect(try files.contentsOfDirectory(atPath: unsafe.path).isEmpty, "the unsafe directory stays empty")
+            for prompt in AccessibilityPrompt.allCases {
+                try expect(prompt.claim(for: newGuide.installation, in: markers),
+                           "the replacement at the same path retains its own \(prompt) request")
+                try expect(!prompt.claim(for: relaunched.installation, in: markers),
+                           "a later guide sees the persisted \(prompt) claim")
+            }
+        }
 
         let visible = CGRect(x: 100, y: 100, width: 1000, height: 800)
         let panel = CGSize(width: 220, height: 150)
