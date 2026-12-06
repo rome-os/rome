@@ -7,7 +7,7 @@ Computer Use lets an agent in a guardian's chat see and operate windows on the g
 ## Concepts
 
 **What lets Rome act on a Mac at all?** Two settings, owned by different parties.
-- The **Computer Use switch** belongs to the device. While it is off, Rome never acts on this Mac.
+- The **Computer Use switch** belongs to the device. While it is off, Rome never acts on this Mac. Only the Rome Mac app, or a caller admitted by Allow any caller, can turn it on. Anyone can turn it off. Not yet true: the switch is a file that any program of the same user can change.
 - **macOS permissions** belong to macOS. Accessibility lets Rome send input, and Screen Recording lets it read the screen.
 
 The **helper** is the signed Rome Computer Use app that holds those permissions and carries out every action. Each Mac user has one copy of it and one running helper. The person can change either setting at any time outside Rome, in the Mac app or in System Settings.
@@ -26,13 +26,15 @@ The **helper** is the signed Rome Computer Use app that holds those permissions 
 - The Mac sleeps, or loses its connection to the chat's Rome instance.
 - The helper restarts.
 
+After Stop, a lease starts again only for a guardian turn that began after the Stop, in any chat. After the 4-hour cap, the same turn cannot start another lease, and the chat's next guardian turn can. A lease that ended for any other reason can start again on the next call, once the gates allow it.
+
 Not yet true: a session lasts a fixed five minutes and starts with an approval.
 
 **Which apps may the agent touch?** Every app except the **blocked apps**, which the agent can never see into or act on. They are Rome and its helper, the Privacy & Security panes of System Settings, Keychain Access, password managers, macOS security prompts, and Terminal, because Rome runs commands through the device's command channel instead. The helper checks a window's app before reading its content and before sending it input. Not yet true: no app is blocked.
 
 **How does the person see and stop it?** While a lease is active, the menu bar shows that Rome is in control and offers **Stop**.
 
-**What does the agent get back?** Every call answers at once. **Observe** returns a window's content as accessibility text and, when asked, a **screenshot**, which is meant for the model's current turn only. A call that cannot run is **refused**, and the refusal names its reason: the switch is off, a macOS permission is missing, the caller is not admitted, the app is blocked, the Mac is busy, or the lease ended and why. When a macOS permission is missing, the helper also opens the setup guide on the Mac. Not yet true: a request can wait for the person, and its progress shows as a card in the chat.
+**What does the agent get back?** Every call answers at once. **Observe** returns a window's content as accessibility text and, when asked, a **screenshot**, which is meant for the model's current turn only. A call that cannot run is **refused**, and the refusal names its reason: the switch is off, a macOS permission is missing, the caller is not admitted, the app is blocked, the person stopped Computer Use, the Mac is busy, or the lease ended and why. When a macOS permission is missing, the helper also opens the setup guide on the Mac. Not yet true: a request can wait for the person, and its progress shows as a card in the chat.
 
 | Word | What it is |
 | --- | --- |
@@ -50,8 +52,10 @@ Not yet true: a session lasts a fixed five minutes and starts with an approval.
 ## Constraints
 
 - **Once a lease ends, no further action runs.** This holds whichever way the lease ended, including a macOS permission removed by any means. Case: the person deletes the helper from the Accessibility list with `tccutil reset`, and the agent's next key press is refused instead of reported as sent. Not yet true: a deleted grant goes undetected until the next session (#3083).
-- **A refusal follows a fixed order.** The order is: the switch is off, a macOS permission is missing, the caller is not admitted, the app is blocked, then busy. The earliest reason that applies is the one reported. Case: with the switch off and Screen Recording missing, the agent is told the switch is off, so it does not send the person to System Settings for nothing.
-- **Only the Rome Mac app, or any caller while Allow any caller is on, can drive the helper.** Allow any caller turns on only through macOS's own authentication, which no other program can answer for the person. Case: a script started by the same macOS user connects while Allow any caller is off, macOS asks for Touch ID, and the person cancels. The script is refused, and its next connection is refused without asking.
+- **Stop holds until the person speaks again.** Case: the person presses Stop while the agent is clicking through a form. The agent's next click, in the same turn, is refused with the reason stopped, and so is a call from another chat whose turn started before the Stop. The person's next message in the chat starts a turn that may use the Mac again. Not yet true.
+- **A refusal follows a fixed order.** The order is: the switch is off, a macOS permission is missing, the caller is not admitted, the app is blocked, the person stopped Computer Use, then busy. The earliest reason that applies is the one reported. Case: with the switch off and Screen Recording missing, the agent is told the switch is off, so it does not send the person to System Settings for nothing.
+- **Only the Rome Mac app, or any caller while Allow any caller is on, can drive the helper.** Allow any caller turns on only through macOS's own authentication, which no other program can answer for the person. Case: a script started by the same macOS user connects while Allow any caller is off, macOS asks for Touch ID, and the person cancels. The script is refused, and its next connection is refused without asking. Not yet true: the helper admits whichever program launched it.
+- **The Rome Mac app passes on calls only from the Rome instances the person connected it to.** A packaged app runs only its own code, and it takes the Rome Cloud origin and its instances from its build and the person's sign-in, never from environment variables, launch arguments, or files another program can change. Otherwise a program of the same user could restart the signed app pointed at a server it runs, and drive the helper through it. Case: a script relaunches the Mac app with an origin override in its environment, and the app ignores the override and connects to Rome Cloud. Not yet true: a packaged app honors the origin override in its environment, and it can run as plain Node.
 - **One chat holds a Mac user's lease at a time.** Case: two chats on two Rome instances call within a second. One gets the lease, and the other gets busy. Not yet true across connections.
 - **A screenshot is never stored.** No copy outlives the turn that asked for it: not in the chat, the agent's trace, a tool's result file, or a log. Case: the agent observes with a screenshot and then reads the file the model provider saved, and no image bytes remain once the turn ends. Not yet true (#3107).
 
@@ -78,7 +82,8 @@ Not yet true: a session lasts a fixed five minutes and starts with an approval.
 
 - **One long-lived helper per Mac user decides, from its own state.** It owns the lease, the slot, and Allow any caller, and it answers every call. Core keeps no copy of that state. See [the ADR](../adrs/the-mac-helper-decides-computer-use-access.md). Not yet true: a helper starts for each session and exits after it.
 - **One copy of the helper, upgraded and never downgraded.** The Mac app and the command line both copy their bundled helper to the same place and start that copy, and a copy is replaced only by a higher build. Not yet true: the command line starts the helper from its own package.
-- **Allow any caller is confirmed by macOS, and stored where only the helper can change it.** A window that Rome draws can be answered by any program the same user runs. The system's authentication cannot. A setting in a file the user owns could be switched on by any such program, so it lives in a keychain item that only the helper's signature can change.
+- **Allow any caller is confirmed by macOS.** A window that Rome draws can be answered by any program the same user runs. The system's authentication cannot.
+- **A setting that opens access is stored where only Rome's signature can change it.** The Computer Use switch and Allow any caller live in a keychain item that only the helper's signature can change, not in a file the user owns, which any program of that user could edit. Turning either one off needs no check.
 - **An idle limit plus a total cap.** The idle limit lets an active task continue, and the cap ends a lease nobody is watching.
 - **A permission check that caching cannot fool.** `AXIsProcessTrusted` keeps answering yes after a grant is deleted. The helper re-checks when macOS signals a permission change, on a heartbeat, and before input, and it decides with a probe that exercises the permission. Not yet true.
 
