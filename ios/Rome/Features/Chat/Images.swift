@@ -671,6 +671,7 @@ private struct ViewerPage: View {
     private func load(longEdge: CGFloat) async {
         if full == nil, let thumbnail = image.cachedThumbnail { full = UIImage(cgImage: thumbnail) }
         loadedFor = nil
+        stuck = false
         let maxPixel = max(600, longEdge)
         do {
             if let source = image.instanceSource, let pictures {
