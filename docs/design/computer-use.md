@@ -23,9 +23,9 @@ The **helper** is the signed Rome Computer Use app that holds those permissions 
 - The Mac sleeps, or loses its connection to the asking chat's Rome instance. A connection to another instance dropping does not end it.
 - The helper restarts.
 
-Getting a permission back does not revive the lease. A new lease needs the person's approval again. Not yet true: a lease is a fixed five minutes, and a redeemed grant survives a permission's loss and return.
+A lease is usable only over the connection whose request the person allowed. Any other admitted client gets busy. Getting a permission back does not revive the lease. A new lease needs the person's approval again. Not yet true: a lease is a fixed five minutes, and a redeemed grant survives a permission's loss and return.
 
-**Can two chats use the Mac at once?** No. Each macOS user on a Mac has one slot, shared by every Rome instance that user's session is connected to. It is taken from the moment a prompt opens until the lease ends. Any other chat that asks meanwhile gets **busy**, with nothing about the holder. The Mac shows the holder locally. Not yet true: only requests through one connection share a slot.
+**Can two chats use the Mac at once?** No. Each macOS user on a Mac has one slot, shared by every Rome instance that user's session is connected to. It is taken from the moment a prompt opens until the request ends without a lease, or its lease ends. Any other chat that asks meanwhile gets **busy**, with nothing about the holder. The Mac shows the holder locally. Not yet true: only requests through one connection share a slot.
 
 **Which apps may the agent touch?** Before the agent can see a window's content or send it input, the helper checks the window's app.
 - **Blocked apps** are never offered. They are Rome and its helper, the Privacy & Security panes of System Settings, Keychain Access, password managers, macOS security prompts, and Terminal, because Rome runs commands through the device's command channel instead.
