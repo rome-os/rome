@@ -221,6 +221,45 @@ describe("Computer Use v1 protocol", () => {
     }
   });
 
+  it("validates optional occluder metadata on window_occluded", () => {
+    const legacy = { v: 1, id: "1", ok: false, error: { code: "window_occluded" } };
+    const occluder = {
+      pid: 123,
+      app: "universalAccessAuthWarn",
+      layer: 0,
+      window: 18,
+      bounds: [-200, 50, 120, 100],
+    };
+    expect(parseResponse(legacy, "act")).toEqual(legacy);
+    for (const value of [
+      occluder,
+      { ...occluder, bundleId: "com.apple.universalAccessAuthWarn" },
+    ]) {
+      const reply = { ...legacy, error: { ...legacy.error, occluder: value } };
+      expect(parseResponse(reply, "act")).toEqual(reply);
+      expect(() => parseResponse(reply, "status")).toThrow("invalid_frame");
+      expect(() => parseResponse(reply)).toThrow("invalid_frame");
+    }
+    for (const value of [
+      null,
+      { ...occluder, pid: 0 },
+      { ...occluder, app: "" },
+      { ...occluder, bundleId: 123 },
+      { ...occluder, layer: 0.5 },
+      { ...occluder, window: 0x100000000 },
+      { ...occluder, bounds: [0, 0, 100] },
+      { ...occluder, bounds: [0, 0, 0, 100] },
+      { ...occluder, title: "Private alert title" },
+    ]) {
+      expect(() =>
+        parseResponse({ ...legacy, error: { ...legacy.error, occluder: value } }, "act"),
+      ).toThrow("invalid_frame");
+    }
+    expect(() => parseResponse({ ...legacy, error: { code: "busy", occluder } }, "act")).toThrow(
+      "invalid_frame",
+    );
+  });
+
   it("bounds IDs and action values by UTF-8 byte length", () => {
     const id = "🌱".repeat(16);
     expect(makeRequest(id, "windows", undefined)).toEqual({ v: 1, id, method: "windows" });

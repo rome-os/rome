@@ -71,13 +71,25 @@ type ErrorCode =
 
 const wireErrors = new Set<unknown>(wireErrorCodes);
 
+export interface WindowOccluder {
+  pid: number;
+  bundleId?: string;
+  app: string;
+  layer: number;
+  window: number;
+  bounds: [number, number, number, number];
+}
+
 export class ComputerUseError extends Error {
+  readonly occluder?: WindowOccluder;
+
   constructor(
     readonly code: ErrorCode,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { occluder?: WindowOccluder },
   ) {
     super(code, options);
     this.name = "ComputerUseError";
+    this.occluder = options?.occluder;
   }
 
   get retryable(): boolean {
@@ -282,7 +294,12 @@ export type Method = keyof RequestParams;
 type Request<M extends Method> = { v: 1; id: string; method: M; params?: RequestParams[M] };
 type Response<M extends Method> =
   | { v: 1; id: string; ok: true; result: Results[M] }
-  | { v: 1; id: string | null; ok: false; error: { code: WireErrorCode } };
+  | {
+      v: 1;
+      id: string | null;
+      ok: false;
+      error: { code: WireErrorCode; occluder?: WindowOccluder };
+    };
 
 export type JsonObject = Record<string, unknown>;
 
@@ -486,13 +503,34 @@ function isWindow(value: unknown): boolean {
   if (!isObject(value)) return false;
   const { window, appName, bundleName, bundleId, title, bounds } = value;
   return (
+    isWindowId(window) && [appName, bundleName, bundleId, title].every(isString) && isBounds(bounds)
+  );
+}
+
+function isBounds(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 4 &&
+    value.every(isNumber) &&
+    value[2] > 0 &&
+    value[3] > 0
+  );
+}
+
+function isWindowOccluder(value: unknown): value is WindowOccluder {
+  if (!isObject(value)) return false;
+  const { pid, bundleId, app, layer, window, bounds } = value;
+  return (
+    hasOnlyKeys(value, "pid", "bundleId", "app", "layer", "window", "bounds") &&
+    isPid(pid) &&
+    (bundleId === undefined || isNonemptyString(bundleId)) &&
+    isNonemptyString(app) &&
+    isNumber(layer) &&
+    Number.isInteger(layer) &&
+    layer >= -0x80000000 &&
+    layer <= 0x7fffffff &&
     isWindowId(window) &&
-    [appName, bundleName, bundleId, title].every(isString) &&
-    Array.isArray(bounds) &&
-    bounds.length === 4 &&
-    bounds.every(isNumber) &&
-    bounds[2] > 0 &&
-    bounds[3] > 0
+    isBounds(bounds)
   );
 }
 
@@ -733,8 +771,10 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
     (isId(id) || id === null) &&
     hasOnlyKeys(message, "v", "id", "ok", "error") &&
     isObject(error) &&
-    hasOnlyKeys(error, "code") &&
-    wireErrors.has(error.code)
+    hasOnlyKeys(error, "code", "occluder") &&
+    wireErrors.has(error.code) &&
+    (error.occluder === undefined ||
+      (method === "act" && error.code === "window_occluded" && isWindowOccluder(error.occluder)))
   ) {
     return message as Response<M>;
   }

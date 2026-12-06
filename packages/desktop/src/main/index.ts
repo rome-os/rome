@@ -191,6 +191,7 @@ async function bootstrap() {
         computerUseHelperPath = stagedPath;
         computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, {
           ...helper,
+          settings: desktopSettings,
           permissionCache,
           getLocale: locale.resolve,
         });
@@ -203,7 +204,7 @@ async function bootstrap() {
         computerUseSettings = createComputerUseSettings(
           () => findInstalledHelper({ bundledAppPath: computerUseHelperPath }),
           readDeviceEnabled,
-          { getLocale: locale.resolve, permissionCache },
+          { getLocale: locale.resolve, permissionCache, settings: desktopSettings },
         );
       }
     }
@@ -307,7 +308,10 @@ async function bootstrap() {
         : null;
     };
     const stopMacPermissions =
-      computerUseSettings && registerMacPermissionHandlers(desktopSettings, computerUseSettings);
+      computerUseSettings &&
+      registerMacPermissionHandlers(desktopSettings, computerUseSettings, () =>
+        isQuitting() ? null : instanceOrigin(),
+      );
     registerMacSetupCompletion({
       getOnboardingWindow,
       ready: () => runtime.isReady(),

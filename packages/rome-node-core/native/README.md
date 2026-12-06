@@ -487,6 +487,9 @@ Requests use `{"v":1,"id":"r1","method":"status","params":{}}`. The ID is a
 nonempty string of at most 64 UTF-8 bytes, unique among outstanding requests.
 The binary length is zero. Omit `params` for methods without parameters.
 
+An `act` request can set the optional Boolean `includeOccluder` to `true`
+at the top level, alongside `method` and `params`.
+
 Every reply uses one of these forms. Use `id` to associate replies with
 requests. A framing or request error without a usable ID uses JSON `null`.
 
@@ -494,6 +497,13 @@ requests. A framing or request error without a usable ID uses JSON `null`.
 {"v":1,"id":"r1","ok":true,"result":{"stop":"running"}}
 {"v":1,"id":"r1","ok":false,"error":{"code":"window_unavailable"}}
 ```
+
+An `act` reply with `error.code` set to `window_occluded` can include
+`error.occluder` when `includeOccluder` is `true` and the helper can identify
+the blocking window. The object contains `pid` (process ID), `app` (owner
+name), `layer` (window layer), `window` (window ID), and `bounds` in global
+screen points as `[x, y, width, height]`. It also includes `bundleId` when
+known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
@@ -709,6 +719,26 @@ follows the System Settings window, and keeps checking both permissions while
 the guide is open (with a slower Screen Recording check while System Settings
 is visible so revocations still update live without background launches once
 Settings is closed).
+
+The guide opens the Accessibility pane so the user can turn on Rome Computer
+Use. Before macOS 26, the guide requests Accessibility once per install when
+the app lacks trust. On macOS 26 and later, the guide checks trust and opens
+the pane without requesting the alert. If the app is trusted and macOS still
+denies event posting, the guide requests event posting once per install.
+
+The guide records each request in `~/.rome-computer-use/` with an empty
+`requested-accessibility-<device>-<inode>` or `requested-post-event-<device>-<inode>`
+file. Both names identify the bundle that the guide found at startup. If the
+directory is unsafe, the guide skips these requests. Entering the Screen
+Recording step requests that permission if it is missing. If the app is
+missing from a pane, the user can drag it into the list.
+
+Once both permissions are on, the session can start. The guide asks the
+user to close any Accessibility alerts still on screen. If an alert names
+Rome Computer Use, clicking Deny closes it and keeps both permissions on.
+The user can close the guide with Done or Escape while alerts are visible.
+If the user leaves the guide open, it shows the completion message once the
+alerts are gone.
 
 For device status, the host skips helper staging and permission probing until
 this Mac opts in to Computer Use (`~/.rome-computer-use/opt-in.json` or a

@@ -30,7 +30,9 @@ func runPermissionSetup(_ request: PermissionSetupRequest) throws {
 
     let app = NSApplication.shared
     try requireAccessoryPolicy(current: app.activationPolicy, set: app.setActivationPolicy)
-    let flow = PermissionFlow(request, app: app)
+    let flow = PermissionFlow(request, app: app,
+                              initialGrants: PermissionFlow.grants(trusted: AXIsProcessTrusted(), probedScreenGrant: nil),
+                              alertsVisible: PermissionFlow.permissionAlertsVisible())
     let observer = notifications.addObserver(forName: setupRequestNotification, object: bundleIdentifier, queue: .main) {
         [weak flow] notification in
         guard let pane = notification.userInfo?["pane"] as? String, pane.count <= 16 else { return }
@@ -155,8 +157,10 @@ final class PermissionDragCard: NSBox, NSDraggingSource {
 }
 
 @MainActor
-private final class PermissionFlow: NSObject {
+final class PermissionFlow: NSObject {
     private let locale: HelperLocale
+    private let installation: FileIdentity?
+    private let terminate: @MainActor () -> Void
     private let appIcon: NSImage
     private let panel: PermissionPanel
     private let card: PermissionDragCard
@@ -188,15 +192,18 @@ private final class PermissionFlow: NSObject {
     private static let pendingScreenProbeInterval: TimeInterval = 2.5
     private static let grantedScreenProbeInterval: TimeInterval = 5.0
 
-    init(_ request: PermissionSetupRequest, app: NSApplication) {
+    init(_ request: PermissionSetupRequest, app: NSApplication,
+         initialGrants: Set<PermissionStep>, alertsVisible: @autoclosure () -> Bool?,
+         terminate: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }) {
         locale = request.locale
+        installation = request.installation
+        self.terminate = terminate
         appIcon = app.applicationIconImage
         card = PermissionDragCard(icon: appIcon, locale: request.locale)
         panel = PermissionPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 300),
                                 styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
-        let initialGrants = Self.grants(probedScreenGrant: nil)
-        state = PermissionSetupState(step: request.step, granted: initialGrants)
+        state = PermissionSetupState(step: request.step, granted: initialGrants, alertsVisible: alertsVisible())
         if initialGrants.contains(.screenRecording) {
             nextProbe = ProcessInfo.processInfo.systemUptime + Self.grantedScreenProbeInterval
         }
@@ -221,7 +228,8 @@ private final class PermissionFlow: NSObject {
         fastDockUntil = ProcessInfo.processInfo.systemUptime + 1.0
         render()
         panel.orderFrontRegardless()
-        showStep(focus: requested)
+        if let step = state.step ?? requested { NSWorkspace.shared.open(step.settingsURL) }
+        poll()
         if dockTimer != nil { scheduleDock(interval: Self.activeDockInterval) }
     }
 
@@ -352,11 +360,20 @@ private final class PermissionFlow: NSObject {
     }
 
     private func render() {
-        let complete = state.step == nil
         let needsScreenReopen = !CGPreflightScreenCaptureAccess() && probedScreenGrant == true
-        heading.stringValue = locale[complete ? .setupComplete : .setupTitle]
+        _ = updatePlacement(contentSize: renderContents(needsScreenReopen: needsScreenReopen))
+        panel.invalidateShadow()
+    }
+
+    private func renderContents(needsScreenReopen: Bool) -> NSSize {
+        let complete = state.step == nil
+        var title = HelperLocale.Text.setupTitle
         let detail: HelperLocale.Text
-        if complete {
+        if state.showsAlertHint {
+            title = .setupCloseAlerts
+            detail = .setupCloseAlertsDetail
+        } else if complete {
+            title = .setupComplete
             detail = needsScreenReopen ? .setupCompleteReopenDetail : .setupCompleteDetail
         } else if state.step.map(state.granted.contains) == true {
             detail = .setupGrantedDetail
@@ -365,6 +382,7 @@ private final class PermissionFlow: NSObject {
         } else {
             detail = .setupInstructions
         }
+        heading.stringValue = locale[title]
         instructions.stringValue = locale[detail]
         card.isHidden = complete || state.step.map(state.granted.contains) == true
         settings.isHidden = complete
@@ -381,23 +399,34 @@ private final class PermissionFlow: NSObject {
             stepButtons[index].isEnabled = !complete
         }
         panel.contentView?.layoutSubtreeIfNeeded()
-        let contentSize = NSSize(width: Self.width, height: ceil(stack.fittingSize.height) + 2 * Self.inset)
-        _ = updatePlacement(contentSize: contentSize)
-        panel.invalidateShadow()
+        return NSSize(width: Self.width, height: ceil(stack.fittingSize.height) + 2 * Self.inset)
     }
 
-    private func showStep(focus requested: PermissionStep? = nil) {
-        if let step = state.step ?? requested { NSWorkspace.shared.open(step.settingsURL) }
-        switch state.takePrompt() {
-        case .accessibility:
-            if !AXIsProcessTrusted() {
-                let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-                _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
-            } else if !CGPreflightPostEventAccess() {
-                _ = CGRequestPostEventAccess()
+    #if SELF_TEST_BUILD
+    func renderForSelfTest() -> (done: NSButton, title: String, detail: String) {
+        _ = renderContents(needsScreenReopen: false)
+        return (done, heading.stringValue, instructions.stringValue)
+    }
+    #endif
+
+    private func requestSystemPermissionIfNeeded(trusted: Bool) {
+        if state.takeAccessibilityTrustPrompt(trusted: trusted, macOS: ProcessInfo.processInfo.operatingSystemVersion),
+           AccessibilityPrompt.trust.claim(for: installation) {
+            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        }
+        let needsPostEvent = trusted && !state.granted.contains(.accessibility)
+        let prompt = state.takePrompt { step in
+            switch step {
+            case .accessibility: needsPostEvent
+            case .screenRecording: !CGPreflightScreenCaptureAccess()
             }
+        }
+        switch prompt {
+        case .accessibility:
+            if AccessibilityPrompt.postEvent.claim(for: installation) { _ = CGRequestPostEventAccess() }
         case .screenRecording:
-            if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+            _ = CGRequestScreenCaptureAccess()
         case nil: break
         }
     }
@@ -419,24 +448,30 @@ private final class PermissionFlow: NSObject {
         pollTimer?.invalidate()
         dockTimer?.invalidate()
         panel.orderOut(nil)
-        if !probing { NSApp.terminate(nil) }
+        if !probing { terminate() }
     }
 
-    private static func grants(probedScreenGrant: Bool?) -> Set<PermissionStep> {
+    fileprivate static func grants(trusted: Bool, probedScreenGrant: Bool?) -> Set<PermissionStep> {
         var grants: Set<PermissionStep> = []
-        if PermissionChecks.accessibilityGranted() { grants.insert(.accessibility) }
+        if PermissionChecks.accessibilityGranted(trusted: trusted) { grants.insert(.accessibility) }
         if probedScreenGrant ?? CGPreflightScreenCaptureAccess() { grants.insert(.screenRecording) }
         return grants
     }
 
-    private func poll() {
-        let previous = state.step
-        let grants = Self.grants(probedScreenGrant: probedScreenGrant)
-        if grants != state.granted {
-            state.update(grants)
-            render()
-            if state.step != previous { showStep() }
+    fileprivate static func permissionAlertsVisible() -> Bool? {
+        Windows.onScreen().map { rows in
+            hasMacOSPermissionAlerts(in: rows) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
         }
+    }
+
+    private func poll() {
+        let previous = state
+        let trusted = AXIsProcessTrusted()
+        let grants = Self.grants(trusted: trusted, probedScreenGrant: probedScreenGrant)
+        state.update(grants, alertsVisible: Self.permissionAlertsVisible())
+        if state != previous { render() }
+        if state.step != previous.step { openSettings() }
+        requestSystemPermissionIfNeeded(trusted: trusted)
         let now = ProcessInfo.processInfo.systemUptime
         let screenGranted = grants.contains(.screenRecording)
         let shouldProbe = (screenGranted && lastSettingsFrame != nil)
@@ -450,7 +485,7 @@ private final class PermissionFlow: NSObject {
                 guard let self else { return }
                 self.probing = false
                 if self.closing {
-                    NSApp.terminate(nil)
+                    self.terminate()
                     return
                 }
                 if let granted { self.probedScreenGrant = granted }

@@ -5,28 +5,31 @@ import { MAC_PERMISSION_PAGE_ARGUMENT } from "../mac-permissions-bridge";
 
 export const ONBOARDING_HTML = join(__dirname, "../../src/renderer/onboarding.html");
 export const ONBOARDING_URL = pathToFileURL(ONBOARDING_HTML).href;
-const MAC_PERMISSION_PAGE_URLS = [ONBOARDING_URL];
 
 // Pass the resolved URLs to the sandboxed preload, which cannot resolve app paths itself.
-export const macPermissionPreloadArguments = MAC_PERMISSION_PAGE_URLS.map(
-  (url) => MAC_PERMISSION_PAGE_ARGUMENT + url,
-);
+export const macPermissionPreloadArguments = [MAC_PERMISSION_PAGE_ARGUMENT + ONBOARDING_URL];
 
-export function isOnboardingSender({ sender, senderFrame }: IpcMainInvokeEvent): boolean {
+type FrameEvent = Pick<IpcMainInvokeEvent, "sender" | "senderFrame">;
+
+export function isOnboardingSender({ sender, senderFrame }: FrameEvent): boolean {
   return !!senderFrame && senderFrame === sender.mainFrame && senderFrame.url === ONBOARDING_URL;
+}
+
+export function isMacPermissionDashboard(event: FrameEvent, instanceOrigin: string | null) {
+  return (
+    !!event.senderFrame &&
+    event.senderFrame === event.sender.mainFrame &&
+    isInstanceSender(event, instanceOrigin)
+  );
 }
 
 export function handleFromMacPermissionPage(
   channel: string,
   handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown,
+  instanceOrigin: () => string | null = () => null,
 ): void {
   ipcMain.handle(channel, (event, ...args: unknown[]) => {
-    const { sender, senderFrame } = event;
-    if (
-      !senderFrame ||
-      senderFrame !== sender.mainFrame ||
-      !MAC_PERMISSION_PAGE_URLS.includes(senderFrame.url)
-    ) {
+    if (!isOnboardingSender(event) && !isMacPermissionDashboard(event, instanceOrigin())) {
       throw new Error(`${channel} is not available to this page`);
     }
     return handler(event, ...args);

@@ -9,6 +9,7 @@ import {
   readShareShortcutApp,
   panelSize,
   SHARE_PANEL_LIMITS,
+  SHARE_SELECTION_REQUESTED_KEY,
   SHARE_SHORTCUT_ACCELERATOR,
   SHARE_SHORTCUT_KEY,
   SHARE_SHORTCUT_LABEL,
@@ -227,6 +228,13 @@ export function setupShareShortcut(
     pressing = true;
     try {
       const text = await readSelectedText();
+      try {
+        if (settings.read(SHARE_SELECTION_REQUESTED_KEY) !== "true") {
+          settings.write(SHARE_SELECTION_REQUESTED_KEY, "true");
+        }
+      } catch (error) {
+        log.warn(`Could not save share shortcut permission history (${String(error)})`);
+      }
       // The same key closes an open panel when nothing new is selected. The
       // app the user reads in keeps its selection, so the same text counts.
       const open = panel !== null && !panel.isDestroyed() && panel.isVisible();

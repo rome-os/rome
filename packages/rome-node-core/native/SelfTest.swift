@@ -106,6 +106,45 @@ final class SelfTest {
         let record = try JSONSerialization.jsonObject(with: frame.dropFirst(8)) as? [String: Any]
         try expect(record?["bounds"] as? [Double] == [120.0, 80.0, 400.0, 300.0], "wire bounds use the origin and size")
 
+        let badgeBounds = CGRect(x: 126, y: 86, width: 66, height: 20)
+        let badge = WindowRow(id: 6, pid: first.pid, bounds: badgeBounds)
+        let uncaptured = WindowRow(id: 10, pid: first.pid, bounds: first.bounds.offsetBy(dx: 500, dy: 0))
+        let dialogBounds = CGRect(x: uncaptured.bounds.minX + 6, y: uncaptured.bounds.minY + 6, width: 80, height: 24)
+        let dialog = WindowRow(id: 7, pid: uncaptured.pid, bounds: dialogBounds)
+        let belowStrip = WindowRow(id: 8, pid: first.pid, bounds: badgeBounds.offsetBy(dx: 0, dy: 20))
+        let otherApp = WindowRow(id: 9, pid: first.pid + 1, bounds: badgeBounds)
+        let capturedWindows: Set<CGWindowID> = [first.id]
+        try expect(isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "the badge in front of a captured window is omitted from the window list")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: [], subrole: kAXDialogSubrole),
+                   "badge geometry alone does not hide a window without an active capture")
+        try expect(!isCaptureBadge(dialog, among: [dialog, first, uncaptured], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a small dialog inside the title bar of an uncaptured window stays eligible")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: nil),
+                   "a small window with an unknown AX subrole stays eligible")
+        try expect(!isCaptureBadge(otherApp, among: [otherApp, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "an overlapping window from another app stays eligible")
+        try expect(!isCaptureBadge(badge, among: [first, badge], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog behind the captured window stays eligible")
+        try expect(!isCaptureBadge(belowStrip, among: [belowStrip, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a small dialog extending into the document stays eligible")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: kAXStandardWindowSubrole),
+                   "a small standard window stays eligible even on the title bar")
+        let wide = WindowRow(id: 11, pid: first.pid, bounds: CGRect(x: 126, y: 86, width: 101, height: 20))
+        try expect(!isCaptureBadge(wide, among: [wide, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog wider than the badge limit stays eligible")
+        let tall = WindowRow(id: 12, pid: first.pid, bounds: CGRect(x: 126, y: 86, width: 66, height: 33))
+        try expect(!isCaptureBadge(tall, among: [tall, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog taller than the badge limit stays eligible")
+        let smallCaptured = WindowRow(id: 13, pid: first.pid, bounds: CGRect(x: 0, y: 0, width: 90, height: 30))
+        let sameSize = WindowRow(id: 14, pid: first.pid, bounds: smallCaptured.bounds)
+        try expect(!isCaptureBadge(sameSize, among: [sameSize, smallCaptured], capturedWindows: [smallCaptured.id],
+                                   subrole: kAXDialogSubrole),
+                   "a dialog as large as the captured window stays eligible")
+        let overhang = WindowRow(id: 15, pid: first.pid, bounds: CGRect(x: first.bounds.maxX - 30, y: 86, width: 66, height: 20))
+        try expect(!isCaptureBadge(overhang, among: [overhang, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog sticking out of the captured window's side stays eligible")
+
         let second = WindowRow(id: 2, pid: 42, bounds: first.bounds.offsetBy(dx: 300, dy: 0))
         let ghost = WindowRow(id: 3, pid: 42, bounds: first.bounds.offsetBy(dx: 700, dy: 0))
         let differentPID = WindowRow(id: 4, pid: 43, bounds: first.bounds)
@@ -671,7 +710,7 @@ final class SelfTest {
         let normal = stackRow(normalID, 101, bounds)
         let popupID: CGWindowID = 9, blockerID: CGWindowID = 10, shieldID: CGWindowID = 11
         let popup = stackRow(popupID, target.pid, bounds, layer: 3)
-        let blocker = stackRow(blockerID, 101, bounds, layer: 3)
+        let blocker = stackRow(blockerID, 101, bounds, layer: 3, owner: "universalAccessAuthWarn")
         let shield = stackRow(shieldID, target.pid, bounds, layer: CGWindowLevelForKey(.screenSaverWindow))
         let spoof = stackRow(21, 101, display, layer: dockLevel, owner: "Dock")
         let path = TrustedDockOverlay.executablePath
@@ -707,7 +746,12 @@ final class SelfTest {
             try rejects("window_occluded") { try verify([spoof], at: location) { _ in target.id } }
             try rejects("window_occluded") { try verify([dock, normal], at: location, below: [normal]) { _ in normalID } }
             try rejects("window_occluded") { try verify([normal, dock], at: location) { _ in normalID } }
-            try rejects("window_occluded") { try verify([dock], at: location, below: [normal]) { _ in normalID } }
+            do {
+                try verify([dock], at: location, below: [normal]) { _ in normalID }
+                throw Failure("self-test: expected the Dock hit test to block input")
+            } catch let failure as Failure where failure.code == "window_occluded" {
+                try expect(failure.occluder == nil, "a Dock hit behind the target has no occluder")
+            }
             try rejects("window_occluded") { try verify([blocker, dock], at: location) { _ in target.id } }
             try rejects("window_occluded") { try verify([dock, blocker], at: location) { _ in target.id } }
             for invalidHit in [stackRow(normalID, dockPID, bounds), stackRow(normalID, 0, bounds),
@@ -718,7 +762,14 @@ final class SelfTest {
         }
         try verify([dock, popup]) { _ in popupID }
         try rejects("window_occluded") { try verify([dock, popup], at: point) { _ in popupID } }
-        try rejects("window_occluded") { try verify([dock, blocker]) { _ in blockerID } }
+        do {
+            try verify([dock, blocker]) { _ in blockerID }
+            throw Failure("self-test: expected the alert below the Dock to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let occluder = failure.occluder
+            try expect(occluder?.pid == 101 && occluder?.layer == 3 && occluder?.window == blockerID &&
+                       occluder?.bounds == bounds, "reports the hit-tested alert below the Dock")
+        }
         try rejects("window_occluded") { try verify([dock, shield]) { _ in shieldID } }
         let menu101ID: CGWindowID = 12
         let menu101 = stackRow(menu101ID, target.pid, bounds, layer: CGWindowLevelForKey(.popUpMenuWindow))
@@ -1529,10 +1580,41 @@ final class SelfTest {
             try rejects("window_occluded") { try verify([blocker, expected], at: point) }
             try rejects("window_occluded") { try verify([blocker, expected]) }
         }
+        var alert = stackRow(18, 123, bounds, layer: 3, owner: "universalAccessAuthWarn")
+        alert[kCGWindowName as String] = "Private alert title"
+        let request = try Wire.request(Data(#"{"v":1,"id":"1","method":"act","includeOccluder":true}"#.utf8))
+        let legacy = try Wire.request(Data(#"{"v":1,"id":"1","method":"act"}"#.utf8))
+        do {
+            try verify([alert, expected])
+            throw Failure("self-test: expected alert to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let (reply, _) = try decode(Wire.failure(request, failure))
+            let occluder = (reply["error"] as? [String: Any])?["occluder"] as? [String: Any]
+            try expect(occluder?["pid"] as? Int == 123 && occluder?["layer"] as? Int == 3 &&
+                       occluder?["window"] as? Int == 18 && occluder?["app"] as? String == "universalAccessAuthWarn" &&
+                       occluder?["bounds"] as? [Double] == [-200, 50, 120, 100] &&
+                       occluder?["title"] == nil, "reports the alert owner and geometry without the title")
+            let (legacyReply, _) = try decode(Wire.failure(legacy, failure))
+            try expect(legacyReply["error"] as? [String: String] == ["code": "window_occluded"],
+                       "a legacy request receives only the error code")
+        }
+        alert[kCGWindowBounds as String] = nil
+        do {
+            try verify([alert, expected])
+            throw Failure("self-test: expected invalid bounds to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let (reply, _) = try decode(Wire.failure(request, failure))
+            try expect(reply["error"] as? [String: String] == ["code": "window_occluded"],
+                       "an unverifiable stack has no occluder")
+        }
         try expect((try? verify([highOverlayAway, expected], at: point)) != nil,
                    "a high overlay outside the target does not block input")
         try expect((try? verify([remoteOverlay, expected], at: point, hit: { $0 == point ? target.id : nil })) != nil,
                    "a private full-screen remote overlay allows a pointer hit on the bound window")
+        let badgeID: CGWindowID = 18
+        let badgeBounds = CGRect(x: bounds.minX + 6, y: bounds.minY + 6, width: 66, height: 20)
+        let badge = stackRow(badgeID, pid, badgeBounds)
+        try verify([badge, expected], at: point)
         try expect((try? verify([remoteOverlay, expected], hit: {
             $0 == CGPoint(x: bounds.midX, y: bounds.midY) ? target.id : nil
         })) != nil,
@@ -2084,6 +2166,45 @@ final class SelfTest {
         }
     }
 
+    @MainActor
+    private func permissionAlertGuide(grants: Set<PermissionStep>) throws {
+        let copy: [(HelperLocale, String, String)] = [
+            (.en, "Close the macOS Accessibility alerts",
+             "Close any Accessibility alert still on screen. If an alert names Rome Computer Use, click Deny to close it and keep both permissions on."),
+            (.zhHans, "关闭 macOS 辅助功能提示",
+             "关闭屏幕上仍显示的辅助功能提示。如果提示提到 Rome Computer Use，请点击「拒绝」关闭提示，两项权限都会保持开启。"),
+            (.zhHant, "關閉 macOS 輔助使用提示",
+             "關閉畫面上仍顯示的輔助使用提示。如果提示提到 Rome Computer Use，請點選「拒絕」關閉提示，兩項權限都會保持開啟。"),
+            (.ja, "macOS のアクセシビリティの警告を閉じてください",
+             "画面に残っているアクセシビリティの警告を閉じてください。Rome Computer Use の名前が表示されている警告は「拒否」で閉じても、両方の権限が維持されます。"),
+        ]
+        for (locale, title, detail) in copy {
+            let request = try PermissionSetupRequest(["--setup-permissions", "--locale", locale.rawValue], preferred: [])
+            var terminated = false
+            let guide = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: true) { terminated = true }
+            let view = guide.renderForSelfTest()
+            try expect(view.title == title && view.detail == detail,
+                       "the guide explains how to close any Accessibility alert in \(locale.rawValue)")
+            let done = view.done
+            try expect(done.isEnabled && done.title == locale[.setupDone] &&
+                       done.keyEquivalent == "\u{1b}" && done.keyEquivalentModifierMask.isEmpty,
+                       "Done and Escape remain available while the alert hint is visible")
+            let panel = try require(done.window, "the guide's panel")
+            panel.orderBack(nil)
+            try expect(panel.isVisible, "the guide is open with a permission alert")
+            done.performClick(nil)
+            try expect(!panel.isVisible && terminated, "Done closes the guide and requests termination with an alert present")
+        }
+
+        let request = try PermissionSetupRequest([], preferred: ["en"])
+        let noAlerts = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: false)
+        try expect(noAlerts.renderForSelfTest().title == request.locale[.setupComplete],
+                   "the guide uses the supplied clear alert state")
+        let noGrants = PermissionFlow(request, app: .shared, initialGrants: [], alertsVisible: true)
+        try expect(noGrants.renderForSelfTest().title == request.locale[.setupTitle],
+                   "the guide uses the supplied missing grants")
+    }
+
     private func permissionSetup() throws {
         let mode = "--setup-permissions"
         let requests: [([String], PermissionStep?, HelperLocale)] = [
@@ -2133,6 +2254,99 @@ final class SelfTest {
                    "starts at the first missing permission")
         try expect(PermissionSetupState(step: nil, granted: [.accessibility, .screenRecording]).step == nil,
                    "shows completion when setup starts with both grants")
+
+        do {
+            for (major, expected) in [(14, true), (15, true), (26, false), (27, false)] {
+                let version = OperatingSystemVersion(majorVersion: major, minorVersion: 0, patchVersion: 0)
+                var guide = PermissionSetupState(step: .accessibility, granted: [])
+                try expect(!guide.takeAccessibilityTrustPrompt(trusted: true, macOS: version),
+                           "an already trusted app skips the trust prompt on macOS \(major)")
+                try expect(guide.takeAccessibilityTrustPrompt(trusted: false, macOS: version) == expected,
+                           "the missing trust prompt follows the macOS \(major) version gate")
+                try expect(!guide.takeAccessibilityTrustPrompt(trusted: false, macOS: version),
+                           "polling does not repeat the trust prompt on macOS \(major)")
+                try expect(guide.takePrompt() == .accessibility,
+                           "the trust prompt leaves the event posting request pending")
+            }
+            var pending = PermissionSetupState(step: nil, granted: [])
+            try expect(pending.takePrompt { _ in false } == nil, "waiting for AX trust leaves the request pending")
+            try expect(pending.takePrompt { _ in true } == .accessibility && pending.takePrompt() == nil,
+                       "PostEvent can be requested when AX trust arrives without a pane change")
+            let all = Set(PermissionStep.allCases)
+            pending.update([.accessibility], alertsVisible: true)
+            try expect(!pending.showsAlertHint, "an alert does not interrupt the remaining grant")
+            pending.update(all, alertsVisible: true)
+            try expect(pending.step == nil && pending.granted == all && pending.showsAlertHint,
+                       "both grants remain complete while alerts are visible")
+            pending.update(all, alertsVisible: nil)
+            try expect(pending.showsAlertHint, "a failed window read preserves the hint for known alerts")
+            try MainActor.assumeIsolated { try permissionAlertGuide(grants: all) }
+            pending.update(all, alertsVisible: false)
+            try expect(!pending.showsAlertHint, "closing the last alert restores the completion message")
+            pending.update(all, alertsVisible: true)
+            try expect(pending.showsAlertHint, "a late alert updates an already completed guide")
+            pending.update([.screenRecording], alertsVisible: true)
+            try expect(pending.step == .accessibility && !pending.showsAlertHint,
+                       "a revoked grant takes priority over leftover alerts")
+            try expect(PermissionSetupState(step: nil, granted: all, alertsVisible: true).showsAlertHint,
+                       "a relaunched guide shows alerts left over after the grants")
+
+            let name = "universalAccessAuthWarn", id = "com.apple.accessibility.universalAccessAuthWarn"
+            var row: [String: Any] = [kCGWindowIsOnscreen as String: true, kCGWindowOwnerPID as String: 42]
+            try expect(hasMacOSPermissionAlerts(in: [row]) { $0 == 42 ? id : nil },
+                       "the owner's bundle identifies an untitled permission alert")
+            row[kCGWindowOwnerName as String] = name
+            try expect(hasMacOSPermissionAlerts(in: [row]) { _ in nil }, "the owner name covers an unavailable bundle ID")
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in "other.app" }, "a different bundle wins over a matching name")
+            row[kCGWindowAlpha as String] = 0.0
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "a transparent window does not keep the guide waiting")
+            row[kCGWindowAlpha as String] = 1.0
+            row[kCGWindowIsOnscreen as String] = false
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "an offscreen window does not keep the guide waiting")
+
+            let files = FileManager.default
+            let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try files.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? files.removeItem(at: root) }
+            let markers = root.appendingPathComponent("markers")
+            let bundle = root.appendingPathComponent("Rome Computer Use.app")
+            let replacement = root.appendingPathComponent("replacement")
+            try files.createDirectory(at: bundle, withIntermediateDirectories: false)
+            try files.createDirectory(at: replacement, withIntermediateDirectories: false)
+            let oldGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            try expect(renamex_np(bundle.path, replacement.path, UInt32(RENAME_SWAP)) == 0,
+                       "swap the helper bundle at the running guide's path")
+            var original = stat()
+            try expect(stat(replacement.path, &original) == 0 && oldGuide.installation == FileIdentity(original),
+                       "the old guide keeps the swapped-out bundle's identity")
+            let newGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            let relaunched = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            let unsafe = root.appendingPathComponent("unsafe")
+            try files.createDirectory(at: unsafe, withIntermediateDirectories: false)
+            try files.setAttributes([.posixPermissions: 0o777], ofItemAtPath: unsafe.path)
+            for prompt in AccessibilityPrompt.allCases {
+                let won = OSAllocatedUnfairLock(initialState: 0)
+                DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                    if prompt.claim(for: oldGuide.installation, in: markers) {
+                        won.withLock { $0 += 1 }
+                    }
+                }
+                try expect(won.withLock { $0 } == 1, "competing guides claim one \(prompt) request per install")
+                try expect(!prompt.claim(for: oldGuide.installation, in: unsafe),
+                           "a writable shared directory cannot claim a \(prompt) request")
+            }
+            let suffix = "\(original.st_dev)-\(original.st_ino)"
+            try expect(try Set(files.contentsOfDirectory(atPath: markers.path)) == [
+                "requested-accessibility-\(suffix)", "requested-post-event-\(suffix)",
+            ], "the two markers identify the swapped-out bundle")
+            try expect(try files.contentsOfDirectory(atPath: unsafe.path).isEmpty, "the unsafe directory stays empty")
+            for prompt in AccessibilityPrompt.allCases {
+                try expect(prompt.claim(for: newGuide.installation, in: markers),
+                           "the replacement at the same path retains its own \(prompt) request")
+                try expect(!prompt.claim(for: relaunched.installation, in: markers),
+                           "a later guide sees the persisted \(prompt) claim")
+            }
+        }
 
         let visible = CGRect(x: 100, y: 100, width: 1000, height: 800)
         let panel = CGSize(width: 220, height: 150)
@@ -2653,6 +2867,20 @@ final class SelfTest {
         try expect(failed["ok"] as? Bool == false &&
                    (failed["error"] as? [String: String])?["code"] == "window_unavailable" &&
                    failed["result"] == nil && none.isEmpty, "failure envelope")
+        let occluderRequest = try Wire.request(Data(#"{"v":1,"id":"a","method":"act","includeOccluder":true}"#.utf8))
+        for bundleId in [nil, "", "com.example.app"] as [String?] {
+            let occluder = WindowOccluder(pid: 42, bundleId: bundleId, app: "App", layer: 3, window: 7,
+                                          bounds: CGRect(x: 0, y: 0, width: 100, height: 100))
+            let (reply, _) = try decode(Wire.failure(occluderRequest, Failure("window_occluded", occluder: occluder)))
+            let error = reply["error"] as? [String: Any]
+            let metadata = error?["occluder"] as? [String: Any]
+            try expect(metadata?["app"] as? String == "App", "the reply names an occluder with or without a bundle ID")
+            if let bundleId, !bundleId.isEmpty {
+                try expect(metadata?["bundleId"] as? String == bundleId, "the reply preserves a nonempty bundle ID")
+            } else {
+                try expect(metadata?["bundleId"] == nil, "the reply omits a missing or empty bundle ID")
+            }
+        }
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=")!
         let image = try Wire.Image(png: png, width: 1, height: 1)
         let screenshot = try Wire.reply("capture", result: ["binding": "a"], image: image)

@@ -7,7 +7,12 @@ import Security
 
 struct Failure: Error {
     let code: String
-    init(_ code: String) { self.code = code }
+    let occluder: WindowOccluder?
+
+    init(_ code: String, occluder: WindowOccluder? = nil) {
+        self.code = code
+        self.occluder = occluder
+    }
 }
 
 struct ProcessGeneration: Equatable {

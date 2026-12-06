@@ -11,11 +11,25 @@ struct WindowRow {
     let bounds: CGRect
     var visible = true
     var title: String?
+
+    var fitsCaptureBadge: Bool { bounds.width <= 100 && bounds.height <= 32 }
 }
 
 struct WindowRoot {
     let bounds: CGRect
     var title: String?
+}
+
+// Pass visible layer-0 rows in Core Graphics front-to-back order, including the candidate.
+func isCaptureBadge(_ candidate: WindowRow, among windows: [WindowRow], capturedWindows: Set<CGWindowID>,
+                    subrole: String?) -> Bool {
+    guard subrole == kAXDialogSubrole, candidate.fitsCaptureBadge,
+          let index = windows.firstIndex(where: { $0.id == candidate.id }) else { return false }
+    return windows.dropFirst(index + 1).contains { window in
+        capturedWindows.contains(window.id) && window.pid == candidate.pid &&
+            window.bounds.width > candidate.bounds.width && window.bounds.height > candidate.bounds.height &&
+            window.bounds.contains(candidate.bounds) && candidate.bounds.maxY <= window.bounds.minY + 40
+    }
 }
 
 private func chromeTitleMatches(_ cgTitle: String, _ axTitle: String) -> Bool {
@@ -549,7 +563,13 @@ final class Windows: @unchecked Sendable {
                         .compactMap({ $0 }).contains(where: { $0.caseInsensitiveCompare(application) == .orderedSame })
                 else { continue }
             }
-            for match in matches(rows, pid: row.pid, deadline: deadline).prefix(64 - windows.count) {
+            for match in matches(rows, pid: row.pid, deadline: deadline) {
+                if windows.count == 64 { break }
+                if bindings.count != 0, match.row.fitsCaptureBadge,
+                   let subrole = attribute(match.root, kAXSubroleAttribute) as? String {
+                    let capturedWindows = Set(bindings.activeContexts.map { $0.match.row.id })
+                    if isCaptureBadge(match.row, among: rows, capturedWindows: capturedWindows, subrole: subrole) { continue }
+                }
                 windows.append(metadata(match))
             }
         }
