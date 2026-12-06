@@ -30,7 +30,7 @@ export type DeviceFilesResult =
 /** A device action's answer, or the device's or the gateway's error code. */
 export type DeviceRunResult =
   | { ok: true; result: unknown; png?: Uint8Array }
-  | { ok: false; code: string; message: string };
+  | { ok: false; code: string; message: string; details?: Record<string, unknown> };
 
 export type DeviceFolderCreateResult =
   | { ok: true; path: string }
@@ -190,7 +190,12 @@ export function createNodeDevicesService(
         const response = await client.run(deviceId, action, args);
         return response.ok
           ? { ok: true, result: response.result }
-          : { ok: false, code: response.error.code, message: response.error.message };
+          : {
+              ok: false,
+              code: response.error.code,
+              message: response.error.message,
+              ...(response.error.details ? { details: response.error.details } : {}),
+            };
       } catch (error) {
         if (error instanceof DaemonVersionError) {
           client?.disconnect();
@@ -213,7 +218,12 @@ export function createNodeDevicesService(
           args,
         );
         if (!response.ok)
-          return { ok: false, code: response.error.code, message: "Could not observe the window." };
+          return {
+            ok: false,
+            code: response.error.code,
+            message: response.error.message || "Could not observe the window.",
+            ...(response.error.details ? { details: response.error.details } : {}),
+          };
         return { ok: true, result: response.result, png: body };
       } catch {
         return { ok: false, code: "unavailable", message: "Could not receive the screenshot." };

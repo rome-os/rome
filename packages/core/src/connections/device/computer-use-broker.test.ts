@@ -570,4 +570,46 @@ describe("chat-scoped Computer Use", () => {
     });
     expect((omitted as { data: Record<PropertyKey, unknown> }).data[frame]).toBeUndefined();
   });
+
+  it("forwards scrubbed host error guidance and details for window_occluded and action_outcome_unknown", async () => {
+    const f = fixture();
+    const t = turn("common");
+    await f.tool(t, "request_access");
+    await f.tool(t, "status", { requestId });
+    f.dev.mockResolvedValueOnce({
+      ok: false,
+      code: "window_occluded",
+      message: `Ask the user to dismiss the alert (${grantToken}).`,
+      details: {
+        occluder: { application: "universalAccessAuthWarn", title: "Accessibility" },
+        grantToken,
+      },
+    });
+    const occluded = await f.tool(t, "act", { requestId, arguments: { binding: "bound" } });
+    expect(occluded).toMatchObject({
+      status: "ok",
+      data: {
+        status: "window_occluded",
+        message: "Ask the user to dismiss the alert ([redacted]).",
+        reason: "Ask the user to dismiss the alert ([redacted]).",
+        details: { occluder: { application: "universalAccessAuthWarn", title: "Accessibility" } },
+      },
+    });
+    expect(JSON.stringify(occluded)).not.toContain(grantToken);
+
+    f.dev.mockResolvedValueOnce({
+      ok: false,
+      code: "action_outcome_unknown",
+      message: "Do not retry with a new action ID.",
+    });
+    const unknown = await f.tool(t, "act", { requestId, arguments: { binding: "bound" } });
+    expect(unknown).toMatchObject({
+      status: "ok",
+      data: {
+        status: "action_outcome_unknown",
+        message: "Do not retry with a new action ID.",
+        reason: "Do not retry with a new action ID.",
+      },
+    });
+  });
 });

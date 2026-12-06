@@ -175,6 +175,23 @@ function label(value: string) {
   return new TextDecoder().decode(Buffer.from(value).subarray(0, 256), { stream: true });
 }
 
+function scrubValue(value: unknown, secrets: string[]): unknown {
+  if (typeof value === "string") {
+    return secrets.reduce((text, secret) => text.replaceAll(secret, "[redacted]"), value);
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubValue(item, secrets));
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(
+          ([k]) =>
+            k !== "requestToken" && k !== "grantToken" && !secrets.some((s) => k.includes(s)),
+        )
+        .map(([k, v]) => [k, scrubValue(v, secrets)]),
+    );
+  return value;
+}
+
 // Host results can include nested AX data. Keep the credential envelope and
 // its values out of every result that leaves the broker.
 function publicResult(response: DeviceRunResult, secrets: string[]): Result {
@@ -183,12 +200,21 @@ function publicResult(response: DeviceRunResult, secrets: string[]): Result {
       /^[a-z_]+$/.test(response.code) && !secrets.some((s) => response.code.includes(s))
         ? response.code
         : "device_error";
+    const message =
+      code === "busy"
+        ? "This Mac is serving another request."
+        : response.message
+          ? String(scrubValue(response.message, secrets))
+          : "The Mac could not complete this operation.";
+    const details =
+      response.details && typeof response.details === "object"
+        ? scrubValue(response.details, secrets)
+        : undefined;
     return {
       status: code,
-      reason:
-        code === "busy"
-          ? "This Mac is serving another request."
-          : "The Mac could not complete this operation.",
+      reason: message,
+      message,
+      ...(details !== undefined ? { details } : {}),
     };
   }
   if (!response.result || typeof response.result !== "object" || Array.isArray(response.result))
@@ -201,23 +227,7 @@ function publicResult(response: DeviceRunResult, secrets: string[]): Result {
       ),
     ),
   ];
-  const scrub = (value: unknown): unknown => {
-    if (typeof value === "string") {
-      return secrets.reduce((text, secret) => text.replaceAll(secret, "[redacted]"), value);
-    }
-    if (Array.isArray(value)) return value.map(scrub);
-    if (value && typeof value === "object")
-      return Object.fromEntries(
-        Object.entries(value)
-          .filter(
-            ([k]) =>
-              k !== "requestToken" && k !== "grantToken" && !secrets.some((s) => k.includes(s)),
-          )
-          .map(([k, v]) => [k, scrub(v)]),
-      );
-    return value;
-  };
-  return scrub(response.result) as Result;
+  return scrubValue(response.result, secrets) as Result;
 }
 
 export class ComputerUseBroker {
