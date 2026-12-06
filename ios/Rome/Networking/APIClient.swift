@@ -574,6 +574,8 @@ private final class CappedReceiver: NSObject, URLSessionDataDelegate, @unchecked
     private var response: URLResponse?
     private var handle: FileHandle?
     private var received = 0
+    /// The caller gave up, perhaps before the task was made.
+    private var cancelled = false
     private let file = FileManager.default.temporaryDirectory.appending(path: "download-\(UUID().uuidString)")
 
     init(limit: Int) { self.limit = limit }
@@ -581,15 +583,24 @@ private final class CappedReceiver: NSObject, URLSessionDataDelegate, @unchecked
     func start(_ request: URLRequest, in session: URLSession, continuation: CheckedContinuation<(URL, URLResponse), Error>) {
         let task = session.dataTask(with: request)
         task.delegate = self
-        lock.withLock {
+        let given = lock.withLock {
             self.continuation = continuation
             self.task = task
+            return cancelled
         }
-        task.resume()
+        if given {
+            finish(.failure(CancellationError()))
+        } else {
+            task.resume()
+        }
     }
 
     func cancel() {
-        lock.withLock { task }?.cancel()
+        let task: URLSessionDataTask? = lock.withLock {
+            cancelled = true
+            return self.task
+        }
+        task?.cancel()
     }
 
     /// Ends the wait once: with the file, or with `error` and no file.

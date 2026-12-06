@@ -30,10 +30,12 @@ enum ImageCompressor {
               let type = UTType(identifier as String),
               CGImageSourceGetCount(source) > 0
         else { return nil }
-        if passThrough.contains(type) {
-            let kept = withoutLocation(data, source: source, type: type) ?? data
-            if kept.count <= maxBytes { return (kept, type) }
-        } else if let jpeg = sameSizeJPEG(source), jpeg.count <= maxBytes {
+        // A file whose location cannot be taken out as it is, such as a WebP
+        // with GPS, goes as a JPEG: an older instance stores what it gets.
+        if passThrough.contains(type), let kept = withoutLocation(data, source: source, type: type), kept.count <= maxBytes {
+            return (kept, type)
+        }
+        if let jpeg = sameSizeJPEG(source), jpeg.count <= maxBytes {
             return (jpeg, .jpeg)
         }
         // Too large as it is: smaller, halving the long edge until it fits.
@@ -45,14 +47,15 @@ enum ImageCompressor {
         return nil
     }
 
-    /// `data` with its GPS metadata left out, the pixels untouched: a JPEG
-    /// rewritten without being encoded again, a PNG encoded again, which
-    /// loses nothing. A GIF carries none; the instance takes it out of a WebP.
+    /// `data` with its GPS metadata left out, the pixels untouched: as it is
+    /// when it has none, a JPEG rewritten without being encoded again, a PNG
+    /// encoded again, which loses nothing. Nil when the location cannot be
+    /// taken out that way, as from a WebP, which ImageIO does not write.
     nonisolated static func withoutLocation(_ data: Data, source: CGImageSource, type: UTType) -> Data? {
-        guard type == .jpeg || type == .png else { return nil }
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               properties[kCGImagePropertyGPSDictionary] != nil
         else { return data }
+        guard type == .jpeg || type == .png else { return nil }
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else { return nil }
         if type == .jpeg, let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil) {

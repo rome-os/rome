@@ -189,6 +189,22 @@ import UIKit
         _ = try await offline.load("md|project", maxPixel: 600, keeping: .revalidated) { _ in throw APIError.offline }
     }
 
+    /// A load that ends after its account did writes nothing to disk.
+    @Test func aLoadThatEndsAfterSignOutIsNotKept() async throws {
+        let disk = ImageDiskCache(root: FileManager.default.temporaryDirectory
+            .appending(path: "rome-pictures-\(UUID().uuidString)", directoryHint: .isDirectory))
+        defer { disk.removeAll() }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { _ in }
+        let account = AccountGeneration()
+        let cache = StoredImageCache(disk: disk)
+        cache.reset(instance: "me.romeos.cc", account: account.stamp())
+        _ = try await cache.load("pic|a", maxPixel: 600, onDisk: true) {
+            account.end()
+            return png
+        }
+        #expect(disk.data(instance: "me.romeos.cc", key: "pic|a") == nil)
+    }
+
     /// Two views of one picture loading at once fetch it once.
     @Test func aPictureLoadingIsNotFetchedTwice() async throws {
         let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { _ in }

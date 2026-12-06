@@ -586,8 +586,8 @@ final class TranscriptStore {
     // messages, a live message goes last in the order it arrived, and a message
     // already held is replaced where it stands. The order is right after a reload.
 
-    /// The photos this phone just sent, put where the stored message's tiles
-    /// and viewer look for them, so neither downloads what the phone has.
+    /// The photos this phone just sent, put in memory where the stored
+    /// message's tiles look for them, so they do not download what the phone has.
     static func keepSentPhotos(_ photos: [ComposerImage], of message: ChatMessage) {
         let raw = message.parts.compactMap(\.textContent).first ?? ""
         let uploads = UploadLines.split(raw).uploads.filter(\.isImage)
@@ -600,7 +600,6 @@ final class TranscriptStore {
                     StoredImageCache.shared.seed(UserImageTile.cacheName(upload, width: width), image: thumbnail)
                 }
             }
-            ViewerFiles.shared.seed(upload.source, data: photo.data)
         }
     }
 

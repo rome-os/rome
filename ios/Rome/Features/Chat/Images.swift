@@ -384,6 +384,8 @@ struct PhotoViewer: View {
     @State private var wantsOriginal: Set<String> = []
     /// The page whose share waits for its original.
     @State private var sharesWhenReady: String?
+    /// The files the pages downloaded, deleted when the viewer closes.
+    @State private var downloads: [URL] = []
     @State private var sharing: SharedFile?
     @Environment(\.dismiss) private var dismiss
 
@@ -464,6 +466,10 @@ struct PhotoViewer: View {
         // stayed dark after it closed.
         .environment(\.colorScheme, .dark)
         .accessibilityAction(.escape) { dismiss() }
+        .onDisappear {
+            let files = downloads
+            Task.detached(priority: .utility) { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+        }
         .sheet(item: $sharing) { shared in
             ActivitySheet(items: [shared.url])
                 .presentationDetents([.medium, .large])
@@ -476,6 +482,8 @@ struct PhotoViewer: View {
 
     private func update(_ id: String, _ state: ViewerPage.State) {
         switch state {
+        case .downloaded(let file):
+            downloads.append(file)
         case .large(let size):
             large.updateValue(size, forKey: id)
         case .failed:
@@ -602,6 +610,8 @@ private struct ViewerPage: View {
     @SwiftUI.State private var failed = false
 
     enum State {
+        /// A file was downloaded for the page.
+        case downloaded(URL)
         /// A copy shows; the original is this many bytes, when known.
         case large(Int?)
         case original(ViewerOriginal)
@@ -645,23 +655,18 @@ private struct ViewerPage: View {
         loadedFor = nil
         let maxPixel = max(600, longEdge)
         do {
-            if let source = image.instanceSource, let sent = ViewerFiles.shared.sentOriginal(source) {
-                let decoded = await Task.detached(priority: .userInitiated) {
-                    ViewerDecoder.image(at: sent, maxPixel: maxPixel)
-                }.value
-                guard let decoded else { throw APIError.decoding }
-                full = decoded
-                onState(.original(.file(sent)))
-            } else if let source = image.instanceSource, let pictures {
+            if let source = image.instanceSource, let pictures {
                 // An older instance holds a file open for each HEAD, so it is
                 // asked only of one that makes the viewer's width.
-                let head = pictures.makesNewerWidths ? await ViewerFiles.shared.head(source, pictures: pictures) : nil
+                let head = pictures.makesNewerWidths ? await ViewerFiles.head(source, pictures: pictures) : nil
                 let moves = head?.type == "image/gif" || head?.type == "image/webp"
                 let isLarge = !wantsOriginal && pictures.makesNewerWidths && !moves
                     && (head?.size ?? 0) > ImageThumbnailWidths.viewerOriginalMaxBytes
-                let file = try await ViewerFiles.shared.file(
-                    source, width: isLarge ? ImageThumbnailWidths.viewer : nil, etag: head?.etag, pictures: pictures
+                let file = try await ViewerFiles.file(
+                    source, width: isLarge ? ImageThumbnailWidths.viewer : nil, pictures: pictures
                 )
+                // The viewer deletes it when it closes, whatever comes next.
+                onState(.downloaded(file))
                 let decoded = await Task.detached(priority: .userInitiated) {
                     ViewerDecoder.image(at: file, maxPixel: maxPixel)
                 }.value

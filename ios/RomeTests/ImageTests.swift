@@ -379,19 +379,6 @@ final class StreamingProtocol: URLProtocol, @unchecked Sendable {
         #expect(StreamingProtocol.sent < StreamingProtocol.chunks)
     }
 
-    /// Sign-out empties the viewer's files, a sent photo's original included.
-    @Test func signOutEmptiesTheViewersFiles() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "rome-viewer-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let files = ViewerFiles(root: root)
-        files.reset(instance: "me.romeos.cc")
-        let source = ImageSource.instance(path: "/assets/0123456789abcdef0123456789abcdef.jpg", query: nil)
-        files.seed(source, data: Data([0xFF, 0xD8, 0xFF]))
-        for _ in 0..<100 where files.sentOriginal(source) == nil { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(files.sentOriginal(source) != nil)
-        files.removeAll()
-        #expect(files.sentOriginal(source) == nil)
-        #expect(!FileManager.default.fileExists(atPath: root.path(percentEncoded: false)))
-    }
 
     @Test func anImagePastTwentyMegabytesIsNotLoaded() async {
         let configuration = URLSessionConfiguration.ephemeral

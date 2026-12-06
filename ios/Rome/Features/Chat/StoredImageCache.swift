@@ -59,10 +59,13 @@ final class StoredImageCache {
     /// instance opens, only its pictures stay on disk; closing one, as a
     /// session renewal does before reopening it, keeps them. Sign-out removes
     /// them all (`AppModel.forgetAccountData`).
-    func reset(instance: String? = nil) {
+    /// `account`: whose pictures go to disk from now on; once it has ended,
+    /// a load still under way writes nothing (`AccountStamp`).
+    func reset(instance: String? = nil, account: AccountStamp = .unchecked) {
         scope = UUID()
         cache.removeAllObjects()
         self.instance = instance
+        self.account = account
         if let disk, let instance {
             Task.detached(priority: .utility) {
                 disk.removeAll(except: instance)
@@ -91,6 +94,9 @@ final class StoredImageCache {
         /// unchanged one costs a 304; offline, the kept copy shows.
         case revalidated
     }
+
+    /// The account the open workspace belongs to.
+    private var account = AccountStamp.unchecked
 
     /// Loads under way, so a second view of the same picture waits on the first.
     private var loading: [String: Task<CGImage, Error>] = [:]
@@ -121,7 +127,7 @@ final class StoredImageCache {
 
     private func fetchAndKeep(_ name: String, key: String, maxPixel: CGFloat, keeping: Keeping, fetch: (String?) async throws -> PictureResponse) async throws -> CGImage {
         let instance = keeping == .memory ? nil : instance
-        let scope = scope
+        let (scope, account) = (scope, account)
         var kept: (data: Data, etag: String?)?
         if let disk, let instance {
             kept = await Task.detached(priority: .userInitiated) { disk.dataAndTag(instance: instance, key: name) }.value
@@ -150,8 +156,12 @@ final class StoredImageCache {
             writes += 1
             let trims = writes >= 20
             if trims { writes = 0 }
-            // Written before the load returns, off the main actor.
-            await Task.detached(priority: .utility) { disk.store(data, etag: etag, instance: instance, key: name) }.value
+            // Written before the load returns, off the main actor, and only
+            // while the account is in use: a sign-out waits for a write that
+            // passed the check, and wipes after it.
+            await Task.detached(priority: .utility) {
+                account.ifCurrent { disk.store(data, etag: etag, instance: instance, key: name) }
+            }.value
             if trims { Task.detached(priority: .utility) { disk.trim() } }
         }
         return image

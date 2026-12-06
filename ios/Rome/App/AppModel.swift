@@ -879,8 +879,7 @@ final class AppModel {
         didSet {
             guard workspace !== oldValue else { return }
             // Pictures on disk stay only for the instance now open.
-            images.reset(instance: workspace == nil ? nil : currentInstanceID)
-            ViewerFiles.shared.reset(instance: workspace == nil ? nil : currentInstanceID)
+            images.reset(instance: workspace == nil ? nil : currentInstanceID, account: cloud.account.stamp())
             workspace?.instanceID = currentInstanceID
             // Only this workspace writes the widget's copy from now on.
             WidgetShelf.shared.hand(to: workspace, instanceId: currentInstanceID)
@@ -1672,7 +1671,6 @@ final class AppModel {
         TranscriptCache.removeAll()
         ImageDiskCache.shared.removeAll()
         ImageDiskCache.thumbnails.removeAll()
-        ViewerFiles.shared.removeAll()
         LanguageSync.removeAll()
         RecentApps.removeAll()
         UpdateBannerStore.removeAll()
