@@ -21,7 +21,16 @@ rs.mock("electron", () => ({
 
 const realPlatform = process.platform;
 const realArgv = process.argv;
+const realNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
 const onboardingUrl = "file:///Applications/Rome.app/src/renderer/onboarding.html";
+
+function setUserActivation(isActive: boolean) {
+  Object.defineProperty(globalThis, "navigator", {
+    value: { userActivation: { isActive } },
+    configurable: true,
+    writable: true,
+  });
+}
 
 async function load(
   protocol: string,
@@ -48,6 +57,8 @@ afterEach(() => {
   process.argv = realArgv;
   Reflect.deleteProperty(globalThis, "location");
   Reflect.deleteProperty(globalThis, "document");
+  if (realNavigator) Object.defineProperty(globalThis, "navigator", realNavigator);
+  else Reflect.deleteProperty(globalThis, "navigator");
 });
 
 describe("preload bridge", () => {
@@ -209,6 +220,12 @@ it("exposes permission actions and change events to the active dashboard main fr
     onChange(callback: (status: unknown) => void): () => void;
   };
   await bridge.getAll();
+  setUserActivation(false);
+  await expect(bridge.request("computerUse")).rejects.toThrow("user click");
+  await expect(bridge.openSystemSettings("notifications")).rejects.toThrow("user click");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["macPermissions:getAll"]]);
+
+  setUserActivation(true);
   await bridge.request("computerUse");
   await bridge.openSystemSettings("notifications");
   expect(ipcRenderer.invoke.mock.calls).toEqual([

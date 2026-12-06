@@ -10,6 +10,7 @@ const onboardingPage =
   location.protocol === "file:" &&
   process.argv.includes(MAC_PERMISSION_PAGE_ARGUMENT + location.href);
 
+// Keep `window.rome.macPermissions` absent on non-instance pages so only the active Rome shows This Mac.
 // The window can choose a Rome after launch, so main supplies the current origin check.
 const permissionDashboard =
   process.platform === "darwin" &&
@@ -17,11 +18,18 @@ const permissionDashboard =
   (location.protocol === "https:" || location.protocol === "http:") &&
   ipcRenderer.sendSync("macPermissions:isDashboard") === true;
 
+function requireDashboardUserClick(): Promise<never> | undefined {
+  if (!onboardingPage && !globalThis.navigator?.userActivation?.isActive) {
+    return Promise.reject(new Error("A user click is required to change Mac permissions"));
+  }
+}
+
 const macPermissions = {
   getAll: (): Promise<MacPermissions> => ipcRenderer.invoke("macPermissions:getAll"),
-  request: (id: MacPermissionId): Promise<void> => ipcRenderer.invoke("macPermissions:request", id),
+  request: (id: MacPermissionId): Promise<void> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("macPermissions:request", id),
   openSystemSettings: (id: MacPermissionId): Promise<void> =>
-    ipcRenderer.invoke("macPermissions:openSystemSettings", id),
+    requireDashboardUserClick() ?? ipcRenderer.invoke("macPermissions:openSystemSettings", id),
   onChange: (callback: (status: MacPermissions) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: MacPermissions) =>
       callback(status);

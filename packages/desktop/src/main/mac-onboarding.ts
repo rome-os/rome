@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { SettingsAccess } from "./app-shims/store";
 import { handleFromMacPermissionPage } from "./ipc-trust";
 import { createLogger } from "./logger";
-import { notificationsEnabled, requestNotificationAuthorization } from "./notifications";
+import {
+  markNotificationsNotRequested,
+  notificationsEnabled,
+  requestNotificationAuthorization,
+} from "./notifications";
 import type { RuntimeStatus } from "./runtime/provider";
 
 const MAC_SETUP_KEY = "onboarding.macSetup";
@@ -53,6 +57,8 @@ export function createMacOnboarding(
       try {
         if (action === "open" && notificationsEnabled(settings)) {
           requestNotificationAuthorization(settings);
+        } else {
+          markNotificationsNotRequested(settings);
         }
       } catch (error) {
         log.warn(`Could not request notification authorization (${String(error)})`);

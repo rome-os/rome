@@ -30,10 +30,12 @@ rs.mock("electron", () => ({
 }));
 
 function setup({
+  enabled = true,
   optedIn = false,
   cached,
   confirmed = cached === true,
 }: {
+  enabled?: boolean;
   optedIn?: boolean;
   cached?: boolean;
   confirmed?: boolean;
@@ -48,16 +50,18 @@ function setup({
   const unsubscribe = rs.fn();
   const computerUse = {
     status: rs.fn(() => ({
-      enabled: true,
+      enabled,
       optedIn,
       helperPresent: true,
       permissionResult: cached,
       permissionsGranted: cached === true,
-      state: !optedIn
-        ? ("not_set_up" as const)
-        : cached
-          ? ("on" as const)
-          : ("needs_permission" as const),
+      state: !enabled
+        ? ("off" as const)
+        : !optedIn
+          ? ("not_set_up" as const)
+          : cached
+            ? ("on" as const)
+            : ("needs_permission" as const),
     })),
     grantConfirmed: rs.fn(() => confirmed),
     setup: rs.fn(async () => {
@@ -98,6 +102,7 @@ it("reads without prompting or touching the Computer Use helper before opt-in", 
     microphone: "off",
     shareSelection: "off",
     computerUse: "off",
+    computerUseDeviceEnabled: true,
   });
   watch.onFocus();
   expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
@@ -471,4 +476,31 @@ it("remembers the Accessibility request when the onboarding watch is recreated",
   dispose(event.sender);
   expect(getAll(event)).toMatchObject({ shareSelection: "on" });
   dispose(event.sender);
+});
+
+it("treats upgraded installs that completed Mac setup as already prompted for notifications", async () => {
+  const { settings, computerUse } = setup();
+  settings.write("onboarding.macSetup", "done");
+  const watch = watchMacPermissions(settings, computerUse, rs.fn());
+  expect(watch.getAll().notificationsRequested).toBe(true);
+  await watch.request("notifications", true);
+  expect(Notification.isSupported).not.toHaveBeenCalled();
+  expect(shell.openExternal).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("Notifications"),
+  );
+  watch.dispose();
+});
+
+it("reports when Computer Use is disabled on the device and skips setup requests", async () => {
+  const { settings, computerUse } = setup({ enabled: false });
+  const watch = watchMacPermissions(settings, computerUse, rs.fn());
+  expect(watch.getAll()).toMatchObject({
+    computerUse: "off",
+    computerUseDeviceEnabled: false,
+  });
+  await watch.request("computerUse", true);
+  expect(computerUse.setup).not.toHaveBeenCalled();
+  expect(watch.getAll().computerUse).toBe("off");
+  expect(rs.getTimerCount()).toBe(0);
+  watch.dispose();
 });
