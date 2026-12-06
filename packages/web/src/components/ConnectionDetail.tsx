@@ -1,6 +1,6 @@
 import { ConnectionAppAccess } from "@/components/connections/ConnectionAppAccess";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { StatusIndicator } from "@/lib/connection-status";
+import { ConnectionHeaderStatus } from "@/components/connections/connection-header-status";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { AvailableToAddLabel, SoleSlotScope } from "@/components/connection-slot-card";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
@@ -233,7 +233,7 @@ export function ConnectionDetailPane({
       backLabel={backLabel}
       onClose={onClose}
       mark={<ConnectionBrandBadge connection={card.service} />}
-      status={<StatusIndicator card={card} />}
+      status={<ConnectionHeaderStatus card={card} />}
     >
       <ConnectionDetailBody
         key={card.route}

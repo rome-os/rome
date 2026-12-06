@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { StatusIndicator } from "@/lib/connection-status";
+import { ConnectionHeaderStatus } from "@/components/connections/connection-header-status";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { accountRoute, buildConnectionCards } from "@/lib/connection-cards";
 import { connectionsRefreshInterval, fetchConnections } from "@/lib/connections-api";
@@ -156,7 +156,7 @@ export default function ConnectionDetailPage() {
         backLabel="Connections"
         onClose={backToList}
         mark={<ConnectionBrandBadge connection={card.service} />}
-        status={<StatusIndicator card={card} />}
+        status={<ConnectionHeaderStatus card={card} />}
       >
         {shopToConnect ? (
           <Alert>

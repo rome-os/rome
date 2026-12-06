@@ -404,7 +404,11 @@ describe("GET /connections, Rome's GitHub App", () => {
     const asked: boolean[] = [];
     const githubAppInstall = async (connected: boolean) => {
       asked.push(connected);
-      return { url: "https://github.com/apps/rome-os/installations/new", installations: 0 };
+      return {
+        url: "https://github.com/apps/rome-os/installations/new",
+        installations: 0,
+        accounts: [],
+      };
     };
 
     const res = await makeApp(registry, { githubAppInstall }).request("/connections");
@@ -415,6 +419,7 @@ describe("GET /connections, Rome's GitHub App", () => {
     expect(byKind("github_app").install).toEqual({
       url: "https://github.com/apps/rome-os/installations/new",
       installations: 0,
+      accounts: [],
     });
     expect(byKind("github").install).toBeUndefined();
     // Asked once, for the working connection.
