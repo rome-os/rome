@@ -91,6 +91,21 @@ import Testing
         #expect(!updater.blocking)
     }
 
+    /// A failed update tried again while Rome Cloud cannot answer: the
+    /// instance's own release still holds the app.
+    @Test func aRetryWithNoAnswerFromRomeCloudStillHoldsAnOldInstance() async {
+        let (updater, backend, _) = updater(on: "1.1.150")
+        await updater.attach(backend: backend, instanceID: "i1")
+        backend.startResults = [.failure(APIError.server(status: 502, message: "cloud down"))]
+        await updater.updateNow()
+        guard case .failed = updater.state else { Issue.record("not failed: \(updater.state)"); return }
+        backend.check = .failure(APIError.server(status: 502, message: "cloud down"))
+        backend.buildVersion = "1.1.150"
+        await updater.retry()
+        #expect(updater.state == .unsupported(current: "1.1.150"))
+        #expect(updater.blocking)
+    }
+
     /// At or above both minimums: offered in the drawer only, as before.
     @Test func aSupportedInstanceIsOnlyOffered() async {
         let (updater, backend, _) = updater(on: "1.1.197")

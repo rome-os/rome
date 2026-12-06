@@ -594,17 +594,7 @@ final class InstanceUpdater {
         do { result = .success(try await backend.upgradeCheck()) } catch { result = .failure(error) }
         noteRunning(result)
         guard mine == generation else { return }
-        let verdict = UpdateGate.verdict(result)
-        if case .unknown = verdict, let version = try? await backend.buildInfo().version,
-           UpdateGate.tier(version, minimums: minimums) == .blocking {
-            guard mine == generation else { return }
-            runningVersion = version
-            runsInBackground = false
-            state = .unsupported(current: version)
-            return
-        }
-        guard mine == generation else { return }
-        apply(verdict, latestChanged: false)
+        await apply(UpdateGate.verdict(result), latestChanged: false)
     }
 
     private func checkWhileWaiting(_ pending: PendingUpgrade) async {
@@ -624,7 +614,7 @@ final class InstanceUpdater {
         case .stale(let verdict):
             store.clear(instanceID)
             stopPolling()
-            apply(verdict, latestChanged: false)
+            await apply(verdict, latestChanged: false)
         }
     }
 
@@ -634,7 +624,21 @@ final class InstanceUpdater {
         poll = nil
     }
 
-    private func apply(_ verdict: UpdateGate.Verdict, latestChanged: Bool) {
+    /// Puts the verdict up. One that could not decide reads the instance's
+    /// own `/build-info` first: Rome Cloud may not run this Rome, and below
+    /// the blocking minimum the app must wait all the same.
+    private func apply(_ verdict: UpdateGate.Verdict, latestChanged: Bool) async {
+        if case .unknown = verdict, let backend {
+            let mine = generation
+            let version = try? await backend.buildInfo().version
+            guard mine == generation else { return }
+            if let version, UpdateGate.tier(version, minimums: minimums) == .blocking {
+                runningVersion = version
+                runsInBackground = false
+                state = .unsupported(current: version)
+                return
+            }
+        }
         runsInBackground = false
         switch verdict {
         case .upToDate: state = .upToDate
@@ -689,7 +693,7 @@ final class InstanceUpdater {
                 do { result = .success(try await backend.upgradeCheck()) } catch { result = .failure(error) }
                 noteRunning(result)
                 guard mine == generation else { return }
-                apply(UpdateGate.verdict(result), latestChanged: true)
+                await apply(UpdateGate.verdict(result), latestChanged: true)
                 return
             }
             state = .failed(.start(current: current, latest: latest, message: UpdateGate.startFailureMessage(error)))
@@ -735,7 +739,7 @@ final class InstanceUpdater {
             state = .failed(failure)
             return
         }
-        apply(verdict, latestChanged: false)
+        await apply(verdict, latestChanged: false)
     }
 
     /// The drawer's Retry: asks again, and the release the guardian
