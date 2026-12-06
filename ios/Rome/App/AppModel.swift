@@ -1135,6 +1135,10 @@ final class AppModel {
             await workspace.readRole()
             if self.workspace === workspace { KeptIdentity.save(workspace.kept, for: instanceID) }
         }
+        #if DEBUG
+        // The demo goes by its own minimums, a real Rome by the app's.
+        update.minimums = workspace.backend is DemoBackend ? demoMinimums : instanceMinimums
+        #endif
         Task { await update.attach(backend: workspace.backend, instanceID: instanceID) }
         if pendingPush != nil {
             await routePendingPush()
