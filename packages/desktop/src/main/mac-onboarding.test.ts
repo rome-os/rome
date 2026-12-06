@@ -105,7 +105,8 @@ it("only releases deferred navigation after completion has been saved", () => {
   expect(onboarding.isDue()).toBe(true);
 
   expect(onboarding.complete(url, "skip")).toBe(destination);
-  expect(settings.write).toHaveBeenLastCalledWith(macSetupKey, "done");
+  expect(settings.read(macSetupKey)).toBe("done");
+  expect(settings.read("notifications.requested")).toBe("false");
   expect(onboarding.status(ready)).toBe(ready);
   expect(onboarding.deferNavigation(destination)).toBe(false);
 });
@@ -169,5 +170,7 @@ it.each([
   expect(order).toEqual(prompts ? ["save", "prompt:done", "stop", url] : ["save", "stop", url]);
   await expect(handler(event(welcomeFrame), "open")).rejects.toThrow("not open");
   expect(Notification.isSupported).toHaveBeenCalledTimes(prompts ? 1 : 0);
-  expect(settings.read("notifications.requested")).toBe(prompts && !presenterFails ? "true" : null);
+  expect(settings.read("notifications.requested")).toBe(
+    prompts ? (presenterFails ? null : "true") : "false",
+  );
 });

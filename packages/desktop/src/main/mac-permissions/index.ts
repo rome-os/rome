@@ -24,6 +24,7 @@ export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown"
 export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
   notificationsRequested: boolean;
+  computerUseDeviceEnabled: boolean;
 };
 
 const systemSettings = {
@@ -86,6 +87,7 @@ export function watchMacPermissions(
             ? "denied"
             : "off",
       computerUse: computerUseState(),
+      computerUseDeviceEnabled: computerUse.status().enabled,
     };
   }
 
@@ -141,6 +143,7 @@ export function watchMacPermissions(
     requests.add(id);
     try {
       if (id === "computerUse") {
+        if (!computerUse.status().enabled) return;
         start(id);
         publish();
         await computerUse.setup();
