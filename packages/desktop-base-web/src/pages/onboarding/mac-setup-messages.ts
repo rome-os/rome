@@ -26,7 +26,7 @@ export const macSetupMessages: Record<DesktopLocale, MacSetupMessages> = {
     settings: "Settings",
     step: "Step 2 of 2",
     title: "Set up this Mac",
-    description: "You can change these later in Settings → This Mac.",
+    description: "You can change these later in Rome's Settings → This Mac.",
     more: "More features",
     moreDescription: "Enable these now or when you first use them.",
     permissions: {
@@ -62,7 +62,7 @@ export const macSetupMessages: Record<DesktopLocale, MacSetupMessages> = {
     settings: "设置",
     step: "第 2 步，共 2 步",
     title: "设置这台 Mac",
-    description: "之后可以在「设置 → 这台 Mac」中更改这些权限。",
+    description: "之后可以在 Rome 的「设置 → 这台 Mac」中更改这些权限。",
     more: "更多功能",
     moreDescription: "现在开启或用到时再开。",
     permissions: {
@@ -94,7 +94,7 @@ export const macSetupMessages: Record<DesktopLocale, MacSetupMessages> = {
     settings: "設定",
     step: "第 2 步，共 2 步",
     title: "設定這部 Mac",
-    description: "之後可以在「設定 → 這台 Mac」中更改這些權限。",
+    description: "之後可以在 Rome 內的設定中更改這些權限。",
     more: "更多功能",
     moreDescription: "現在開啟，或在首次使用時開啟。",
     permissions: {
@@ -126,7 +126,7 @@ export const macSetupMessages: Record<DesktopLocale, MacSetupMessages> = {
     settings: "設定",
     step: "ステップ 2 / 2",
     title: "このMacを設定",
-    description: "これらの権限は後から「設定 → このMac」で変更できます。",
+    description: "これらの権限は後から Rome 内の設定（Settings → This Mac）で変更できます。",
     more: "その他の機能",
     moreDescription: "今すぐ、または初めて使うときに有効にできます。",
     permissions: {

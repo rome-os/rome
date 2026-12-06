@@ -10,6 +10,7 @@ import {
 import { Bell, Mic, MousePointerClick, TextCursor } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { SettingsGroup } from "@/components/settings-group";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ const rows = [
 
 export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridge }) {
   const { t } = useTranslation("settings");
+  const navigate = useNavigate();
   const [permissions, setPermissions] = useState<MacPermissions>();
   const [busy, setBusy] = useState<MacPermissionId>();
   const [error, setError] = useState<"loadFailed" | "actionFailed">();
@@ -70,17 +72,28 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
       <p className="mb-2 text-ui text-muted-foreground">{t("thisMac.description")}</p>
       <FormRows aria-busy={!permissions && !error}>
         {rows.map(({ id, Icon }) => {
-          const state =
-            id === "notifications" && permissions
+          const deviceDisabled =
+            id === "computerUse" && permissions?.computerUseDeviceEnabled === false;
+          const state = deviceDisabled
+            ? "off"
+            : id === "notifications" && permissions
               ? permissions.notificationsPreference && permissions.notificationsRequested
                 ? "on"
                 : "off"
               : permissions?.[id];
-          const regrant = state === "denied" && id === "computerUse";
+          const regrant = !deviceDisabled && state === "denied" && id === "computerUse";
           const openSettings =
-            (state === "denied" && !regrant) || (id === "notifications" && state === "on");
-          const action =
-            state === "off" ? "turnOn" : regrant ? "regrant" : openSettings ? "openSettings" : null;
+            !deviceDisabled &&
+            ((state === "denied" && !regrant) || (id === "notifications" && state === "on"));
+          const action = deviceDisabled
+            ? "openDevices"
+            : state === "off"
+              ? "turnOn"
+              : regrant
+                ? "regrant"
+                : openSettings
+                  ? "openSettings"
+                  : null;
           return (
             <FormRow key={id}>
               <FormRowIcon>
@@ -94,12 +107,20 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
                 <FormRowControl className="flex flex-col items-end gap-1 text-right">
                   {state === "on" && <Badge variant="success">{t("thisMac.on")}</Badge>}
                   {regrant && <Badge variant="warning">{t("thisMac.needsRegrant")}</Badge>}
-                  {(state === "waiting" || (openSettings && state === "denied")) && (
+                  {(state === "waiting" ||
+                    (openSettings && state === "denied") ||
+                    deviceDisabled) && (
                     <span
                       className="whitespace-nowrap text-aux text-muted-foreground"
                       role="status"
                     >
-                      {t(state === "waiting" ? "thisMac.waiting" : "thisMac.denied")}
+                      {t(
+                        deviceDisabled
+                          ? "thisMac.deviceDisabled"
+                          : state === "waiting"
+                            ? "thisMac.waiting"
+                            : "thisMac.denied",
+                      )}
                     </span>
                   )}
                   {action && (
@@ -107,7 +128,10 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
                       variant="outline"
                       size="sm"
                       disabled={!!busy}
-                      onClick={() => void run(id, openSettings)}
+                      onClick={() => {
+                        if (deviceDisabled) navigate("/settings/devices");
+                        else void run(id, openSettings);
+                      }}
                     >
                       {t(`thisMac.${action}`)}
                     </Button>

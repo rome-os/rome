@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, expect, it, rs } from "@rstest/core";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
 import { desktopMacPermissions, type MacPermissions } from "@/lib/electron-shell";
 import SettingsDialog from "@/pages/SettingsDialog";
@@ -25,6 +25,7 @@ const snapshot: MacPermissions = {
   microphone: "off",
   shareSelection: "denied",
   computerUse: "denied",
+  computerUseDeviceEnabled: true,
 };
 
 function installBridge(initial = snapshot) {
@@ -81,7 +82,11 @@ function row(title: string) {
 
 it("renders permission states, dispatches the corresponding actions and follows change events", async () => {
   const { bridge, off, publish } = installBridge();
-  const view = render(<ThisMacSettings bridge={desktopMacPermissions()!} />);
+  const view = render(
+    <MemoryRouter initialEntries={["/settings/this-mac"]}>
+      <ThisMacSettings bridge={desktopMacPermissions()!} />
+    </MemoryRouter>,
+  );
   await screen.findByText("Needs re-grant");
 
   const notifications = row("Notifications");
@@ -122,7 +127,11 @@ it("offers the first notifications prompt after Skip and leaves an unknown Compu
     notificationsRequested: false,
     computerUse: "unknown",
   });
-  render(<ThisMacSettings bridge={bridge} />);
+  render(
+    <MemoryRouter initialEntries={["/settings/this-mac"]}>
+      <ThisMacSettings bridge={bridge} />
+    </MemoryRouter>,
+  );
   await screen.findByText("Turned off in System Settings");
   const notifications = row("Notifications");
   const computerUse = row("Let Rome control this Mac");
@@ -135,4 +144,26 @@ it("offers the first notifications prompt after Skip and leaves an unknown Compu
   expect(notifications.getByText("On")).toBeTruthy();
   await userEvent.click(notifications.getByRole("button", { name: "Open System Settings" }));
   expect(bridge.openSystemSettings).toHaveBeenCalledExactlyOnceWith("notifications");
+});
+
+it("points Computer Use to Devices when this Mac is disabled as a device", async () => {
+  const { bridge } = installBridge({
+    ...snapshot,
+    computerUse: "off",
+    computerUseDeviceEnabled: false,
+  });
+  render(
+    <MemoryRouter initialEntries={["/settings/this-mac"]}>
+      <Routes>
+        <Route path="/settings/this-mac" element={<ThisMacSettings bridge={bridge} />} />
+        <Route path="/settings/devices" element={<div>Devices page</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await screen.findByText("Turned off in Devices");
+  const computerUse = row("Let Rome control this Mac");
+  expect(computerUse.queryByRole("button", { name: "Turn on" })).toBeNull();
+  await userEvent.click(computerUse.getByRole("button", { name: "Open Devices" }));
+  expect(bridge.request).not.toHaveBeenCalled();
+  expect(await screen.findByText("Devices page")).toBeTruthy();
 });

@@ -45,6 +45,8 @@
     "waiting": "等待在系统设置中授权",
     "denied": "已在系统设置中关闭",
     "openSettings": "打开系统设置",
+    "deviceDisabled": "已在「设备」中关闭",
+    "openDevices": "打开「设备」",
     "loadFailed": "无法读取这台 Mac 的权限。",
     "actionFailed": "无法打开授权流程。"
   },

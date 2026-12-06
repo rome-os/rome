@@ -184,6 +184,7 @@ export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown"
 export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
   notificationsRequested: boolean;
+  computerUseDeviceEnabled: boolean;
 };
 
 export interface DesktopMacPermissionsBridge {

@@ -45,6 +45,8 @@
     "waiting": "Waiting for System Settings",
     "denied": "Turned off in System Settings",
     "openSettings": "Open System Settings",
+    "deviceDisabled": "Turned off in Devices",
+    "openDevices": "Open Devices",
     "loadFailed": "Could not read this Mac’s permissions.",
     "actionFailed": "Could not open the permission request."
   },
