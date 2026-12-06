@@ -1,15 +1,14 @@
 import Foundation
 import Observation
 
-/// The release the open instance runs, as its own `GET /build-info` says it.
-/// Rome Cloud is not on the way, so it answers whenever the instance does.
-/// The workspace reads it once when the instance opens, and again each time
-/// the live socket comes back and after an update the app waited on: the
-/// release changes only when the instance restarts, and a restart drops the
-/// socket. A feature that checks the release then has it without a request.
-/// The answer is also kept on this phone, for Settings to show on a cold
-/// launch, but a kept answer, or one read before the socket last came back,
-/// allows no feature: the instance may have been rolled back since.
+/// The release the open instance runs, as its own `GET /build-info` says it,
+/// for Settings to show. Rome Cloud is not on the way, so it answers whenever
+/// the instance does. The workspace reads it once when the instance opens,
+/// and again each time the live socket comes back and after an update the
+/// app waited on: the release changes only when the instance restarts, and a
+/// restart drops the socket. The answer is also kept on this phone, so
+/// Settings shows it on a cold launch. No feature checks it: every API the
+/// app calls is in the minimum instance versions (`UpdateGate`).
 @MainActor
 @Observable
 final class InstanceRelease {
@@ -19,8 +18,7 @@ final class InstanceRelease {
     enum Answer: Equatable {
         /// A release, such as "1.1.238".
         case release(String)
-        /// A build that is not a release, such as a source run. `UpdateGate`
-        /// never holds it against the instance, and neither does a feature.
+        /// A build that is not a release, such as a source run.
         case unversioned
 
         init(_ version: String?) {
@@ -34,19 +32,12 @@ final class InstanceRelease {
             return nil
         }
 
-        /// Whether it is at or above a feature's own release.
-        func supports(_ minimum: String) -> Bool {
-            UpdateGate.isSupported(version, minimum: minimum)
-        }
-
         /// As kept on this phone: the release, or empty for a build that is not one.
         var kept: String { version ?? "" }
     }
 
     /// The last answer, this launch or an earlier one; nil until one came.
     private(set) var answer: Answer?
-    /// `answer` was read on the current connection, so a feature may go by it.
-    @ObservationIgnored private var confirmed = false
     /// Goes up each time the instance may have restarted (`expire`).
     @ObservationIgnored private var connection = 0
 
@@ -66,11 +57,9 @@ final class InstanceRelease {
     }
 
     /// The live socket is back: the instance may have restarted on another
-    /// release. The answer stays shown, but the next feature check waits for
-    /// a read on this connection.
+    /// release. The answer stays shown until the next read.
     func expire() {
         connection += 1
-        confirmed = false
         reading = nil
     }
 
@@ -93,20 +82,9 @@ final class InstanceRelease {
         // read again on this one.
         guard connection == started else { return try await refresh() }
         self.answer = answer
-        confirmed = true
         // Kept only while the account that read it is signed in.
         if let key, backend.account.isCurrent { defaults.set(answer.kept, forKey: key) }
         return answer
-    }
-
-    /// Whether the instance is at or above a feature's own release. Only an
-    /// answer read on this connection counts, and one below the feature's
-    /// release is asked again first, since the instance may have been
-    /// updated since. Throws when the instance has to be asked and cannot
-    /// answer, so a feature never goes ahead on a guess.
-    func supports(_ minimum: String) async throws -> Bool {
-        if confirmed, let answer, answer.supports(minimum) { return true }
-        return try await refresh().supports(minimum)
     }
 
     /// Sign-out, or another account.

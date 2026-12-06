@@ -978,7 +978,7 @@ final class TranscriptStore {
     static let quotePages = 10
 
     /// A quote with a containing row opens that message's chain. Without a
-    /// row, it reveals the original, as on an instance without the endpoint.
+    /// row, it reveals the original.
     func quoteAction(original: String, from: String? = nil, row: String? = nil) -> (() -> Void)? {
         guard kind == .concierge else { return nil }
         return { [weak self] in

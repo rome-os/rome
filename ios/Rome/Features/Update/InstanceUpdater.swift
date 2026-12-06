@@ -23,10 +23,8 @@ enum UpdateGate {
     /// `blockingMinimumInstanceVersion`.
     static let minimumInstanceVersion = "1.1.247"
 
-    // A feature that checks the instance's version itself compares it with
-    // its own release, a constant here beside the minimums, never with a
-    // minimum: the app runs below the background one while it updates. No
-    // feature needs one now; every API the app calls is in both minimums.
+    // No feature checks the instance's version itself: one that needs a
+    // newer API adds a pending-minimum entry instead (ios/AGENTS.md).
 
     /// The two minimums an updater goes by; tests and snapshot runs pass others.
     struct Minimums: Equatable {

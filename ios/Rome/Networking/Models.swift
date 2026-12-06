@@ -1073,8 +1073,7 @@ struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
 struct TeamMembers: Codable, Equatable, Sendable {
     /// The members' emails.
     var cloudEmailAccess: [String]
-    /// The members' emails that have signed in at least once; nil from an
-    /// instance before invite links (#2970).
+    /// The members' emails that have signed in at least once.
     var joined: [String]? = nil
 }
 

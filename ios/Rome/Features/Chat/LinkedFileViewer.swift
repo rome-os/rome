@@ -113,7 +113,7 @@ private struct LinkedFileViewer: ViewModifier {
         Task {
             defer { loading = false }
             do {
-                // An instance that cannot say what it is gets the download tried.
+                // A file whose kind cannot be read gets the download tried.
                 switch (try? await backend.linkedFileKind(file)) ?? .file {
                 case .folder:
                     if let page = file.page { openPage(page) } else { notice = String(localized: "This file cannot be opened here.") }

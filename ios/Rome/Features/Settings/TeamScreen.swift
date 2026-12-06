@@ -3,15 +3,14 @@ import SwiftUI
 /// One member of the team: their email, and whether they have signed in.
 struct TeamMember: Identifiable, Hashable, Sendable {
     let email: String
-    /// Whether they have signed in at least once; nil when the instance
-    /// cannot say.
-    let signedIn: Bool?
+    /// Whether they have signed in at least once.
+    let signedIn: Bool
 
     var id: String { email }
 
     static func list(_ team: TeamMembers) -> [TeamMember] {
-        let joined = team.joined.map { Set($0) }
-        return team.cloudEmailAccess.map { email in TeamMember(email: email, signedIn: joined?.contains(email)) }
+        let joined = Set(team.joined ?? [])
+        return team.cloudEmailAccess.map { email in TeamMember(email: email, signedIn: joined.contains(email)) }
     }
 }
 
@@ -223,7 +222,7 @@ private struct TeamMemberRow: View {
                     .truncationMode(.middle)
                 // Only who has not signed in yet is marked, as the web's
                 // warning pill marks them.
-                if member.signedIn == false {
+                if !member.signedIn {
                     Text("Not signed in yet")
                         .romeFont(13)
                         .foregroundStyle(Palette.sub)
