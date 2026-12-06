@@ -199,7 +199,12 @@ struct UpdateScreen: View {
                     .tracking(-0.7)
                 VStack(spacing: 12) {
                     Text("Your Rome is on \(current). This app needs \(updater.minimums.blocking) or newer.")
-                    Text("Update it where it runs, then try again.")
+                    // Rome Cloud may still offer the update: say nothing more until it answers.
+                    if updater.askingRomeCloud {
+                        LoadingDots()
+                    } else {
+                        Text("Update it where it runs, then try again.")
+                    }
                 }
                 .romeFont(16)
                 .lineSpacing(3)
@@ -271,8 +276,10 @@ struct UpdateScreen: View {
                 Task { await updater.retry() }
             }
         case .unsupported:
-            PrimaryButton(title: "Try again") {
-                Task { await updater.check() }
+            if !updater.askingRomeCloud {
+                PrimaryButton(title: "Try again") {
+                    Task { await updater.check() }
+                }
             }
         default:
             EmptyView()

@@ -233,7 +233,14 @@ final class DemoBackend: RomeBackend {
         try await pause(0.2)
         if variant == .conciergeOff { throw APIError.conciergeOff }
         startActivityCycle()
-        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: 0, activity: .working)] + topicChats
+        // Each topic chat's times, as the instance's list carries them.
+        let topics = topicChats.map { chat in
+            var chat = chat
+            chat.activityAt = topicActivity[chat.id].map(RomeDate.string)
+            chat.pinnedAt = topicPins[chat.id].map(RomeDate.string)
+            return chat
+        }
+        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: 0, activity: .working)] + topics
     }
 
     /// The header's states, in turn, so each can be seen on a phone: working,

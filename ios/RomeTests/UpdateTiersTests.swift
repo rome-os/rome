@@ -100,7 +100,10 @@ import Testing
         let attached = Task { await updater.attach(backend: backend, instanceID: "i1") }
         try await waitFor { updater.blocking }
         #expect(updater.state == .unsupported(current: "1.1.150"))
+        // Rome Cloud may still offer it: the page does not yet say what to do.
+        #expect(updater.askingRomeCloud)
         await attached.value
+        #expect(!updater.askingRomeCloud)
         #expect(updater.state == .required(current: "1.1.150", latest: "1.1.198", latestChanged: false))
         #expect(updater.pageVariant == .blocking)
         // Checked again while the page offers it: the Update button stays.

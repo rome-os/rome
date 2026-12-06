@@ -359,6 +359,9 @@ final class InstanceUpdater {
     var minimums: UpdateGate.Minimums
     /// The release the open instance runs, as its last check answered.
     private(set) var runningVersion: String?
+    /// Rome Cloud's check is out: a held page waits for it before it says
+    /// what to do, since Rome Cloud may still offer the update.
+    private(set) var askingRomeCloud = false
 
     var blocking: Bool {
         switch state {
@@ -559,6 +562,7 @@ final class InstanceUpdater {
         behindOn = nil
         handedOver = nil
         runningVersion = nil
+        askingRomeCloud = false
     }
 
     /// Keeps the release a check that answered reports.
@@ -598,9 +602,11 @@ final class InstanceUpdater {
         // Held at once; Rome Cloud's answer may then offer the update. A page
         // that already offers it keeps its Update button meanwhile.
         if !isOffering, let release, isBelowBlocking(release) { hold(release) }
+        askingRomeCloud = true
         let result: Result<UpgradeCheck, Error>
         do { result = .success(try await backend.upgradeCheck()) } catch { result = .failure(error) }
         noteRunning(result)
+        if mine == generation { askingRomeCloud = false }
         guard mine == generation else { return }
         await apply(UpdateGate.verdict(result), latestChanged: false, release: release)
     }
