@@ -60,6 +60,11 @@ export {
 } from "./domain/session-reset.js";
 export { projectPath, type AgentFolders } from "./domain/agent-folders.js";
 export {
+  readsSpilledImage,
+  SPILLED_IMAGE_OMITTED,
+  spilledImagePaths,
+} from "./domain/spilled-images.js";
+export {
   answersFromQuestionCard,
   askQuestionToolOutput,
   parseAskQuestionInput,
