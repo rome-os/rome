@@ -1,5 +1,6 @@
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { withTaskCards } from "../../concierge/task-cards.js";
+import { withConnectCardMarks } from "../../webchat/connect-card-marks.js";
 import {
   ConciergeTurnTiming,
   reportConciergeTurn,
@@ -1920,7 +1921,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const enrichStoredMessages = async (sessionId: string, messages: StoredMessages) => {
     const withTraces = await attachMessageStatuses(
       sessionId,
-      await attachTraceSummaries(sessionId, await fillTaskCards(sessionId, messages)),
+      await attachTraceSummaries(
+        sessionId,
+        await fillTaskCards(sessionId, withConnectCardMarks(messages)),
+      ),
     );
     // Only the shown user messages are read, so a page costs the same however long the chat is.
     const userIds = messages.flatMap((m) => (m.role === "user" ? [m.id] : []));

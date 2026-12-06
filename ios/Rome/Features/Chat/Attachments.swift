@@ -7,10 +7,7 @@ import UniformTypeIdentifiers
 /// Photos go with a message as the files they are, without their GPS
 /// position. JPEG, PNG, GIF and WebP go as they are; any other picture, such
 /// as HEIC, goes as a JPEG of the same size. A file past `maxUploadBytes`
-/// goes smaller, so four of them stay within what one message carries. The
-/// phone takes the position out of a JPEG and a PNG itself; the instance
-/// takes it out of a WebP as it stores the file
-/// (packages/core/src/assets/image-location.ts).
+/// goes smaller, so four of them stay within what one message carries.
 enum ImageCompressor {
     /// The long edge `jpeg(from:)` shrinks to by default: for a picture read
     /// back to send again, and one past `maxUploadBytes`.
@@ -33,11 +30,10 @@ enum ImageCompressor {
               let type = UTType(identifier as String),
               CGImageSourceGetCount(source) > 0
         else { return nil }
-        if passThrough.contains(type) {
-            // A WebP with GPS goes as it is: ImageIO cannot write one, and
-            // the instance takes the position out as it stores it.
-            let kept = withoutLocation(data, source: source, type: type) ?? data
-            if kept.count <= maxBytes { return (kept, type) }
+        // A file whose location cannot be taken out as it is, such as a WebP
+        // with GPS, goes as a JPEG: the position never leaves the phone.
+        if passThrough.contains(type), let kept = withoutLocation(data, source: source, type: type), kept.count <= maxBytes {
+            return (kept, type)
         }
         if let jpeg = sameSizeJPEG(source), jpeg.count <= maxBytes {
             return (jpeg, .jpeg)

@@ -55,6 +55,42 @@ import Testing
         }
     }
 
+    /// Rome Cloud cannot answer, as for a Rome it does not run: the
+    /// instance's own release decides. Below the blocking minimum the app
+    /// waits with no Update button; at or above it, the app works as usual.
+    @Test func withNoAnswerFromRomeCloudTheInstancesOwnReleaseDecides() async {
+        for (version, blocks) in [("1.1.150", true), ("1.1.190", false), ("dev", false)] {
+            let (updater, backend, _) = updater(on: version)
+            backend.check = .failure(APIError.server(status: 503, message: "pantheon_unconfigured"))
+            backend.buildVersion = version
+            await updater.attach(backend: backend, instanceID: "i1")
+            #expect(updater.blocking == blocks, "\(version)")
+            #expect(updater.belowMinimum == blocks, "\(version)")
+            #expect(!updater.canClose, "\(version)")
+            #expect(updater.offered == nil, "\(version)")
+            if blocks { #expect(updater.state == .unsupported(current: version)) } else { #expect(updater.cannotCheck, "\(version)") }
+            updater.reset()
+        }
+        // Unreadable too: nothing is held against the instance.
+        let (updater, backend, _) = updater(on: "1.1.150")
+        backend.check = .failure(APIError.network)
+        backend.buildVersion = nil
+        await updater.attach(backend: backend, instanceID: "i1")
+        #expect(!updater.blocking)
+    }
+
+    /// Updated where it runs, Try again reads it again and lets the app through.
+    @Test func tryAgainOnAnUnsupportedInstanceReadsItAgain() async {
+        let (updater, backend, _) = updater(on: "1.1.150")
+        backend.check = .failure(APIError.server(status: 503, message: "pantheon_unconfigured"))
+        backend.buildVersion = "1.1.150"
+        await updater.attach(backend: backend, instanceID: "i1")
+        #expect(updater.blocking)
+        backend.buildVersion = "1.1.197"
+        await updater.check()
+        #expect(!updater.blocking)
+    }
+
     /// At or above both minimums: offered in the drawer only, as before.
     @Test func aSupportedInstanceIsOnlyOffered() async {
         let (updater, backend, _) = updater(on: "1.1.197")

@@ -289,6 +289,10 @@ final class InstanceUpdater {
         case upToDate
         /// The check could not decide; the app works as usual.
         case unknown(reason: String)
+        /// Rome Cloud could not answer, as for a Rome it does not run, and the
+        /// instance's own `/build-info` says it is below the blocking
+        /// minimum: the app waits, and only its owner can update it.
+        case unsupported(current: String)
         /// `latestChanged`: Rome Cloud refused the last target for a newer one.
         case required(current: String?, latest: String, latestChanged: Bool)
         case starting(current: String?, latest: String)
@@ -360,6 +364,7 @@ final class InstanceUpdater {
         case .starting, .updating: return presented || tier == .blocking
         case .required: return presented || pageVariant != nil
         case .failed: return presented || belowMinimum
+        case .unsupported: return true
         case .idle, .upToDate, .unknown: return false
         }
     }
@@ -371,6 +376,7 @@ final class InstanceUpdater {
     var belowMinimum: Bool {
         switch state {
         case .required, .failed: return tier == .blocking
+        case .unsupported: return true
         default: return false
         }
     }
@@ -586,7 +592,17 @@ final class InstanceUpdater {
         do { result = .success(try await backend.upgradeCheck()) } catch { result = .failure(error) }
         noteRunning(result)
         guard mine == generation else { return }
-        apply(UpdateGate.verdict(result), latestChanged: false)
+        let verdict = UpdateGate.verdict(result)
+        if case .unknown = verdict, let version = try? await backend.buildInfo().version,
+           UpdateGate.tier(version, minimums: minimums) == .blocking {
+            guard mine == generation else { return }
+            runningVersion = version
+            runsInBackground = false
+            state = .unsupported(current: version)
+            return
+        }
+        guard mine == generation else { return }
+        apply(verdict, latestChanged: false)
     }
 
     private func checkWhileWaiting(_ pending: PendingUpgrade) async {
