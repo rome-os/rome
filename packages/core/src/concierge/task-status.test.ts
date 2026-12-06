@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { approvalWaits } from "../test/open-waits.js";
 import {
   type ConciergeTaskFacts,
-  legacyTaskState,
   messageStatus,
   parseTaskStatus,
   taskStatus,
@@ -161,18 +160,6 @@ describe("messageStatus", () => {
   });
 });
 
-describe("legacyTaskState", () => {
-  it("maps each status to the state an app from before reads", () => {
-    expect(legacyTaskState({ status: "needs_you", endReason: null })).toBe("needs_user");
-    expect(legacyTaskState({ status: "active", endReason: null })).toBe("doing");
-    expect(legacyTaskState({ status: "later", endReason: null })).toBe("watching");
-    expect(legacyTaskState({ status: "ended", endReason: "done" })).toBe("done");
-    for (const endReason of ["failed", "stopped", "no_response"] as const) {
-      expect(legacyTaskState({ status: "ended", endReason })).toBe("dropped");
-    }
-  });
-});
-
 describe("parseTaskStatus", () => {
   it("reads a status it does not know as active, and an end reason it does not know as done", () => {
     expect(parseTaskStatus("sleeping", null)).toEqual({ status: "active", endReason: null });
@@ -261,16 +248,16 @@ describe("ConciergeTasks status", () => {
     expect(await statusOf()).toMatchObject({ status: "ended", endReason: "stopped" });
   });
 
-  it("sends each row with its status, the chat's name, and the old state mapped from it", async () => {
+  it("sends each row with its status and the chat's name", async () => {
     await make();
     running.add("task-chat");
     expect(await tasks.listForPanel()).toMatchObject([
-      { id: "task-chat", title: "Flights", status: "active", endReason: null, state: "doing" },
+      { id: "task-chat", title: "Flights", status: "active", endReason: null },
     ]);
     running.delete("task-chat");
     waiting.set("task-chat", NOW - HOUR);
     expect(await tasks.listForPanel()).toMatchObject([
-      { status: "needs_you", state: "needs_user", waitingSince: NOW - HOUR },
+      { status: "needs_you", waitingSince: NOW - HOUR },
     ]);
   });
 
@@ -352,7 +339,7 @@ describe("ConciergeTasks status", () => {
     expect(told.at(-1)).toMatchObject({ status: "active" });
     await repo.markReported(["task-chat"]);
     await flush();
-    expect(told.at(-1)).toMatchObject({ status: "ended", endReason: "failed", state: "dropped" });
+    expect(told.at(-1)).toMatchObject({ status: "ended", endReason: "failed" });
   });
 
   it("shows a message working while its task chat is active, clears while it needs its owner, and settles once the result is told", async () => {

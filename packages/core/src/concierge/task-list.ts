@@ -14,7 +14,6 @@ import {
   type TaskListTaskItem,
   type TaskListTrigger,
   type TaskListParts,
-  groupTaskList,
   groupTaskPanel,
   pageTaskList,
 } from "@rome/api-types/task-list";
@@ -115,18 +114,14 @@ export interface TaskListChange {
 export class ChatTaskList {
   constructor(private readonly deps: ChatTaskListDeps) {}
 
-  /**
-   * Everything that runs for Concierge chat `chatId` of owner `owner`,
-   * grouped as the two views were, or as the one panel is.
-   */
+  /** Everything that runs for Concierge chat `chatId` of owner `owner`, in its groups. */
   async read(
     chatId: string,
     owner: ConciergeOwner,
-    page: { endedBefore?: string; grouping?: "views" | "panel" } = {},
+    page: { endedBefore?: string } = {},
   ): Promise<TaskListResponse> {
     const parts = await this.parts(chatId, owner);
-    const group = page.grouping === "panel" ? groupTaskPanel : groupTaskList;
-    return { chatId, groups: pageTaskList(group(parts), page.endedBefore) };
+    return { chatId, groups: pageTaskList(groupTaskPanel(parts), page.endedBefore) };
   }
 
   /** The rows of chat `chatId`'s list, before grouping: what its row actions may act on. */

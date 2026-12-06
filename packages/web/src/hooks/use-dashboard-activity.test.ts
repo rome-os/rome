@@ -158,28 +158,17 @@ describe("watchDashboardActivity", () => {
 });
 
 describe("inPhoneAppWebView", () => {
-  it("knows the phone app's web view by its marker, and an older build's by a missing Safari token", () => {
-    // A build with the marker.
+  it("knows the phone app's web view by its marker", () => {
     expect(
       inPhoneAppWebView(
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 RomeiOS/1.4.0",
       ),
     ).toBe(true);
-    // An installed build from before it: a bare WKWebView on iPhone and iPad.
-    expect(
-      inPhoneAppWebView(
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-      ),
-    ).toBe(true);
-    expect(
-      inPhoneAppWebView(
-        "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-      ),
-    ).toBe(true);
   });
 
-  it("leaves Safari, other iOS browsers and desktop browsers counting", () => {
+  it("leaves Safari, other iOS browsers, other apps' web views and desktop browsers counting", () => {
     for (const userAgent of [
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.0.0 Mobile/15E148 Safari/604.1",
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
