@@ -481,7 +481,7 @@ describe("/chats/:chatId/tasks", () => {
     // Any member turns it on there.
     expect((await turnOn(guardian)).status).toBe(201);
     expect(kindsIn(await read("ann-main", ann))).toEqual({
-      scheduled: ["routine Morning nudge"],
+      later: ["routine Morning nudge"],
     });
     expect(kindsIn(await read("concierge"))).toEqual({});
   });
