@@ -595,11 +595,9 @@ final class InstanceUpdater {
         let mine = generation
         let release = try? await backend.buildInfo().version
         guard mine == generation else { return }
-        // A page that already offers the update keeps its Update button.
-        if !isOffering, let release, isBelowBlocking(release) {
-            hold(release)
-            return
-        }
+        // Held at once; Rome Cloud's answer may then offer the update. A page
+        // that already offers it keeps its Update button meanwhile.
+        if !isOffering, let release, isBelowBlocking(release) { hold(release) }
         let result: Result<UpgradeCheck, Error>
         do { result = .success(try await backend.upgradeCheck()) } catch { result = .failure(error) }
         noteRunning(result)
