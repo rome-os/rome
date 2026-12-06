@@ -1,4 +1,4 @@
-# One long-lived helper per Mac decides Computer Use access
+# One long-lived helper per Mac user decides Computer Use access
 
 - **Status**: Accepted
 - **Date**: 2026-12-06
@@ -34,12 +34,12 @@ The helper today is started for each session and exits afterwards, so nothing on
 
 ## Decision
 
-macOS owns its permissions. One long-lived helper per Mac user owns everything else about access: the lease, the Mac's single slot, the cooldown, and app answers. It makes the final decision before each action. Every other layer mirrors the helper's latest report, ordered by helper run and revision. A mirror may refuse on its own but never allow.
+macOS owns its permissions. One long-lived helper per Mac user owns everything else about access: the lease, the user's single slot, the cooldown, and app answers. It makes the final decision before each action. Every other layer mirrors the helper's latest report, ordered by helper run and revision. A mirror may refuse on its own but never allow.
 
 ## Alternatives
 
 - **Core decides, and the helper only executes.** This is the common design for remote agents. Rejected because Core cannot see a permission being deleted, the person pressing Stop, or the Mac sleeping. It would act on stale facts between reports, and nothing local would say no to a confused Core.
-- **The host on the Mac owns the lease, and the helper keeps a veto on each input.** Rejected because the host and the helper restart independently, so each would keep its own copy of the lease. A Mac connected to two Rome instances runs two hosts, and neither can hold the Mac's single slot.
+- **The host on the Mac owns the lease, and the helper keeps a veto on each input.** Rejected because the host and the helper restart independently, so each would keep its own copy of the lease. A Mac connected to two Rome instances runs two hosts, and neither can hold the user's single slot.
 - **Every layer keeps its own state and they synchronize.** Rejected because this is the design that produced the bugs above. The layers' expiry and restart rules multiply into states that no single layer's tests reach.
 - **Keep a helper per session, with per-Mac state in a shared file.** Rejected because every session would race on the file, and a crashed session would leave the slot taken with nothing alive to release it.
 
