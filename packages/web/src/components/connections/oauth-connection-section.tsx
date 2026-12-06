@@ -7,7 +7,11 @@ import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-s
 import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { warnIfAccessKept } from "@/components/connections/access-kept-warning";
-import { revokeConnectionGrant } from "@/lib/connections-api";
+import {
+  INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
+  revokeConnectionGrant,
+} from "@/lib/connections-api";
+import { clearJustConnected, isJustConnected } from "@/lib/just-connected";
 import { isElectronShell } from "@/lib/electron-shell";
 import {
   connectionIdentitySubtitle,
@@ -16,7 +20,8 @@ import {
 } from "@/lib/connection-cards";
 
 /**
- * Hand the guardian to the broker.
+ * Hand the guardian to the broker, or to GitHub's page that installs Rome's
+ * GitHub App.
  *
  * In the desktop shell that has to be the SYSTEM browser. The Electron window
  * is a fresh session with no keychain and no platform authenticator, so an
@@ -84,17 +89,40 @@ export function OAuthConnectionSection({
   const label = card.label;
   const shopifyInstallUrl = card.service === "shopify" ? (card.connect?.url ?? null) : null;
   // Rome's GitHub App reaches only the repositories it is installed on, which
-  // the guardian picks on GitHub, before or after connecting here.
+  // the guardian picks on GitHub. The page opens where the broker does, and
+  // GitHub's Setup URL brings the browser back here through Rome Cloud.
   const githubAppInstallUrl = card.install?.url ?? null;
-  const noRepositories = card.install?.installations === 0;
+  const installations = card.install?.installations ?? null;
+  const noRepositories = installations === 0;
   const githubAppInstallLink = (variant: "default" | "outline", size?: "sm") =>
     githubAppInstallUrl ? (
-      <Button asChild variant={variant} size={size}>
-        <a href={githubAppInstallUrl} target="_blank" rel="noopener noreferrer">
-          {t("connections.oauth.githubApp.install")}
-        </a>
+      <Button variant={variant} size={size} onClick={() => openAuthorizeUrl(githubAppInstallUrl)}>
+        {t("connections.oauth.githubApp.install")}
       </Button>
     ) : null;
+
+  // A connect of Rome's GitHub App that reaches no installation goes straight
+  // on to GitHub's install page, so connecting and picking repositories is one
+  // trip. "Just connected" is the callback's mark on the way here, or a setup
+  // this card saw finish (the desktop shell, whose callback ran in the system
+  // browser). It lasts until the installations are known, so a later change
+  // never sends the guardian away, and no longer than the dashboard's quick
+  // reads of an unknown count: a late answer must not pull the guardian off a
+  // page they are by then using.
+  const [justConnected, setJustConnected] = useState(() => isJustConnected(card.service));
+  useEffect(() => {
+    clearJustConnected(card.service);
+  }, [card.service]);
+  useEffect(() => {
+    if (!justConnected) return;
+    const expire = setTimeout(() => setJustConnected(false), INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
+    return () => clearTimeout(expire);
+  }, [justConnected]);
+  useEffect(() => {
+    if (!justConnected || slot.state !== "working" || installations === null) return;
+    setJustConnected(false);
+    if (installations === 0 && githubAppInstallUrl) openAuthorizeUrl(githubAppInstallUrl);
+  }, [justConnected, slot.state, installations, githubAppInstallUrl]);
 
   // The setup addresses the connection by id, or by the bare service name when
   // the guardian has never connected (the terminal grant mints the row).
@@ -103,6 +131,7 @@ export function OAuthConnectionSection({
     grant: slot.grant ?? "",
     activeCid: slot.activeSetupCid,
     onDone: () => {
+      setJustConnected(true);
       void onRefresh();
     },
   });
@@ -261,7 +290,6 @@ export function OAuthConnectionSection({
                 {setup.busy && <Spinner data-icon="inline-start" label={t("common.connecting")} />}
                 {t("common.connect")}
               </Button>
-              {githubAppInstallLink("outline")}
             </div>
           </div>
         )}

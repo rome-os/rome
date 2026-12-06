@@ -4,6 +4,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import * as sonner from "sonner";
 import i18n from "@/i18n";
+import { clearJustConnected, isJustConnected } from "@/lib/just-connected";
 import { rememberLoginReturn } from "@/lib/login-return";
 import CallbackPage from "./CallbackPage";
 
@@ -22,6 +23,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  clearJustConnected("github");
 });
 
 function renderCallback(search: string) {
@@ -171,6 +173,8 @@ describe("CallbackPage return-leg routing", () => {
     // still-redeeming setup and settles it to connected.
     const landed = await screen.findByTestId("landed-on");
     expect(landed.textContent).toBe("/settings/connections/github");
+    // The page it lands on learns the connect just finished.
+    expect(isJustConnected("github")).toBe(true);
   });
 
   it("tells the guardian a fix ended the connection when it reached another account", async () => {
@@ -404,6 +408,8 @@ describe("CallbackPage identity routing", () => {
     expect(screen.queryByText(/Connected/)).toBeNull();
     // Nowhere to send it — the page has to be the ending.
     expect(screen.queryByTestId("landed-on")).toBeNull();
+    // The desktop shell's own window learns it from the setup it watches.
+    expect(isJustConnected("github")).toBe(false);
   });
 
   it("still returns a guardian to the connection's own page", async () => {

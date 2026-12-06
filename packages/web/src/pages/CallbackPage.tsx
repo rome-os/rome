@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { takeLoginReturn } from "@/lib/login-return";
 import { isTerminalSetup, submitSetupReturn } from "@/lib/setup-api";
 import { followSetupForEnded } from "@/components/setup/use-setup";
+import { markJustConnected } from "@/lib/just-connected";
 
 interface OAuthRedeemPayload {
   nextPath?: string;
@@ -149,6 +150,9 @@ function handleOAuthReturnOnce(
         returned.cid && returned.state && !isTerminalSetup(returned.state)
           ? returned.cid
           : undefined;
+      // The connection's page may have a next step for a connect that just
+      // finished (Rome's GitHub App goes on to pick repositories).
+      if (returned.connectionKind) markJustConnected(returned.connectionKind);
       return {
         redirect: connectionPath(returned.connectionKind),
         ...(ended ? { ended } : {}),
