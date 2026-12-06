@@ -1,4 +1,4 @@
-# The Mac helper decides Computer Use access, and every other layer mirrors it
+# One long-lived helper per Mac decides Computer Use access
 
 - **Status**: Accepted
 - **Date**: 2026-12-06
@@ -6,45 +6,47 @@
 
 ## Context
 
-Whether a chat may act on a Mac right now depends on facts that change outside Rome. The person can turn a macOS permission off in System Settings, delete it with `tccutil reset`, turn Computer Use off in the Mac app, press Stop, or walk away until a lease times out. Only the helper on the Mac can observe these facts and enforce them before input reaches an app.
+Whether a chat may act on a Mac right now depends on facts that change outside Rome, and Rome must decide it more than once a second. The person can:
+- turn a macOS permission off, or delete it with `tccutil reset`
+- turn Computer Use off in the Mac app
+- press Stop
+- let the Mac sleep
 
-Until this decision, the same answer was kept in about eight places, each with its own expiry, revoke, and restart behavior:
+A Mac can also be connected to several Rome instances at once.
 
+The usual design for a remote agent keeps authorization on the server and treats the local program as an executor. Rome started that way and then spread the answer across about eight places:
 - macOS
 - the helper's parent and worker processes
 - the helper's session approval
-- the host's per-chat session, in a legacy and a scoped form
+- the host's session, in a legacy and a scoped form
 - the device switch
 - Core's request table
 - the chat card
 - the Mac app's onboarding and settings pages
 
-Two acceptance runs and two code reviews (December 2026, tracked in #2958) found that nearly every remaining bug sat between two of these copies:
-
-- the card still showed "authorized" after a revoke
+Each had its own expiry, revoke, and restart behavior. Two acceptance runs and two code reviews in December 2026 (#2958) found nearly every remaining bug between two of these copies:
+- the card kept "authorized" after a revoke
 - the parent process set a worker's revoke back to "authorized"
 - a late approval undid an opt-out
 - a card waited forever after a Core restart
 
-Each fix aligned one pair of copies. Each feature added another copy.
-
-Shipped computer-use products converge on the same split. The local executor checks before every action, and remote surfaces show a cached state that each product admits may lag. Examples are Claude desktop and Cowork, the OpenAI Work local agent, and Windows agent workspace.
+The helper today is started for each session and exits afterwards, so nothing on the Mac outlives one session. Per-Mac rules such as one chat at a time, a cooldown after a deny, and an always-allowed app list need an owner that does.
 
 ## Decision
 
-The helper is the only place that decides whether an action may run. It owns the macOS permissions, the switch as applied on the Mac, the lease, and app answers. It reports each change with a rising revision. The host, Core, the chat card, and the Mac app keep the latest report and never move a status toward "allowed" on their own. A higher revision always replaces a lower one, whatever the two statuses are.
+macOS owns its permissions. One long-lived helper per Mac user owns everything else about access: the lease, the Mac's single slot, the cooldown, and app answers. It makes the final decision before each action. Every other layer mirrors the helper's latest report, ordered by helper run and revision. A mirror may refuse on its own but never allow.
 
 ## Alternatives
 
-- **Core decides, and the helper only executes.** Rejected: Core cannot see a macOS permission being deleted or the person pressing Stop. It would act on stale facts between reports, and a compromised or confused Core could drive the Mac with nothing local saying no.
-- **Every layer keeps its own state and they synchronize.** Rejected: this is the design that produced the bugs above. Each layer's expiry and restart rules multiply the states, and unit tests in each layer pass while the layers disagree.
-- **The host on the Mac decides, and the helper only executes.** Rejected: the host is a Node process without the macOS permissions. It can only ask the helper, so its answer is always a copy.
-- **Remote surfaces ask the helper synchronously before showing anything.** Rejected: the Mac is often offline or asleep. The surfaces still need a cached state, and they must say when it is stale.
+- **Core decides, and the helper only executes.** This is the common design for remote agents. Rejected because Core cannot see a permission being deleted, the person pressing Stop, or the Mac sleeping. It would act on stale facts between reports, and nothing local would say no to a confused Core.
+- **The host on the Mac owns the lease, and the helper keeps a veto on each input.** Rejected because the host and the helper restart independently, so each would keep its own copy of the lease. A Mac connected to two Rome instances runs two hosts, and neither can hold the Mac's single slot.
+- **Every layer keeps its own state and they synchronize.** Rejected because this is the design that produced the bugs above. The layers' expiry and restart rules multiply into states that no single layer's tests reach.
+- **Keep a helper per session, with per-Mac state in a shared file.** Rejected because every session would race on the file, and a crashed session would leave the slot taken with nothing alive to release it.
 
 ## Consequences
 
-- Any new surface that shows Computer Use state reads the helper's latest report through one shared source. It does not derive state from capabilities, timers, or its own probes.
-- Core may refuse on its own, for example a shared chat or a busy Mac. It may never allow on its own.
-- A remote surface can show an outdated "active" for a few seconds after a revoke. The Mac refuses the next action anyway. The design doc bounds this delay.
-- The helper must detect revocation without trusting cached macOS answers. That costs a heartbeat and a probe per check.
-- The legacy session path and controller-auth v1 hold a second copy of the state, so they are removed after a minimum-version gate.
+- The helper becomes a launch agent or login item. Hosts connect to it instead of spawning their own.
+- A revision is meaningful only within one helper run. A mirror that sees a new run drops the old state, and an ended lease stays ended whatever arrives later.
+- Any new surface that shows Computer Use state reads the shared mirror. It never works out state from capabilities, timers, or its own probes.
+- A remote surface can lag the Mac. The design doc bounds the lag and requires showing unknown once it is exceeded.
+- The legacy session path and controller-auth v1 hold another copy of the state. They are removed after a minimum-version gate.
