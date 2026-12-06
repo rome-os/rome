@@ -570,8 +570,11 @@ final class InstanceUpdater {
 
     // MARK: Checking
 
-    /// Asks whether the instance is behind. While an upgrade is underway it
-    /// probes for the target instead; a check would fail while it restarts.
+    /// Asks whether the instance is behind. Its own `/build-info` answers
+    /// first, with no Rome Cloud on the way, so an instance below the blocking
+    /// minimum is held at once; Rome Cloud's check then only decides whether
+    /// an update is offered. While an upgrade is underway it probes for the
+    /// target instead; a check would fail while it restarts.
     func check() async {
         guard let backend, let instanceID else { return }
         if case .starting = state { return }
@@ -590,11 +593,35 @@ final class InstanceUpdater {
         if case .updating = state { return }
         generation += 1
         let mine = generation
+        let release = try? await backend.buildInfo().version
+        guard mine == generation else { return }
+        // A page that already offers the update keeps its Update button.
+        if !isOffering, let release, isBelowBlocking(release) {
+            hold(release)
+            return
+        }
         let result: Result<UpgradeCheck, Error>
         do { result = .success(try await backend.upgradeCheck()) } catch { result = .failure(error) }
         noteRunning(result)
         guard mine == generation else { return }
-        await apply(UpdateGate.verdict(result), latestChanged: false)
+        await apply(UpdateGate.verdict(result), latestChanged: false, release: release)
+    }
+
+    private var isOffering: Bool {
+        if case .required = state { return true }
+        return false
+    }
+
+    private func isBelowBlocking(_ release: String) -> Bool {
+        UpdateGate.tier(release, minimums: minimums) == .blocking
+    }
+
+    /// Holds the app on an instance whose own release is below the blocking
+    /// minimum, with no update offered for it.
+    private func hold(_ release: String) {
+        runningVersion = release
+        runsInBackground = false
+        state = .unsupported(current: release)
     }
 
     private func checkWhileWaiting(_ pending: PendingUpgrade) async {
@@ -624,18 +651,19 @@ final class InstanceUpdater {
         poll = nil
     }
 
-    /// Puts the verdict up. One that could not decide reads the instance's
-    /// own `/build-info` first: Rome Cloud may not run this Rome, and below
-    /// the blocking minimum the app must wait all the same.
-    private func apply(_ verdict: UpdateGate.Verdict, latestChanged: Bool) async {
-        if case .unknown = verdict, let backend {
-            let mine = generation
-            let version = try? await backend.buildInfo().version
-            guard mine == generation else { return }
-            if let version, UpdateGate.tier(version, minimums: minimums) == .blocking {
-                runningVersion = version
-                runsInBackground = false
-                state = .unsupported(current: version)
+    /// Puts the verdict up. One that offers no update goes by the instance's
+    /// own `/build-info`, `release` when it was just read: Rome Cloud may not
+    /// run this Rome, and below the blocking minimum the app waits all the same.
+    private func apply(_ verdict: UpdateGate.Verdict, latestChanged: Bool, release: String?? = nil) async {
+        if case .required = verdict {} else if let backend {
+            var version = release ?? nil
+            if release == nil {
+                let mine = generation
+                version = try? await backend.buildInfo().version
+                guard mine == generation else { return }
+            }
+            if let version, isBelowBlocking(version) {
+                hold(version)
                 return
             }
         }

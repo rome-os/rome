@@ -91,6 +91,23 @@ import Testing
         #expect(!updater.blocking)
     }
 
+    /// The instance's own release answers before Rome Cloud: an old one is
+    /// held at once, then Rome Cloud's offer brings the Update button.
+    @Test func anOldInstanceIsHeldBeforeRomeCloudAnswers() async throws {
+        let (updater, backend, _) = updater(on: "1.1.150")
+        backend.buildVersion = "1.1.150"
+        backend.checkDelay = .milliseconds(300)
+        let attached = Task { await updater.attach(backend: backend, instanceID: "i1") }
+        try await waitFor { updater.blocking }
+        #expect(updater.state == .unsupported(current: "1.1.150"))
+        await attached.value
+        #expect(updater.state == .required(current: "1.1.150", latest: "1.1.198", latestChanged: false))
+        #expect(updater.pageVariant == .blocking)
+        // Checked again while the page offers it: the Update button stays.
+        await updater.check()
+        #expect(updater.pageVariant == .blocking)
+    }
+
     /// A failed update tried again while Rome Cloud cannot answer: the
     /// instance's own release still holds the app.
     @Test func aRetryWithNoAnswerFromRomeCloudStillHoldsAnOldInstance() async {
