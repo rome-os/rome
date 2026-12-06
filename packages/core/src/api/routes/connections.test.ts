@@ -392,6 +392,36 @@ describe("GET /connections", () => {
   });
 });
 
+describe("GET /connections, Rome's GitHub App", () => {
+  it("shows the install page and the installations on the github_app connection only", async () => {
+    const ledger = makeLedger();
+    const fixture = makeBotAll();
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({ ...fixture.descriptor, connectionKind: "github_app" });
+    registry.register({ ...fixture.descriptor, connectionKind: "github" });
+    const conn = await registry.connect("github_app", "GitHub");
+    await registry.giveGrant("github_app", conn.id, "bot", fixture.botCredential());
+    const asked: boolean[] = [];
+    const githubAppInstall = async (connected: boolean) => {
+      asked.push(connected);
+      return { url: "https://github.com/apps/rome-os/installations/new", installations: 0 };
+    };
+
+    const res = await makeApp(registry, { githubAppInstall }).request("/connections");
+    const { connections } = await res.json();
+
+    const byKind = (kind: string) =>
+      connections.find((c: { connectionKind: string }) => c.connectionKind === kind);
+    expect(byKind("github_app").install).toEqual({
+      url: "https://github.com/apps/rome-os/installations/new",
+      installations: 0,
+    });
+    expect(byKind("github").install).toBeUndefined();
+    // Asked once, for the working connection.
+    expect(asked).toEqual([true]);
+  });
+});
+
 describe("GET /connections/:id", () => {
   it("returns the list shape plus per-grant detail, normalized to ISO strings", async () => {
     const registry = new ConnectionRegistry({

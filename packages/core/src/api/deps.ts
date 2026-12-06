@@ -15,6 +15,7 @@ import type { ConciergeService } from "../concierge/service.js";
 import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { AppConnectionAccessRepository } from "../connections/app-connection-access.js";
+import type { GithubAppInstall } from "../connections/github-app/install.js";
 import type { Person } from "../identity/identity.js";
 import type {
   Channels,
@@ -337,6 +338,9 @@ export interface ApiDeps {
    *  registry; drives the generic setup routes. Present only when the
    *  registry is. */
   setupManager?: SetupManager;
+  /** Where to install Rome's GitHub App and how many installations the
+   *  `github_app` connection reaches, shown on its view. */
+  githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
 }
 
 export interface ApiHandle {

@@ -162,6 +162,10 @@
       "reconnect": "重新连接",
       "reconnecting": "正在重新连接账户…",
       "resumePending": "你已开始连接 {{label}} 但尚未完成。请在 {{label}} 上继续，或取消。",
+      "githubApp": {
+        "install": "去 GitHub 安装 / 选仓库",
+        "noRepositories": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。"
+      },
       "shopify": {
         "connect": "在 Shopify 中连接",
         "ownApp": "使用你自己的 Shopify 应用",

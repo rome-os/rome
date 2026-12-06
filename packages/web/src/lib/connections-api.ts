@@ -53,6 +53,15 @@ export interface ConnectHint {
   unavailableReason: string | null;
 }
 
+/** Rome's GitHub App (`github_app`): where to install it and pick repositories. */
+export interface GithubAppInstall {
+  /** GitHub's install page, or null while Rome Cloud does not name it. */
+  url: string | null;
+  /** How many installations the connected account reaches, or null when
+   *  unknown: not connected, or GitHub did not answer. */
+  installations: number | null;
+}
+
 export interface ApiConnection extends ConnectionAccountFields {
   /** Ledger connection id, or null for an offerable placeholder — a registered
    *  service the guardian has never connected. */
@@ -79,6 +88,8 @@ export interface ApiConnection extends ConnectionAccountFields {
   /** The values the kind's group chats run on where nobody set one. Null
    *  for a kind with no chats, and absent from a core that predates it. */
   chatRuleDefaults?: ChatSettings | null;
+  /** Rome's GitHub App only. Absent for every other kind. */
+  install?: GithubAppInstall;
 }
 
 export async function fetchConnections(): Promise<ApiConnection[]> {

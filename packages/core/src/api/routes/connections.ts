@@ -21,6 +21,7 @@ import type { ConnectionRegistry } from "../../connections/index.js";
 import type { GrantValue } from "../../connections/grant.js";
 import { reachedAccount } from "../../connections/connection.js";
 import { actStatusOf } from "../../connections/acts-with-grant.js";
+import type { GithubAppInstall } from "../../connections/github-app/install.js";
 import { accessKept, disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
@@ -143,6 +144,9 @@ export interface ConnectionView
   /** The values the kind's group chats run on where nobody set one: its
    *  fixed values, else Core's defaults. Null for a kind with no chats. */
   chatRuleDefaults: ChatSettings | null;
+  /** Rome's GitHub App (`github_app`) only: where to install it and pick
+   *  repositories, and how many installations the connection reaches. */
+  install?: GithubAppInstall;
 }
 
 /** Per-grant extras for the detail view — grant envelope fields the list
@@ -404,7 +408,17 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
-    const connections = await listConnectionViews(deps, { platform, accountId });
+    const views = await listConnectionViews(deps, { platform, accountId });
+    const install = deps.githubAppInstall;
+    const connections = install
+      ? await Promise.all(
+          views.map(async (view) =>
+            view.connectionKind === "github_app"
+              ? { ...view, install: await install(view.state === "working") }
+              : view,
+          ),
+        )
+      : views;
     c.header("Cache-Control", "no-store");
     return c.json({ connections });
   });
