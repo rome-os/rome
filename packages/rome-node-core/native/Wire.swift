@@ -1,15 +1,35 @@
+import CoreGraphics
 import CryptoKit
 import Darwin
 import Foundation
+
+struct WindowOccluder {
+    let pid: pid_t
+    let bundleId: String?
+    let app: String
+    let layer: Int32
+    let window: CGWindowID
+    let bounds: CGRect
+
+    var metadata: [String: Any] {
+        var fields: [String: Any] = [
+            "pid": pid, "app": app, "layer": layer, "window": window,
+            "bounds": [bounds.origin.x, bounds.origin.y, bounds.width, bounds.height],
+        ]
+        fields["bundleId"] = bundleId
+        return fields
+    }
+}
 
 struct Request: Decodable {
     let v: Int
     let id: String
     let method: String
     let params: Parameters?
+    let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params
+        case v, id, method, params, includeOccluder
     }
 
     init(from decoder: Decoder) throws {
@@ -17,6 +37,7 @@ struct Request: Decodable {
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
+        includeOccluder = try method == "act" && fields.decodeIfPresent(Bool.self, forKey: .includeOccluder) == true
         if method == "authorize" {
             // Preserve the request ID so an invalid proof consumes the challenge and receives auth_failed.
             params = try? fields.decode(Parameters.self, forKey: .params)
@@ -312,8 +333,15 @@ enum Wire {
                          binary: image?.png ?? Data())
     }
 
-    static func failure(_ id: String?, _ code: String) throws -> Data {
-        try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": ["code": code]])
+    static func failure(_ id: String?, _ code: String, occluder: WindowOccluder? = nil) throws -> Data {
+        var error: [String: Any] = ["code": code]
+        error["occluder"] = occluder?.metadata
+        return try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": error])
+    }
+
+    static func failure(_ request: Request, _ failure: Failure) throws -> Data {
+        // Legacy hosts reject error fields they did not request.
+        try Wire.failure(request.id, failure.code, occluder: request.includeOccluder ? failure.occluder : nil)
     }
 
     struct Image {

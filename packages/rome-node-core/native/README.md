@@ -487,6 +487,9 @@ Requests use `{"v":1,"id":"r1","method":"status","params":{}}`. The ID is a
 nonempty string of at most 64 UTF-8 bytes, unique among outstanding requests.
 The binary length is zero. Omit `params` for methods without parameters.
 
+An `act` request can set the optional Boolean `includeOccluder` to `true`
+at the top level, alongside `method` and `params`.
+
 Every reply uses one of these forms. Use `id` to associate replies with
 requests. A framing or request error without a usable ID uses JSON `null`.
 
@@ -494,6 +497,13 @@ requests. A framing or request error without a usable ID uses JSON `null`.
 {"v":1,"id":"r1","ok":true,"result":{"stop":"running"}}
 {"v":1,"id":"r1","ok":false,"error":{"code":"window_unavailable"}}
 ```
+
+An `act` reply with `error.code` set to `window_occluded` can include
+`error.occluder` when `includeOccluder` is `true` and the helper can identify
+the blocking window. The object contains `pid` (process ID), `app` (owner
+name), `layer` (window layer), `window` (window ID), and `bounds` in global
+screen points as `[x, y, width, height]`. It also includes `bundleId` when
+known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |

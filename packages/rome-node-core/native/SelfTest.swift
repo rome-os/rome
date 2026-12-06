@@ -671,7 +671,7 @@ final class SelfTest {
         let normal = stackRow(normalID, 101, bounds)
         let popupID: CGWindowID = 9, blockerID: CGWindowID = 10, shieldID: CGWindowID = 11
         let popup = stackRow(popupID, target.pid, bounds, layer: 3)
-        let blocker = stackRow(blockerID, 101, bounds, layer: 3)
+        let blocker = stackRow(blockerID, 101, bounds, layer: 3, owner: "universalAccessAuthWarn")
         let shield = stackRow(shieldID, target.pid, bounds, layer: CGWindowLevelForKey(.screenSaverWindow))
         let spoof = stackRow(21, 101, display, layer: dockLevel, owner: "Dock")
         let path = TrustedDockOverlay.executablePath
@@ -718,7 +718,14 @@ final class SelfTest {
         }
         try verify([dock, popup]) { _ in popupID }
         try rejects("window_occluded") { try verify([dock, popup], at: point) { _ in popupID } }
-        try rejects("window_occluded") { try verify([dock, blocker]) { _ in blockerID } }
+        do {
+            try verify([dock, blocker]) { _ in blockerID }
+            throw Failure("self-test: expected the alert below the Dock to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let occluder = failure.occluder
+            try expect(occluder?.pid == 101 && occluder?.layer == 3 && occluder?.window == blockerID &&
+                       occluder?.bounds == bounds, "reports the hit-tested alert below the Dock")
+        }
         try rejects("window_occluded") { try verify([dock, shield]) { _ in shieldID } }
         let menu101ID: CGWindowID = 12
         let menu101 = stackRow(menu101ID, target.pid, bounds, layer: CGWindowLevelForKey(.popUpMenuWindow))
@@ -1528,6 +1535,33 @@ final class SelfTest {
         for blocker in [foreignPopup, highOverlay] {
             try rejects("window_occluded") { try verify([blocker, expected], at: point) }
             try rejects("window_occluded") { try verify([blocker, expected]) }
+        }
+        var alert = stackRow(18, 123, bounds, layer: 3, owner: "universalAccessAuthWarn")
+        alert[kCGWindowName as String] = "Private alert title"
+        let request = try Wire.request(Data(#"{"v":1,"id":"1","method":"act","includeOccluder":true}"#.utf8))
+        let legacy = try Wire.request(Data(#"{"v":1,"id":"1","method":"act"}"#.utf8))
+        do {
+            try verify([alert, expected])
+            throw Failure("self-test: expected alert to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let (reply, _) = try decode(Wire.failure(request, failure))
+            let occluder = (reply["error"] as? [String: Any])?["occluder"] as? [String: Any]
+            try expect(occluder?["pid"] as? Int == 123 && occluder?["layer"] as? Int == 3 &&
+                       occluder?["window"] as? Int == 18 && occluder?["app"] as? String == "universalAccessAuthWarn" &&
+                       occluder?["bounds"] as? [Double] == [-200, 50, 120, 100] &&
+                       occluder?["title"] == nil, "reports the alert owner and geometry without the title")
+            let (legacyReply, _) = try decode(Wire.failure(legacy, failure))
+            try expect(legacyReply["error"] as? [String: String] == ["code": "window_occluded"],
+                       "a legacy request receives only the error code")
+        }
+        alert[kCGWindowBounds as String] = nil
+        do {
+            try verify([alert, expected])
+            throw Failure("self-test: expected invalid bounds to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let (reply, _) = try decode(Wire.failure(request, failure))
+            try expect(reply["error"] as? [String: String] == ["code": "window_occluded"],
+                       "an unverifiable stack has no occluder")
         }
         try expect((try? verify([highOverlayAway, expected], at: point)) != nil,
                    "a high overlay outside the target does not block input")

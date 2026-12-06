@@ -54,6 +54,7 @@ const MAX_ACTION_IDS = 1024;
 const STOP_TIMEOUT_MS = 1000;
 const COLD_PROBE_WAIT_MS = 1500;
 const empty = new Uint8Array();
+const permissionAlertBundleId = "com.apple.accessibility.universalAccessAuthWarn";
 
 function success(result: unknown, body: Uint8Array = empty): BinaryActionResult {
   return { response: { type: "response", ok: true, result }, body };
@@ -507,7 +508,8 @@ export class ComputerUseHost {
         "and type_text {text}. Pointer coordinates use points from the window's top-left corner. " +
         "button is left, right, or middle. clickCount is 1 to 3 and steps is 1 to 60. " +
         "key is a named key such as Enter or a single grapheme. Each input action except type_text " +
-        "accepts an optional modifiers array of distinct names (command, control, option, shift).",
+        "accepts an optional modifiers array of distinct names (command, control, option, shift). " +
+        "On window_occluded, use error.details.occluder to identify the blocker and, for a macOS system prompt or alert (for example, universalAccessAuthWarn, UserNotificationCenter, CoreServicesUIAgent, or the ScreenCaptureKit picker), ask the user to answer it, then observe the target before retrying with a new actionId.",
       run: async (session, input) => {
         if (!isRecord(input)) throw new ComputerUseError("invalid_request");
         const { actionId, ...args } = input;
@@ -817,6 +819,22 @@ export class ComputerUseHost {
           isUuid(args.binding)
         ) {
           this.releaseBinding(session, args.binding);
+        }
+        if (code === "window_occluded" && cause instanceof ComputerUseError && cause.occluder) {
+          const { occluder } = cause;
+          const { app, pid, layer } = occluder;
+          // The owner name is only trusted when the helper could not read a bundle ID.
+          const permissionAlert = occluder.bundleId
+            ? occluder.bundleId === permissionAlertBundleId
+            : app === "universalAccessAuthWarn";
+          // macOS leaves these alerts up after the grant, and Deny does not revoke it.
+          const advice = permissionAlert
+            ? "It is a macOS permission alert. If it asks to let Rome Computer Use control this computer using accessibility features, it is left over from the grant: ask the user to click Deny on it; Computer Use stays allowed. Otherwise ask the user to answer it."
+            : "If it is a system prompt or alert, ask the user to answer it.";
+          const message =
+            `window_occluded: ${JSON.stringify(app)} (pid ${pid}, layer ${layer}) covers the target window. ` +
+            `${advice} Then observe the target before retrying with a new actionId.`;
+          return { response: actionError(code, message, { occluder }), body: empty };
         }
         return code === "capture_limit"
           ? failure("output_too_large")

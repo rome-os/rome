@@ -296,7 +296,7 @@ final class ExecutionHandoff: Sendable {
                 } catch {
                     let failure = error as? Failure
                     permissionFailure = failure?.missingPermission != nil
-                    frame = try Wire.failure(request.id, failure?.code ?? "internal_error")
+                    frame = try Wire.failure(request, failure ?? Failure("internal_error"))
                 }
                 // The parent handles permission errors locally and forwards other frames unchanged.
                 var count = (permissionFailure ? UInt32.max : UInt32(windows.bindingCount)).bigEndian

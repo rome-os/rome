@@ -685,7 +685,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                     } catch {
                         let failure = error as? Failure ?? Failure("internal_error")
                         let reason = permissions?.windowFailure(failure, from: execution) ?? failure
-                        response = try? Wire.failure(request.id, reason.code)
+                        response = try? Wire.failure(request, reason)
                         if execution?.child == nil { count = windows.bindingCount }
                     }
                     if execution?.child != nil || count != previousCount {
