@@ -79,9 +79,20 @@ private struct ScrollState: CustomStringConvertible {
             window.rootViewController = nil
             window.windowScene = nil
         }
-        try await Task.sleep(for: .milliseconds(900))
+        // The kept rows land once their read comes back to the main actor. In
+        // a parallel run every other main-actor test queues there too, and the
+        // read's two hops onto it can take over a second: wait for the read.
+        await workspace.concierge.cachedShown()
         #expect(workspace.concierge.loaded && !workspace.concierge.messages.isEmpty)
-        let scroll = try #require(Self.transcript(in: host.view))
+        // Then for the list to lay the rows out and rest, or give up.
+        var found: UIScrollView?
+        for _ in 0..<500 {
+            window.layoutIfNeeded()
+            found = Self.transcript(in: host.view)
+            if let found, found.contentSize.height > found.bounds.height, abs(Self.state(found).toEnd) < 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let scroll = try #require(found)
         let cached = Self.state(scroll)
         #expect(abs(cached.toEnd) < 1, "kept rows: \(cached)")
         // The composer is under the transcript.

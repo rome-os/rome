@@ -65,8 +65,19 @@ jobs:
             -skipPackagePluginValidation \
             -skipMacroValidation \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -resultBundlePath "$RUNNER_TEMP/unit-tests.xcresult" \
             COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGNING_ALLOWED=NO
+      # The log names a failed Swift Testing test but not the expectation that
+      # failed; the result bundle holds it.
+      - name: Keep the unit test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-tests-xcresult
+          path: ${{ runner.temp }}/unit-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Debug builds can play a recording as the microphone for UI tests. Release
   # must hold no trace of it: no recording source and no launch argument.
@@ -361,6 +372,15 @@ jobs:
               sys.exit(1)
           print("Rule 9 (leg B): interval present for every kind of stop; duration not meaningful with the recording stand-in.")
           PY
+      # The screenshots the UI tests keep are only in the result bundle.
+      - name: Keep the UI test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-tests-xcresult
+          path: ${{ runner.temp }}/ui-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Keep the stand-in's log
         if: always() && steps.standin.outputs.present == 'true'
         uses: actions/upload-artifact@v4

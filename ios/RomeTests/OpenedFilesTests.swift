@@ -66,7 +66,8 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         #expect(FileServerProtocol.asked.map(\.ifNoneMatch) == [nil])
 
         let again = try await backend.linkedFile(report)
-        #expect(again == first)
+        // The same file: on a Mac the listing names it under /private/var.
+        #expect(again.standardizedFileURL == first.standardizedFileURL)
         #expect(text(again) == "first")
         #expect(FileServerProtocol.asked.last?.ifNoneMatch == #"W/"1-5""#)
 

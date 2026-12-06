@@ -510,8 +510,10 @@ describe("voice input socket", () => {
   it("counts the quiet from the end of the last word, however late the provider reports it", async () => {
     const fake = await fakeSoniox();
     fake.onText = (text) => (text === "" ? [{ tokens: [], finished: true }] : []);
+    // The quiet is long next to the audio before the report, so the timer
+    // for audio that stalls has 800 ms to spare while the word comes back.
     const { client, messages, closed } = await dictation(fake, undefined, undefined, {
-      quietLimitMs: 300,
+      quietLimitMs: 1000,
     });
     const frame = new Uint8Array(1600); // 50 ms at 16 kHz
     const audioReceived = () => fake.received.filter((r) => r.kind === "audio").length;
@@ -522,25 +524,25 @@ describe("voice input socket", () => {
     // At 200 ms of audio the provider reports a word that ended at 100 ms.
     fake.say({ tokens: [{ text: "hello", is_final: true, end_ms: 100 }] });
     await until(() => messages.length === 1);
-    while (messages.length < 2) {
-      client.send(frame);
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    // The rest in one burst: frames sent a few ms apart let a slow runner's
+    // gap pass for a stall, which stops the dictation a frame early.
+    for (let i = 0; i < 26; i++) client.send(frame);
     await closed;
 
     expect(messages).toEqual([
       { type: "text", settled: "hello", pending: "" },
       { type: "error", reason: "no-speech" },
     ]);
-    // 100 ms + 300 ms of quiet is 8 frames; counting from the report would be 10.
-    expect(audioReceived()).toBe(8);
+    // 100 ms + 1000 ms of quiet is 22 frames; counting from the report would be 24.
+    expect(audioReceived()).toBe(22);
   });
 
   it("does not count a withdrawn guess as speech", async () => {
     const fake = await fakeSoniox();
     fake.onText = (text) => (text === "" ? [{ tokens: [], finished: true }] : []);
+    // As above: a long quiet, and the rest of the audio in one burst.
     const { client, messages, closed } = await dictation(fake, undefined, undefined, {
-      quietLimitMs: 300,
+      quietLimitMs: 1000,
     });
     const frame = new Uint8Array(1600); // 50 ms at 16 kHz
     const audioReceived = () => fake.received.filter((r) => r.kind === "audio").length;
@@ -552,10 +554,7 @@ describe("voice input socket", () => {
     fake.say({ tokens: [{ text: "hel", is_final: false, end_ms: 50 }] });
     fake.say({ tokens: [] });
     await until(() => messages.length === 2);
-    while (messages.length < 3) {
-      client.send(frame);
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    for (let i = 0; i < 26; i++) client.send(frame);
     await closed;
 
     expect(messages).toEqual([
@@ -563,8 +562,8 @@ describe("voice input socket", () => {
       { type: "text", settled: "", pending: "" },
       { type: "error", reason: "no-speech" },
     ]);
-    // 50 ms + 300 ms of quiet is 7 frames; counting the withdrawal would be 10.
-    expect(audioReceived()).toBe(7);
+    // 50 ms + 1000 ms of quiet is 21 frames; counting the withdrawal would be 24.
+    expect(audioReceived()).toBe(21);
   });
 
   it("stops on time when audio stalls near the end of the quiet", async () => {
