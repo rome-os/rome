@@ -2134,6 +2134,94 @@ final class SelfTest {
         try expect(PermissionSetupState(step: nil, granted: [.accessibility, .screenRecording]).step == nil,
                    "shows completion when setup starts with both grants")
 
+        do {
+            var pending = PermissionSetupState(step: nil, granted: [])
+            try expect(pending.takePrompt { _ in false } == nil, "waiting for AX trust leaves the request pending")
+            try expect(pending.takePrompt { _ in true } == .accessibility && pending.takePrompt() == nil,
+                       "PostEvent can be requested when AX trust arrives without a pane change")
+            let all = Set(PermissionStep.allCases)
+            pending.update([.accessibility], alertsVisible: true)
+            try expect(!pending.showsAlertHint, "an alert does not interrupt the remaining grant")
+            pending.update(all, alertsVisible: true)
+            try expect(pending.step == nil && pending.granted == all && pending.showsAlertHint,
+                       "both grants remain complete while alerts are visible")
+            pending.update(all, alertsVisible: nil)
+            try expect(pending.showsAlertHint, "a failed window read preserves the hint for known alerts")
+            try MainActor.assumeIsolated {
+                var terminated = false
+                let guide = PermissionFlow(defaultRequest, app: .shared) { terminated = true }
+                let done = guide.renderForSelfTest(pending)
+                try expect(done.isEnabled && done.title == defaultRequest.locale[.setupDone] &&
+                           done.keyEquivalent == "\u{1b}" && done.keyEquivalentModifierMask.isEmpty,
+                           "Done and Escape remain available while the alert hint is visible")
+                let panel = try require(done.window, "the guide's panel")
+                panel.orderBack(nil)
+                try expect(panel.isVisible, "the guide is open with a permission alert")
+                done.performClick(nil)
+                try expect(!panel.isVisible && terminated, "Done closes the guide and requests termination with an alert present")
+            }
+            pending.update(all, alertsVisible: false)
+            try expect(!pending.showsAlertHint, "closing the last alert restores the completion message")
+            pending.update(all, alertsVisible: true)
+            try expect(pending.showsAlertHint, "a late alert updates an already completed guide")
+            pending.update([.screenRecording], alertsVisible: true)
+            try expect(pending.step == .accessibility && !pending.showsAlertHint,
+                       "a revoked grant takes priority over leftover alerts")
+            try expect(PermissionSetupState(step: nil, granted: all, alertsVisible: true).showsAlertHint,
+                       "a relaunched guide shows alerts left over after the grants")
+
+            let name = "universalAccessAuthWarn", id = "com.apple.accessibility.universalAccessAuthWarn"
+            var row: [String: Any] = [kCGWindowIsOnscreen as String: true, kCGWindowOwnerPID as String: 42]
+            try expect(hasMacOSPermissionAlerts(in: [row]) { $0 == 42 ? id : nil },
+                       "the owner's bundle identifies an untitled permission alert")
+            row[kCGWindowOwnerName as String] = name
+            try expect(hasMacOSPermissionAlerts(in: [row]) { _ in nil }, "the owner name covers an unavailable bundle ID")
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in "other.app" }, "a different bundle wins over a matching name")
+            row[kCGWindowAlpha as String] = 0.0
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "a transparent window does not keep the guide waiting")
+            row[kCGWindowAlpha as String] = 1.0
+            row[kCGWindowIsOnscreen as String] = false
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "an offscreen window does not keep the guide waiting")
+
+            let files = FileManager.default
+            let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try files.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? files.removeItem(at: root) }
+            let markers = root.appendingPathComponent("markers")
+            let bundle = root.appendingPathComponent("Rome Computer Use.app")
+            let replacement = root.appendingPathComponent("replacement")
+            try files.createDirectory(at: bundle, withIntermediateDirectories: false)
+            try files.createDirectory(at: replacement, withIntermediateDirectories: false)
+            let oldGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            try expect(renamex_np(bundle.path, replacement.path, UInt32(RENAME_SWAP)) == 0,
+                       "swap the helper bundle at the running guide's path")
+            var original = stat()
+            try expect(stat(replacement.path, &original) == 0 && oldGuide.installation == FileIdentity(original),
+                       "the old guide keeps the swapped-out bundle's identity")
+            let won = OSAllocatedUnfairLock(initialState: 0)
+            DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                if claimPostEventPrompt(for: oldGuide.installation, in: markers) {
+                    won.withLock { $0 += 1 }
+                }
+            }
+            try expect(won.withLock { $0 } == 1, "competing guides claim only one PostEvent request per install")
+            let originalMarker = "requested-post-event-\(original.st_dev)-\(original.st_ino)"
+            try expect(try files.contentsOfDirectory(atPath: markers.path) == [originalMarker],
+                       "the old guide writes only the swapped-out bundle's marker")
+            let newGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            try expect(claimPostEventPrompt(for: newGuide.installation, in: markers),
+                       "the replacement at the same path retains its own request")
+            let relaunched = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            try expect(!claimPostEventPrompt(for: relaunched.installation, in: markers),
+                       "a later guide sees the persisted claim")
+            let unsafe = root.appendingPathComponent("unsafe")
+            try files.createDirectory(at: unsafe, withIntermediateDirectories: false)
+            try files.setAttributes([.posixPermissions: 0o777], ofItemAtPath: unsafe.path)
+            try expect(!claimPostEventPrompt(for: oldGuide.installation, in: unsafe) &&
+                       (try files.contentsOfDirectory(atPath: unsafe.path)).isEmpty,
+                       "a writable shared directory cannot claim a PostEvent request")
+        }
+
         let visible = CGRect(x: 100, y: 100, width: 1000, height: 800)
         let panel = CGSize(width: 220, height: 150)
         let anchors: [(CGRect?, CGPoint)] = [

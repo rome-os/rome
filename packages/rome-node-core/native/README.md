@@ -710,6 +710,21 @@ the guide is open (with a slower Screen Recording check while System Settings
 is visible so revocations still update live without background launches once
 Settings is closed).
 
+The guide opens the Accessibility pane so the user can turn on Rome Computer
+Use. If Accessibility is already on but macOS still denies event posting, the
+guide requests event posting once. An empty file named
+`requested-post-event-<device>-<inode>` in `~/.rome-computer-use/` records
+the request for the bundle that the guide found at startup. Entering the
+Screen Recording step requests that permission if it is missing. If the
+app is missing from a pane, the user can drag it into the list.
+
+Once both permissions are on, the session can start. The guide asks the
+user to click Deny on each leftover Accessibility alert that asks to let
+Rome Computer Use control this Mac using accessibility features. The user
+can close the guide with Done or Escape while alerts are visible. If the
+user leaves the guide open, it shows the completion message once the
+alerts are gone.
+
 For device status, the host skips helper staging and permission probing until
 this Mac opts in to Computer Use (`~/.rome-computer-use/opt-in.json` or a
 migrated window-control audit record), reporting `not_set_up` without launching

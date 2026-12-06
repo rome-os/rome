@@ -14,6 +14,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
         case setupGranted, setupPending
         case setupInstructions, setupScreenInstructions, setupDragHint, setupGrantedDetail
         case setupComplete, setupCompleteDetail, setupCompleteReopenDetail
+        case setupCloseAlerts, setupCloseAlertsDetail
         case setupOpenSettings, setupShowInFinder, setupDone, setupClose
         case claimedChat, claimedInstance, claimedNote
     }
@@ -44,6 +45,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "Drag into System Settings", "This permission is on. Select the other step to finish.",
             "All set!", "Rome Computer Use has both permissions.",
             "Rome Computer Use has both permissions. If macOS prompted to “Quit & Reopen”, click it to finish applying access.",
+            "Close the macOS Accessibility alerts", "Click Deny on each alert that asks to let Rome Computer Use control this Mac using accessibility features. Both permissions stay on.",
             "Open System Settings", "Show in Finder", "Done", "Close",
             "Chat: %@", "Instance: %@", "Names come from the requester and are not verified.",
         ],
@@ -66,6 +68,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "拖入「系统设置」", "此权限已开启。请选择另一项完成设置。",
             "设置完成！", "Rome Computer Use 已获得两项权限。",
             "Rome Computer Use 已获得两项权限。如果系统弹出提示，请点击「退出并重新打开」完成生效。",
+            "关闭 macOS 辅助功能提示", "在每个请求允许 Rome Computer Use 通过辅助功能控制此 Mac 的提示中点击「拒绝」。两项权限都会保持开启。",
             "打开系统设置", "在访达中显示", "完成", "关闭",
             "聊天：%@", "实例：%@", "名称由请求方提供，未经验证。",
         ],
@@ -88,6 +91,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "拖入「系統設定」", "這項權限已開啟。請選取另一項以完成設定。",
             "設定完成！", "Rome Computer Use 已取得兩項權限。",
             "Rome Computer Use 已取得兩項權限。如果系統彈出提示，請點擊「結束並重新打開」完成套用。",
+            "關閉 macOS 輔助使用提示", "在每個要求允許 Rome Computer Use 透過輔助使用功能控制此 Mac 的提示中點選「拒絕」。兩項權限都會保持開啟。",
             "打開系統設定", "在 Finder 中顯示", "完成", "關閉",
             "聊天：%@", "執行個體：%@", "名稱由請求方提供，未經驗證。",
         ],
@@ -111,6 +115,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "「システム設定」へドラッグ", "この権限は許可済みです。もう一方の項目を選んで設定を完了してください。",
             "設定が完了しました", "Rome Computer Use に両方の権限が付与されました。",
             "Rome Computer Use に両方の権限が付与されました。システムから確認が表示された場合は「終了して再度開く」をクリックしてください。",
+            "macOS のアクセシビリティの警告を閉じてください", "Rome Computer Use からアクセシビリティ機能を使ったこの Mac の制御を求められたら、各警告で「拒否」をクリックしてください。どちらの権限もオンのままです。",
             "システム設定を開く", "Finder で表示", "完了", "閉じる",
             "チャット：%@", "インスタンス：%@", "名前は要求元の申告で、検証されていません。",
         ],
