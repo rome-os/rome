@@ -608,10 +608,6 @@ final class Workspace {
         await openConcierge()
     }
 
-    /// Reads the instance's settings (the Concierge's name, the AI usage
-    /// setting) and its release now and after each reconnect: an instance
-    /// that restarted, an updated one too, is back. A newer instance also
-    /// announces a rename.
     /// Whether the instance makes thumbnails at 160, 320 and 2048
     /// (`UpdateGate.imageWidthsInstanceVersion`), from its release read on
     /// this connection; false until then.
@@ -623,6 +619,10 @@ final class Workspace {
         makesNewerWidths = (try? await release.supports(UpdateGate.imageWidthsInstanceVersion)) ?? makesNewerWidths
     }
 
+    /// Reads the instance's settings (the Concierge's name, the AI usage
+    /// setting) and its release now and after each reconnect: an instance
+    /// that restarted, an updated one too, is back. A newer instance also
+    /// announces a rename.
     private func watchInstance() {
         guard nameWatch == nil else { return }
         nameWatch = backend.events.subscribe(LiveTopic.chatStatus) { [weak self] event in
