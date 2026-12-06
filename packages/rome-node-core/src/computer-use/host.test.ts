@@ -2558,6 +2558,9 @@ const notFound = { type: "response", ok: true, result: { status: "not_found" } }
 
 function scopedHelper() {
   const helper = Object.assign(fakeHelper(), { scopedConsent: true });
+  helper.accessStatus.mockImplementation((afterRevision) =>
+    afterRevision === undefined ? Promise.resolve(helper.initialAccess) : new Promise(() => {}),
+  );
   let allow!: (approved: typeof helper) => void;
   mock.launch.mockImplementationOnce((options: Parameters<typeof ComputerUseBridge.launch>[0]) => {
     options.onScopedConsent?.();
@@ -2596,6 +2599,10 @@ it("isolates pending requests, one-time redemption, window operations and PNG fr
   cleanups.push(() => audit.close());
   const { helper, allow } = scopedHelper();
   const f = executor(audit);
+  const { capabilities } = (await f.json("system.info"))!.result as unknown as {
+    capabilities: { id: string; connectionId: string }[];
+  };
+  const connectionId = capabilities.find((c) => c.id === "computer_use")!.connectionId;
   const opening = f.json("computer.request_access", { scope: scopeA });
   expect(await f.json("computer.request_access", { scope: scopeA })).toEqual(busy);
   const { requestId, requestToken, status } = (await opening)!.result;
@@ -2650,6 +2657,18 @@ it("isolates pending requests, one-time redemption, window operations and PNG fr
   );
   for (const args of [{ scope: scopeA }, { scope: scopeB }, {}])
     expect(await f.json("computer.request_access", args)).toEqual(busy);
+  expect(await f.json("computer.scoped.windows", { ...grant, connectionId })).toMatchObject({
+    result: { windows: [window] },
+  });
+  expect(audit.hasComputerUseGrant()).toBe(true);
+  expect(audit.list({ action: "computer.windows" })).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        action: "computer.windows",
+        end: expect.objectContaining({ action: "computer.windows", outcome: "ok" }),
+      }),
+    ]),
+  );
   expect(await f.json("computer.windows", grant)).toMatchObject({ result: { windows: [window] } });
   const binding = (await f.json("computer.bind", { ...grant, window: 1 }))!.result.binding;
   const operations = [
@@ -3225,6 +3244,7 @@ it("keeps the scoped grant deadline through operations and permission revisions"
   helper.accessStatus
     .mockReturnValueOnce(permitted.promise)
     .mockReturnValueOnce(revoked.promise)
+    .mockResolvedValueOnce({ status: "authorized", revision: 2 })
     .mockReturnValueOnce(recovered.promise);
   const created = await runHost(host, "computer.request_access", { scope: scopeA });
   if (!created.ok) throw new Error("Expected scoped request");
@@ -3314,4 +3334,86 @@ it.each([
   expect(await f.json("computer.status", { ...poll, requestId: next.requestId })).toEqual(notFound);
   expect(await f.json("computer.cancel", poll)).toMatchObject(error("not_found"));
   expect(second.helper.cancel).not.toHaveBeenCalled();
+});
+
+it.each([
+  "revoked",
+  "cancelled",
+] as const)("checks live consent before redemption when %s", async (end) => {
+  const f = executor();
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  allow();
+  await settle();
+  const poll = { scope: scopeA, requestId, requestToken };
+  const fresh = pendingAccess();
+  helper.accessStatus.mockReturnValueOnce(fresh.promise);
+  const reading = f.json("computer.status", poll);
+  await settle();
+  expect(helper.accessStatus).toHaveBeenCalledWith();
+  if (end === "cancelled") await f.json("computer.cancel", poll);
+  fresh.resolve(
+    end === "cancelled"
+      ? { status: "authorized", revision: 1 }
+      : {
+          status: "needs_system_permission",
+          revision: 2,
+          missing: ["accessibility"],
+          guideOpened: false,
+        },
+  );
+  const reply = await reading;
+  expect(reply).toMatchObject({ result: { status: "cancelled", requestId } });
+  expect(reply!.result).not.toHaveProperty("grantToken");
+});
+
+it("keeps a redeemed grant when a concurrent status receives a stale helper revision", async () => {
+  const f = executor();
+  const { helper, allow } = scopedHelper();
+  const { requestId, requestToken } = (await f.json("computer.request_access", { scope: scopeA }))!
+    .result;
+  allow();
+  await settle();
+  const poll = { scope: scopeA, requestId, requestToken };
+  const first = pendingAccess();
+  const second = pendingAccess();
+  helper.accessStatus.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const winning = f.json("computer.status", poll);
+  const losing = f.json("computer.status", poll);
+  await settle();
+  first.resolve(helper.initialAccess);
+  const grantToken = (await winning)!.result.grantToken;
+  expect(grantToken).toEqual(expect.any(String));
+  second.resolve({ status: "authorized", revision: 2 });
+  const snapshot = (await losing)!.result;
+  expect(snapshot).toMatchObject({ status: "authorized", requestId });
+  expect(snapshot).not.toHaveProperty("grantToken");
+  expect(await f.json("computer.windows", { scope: scopeA, grantToken })).toMatchObject({
+    ok: true,
+  });
+});
+
+it("rotates the scoped connection id and refuses calls pinned before disconnect", async () => {
+  const f = executor();
+  const capability = async () => {
+    const info = (await f.json("system.info"))!.result as unknown as {
+      capabilities: { id: string; connectionId?: string }[];
+    };
+    return info.capabilities.find((c) => c.id === "computer_use")!.connectionId;
+  };
+  const first = await capability();
+  expect(first).toEqual(expect.any(String));
+  const { allow } = scopedHelper();
+  const created = await f.json("computer.scoped.request_access", {
+    scope: scopeA,
+    connectionId: first,
+  });
+  expect(created).toMatchObject({ ok: true, result: { requestToken: expect.any(String) } });
+  allow();
+  f.exec.disconnect();
+  expect(await capability()).not.toBe(first);
+  expect(
+    await f.json("computer.scoped.cancel", { scope: scopeA, connectionId: first }),
+  ).toMatchObject(error("connection_replaced"));
 });

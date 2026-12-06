@@ -13,7 +13,8 @@ import { automatedSource, speaksForGuardian } from "./automated-source.js";
 // WebChatRepository at startup. The contract step folds it into that class.
 
 import { randomUUID } from "node:crypto";
-import type { TranscriptPart } from "@rome/api-types/chat";
+import { v7 as uuidv7 } from "uuid";
+import type { ComputerAccessPart, TranscriptPart } from "@rome/api-types/chat";
 import type {
   Account,
   AgentInputState,
@@ -683,26 +684,35 @@ export class ChatsWebChatRepository extends WebChatRepository {
     assertWidgetAlone(parts);
     const standing = role === "assistant" ? this.standingOf(sessionId) : null;
     if (!standing) return super.insertBackendMessage(sessionId, turnId, role, parts, id);
-    const key = id ?? randomUUID();
+    const message = this.recordAssistantLine(standing, turnId, parts, id, replyTo);
+    this.emitMessageInserted(message);
+    return message;
+  }
+
+  private recordAssistantLine(
+    standing: Standing,
+    turnId: string | null,
+    parts: TranscriptPart[],
+    id: string = randomUUID(),
+    replyTo?: string,
+  ): StoredWebchatMessage {
     const { at, thread } = this.say(
       standing,
-      key,
+      id,
       "assistant",
       parts as MessagePart[],
       turnId,
       replyTo,
     );
-    const message: StoredWebchatMessage = {
-      id: key,
-      sessionId,
+    return {
+      id,
+      sessionId: standing.sessionId,
       turnId,
-      role,
+      role: "assistant",
       content: JSON.stringify(parts),
       ...(thread ? { chatThreadId: thread } : {}),
       createdAt: new Date(Math.floor(at.getTime() / 1000) * 1000),
     };
-    this.emitMessageInserted(message);
-    return message;
   }
 
   /** As the base, with a chat's messages read from Chats, where its lines are said. */
@@ -773,6 +783,27 @@ export class ChatsWebChatRepository extends WebChatRepository {
 
   override async getMessages(sessionId: string) {
     return this.selectLines([sessionId]);
+  }
+
+  /** Check the broker's persisted session binding under the same write lock as the card. */
+  writeComputerAccessCard(
+    sessionId: string,
+    part: ComputerAccessPart,
+    messageId: string | undefined,
+    eligible: () => boolean,
+  ): boolean {
+    const message = this.db.transaction(() => {
+      if (!eligible()) return;
+      const standing = this.standingOf(sessionId);
+      if (!standing) return;
+      if (!messageId) return this.recordAssistantLine(standing, uuidv7(), [part]);
+      if (!this.lines.setParts(standing.place.chat, messageId, JSON.stringify([part]))) return;
+      return this.selectLines([sessionId], sql`WHERE id = ${messageId}`)[0];
+    });
+    if (!message) return false;
+    if (messageId) this.emitMessageUpdated(message);
+    else this.emitMessageInserted(message);
+    return true;
   }
 
   async findComputerAccessCard(

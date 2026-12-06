@@ -40,6 +40,8 @@ A core agent tool is an action core declares so an agent can do what a dashboard
 - Test the operation through `callTool`.
 - Never rename a tool. Agents, agent prompts and saved routines call it by its name.
 
+For Mac window control, call `system:use_computer`. Core checks the live guardian turn and keeps the Mac credentials for its [chat-scoped request](../rome-node.md#chat-scoped-computer-use).
+
 **Names:**
 
 A tool's name is `system:<verb>_<thing>`, in lower-case words joined by `_`. The test of the tool list ([`wiring/agent-tools.test.ts`](../../packages/core/src/wiring/agent-tools.test.ts)) checks that shape and the verb. The other rules stay with the reader.

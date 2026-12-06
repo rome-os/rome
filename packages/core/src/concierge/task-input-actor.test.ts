@@ -87,6 +87,7 @@ for (const askingDeviceId of [undefined, "synthetic-device"] as const) {
             chatId: "source",
             turnId: "source-turn",
             actor: guardian,
+            initiatedBy: "user",
             isCurrent: () => true,
           },
           target,

@@ -1244,10 +1244,26 @@ The host seals the request as soon as it accepts a cancel. A late approval
 cannot revive the request. A confirmed stop can be retried only in its own
 namespace.
 
-Until Core sends scoped requests, its chats still share one legacy session per
-peer. Legacy operations can reach only that session. A scoped client must
-require the advertised version and keep both tokens private. Host isolation
-is tracked in [#2195](https://github.com/rome-os/rome/issues/2195).
+Agents call `system:use_computer` through `execute_action`. Core derives
+`chat:<chats.id>` from the live guardian turn's stored dashboard chat. If a
+dashboard member can open the chat by ID, Core refuses the call. A promoted
+fork, topic or task has its own chat ID and needs its own Mac approval.
+
+Core keeps both tokens in memory. Tools, chat cards and consent waits use
+the device ID, scope ID and request ID. A deferred turn can continue only
+the request its routine registered. After a Core restart, request access again.
+Editing the routine revokes its binding. Screenshots return to the model inline.
+Core reads the `computer_use` capability's `connectionId` when requesting access.
+A version 1 host without this ID needs an update.
+Core sends `computer.scoped.<operation>` with that ID so a replacement host refuses
+an operation already in transit. A reconnect ends the request.
+
+Core treats loopback and trusted container callers as the guardian.
+[Phase 4 host isolation](https://github.com/rome-os/rome/issues/2195) covers these
+callers and the agent's Bash shell, which can invoke `rome-node` under Core's OS user.
+
+The native helper's `access_status` can report `authorized` after macOS revokes
+permission, until its watchdog observes the change.
 
 With remote execution on, `exec` can also run local system tools. For example,
 `{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}` saves a

@@ -195,7 +195,10 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:concierge_task_run",
 ]);
 
+const detachedDispatch = Symbol("detached dispatch");
+
 export interface ActionRunContext {
+  [detachedDispatch]?: true;
   initiator?: string;
   /** The authenticated session identity accountable for this chain. Root calls
    * that omit it inherit the ambient actor (`runWithSessionActor` — set by the
@@ -434,6 +437,7 @@ interface ActionWorkerProcess {
   generation: number;
   retireAfterRun: boolean;
   cancelRequested?: boolean;
+  assignedAction?: ActionWorkerPayload;
   useCount: number;
   hasBeenReady: boolean;
   attached: boolean;
@@ -1487,7 +1491,11 @@ export class ActionEngine {
       rejectAccepted = reject;
     });
     // A detached caller waits only for acceptance, so its root can always queue.
-    const context: ActionRunContext = { ...payload.context, whenWorkersBusy: "queue" };
+    const context: ActionRunContext = {
+      ...payload.context,
+      whenWorkersBusy: "queue",
+      [detachedDispatch]: true,
+    };
     const run = replayContext.exit(() =>
       actionExecutionContext.exit(() =>
         this.run(payload.actionName, payload.args, context, undefined, undefined, () => {
@@ -1700,8 +1708,13 @@ export class ActionEngine {
     actionEventObserver?: ActionInvocationObserver,
   ): Promise<ActionResult> {
     worker.cancelRequested = false;
+    // Detached and delegated callers supply their own execution ids. Only a main-owned
+    // root dispatch can attest to the worker that is resuming a consent routine.
+    worker.assignedAction =
+      invocation.isRoot && !payload.context[detachedDispatch] ? payload : undefined;
     return new Promise<ActionResult>((resolve, reject) => {
       const finish = (options: { reusable: boolean }) => {
+        worker.assignedAction = undefined;
         if (invocation.isRoot && this.processRole === "main") {
           const active = this.activeRootProcesses.get(invocation.rootExecutionId);
           if (active?.cancelTimer) this.clock.clearTimeout(active.cancelTimer);
@@ -1886,6 +1899,8 @@ export class ActionEngine {
     // IpcRpc resets the OpenTelemetry context the same way and restores the
     // calling worker's span from the request's traceCarrier.
     const rpc = new IpcRpc(createChildProcessTransport(worker.child), "main", {
+      assignedAction: () =>
+        worker.child.connected && !worker.cancelRequested ? worker.assignedAction : undefined,
       runInbound: async (callback) =>
         await replayContext.exit(() =>
           actionExecutionContext.exit(() => withoutSessionActor(callback)),

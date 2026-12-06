@@ -1819,12 +1819,17 @@ export class WebChatRepository {
    * the row, and recording under that id would recreate it.
    */
   async chatOfSession(sessionId: string) {
-    const rows = await this.db
-      .select({ chat: romeSessions })
+    return this.sessionChatBinding(sessionId)?.chat ?? null;
+  }
+
+  sessionChatBinding(sessionId: string) {
+    const row = this.db
+      .select({ chat: romeSessions, version: sessions.chatBindingVersion })
       .from(sessions)
       .innerJoin(romeSessions, eq(romeSessions.id, sessions.chatId))
-      .where(eq(sessions.id, sessionId));
-    return rows[0] ? withSessionKind(rows[0].chat) : null;
+      .where(eq(sessions.id, sessionId))
+      .get();
+    return row ? { chat: withSessionKind(row.chat), version: row.version } : null;
   }
 
   /** The channel that opened chat `chatId`, or null for a chat no channel opened. */

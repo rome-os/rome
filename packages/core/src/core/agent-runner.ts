@@ -319,8 +319,10 @@ export class AgentRunner {
         ...(params.inThread ? { inThread: params.inThread } : {}),
         ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
         initiatedBy: params.initiatedBy ?? "user",
+        ...(params.initiatedBy === undefined ? { explicitInitiatedBy: false } : {}),
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
+        ...(params.resumeRoutineId ? { resumeRoutineId: params.resumeRoutineId } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
       },
     );

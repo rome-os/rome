@@ -56,6 +56,8 @@ export interface TurnFacts {
   pushLevel(): PushLevel | undefined;
   /** Who the running turn acts for, or undefined for a turn no person started. */
   actor(): TurnActor | undefined;
+  /** Origin of the live input. Only a verified event routine supplies a resume id. */
+  source?(): { kind: "user" } | { kind: "system"; routineId?: string } | undefined;
   /** The id of the one Concierge task the running turn reports on, or
    *  undefined when it reports on none or on several. */
   reportedTask(): string | undefined;

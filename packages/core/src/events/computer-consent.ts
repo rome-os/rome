@@ -4,7 +4,7 @@ import {
   type ConsentWatchParams,
 } from "../agent/index.js";
 import { z } from "zod";
-import type { createNodeDevicesService } from "../desktops/node-devices.js";
+import type { ComputerUseBroker } from "../connections/device/computer-use-broker.js";
 import type { CatalogEntry } from "../event-catalog.js";
 import { createLogger } from "../logger.js";
 
@@ -25,7 +25,7 @@ const statusSchema = z.discriminatedUnion("status", [
   request.extend({ status: z.literal("not_found") }),
 ]);
 
-type ComputerConsentPayload = z.infer<typeof statusSchema> & { deviceId: string };
+type ComputerConsentPayload = z.infer<typeof statusSchema> & { deviceId: string; scopeId?: string };
 
 export const computerConsentCatalogEntry: CatalogEntry = {
   eventType: COMPUTER_CONSENT_EVENT,
@@ -33,7 +33,7 @@ export const computerConsentCatalogEntry: CatalogEntry = {
   schemaOrigin: "declared",
   payloadSchema: {
     type: "object",
-    properties: { deviceId: { type: "string" } },
+    properties: { deviceId: { type: "string" }, scopeId: { type: "string" } },
     required: ["deviceId"],
     allOf: [z.toJSONSchema(statusSchema, { io: "input" })],
   },
@@ -45,10 +45,12 @@ export interface ConsentWatch {
 
 interface WatchEntry {
   afterRevision?: number;
+  allowed: () => boolean;
   onChange: (payload: ComputerConsentPayload) => void;
 }
 
 interface Poll {
+  scopeId?: string;
   deviceId: string;
   requestId: string;
   watches: Set<WatchEntry>;
@@ -61,21 +63,20 @@ interface Poll {
 export class ComputerConsentWatcher {
   private readonly polls = new Map<string, Poll>();
 
-  constructor(
-    private readonly devices: Pick<ReturnType<typeof createNodeDevicesService>, "runAction">,
-  ) {}
+  constructor(private readonly broker: Pick<ComputerUseBroker, "status">) {}
 
   watch(
-    { deviceId, requestId, afterRevision }: ConsentWatchParams,
+    { deviceId, scopeId, requestId, afterRevision }: ConsentWatchParams,
     onChange: (payload: ComputerConsentPayload) => void,
+    allowed: () => boolean = () => true,
   ): ConsentWatch {
-    const key = JSON.stringify([deviceId, requestId]);
+    const key = JSON.stringify([deviceId, scopeId, requestId]);
     let poll = this.polls.get(key);
     if (!poll) {
-      poll = { deviceId, requestId, watches: new Set() };
+      poll = { deviceId, scopeId, requestId, watches: new Set() };
       this.polls.set(key, poll);
     }
-    const entry = { afterRevision, onChange };
+    const entry = { afterRevision, onChange, allowed };
     poll.watches.add(entry);
     clearTimeout(poll.timer);
     if (!poll.reading) void this.read(key, poll);
@@ -90,21 +91,34 @@ export class ComputerConsentWatcher {
   }
 
   private async read(key: string, poll: Poll): Promise<void> {
-    const { deviceId, requestId, watches } = poll;
+    const { deviceId, scopeId, requestId, watches } = poll;
     // A watch registered during the RPC can first consume the following read.
     const reading = new Set(watches);
     poll.reading = true;
     try {
-      const response = await this.devices.runAction(deviceId, "computer.status", { requestId });
+      const response = scopeId
+        ? await this.broker.status({ deviceId, scopeId, requestId }, () =>
+            [...reading].some((entry) => watches.has(entry) && entry.allowed()),
+          )
+        : { ok: true as const, result: { status: "not_found", requestId } };
       if (!watches.size) return;
       if (!response.ok) throw new Error(`${response.code}: ${response.message}`);
-      const status = statusSchema.parse(response.result);
+      const raw = response.result as { status?: unknown; requestId?: unknown } | null;
+      const parsed = statusSchema.safeParse(
+        raw?.status === "not_found" && raw.requestId === undefined ? { ...raw, requestId } : raw,
+      );
+      if (!parsed.success) throw new Error("Invalid computer.status response");
+      const status = parsed.data;
       if (status.requestId !== requestId)
         throw new Error("computer.status returned another request");
-      const payload = { ...status, deviceId };
+      const payload = { ...status, deviceId, scopeId };
       poll.lastError = undefined;
       for (const entry of reading) {
         if (!watches.has(entry)) continue;
+        if (!entry.allowed()) {
+          entry.onChange({ status: "not_found", deviceId, scopeId, requestId });
+          continue;
+        }
         if (
           status.status === "not_found" ||
           (entry.afterRevision === undefined

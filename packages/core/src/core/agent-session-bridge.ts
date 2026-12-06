@@ -262,6 +262,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         const actor = ctx.callerActionContext?.actor;
         const handle = await session.submit(req.input, {
           priority: "after",
+          initiatedBy: "system",
           ...(actor ? { actor } : {}),
           threadContext: req.init?.threadContext,
           sharedContext: req.init?.sharedContext,
