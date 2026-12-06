@@ -608,6 +608,10 @@ private struct ViewerPage: View {
     /// comes back into view keeps what it has.
     @SwiftUI.State private var loadedFor: Bool?
     @SwiftUI.State private var failed = false
+    /// The load failed over a thumbnail or copy, which stays on screen.
+    @SwiftUI.State private var stuck = false
+    /// Goes up on Try again, so the page loads once more.
+    @SwiftUI.State private var attempt = 0
 
     enum State {
         /// A file was downloaded for the page.
@@ -630,7 +634,21 @@ private struct ViewerPage: View {
                         .accessibilityLabel(image.label)
                         .accessibilityAddTraits(.isImage)
                         .overlay(alignment: .bottom) {
-                            if !loaded {
+                            if stuck {
+                                Button {
+                                    stuck = false
+                                    loadedFor = nil
+                                    attempt += 1
+                                } label: {
+                                    Text("Try again")
+                                        .romeFont(15, .medium)
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 16)
+                                        .frame(height: 40)
+                                        .background(.white.opacity(0.18), in: Capsule())
+                                }
+                                .padding(.bottom, 80)
+                            } else if !loaded {
                                 Spinner(size: 18, color: .white.opacity(0.7)).padding(.bottom, 80)
                             }
                         }
@@ -643,7 +661,7 @@ private struct ViewerPage: View {
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
-            .task(id: "\(image.id)|\(wantsOriginal)|\(failed)") {
+            .task(id: "\(image.id)|\(wantsOriginal)|\(failed)|\(attempt)") {
                 guard !failed, loadedFor != wantsOriginal else { return }
                 await load(longEdge: max(geometry.size.width, geometry.size.height) * min(3, displayScale))
             }
@@ -689,7 +707,7 @@ private struct ViewerPage: View {
                 // A copy or thumbnail on screen stays; the viewer is told, so
                 // a share waiting on the original stops and can be tried again.
                 onState(.failed)
-                if full == nil { failed = true } else { loadedFor = wantsOriginal }
+                if full == nil { failed = true } else { loadedFor = wantsOriginal; stuck = true }
             }
         }
     }
