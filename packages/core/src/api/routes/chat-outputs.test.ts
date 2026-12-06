@@ -213,19 +213,9 @@ describe("chat outputs thumbnail route", () => {
     expect(resize).toHaveBeenCalledTimes(2);
   });
 
-  it("serves the 600 older apps ask for as 900", async () => {
-    const { url } = await written("shot.png", await picture(1200, 1200));
-    const at900 = await app.request(`${url}?w=900`);
-    const at600 = await app.request(`${url}?w=600`);
-    expect(at600.status).toBe(200);
-    expect(at600.headers.get("ETag")).toBe(at900.headers.get("ETag"));
-    expect((await sharp(Buffer.from(await at600.arrayBuffer())).metadata()).width).toBe(900);
-    expect(resize).toHaveBeenCalledTimes(1);
-  });
-
   it("refuses a width it does not make", async () => {
     const { url } = await written("shot.png", await picture(50, 50));
-    for (const width of ["", "100", "640", "abc"]) {
+    for (const width of ["", "100", "600", "640", "abc"]) {
       expect((await app.request(`${url}?w=${width}`)).status).toBe(400);
     }
   });

@@ -1,7 +1,6 @@
 import {
   TASK_LINKS_MAX_IDS,
   TASK_LIST_CHANGED_EVENT,
-  TASK_LIST_PANEL_GROUPING,
   type TaskListChangedEvent,
   type TaskLinksResponse,
   type TaskListResponse,
@@ -109,13 +108,10 @@ export function chatTaskListRoutes(deps: TaskListApiDeps): Hono {
   app.get("/chats/:chatId/tasks", async (c) => {
     const at = await gate(c);
     if (at instanceof Response) return at;
+    // The clients' `?grouping=panel` names the only grouping there is.
     const endedBefore = c.req.query("endedBefore") || undefined;
-    const grouping = c.req.query("grouping") === TASK_LIST_PANEL_GROUPING ? "panel" : "views";
     return c.json(
-      (await at.list.read(at.chatId, at.owner, {
-        endedBefore,
-        grouping,
-      })) satisfies TaskListResponse,
+      (await at.list.read(at.chatId, at.owner, { endedBefore })) satisfies TaskListResponse,
     );
   });
 

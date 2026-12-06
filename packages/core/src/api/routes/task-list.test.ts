@@ -125,11 +125,6 @@ describe("/chats/:chatId/tasks", () => {
   };
   const read = async (chatId: string, as = guardian) =>
     (await (await app().request(`/chats/${chatId}/tasks`, as)).json()) as TaskListResponse;
-  /** The chat's list in the one panel's groups. */
-  const readPanel = async (chatId: string, as = guardian) =>
-    (await (
-      await app().request(`/chats/${chatId}/tasks?grouping=panel`, as)
-    ).json()) as TaskListResponse;
   const kindsIn = (work: TaskListResponse) =>
     Object.fromEntries(
       work.groups.map((group) => [
@@ -183,7 +178,7 @@ describe("/chats/:chatId/tasks", () => {
   });
   afterEach(() => testDb.close());
 
-  it("lists the task chats by status on the Tasks tab, and checks, follows and routines on their own", async () => {
+  it("lists the task chats by status, a one-off check Later, and follows and routines Scheduled", async () => {
     const flights = await task({ title: "Flights" });
     await task({ title: "Hotel" });
     const sources = new ConciergeTasks(tasks);
@@ -214,11 +209,12 @@ describe("/chats/:chatId/tasks", () => {
     await summary("concierge", "Daily summary");
 
     const work = await read("concierge");
-    // A task chat's check shows on its own row; a check no task chat has runs on its own.
+    // A task chat's check shows on its own row; a check no task chat has is a row of its own.
     expect(kindsIn(work)).toEqual({
       active: ["task Flights"],
+      later: ["check Check lone"],
+      scheduled: ["follow rome-os/rome", "routine Daily summary"],
       ended: ["task Hotel"],
-      on_its_own: ["check Check lone", "follow rome-os/rome", "routine Daily summary"],
     });
     const row = work.groups.find((group) => group.key === "active")!.items[0];
     expect(row).toMatchObject({
@@ -230,7 +226,7 @@ describe("/chats/:chatId/tasks", () => {
     expect(row).not.toHaveProperty("cardMessageId");
   });
 
-  it("sorts what runs on its own by when it runs next, the rows with no time last", async () => {
+  it("sorts Later and Scheduled by when each runs next, the rows with no time last", async () => {
     checks.concierge = [
       { id: "later", at: IN_AN_HOUR + 5_000, taskId: null },
       { id: "no-deadline", at: null, taskId: null },
@@ -258,13 +254,10 @@ describe("/chats/:chatId/tasks", () => {
     const routine = await summary("concierge", "Daily summary");
     await routines.update(routine, { nextRunAt: new Date(IN_AN_HOUR + 1_000) });
 
-    expect(kindsIn(await read("concierge")).on_its_own).toEqual([
-      "follow soon",
-      "routine Daily summary",
-      "check Check later",
-      "check Check no-deadline",
-      "follow never",
-    ]);
+    expect(kindsIn(await read("concierge"))).toEqual({
+      later: ["check Check later", "check Check no-deadline"],
+      scheduled: ["follow soon", "routine Daily summary", "follow never"],
+    });
   });
 
   it("gives a routine's schedule its zone, so the row can name a fixed one", async () => {
@@ -314,11 +307,11 @@ describe("/chats/:chatId/tasks", () => {
 
     expect(kindsIn(await read("concierge"))).toEqual({
       ended: ["task The guardian's"],
-      on_its_own: ["routine Guardian summary"],
+      scheduled: ["routine Guardian summary"],
     });
     expect(kindsIn(await read("ann-main", ann))).toEqual({
       ended: ["task Ann's"],
-      on_its_own: ["routine Ann summary"],
+      scheduled: ["routine Ann summary"],
     });
     expect(await read("ann-main")).toEqual(await read("ann-main", ann));
     expect(await read("concierge", ann)).toEqual(await read("concierge"));
@@ -340,11 +333,11 @@ describe("/chats/:chatId/tasks", () => {
     await summary("concierge", "Daily summary");
 
     const work = await read("concierge");
-    expect(kindsIn(work).on_its_own).toEqual([
+    expect(kindsIn(work).scheduled).toEqual([
       "routine Daily summary",
       "routine Summarize Rome releases",
     ]);
-    const items = work.groups.find((group) => group.key === "on_its_own")!.items;
+    const items = work.groups.find((group) => group.key === "scheduled")!.items;
     expect(
       items.find((item) => item.kind === "routine" && item.name === "Summarize Rome releases"),
     ).toMatchObject({
@@ -354,7 +347,7 @@ describe("/chats/:chatId/tasks", () => {
       items.find((item) => item.kind === "routine" && item.name === "Daily summary"),
     ).not.toHaveProperty("fromTask");
     // Ann's chat lists her own task chat's routine, and never the guardian's.
-    expect(kindsIn(await read("ann-main", ann)).on_its_own).toEqual(["routine Ann's routine"]);
+    expect(kindsIn(await read("ann-main", ann)).scheduled).toEqual(["routine Ann's routine"]);
   });
 
   it("shows an empty tab with no groups", async () => {
@@ -488,7 +481,7 @@ describe("/chats/:chatId/tasks", () => {
     // Any member turns it on there.
     expect((await turnOn(guardian)).status).toBe(201);
     expect(kindsIn(await read("ann-main", ann))).toEqual({
-      on_its_own: ["routine Morning nudge"],
+      scheduled: ["routine Morning nudge"],
     });
     expect(kindsIn(await read("concierge"))).toEqual({});
   });
@@ -590,7 +583,7 @@ describe("/chats/:chatId/tasks", () => {
     }
   });
 
-  describe("in the one panel's groups", () => {
+  describe("in its groups", () => {
     const github = (target: string): TaskListFollowItem => ({
       kind: "follow",
       source: "github",
@@ -643,7 +636,7 @@ describe("/chats/:chatId/tasks", () => {
         args: { sessionId: "concierge", text: "Tell me." },
       });
 
-      expect(kindsIn(await readPanel("concierge"))).toEqual({
+      const groups = {
         later: ["task Visa", "routine Water the plants", "check Check lone"],
         // One row per follow; a row with no next time last.
         scheduled: [
@@ -653,20 +646,11 @@ describe("/chats/:chatId/tasks", () => {
           "routine On new mail",
         ],
         ended: ["task Hotel"],
-      });
-      // The two-view grouping, which older iOS builds read, is as it was.
-      expect(kindsIn(await read("concierge"))).toEqual({
-        later: ["task Visa"],
-        on_its_own: [
-          "routine Water the plants",
-          "check Check lone",
-          "follow rome-os/gizmos",
-          "follow rome-os/rome",
-          "routine Daily summary",
-          "routine On new mail",
-        ],
-        ended: ["task Hotel"],
-      });
+      };
+      expect(kindsIn(await read("concierge"))).toEqual(groups);
+      // The `?grouping=panel` the clients send names the same grouping.
+      const asked = await app().request("/chats/concierge/tasks?grouping=panel", guardian);
+      expect(kindsIn((await asked.json()) as TaskListResponse)).toEqual(groups);
     });
 
     it("moves a scheduled task from Active to Needs you to Scheduled across a run", async () => {
@@ -700,13 +684,13 @@ describe("/chats/:chatId/tasks", () => {
       taskSource = sources;
       checks.concierge = [{ id: run, at: IN_AN_HOUR, taskId: brief.id, recurring: true }];
 
-      expect(kindsIn(await readPanel("concierge"))).toEqual({ active: ["task Morning brief"] });
+      expect(kindsIn(await read("concierge"))).toEqual({ active: ["task Morning brief"] });
       phase = "waiting";
-      expect(kindsIn(await readPanel("concierge"))).toEqual({
+      expect(kindsIn(await read("concierge"))).toEqual({
         needs_you: ["task Morning brief"],
       });
       phase = "between";
-      const between = await readPanel("concierge");
+      const between = await read("concierge");
       expect(kindsIn(between)).toEqual({ scheduled: ["task Morning brief"] });
       expect(between.groups[0]!.items[0]).toMatchObject({
         schedule: { at: "08:00", days: null },
@@ -753,7 +737,7 @@ describe("/chats/:chatId/tasks", () => {
       await routines.update(spent, { nextRunAt: null });
       await routines.updateLastFired(spent, new Date());
 
-      const work = await readPanel("concierge");
+      const work = await read("concierge");
       expect(kindsIn(work)).toEqual({ scheduled: ["routine Daily summary"] });
       expect(work.groups[0]!.items[0]).toMatchObject({ id: shown });
 

@@ -100,8 +100,6 @@ export async function sendApprovalCard(
         actionName,
         preview: payload,
         status: "pending",
-        // Rome rewrites a dashboard card as its approval changes (approval-cards.ts).
-        ...(channelContext.channel === "webchat" ? { live: true } : {}),
       },
     ],
   });

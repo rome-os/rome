@@ -308,7 +308,6 @@ describe("TaskChatCard with its task", () => {
   const taskRow = (status: string, endReason: string | null = null) => ({
     id: "task-9",
     title: "Draft email",
-    state: "doing",
     status,
     endReason,
     summary: null,
@@ -387,7 +386,6 @@ describe("TaskChatCard shown as one card or the other", () => {
   const expiredRow = {
     id: "task-9",
     title: "Draft email",
-    state: "dropped",
     status: "ended",
     endReason: "no_response",
     chat: { id: chatId, name: "Draft email" },
@@ -1012,7 +1010,6 @@ describe("TaskChatCard", () => {
       {
         id: "task-9",
         title: "Draft email",
-        state: "done",
         status: "ended",
         endReason: "done",
         chat: { id: chatId, name: "Draft email" },
@@ -1032,7 +1029,6 @@ describe("TaskChatCard", () => {
       {
         id: "task-9",
         title: "Draft email",
-        state: "needs_user",
         status: "needs_you",
         endReason: null,
         chat: { id: chatId, name: "Draft email" },
