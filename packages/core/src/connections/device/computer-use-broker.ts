@@ -1,7 +1,68 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isUuid } from "@rome-os/node-core";
+import sharp from "sharp";
 import type { createNodeDevicesService, DeviceRunResult } from "../../desktops/node-devices.js";
 import type { InstanceIdentity } from "../../instance/instance-identity.js";
+
+// Keep inline screenshots under Anthropic's 2000px multi-image and 5MB base64 limits.
+const INLINE_PNG_MAX_EDGE = 1568;
+const INLINE_PNG_MAX_BYTES = 3_750_000;
+const PNG_IHDR = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+]);
+
+function pngDimensions(bytes: Uint8Array): { width: number; height: number } | undefined {
+  if (bytes.byteLength < 24) return;
+  for (let i = 0; i < PNG_IHDR.length; i++) if (bytes[i] !== PNG_IHDR[i]) return;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+function exceedsInlineLimit(bytes: Uint8Array, screenshot: unknown): boolean {
+  if (bytes.byteLength > INLINE_PNG_MAX_BYTES) return true;
+  const header = pngDimensions(bytes);
+  if (header && (header.width > INLINE_PNG_MAX_EDGE || header.height > INLINE_PNG_MAX_EDGE))
+    return true;
+  if (screenshot && typeof screenshot === "object") {
+    const { width, height } = screenshot as { width?: unknown; height?: unknown };
+    if (
+      (typeof width === "number" && width > INLINE_PNG_MAX_EDGE) ||
+      (typeof height === "number" && height > INLINE_PNG_MAX_EDGE)
+    )
+      return true;
+  }
+  return false;
+}
+
+async function fitInlinePng(
+  bytes: Uint8Array,
+  screenshot: unknown,
+): Promise<{ png: Uint8Array } | { omitted: string }> {
+  if (!exceedsInlineLimit(bytes, screenshot)) return { png: bytes };
+  const resize = () =>
+    sharp(bytes).resize({
+      width: INLINE_PNG_MAX_EDGE,
+      height: INLINE_PNG_MAX_EDGE,
+      fit: "inside",
+      withoutEnlargement: true,
+    });
+  for (const options of [{ compressionLevel: 9 }, { compressionLevel: 9, palette: true }]) {
+    try {
+      const candidate = new Uint8Array(await resize().png(options).toBuffer());
+      const dims = pngDimensions(candidate);
+      if (
+        candidate.byteLength <= INLINE_PNG_MAX_BYTES &&
+        (!dims || (dims.width <= INLINE_PNG_MAX_EDGE && dims.height <= INLINE_PNG_MAX_EDGE))
+      )
+        return { png: candidate };
+    } catch {
+      break;
+    }
+  }
+  return {
+    omitted: "The screenshot exceeded the inline model image limit and was omitted.",
+  };
+}
 
 export const computerOperations = [
   "request_access",
@@ -426,10 +487,16 @@ export class ComputerUseBroker {
       };
     }
     if (result.status === "not_found") return ended(ref.requestId);
+    const attached =
+      response.ok && response.png?.length
+        ? await fitInlinePng(response.png, result.screenshot)
+        : undefined;
+    if (attached && !this.eligible(ref, held, readers)) return ended(ref.requestId);
     return {
       ...result,
       ...ref,
-      ...(response.ok && response.png?.length && this.deps.inlinePng(response.png)),
+      ...(attached && "png" in attached ? this.deps.inlinePng(attached.png) : {}),
+      ...(attached && "omitted" in attached ? { screenshotOmitted: attached.omitted } : {}),
     };
   }
 

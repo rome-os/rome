@@ -2,6 +2,7 @@ import { deferred } from "../../test/kit/im/peer.js";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { describe, it, expect, rs } from "@rstest/core";
+import sharp from "sharp";
 import { ComputerUseBroker, computerUseTurn } from "./computer-use-broker.js";
 import { useComputer, type DeviceToolDeps } from "./agent-tools.js";
 import { callTool } from "../../apps/actions/agent-tool-contract.js";
@@ -513,5 +514,51 @@ describe("chat-scoped Computer Use", () => {
       data: { status: "upgrade_required" },
     });
     expect(f.dev.mock.calls.map((c) => c[1])).toEqual(["system.info"]);
+  });
+
+  it("resizes an oversized screenshot to fit inline model limits and omits an undecodable oversized frame", async () => {
+    const f = fixture();
+    const t = turn("common");
+    await f.tool(t, "request_access");
+    await f.tool(t, "status", { requestId });
+    const bigPng = await sharp({
+      create: { width: 2048, height: 1536, channels: 3, background: { r: 20, g: 40, b: 60 } },
+    })
+      .png()
+      .toBuffer();
+    f.observeScreenshot.mockResolvedValueOnce({
+      ok: true,
+      result: { binding: "bound", screenshot: { width: 2048, height: 1536, bytes: bigPng.length } },
+      png: bigPng,
+    });
+    const resized = await f.tool(t, "observe", {
+      requestId,
+      arguments: { binding: "bound", screenshot: true },
+    });
+    expect(resized.status).toBe("ok");
+    const delivered = (resized as { data: Record<PropertyKey, unknown> }).data[frame] as Uint8Array;
+    expect(delivered).toBeInstanceOf(Uint8Array);
+    const meta = await sharp(delivered).metadata();
+    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(1568);
+    expect(delivered.byteLength).toBeLessThanOrEqual(3_750_000);
+
+    const bogus = new Uint8Array(3_750_001);
+    f.observeScreenshot.mockResolvedValueOnce({
+      ok: true,
+      result: { binding: "bound", screenshot: { width: 2048, height: 1536, bytes: bogus.length } },
+      png: bogus,
+    });
+    const omitted = await f.tool(t, "observe", {
+      requestId,
+      arguments: { binding: "bound", screenshot: true },
+    });
+    expect(omitted).toMatchObject({
+      status: "ok",
+      data: {
+        binding: "bound",
+        screenshotOmitted: expect.stringContaining("omitted"),
+      },
+    });
+    expect((omitted as { data: Record<PropertyKey, unknown> }).data[frame]).toBeUndefined();
   });
 });
