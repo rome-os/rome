@@ -162,7 +162,8 @@ import UIKit
         store.retry("in-7:0")
         for _ in 0..<200 where backend.sentInputIds.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(backend.calls.last == "send \(conciergeChatID) Look [2 files]")
-        #expect(backend.sentFiles.map(\.mimeType) == ["image/jpeg", "application/pdf"])
+        // A picture goes as the file it is.
+        #expect(backend.sentFiles.map(\.mimeType) == ["image/png", "application/pdf"])
         #expect(backend.sentFiles.last?.name == "plan.pdf")
         #expect(store.pending.first?.images.count == 1)
     }

@@ -328,6 +328,13 @@ final class DemoBackend: RomeBackend {
 
     var origin: URL? { nil }
 
+    /// The hotel photo says it is a large original, so the viewer shows its
+    /// copy and the View original button.
+    func fileHead(path: String, query: String?) async throws -> FileHead {
+        guard query?.contains("hotel.jpg") == true else { return FileHead() }
+        return FileHead(size: 12 * 1024 * 1024, type: "image/jpeg", etag: "\"demo-hotel\"")
+    }
+
     /// Asset URLs only, as the instance writes them: `/projects/asset/<name>?path=…`.
     func apiFile(path: String, query: String?) async throws -> Data {
         // App icons are SVG, as apps ship them.
@@ -497,7 +504,7 @@ final class DemoBackend: RomeBackend {
         // Stored the way the server stores it: a line per file after the text.
         let lines = files.enumerated().map { index, file in
             let path = "projects/demo/\(inputId)/\(file.name)"
-            assets[path] = Data(base64Encoded: file.dataBase64)
+            assets[path] = file.data
             return "- File \(index + 1): [\(file.name)](</\(path)>)"
         }
         let stored = ([text] + (lines.isEmpty ? [] : [lines.joined(separator: "\n")])).filter { !$0.isEmpty }.joined(separator: "\n\n")

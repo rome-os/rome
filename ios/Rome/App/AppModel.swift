@@ -610,6 +610,17 @@ final class Workspace {
         await openConcierge()
     }
 
+    /// Whether the instance makes thumbnails at 160, 320 and 2048
+    /// (`UpdateGate.imageWidthsInstanceVersion`), from its release read on
+    /// this connection; false until then.
+    private(set) var makesNewerWidths = false
+
+    /// Reads the instance's release, and what it says of the thumbnail
+    /// widths the app may ask for.
+    private func readRelease() async {
+        makesNewerWidths = (try? await release.supports(UpdateGate.imageWidthsInstanceVersion)) ?? makesNewerWidths
+    }
+
     /// Reads the instance's settings (the Concierge's name, the AI usage
     /// setting) and its release now and after each reconnect: an instance
     /// that restarted, an updated one too, is back. A newer instance also
@@ -624,12 +635,12 @@ final class Workspace {
                 Task { await self.readSettings() }
                 // The instance may have restarted on another release.
                 self.release.expire()
-                Task { try? await self.release.refresh() }
+                Task { await self.readRelease() }
             default: break
             }
         }
         Task { await readSettings() }
-        Task { try? await release.refresh() }
+        Task { await readRelease() }
     }
 
     /// The Concierge's name and the AI usage setting, in one read. A read
@@ -872,7 +883,7 @@ final class AppModel {
         didSet {
             guard workspace !== oldValue else { return }
             // Pictures and opened files on disk stay only for the instance now open.
-            images.reset(instance: workspace == nil ? nil : currentInstanceID)
+            images.reset(instance: workspace == nil ? nil : currentInstanceID, account: cloud.account.stamp())
             if let origin = workspace?.backend.origin {
                 let instance = APIClient.originString(origin)
                 Task.detached(priority: .utility) { OpenedFiles.shared.removeAll(except: instance) }

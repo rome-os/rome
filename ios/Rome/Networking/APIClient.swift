@@ -93,6 +93,41 @@ final class APIClient: Sendable {
         return try await send(request, limit: limit)
     }
 
+    /// A picture behind an `/api/…` URL, as `getFile` asks for it. With
+    /// `etag`, an unchanged picture answers 304, and the response holds no bytes.
+    func getPicture(apiPath: String, percentEncodedQuery: String?, etag: String?) async throws -> PictureResponse {
+        guard let url = Self.fileURL(origin: origin, apiPath: apiPath, percentEncodedQuery: percentEncodedQuery) else { throw APIError.notFound }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        signIn(&request)
+        let (data, http) = try await exchange(request, limit: Self.imageLimit, notModified: etag != nil)
+        if http.statusCode == 304 { return PictureResponse(data: nil, etag: etag) }
+        return PictureResponse(data: data, etag: http.value(forHTTPHeaderField: "ETag"))
+    }
+
+    /// What a file behind an `/api/…` URL says of itself, from a HEAD request.
+    func fileHead(apiPath: String, percentEncodedQuery: String?) async throws -> FileHead {
+        guard let url = Self.fileURL(origin: origin, apiPath: apiPath, percentEncodedQuery: percentEncodedQuery) else { throw APIError.notFound }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        signIn(&request)
+        let (_, http) = try await exchange(request)
+        return FileHead(
+            size: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init),
+            type: http.value(forHTTPHeaderField: "Content-Type")?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) },
+            etag: http.value(forHTTPHeaderField: "ETag")
+        )
+    }
+
+    /// A file behind an `/api/…` URL, downloaded into a temporary file the
+    /// caller owns, stopped past `limit` bytes.
+    func downloadFile(apiPath: String, percentEncodedQuery: String?, limit: Int) async throws -> URL {
+        guard case .file(let file, _) = try await download(apiPath: apiPath, percentEncodedQuery: percentEncodedQuery, limit: limit) else { throw APIError.network }
+        return file
+    }
+
     /// What `download` brought back.
     enum Download: Sendable {
         /// The body, in a temporary file the caller now owns, with its ETag
@@ -102,47 +137,16 @@ final class APIClient: Sendable {
         case unchanged
     }
 
-    /// The bytes behind an `/api/…` URL, as `getFile` reads them, but written
-    /// to a file as they arrive, so a large file never sits in memory whole.
-    /// `ifNoneMatch`: the ETag of a copy already kept; the server answers 304
-    /// when it still matches.
+    /// A file behind an `/api/…` URL, downloaded into a temporary file,
+    /// stopped past `limit` bytes. `ifNoneMatch`: the ETag of a copy already
+    /// kept; the server answers 304 when it still matches.
     func download(apiPath: String, percentEncodedQuery: String?, limit: Int, ifNoneMatch: String? = nil) async throws -> Download {
         guard let url = Self.fileURL(origin: origin, apiPath: apiPath, percentEncodedQuery: percentEncodedQuery) else { throw APIError.notFound }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.setValue("*/*", forHTTPHeaderField: "Accept")
         if let ifNoneMatch { request.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match") }
         signIn(&request)
-        return try await download(request, limit: limit)
-    }
-
-    private func download(_ request: URLRequest, limit: Int, retried: Bool = false) async throws -> Download {
-        let file: URL
-        let response: URLResponse
-        do {
-            (file, response) = try await Self.cappedDownload(for: request, in: session, limit: limit)
-        } catch let error as URLError {
-            throw Self.apiError(error)
-        }
-        guard let http = response as? HTTPURLResponse else {
-            try? FileManager.default.removeItem(at: file)
-            throw APIError.network
-        }
-        switch http.statusCode {
-        case 200..<300:
-            return .file(file, etag: http.value(forHTTPHeaderField: "ETag"))
-        case 304:
-            try? FileManager.default.removeItem(at: file)
-            return .unchanged
-        default:
-            // An error's body is a short JSON message.
-            let body = (try? Data(contentsOf: file)) ?? Data()
-            try? FileManager.default.removeItem(at: file)
-            if http.statusCode == 401 {
-                return try await download(try await renewed(request, reportsUnauthorized: true, retried: retried), limit: limit, retried: true)
-            }
-            throw Self.failure(status: http.statusCode, data: body)
-        }
+        return try await exchangeFile(request, limit: limit, notModified: ifNoneMatch != nil)
     }
 
     /// A public file of the instance outside `/api`, such as a service's
@@ -166,76 +170,26 @@ final class APIClient: Sendable {
     static let outputLimit = 100 * 1024 * 1024
 
     /// A GET's body, stopped as soon as it passes `limit` bytes: the declared
-    /// length decides first, the bytes received after.
+    /// length decides first, the bytes received after. It downloads to a file
+    /// and reads that back mapped, so a large body costs no per-byte work.
     static func cappedData(for request: URLRequest, in session: URLSession, limit: Int) async throws -> (Data, URLResponse) {
-        let (bytes, response) = try await session.bytes(for: request)
-        if response.expectedContentLength > Int64(limit) { throw APIError.tooLarge }
-        var data = Data()
-        if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
-        var chunk: [UInt8] = []
-        chunk.reserveCapacity(64 * 1024)
-        for try await byte in bytes {
-            chunk.append(byte)
-            if chunk.count == 64 * 1024 {
-                data.append(contentsOf: chunk)
-                chunk.removeAll(keepingCapacity: true)
-                if data.count > limit { throw APIError.tooLarge }
-            }
-        }
-        data.append(contentsOf: chunk)
-        if data.count > limit { throw APIError.tooLarge }
-        return (data, response)
+        let (file, response) = try await cappedFile(for: request, in: session, limit: limit)
+        defer { try? FileManager.default.removeItem(at: file) }
+        return (try Data(contentsOf: file, options: .alwaysMapped), response)
     }
 
-    /// A GET's body in a temporary file of the caller's, stopped as soon as
-    /// it passes `limit` bytes, as `cappedData` stops. A GET that finds its
-    /// pooled connection dead goes once more, as `data(for:in:)` does.
-    static func cappedDownload(for request: URLRequest, in session: URLSession, limit: Int) async throws -> (URL, URLResponse) {
-        do {
-            return try await downloadOnce(request, in: session, limit: limit)
-        } catch let error as URLError where error.code == .networkConnectionLost {
-            return try await downloadOnce(request, in: session, limit: limit)
-        }
-    }
-
-    private static func downloadOnce(_ request: URLRequest, in session: URLSession, limit: Int) async throws -> (URL, URLResponse) {
-        let watch = DownloadWatch(limit: limit)
+    /// A GET's body in a file of this app's own temporary folder, which the
+    /// caller then owns, stopped as soon as it passes `limit` bytes. A data
+    /// task with its own delegate hears each chunk as it comes, which the
+    /// async `data`/`download` calls never report, and writes it to the file.
+    static func cappedFile(for request: URLRequest, in session: URLSession, limit: Int) async throws -> (URL, URLResponse) {
+        let receiver = CappedReceiver(limit: limit)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let task = session.downloadTask(with: request) { temporary, response, error in
-                    watch.finish()
-                    if watch.tooLarge || (response?.expectedContentLength ?? 0) > Int64(limit) {
-                        continuation.resume(throwing: APIError.tooLarge)
-                        return
-                    }
-                    if let error {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-                    guard let temporary, let response else {
-                        continuation.resume(throwing: URLError(.badServerResponse))
-                        return
-                    }
-                    // The system deletes `temporary` as soon as this returns.
-                    let kept = FileManager.default.temporaryDirectory.appending(path: "Download-\(UUID().uuidString)")
-                    do {
-                        try FileManager.default.moveItem(at: temporary, to: kept)
-                    } catch {
-                        continuation.resume(throwing: URLError(.cannotCreateFile))
-                        return
-                    }
-                    let size = (try? kept.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-                    if size > limit {
-                        try? FileManager.default.removeItem(at: kept)
-                        continuation.resume(throwing: APIError.tooLarge)
-                        return
-                    }
-                    continuation.resume(returning: (kept, response))
-                }
-                watch.start(task)
+                receiver.start(request, in: session, continuation: continuation)
             }
         } onCancel: {
-            watch.cancel()
+            receiver.cancel()
         }
     }
 
@@ -276,6 +230,49 @@ final class APIClient: Sendable {
             request.httpBody = try JSONEncoder().encode(json)
         }
         return try await send(request)
+    }
+
+    /// A POST of a multipart form: `fields` as text parts, then `files` as
+    /// file parts named `files`. Files go as their bytes, a third smaller
+    /// than base64 in JSON, and are never held as one string.
+    func post<T: Decodable>(_ path: String, fields: [(String, String)], files: [OutgoingFile], as type: T.Type) async throws -> T {
+        var request = request(path, method: "POST")
+        if let deviceId, cookieName() == InstanceSession.guardianCookie {
+            request.setValue(deviceId, forHTTPHeaderField: Self.deviceHeader)
+        }
+        let boundary = "rome-\(UUID().uuidString)"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.multipartBody(boundary: boundary, fields: fields, files: files)
+        return try decode(try await send(request))
+    }
+
+    /// The body of a `multipart/form-data` request (RFC 7578).
+    static func multipartBody(boundary: String, fields: [(String, String)], files: [OutgoingFile]) -> Data {
+        var body = Data()
+        func line(_ text: String) { body.append(Data("\(text)\r\n".utf8)) }
+        for (name, value) in fields {
+            line("--\(boundary)")
+            line("Content-Disposition: form-data; name=\"\(quoted(name))\"")
+            line("")
+            line(value)
+        }
+        for file in files {
+            line("--\(boundary)")
+            line("Content-Disposition: form-data; name=\"files\"; filename=\"\(quoted(file.name))\"")
+            line("Content-Type: \(file.mimeType)")
+            line("")
+            body.append(file.data)
+            line("")
+        }
+        line("--\(boundary)--")
+        return body
+    }
+
+    /// A name inside a header's quotes: quotes and line breaks escaped, as browsers do.
+    private static func quoted(_ text: String) -> String {
+        text.replacingOccurrences(of: "\"", with: "%22")
+            .replacingOccurrences(of: "\r", with: "%0D")
+            .replacingOccurrences(of: "\n", with: "%0A")
     }
 
     /// A POST with a query, as `/ai-tools/refresh?provider=` takes one.
@@ -463,6 +460,48 @@ final class APIClient: Sendable {
     }
 
     private func send(_ request: URLRequest, reportsUnauthorized: Bool = true, limit: Int? = nil, retried: Bool = false) async throws -> Data {
+        try await exchange(request, reportsUnauthorized: reportsUnauthorized, limit: limit, retried: retried).0
+    }
+
+    /// A request's body in a temporary file the caller owns, with the same
+    /// status handling as `send`. `notModified`: a 304 is an answer, for a
+    /// request that names an ETag.
+    private func exchangeFile(_ request: URLRequest, limit: Int, notModified: Bool = false, retried: Bool = false) async throws -> Download {
+        let file: URL
+        let response: URLResponse
+        do {
+            (file, response) = try await Self.cappedFile(for: request, in: session, limit: limit)
+        } catch let error as URLError {
+            throw Self.apiError(error)
+        }
+        let http = response as? HTTPURLResponse
+        if let http, (200..<300).contains(http.statusCode) { return .file(file, etag: http.value(forHTTPHeaderField: "ETag")) }
+        let body = (try? Data(contentsOf: file)) ?? Data()
+        try? FileManager.default.removeItem(at: file)
+        if notModified, http?.statusCode == 304 { return .unchanged }
+        if http?.statusCode == 401, !retried, let renew, await renew() {
+            var again = request
+            signIn(&again)
+            return try await exchangeFile(again, limit: limit, notModified: notModified, retried: true)
+        }
+        _ = try await check(request, response: response, body: { body }, reportsUnauthorized: true, limit: nil, retried: true, notModified: false)
+        throw APIError.network
+    }
+
+    private static func apiError(_ error: URLError) -> Error {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+            return APIError.offline
+        case .cancelled:
+            return CancellationError()
+        default:
+            return APIError.network
+        }
+    }
+
+    /// A request's body and its response. `notModified`: a 304 is an answer,
+    /// for a request that names an ETag.
+    private func exchange(_ request: URLRequest, reportsUnauthorized: Bool = true, limit: Int? = nil, retried: Bool = false, notModified: Bool = false) async throws -> (Data, HTTPURLResponse) {
         let data: Data
         let response: URLResponse
         do {
@@ -474,47 +513,37 @@ final class APIClient: Sendable {
         } catch let error as URLError {
             throw Self.apiError(error)
         }
+        return try await check(request, response: response, body: { data }, reportsUnauthorized: reportsUnauthorized, limit: limit, retried: retried, notModified: notModified)
+    }
+
+    private func check(_ request: URLRequest, response: URLResponse, body: () throws -> Data, reportsUnauthorized: Bool, limit: Int?, retried: Bool, notModified: Bool) async throws -> (Data, HTTPURLResponse) {
         guard let http = response as? HTTPURLResponse else { throw APIError.network }
+        let data = http.statusCode == 304 ? Data() : (try? body()) ?? Data()
         switch http.statusCode {
         case 200..<300:
-            return data
+            return (data, http)
+        case 304 where notModified:
+            return (data, http)
         case 401:
-            let again = try await renewed(request, reportsUnauthorized: reportsUnauthorized, retried: retried)
-            return try await send(again, reportsUnauthorized: reportsUnauthorized, limit: limit, retried: true)
+            // A session past its time (a cached launch's, say): renewed, the
+            // request goes once more, so a send or a read mark is never lost
+            // to a session that was about to be replaced.
+            if reportsUnauthorized, !retried, let renew {
+                if await renew() {
+                    var again = request
+                    signIn(&again)
+                    return try await exchange(again, reportsUnauthorized: reportsUnauthorized, limit: limit, retried: true, notModified: notModified)
+                }
+                throw APIError.unauthorized
+            }
+            if reportsUnauthorized { onUnauthorized() }
+            throw APIError.unauthorized
+        case 404:
+            let message = Self.errorMessage(data)
+            throw message == "Concierge is off" ? APIError.conciergeOff : APIError.notFound
         default:
-            throw Self.failure(status: http.statusCode, data: data)
+            throw APIError.server(status: http.statusCode, message: Self.errorMessage(data))
         }
-    }
-
-    /// The request signed with a renewed session, to send once more after a
-    /// 401; throws `unauthorized` when it cannot be. A session past its time
-    /// (a cached launch's, say) is renewed, so a send or a read mark is never
-    /// lost to a session that was about to be replaced.
-    private func renewed(_ request: URLRequest, reportsUnauthorized: Bool, retried: Bool) async throws -> URLRequest {
-        if reportsUnauthorized, !retried, let renew {
-            guard await renew() else { throw APIError.unauthorized }
-            var again = request
-            signIn(&again)
-            return again
-        }
-        if reportsUnauthorized { onUnauthorized() }
-        throw APIError.unauthorized
-    }
-
-    private static func apiError(_ error: URLError) -> Error {
-        switch error.code {
-        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: APIError.offline
-        case .cancelled: CancellationError()
-        default: APIError.network
-        }
-    }
-
-    /// The error for a status other than 2xx and 401.
-    private static func failure(status: Int, data: Data) -> APIError {
-        if status == 404 {
-            return errorMessage(data) == "Concierge is off" ? .conciergeOff : .notFound
-        }
-        return .server(status: status, message: errorMessage(data))
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {
@@ -530,62 +559,6 @@ final class APIClient: Sendable {
     }
 }
 
-/// Cancels a download once it passes its limit: the declared length decides
-/// as soon as it is known, the bytes received after. Its task's progress
-/// reports both as they arrive.
-private final class DownloadWatch: @unchecked Sendable {
-    private let limit: Int64
-    private let lock = NSLock()
-    private var task: URLSessionDownloadTask?
-    private var progress: NSKeyValueObservation?
-    private var cancelled = false
-    private var passedLimit = false
-
-    init(limit: Int) { self.limit = Int64(limit) }
-
-    var tooLarge: Bool { lock.withLock { passedLimit } }
-
-    /// Starts `task`, unless the caller was cancelled before it began.
-    func start(_ task: URLSessionDownloadTask) {
-        let go = lock.withLock {
-            self.task = task
-            return !cancelled
-        }
-        guard go else {
-            // Started and cancelled, so its completion still runs and ends the wait.
-            task.resume()
-            task.cancel()
-            return
-        }
-        let limit = limit
-        let observation = task.progress.observe(\.completedUnitCount) { [weak self, weak task] _, _ in
-            guard let self, let task else { return }
-            guard task.countOfBytesExpectedToReceive > limit || task.countOfBytesReceived > limit else { return }
-            self.lock.withLock { self.passedLimit = true }
-            task.cancel()
-        }
-        lock.withLock { progress = observation }
-        task.resume()
-    }
-
-    func cancel() {
-        let task = lock.withLock {
-            cancelled = true
-            return self.task
-        }
-        task?.cancel()
-    }
-
-    /// The task ended: nothing watches it any more.
-    func finish() {
-        let observation = lock.withLock {
-            defer { progress = nil; task = nil }
-            return progress
-        }
-        observation?.invalidate()
-    }
-}
-
 /// Refuses every redirect, so the session cookie never leaves its origin.
 private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
@@ -595,5 +568,108 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendab
         newRequest request: URLRequest
     ) async -> URLRequest? {
         nil
+    }
+}
+
+/// What a HEAD request says of a file: its size in bytes, its MIME type
+/// without parameters, and its ETag, each nil when the server does not say.
+struct FileHead: Sendable, Equatable {
+    var size: Int?
+    var type: String?
+    var etag: String?
+}
+
+/// A picture's bytes and ETag; no bytes when the ETag asked with still matches.
+struct PictureResponse: Sendable {
+    var data: Data?
+    var etag: String?
+}
+
+/// Writes a data task's body to a temporary file as it comes, and stops the
+/// task once the body passes `limit` bytes, declared or received.
+private final class CappedReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    let limit: Int
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
+    private var task: URLSessionDataTask?
+    private var response: URLResponse?
+    private var handle: FileHandle?
+    private var received = 0
+    /// The caller gave up, perhaps before the task was made.
+    private var cancelled = false
+    private let file = FileManager.default.temporaryDirectory.appending(path: "download-\(UUID().uuidString)")
+
+    init(limit: Int) { self.limit = limit }
+
+    func start(_ request: URLRequest, in session: URLSession, continuation: CheckedContinuation<(URL, URLResponse), Error>) {
+        let task = session.dataTask(with: request)
+        task.delegate = self
+        let given = lock.withLock {
+            self.continuation = continuation
+            self.task = task
+            return cancelled
+        }
+        if given {
+            finish(.failure(CancellationError()))
+        } else {
+            task.resume()
+        }
+    }
+
+    func cancel() {
+        let task: URLSessionDataTask? = lock.withLock {
+            cancelled = true
+            return self.task
+        }
+        task?.cancel()
+    }
+
+    /// Ends the wait once: with the file, or with `error` and no file.
+    private func finish(_ result: Result<(URL, URLResponse), Error>) {
+        let waiting: CheckedContinuation<(URL, URLResponse), Error>? = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        guard let waiting else { return }
+        try? handle?.close()
+        handle = nil
+        if case .failure = result { try? FileManager.default.removeItem(at: file) }
+        waiting.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
+        if response.expectedContentLength > Int64(limit) {
+            finish(.failure(APIError.tooLarge))
+            return .cancel
+        }
+        self.response = response
+        FileManager.default.createFile(atPath: file.path(percentEncoded: false), contents: nil)
+        handle = try? FileHandle(forWritingTo: file)
+        return .allow
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        received += data.count
+        guard received <= limit else {
+            finish(.failure(APIError.tooLarge))
+            dataTask.cancel()
+            return
+        }
+        do {
+            try handle?.write(contentsOf: data)
+        } catch {
+            finish(.failure(APIError.network))
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            finish(.failure(error))
+        } else if let response {
+            finish(.success((file, response)))
+        } else {
+            finish(.failure(APIError.network))
+        }
     }
 }

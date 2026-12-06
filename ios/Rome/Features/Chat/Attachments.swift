@@ -4,16 +4,90 @@ import Observation
 import UIKit
 import UniformTypeIdentifiers
 
-/// Photos sent with a message are made small before they go: JPEG, the long
-/// edge at most 2048 px, and the quality lowered until the file fits.
+/// Photos go with a message as the files they are, without their GPS
+/// position. JPEG, PNG, GIF and WebP go as they are; any other picture, such
+/// as HEIC, goes as a JPEG of the same size. A file past `maxUploadBytes`
+/// goes smaller, so four of them stay within what one message carries.
 enum ImageCompressor {
-    static let longEdge: CGFloat = 2048
-    /// Four of these, base64 encoded, stay well under what a proxy in front of
-    /// Rome accepts in one request.
-    static let maxBytes = 2_500_000
+    /// The long edge `jpeg(from:)` shrinks to by default: for a picture read
+    /// back to send again, and one past `maxUploadBytes`.
+    static let longEdge: CGFloat = 4096
+    /// The most one photo of a message may be: four of them stay within
+    /// `MAX_MESSAGE_UPLOAD_BYTES` (90 MB, packages/api-types/src/uploads.ts),
+    /// and a resend can read it back within `APIClient.imageLimit`.
+    static let maxUploadBytes = APIClient.imageLimit
+    /// The JPEG quality a picture that is not sent as it is gets.
+    static let quality: CGFloat = 0.9
+    /// The types that go as they are, which the instance and the dashboard show.
+    nonisolated static let passThrough: Set<UTType> = [.jpeg, .png, .gif, .webP]
+
+    /// The file to send for a picture's bytes, and its type: the same file
+    /// without its GPS position, or a JPEG of the same size for a type the
+    /// instance does not show. Nil for bytes that are not a picture.
+    nonisolated static func upload(from data: Data, maxBytes: Int = maxUploadBytes) -> (data: Data, type: UTType)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let identifier = CGImageSourceGetType(source),
+              let type = UTType(identifier as String),
+              CGImageSourceGetCount(source) > 0
+        else { return nil }
+        // A file whose location cannot be taken out as it is, such as a WebP
+        // with GPS, goes as a JPEG: an older instance stores what it gets.
+        if passThrough.contains(type), let kept = withoutLocation(data, source: source, type: type), kept.count <= maxBytes {
+            return (kept, type)
+        }
+        if let jpeg = sameSizeJPEG(source), jpeg.count <= maxBytes {
+            return (jpeg, .jpeg)
+        }
+        // Too large as it is: smaller, halving the long edge until it fits.
+        var edge = longEdge
+        while edge >= 256 {
+            if let jpeg = jpeg(from: data, longEdge: edge, maxBytes: maxBytes), jpeg.count <= maxBytes { return (jpeg, .jpeg) }
+            edge /= 2
+        }
+        return nil
+    }
+
+    /// `data` with its GPS metadata left out, the pixels untouched: as it is
+    /// when it has none, a JPEG rewritten without being encoded again, a PNG
+    /// encoded again, which loses nothing. Nil when the location cannot be
+    /// taken out that way, as from a WebP, which ImageIO does not write.
+    nonisolated static func withoutLocation(_ data: Data, source: CGImageSource, type: UTType) -> Data? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              properties[kCGImagePropertyGPSDictionary] != nil
+        else { return data }
+        guard type == .jpeg || type == .png else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else { return nil }
+        if type == .jpeg, let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil) {
+            let options: [CFString: Any] = [
+                kCGImageDestinationMetadata: metadata,
+                kCGImageDestinationMergeMetadata: true,
+                kCGImageMetadataShouldExcludeGPS: true,
+            ]
+            guard CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, nil) else { return nil }
+            return output as Data
+        }
+        CGImageDestinationAddImageFromSource(destination, source, 0, [kCGImagePropertyGPSDictionary: kCFNull as Any] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+
+    /// The first picture of `source` as a JPEG of the same size, its
+    /// metadata kept but for the GPS position.
+    nonisolated static func sameSizeJPEG(_ source: CGImageSource) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: quality,
+            kCGImagePropertyGPSDictionary: kCFNull as Any,
+        ]
+        CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
 
     /// Any image file's bytes (HEIC, PNG, JPEG…), turned upright and scaled.
-    nonisolated static func jpeg(from data: Data, longEdge: CGFloat = longEdge, maxBytes: Int = maxBytes) -> Data? {
+    nonisolated static func jpeg(from data: Data, longEdge: CGFloat = longEdge, maxBytes: Int = maxUploadBytes) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -25,7 +99,7 @@ enum ImageCompressor {
     }
 
     /// A camera image: drawn once, upright, straight at the target size.
-    nonisolated static func jpeg(from image: UIImage, longEdge: CGFloat = longEdge, maxBytes: Int = maxBytes) -> Data? {
+    nonisolated static func jpeg(from image: UIImage, longEdge: CGFloat = longEdge, maxBytes: Int = maxUploadBytes) -> Data? {
         let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         guard pixels.width > 0, pixels.height > 0 else { return nil }
         let factor = min(1, longEdge / max(pixels.width, pixels.height))
@@ -54,7 +128,7 @@ enum ImageCompressor {
     }
 
     nonisolated private static func encode(_ image: CGImage, maxBytes: Int) -> Data? {
-        var quality = 0.8
+        var quality = Self.quality
         while true {
             let output = NSMutableData()
             guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
@@ -70,8 +144,10 @@ enum ImageCompressor {
 /// the same photo when their ids match; the bytes are never compared.
 struct ComposerImage: Identifiable, Hashable, Sendable {
     let id: UUID
-    /// The JPEG that is sent.
-    let jpeg: Data
+    /// The file that is sent.
+    let data: Data
+    /// Its extension, without the dot: `jpg`, `png`, `gif` or `webp`.
+    let fileExtension: String
     /// Made once, for the composer and the bubble.
     let thumbnail: CGImage?
 
@@ -79,10 +155,23 @@ struct ComposerImage: Identifiable, Hashable, Sendable {
     static let thumbnailPixels: CGFloat = 600
 
     /// Decodes the thumbnail: call it off the main actor.
-    nonisolated init(id: UUID = UUID(), jpeg: Data) {
+    nonisolated init(id: UUID = UUID(), data: Data, fileExtension: String = "jpg") {
         self.id = id
-        self.jpeg = jpeg
-        thumbnail = ImageCompressor.thumbnail(from: jpeg, maxPixel: Self.thumbnailPixels)
+        self.data = data
+        self.fileExtension = fileExtension
+        thumbnail = ImageCompressor.thumbnail(from: data, maxPixel: Self.thumbnailPixels)
+    }
+
+    /// A picture's bytes made ready to send (`ImageCompressor.upload`); nil
+    /// for bytes that are not a picture. Call it off the main actor.
+    nonisolated static func prepared(from data: Data, id: UUID = UUID()) -> ComposerImage? {
+        guard let (file, type) = ImageCompressor.upload(from: data) else { return nil }
+        return ComposerImage(id: id, data: file, fileExtension: type.preferredFilenameExtension ?? "jpg")
+    }
+
+    /// The MIME type its file is sent as.
+    var mimeType: String {
+        UTType(filenameExtension: fileExtension)?.preferredMIMEType ?? "image/jpeg"
     }
 
     static func == (a: ComposerImage, b: ComposerImage) -> Bool { a.id == b.id }
@@ -115,7 +204,7 @@ final class ComposerAttachments {
         defer { preparing -= reserved }
         for item in items.prefix(reserved) {
             let photo = await Task.detached(priority: .userInitiated) { () -> ComposerImage? in
-                ImageCompressor.jpeg(from: item).map { ComposerImage(jpeg: $0) }
+                ComposerImage.prepared(from: item)
             }.value
             if let photo { images.append(photo) }
         }
@@ -160,8 +249,9 @@ final class ComposerAttachments {
         guard taken > 0 else { return 0 }
         defer { preparing -= taken }
         for item in items.prefix(taken) {
+            // A camera image has no file yet: a JPEG of its full size.
             let photo = await Task.detached(priority: .userInitiated) { () -> ComposerImage? in
-                ImageCompressor.jpeg(from: item).map { ComposerImage(jpeg: $0) }
+                ImageCompressor.jpeg(from: item, longEdge: .greatestFiniteMagnitude).map { ComposerImage(data: $0) }
             }.value
             if let photo { images.append(photo) }
         }
@@ -185,10 +275,10 @@ final class ComposerAttachments {
 }
 
 /// A file in a turn's `files`: `POST /chat/sessions/:id/turns`.
-struct OutgoingFile: Encodable, Hashable, Sendable {
+struct OutgoingFile: Hashable, Sendable {
     var name: String
     var mimeType: String
-    var dataBase64: String
+    var data: Data
 
     /// The type a stored file's name says, for sending it again.
     static func mimeType(of name: String) -> String {
@@ -198,7 +288,7 @@ struct OutgoingFile: Encodable, Hashable, Sendable {
     /// Photos named in the order they were attached.
     static func photos(_ photos: [ComposerImage]) -> [OutgoingFile] {
         photos.enumerated().map { index, photo in
-            OutgoingFile(name: "photo-\(index + 1).jpg", mimeType: "image/jpeg", dataBase64: photo.jpeg.base64EncodedString())
+            OutgoingFile(name: "photo-\(index + 1).\(photo.fileExtension)", mimeType: photo.mimeType, data: photo.data)
         }
     }
 }

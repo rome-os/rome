@@ -2,6 +2,7 @@ import Foundation
 import ImageIO
 import Testing
 import UIKit
+import UniformTypeIdentifiers
 @testable import Rome
 
 private func photo(width: CGFloat, height: CGFloat) -> UIImage {
@@ -25,20 +26,65 @@ private func pixelSize(_ data: Data) -> CGSize? {
     return CGSize(width: width, height: height)
 }
 
+private func encoded(_ image: UIImage, as type: UTType, gps: Bool) -> Data {
+    let output = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil)!
+    var properties: [CFString: Any] = [
+        kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "RomeCam"],
+    ]
+    if gps {
+        properties[kCGImagePropertyGPSDictionary] = [
+            kCGImagePropertyGPSLatitude: 37.7749, kCGImagePropertyGPSLatitudeRef: "N",
+            kCGImagePropertyGPSLongitude: 122.4194, kCGImagePropertyGPSLongitudeRef: "W",
+        ]
+    }
+    CGImageDestinationAddImage(destination, image.cgImage!, properties as CFDictionary)
+    CGImageDestinationFinalize(destination)
+    return output as Data
+}
+
+private func properties(_ data: Data) -> [CFString: Any] {
+    let source = CGImageSourceCreateWithData(data as CFData, nil)!
+    return CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+}
+
 @Suite struct ImageCompressorTests {
-    @Test func aLargePhotoShrinksToTheLongEdgeAsJPEG() throws {
-        let jpeg = try #require(ImageCompressor.jpeg(from: photo(width: 4032, height: 3024)))
-        let size = try #require(pixelSize(jpeg))
-        #expect(max(size.width, size.height) == 2048)
-        #expect(abs(size.width / size.height - 4032.0 / 3024.0) < 0.01)
-        #expect(jpeg.count <= ImageCompressor.maxBytes)
-        // JPEG files start with FF D8.
-        #expect(jpeg.prefix(2) == Data([0xFF, 0xD8]))
+    @Test func aJPEGGoesAsItIsWithoutItsLocation() throws {
+        let original = encoded(photo(width: 4032, height: 3024), as: .jpeg, gps: true)
+        #expect(properties(original)[kCGImagePropertyGPSDictionary] != nil)
+        let (file, type) = try #require(ImageCompressor.upload(from: original))
+        #expect(type == .jpeg)
+        #expect(pixelSize(file) == CGSize(width: 4032, height: 3024))
+        #expect(properties(file)[kCGImagePropertyGPSDictionary] == nil)
+        let tiff = properties(file)[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        #expect(tiff?[kCGImagePropertyTIFFMake] as? String == "RomeCam")
     }
 
-    @Test func aSmallPhotoKeepsItsSize() throws {
-        let jpeg = try #require(ImageCompressor.jpeg(from: photo(width: 800, height: 600)))
-        #expect(pixelSize(jpeg) == CGSize(width: 800, height: 600))
+    @Test func aPNGStaysAPNG() throws {
+        let original = encoded(photo(width: 300, height: 200), as: .png, gps: true)
+        let (file, type) = try #require(ImageCompressor.upload(from: original))
+        #expect(type == .png)
+        #expect(properties(file)[kCGImagePropertyGPSDictionary] == nil)
+    }
+
+    @Test func anotherTypeGoesAsAJPEGOfTheSameSize() throws {
+        let original = encoded(photo(width: 1200, height: 900), as: .tiff, gps: true)
+        let (file, type) = try #require(ImageCompressor.upload(from: original))
+        #expect(type == .jpeg)
+        #expect(file.prefix(2) == Data([0xFF, 0xD8]))
+        #expect(pixelSize(file) == CGSize(width: 1200, height: 900))
+        #expect(properties(file)[kCGImagePropertyGPSDictionary] == nil)
+    }
+
+    @Test func aFilePastTheLimitGoesSmaller() throws {
+        let original = encoded(photo(width: 2000, height: 2000), as: .png, gps: false)
+        let (file, type) = try #require(ImageCompressor.upload(from: original, maxBytes: original.count / 4))
+        #expect(type == .jpeg)
+        #expect(file.count <= original.count / 4)
+    }
+
+    @Test func bytesThatAreNotAPictureAreRefused() {
+        #expect(ImageCompressor.upload(from: Data("hello".utf8)) == nil)
     }
 
     @Test func aTightBudgetLowersTheQuality() throws {
@@ -65,12 +111,13 @@ private func pixelSize(_ data: Data) -> CGSize? {
         #expect(attachments.remaining == 1)
     }
 
-    @Test func takeHandsOverTheJPEGsAndEmpties() async {
+    @Test func takeHandsOverTheFilesAndEmpties() async {
         let attachments = ComposerAttachments()
         await attachments.add(data: [png(), png()])
         let photos = attachments.take()
         #expect(photos.count == 2)
-        #expect(photos.allSatisfy { $0.jpeg.prefix(2) == Data([0xFF, 0xD8]) })
+        // A PNG goes as a PNG.
+        #expect(photos.allSatisfy { $0.fileExtension == "png" && $0.data.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]) })
         // The thumbnail is made once, small.
         #expect(photos.allSatisfy { ($0.thumbnail?.width ?? 0) <= Int(ComposerImage.thumbnailPixels) })
         #expect(attachments.images.isEmpty)
@@ -118,19 +165,19 @@ private func pixelSize(_ data: Data) -> CGSize? {
         let backend = FakeBackend()
         let store = TranscriptStore(sessionId: conciergeChatID, kind: .concierge, backend: backend)
         let jpegs = [Data([0xFF, 0xD8, 1]), Data([0xFF, 0xD8, 2])]
-        #expect(store.send("Look at these", images: jpegs.map { ComposerImage(jpeg: $0) }))
+        #expect(store.send("Look at these", images: jpegs.map { ComposerImage(data: $0) }))
         await settle()
         #expect(backend.calls == ["send concierge Look at these [2 files]"])
         #expect(backend.sentFiles == [
-            OutgoingFile(name: "photo-1.jpg", mimeType: "image/jpeg", dataBase64: jpegs[0].base64EncodedString()),
-            OutgoingFile(name: "photo-2.jpg", mimeType: "image/jpeg", dataBase64: jpegs[1].base64EncodedString()),
+            OutgoingFile(name: "photo-1.jpg", mimeType: "image/jpeg", data: jpegs[0]),
+            OutgoingFile(name: "photo-2.jpg", mimeType: "image/jpeg", data: jpegs[1]),
         ])
     }
 
     @Test func photosAloneAreAMessage() async {
         let backend = FakeBackend()
         let store = TranscriptStore(sessionId: conciergeChatID, kind: .concierge, backend: backend)
-        #expect(store.send("   ", images: [ComposerImage(jpeg: Data([0xFF, 0xD8]))]))
+        #expect(store.send("   ", images: [ComposerImage(data: Data([0xFF, 0xD8]))]))
         await settle()
         #expect(backend.calls == ["send concierge  [1 files]"])
         // Nothing at all is not.
@@ -139,7 +186,7 @@ private func pixelSize(_ data: Data) -> CGSize? {
 
     @Test func thePendingBubbleShowsThePhotos() {
         let store = TranscriptStore(sessionId: conciergeChatID, kind: .concierge, backend: FakeBackend())
-        let photo = ComposerImage(jpeg: Data([0xFF, 0xD8]))
+        let photo = ComposerImage(data: Data([0xFF, 0xD8]))
         store.send("Hi", images: [photo])
         // The typing dots follow it, so look for the bubble itself.
         let bubble = store.rows.compactMap { row -> (String, [UserImage])? in
@@ -166,9 +213,9 @@ private func pixelSize(_ data: Data) -> CGSize? {
     }
 
     @Test func aPhotoIsTheSameByIdNotByBytes() {
-        let a = ComposerImage(jpeg: Data([1]))
-        #expect(a == ComposerImage(id: a.id, jpeg: Data([2])))
-        #expect(a != ComposerImage(jpeg: Data([1])))
+        let a = ComposerImage(data: Data([1]))
+        #expect(a == ComposerImage(id: a.id, data: Data([2])))
+        #expect(a != ComposerImage(data: Data([1])))
     }
 }
 
@@ -255,5 +302,19 @@ private func pixelSize(_ data: Data) -> CGSize? {
     @Test func encodedPathsAreDecodedForTheAssetRoute() {
         let (_, uploads) = UploadLines.split("- File 1: [my photo.jpg](</projects/a/my%20photo.jpg>)")
         #expect(uploads.first?.assetPath == "projects/a/my photo.jpg")
+    }
+}
+
+@Suite struct MultipartTests {
+    @Test func fieldsAndFilesGoAsFormParts() {
+        let body = APIClient.multipartBody(
+            boundary: "b",
+            fields: [("text", "hi")],
+            files: [OutgoingFile(name: "photo-1.png", mimeType: "image/png", data: Data([1, 2]))]
+        )
+        let text = String(decoding: body, as: UTF8.self)
+        #expect(text.hasPrefix("--b\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhi\r\n"))
+        #expect(text.contains("--b\r\nContent-Disposition: form-data; name=\"files\"; filename=\"photo-1.png\"\r\nContent-Type: image/png\r\n\r\n\u{1}\u{2}\r\n"))
+        #expect(text.hasSuffix("--b--\r\n"))
     }
 }

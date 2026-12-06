@@ -31,6 +31,8 @@ enum UpdateGate {
     /// Topic chat settings and working folders (#2931), and starting a
     /// topic chat in them (#2935, 1.1.236).
     static let workingFoldersInstanceVersion = "1.1.236"
+    /// Thumbnails at 160, 320 and 2048, and a GIF's original at 2048 (#3081).
+    static let imageWidthsInstanceVersion = "1.1.247"
 
     /// The two minimums an updater goes by; tests and snapshot runs pass others.
     struct Minimums: Equatable {
