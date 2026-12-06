@@ -31,7 +31,7 @@ enum ImageCompressor {
               CGImageSourceGetCount(source) > 0
         else { return nil }
         // A file whose location cannot be taken out as it is, such as a WebP
-        // with GPS, goes as a JPEG: an older instance stores what it gets.
+        // with GPS, goes as a JPEG: the position never leaves the phone.
         if passThrough.contains(type), let kept = withoutLocation(data, source: source, type: type), kept.count <= maxBytes {
             return (kept, type)
         }

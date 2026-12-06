@@ -171,13 +171,9 @@ enum MessagePart: Hashable, Sendable {
         let title: String?
         let summary: String?
         let fields: [Field]
-        /// The status the card's message says: always `pending` from an
-        /// instance that writes the card once; a `live` card is rewritten as
-        /// the approval changes.
+        /// The status the card's message says: the instance rewrites the
+        /// message as the approval changes.
         let storedStatus: String?
-        /// Written by an instance that rewrites the card's message as the
-        /// approval changes (`live`), so the card goes by its message.
-        var live = false
         /// Rome's own turn-down (`rome:task-ended`, `rome:task-stopped`),
         /// once the message says it was decided so. Why a run failed, and who
         /// else decided, stay on the approval: a visitor reads the message.
@@ -214,8 +210,6 @@ enum MessagePart: Hashable, Sendable {
     struct ConnectCardPart: Hashable, Sendable {
         let service: String
         let label: String
-        /// `brand:<kind>` or `glyph:<id>`; nil on a card written before it existed.
-        let icon: String?
         /// The mark's files; nil on a card written before they existed.
         var iconURLs: ConnectorIconURLs? = nil
         let connect: ConnectEntry
@@ -300,7 +294,6 @@ enum MessagePart: Hashable, Sendable {
             return .connectCard(ConnectCardPart(
                 service: service,
                 label: value["label"]?.string ?? service,
-                icon: value["icon"]?.string,
                 iconURLs: ConnectorIconURLs(json: value),
                 connect: ConnectEntry(json: value["connect"])
             ))
@@ -470,7 +463,6 @@ enum MessagePart: Hashable, Sendable {
             summary: summary,
             fields: fields,
             storedStatus: value["status"]?.string,
-            live: value["live"]?.bool ?? false,
             resolvedBy: value["resolvedBy"]?.string,
             resolvedAt: value["resolvedAt"]?.string
         )

@@ -1745,16 +1745,6 @@
         }
       }
     },
-    "Can't share right now. Try again." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂时无法分享，请重试。"
-          }
-        }
-      }
-    },
     "Can't sync while %@ is locked" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7883,6 +7873,16 @@
         }
       }
     },
+    "Update it where it runs, then try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在它运行的地方更新，然后再试一次。"
+          }
+        }
+      }
+    },
     "Update now" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8467,6 +8467,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Agent 将无法再读取这些数据。它们已写入聊天或记忆中的内容会保留。同步将关闭。"
+          }
+        }
+      }
+    },
+    "Your Rome is on %@. This app needs %@ or newer." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Rome 版本是 %@，这个 App 需要 %@ 或更新的版本。"
           }
         }
       }

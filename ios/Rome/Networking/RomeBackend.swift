@@ -47,7 +47,6 @@ protocol RomeBackend: AnyObject, Sendable {
     func createProject(name: String) async throws -> ChatLocations.Project
     /// Creates one folder, `name` inside `parent`, on a computer. Returns its real path.
     func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String
-    func renameChat(_ id: String, to name: String) async throws
     /// Pins or unpins a topic chat, which keeps it atop the drawer's list.
     func pinChat(_ id: String, pinned: Bool) async throws
     /// Archives a chat; a Concierge topic chat retires with it.
@@ -80,8 +79,8 @@ protocol RomeBackend: AnyObject, Sendable {
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn
     /// A file in the chats' project folder, by its `/projects/…` path without the slash.
     func asset(path: String) async throws -> Data
-    /// The same file shrunk to `width` (600 or 900) by an instance that can, and
-    /// as it is by one that cannot. nil is the original.
+    /// The same file shrunk to `width` (one of `ImageThumbnailWidths.all`).
+    /// nil is the original.
     func asset(path: String, width: Int?) async throws -> Data
     /// An instance URL a reply points at: the path after `/api`, and its query
     /// still percent-encoded, sent as written.
@@ -320,10 +319,6 @@ final class LiveBackend: RomeBackend {
         struct Created: Decodable { var path: String }
         let data = try await client.post("/devices/\(escape(deviceId))/folders", json: .object(["parent": .string(parent), "name": .string(name)]))
         do { return try JSONDecoder().decode(Created.self, from: data).path } catch { throw APIError.decoding }
-    }
-
-    func renameChat(_ id: String, to name: String) async throws {
-        try await client.patch("/chat/sessions/\(escape(id))/name", json: .object(["name": .string(name)]))
     }
 
     func pinChat(_ id: String, pinned: Bool) async throws {
@@ -860,7 +855,7 @@ extension RomeBackend {
         throw APIError.notFound
     }
 
-    /// Demo data and test doubles move a chat's work, as an older instance does.
+    /// Demo data and test doubles move a chat's work along with it.
     func archiveChat(_ id: String, stoppingWork: Bool) async throws { try await archiveChat(id) }
     func deleteChat(_ id: String, stoppingWork: Bool) async throws { try await deleteChat(id) }
     func chatWork(chatId: String) async throws -> ConciergeChatWork { throw APIError.notFound }

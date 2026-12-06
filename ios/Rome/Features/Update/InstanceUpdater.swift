@@ -16,23 +16,17 @@ enum UpdateGate {
     /// `blocking` entry raises it: one where sending, reading or streaming a
     /// chat calls an API a newer release brought. The app cannot be used
     /// during that update.
-    static let blockingMinimumInstanceVersion = "1.1.222"
+    static let blockingMinimumInstanceVersion = "1.1.247"
 
     /// The oldest instance release with every API the app calls. Every entry
     /// raises it; the update it asks for runs in the background. Never below
     /// `blockingMinimumInstanceVersion`.
-    static let minimumInstanceVersion = "1.1.238"
+    static let minimumInstanceVersion = "1.1.247"
 
-    /// The first release with each feature's API, for a feature that checks
-    /// the instance's version itself. A feature never checks against the
-    /// minimums: the app runs below the background one while it updates.
-    /// Share links (#1976).
-    static let shareLinksInstanceVersion = "1.1.191"
-    /// Topic chat settings and working folders (#2931), and starting a
-    /// topic chat in them (#2935, 1.1.236).
-    static let workingFoldersInstanceVersion = "1.1.236"
-    /// Thumbnails at 160, 320 and 2048, and a GIF's original at 2048 (#3081).
-    static let imageWidthsInstanceVersion = "1.1.247"
+    // A feature that checks the instance's version itself compares it with
+    // its own release, a constant declared here beside the minimums, never
+    // with a minimum: the app runs below the background one while it
+    // updates. None needs one now: every API the app calls is in both.
 
     /// The two minimums an updater goes by; tests and snapshot runs pass others.
     struct Minimums: Equatable {
@@ -297,6 +291,10 @@ final class InstanceUpdater {
         case upToDate
         /// The check could not decide; the app works as usual.
         case unknown(reason: String)
+        /// Rome Cloud could not answer, as for a Rome it does not run, and the
+        /// instance's own `/build-info` says it is below the blocking
+        /// minimum: the app waits, and only its owner can update it.
+        case unsupported(current: String)
         /// `latestChanged`: Rome Cloud refused the last target for a newer one.
         case required(current: String?, latest: String, latestChanged: Bool)
         case starting(current: String?, latest: String)
@@ -361,6 +359,9 @@ final class InstanceUpdater {
     var minimums: UpdateGate.Minimums
     /// The release the open instance runs, as its last check answered.
     private(set) var runningVersion: String?
+    /// Rome Cloud's check is out: a held page waits for it before it says
+    /// what to do, since Rome Cloud may still offer the update.
+    private(set) var askingRomeCloud = false
 
     var blocking: Bool {
         switch state {
@@ -368,6 +369,7 @@ final class InstanceUpdater {
         case .starting, .updating: return presented || tier == .blocking
         case .required: return presented || pageVariant != nil
         case .failed: return presented || belowMinimum
+        case .unsupported: return true
         case .idle, .upToDate, .unknown: return false
         }
     }
@@ -379,6 +381,7 @@ final class InstanceUpdater {
     var belowMinimum: Bool {
         switch state {
         case .required, .failed: return tier == .blocking
+        case .unsupported: return true
         default: return false
         }
     }
@@ -559,6 +562,7 @@ final class InstanceUpdater {
         behindOn = nil
         handedOver = nil
         runningVersion = nil
+        askingRomeCloud = false
     }
 
     /// Keeps the release a check that answered reports.
@@ -570,8 +574,11 @@ final class InstanceUpdater {
 
     // MARK: Checking
 
-    /// Asks whether the instance is behind. While an upgrade is underway it
-    /// probes for the target instead; a check would fail while it restarts.
+    /// Asks whether the instance is behind. Its own `/build-info` answers
+    /// first, with no Rome Cloud on the way, so an instance below the blocking
+    /// minimum is held at once; Rome Cloud's check then only decides whether
+    /// an update is offered. While an upgrade is underway it probes for the
+    /// target instead; a check would fail while it restarts.
     func check() async {
         guard let backend, let instanceID else { return }
         if case .starting = state { return }
@@ -590,11 +597,35 @@ final class InstanceUpdater {
         if case .updating = state { return }
         generation += 1
         let mine = generation
+        let release = try? await backend.buildInfo().version
+        guard mine == generation else { return }
+        // Held at once; Rome Cloud's answer may then offer the update. A page
+        // that already offers it keeps its Update button meanwhile.
+        if !isOffering, let release, isBelowBlocking(release) { hold(release) }
+        askingRomeCloud = true
         let result: Result<UpgradeCheck, Error>
         do { result = .success(try await backend.upgradeCheck()) } catch { result = .failure(error) }
         noteRunning(result)
+        if mine == generation { askingRomeCloud = false }
         guard mine == generation else { return }
-        apply(UpdateGate.verdict(result), latestChanged: false)
+        await apply(UpdateGate.verdict(result), latestChanged: false, release: release)
+    }
+
+    private var isOffering: Bool {
+        if case .required = state { return true }
+        return false
+    }
+
+    private func isBelowBlocking(_ release: String) -> Bool {
+        UpdateGate.tier(release, minimums: minimums) == .blocking
+    }
+
+    /// Holds the app on an instance whose own release is below the blocking
+    /// minimum, with no update offered for it.
+    private func hold(_ release: String) {
+        runningVersion = release
+        runsInBackground = false
+        state = .unsupported(current: release)
     }
 
     private func checkWhileWaiting(_ pending: PendingUpgrade) async {
@@ -614,7 +645,7 @@ final class InstanceUpdater {
         case .stale(let verdict):
             store.clear(instanceID)
             stopPolling()
-            apply(verdict, latestChanged: false)
+            await apply(verdict, latestChanged: false)
         }
     }
 
@@ -624,7 +655,22 @@ final class InstanceUpdater {
         poll = nil
     }
 
-    private func apply(_ verdict: UpdateGate.Verdict, latestChanged: Bool) {
+    /// Puts the verdict up. One that offers no update goes by the instance's
+    /// own `/build-info`, `release` when it was just read: Rome Cloud may not
+    /// run this Rome, and below the blocking minimum the app waits all the same.
+    private func apply(_ verdict: UpdateGate.Verdict, latestChanged: Bool, release: String?? = nil) async {
+        if case .required = verdict {} else if let backend {
+            var version = release ?? nil
+            if release == nil {
+                let mine = generation
+                version = try? await backend.buildInfo().version
+                guard mine == generation else { return }
+            }
+            if let version, isBelowBlocking(version) {
+                hold(version)
+                return
+            }
+        }
         runsInBackground = false
         switch verdict {
         case .upToDate: state = .upToDate
@@ -679,7 +725,7 @@ final class InstanceUpdater {
                 do { result = .success(try await backend.upgradeCheck()) } catch { result = .failure(error) }
                 noteRunning(result)
                 guard mine == generation else { return }
-                apply(UpdateGate.verdict(result), latestChanged: true)
+                await apply(UpdateGate.verdict(result), latestChanged: true)
                 return
             }
             state = .failed(.start(current: current, latest: latest, message: UpdateGate.startFailureMessage(error)))
@@ -725,7 +771,7 @@ final class InstanceUpdater {
             state = .failed(failure)
             return
         }
-        apply(verdict, latestChanged: false)
+        await apply(verdict, latestChanged: false)
     }
 
     /// The drawer's Retry: asks again, and the release the guardian

@@ -233,7 +233,14 @@ final class DemoBackend: RomeBackend {
         try await pause(0.2)
         if variant == .conciergeOff { throw APIError.conciergeOff }
         startActivityCycle()
-        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: 0, activity: .working)] + topicChats
+        // Each topic chat's times, as the instance's list carries them.
+        let topics = topicChats.map { chat in
+            var chat = chat
+            chat.activityAt = topicActivity[chat.id].map(RomeDate.string)
+            chat.pinnedAt = topicPins[chat.id].map(RomeDate.string)
+            return chat
+        }
+        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: 0, activity: .working)] + topics
     }
 
     /// The header's states, in turn, so each can be seen on a phone: working,
@@ -370,12 +377,6 @@ final class DemoBackend: RomeBackend {
         return Data("# 京都行程\n\n周六：伏见稻荷、清水寺；周日：岚山、金阁寺。\n".utf8)
     }
 
-    func renameChat(_ id: String, to name: String) async throws {
-        try await pause(0.2)
-        if let index = topicChats.firstIndex(where: { $0.id == id }) { topicChats[index].name = name }
-        bus.emit(LiveTopic.chat(id), .sessionName(sessionId: id, name: name))
-    }
-
     func pinChat(_ id: String, pinned: Bool) async throws {
         try await pause(0.2)
         topicPins[id] = pinned ? .now : nil
@@ -404,7 +405,7 @@ final class DemoBackend: RomeBackend {
     }
 
     /// An archived chat's follows its archive moved. Any other chat answers
-    /// as an older instance does, so its archive and delete ask as before.
+    /// nothing, as a slow network does, so its archive and delete ask as before.
     func chatWork(chatId: String) async throws -> ConciergeChatWork {
         try await pause(0.2)
         guard archivedTopics.contains(where: { $0.id == chatId }) else { throw APIError.notFound }
@@ -732,7 +733,7 @@ final class DemoBackend: RomeBackend {
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
         try await pause(0.2)
         if variant == .empty || variant == .conciergeOff { return ChatOutputsResponse(outputs: []) }
-        return ChatOutputsResponse(outputs: Self.outputs(chatId: chatId), pushesChanges: true)
+        return ChatOutputsResponse(outputs: Self.outputs(chatId: chatId))
     }
 
     /// An output's bytes, by its `contentUrl` after `/api`.
@@ -1114,10 +1115,16 @@ final class DemoBackend: RomeBackend {
             }
             return ConnectorState(
                 service: entry.service, state: state, account: connected[entry.service], connect: connect,
-                label: entry.label, icon: entry.icon, origin: entry.origin,
+                label: entry.label, iconURLs: DemoServiceMarks.urls(entry.icon), origin: entry.origin,
                 connectionId: entry.origin == "connection" && state != nil ? "c-\(entry.service)" : nil
             )
         }
+    }
+
+    /// The service marks the demo's connectors and connect cards name.
+    func publicFile(path: String) async throws -> Data {
+        guard let png = await DemoServiceMarks.png(path: path) else { throw APIError.notFound }
+        return png
     }
 
     func startOAuth(provider: String, reconnect: Bool) async throws -> String {
@@ -1789,7 +1796,8 @@ final class DemoBackend: RomeBackend {
         // A topic chat that needs services connected, and a question with defaults.
         let mail = "topic-mail"
         func card(_ service: String, _ label: String, _ icon: String, _ connect: JSONValue) -> JSONValue {
-            .object(["type": .string("connect_card"), "service": .string(service), "label": .string(label), "icon": .string(icon), "connect": connect])
+            let urls = DemoServiceMarks.urls(icon)
+            return .object(["type": .string("connect_card"), "service": .string(service), "label": .string(label), "icon": .string(icon), "iconUrl": urls.light.map(JSONValue.string) ?? .null, "iconDarkUrl": urls.dark.map(JSONValue.string) ?? .null, "connect": connect])
         }
         let composio: (String) -> JSONValue = { provider in
             .object(["kind": .string("composio"), "method": .string("POST"), "path": .string("/api/apps/connector/connect"), "body": .object(["provider": .string(provider)]), "needsLogin": .bool(false), "login": .object(["method": .string("POST"), "path": .string("/api/apps/connector/login/start")])])

@@ -48,7 +48,6 @@ import Testing
 
     @Test func aBlankTopicChatStartsInItsPickedFoldersThenForgetsThem() async {
         let backend = FakeBackend()
-        backend.buildVersion = UpdateGate.workingFoldersInstanceVersion
         let space = workspace(backend)
         space.newTopicFolders = [.project("website"), .device("mac-1", name: "MacBook", path: "/Users/ada/rome")]
         // Picked twice, kept once.
@@ -58,17 +57,8 @@ import Testing
         await settle()
         #expect(backend.calls == ["start in p:website,d:mac-1:/Users/ada/rome", "send topic-1 Fix the build"])
         #expect(space.newTopicFolders.isEmpty)
-    }
-
-    @Test func anInstanceBeforeWorkingFoldersStartsWithoutThemAndKeepsThePick() async {
-        let backend = FakeBackend()
-        backend.buildVersion = "1.1.235"
-        let space = workspace(backend)
-        space.newTopicFolders = [.project("website")]
-        _ = await space.startTopicChat(firstMessage: "Fix the build")
-        await settle()
-        #expect(backend.calls == ["start", "send topic-1 Fix the build"])
-        #expect(space.newTopicFolders == [.project("website")])
+        // Every instance the app opens takes them: its release is not asked.
+        #expect(backend.buildInfoReads == 0)
     }
 
     /// A sign-out elsewhere in the test run wipes the app's defaults; a
@@ -80,47 +70,8 @@ import Testing
         #expect(space.newTopicFolders == [.project("website")])
     }
 
-    /// The release the workspace keeps decides, without a read of its own.
-    @Test func aKeptReleaseStartsInTheFoldersWithoutAsking() async throws {
-        let backend = FakeBackend()
-        backend.buildVersion = UpdateGate.workingFoldersInstanceVersion
-        let space = workspace(backend)
-        try await space.release.refresh()
-        // It could not be read now.
-        backend.buildVersion = nil
-        space.newTopicFolders = [.project("website")]
-        _ = await space.startTopicChat(firstMessage: "Fix the build")
-        await settle()
-        #expect(backend.calls == ["start in p:website", "send topic-1 Fix the build"])
-        #expect(backend.buildInfoReads == 1)
-    }
-
-    /// Unknown whether the instance takes them: no chat starts without them
-    /// unsaid. The first bubble says why, and the folders stay picked.
-    @Test func anUnreadableReleaseStartsNoChatAndKeepsTheFolders() async {
-        let backend = FakeBackend()
-        let space = workspace(backend)
-        space.newTopicFolders = [.project("website")]
-        #expect(await space.startTopicChat(firstMessage: "Fix the build") == nil)
-        #expect(backend.calls.isEmpty)
-        #expect(space.startFailure != nil)
-        #expect(space.newTopicFolders == [.project("website")])
-    }
-
-    /// A source run answers no release: it is taken as new enough.
-    @Test func aBuildThatIsNotAReleaseStartsInTheFolders() async {
-        let backend = FakeBackend()
-        backend.buildVersion = "dev"
-        let space = workspace(backend)
-        space.newTopicFolders = [.project("website")]
-        _ = await space.startTopicChat(firstMessage: "Fix the build")
-        await settle()
-        #expect(backend.calls == ["start in p:website", "send topic-1 Fix the build"])
-    }
-
     @Test func aFailedStartKeepsThePickedFolders() async {
         let backend = FakeBackend()
-        backend.buildVersion = UpdateGate.workingFoldersInstanceVersion
         backend.startFails = true
         let space = workspace(backend)
         space.newTopicFolders = [.project("website")]

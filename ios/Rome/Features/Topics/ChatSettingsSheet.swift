@@ -32,13 +32,9 @@ struct ChatSettingsSheet: View {
     @State private var saving = false
     @State private var notice: String?
     @State private var loadFailed = false
-    /// The instance has no chat settings: only the name is changed.
-    @State private var nameOnly = false
 
-    /// The caller changes the instructions: an older instance says nothing, and they may.
+    /// The caller changes the instructions: only the chat's own person does.
     private var canChange: Bool { loaded?.canChangeInstructions != false }
-    /// The instance keeps instructions.
-    private var hasInstructions: Bool { loaded?.notes != nil }
 
     var body: some View {
         NavigationStack {
@@ -53,13 +49,9 @@ struct ChatSettingsSheet: View {
                                 .submitLabel(.done)
                         }
                     }
-                    if !nameOnly {
-                        foldersSection
-                        if hasInstructions {
-                            notesSection
-                            decisionsSection
-                        }
-                    }
+                    foldersSection
+                    notesSection
+                    decisionsSection
                     if let notice {
                         Section { Text(verbatim: notice).foregroundStyle(Palette.destructive) }
                     }
@@ -217,8 +209,6 @@ struct ChatSettingsSheet: View {
     private func load() async {
         do {
             show(try await workspace.chatSettings(chatId))
-        } catch APIError.notFound where !main {
-            useNameOnly()
         } catch {
             loadFailed = true
         }
@@ -231,26 +221,12 @@ struct ChatSettingsSheet: View {
         notes = settings.notes ?? ""
     }
 
-    /// An instance before working folders: Settings renames a topic chat only.
-    private func useNameOnly() {
-        nameOnly = true
-        show(ChatSettings(name: TopicChatsStore.title(workspace.topicChat(chatId)), workingFolders: []))
-    }
-
     private func save() {
         guard let update, let loaded else { return }
         saving = true
         notice = nil
         Task {
             defer { saving = false }
-            if nameOnly {
-                if let newName = update.name, await workspace.renameTopic(chatId, to: newName) {
-                    dismiss()
-                } else {
-                    notice = String(localized: "Couldn't save. Try again")
-                }
-                return
-            }
             do {
                 _ = try await workspace.saveChatSettings(chatId, update)
                 dismiss()

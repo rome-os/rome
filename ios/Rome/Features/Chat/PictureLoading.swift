@@ -6,16 +6,11 @@ import SwiftUI
 /// workspace's in the environment; a preview or a picture already in hand
 /// has none, and loads as before.
 struct InstancePictures: Sendable {
-    /// Whether the instance makes thumbnails at 160, 320 and 2048: an older
-    /// one makes only 600 and 900, sends the original for any other width,
-    /// and holds a file open for each HEAD, so it is asked neither.
-    var makesNewerWidths: Bool
     let picture: @Sendable (String, String?, String?) async throws -> PictureResponse
     let head: @Sendable (String, String?) async throws -> FileHead
     let download: @Sendable (String, String?, Int) async throws -> URL
 
-    init(backend: any RomeBackend, makesNewerWidths: Bool) {
-        self.makesNewerWidths = makesNewerWidths
+    init(backend: any RomeBackend) {
         picture = { path, query, etag in try await backend.picture(path: path, query: query, etag: etag) }
         head = { path, query in try await backend.fileHead(path: path, query: query) }
         download = { path, query, limit in try await backend.downloadFile(path: path, query: query, limit: limit) }

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Loads a stored upload's bytes; the shell sets it from the open instance.
-/// The second argument is a width the server shrinks the picture to (600 or 900),
-/// or nil for the original.
+/// The second argument is a width the server shrinks the picture to (one of
+/// `ImageThumbnailWidths.all`), or nil for the original.
 extension EnvironmentValues {
     @Entry var assetLoader: (@MainActor (String, Int?) async throws -> Data)? = nil
     /// An `/api/…` path and its percent-encoded query, fetched with the session.
@@ -271,7 +271,6 @@ extension UserImage {
 /// 132 pt squares in lines from the trailing edge, as on the web.
 private struct UserImageGrid: View {
     let images: [UserImage]
-    @Environment(\.instancePictures) private var pictures
     @State private var viewer: PhotoViewerStart?
 
     /// The box one photo fits in at its own shape.
@@ -291,7 +290,7 @@ private struct UserImageGrid: View {
                 // first photo's, where the badge goes.
                 TrailingFlow(spacing: Self.spacing) {
                     ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                        tile(image, shape: .square(Self.tileSide), width: ImageThumbnailWidths.smallTile(newer: pictures?.makesNewerWidths ?? false))
+                        tile(image, shape: .square(Self.tileSide), width: ImageThumbnailWidths.smallTile)
                     }
                 }
             }

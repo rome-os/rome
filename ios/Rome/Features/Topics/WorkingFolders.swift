@@ -32,23 +32,6 @@ struct NewTopicFolders {
     }
 }
 
-/// Whether an instance takes working folders: at or above the release that
-/// brought them, whatever the app's minimums are (the app runs below the
-/// background minimum while it updates). The demo data always does. Asked
-/// only when a new topic chat starts, from the release the workspace keeps,
-/// so the blank page's folder row never waits for it.
-enum WorkingFolderSupport {
-    /// Throws when the release is not known and cannot be read: whether the
-    /// instance would take the folders is then unknown.
-    @MainActor
-    static func of(_ release: InstanceRelease, backend: RomeBackend) async throws -> Bool {
-        #if DEBUG
-        if backend is DemoBackend { return true }
-        #endif
-        return try await release.supports(UpdateGate.workingFoldersInstanceVersion)
-    }
-}
-
 extension [WorkingFolder] {
     /// The list with `folder` added once, at the end.
     func adding(_ folder: WorkingFolder) -> [WorkingFolder] {
@@ -73,8 +56,7 @@ enum WorkingFolderCopy {
 
 /// A new topic chat's working folders on its blank page: quiet chips, each
 /// with its remove button, and a dashed Add. It shows with nothing to pick
-/// too, where Add opens on New Project; on an instance before working
-/// folders, it shows nothing.
+/// too, where Add opens on New Project.
 struct NewTopicFolderRow: View {
     let workspace: Workspace
     var disabled = false

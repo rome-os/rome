@@ -18,7 +18,6 @@ import Testing
 
     private func started(_ backend: FakeBackend) async -> (TaskChatsStore, TopicChatsStore) {
         backend.answersRows = true
-        backend.conciergeTimes = true
         backend.sessionRows = [Self.task, Self.topic, Self.main, Self.other]
         backend.topicChats = [ConciergeChat(id: "topic-1", name: "Trips", main: false, unread: 0)]
         let tasks = TaskChatsStore(backend: backend)
@@ -154,11 +153,10 @@ import Testing
         #expect(tasks.cardState(forChat: "task-1").word == nil)
     }
 
-    /// A newer instance's Concierge list carries the times: the drawer reads
+    /// The Concierge list carries the times: the drawer reads
     /// no chat list of its own.
-    @Test func theDrawerReadsOnlyTheConciergeListFromANewerInstance() async {
+    @Test func theDrawerReadsOnlyTheConciergeList() async {
         let backend = FakeBackend()
-        backend.conciergeTimes = true
         backend.topicChats = ["a", "b"].map { ConciergeChat(id: $0, name: $0, main: false, unread: 0) }
         backend.sessionRows = [
             ChatSession(id: "a", name: "a", activityAt: "2026-11-15T08:00:00.000Z"),
@@ -196,19 +194,6 @@ import Testing
         emit(backend, "task-1", running: false)
         await settle()
         #expect(tasks.cardState(forChat: "task-1").word == nil)
-    }
-
-    /// An older instance's row has no list state: the whole list is read instead.
-    @Test func anOlderInstanceReadsTheWholeList() async {
-        let backend = FakeBackend()
-        let (tasks, _) = await started(backend)
-        backend.answersRows = false
-        let lists = backend.sessionFetches
-        backend.sessionRows[0].awaitingGuardian = false
-        emit(backend, "task-1", running: false)
-        await settle()
-        #expect(tasks.cardState(forChat: "task-1").word == nil)
-        #expect(backend.sessionFetches == lists + 1)
     }
 
     @Test func theConciergeListsTimesAreRead() throws {

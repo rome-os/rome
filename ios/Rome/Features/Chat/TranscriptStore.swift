@@ -60,9 +60,9 @@ final class TranscriptStore {
     /// is over, in case the live event that says so never comes. The web's
     /// `TURN_POLL_FALLBACK_MS`.
     @ObservationIgnored var runningPollInterval: Duration = .seconds(30)
-    /// How often an approval card on an older instance, which never rewrites
-    /// the card, asks how its approval stands. The web's old 3 s poll.
-    @ObservationIgnored var approvalPollInterval: Double = 3
+    /// How soon an approval card's read that failed is tried again, doubling
+    /// up to 20 times this.
+    @ObservationIgnored var approvalRetryInterval: Double = 3
     @ObservationIgnored private var runningPoll: Task<Void, Never>?
     /// `stop()` ran and `start()` has not since: no poll starts.
     @ObservationIgnored private var closed = false
@@ -96,8 +96,6 @@ final class TranscriptStore {
     /// Goes up each time a card's message changes what its approval says: a
     /// read asked before then is older than the message and is dropped.
     @ObservationIgnored private var approvalShown: [String: Int] = [:]
-    /// Approvals whose card the instance rewrites as they change (`live`).
-    @ObservationIgnored private var liveApprovals: Set<String> = []
     private(set) var resolvingApproval: [String: Bool] = [:]
     private(set) var approvalErrors: [String: String] = [:]
     /// Answers sent this session, before the server echoes them.
@@ -114,7 +112,7 @@ final class TranscriptStore {
 
     private var cursor: String?
     private var tokens: [UUID] = []
-    private var approvalPolls: [String: Task<Void, Never>] = [:]
+    private var approvalReads: [String: Task<Void, Never>] = [:]
     /// What the rows do when acted on; the same object for the store's life.
     let actions = ChatActions()
     /// The message whose text is drawn selectable, if any.
@@ -341,8 +339,8 @@ final class TranscriptStore {
         closeThread(animated: false)
         for token in tokens { backend.events.unsubscribe(token) }
         tokens = []
-        for poll in approvalPolls.values { poll.cancel() }
-        approvalPolls = [:]
+        for read in approvalReads.values { read.cancel() }
+        approvalReads = [:]
         approvalWatchers = [:]
         closed = true
         runningPoll?.cancel()
@@ -617,13 +615,10 @@ final class TranscriptStore {
         let raw = message.parts.compactMap(\.textContent).first ?? ""
         let uploads = UploadLines.split(raw).uploads.filter(\.isImage)
         guard uploads.count == photos.count else { return }
-        // Several photos show at 320 or 600, by the instance's release.
-        let widths = uploads.count == 1 ? [ImageThumbnailWidths.chat] : [320, 600]
+        let width = uploads.count == 1 ? ImageThumbnailWidths.chat : ImageThumbnailWidths.smallTile
         for (photo, upload) in zip(photos, uploads) {
             if let thumbnail = photo.thumbnail {
-                for width in widths {
-                    StoredImageCache.shared.seed(UserImageTile.cacheName(upload, width: width), image: thumbnail)
-                }
+                StoredImageCache.shared.seed(UserImageTile.cacheName(upload, width: width), image: thumbnail)
             }
         }
     }
@@ -983,7 +978,7 @@ final class TranscriptStore {
     static let quotePages = 10
 
     /// A quote with a containing row opens that message's chain. Without a
-    /// row, it reveals the original, as on an instance without the endpoint.
+    /// row, it reveals the original.
     func quoteAction(original: String, from: String? = nil, row: String? = nil) -> (() -> Void)? {
         guard kind == .concierge else { return nil }
         return { [weak self] in
@@ -1528,38 +1523,29 @@ final class TranscriptStore {
         return true
     }
 
-    /// A card on screen watches its approval until `unwatchApproval`. A
-    /// `live` card, which the instance rewrites as the approval changes, reads
-    /// it once as it shows, retrying until a read answers, and again each time
-    /// the live events come back (`.reconnected`), as it may sit on a page
-    /// older than the reload. Another card, from an older instance, is polled
-    /// as the dashboard did: every 3 s while it has not ended, backing off to
-    /// 60 s on failures, and not while the app is in the background.
-    func watchApproval(_ id: String, live: Bool) {
+    /// A card on screen watches its approval until `unwatchApproval`. The
+    /// instance rewrites the card's message as the approval changes, so the
+    /// card reads the approval once as it shows, retrying until a read
+    /// answers, and again each time the live events come back
+    /// (`.reconnected`), as it may sit on a page older than the reload.
+    func watchApproval(_ id: String) {
         approvalWatchers[id, default: 0] += 1
-        if live { liveApprovals.insert(id) }
         startReads(id)
     }
 
     private func startReads(_ id: String) {
-        guard approvalPolls[id] == nil, !approvalEnded(id) else { return }
-        let rewritten = liveApprovals.contains(id)
-        approvalPolls[id] = Task { [weak self] in
-            guard let base = self?.approvalPollInterval else { return }
+        guard approvalReads[id] == nil, !approvalEnded(id) else { return }
+        approvalReads[id] = Task { [weak self] in
+            guard let base = self?.approvalRetryInterval else { return }
             var delay = base
             while !Task.isCancelled {
                 guard let self, !self.approvalEnded(id) else { break }
-                if !rewritten, self.approvals[id] != nil, UIApplication.shared.applicationState == .background {
-                    await Self.pause(seconds: base)
-                    continue
-                }
-                let read = await self.readApproval(id)
-                if rewritten && read { break }
-                delay = read ? base : min(delay * 2, 20 * base)
+                if await self.readApproval(id) { break }
+                delay = min(delay * 2, 20 * base)
                 await Self.pause(seconds: delay)
             }
-            // A cancelled poll may already have a replacement; leave its entry alone.
-            if !Task.isCancelled { self?.approvalPolls[id] = nil }
+            // A cancelled read may already have a replacement; leave its entry alone.
+            if !Task.isCancelled { self?.approvalReads[id] = nil }
         }
     }
 
@@ -1569,12 +1555,12 @@ final class TranscriptStore {
         let left = (approvalWatchers[id] ?? 0) - 1
         approvalWatchers[id] = left > 0 ? left : nil
         guard left <= 0 else { return }
-        approvalPolls[id]?.cancel()
-        approvalPolls[id] = nil
+        approvalReads[id]?.cancel()
+        approvalReads[id] = nil
     }
 
     /// Waits `seconds`, or less when the app comes back to the front, so a
-    /// poll paused in the background reads at once on the return.
+    /// retry waiting in the background reads at once on the return.
     private static func pause(seconds: Double) async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { try? await Task.sleep(for: .seconds(seconds)) }

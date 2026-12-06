@@ -20,10 +20,8 @@ private let twoTurns = [
 /// Picking turns in share mode, and what the share sheet then offers.
 @MainActor
 @Suite struct ChatShareTests {
-    /// On an instance at the app's minimum version unless the test says otherwise.
     private func chat(_ backend: FakeBackend, _ messages: [ChatMessage], session: String = "chat-1") async -> TranscriptStore {
         backend.stored = messages
-        if backend.buildVersion == nil { backend.buildVersion = UpdateGate.minimumInstanceVersion }
         let store = TranscriptStore(sessionId: session, kind: .concierge, backend: backend)
         store.start()
         for _ in 0..<50 where !store.loaded { try? await Task.sleep(for: .milliseconds(10)) }
@@ -162,62 +160,16 @@ private let twoTurns = [
         #expect(store.quote == quote && store.composerReply == quote)
     }
 
-    /// Only an instance known to be at or above the release that brought
-    /// share links gets a share: one whose release cannot be read, or reads
-    /// below, gets nothing sent, a short line, and share mode stays.
-    @Test func anUnreadableOrOldReleaseSendsNothing() async {
-        for version: String? in [nil, "1.1.100"] {
-            let backend = FakeBackend()
-            let store = await chat(backend, twoTurns)
-            backend.buildVersion = version
-            store.share.begin(turn: "t1")
-            await store.share.create()
-            #expect(backend.shareRequests.isEmpty, "\(version ?? "nil")")
-            #expect(store.share.outgoing == nil)
-            #expect(store.share.isSelecting && store.share.error != nil)
-        }
-        #expect(InstanceRelease.Answer(UpdateGate.shareLinksInstanceVersion).supports(UpdateGate.shareLinksInstanceVersion))
-        #expect(!InstanceRelease.Answer("1.1.190").supports(UpdateGate.shareLinksInstanceVersion))
-    }
-
-    /// A source run answers no release: it is taken as new enough.
-    @Test func aBuildThatIsNotAReleaseShares() async {
+    /// Every instance the app opens has share links: a share asks nothing
+    /// of the instance's release first.
+    @Test func aShareReadsNoRelease() async {
         let backend = FakeBackend()
         let store = await chat(backend, twoTurns)
-        backend.buildVersion = "dev"
+        let reads = backend.buildInfoReads
         store.share.begin(turn: "t1")
         await store.share.create()
         #expect(backend.shareRequests.count == 1)
-    }
-
-    /// The release the workspace keeps is enough: no read before each share.
-    @Test func aKeptReleaseSharesWithoutAsking() async throws {
-        let backend = FakeBackend()
-        let store = await chat(backend, twoTurns)
-        let release = InstanceRelease(backend: backend, host: nil)
-        try await release.refresh()
-        store.share.release = release
-        backend.buildVersion = nil
-        store.share.begin(turn: "t1")
-        await store.share.create()
-        #expect(backend.shareRequests.count == 1)
-        #expect(backend.buildInfoReads == 1)
-    }
-
-    /// Sharing goes by the release that brought it, not the app's moving
-    /// minimum: an instance the app updates in the background, below the
-    /// background minimum, still shares when it has the API.
-    @Test func anInstanceBelowTheBackgroundMinimumStillShares() async {
-        let backend = FakeBackend()
-        let store = await chat(backend, twoTurns)
-        // Between the two minimums, as after a later background raise.
-        let minimums = UpdateGate.Minimums(blocking: UpdateGate.shareLinksInstanceVersion, background: "9.9.9")
-        let version = UpdateGate.shareLinksInstanceVersion
-        #expect(UpdateGate.tier(version, minimums: minimums) == .background)
-        backend.buildVersion = version
-        store.share.begin(turn: "t1")
-        await store.share.create()
-        #expect(backend.shareRequests.count == 1)
+        #expect(backend.buildInfoReads == reads)
         #expect(store.share.error == nil)
     }
 
@@ -522,7 +474,6 @@ final class ShareRequestRecorder: URLProtocol, @unchecked Sendable {
     @Test func createLinkPassesTheAgentsName() async {
         let fake = FakeBackend()
         fake.stored = twoTurns
-        fake.buildVersion = UpdateGate.minimumInstanceVersion
         let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: fake)
         store.start()
         for _ in 0..<50 where !store.loaded { try? await Task.sleep(for: .milliseconds(10)) }

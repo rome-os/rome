@@ -174,20 +174,6 @@ import Testing
         #expect(store.chat("topic-2")?.unread == 1)
     }
 
-    @Test func renameSendsTheNameAndUpdatesTheDrawer() async {
-        let backend = FakeBackend()
-        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Old", main: false, unread: 0)]
-        let workspace = workspace(backend)
-        workspace.topics.start()
-        await settle()
-        #expect(await workspace.renameTopic("topic-1", to: "  Kyoto trip "))
-        #expect(backend.calls == ["rename topic-1 Kyoto trip"])
-        #expect(workspace.topics.chat("topic-1")?.name == "Kyoto trip")
-        // A blank name is not sent.
-        #expect(await !workspace.renameTopic("topic-1", to: "   "))
-        #expect(backend.calls.count == 1)
-    }
-
     @Test func archiveRemovesTheChatFromTheDrawer() async {
         let backend = FakeBackend()
         backend.topicChats = [

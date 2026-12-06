@@ -350,10 +350,9 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// What the Concierge is doing in this chat now. Absent on older
     /// instances, and for a state this build does not know: no status line.
     var activity: ConciergeActivity? = nil
-    /// When it last moved, as its row in `GET /chat/sessions` says. Absent on
-    /// older instances, which only that list tells.
+    /// When it last moved, as its row in `GET /chat/sessions` says.
     var activityAt: String? = nil
-    /// When its owner pinned it; nil when not pinned, and on older instances.
+    /// When its owner pinned it; nil when not pinned.
     var pinnedAt: String? = nil
 
     private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt }
@@ -1074,8 +1073,7 @@ struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
 struct TeamMembers: Codable, Equatable, Sendable {
     /// The members' emails.
     var cloudEmailAccess: [String]
-    /// The members' emails that have signed in at least once; nil from an
-    /// instance before invite links (#2970).
+    /// The members' emails that have signed in at least once.
     var joined: [String]? = nil
 }
 
@@ -1184,8 +1182,7 @@ struct WorkingFolder: Codable, Hashable, Identifiable, Sendable {
 
 /// `GET` and `PATCH /concierge/chats/:chatId/settings`: a Concierge chat's
 /// settings, the main chat's or a topic chat's. The main chat's name is
-/// always "Main chat". The instructions' fields are absent from an instance
-/// before them.
+/// always "Main chat".
 struct ChatSettings: Codable, Equatable, Sendable {
     var name: String
     var workingFolders: [WorkingFolder]
