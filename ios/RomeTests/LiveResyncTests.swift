@@ -310,6 +310,61 @@ final class DeadThenAliveProtocol: URLProtocol, @unchecked Sendable {
         #expect(backend.newestFetches == before)
     }
 
+    /// A turn's end reads the page again, but not the running turn: the
+    /// event already said it ended.
+    @Test func aTurnsEndReadsThePageButNotTheTurns() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        await settle()
+        let fetches = backend.newestFetches
+        let turnReads = backend.turnReads
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "concierge", running: false))
+        await settle()
+        #expect(backend.newestFetches - fetches == 1)
+        #expect(backend.turnReads == turnReads)
+    }
+
+    /// A turn that ends while a reload is on its way reads once more after
+    /// it, never alongside it.
+    @Test func aTurnsEndDuringAReloadReadsAfterIt() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        await settle()
+        let fetches = backend.newestFetches
+        let turnReads = backend.turnReads
+        backend.duringNewestFetch = {
+            backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "concierge", running: false))
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        store.resync()
+        await settle()
+        #expect(backend.newestFetches - fetches == 2)
+        #expect(backend.newestMostInFlight == 1)
+        // Only the resync asks for the running turn.
+        #expect(backend.turnReads - turnReads == 1)
+    }
+
+    /// The read after a send joins the one on its way, plus one more.
+    @Test func aSendsReadJoinsTheOneOnItsWay() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        await settle()
+        let fetches = backend.newestFetches
+        var sendRead: Task<Bool, Never>?
+        backend.duringNewestFetch = {
+            sendRead = Task { await store.refreshLatest() }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        store.resync()
+        for _ in 0..<100 where sendRead == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(await sendRead?.value == true)
+        #expect(backend.newestFetches - fetches == 2)
+        #expect(backend.newestMostInFlight == 1)
+    }
+
     @Test func theFirstLoadIsNotAnArrival() async {
         let backend = FakeBackend()
         let content = String(data: try! JSONSerialization.data(withJSONObject: [["type": "text", "content": "Earlier"]]), encoding: .utf8)!
