@@ -59,6 +59,7 @@ final class SelfTest {
         try test.cloudCertificates()
         try test.trustedKeyStorage()
         try test.frames()
+        try test.wireFixtures()
         try test.admission()
         try test.transport()
         print("{\"ok\":true,\"assertions\":\(test.assertions)}")
@@ -2903,6 +2904,68 @@ final class SelfTest {
         let request = try Wire.request(Data(#"{"v":1,"id":"a","method":"act","params":{"value":true}}"#.utf8))
         if case .checked(true) = request.params?.value { assertions += 1 }
         else { throw Failure("self-test: request boolean") }
+    }
+
+    // The TypeScript fake helper in packages/core/src/test/computer-use checks the same file.
+    private func wireFixtures() throws {
+        let url = try require(Bundle.main.url(forResource: "wire-protocol", withExtension: "json"), "wire fixture")
+        let fixture = try require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any], "wire fixture JSON")
+        func object(_ value: Any?, _ name: String) throws -> [String: Any] { try require(value as? [String: Any], name) }
+        func same(_ actual: [String: Any], _ expected: Any?) -> Bool {
+            guard let expected = expected as? [String: Any] else { return false }
+            return NSDictionary(dictionary: actual).isEqual(to: expected)
+        }
+
+        let handshake = try object(fixture["handshake"], "handshake fixture")
+        let secret = try require((handshake["secret"] as? String).flatMap { hex in
+            stride(from: 0, to: hex.count, by: 2).reduce(into: Data?.some(Data())) { data, offset in
+                let start = hex.index(hex.startIndex, offsetBy: offset)
+                guard let byte = UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16) else { data = nil; return }
+                data?.append(byte)
+            }
+        }, "handshake secret")
+        let host = try require(handshake["hostPid"] as? Int, "host PID")
+        let helper = try require(handshake["helperPid"] as? Int, "helper PID")
+        let nonce = try require((handshake["nonce"] as? String).flatMap { Data(base64Encoded: $0) }, "nonce")
+        let instance = try require(handshake["instance"] as? String, "instance")
+        let hostProof = try require((handshake["hostProof"] as? String).flatMap { Data(base64Encoded: $0) }, "host proof")
+        let keyed = Handshake(key: SymmetricKey(data: secret), host: pid_t(host))
+        try expect(keyed.verifyHost(hostProof, nonce: nonce), "the fixture host proof verifies")
+        try expect(keyed.helperProof(helper: pid_t(helper), nonce: nonce, instance: instance).base64EncodedString() ==
+                   handshake["helperProof"] as? String, "the helper proof matches the fixture")
+
+        for case let reply as [String: Any] in try require(fixture["replies"] as? [Any], "reply fixtures") {
+            let (decoded, binary) = try decode(Wire.reply(reply["id"] as? String, result: try object(reply["result"], "result")))
+            try expect(same(decoded, reply["message"]) && binary.isEmpty, "reply envelope matches the fixture")
+        }
+        for case let failure as [String: Any] in try require(fixture["failures"] as? [Any], "failure fixtures") {
+            let code = try require(failure["code"] as? String, "failure code")
+            let (decoded, _) = try decode(Wire.failure(failure["id"] as? String, code))
+            try expect(same(decoded, failure["message"]), "failure envelope matches the fixture for \(code)")
+        }
+        let limits = try object(fixture["frameLimits"], "frame limits")
+        try expect(limits["metadata"] as? Int == Wire.metadataLimit && limits["binary"] as? Int == Wire.imageLimit,
+                   "frame limits match the fixture")
+
+        let stop = try object(fixture["stop"], "stop fixtures")
+        let gate = Admission()
+        try expect(same(gate.status(), stop["idle"]), "an idle helper reports running")
+        try gate.begin()
+        try expect(same(gate.stop(), stop["draining"]), "a stop during a window operation drains")
+        gate.finish(hasBinding: false)
+        try expect(same(gate.status(), stop["drained"]), "a drained stop confirms")
+
+        let access = try object(fixture["access"], "access fixtures")
+        func snapshot(_ missing: [String]) throws -> [String: Any] {
+            let checks = PermissionChecks(missing: { missing }, freshGrants: { nil }, openGuide: { _ in true })
+            let permissions = SessionPermissions(checks: checks, locale: .en, mayOpenGuide: true, live: {},
+                                                 handoff: { throw Failure("cancelled") }, end: { _ in })
+            defer { permissions.close() }
+            return try permissions.start()
+        }
+        try expect(same(try snapshot([]), access["authorized"]), "an authorized snapshot matches the fixture")
+        try expect(same(try snapshot(["screen_recording"]), access["missingScreenRecording"]),
+                   "a missing grant snapshot matches the fixture")
     }
 
     private func admission() throws {

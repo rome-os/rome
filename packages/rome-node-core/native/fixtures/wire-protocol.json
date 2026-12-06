@@ -1,0 +1,55 @@
+{
+  "handshake": {
+    "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "hostPid": 4242,
+    "helperPid": 4343,
+    "nonce": "paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU=",
+    "instance": "A980C63A-8313-47D8-AC0F-9E26D01236E1",
+    "hostProof": "dTaJwv+vNQZrpIBrlqYUr5TtnS/7y2VZ65/6CnL41Xg=",
+    "helperProof": "CrwPPRjGyfRrB1XIEM4P38+TEwd5EhcZH57TqO+dTEM="
+  },
+  "replies": [
+    {
+      "id": "r1",
+      "result": { "stop": "running" },
+      "message": { "v": 1, "id": "r1", "ok": true, "result": { "stop": "running" } }
+    },
+    {
+      "id": null,
+      "result": { "ready": true },
+      "message": { "v": 1, "id": null, "ok": true, "result": { "ready": true } }
+    }
+  ],
+  "failures": [
+    {
+      "id": "r2",
+      "code": "window_unavailable",
+      "message": { "v": 1, "id": "r2", "ok": false, "error": { "code": "window_unavailable" } }
+    },
+    {
+      "id": null,
+      "code": "cancel_requested",
+      "message": { "v": 1, "id": null, "ok": false, "error": { "code": "cancel_requested" } }
+    },
+    {
+      "id": null,
+      "code": "permissions_expired",
+      "message": { "v": 1, "id": null, "ok": false, "error": { "code": "permissions_expired" } }
+    }
+  ],
+  "frameLimits": { "metadata": 262144, "binary": 8388608 },
+  "stop": {
+    "idle": { "stop": "running" },
+    "draining": { "stop": "cancel_requested", "reason": "session_stopped" },
+    "drained": { "stop": "stop_confirmed", "reason": "session_stopped" }
+  },
+  "access": {
+    "authorized": { "status": "authorized", "revision": 1 },
+    "missingScreenRecording": {
+      "status": "needs_system_permission",
+      "revision": 1,
+      "missing": ["screen_recording"],
+      "guideOpened": true
+    }
+  }
+}

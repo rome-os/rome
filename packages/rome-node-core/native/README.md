@@ -132,6 +132,10 @@ the tests cover the same bootstrap and socket flow with a non-parent host.
 The test server checks kernel peer identity and HMAC with desktop access disabled
 and uses an injected consent decision. A Node 24 client verifies the wire
 contract using the helper PID from the response.
+The self-test also checks the frames, proofs and state shapes in
+`fixtures/wire-protocol.json`. The TypeScript fake helper in
+`packages/core/src/test/computer-use/` checks the same file, so a change to the
+wire format updates the fixture and both implementations together.
 
 ### Authorization modes
 
