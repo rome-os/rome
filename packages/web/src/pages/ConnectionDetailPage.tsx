@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -11,7 +12,7 @@ import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges
 import { StatusIndicator } from "@/lib/connection-status";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { accountRoute, buildConnectionCards } from "@/lib/connection-cards";
-import { CONNECTIONS_REFRESH_INTERVAL_MS, fetchConnections } from "@/lib/connections-api";
+import { connectionsRefreshInterval, fetchConnections } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { Measure, Page, Section } from "@rome-os/ui/page";
 
@@ -36,10 +37,11 @@ const CONNECTIONS_QUERY_KEY = ["connection-detail", "connections"] as const;
 const COMPOSIO_QUERY_KEY = ["connection-detail", "composio"] as const;
 
 function useConnections() {
+  const [refreshInterval] = useState(() => connectionsRefreshInterval());
   return useQuery({
     queryKey: CONNECTIONS_QUERY_KEY,
     queryFn: fetchConnections,
-    refetchInterval: CONNECTIONS_REFRESH_INTERVAL_MS,
+    refetchInterval: (query) => refreshInterval(query.state.data),
   });
 }
 

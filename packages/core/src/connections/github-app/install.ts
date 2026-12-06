@@ -27,7 +27,8 @@ export interface GithubAppInstallOptions {
 
 const GITHUB_API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
-/** How long a count stands: the dashboard reads the connections every 30 seconds. */
+/** How long a count stands: the dashboard reads the connections every 30
+ *  seconds, every 3 while the count is unknown. */
 const INSTALLATIONS_FRESH_MS = 15_000;
 /** How long to wait before asking the gateway again after it did not answer. */
 const APP_RETRY_MS = 60_000;
@@ -35,7 +36,8 @@ const APP_RETRY_MS = 60_000;
 /**
  * Returns a reader of the install state. The install page is asked of the
  * gateway once and kept; the installations are asked of GitHub with the
- * connection's own token, at most every 15 seconds for one token.
+ * connection's own token, and GitHub's answer is kept 15 seconds for one
+ * token. An unanswered read is not kept, so the next look asks again.
  */
 export function githubAppInstall(
   options: GithubAppInstallOptions,
@@ -84,6 +86,9 @@ export function githubAppInstall(
       })
       .catch(() => null);
     counted = { token, at: now(), count };
+    void count.then((answer) => {
+      if (answer === null && counted?.count === count) counted = null;
+    });
     return count;
   }
 

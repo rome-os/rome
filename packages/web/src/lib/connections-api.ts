@@ -16,6 +16,13 @@ import { fetchJson } from "@/lib/fetch-json";
  * refresh this feed periodically. */
 export const CONNECTIONS_REFRESH_INTERVAL_MS = 30_000;
 
+/** How soon the feed is read again while a working GitHub App connection's
+ *  installations are unknown, as right after connecting. */
+export const INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS = 3_000;
+/** How long the sooner reads last: about ten tries. A count still unknown by
+ *  then, as while GitHub is down, goes back to the usual 30 seconds. */
+export const INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS = 30_000;
+
 export type GrantState = "unauthorized" | "authorized" | "degraded";
 
 /** Whether the platform accepts the connection's grant
@@ -90,6 +97,35 @@ export interface ApiConnection extends ConnectionAccountFields {
   chatRuleDefaults?: ChatSettings | null;
   /** Rome's GitHub App only. Absent for every other kind. */
   install?: GithubAppInstall;
+}
+
+/**
+ * Returns how long until the connections are read again: sooner while a
+ * working GitHub App connection's installations are unknown, so its card does
+ * not stay green for half a minute before it learns the app reaches no
+ * repository. The sooner reads stop 30 seconds into an unknown count, and
+ * start again only after GitHub has answered.
+ */
+export function connectionsRefreshInterval(
+  now: () => number = Date.now,
+): (connections: readonly ApiConnection[] | undefined) => number {
+  let unknownSince: number | null = null;
+  return (connections) => {
+    const installationsUnknown = connections?.some(
+      (connection) =>
+        connection.connectionKind === "github_app" &&
+        connection.state === "working" &&
+        connection.install?.installations === null,
+    );
+    if (!installationsUnknown) {
+      if (connections) unknownSince = null;
+      return CONNECTIONS_REFRESH_INTERVAL_MS;
+    }
+    unknownSince ??= now();
+    return now() - unknownSince < INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS
+      ? INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS
+      : CONNECTIONS_REFRESH_INTERVAL_MS;
+  };
 }
 
 export async function fetchConnections(): Promise<ApiConnection[]> {
