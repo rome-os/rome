@@ -99,6 +99,9 @@ function connectOfView(view: ConnectionView): ConciergeConnectEntry | null {
  */
 const WATCHED_AS: Record<string, string> = { github_app: "github" };
 
+/** The provider source a service listed by the Concierge is followed through. */
+export const watchSourceOf = (service: string): string => WATCHED_AS[service] ?? service;
+
 const isWatchable = (entry: ConciergeConnectorDto) =>
   entry.capabilities.watch.state !== "unsupported";
 
@@ -117,8 +120,8 @@ export function mergeConnectors(input: {
   // A kind watched under another name takes that service's watch only while
   // connected; until then the watch belongs to the other connection.
   const watchOf = (view: ConnectionView) => {
-    const source = WATCHED_AS[view.connectionKind];
-    if (!source) {
+    const source = watchSourceOf(view.connectionKind);
+    if (source === view.connectionKind) {
       return {
         section: sectionOf(view.connectionKind),
         follows: input.followsOf(view.connectionKind),
