@@ -83,6 +83,18 @@ export function OAuthConnectionSection({
 
   const label = card.label;
   const shopifyInstallUrl = card.service === "shopify" ? (card.connect?.url ?? null) : null;
+  // Rome's GitHub App reaches only the repositories it is installed on, which
+  // the guardian picks on GitHub, before or after connecting here.
+  const githubAppInstallUrl = card.install?.url ?? null;
+  const noRepositories = card.install?.installations === 0;
+  const githubAppInstallLink = (variant: "default" | "outline", size?: "sm") =>
+    githubAppInstallUrl ? (
+      <Button asChild variant={variant} size={size}>
+        <a href={githubAppInstallUrl} target="_blank" rel="noopener noreferrer">
+          {t("connections.oauth.githubApp.install")}
+        </a>
+      </Button>
+    ) : null;
 
   // The setup addresses the connection by id, or by the bare service name when
   // the guardian has never connected (the terminal grant mints the row).
@@ -240,14 +252,17 @@ export function OAuthConnectionSection({
         ) : (
           <div>
             {setup.error && <p className="mb-2 text-ui text-destructive-fg">{setup.error}</p>}
-            <Button
-              disabled={setup.busy}
-              aria-label={setup.busy ? t("common.connecting") : undefined}
-              onClick={() => beginConnect()}
-            >
-              {setup.busy && <Spinner data-icon="inline-start" label={t("common.connecting")} />}
-              {t("common.connect")}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                disabled={setup.busy}
+                aria-label={setup.busy ? t("common.connecting") : undefined}
+                onClick={() => beginConnect()}
+              >
+                {setup.busy && <Spinner data-icon="inline-start" label={t("common.connecting")} />}
+                {t("common.connect")}
+              </Button>
+              {githubAppInstallLink("outline")}
+            </div>
           </div>
         )}
       </ConnectionSlotCard>
@@ -351,6 +366,15 @@ export function OAuthConnectionSection({
           <p className="text-ui text-muted-foreground">
             {t("connections.oauth.shopify.installNote")}
           </p>
+        </div>
+      ) : noRepositories || githubAppInstallUrl ? (
+        <div className="space-y-2">
+          {noRepositories && (
+            <p className="text-ui text-warning-fg">
+              {t("connections.oauth.githubApp.noRepositories")}
+            </p>
+          )}
+          {githubAppInstallLink(noRepositories ? "default" : "outline", "sm")}
         </div>
       ) : null}
     </ConnectionSlotCard>

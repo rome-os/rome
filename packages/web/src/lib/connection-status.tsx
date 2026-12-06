@@ -23,6 +23,7 @@
  *   any slot broken                        → amber dot, "Broken"
  *   working, but no account known          → amber dot, "Broken"
  *   transient runtime degradation          → amber dot, "Working" (reason tooltip)
+ *   GitHub App on no repository yet        → amber dot, "Working" (reason tooltip)
  *   any slot working                       → green dot, "Working"
  *   none connected + connect unavailable   → muted dot, "Unavailable" (reason tooltip)
  *   everything else                        → muted dot, "Not connected"
@@ -71,6 +72,15 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
       label: "Working",
       tone: "attention",
       title: `${card.degradation.reason}${retry}`,
+    };
+  }
+  // Signed in to Rome's GitHub App, which is installed nowhere: it reaches
+  // no repository until the guardian installs it on GitHub.
+  if (states.has("working") && card.install?.installations === 0) {
+    return {
+      label: "Working",
+      tone: "attention",
+      title: "Rome's GitHub App isn't installed on any repository yet. Install it on GitHub.",
     };
   }
   if (states.has("working")) {

@@ -284,6 +284,7 @@ import {
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
+import { githubAppInstall } from "./connections/github-app/install.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -3118,6 +3119,7 @@ async function main() {
       loginUsage: usageRecorder,
       connectionRegistry,
       setupManager,
+      githubAppInstall: githubAppInstall({ gatewayUrl: config.githubGatewayUrl }),
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.

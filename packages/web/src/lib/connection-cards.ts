@@ -25,6 +25,7 @@ import type {
   CapabilityDegradation,
   ConnectHint,
   ConnectionState,
+  GithubAppInstall,
   GrantDisplay,
 } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
@@ -97,6 +98,9 @@ export interface ConnectionCard {
   /** Rome holds access, but its channel does not know which account it is,
    *  so it hears and sends nothing. */
   accountUnknown?: boolean;
+  /** Rome's GitHub App only: where to install it, and how many installations
+   *  the connection reaches. */
+  install?: GithubAppInstall;
 }
 
 /** Fixed dashboard ordering: Talk channels, then OAuth services; services
@@ -266,6 +270,7 @@ function toCard(connection: ApiConnection): ConnectionCard {
     link: connection.link ?? null,
     severalAccounts: connection.severalAccounts === true,
     ...(accountUnknown(connection) ? { accountUnknown: true } : {}),
+    ...(connection.install ? { install: connection.install } : {}),
   };
 }
 

@@ -80,6 +80,35 @@ function githubCard(
   return card;
 }
 
+const GITHUB_APP_INSTALL_URL = "https://github.com/apps/rome-os/installations/new";
+
+/** A card for Rome's GitHub App, with the install page core sends on it. */
+function githubAppCard(state: GrantState, installations: number | null): ConnectionCard {
+  const connection: ApiConnection = {
+    id: state === "unauthorized" ? null : "conn-github-app",
+    connectionKind: "github_app",
+    label: "GitHub",
+    state: stateOfGrants({ user: state }),
+    grants: { user: state },
+    display: { user: null },
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: {
+      url: "https://example.com/oauth/github_app",
+      available: true,
+      unavailableReason: null,
+    },
+    setups: {},
+    install: { url: GITHUB_APP_INSTALL_URL, installations },
+  };
+  const card = buildConnectionCards([connection]).find((entry) => entry.service === "github_app");
+  if (!card) throw new Error("no github_app card");
+  return card;
+}
+
 const SHOPIFY_INSTALL_URL =
   "https://admin.shopify.com/oauth/install?client_id=c7248430857716e104a01db512ed40ed";
 
@@ -409,6 +438,28 @@ describe("OAuthConnectionSection", () => {
     );
     expect(call).toBeTruthy();
     expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({ force: true });
+  });
+
+  it("offers Rome's GitHub App install page beside Connect before connecting", () => {
+    renderSection(githubAppCard("unauthorized", null));
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
+    expect(install.getAttribute("href")).toBe(GITHUB_APP_INSTALL_URL);
+    expect(install.getAttribute("target")).toBe("_blank");
+  });
+
+  it("says no repository is picked yet and promotes the install page when the app is installed nowhere", () => {
+    renderSection(githubAppCard("authorized", 0));
+    expect(screen.getByText(/isn't on any repository yet/)).toBeTruthy();
+    const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
+    expect(install.getAttribute("data-variant")).toBe("default");
+  });
+
+  it("keeps the install page as a quiet link once the app is installed", () => {
+    renderSection(githubAppCard("authorized", 1));
+    expect(screen.queryByText(/isn't on any repository yet/)).toBeNull();
+    const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
+    expect(install.getAttribute("data-variant")).toBe("outline");
   });
 
   it("connects Shopify through Shopify's install link in a new tab, never asking for the store", () => {
