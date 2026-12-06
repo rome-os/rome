@@ -30,7 +30,9 @@ func runPermissionSetup(_ request: PermissionSetupRequest) throws {
 
     let app = NSApplication.shared
     try requireAccessoryPolicy(current: app.activationPolicy, set: app.setActivationPolicy)
-    let flow = PermissionFlow(request, app: app)
+    let flow = PermissionFlow(request, app: app,
+                              initialGrants: PermissionFlow.grants(trusted: AXIsProcessTrusted(), probedScreenGrant: nil),
+                              alertsVisible: PermissionFlow.permissionAlertsVisible())
     let observer = notifications.addObserver(forName: setupRequestNotification, object: bundleIdentifier, queue: .main) {
         [weak flow] notification in
         guard let pane = notification.userInfo?["pane"] as? String, pane.count <= 16 else { return }
@@ -191,6 +193,7 @@ final class PermissionFlow: NSObject {
     private static let grantedScreenProbeInterval: TimeInterval = 5.0
 
     init(_ request: PermissionSetupRequest, app: NSApplication,
+         initialGrants: Set<PermissionStep>, alertsVisible: @autoclosure () -> Bool?,
          terminate: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }) {
         locale = request.locale
         installation = request.installation
@@ -200,8 +203,7 @@ final class PermissionFlow: NSObject {
         panel = PermissionPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 300),
                                 styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
-        let initialGrants = Self.grants(trusted: AXIsProcessTrusted(), probedScreenGrant: nil)
-        state = PermissionSetupState(step: request.step, granted: initialGrants, alertsVisible: Self.permissionAlertsVisible())
+        state = PermissionSetupState(step: request.step, granted: initialGrants, alertsVisible: alertsVisible())
         if initialGrants.contains(.screenRecording) {
             nextProbe = ProcessInfo.processInfo.systemUptime + Self.grantedScreenProbeInterval
         }
@@ -358,8 +360,13 @@ final class PermissionFlow: NSObject {
     }
 
     private func render() {
-        let complete = state.step == nil
         let needsScreenReopen = !CGPreflightScreenCaptureAccess() && probedScreenGrant == true
+        _ = updatePlacement(contentSize: renderContents(needsScreenReopen: needsScreenReopen))
+        panel.invalidateShadow()
+    }
+
+    private func renderContents(needsScreenReopen: Bool) -> NSSize {
+        let complete = state.step == nil
         var title = HelperLocale.Text.setupTitle
         let detail: HelperLocale.Text
         if state.showsAlertHint {
@@ -392,20 +399,23 @@ final class PermissionFlow: NSObject {
             stepButtons[index].isEnabled = !complete
         }
         panel.contentView?.layoutSubtreeIfNeeded()
-        let contentSize = NSSize(width: Self.width, height: ceil(stack.fittingSize.height) + 2 * Self.inset)
-        _ = updatePlacement(contentSize: contentSize)
-        panel.invalidateShadow()
+        return NSSize(width: Self.width, height: ceil(stack.fittingSize.height) + 2 * Self.inset)
     }
 
     #if SELF_TEST_BUILD
-    func renderForSelfTest(_ state: PermissionSetupState) -> NSButton {
-        self.state = state
-        render()
-        return done
+    func renderForSelfTest() -> (done: NSButton, title: String, detail: String) {
+        _ = renderContents(needsScreenReopen: false)
+        return (done, heading.stringValue, instructions.stringValue)
     }
     #endif
 
-    private func requestSystemPermissionIfNeeded(needsPostEvent: Bool) {
+    private func requestSystemPermissionIfNeeded(trusted: Bool) {
+        if state.takeAccessibilityTrustPrompt(trusted: trusted, macOS: ProcessInfo.processInfo.operatingSystemVersion),
+           AccessibilityPrompt.trust.claim(for: installation) {
+            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        }
+        let needsPostEvent = trusted && !state.granted.contains(.accessibility)
         let prompt = state.takePrompt { step in
             switch step {
             case .accessibility: needsPostEvent
@@ -414,7 +424,7 @@ final class PermissionFlow: NSObject {
         }
         switch prompt {
         case .accessibility:
-            if claimPostEventPrompt(for: installation) { _ = CGRequestPostEventAccess() }
+            if AccessibilityPrompt.postEvent.claim(for: installation) { _ = CGRequestPostEventAccess() }
         case .screenRecording:
             _ = CGRequestScreenCaptureAccess()
         case nil: break
@@ -441,14 +451,14 @@ final class PermissionFlow: NSObject {
         if !probing { terminate() }
     }
 
-    private static func grants(trusted: Bool, probedScreenGrant: Bool?) -> Set<PermissionStep> {
+    fileprivate static func grants(trusted: Bool, probedScreenGrant: Bool?) -> Set<PermissionStep> {
         var grants: Set<PermissionStep> = []
         if PermissionChecks.accessibilityGranted(trusted: trusted) { grants.insert(.accessibility) }
         if probedScreenGrant ?? CGPreflightScreenCaptureAccess() { grants.insert(.screenRecording) }
         return grants
     }
 
-    private static func permissionAlertsVisible() -> Bool? {
+    fileprivate static func permissionAlertsVisible() -> Bool? {
         Windows.onScreen().map { rows in
             hasMacOSPermissionAlerts(in: rows) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
         }
@@ -461,7 +471,7 @@ final class PermissionFlow: NSObject {
         state.update(grants, alertsVisible: Self.permissionAlertsVisible())
         if state != previous { render() }
         if state.step != previous.step { openSettings() }
-        requestSystemPermissionIfNeeded(needsPostEvent: trusted && !grants.contains(.accessibility))
+        requestSystemPermissionIfNeeded(trusted: trusted)
         let now = ProcessInfo.processInfo.systemUptime
         let screenGranted = grants.contains(.screenRecording)
         let shouldProbe = (screenGranted && lastSettingsFrame != nil)

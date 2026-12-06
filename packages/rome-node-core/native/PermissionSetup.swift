@@ -31,22 +31,32 @@ enum PermissionStep: String, CaseIterable {
     }
 }
 
-func claimPostEventPrompt(
-    for installation: FileIdentity?,
-    in directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".rome-computer-use")
-) -> Bool {
-    guard let installation else { return false }
-    guard mkdir(directory.path, 0o755) == 0 || errno == EEXIST else { return false }
-    let dir = open(directory.path, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-    guard dir >= 0 else { return false }
-    defer { close(dir) }
-    var info = stat()
-    guard fstat(dir, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o022 == 0 else { return false }
-    let marker = "requested-post-event-\(installation.device)-\(installation.inode)"
-    let fd = openat(dir, marker, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-    guard fd >= 0 else { return false }
-    close(fd)
-    return true
+enum AccessibilityPrompt: String, CaseIterable {
+    case trust = "accessibility"
+    case postEvent = "post-event"
+
+    func claim(
+        for installation: FileIdentity?,
+        in directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".rome-computer-use")
+    ) -> Bool {
+        guard let installation else { return false }
+        guard mkdir(directory.path, 0o755) == 0 || errno == EEXIST else { return false }
+        let dir = open(directory.path, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard dir >= 0 else { return false }
+        defer { close(dir) }
+        var info = stat()
+        guard fstat(dir, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o022 == 0 else { return false }
+        let marker = "requested-\(rawValue)-\(installation.device)-\(installation.inode)"
+        let fd = openat(dir, marker, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        close(fd)
+        return true
+    }
+}
+
+func shouldRequestAccessibilityTrust(macOS version: OperatingSystemVersion) -> Bool {
+    // On macOS 26, the passive trust check can register the app in System Settings.
+    version.majorVersion < 26
 }
 
 func hasMacOSPermissionAlerts(in rows: [[String: Any]], bundleID: (pid_t) -> String?) -> Bool {
@@ -101,6 +111,7 @@ struct PermissionSetupState: Equatable {
     private(set) var granted: Set<PermissionStep>
     private(set) var showsAlertHint = false
     private var pendingPrompt: PermissionStep?
+    private var attemptedTrustPrompt = false
 
     init(step requested: PermissionStep?, granted: Set<PermissionStep>, alertsVisible: @autoclosure () -> Bool? = false) {
         self.granted = granted
@@ -130,6 +141,13 @@ struct PermissionSetupState: Equatable {
         guard let prompt = pendingPrompt, eligible(prompt) else { return nil }
         pendingPrompt = nil
         return prompt
+    }
+
+    mutating func takeAccessibilityTrustPrompt(trusted: Bool, macOS version: OperatingSystemVersion) -> Bool {
+        guard pendingPrompt == .accessibility, !trusted, !attemptedTrustPrompt,
+              shouldRequestAccessibilityTrust(macOS: version) else { return false }
+        attemptedTrustPrompt = true
+        return true
     }
 }
 
