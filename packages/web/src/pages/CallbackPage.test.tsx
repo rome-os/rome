@@ -4,7 +4,6 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import * as sonner from "sonner";
 import i18n from "@/i18n";
-import { clearJustConnected, isJustConnected } from "@/lib/just-connected";
 import { rememberLoginReturn } from "@/lib/login-return";
 import CallbackPage from "./CallbackPage";
 
@@ -23,7 +22,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
-  clearJustConnected("github");
+  rs.unstubAllGlobals();
 });
 
 function renderCallback(search: string) {
@@ -173,8 +172,6 @@ describe("CallbackPage return-leg routing", () => {
     // still-redeeming setup and settles it to connected.
     const landed = await screen.findByTestId("landed-on");
     expect(landed.textContent).toBe("/settings/connections/github");
-    // The page it lands on learns the connect just finished.
-    expect(isJustConnected("github")).toBe(true);
   });
 
   it("tells the guardian a fix ended the connection when it reached another account", async () => {
@@ -408,8 +405,6 @@ describe("CallbackPage identity routing", () => {
     expect(screen.queryByText(/Connected/)).toBeNull();
     // Nowhere to send it — the page has to be the ending.
     expect(screen.queryByTestId("landed-on")).toBeNull();
-    // The desktop shell's own window learns it from the setup it watches.
-    expect(isJustConnected("github")).toBe(false);
   });
 
   it("still returns a guardian to the connection's own page", async () => {
@@ -479,5 +474,119 @@ describe("CallbackPage identity routing", () => {
     const landed = await screen.findByTestId("landed-on");
     expect(landed.textContent).toBe("/dashboard");
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/auth/me"))).toBe(false);
+  });
+});
+
+describe("CallbackPage after connecting Rome's GitHub App", () => {
+  const INSTALL_URL = "https://github.com/apps/rome-os/installations/new";
+
+  /** A github_app connect still redeeming at the return, done at the first
+   *  poll, then the connections answering `counts` in turn (the last one
+   *  repeats). A count of "fail" is a failed read of the connections. */
+  function stubGithubAppConnect(
+    counts: (number | null | "fail")[],
+    setup: Record<string, unknown> = { status: "done", grant: { connectionId: "conn-app" } },
+  ) {
+    let reads = 0;
+    return rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/api/setups/return")) {
+        return new Response(
+          JSON.stringify({
+            matched: true,
+            cid: "setup-app",
+            connectionKind: "github_app",
+            accepted: true,
+            state: { status: "presenting", view: { progress: true } },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/setups/setup-app")) {
+        return new Response(JSON.stringify({ state: setup }), { status: 200 });
+      }
+      if (url.includes("/api/auth/me")) {
+        return new Response(JSON.stringify({ kind: "guardian" }), { status: 200 });
+      }
+      if (url.includes("/api/connections")) {
+        const count = counts[Math.min(reads, counts.length - 1)];
+        reads += 1;
+        if (count === "fail") return new Response("{}", { status: 500 });
+        return new Response(
+          JSON.stringify({
+            connections: [
+              {
+                id: "conn-app",
+                connectionKind: "github_app",
+                state: "working",
+                install: { url: INSTALL_URL, installations: count, accounts: null },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 200 });
+    });
+  }
+
+  it("goes on to GitHub's install page without showing the card when no installation is reached", async () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    const replaceState = rs.spyOn(window.history, "replaceState");
+    // The count is unknown until the connection's token is in place.
+    stubGithubAppConnect([null, 0]);
+    renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-none");
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(INSTALL_URL), { timeout: 3000 });
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+    // Back from GitHub lands on the connection's page, not this spent callback.
+    expect(replaceState.mock.calls.at(-1)?.[2]).toBe("/settings/connections/github_app");
+  });
+
+  it("loads the card when Back restores this page from the back/forward cache", async () => {
+    const assign = rs.fn();
+    const reload = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign, reload });
+    stubGithubAppConnect([0]);
+    renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-back");
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(INSTALL_URL), { timeout: 3000 });
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it("shows a redeem that fails while it waits, which the card could no longer show", async () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    stubGithubAppConnect([0], { status: "failed", reason: "GitHub refused the grant." });
+    renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-failed");
+
+    expect(await screen.findByText("GitHub refused the grant.")).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("lands on the card when the account already has the app installed", async () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    stubGithubAppConnect([2]);
+    renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-some");
+
+    const landed = await screen.findByTestId("landed-on");
+    expect(landed.textContent).toBe("/settings/connections/github_app");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("lands on the card when the connections cannot be read", async () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    stubGithubAppConnect(["fail"]);
+    renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-fail");
+
+    const landed = await screen.findByTestId("landed-on");
+    expect(landed.textContent).toBe("/settings/connections/github_app");
+    expect(assign).not.toHaveBeenCalled();
   });
 });

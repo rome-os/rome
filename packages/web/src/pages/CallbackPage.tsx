@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { takeLoginReturn } from "@/lib/login-return";
 import { isTerminalSetup, submitSetupReturn } from "@/lib/setup-api";
 import { followSetupForEnded } from "@/components/setup/use-setup";
-import { markJustConnected } from "@/lib/just-connected";
+import { installPageAfterConnect } from "@/lib/github-app-install-after-connect";
 
 interface OAuthRedeemPayload {
   nextPath?: string;
@@ -44,6 +44,10 @@ type ReturnOutcome =
   /** `ended` when the setup's fix reached another account, so it ended the
    *  connection it fixed and started one to that account. */
   | { redirect: string; ended?: boolean; follow?: string }
+  /** A connect of Rome's GitHub App that reaches no installation: GitHub's
+   *  page that installs it. `redirect` is the connection's page, where Back
+   *  from GitHub returns. */
+  | { install: string; redirect: string }
   | { error: string }
   | { delivered: true }
   | { cancelled: true }
@@ -150,11 +154,19 @@ function handleOAuthReturnOnce(
         returned.cid && returned.state && !isTerminalSetup(returned.state)
           ? returned.cid
           : undefined;
-      // The connection's page may have a next step for a connect that just
-      // finished (Rome's GitHub App goes on to pick repositories).
-      if (returned.connectionKind) markJustConnected(returned.connectionKind);
+      const redirect = connectionPath(returned.connectionKind);
+      // Rome's GitHub App reaches only the repositories it is installed on. A
+      // connect that reaches none goes on to install it from this page, so the
+      // connection's card does not show and then leave.
+      if (returned.connectionKind === "github_app" && !ended) {
+        const next = await installPageAfterConnect(returned.cid, returned.state);
+        if (next && "install" in next) return { install: next.install, redirect };
+        // The card lists only setups still running, so a redeem that failed
+        // while this page waited is shown here, like one that failed at once.
+        if (next && "failed" in next) return { error: next.failed || fallbackError };
+      }
       return {
-        redirect: connectionPath(returned.connectionKind),
+        redirect,
         ...(ended ? { ended } : {}),
         ...(follow ? { follow } : {}),
       };
@@ -270,6 +282,22 @@ export default function CallbackPage() {
         }
         if ("connectionFailed" in outcome) {
           setConnectionFailed(outcome.connectionFailed);
+          return;
+        }
+        if ("install" in outcome) {
+          // Back from GitHub lands on the connection's page, not on this
+          // callback, whose single-use return leg is spent.
+          window.history.replaceState(window.history.state, "", outcome.redirect);
+          // A browser can restore this page from its back/forward cache, still
+          // showing the callback at the card's address; load the card instead.
+          window.addEventListener(
+            "pageshow",
+            (event) => {
+              if (event.persisted) window.location.reload();
+            },
+            { once: true },
+          );
+          window.location.assign(outcome.install);
           return;
         }
         // The detail page cannot re-attach to a finished setup, so the

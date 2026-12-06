@@ -11,7 +11,6 @@ import {
   INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
   revokeConnectionGrant,
 } from "@/lib/connections-api";
-import { clearJustConnected, isJustConnected } from "@/lib/just-connected";
 import { isElectronShell } from "@/lib/electron-shell";
 import {
   connectionIdentitySubtitle,
@@ -103,16 +102,14 @@ export function OAuthConnectionSection({
 
   // A connect of Rome's GitHub App that reaches no installation goes straight
   // on to GitHub's install page, so connecting and picking repositories is one
-  // trip. "Just connected" is the callback's mark on the way here, or a setup
-  // this card saw finish (the desktop shell, whose callback ran in the system
-  // browser). It lasts until the installations are known, so a later change
-  // never sends the guardian away, and no longer than the dashboard's quick
-  // reads of an unknown count: a late answer must not pull the guardian off a
-  // page they are by then using.
-  const [justConnected, setJustConnected] = useState(() => isJustConnected(card.service));
-  useEffect(() => {
-    clearJustConnected(card.service);
-  }, [card.service]);
+  // trip. In a browser the OAuth callback does that before this card shows. In
+  // the desktop shell the callback runs in the system browser, which has no
+  // dashboard session to count with, so this card does it once the setup it
+  // watches finishes. "Just connected" lasts until the installations are
+  // known, so a later change never sends the guardian away, and no longer than
+  // the dashboard's quick reads of an unknown count: a late answer must not
+  // pull the guardian off a page they are by then using.
+  const [justConnected, setJustConnected] = useState(false);
   useEffect(() => {
     if (!justConnected) return;
     const expire = setTimeout(() => setJustConnected(false), INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
@@ -131,7 +128,7 @@ export function OAuthConnectionSection({
     grant: slot.grant ?? "",
     activeCid: slot.activeSetupCid,
     onDone: () => {
-      setJustConnected(true);
+      if (isElectronShell()) setJustConnected(true);
       void onRefresh();
     },
   });
