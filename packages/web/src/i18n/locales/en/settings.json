@@ -333,7 +333,7 @@
           "bullets": {
             "work": "Work with the repositories where you install Rome's GitHub App, as you",
             "watch": "React when something happens there, without being a repository admin",
-            "install": "Pick those repositories when you install the app on GitHub; access renews by itself every 8 hours"
+            "install": "Pick those repositories on GitHub right after connecting; access renews by itself every 8 hours"
           },
           "privacyNote": "You approve access on GitHub; you can disconnect here anytime."
         }
