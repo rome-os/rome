@@ -259,7 +259,7 @@ describe("the prompts and device connections", () => {
     expect(prompt).toMatch(/`windows`.*`bind`.*`observe`.*`act`.*`unbind`/);
     expect(prompt).toContain("`screenshot: true` to see the PNG inline");
     expect(prompt).toContain(
-      "On `window_occluded`, follow `error.message`. When present, `error.details.occluder` identifies the window in the way.",
+      "On `window_occluded`, follow `message`. When present, `details.occluder` identifies the window in the way.",
     );
     for (const term of [
       "operation request_access",
