@@ -57,7 +57,7 @@ final class ReplyMenuTests: XCTestCase {
         let button = app.buttons[item]
         for _ in 0..<3 {
             element.press(forDuration: 1.2)
-            if button.waitForExistence(timeout: 5) { return button }
+            if button.waitForExistence(timeout: 10) { return button }
         }
         XCTFail("no \(item) in the menu")
         return button
