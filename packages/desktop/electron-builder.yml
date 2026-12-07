@@ -16,13 +16,17 @@ files:
   - "!**/node_modules/koffi/build/koffi/!(darwin_*)/**"
 extraMetadata:
   main: dist/main/index.js
-asar: true
+# Only the native binaries leave app.asar, where library validation covers
+# them. Smart unpacking would also move their packages' JavaScript out of the
+# archive, beyond the integrity check.
+asar:
+  smartUnpack: false
 # The only native module, better-sqlite3, ships as native/better_sqlite3.node
 # (scripts/rebuild-native.mjs). Rebuilding node_modules would only recompile
 # the workspace copy that Rome Core uses, which the app never loads.
 npmRebuild: false
 asarUnpack:
-  - "native/**/*.node"
+  - "**/*.node"
 extraResources:
   - from: native/
     to: native/
@@ -33,8 +37,21 @@ extraResources:
     to: tray/
     filter:
       - "*.png"
+# A process signed as Rome runs only the code in this app's app.asar.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  # Flipping the fuses breaks Electron's ad hoc signature, so an unsigned
+  # arm64 pack would not launch. A signed pack replaces it anyway.
+  resetAdHocDarwinSignature: true
 beforePack: ./scripts/check-computer-use.mjs
 afterPack: ./scripts/check-computer-use.mjs
+# Fails a Mac pack, signed or not, whose fuses or entitlements break what
+# RomeCallerAdmission promises.
+afterSign: ./scripts/check-hardening.mjs
 
 protocols:
   - name: Rome
@@ -64,3 +81,7 @@ mac:
     NSLocalNetworkUsageDescription: Rome runs programs you ask for on this Mac, and some of them reach devices on your local network.
     # Voice input in the dashboard; the same reason the dashboard gives.
     NSMicrophoneUsageDescription: Rome uses the microphone to turn your speech into text
+    # Marks builds made with Electron fuses enabled. Callers that admit Rome by
+    # its code signature require this key, so earlier builds with the same
+    # identifier and team are refused.
+    RomeCallerAdmission: "1"
