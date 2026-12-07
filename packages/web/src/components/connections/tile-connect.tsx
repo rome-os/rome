@@ -128,6 +128,7 @@ export function TileConnect({
     setStarted(false);
     setDialog(false);
     setOther(false);
+    answered.current = null;
     setBlockedPage(null);
     reset();
   }, [reset]);
