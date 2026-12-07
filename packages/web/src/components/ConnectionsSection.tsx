@@ -278,10 +278,17 @@ export function ConnectionsSection({
     cardSlot(
       card.route,
       <div className={ADD_TILE}>
-        <span className="flex min-w-0 items-center gap-3">
+        {/* The name opens the detail, as it does in the other groups. */}
+        <button
+          type="button"
+          onClick={() => select(card.route)}
+          title={describe(card) || undefined}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          aria-label={`Open ${card.label}`}
+        >
           <ConnectionBrandBadge connection={card.service} />
           <TileName label={card.label} type={cardAccountType(card)} />
-        </span>
+        </button>
         {/* A service the host cannot offer says so instead of offering a connect. */}
         {card.connect?.available === false ? (
           <StatusIndicator card={card} />
