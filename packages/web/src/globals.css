@@ -880,31 +880,15 @@ button.rome-upgrade-row:hover {
   }
 }
 
-/* Overlay-style scrollbar for inner panes. The track keeps its width at all
-   times, so revealing the thumb never reflows the content beside it: only the
-   thumb's color changes, and only while the pointer or keyboard focus is
-   inside the scroller. macOS and iOS already hide idle scrollbars this way —
-   this makes Windows and Linux match instead of parking a permanent bar down
-   the edge of a pane nobody is scrolling.
+/* Overlay-style scrollbar for a pane that holds a field of its own, such as a
+   chat transcript with its composer. The track keeps its width at all times,
+   so revealing the thumb never reflows the content beside it: only the
+   thumb's color changes, and only while the pointer is inside the scroller.
+   Focus in that field is typing, not scrolling, so it does not show the thumb.
 
    Standard properties only, no `::-webkit-scrollbar` rules: styling that
    pseudo-element opts Chrome out of overlay scrollbars entirely, which would
-   hand macOS a permanent 8px gutter it does not have today. Browsers too old
-   for `scrollbar-color` are the ones with auto-hiding overlay scrollbars
-   already, so the fallback is the behavior we are asking for. */
-@utility scrollbar-idle-hidden {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-
-  &:hover,
-  &:focus-within {
-    scrollbar-color: var(--color-border-strong) transparent;
-  }
-}
-
-/* `scrollbar-idle-hidden` for a scroller that holds a field of its own, such
-   as a chat transcript with its composer: focus in that field is typing, not
-   scrolling, so only the pointer shows the thumb. */
+   hand macOS a permanent 8px gutter it does not have today. */
 @utility scrollbar-hover-shown {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
