@@ -75,6 +75,7 @@ import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
 import { type QuickStart, setupQuickStart } from "./quick-start";
 import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
+import { refusesRemoteDebugging } from "./remote-debugging";
 
 const log = createLogger("main");
 
@@ -552,6 +553,13 @@ async function bootstrap() {
     dialog.showErrorBox("Rome can't start", err instanceof Error ? err.message : String(err));
     app.quit();
   }
+}
+
+// Chromium opens the debugging endpoint after this script runs, so exiting
+// here keeps a packaged build from serving one.
+if (refusesRemoteDebugging(app.isPackaged, (name) => app.commandLine.hasSwitch(name))) {
+  log.error("Remote debugging is not available in this build");
+  process.exit(1);
 }
 
 registerProtocolClient();

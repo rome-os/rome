@@ -33,6 +33,13 @@ extraResources:
     to: tray/
     filter:
       - "*.png"
+# A process signed as Rome runs only the code in this app's app.asar.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 beforePack: ./scripts/check-computer-use.mjs
 afterPack: ./scripts/check-computer-use.mjs
 
@@ -64,3 +71,7 @@ mac:
     NSLocalNetworkUsageDescription: Rome runs programs you ask for on this Mac, and some of them reach devices on your local network.
     # Voice input in the dashboard; the same reason the dashboard gives.
     NSMicrophoneUsageDescription: Rome uses the microphone to turn your speech into text
+    # Marks builds made with Electron fuses enabled. Callers that admit Rome by
+    # its code signature require this key, so earlier builds with the same
+    # identifier and team are refused.
+    RomeCallerAdmission: "1"
