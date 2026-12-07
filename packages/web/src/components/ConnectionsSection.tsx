@@ -50,8 +50,7 @@ export const COMPOSIO_WAIT_MS = 3_000;
 
 /**
  * The Connections tab: a search box, then three grids of the same cards,
- * Needs attention, Connected and Add. Each card names its service and, under
- * it, the kind of account it is.
+ * Needs attention, Connected and Add.
  *
  * Needs attention and Connected list every service that gives Rome access,
  * Rome's own and Composio's, split by whether it needs the guardian; each card
