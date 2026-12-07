@@ -4305,6 +4305,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     // A Concierge turn's timing starts when the owner's send reaches Rome.
     const receivedAtMs = Date.now();
+    // The stop marks Core holds as the message arrives, before any wait below: a Stop that
+    // reaches Core while this message is still being saved must not count as before it.
+    const arrivalMarks = deps.stopMarks?.snapshot();
     const actor = said.taskActor ?? said.sender ?? (await currentSessionActor());
     const sourceId =
       actor?.kind === "guardian" &&
@@ -4851,7 +4854,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // Stop on a Mac holds until the guardian speaks again. Input another agent
     // writes on their behalf, such as a Concierge task, and a loopback caller
     // such as the agent's own shell, gets no stamp, so it cannot lift a Stop.
-    if (!saidBy && guardianSpeaks(actor)) deps.stopMarks?.stamp(inputId);
+    if (!saidBy && guardianSpeaks(actor)) deps.stopMarks?.stamp(inputId, arrivalMarks);
     logInboundMessage({
       channel: "webchat",
       threadId: sessionId,

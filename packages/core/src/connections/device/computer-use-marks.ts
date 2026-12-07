@@ -61,10 +61,18 @@ export class StopMarks {
     return this.current.get(deviceKey(deviceId));
   }
 
-  /** Stamps a guardian message that just reached Core. A message keeps its first stamp. */
-  stamp(messageId: string): void {
+  /** The marks Core holds right now, to stamp a message with once its id is known. */
+  snapshot(): ReadonlyMap<string, string> {
+    return this.current;
+  }
+
+  /**
+   * Stamps a guardian message with the marks Core held when it reached Core: `snapshot` taken on
+   * arrival, or the current marks. A message keeps its first stamp.
+   */
+  stamp(messageId: string, snapshot: ReadonlyMap<string, string> = this.current): void {
     if (this.stamps.has(messageId)) return;
-    this.stamps.set(messageId, this.current);
+    this.stamps.set(messageId, snapshot);
     if (this.stamps.size > MAX_STAMPS) this.stamps.delete(this.stamps.keys().next().value!);
   }
 

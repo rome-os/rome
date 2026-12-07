@@ -152,7 +152,7 @@ export interface ApiDeps {
   assistants: ExternalAgents;
   webchatRepo: WebChatRepository;
   /** Stamps a guardian message with the Macs' stop marks as it arrives (docs/design/computer-use.md). */
-  stopMarks?: Pick<StopMarks, "stamp">;
+  stopMarks?: Pick<StopMarks, "stamp" | "snapshot">;
   /** Voids every account code in a person's text before a dashboard chat
    *  records it or hands it to an agent. No database read for a text with
    *  none. */

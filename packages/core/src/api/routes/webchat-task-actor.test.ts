@@ -13,7 +13,11 @@ const visitor: SessionActor = { kind: "visitor", accountId: "v", email: "v@examp
 const speaker = { platform: "webchat", id: "core:concierge" };
 const body = { text: "inspect metadata, not a data request" };
 
-function harness(owner = "guardian", stamp = rs.fn((_inputId: string) => {})) {
+function harness(
+  owner = "guardian",
+  stamp = rs.fn((_inputId: string, _snapshot?: ReadonlyMap<string, string>) => {}),
+  snapshot: () => ReadonlyMap<string, string> = () => new Map(),
+) {
   let active = true;
   const inputs = new Map<string, { inputState: InputStatusEvent["state"]; turnId?: string }>();
   const rows = new Map([
@@ -120,7 +124,7 @@ function harness(owner = "guardian", stamp = rs.fn((_inputId: string) => {})) {
     },
     guardianPerson: async () => null,
     sessionOpeningFor: () => ({}),
-    stopMarks: { stamp },
+    stopMarks: { stamp, snapshot },
     concierge: {
       deps: {
         tasks: {
@@ -184,6 +188,27 @@ describe("webchat task actor admission without a database or provider", () => {
     );
     expect(sent.status).toBeLessThan(300);
     expect(stamp).not.toHaveBeenCalled();
+  });
+
+  it("stamps a message with the marks Core held when it arrived, not a Stop that came while it was saved", async () => {
+    const stamp = rs.fn((_inputId: string, _snapshot?: ReadonlyMap<string, string>) => {});
+    let held: ReadonlyMap<string, string> = new Map([["mac", "before-stop"]]);
+    const s = harness("guardian", stamp, () => held);
+    // The Stop reaches Core while the message is being recorded.
+    s.repo.recordUserInput.mockImplementationOnce(async (id: string) => {
+      held = new Map([["mac", "after-stop"]]);
+      s.inputs.set(id, { inputState: "queued" });
+      return true;
+    });
+    const sent = await runWithSessionActor(guardian, () =>
+      s.routes.request("/chat/sessions/target/turns", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    expect(sent.status).toBeLessThan(300);
+    expect(stamp.mock.calls[0][1]?.get("mac")).toBe("before-stop");
   });
 
   it("stamps the guardian's own signed-in send", async () => {
