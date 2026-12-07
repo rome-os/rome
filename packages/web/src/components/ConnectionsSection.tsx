@@ -13,6 +13,7 @@ import {
 } from "@/components/connections/composio-services";
 import { ConnectionDetailPane } from "@/components/ConnectionDetail";
 import { TileConnect } from "@/components/connections/tile-connect";
+import { isElectronShell } from "@/lib/electron-shell";
 import { TileName } from "@/components/connections/tile-name";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -266,10 +267,8 @@ export function ConnectionsSection({
     );
   };
 
-  // Each tile under Add connects in place. Shopify offers two ways in, its
-  // install page or the guardian's own app, and a card of several accounts
-  // (Telegram's bot and personal account) asks which one, so their Connect
-  // opens the detail.
+  // Each tile under Add connects in place, except those `opensDetailToConnect`
+  // names.
   const renderTile = (card: ConnectionCard) =>
     cardSlot(
       card.route,
@@ -281,7 +280,7 @@ export function ConnectionsSection({
         {/* A service the host cannot offer says so instead of offering a connect. */}
         {card.connect?.available === false ? (
           <StatusIndicator card={card} />
-        ) : card.service === "shopify" || card.slots.length > 1 ? (
+        ) : opensDetailToConnect(card) ? (
           <Button
             type="button"
             size="sm"
@@ -502,4 +501,14 @@ function ConnectionsSkeleton({ label }: { label: string }) {
       ))}
     </div>
   );
+}
+
+/** Whether a tile's Connect opens the detail, which asks something first.
+ *  Shopify offers two ways in, its install page or the guardian's own app. A
+ *  card of several accounts (Telegram's bot and personal account) asks which
+ *  one. In the desktop app, Rome's GitHub App goes on to its install page
+ *  once connected, which only its detail does. */
+function opensDetailToConnect(card: ConnectionCard): boolean {
+  if (card.service === "shopify" || card.slots.length > 1) return true;
+  return card.service === "github_app" && isElectronShell();
 }
