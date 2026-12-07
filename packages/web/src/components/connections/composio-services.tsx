@@ -208,7 +208,7 @@ export function ComposioServiceRowButton({
         disabled={disabled || busy}
         onClick={onClick}
         title={row.scope || undefined}
-        className="h-auto w-full bg-surface py-2 text-left hover:bg-accent"
+        className="h-auto w-full bg-surface p-3 text-left hover:bg-accent"
         aria-label={`Connect ${row.name}`}
       >
         <span className="flex min-w-0 items-center gap-3">
@@ -231,7 +231,7 @@ export function ComposioServiceRowButton({
       align="between"
       disabled={disabled || busy}
       onClick={onClick}
-      className="h-auto w-full bg-surface py-2 text-left hover:bg-accent"
+      className="h-auto w-full bg-surface p-3 text-left hover:bg-accent"
       aria-label={`${connected ? "Open" : "Connect"} ${row.name}`}
     >
       <span className="flex min-w-0 items-center gap-3">
