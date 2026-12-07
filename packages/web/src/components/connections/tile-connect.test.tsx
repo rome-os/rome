@@ -145,6 +145,35 @@ describe("TileConnect", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
+  it("offers Connect again only once the cancel has reached the server", async () => {
+    const starts: string[] = [];
+    let cancelled: () => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      const signIn = { status: "awaiting-redirect", url: "https://broker/google" };
+      if (url.endsWith("/cancel"))
+        return new Promise<Response>((resolve) => {
+          cancelled = () => resolve(json({ state: { status: "cancelled" } }));
+        });
+      if (url.endsWith("/setup")) {
+        starts.push(url);
+        return json({ cid: "cid-1", state: signIn, reattached: false });
+      }
+      return json({ state: signIn });
+    });
+    renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    const connect = await screen.findByRole("button", { name: "Connect Google" });
+    expect(connect.hasAttribute("disabled")).toBe(true);
+    cancelled();
+    await waitFor(() => expect(connect.hasAttribute("disabled")).toBe(false));
+    expect(starts).toHaveLength(1);
+  });
+
   it("offers the sign-in page as a link when the browser blocks the new tab", async () => {
     fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     rs.spyOn(window, "open").mockReturnValue(null);
