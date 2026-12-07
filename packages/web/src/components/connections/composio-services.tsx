@@ -5,7 +5,6 @@ import { Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ComposioServiceBadge } from "@/components/brand-icons/composio-glyphs";
-import { TileName } from "@/components/connections/tile-name";
 import { Button } from "@/components/ui/button";
 import { DetailPane } from "@/components/connections/detail-pane";
 import {
@@ -213,7 +212,7 @@ export function ComposioServiceRowButton({
       >
         <span className="flex min-w-0 items-center gap-3">
           <ComposioServiceBadge glyph={row.glyph} />
-          <TileName label={row.name} type="personal" />
+          <span className="truncate text-ui text-foreground">{row.name}</span>
         </span>
         {busy ? (
           <Spinner size="sm" label={t("common.connecting")} />
@@ -236,7 +235,7 @@ export function ComposioServiceRowButton({
     >
       <span className="flex min-w-0 items-center gap-3">
         <ComposioServiceBadge glyph={row.glyph} />
-        <TileName label={row.name} type="personal" />
+        <span className="truncate text-ui text-foreground">{row.name}</span>
       </span>
       {connected ? (
         <StatusIndicator status={rowStatus(row)} />
