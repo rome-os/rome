@@ -77,6 +77,13 @@ export interface ChannelConnectConfig {
   copyService?: string;
   /** Custom renderer for the `presenting` setup state — Feishu's QR image. */
   renderPresenting?: ComponentType<SetupRenderProps>;
+  /** How a connect from a tile answers the setup's first form by itself,
+   *  and the link in its dialog that answers it the `other` way instead. */
+  presets?: {
+    form: string;
+    answers: Record<string, string>;
+    other: { labelKey: string; answers: Record<string, string> };
+  };
   /** Setup header icon override; defaults to the service brand badge. */
   icon?: ReactNode;
   /** Copy key for the connected title when the slot has no folded identity. */
@@ -146,6 +153,13 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     service: "feishu",
     defaultGrant: "app",
     renderPresenting: FeishuPresenting,
+    // The QR code creates Rome's app in the guardian's tenant, Feishu or Lark,
+    // so a tile starts there; an existing app's credentials are the other way.
+    presets: {
+      form: "feishu.mode",
+      answers: { mode: "agent-ready", domain: "feishu" },
+      other: { labelKey: "channels.feishu.existingApp", answers: { mode: "manual" } },
+    },
   },
   email: {
     service: "email",

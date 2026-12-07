@@ -462,7 +462,7 @@
             }
           },
           "qr": {
-            "title": "Scan to create the agent app",
+            "title": "Scan with Feishu or Lark",
             "body": {
               "scan": "Scan this QR code in the Feishu/Lark mobile app to create Rome's agent app in your tenant.",
               "expires": "The QR code expires at {{expiresAt}}."
@@ -779,7 +779,8 @@
     },
     "feishu": {
       "title": "Feishu",
-      "guardianLinked": "Your Feishu account is linked as guardian."
+      "guardianLinked": "Your Feishu account is linked as guardian.",
+      "existingApp": "Use an existing app"
     }
   },
   "favors": {
