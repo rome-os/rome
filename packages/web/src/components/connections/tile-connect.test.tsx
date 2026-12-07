@@ -183,6 +183,45 @@ describe("TileConnect", () => {
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 
+  it("opens a waiting view's platform page in a new tab, as Slack's approve screen", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: {
+        title: "Approve in Slack",
+        progress: true,
+        links: [{ label: "Open Slack", url: "https://slack.com/oauth/approve" }],
+      },
+    });
+    const { onRefresh } = renderTile("slack_app", "bot");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
+
+    await waitFor(() => expect(opened).toEqual(["https://slack.com/oauth/approve"]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    server.connect();
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
+  });
+
+  it("shows a QR code beside a link in the dialog, and opens no tab", async () => {
+    fakeSetups({
+      status: "presenting",
+      view: {
+        title: "Scan with the Feishu app",
+        progress: true,
+        links: [
+          { label: "Open the app-creation page", url: "https://open.feishu.cn/create" },
+          { id: "qrCode", label: "QR code", url: "data:image/png;base64,AAAA" },
+        ],
+      },
+    });
+    renderTile("feishu", "app");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
+
+    await screen.findByRole("dialog", { name: "Connect Feishu" });
+    expect(opened).toEqual([]);
+  });
+
   it("waits on the tile for a setup that needs nothing from the guardian", async () => {
     const server = fakeSetups({
       status: "presenting",
