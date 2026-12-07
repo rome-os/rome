@@ -19,6 +19,9 @@ export const REFUSED_SWITCHES = [
   // The renderers lose the operating system sandbox. Electron turns
   // ELECTRON_DISABLE_SANDBOX into this switch before the main script runs.
   "no-sandbox",
+  "disable-gpu-sandbox",
+  // Runs the renderers inside the unsandboxed main process.
+  "single-process",
   // TLS session keys and network logs expose sign-in traffic.
   "ssl-key-log-file",
   "log-net-log",

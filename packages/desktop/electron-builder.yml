@@ -44,6 +44,9 @@ electronFuses:
   enableNodeCliInspectArguments: false
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
+  # Flipping the fuses breaks Electron's ad hoc signature, so an unsigned
+  # arm64 pack would not launch. A signed pack replaces it anyway.
+  resetAdHocDarwinSignature: true
 beforePack: ./scripts/check-computer-use.mjs
 afterPack: ./scripts/check-computer-use.mjs
 # Fails a Mac pack, signed or not, whose fuses or entitlements break what
