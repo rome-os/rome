@@ -163,7 +163,7 @@ export function registerIpcHandlers(
   // The open Rome's dashboard reads and changes this too: the dashboard is
   // where the user sees the account's devices.
 
-  const instanceOrigin = (): string | null => controller.activeTarget().instance?.origin ?? null;
+  const instanceOrigin = (): string | null => controller.verifiedOrigin();
 
   handleFromAppOrInstance("device:get", instanceOrigin, () => options.device.status());
 

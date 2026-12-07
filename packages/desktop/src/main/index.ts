@@ -148,8 +148,7 @@ async function bootstrap() {
     if (audit.state.state === "unavailable")
       log.warn(`Audit log unavailable: ${audit.state.message}`);
     registerAuditHandlers(audit, locale.resolve);
-    const instanceOrigin = () =>
-      dashboardOrigin(devDashboardUrl, controller.activeTarget().instance?.origin);
+    const instanceOrigin = () => dashboardOrigin(devDashboardUrl, controller.verifiedOrigin());
     registerDesktopLocaleHandlers(locale);
     registerLocaleHandler(() => (isQuitting() ? null : instanceOrigin()), locale.setAppPreference);
     const signOut = async () => {
@@ -221,7 +220,7 @@ async function bootstrap() {
             showDesktopNotification(notification, {
               enabled: readNotificationsEnabled,
               mainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
-              openInstance: () => controller.activeTarget().instance,
+              openInstance: () => controller.verifiedInstance(),
               showMainWindow: async () => {
                 await showMainWindow();
                 return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
@@ -233,7 +232,7 @@ async function bootstrap() {
             keepAwake.sync(status);
             notifyDeviceListeners();
             // Only the app's own pages and the open Rome hear it, as with device:get.
-            const origin = controller.activeTarget().instance?.origin;
+            const origin = controller.verifiedOrigin();
             for (const window of BrowserWindow.getAllWindows()) {
               if (window.isDestroyed()) continue;
               const url = window.webContents.getURL();
