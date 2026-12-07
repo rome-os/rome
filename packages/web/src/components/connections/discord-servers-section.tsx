@@ -20,7 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
-import { isElectronShell } from "@/lib/electron-shell";
+import { openReservedPage, reservePageTab } from "@/lib/external-page";
 
 /** A server bound to this Rome, as the Discord bot's Worker lists it. */
 interface DiscordServer {
@@ -60,36 +60,17 @@ export const discordAccountLink = () => discordLink("account-link");
 let sentToDiscordAt = 0;
 const BACK_FROM_DISCORD_MS = 10 * 60_000;
 
-/** A tab for Discord's page, opened during the click, before the link is
- *  known, so no popup blocker stops it. The Mac app opens none: it hands every
- *  page to the system browser. */
-export function reserveDiscordTab(): Window | null {
-  return isElectronShell() ? null : window.open("", "_blank");
-}
-
-/** Opens Discord's page: in the reserved tab, through the Mac app in the
- *  system browser, or in this tab when the browser gave no tab. Rejects, with
- *  the reserved tab closed, when there is no link. */
+/** Opens Discord's page in `tab`, from `reservePageTab`, and notes when, so
+ *  coming back reads the server list again. */
 export async function openDiscordPage(
   tab: Window | null,
   link: () => Promise<string> = discordInstallLink,
 ): Promise<void> {
-  let url: string;
-  try {
-    url = await link();
-  } catch (error) {
-    tab?.close();
-    throw error;
-  }
-  sentToDiscordAt = Date.now();
-  if (tab) {
-    tab.opener = null;
-    tab.location.href = url;
-  } else if (isElectronShell()) {
-    window.open(url);
-  } else {
-    window.location.assign(url);
-  }
+  await openReservedPage(tab, async () => {
+    const url = await link();
+    sentToDiscordAt = Date.now();
+    return url;
+  });
 }
 
 /** The first letters of a name's first two words, as Discord marks a server
@@ -194,7 +175,7 @@ export function DiscordServersSection({
 
   async function addToServer() {
     setActionError(null);
-    const tab = reserveDiscordTab();
+    const tab = reservePageTab();
     setAdding(true);
     try {
       await openDiscordPage(tab);

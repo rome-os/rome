@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "@/i18n";
 import { DiscordPanel } from "@/components/team-discord";
+import { PlatformPanels } from "@/components/team-platforms";
 import {
   type SlackAccountSeen,
   SlackPanels,
@@ -133,15 +134,31 @@ describe("the Slack panels under each person's line on Settings → Team", () =>
     expect(screen.getByRole("button", { name: "Connect Slack in Hikes" })).toBeTruthy();
   });
 
+  it("names the workspace each Disconnect removes when this Rome is in several", () => {
+    panels(
+      {
+        workspaces: [
+          { ...lab, you: mei },
+          { ...lab, teamId: "T2", teamName: "Hikes", you: mei },
+        ],
+      },
+      true,
+    );
+    expect(screen.getByRole("button", { name: "Disconnect your account in Lab" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect your account in Hikes" })).toBeTruthy();
+  });
+
   it("shows beside the Discord panel, and by itself while Rome's Discord bot is off", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <DiscordPanel
-          discord={{ on: false, you: null, directHere: null, guardian: null, members: {} }}
-          mine
-          beside={<SlackPanels slack={{ workspaces: [lab] }} mine accountIn={() => undefined} />}
-        />
+        <PlatformPanels mine>
+          <DiscordPanel
+            discord={{ on: false, you: null, directHere: null, guardian: null, members: {} }}
+            mine
+          />
+          <SlackPanels slack={{ workspaces: [lab] }} mine accountIn={() => undefined} />
+        </PlatformPanels>
       </QueryClientProvider>,
     );
     expect(screen.getByRole("button", { name: "Connect Slack" })).toBeTruthy();
