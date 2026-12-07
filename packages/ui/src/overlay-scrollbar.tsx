@@ -20,9 +20,10 @@ export interface OverlayScrollbarProps {
  * pointer is over it, widens under the pointer, and can be dragged. It takes no
  * width, so content keeps the same edge whether it scrolls or not.
  *
- * Mount it anywhere inside a positioned ancestor that also contains the
- * scroller, usually as the scroller's next sibling. It hides the scroller's own
- * scrollbar while mounted. Wheel, touch and keyboard scrolling stay the
+ * Mount it after the scroller, inside a positioned ancestor that also contains
+ * it, usually as its next sibling: a ref is read once, when this mounts. For a
+ * scroller that mounts later or is swapped, pass the element itself, held in
+ * state. It hides the scroller's own scrollbar while mounted. Wheel, touch and keyboard scrolling stay the
  * browser's own.
  */
 export function OverlayScrollbar({ scroller, className }: OverlayScrollbarProps) {
@@ -35,8 +36,8 @@ export function OverlayScrollbar({ scroller, className }: OverlayScrollbarProps)
     paneRef.current = pane;
     const bar = thumb.current;
     if (!pane || !bar) return;
-    const previous = pane.style.scrollbarWidth;
-    pane.style.scrollbarWidth = "none";
+    // The kit stylesheet hides the scroller's own scrollbar while this is set.
+    pane.setAttribute("data-overlay-scrollbar-host", "");
     let hide: ReturnType<typeof setTimeout> | undefined;
     let over = 0;
 
@@ -47,14 +48,16 @@ export function OverlayScrollbar({ scroller, className }: OverlayScrollbarProps)
         return;
       }
       delete bar.dataset.hidden;
-      const frame = (bar.offsetParent ?? document.body).getBoundingClientRect();
+      // `top` and `right` count from the frame's padding box, inside its border.
+      const parent = (bar.offsetParent as HTMLElement | null) ?? document.body;
+      const frame = parent.getBoundingClientRect();
       const box = pane.getBoundingClientRect();
       const track = clientHeight - INSET * 2;
       const height = Math.max((clientHeight / scrollHeight) * track, MIN_THUMB);
       const top = (scrollTop / (scrollHeight - clientHeight)) * (track - height);
       bar.style.height = `${height}px`;
-      bar.style.top = `${box.top - frame.top + pane.clientTop + INSET + top}px`;
-      bar.style.right = `${frame.right - box.right + INSET}px`;
+      bar.style.top = `${box.top - frame.top - parent.clientTop + pane.clientTop + INSET + top}px`;
+      bar.style.right = `${frame.left + parent.clientLeft + parent.clientWidth - box.right + INSET}px`;
     };
     const show = () => {
       if (over > 0) bar.dataset.visible = "";
@@ -95,7 +98,7 @@ export function OverlayScrollbar({ scroller, className }: OverlayScrollbarProps)
     content.observe(pane, { childList: true });
     return () => {
       clearTimeout(hide);
-      pane.style.scrollbarWidth = previous;
+      pane.removeAttribute("data-overlay-scrollbar-host");
       pane.removeEventListener("scroll", onScroll);
       for (const el of [pane, bar]) {
         el.removeEventListener("pointerenter", enter);

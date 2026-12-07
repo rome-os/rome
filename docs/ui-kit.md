@@ -45,7 +45,7 @@ import { ProgressiveBlur } from "@rome-os/ui/progressive-blur";
 
 ## Overlay scrollbar
 
-`OverlayScrollbar` is Rome's scrollbar: a rounded thumb with no track that floats inside the right edge of a vertical scroller. It shows while the scroller scrolls or is hovered, widens under the pointer, and can be dragged. It takes no width, and it hides the scroller's own scrollbar while mounted. Mount it inside a positioned ancestor that also holds the scroller, usually as the scroller's next sibling, and pass the scroller or a ref to it.
+`OverlayScrollbar` is Rome's scrollbar: a rounded thumb with no track that floats inside the right edge of a vertical scroller. It shows while the scroller scrolls or is hovered, widens under the pointer, and can be dragged. It takes no width, and it hides the scroller's own scrollbar while mounted. Mount it after the scroller, inside a positioned ancestor that also holds it, usually as its next sibling, and pass the scroller or a ref to it. A ref is read once, when the scrollbar mounts, so pass the element itself, held in state, for a scroller that mounts later or is swapped.
 
 ```tsx
 import { OverlayScrollbar } from "@rome-os/ui/overlay-scrollbar";

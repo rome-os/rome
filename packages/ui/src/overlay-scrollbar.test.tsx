@@ -34,9 +34,9 @@ describe("OverlayScrollbar", () => {
   it("hides the scroller's own scrollbar while mounted, and gives it back after", () => {
     const { getByTestId, unmount } = render(<Pane clientHeight={400} scrollHeight={1600} />);
     const pane = getByTestId("pane");
-    expect(pane.style.scrollbarWidth).toBe("none");
+    expect(pane.hasAttribute("data-overlay-scrollbar-host")).toBe(true);
     unmount();
-    expect(pane.style.scrollbarWidth).toBe("");
+    expect(pane.hasAttribute("data-overlay-scrollbar-host")).toBe(false);
   });
 
   it("draws no thumb when nothing scrolls", () => {
