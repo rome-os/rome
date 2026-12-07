@@ -26,7 +26,10 @@ function fakeSetups(first: SetupState, next: SetupState = { status: "done", gran
     const url = String(input);
     requests.push(`${init?.method ?? "GET"} ${url}`);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-    if (url.endsWith("/setup")) return json({ cid: "cid-1", state: current, reattached: false });
+    if (url.endsWith("/setup")) {
+      current = first;
+      return json({ cid: "cid-1", state: current, reattached: false });
+    }
     if (url.endsWith("/input")) {
       current = next;
       return json({ accepted: true, state: current });
@@ -119,6 +122,12 @@ describe("TileConnect", () => {
 
     await screen.findByRole("button", { name: "Connect Google" });
     expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
+
+    // The cancel's answer has landed: a next Connect starts afresh.
+    await waitFor(() => expect(server.requests.at(-1)).toBe("POST /api/setups/cid-1/cancel"));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    await waitFor(() => expect(opened).toEqual(["https://broker/google", "https://broker/google"]));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
   it("offers the sign-in page as a link when the browser blocks the new tab", async () => {
